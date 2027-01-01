@@ -1,5 +1,5 @@
-// src/pasted.ts, how a person's pasted words are marked, is the Board engine's file (assistant-ui/inbox
-// packages/inbox-engine/src/nomos/packages/domain/src/pasted.ts): the page, the board and this CLI must write the same
+// src/pasted.ts, how a person's pasted words are marked, is the Inbox engine's file (assistant-ui/inbox
+// packages/inbox-engine/src/nomos/packages/domain/src/pasted.ts): the page, the inbox and this CLI must write the same
 // bytes, so it is changed there and taken here at one commit of inbox's main. This writes it under a line that names
 // the commit; pasted.json records the commit and the SHA-256 of the file as written. The pre-push hook refuses a push
 // to main while the file was edited here (--verify).

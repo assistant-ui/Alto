@@ -15,6 +15,7 @@
 // The direct calls get only the build they name from the shell (uploadedBuild, the SDK handler's alto:dbat-build).
 
 import { AI_REFUSED_HEADER, AI_SINCE_HEADER } from "../../../../../packages/protocol/src/cloud-headers";
+import type { ScreenFrame } from "../../../../../packages/protocol/src/screen-calls";
 import type { BackendApp } from "./app";
 import { CloudError } from "../../platform/cloud/request";
 import { aiRefusedSince, type Access, accessOf, seen, type Seen } from "./access";
@@ -33,8 +34,11 @@ export interface BackendFrame {
   onAiRefused?(refused: string): void;
   onAccess?(access: Access): void;
   onShareCall?(liveWorker: string): void;
+  /** The file's host refused a screen's call: the file runs another build than the screen (screenRefusal). */
+  onBuildChanged?(): void;
   /** Embedded files run as a viewer at most. */
   cap?: "viewer";
+  screen?: Promise<ScreenFrame>;
   /** A link's first press must precede creating a file or using a server with network access. */
   started(making: boolean): Promise<void>;
   /** Creates the frame's own file on its first change, if it began in the page. */

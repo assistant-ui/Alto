@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import { carried } from 'alto-ui/lay';
 import { movedCell } from 'alto-ui/lay-blocks';
-import { actedRows, carriedIds, freshIds, type TableIds } from '../table-ids';
+import { actedRows, useTableIds } from 'alto-ui/table-ids';
 import { DropdownItem, DropdownMenu } from './dropdown-menu';
 import { Icon, type IconName } from './icon';
 import { MenuSeparator } from './menu';
@@ -109,21 +109,16 @@ export function DocTable({ value, defaultValue = EMPTY, onChange, header = true,
   const rows = normalizeDocRows(raw);
   const width = rows[0].length;
   const [at, setAt] = useState<{ r: number; c: number } | null>(null);
-  const [menu, setMenu] = useState<string | null>(null);
+  const [menu, setMenu] = useState<number | null>(null);
 
   const setCell = (r: number, c: number, text: string) => setRows(rows.map((row, i) => (i === r ? row.map((cell, j) => (j === c ? text : cell)) : row)));
   /* Each row and column has an id for as long as it is there, so a cell keeps its element, and with it its Undo, wherever it goes. */
-  const [ids] = useState<TableIds>(() => ({ of: rows, now: freshIds(rows), next: null }));
-  const grid = JSON.stringify(rows);
-  const local = ids.next?.of === grid ? ids.next.now : null;
-  if (JSON.stringify(ids.of) !== grid) {
-    ids.now = local ?? carriedIds(ids.of, rows, ids.now);
-    ids.next = null;
-    ids.of = rows;
-  }
+  const { ids, local } = useTableIds(rows);
   const run = (action: DocTableAction, index: number) => {
     setRows(actedRows(ids, index, (grid) => applyDocTableAction(grid, action, index)));
   };
+  /* A menu is its row's or column's, whatever its number is now. It closes with the one somebody else took out. */
+  if (menu !== null && !ids.now.rows.includes(menu) && !ids.now.columns.includes(menu)) setMenu(null);
 
   /* Someone else put in, took out or moved a row or a column: the keyboard goes along with the cell it is in. Looked at before this draw. */
   const root = useRef<HTMLDivElement>(null);
@@ -133,7 +128,7 @@ export function DocTable({ value, defaultValue = EMPTY, onChange, header = true,
     const was = drawn.current;
     drawn.current = rows;
     /* A menu action and its Undo keep the focused element. Text alone cannot tell identical cells apart. */
-    if (!held || local || JSON.stringify(was) === grid) return;
+    if (!held || local || JSON.stringify(was) === JSON.stringify(rows)) return;
     const to = movedCell(was, rows, held);
     const cell = to && cellAt(root.current, to);
     if (cell && cell === document.activeElement) return;
@@ -144,7 +139,7 @@ export function DocTable({ value, defaultValue = EMPTY, onChange, header = true,
   });
 
   const handle = (axis: 'row' | 'column', index: number) => {
-    const id = `${axis}-${index}`;
+    const id = (axis === 'row' ? ids.now.rows : ids.now.columns)[index]!;
     const items = axis === 'row' ? ROW_MENU : COLUMN_MENU;
     const count = axis === 'row' ? rows.length : width;
     const shown = menu === id || (menu == null && at != null && (axis === 'row' ? at.r : at.c) === index);

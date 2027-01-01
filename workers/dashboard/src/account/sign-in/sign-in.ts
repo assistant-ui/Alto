@@ -1,5 +1,6 @@
 // Starting the Alto Cloud sign-in, shared by the shell and the landing page (explore/), so it imports next to nothing.
 import { SIGNED_IN_COOKIE } from "../../../../../packages/protocol/src/cloud-headers";
+import type { GuestDrafts } from "../../../../../packages/protocol/src/guest-calls";
 import { withKeepalive } from "../../../../../packages/protocol/src/keepalive";
 import { noteSigningOut } from "./signing-out";
 
@@ -133,6 +134,34 @@ function marked(url: URL, pressed: boolean): string {
   }
 }
 
+/** The drafts made without an account that have a page open here, whichever is in front, each by its file with the LiveWorker it is (GuestDraft). */
+export const draftPages = new Map<string, string>();
+const DRAFTS_AT_SIGN_IN = "alto:drafts-at-sign-in";
+type DraftsAtSignIn = [file: string, actor: string][];
+/** Those a page of this tab had as it left for a sign-in, whether that was finished or not: what was on them is still in this tab. */
+export function draftsAtSignIn(): DraftsAtSignIn {
+  try {
+    const kept: unknown = JSON.parse(sessionStorage.getItem(DRAFTS_AT_SIGN_IN) ?? "[]");
+    return Array.isArray(kept) ? kept : [];
+  } catch {
+    return [];
+  }
+}
+/** How long Alto waits, back from a sign-in, for the cloud to say which drafts it has. */
+const DRAFTS_MS = 2_000;
+/**
+ * Those of them that the cloud doesn't have any more: their page may never have heard of it, as after days asleep. Without
+ * an answer none, as each may still be there: the next page of this tab asks again.
+ */
+export async function draftsGone(drafts: DraftsAtSignIn): Promise<DraftsAtSignIn> {
+  const there = await fetch("/api/cloud/guest", { cache: "no-store", signal: AbortSignal.timeout(DRAFTS_MS) })
+    .then(async (res) => (res.ok ? (((await res.json()) as GuestDrafts)?.drafts ?? []) : undefined))
+    .catch(() => undefined);
+  if (!there) return [];
+  sessionStorage.removeItem(DRAFTS_AT_SIGN_IN);
+  return drafts.filter(([, actor]) => !there.some((d) => d.id === actor));
+}
+
 /** Whose this device's memory of the cloud was last. */
 export const PERSON_KEY = "alto:person";
 /** The page leaves for a sign-in or a sign-out: nobody's, until the next page knows whose. */
@@ -189,6 +218,12 @@ function leaveToSignIn(path: string, pressed: boolean) {
   if (!step) keepReturn(path);
   // A sign-in begun in this tab itself, after the one it was opened for was given up: it stays.
   if (!step) besideOver();
+  try {
+    // Also when there are none, so that none of an earlier sign-in stays. A page with no apps (the Discord question) is on the way, and leaves it.
+    if (looks) sessionStorage.setItem(DRAFTS_AT_SIGN_IN, JSON.stringify([...draftPages] satisfies DraftsAtSignIn));
+  } catch {
+    /* blocked */
+  }
   const back = step ? url.pathname + url.search : marked(url, pressed);
   if (ownJar()) handOff(back);
   else leave(`/api/auth/login?return=${encodeURIComponent(back)}`);

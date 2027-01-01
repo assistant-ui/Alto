@@ -145,3 +145,21 @@ export function leavesKeyboard(frame: HTMLIFrameElement): () => void {
     keyboard = null;
   };
 }
+
+/**
+ * A right-click, or a Mac's Control-click, over a frame that takes no press (`inert`: a picture, or in all tabs an app over
+ * its card) is for what is under it, as the press is. WebKit gives it to the frame's page: it looks for that page by itself,
+ * in any frame, even a hidden one. It passes over a frame that is cut away, so they all are while it looks. They are back
+ * before the next draw: nobody sees it, and their pages hear nothing.
+ */
+if ("GestureEvent" in globalThis)
+  window.addEventListener(
+    "mousedown",
+    (e) => {
+      if (e.button !== 2 && !e.ctrlKey) return;
+      const frames = document.querySelectorAll<HTMLElement>("[inert] iframe");
+      for (const f of frames) f.style.clipPath = "inset(100%)";
+      requestAnimationFrame(() => frames.forEach((f) => (f.style.clipPath = "")));
+    },
+    true,
+  );

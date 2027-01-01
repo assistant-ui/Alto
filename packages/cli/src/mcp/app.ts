@@ -7,7 +7,7 @@
  *
  * One command may span several files of one app (`Span`): a root file whose server lists the others with a tool marked
  * `_meta["alto/files"]` (its answer: `structuredContent.files`, each `{ name, url }`), and those files, each with its own
- * MCP server. `alto board` is a person's Board workspace and the boards it links. A tool goes to:
+ * MCP server. `alto board` is a person's Inbox workspace and the inboxes it links. A tool goes to:
  *   1. the file `--<flag>` names (the flag is the `alto/files` value: `--board AUI`), taken out before the tool sees it;
  *   2. the root, for a tool only the root has;
  *   3. for a tool marked `alto/routeBy: "<arg>"`, the file whose name prefixes that argument's value (`AUI-12`: AUI);
@@ -134,8 +134,12 @@ export type SpanOptions = {
   headers?: (file: McpFile) => Record<string, string>;
   /** How a file's requests go out, in place of the sign-in here and `headers` (connect's `send`). */
   send?: (file: McpFile) => typeof fetch;
-  /** A result's file, written but not yet in its place: refused (a message why) when its bytes' SHA-256 isn't the one expected. */
-  checkFile?: (meta: Record<string, unknown> | undefined, sha256: string) => Promise<string | undefined>;
+  /** No answer's file is saved: the caller has a command of its own for that. */
+  noFiles?: true;
+  /** The file a name of the root's list means, where the caller knows it by another address. */
+  part?: (part: Span["parts"][number]) => Span["parts"][number];
+  /** The one file a call goes to that is never asked of several (`named`: the one it names): its name, or it throws, before anything is sent. Undefined for any other call. */
+  alone?: (tool: string, args: Record<string, unknown>, named?: string) => Promise<string | undefined>;
   /** What to do about a refusal of this code, for one that doesn't say (`next`). */
   hint?: (code: string) => string | undefined;
   /** Files are uploaded to the one file before the call so it takes their ids in `uploaded`. */
@@ -220,7 +224,7 @@ async function callOn(file: McpFile, { name, annotations, _meta }: Pick<Tool, "n
 }
 
 /** The files the root lists (its `alto/files` tool), kept as its tools are; with the flag that names one. */
-async function partsOf(root: McpFile, tools: Tool[], o: SpanOptions, fresh = false): Promise<{ parts: Span["parts"]; flag?: string } | undefined> {
+async function partsOf(root: McpFile, tools: Tool[], o: SpanOptions, fresh = false): Promise<{ parts: Span["parts"]; flag?: string; error?: string } | undefined> {
   const lister = tools.find((t) => typeof t._meta?.["alto/files"] === "string");
   if (!lister) return undefined;
   const flag = lister._meta!["alto/files"] as string;
@@ -228,17 +232,27 @@ async function partsOf(root: McpFile, tools: Tool[], o: SpanOptions, fresh = fal
   const kept: { at?: number; files?: { name: string; url: string }[] } = fresh ? {} : readJson(file, {});
   // Kept a while, but never an empty list: a root that lists none yet may list some any moment.
   let files = kept.files?.length && typeof kept.at === "number" && Date.now() - kept.at < TOOLS_KEPT_MS ? kept.files : undefined;
+  let error: string | undefined;
   if (!files) {
     const answer = await callOn(root, lister, {}, undefined, o);
     const listed = (answer.structuredContent as { files?: unknown } | undefined)?.files;
     files = Array.isArray(listed) ? listed.filter((f): f is { name: string; url: string } => typeof f?.name === "string" && typeof f?.url === "string" && URL.canParse(f.url)) : [];
+    if (answer.isError) error = toolRefusal(answer)?.message || textOf(answer) || "The file list was refused.";
+    else if (!Array.isArray(listed) || listed.length !== files.length) error = "The server returned an invalid list of files.";
     try {
       writeJson(file, { at: Date.now(), files });
     } catch {}
   }
   // A file on this machine (a dev server's) signs in as the root's member does.
   const local = (url: string) => root.dev !== undefined && isLoopback(url) && new URL(url).origin === new URL(root.url).origin;
-  return { flag, parts: files.map((f) => ({ name: f.name, url: f.url, command: root.command, endpoint: `${f.url.replace(/\/+$/, "")}/mcp`, ...(local(f.url) && { dev: root.dev }) })) };
+  return { flag, error, parts: files.map((f): Span["parts"][number] => ({ name: f.name, url: f.url, command: root.command, endpoint: `${f.url.replace(/\/+$/, "")}/mcp`, ...(local(f.url) && { dev: root.dev }) })).map((p) => o.part?.(p) ?? p) };
+}
+
+/** Read the current links without asking any of the linked files for its tools. */
+export async function linkedFiles(root: McpFile, o: SpanOptions): Promise<Span["parts"]> {
+  const listed = await partsOf(root, (await toolsOf(root, o)).tools, o, true);
+  if (!listed || listed.error) throw new Error(listed?.error ?? `${root.command} has no tool that lists its files.`);
+  return listed.parts;
 }
 
 /** The flag that names a file (`--board AUI`, `--board=AUI`), taken out of argv: its value and the rest. */
@@ -342,7 +356,7 @@ function readFiles(paths: string) {
 }
 
 /** The tools whose answer is a file to save: the caller asked for one. */
-const FILE_TOOLS = new Set(["attachment.get", "file"]);
+const FILE_TOOLS = new Set(["file"]);
 /** Where it goes, this CLI's own flags on each of them: a server that has none of the kind isn't sent them. */
 const SAVE_FLAGS = { out: { type: "string", description: "Where to save it: a file, or a folder to put it in." }, force: { type: "boolean", description: "Write over a file that is there." } };
 
@@ -359,9 +373,9 @@ function withoutFiles(result: Result, tool: string): Result {
 /**
  * A result's files written here, each said in a line in its place; the rest as it was. A file comes as a link
  * (`resource_link`, on the origin of the file that answered: GET it, streamed to disk) or, a small one, embedded
- * (`resource` with its bytes). Each is hashed as it is written, and `checkFile` may refuse it: then nothing stays.
+ * (`resource` with its bytes).
  */
-async function writeFiles(result: Result, from: McpFile, args: Record<string, unknown>, o: SpanOptions): Promise<Result> {
+async function writeFiles(result: Result, from: McpFile, args: Record<string, unknown>): Promise<Result> {
   const files = (result.content ?? []).filter(isFile);
   if (!files.length || result.isError) return result;
   const content: Content[] = [];
@@ -381,12 +395,10 @@ async function writeFiles(result: Result, from: McpFile, args: Record<string, un
     if (args.force !== true && existsSync(path)) throw new ToolError(`${path} is already there. Name another with --out <path>, or overwrite it with --force.`, "invalid_args");
     mkdirSync(dirname(path), { recursive: true });
     const partial = `${path}.${process.pid}.part`;
-    const hash = createHash("sha256");
     let size = 0;
     try {
       if (c.type === "resource") {
         const bytes = Buffer.from(c.resource!.blob!, "base64");
-        hash.update(bytes);
         size = bytes.byteLength;
         writeFileSync(partial, bytes);
       } else {
@@ -397,15 +409,12 @@ async function writeFiles(result: Result, from: McpFile, args: Record<string, un
         if (!res.ok || !res.body) throw new ToolError(`The file's link answered ${res.status}: ask for it again.`, "execution_failed");
         const counted = new TransformStream<Uint8Array, Uint8Array>({
           transform(chunk, into) {
-            hash.update(chunk);
             size += chunk.byteLength;
             into.enqueue(chunk);
           },
         });
         await pipeline(Readable.fromWeb(res.body.pipeThrough(counted) as never), createWriteStream(partial));
       }
-      const refused = await o.checkFile?.(meta, hash.digest("hex"));
-      if (refused) return { content: [{ type: "text", text: refused }], isError: true, _meta: { "toolport/error": "execution_failed" } };
       renameSync(partial, path);
     } finally {
       rmSync(partial, { force: true });
@@ -446,7 +455,7 @@ async function spanTools(span: Span, o: SpanOptions, fresh = false): Promise<{ t
     const hints = partTools.find((part) => part.name === t.name)?._meta;
     return hints ? { ...t, _meta: { ...t._meta, ...hints } } : t;
   });
-  // A hook's tools (`alto/hook`: the Board module's hooks call them) are no command of the app's.
+  // A hook's tools (`alto/hook`: the Inbox module's hooks call them) are no command of the app's.
   const tools = [...roots, ...partTools.filter((t) => !names.has(t.name))].filter((t) => t._meta?.["alto/hook"] === undefined);
   return { tools, rootTools: names, parts, ...(flag && { flag }), ...(instructions !== undefined && { instructions }) };
 }
@@ -565,6 +574,17 @@ async function runTools(command: string, span: Span, given: readonly string[], i
   if (named !== undefined && !root && !(await byName(named))) throw new Usage(`No ${flag} ${named} here: ${parts.map((p) => p.name).join(", ") || "none"}.`);
 
   const route = async (t: Tool, args: Record<string, unknown>): Promise<{ one: McpFile & { name?: string } } | { across: "merge" | "lines" | "first" }> => {
+    let only: string | undefined;
+    try {
+      only = await o.alone?.(t.name, args, named);
+    } catch (error) {
+      throw error instanceof Usage ? new ToolError(error.message, "invalid_args") : error;
+    }
+    if (only !== undefined && named === undefined) {
+      const part = await byName(only);
+      if (!part) throw new ToolError(`${only} isn't one of your ${flag ?? "file"}s here (${parts.map((p) => p.name).join(", ") || "none"}).`, "invalid_args");
+      return { one: part };
+    }
     if (named !== undefined) return { one: root ? span.root! : (await byName(named))! };
     const declared = t._meta?.["alto/across"];
     // A write is never tried at one file after another: its answer lost, it may have happened at the first.
@@ -575,7 +595,7 @@ async function runTools(command: string, span: Span, given: readonly string[], i
     const prefix = typeof value === "string" ? /^([A-Za-z][A-Za-z0-9]*)-\d+$/.exec(value)?.[1] : undefined;
     if (prefix) {
       const part = await byName(prefix);
-      if (!part) throw new ToolError(`${value} is on no ${flag ?? "file"} here (${parts.map((p) => p.name).join(", ") || "none"}).`, "invalid_args");
+      if (!part) throw new ToolError(`${value} is in no ${flag === "board" ? "inbox" : (flag ?? "file")} here (${parts.map((p) => p.name).join(", ") || "none"}).`, "invalid_args");
       return { one: part };
     }
     if (across === "merge" || across === "lines" || across === "first") return { across };
@@ -630,7 +650,7 @@ async function runTools(command: string, span: Span, given: readonly string[], i
                 refused = r;
                 return { content: [{ type: "text", text: refused.message }], isError: true };
               });
-              const result = FILE_TOOLS.has(t.name) ? answer : withoutFiles(answer, t.name);
+              const result = FILE_TOOLS.has(t.name) && !o.noFiles ? answer : withoutFiles(answer, t.name);
               if (!result.isError) await o.after?.(file, result, io);
               return result;
             };
@@ -639,7 +659,7 @@ async function runTools(command: string, span: Span, given: readonly string[], i
               if (result.isError) refused ??= toolRefusal(result);
               // Another file's words name no command to run: only the root's own server says what is next.
               if (refused?.next !== undefined && to.one !== span.root) refused = { ...refused, next: undefined };
-              return toolResult((await writeFiles(result, to.one, save, o)) as McpToolResult);
+              return toolResult((await writeFiles(result, to.one, save)) as McpToolResult);
             }
             if (to.across === "first") {
               // Only for a tool that reads (route), so one that failed at a file is asked of the next all the same.
@@ -647,7 +667,7 @@ async function runTools(command: string, span: Span, given: readonly string[], i
               for (const place of places) {
                 const result = await once(place).catch((error: unknown): Result => ({ content: [{ type: "text", text: error instanceof Error ? error.message : String(error) }], isError: true }));
                 refused = undefined;
-                if (!result.isError) return toolResult((await writeFiles(result, place, save, o)) as McpToolResult);
+                if (!result.isError) return toolResult((await writeFiles(result, place, save)) as McpToolResult);
                 const why = toolRefusal(result)?.message ?? textOf(result);
                 if (!said.includes(why)) said.push(why);
               }

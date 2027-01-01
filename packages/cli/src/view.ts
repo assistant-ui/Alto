@@ -10,7 +10,7 @@ function viewCheck(name: string, bytes: Buffer) {
   }
 }
 
-/** Only this machine can read the path. The board checks the same text it gets for a reply's view. */
+/** Only this machine can read the path. The inbox checks the same text it gets for a reply's view. */
 export function viewArgs(args: Args, words: string[]) {
   const [sub, path] = args._;
   if (sub !== "check" || path === undefined || args._.length !== 2 || has(args, "help") || has(args, "text")) return words;

@@ -250,9 +250,9 @@ export async function signBundle(bytes: Uint8Array, did: string, signers: Signer
   return withSignatures(unsigned, await signatures(app.buildHash, signers));
 }
 
-/** The signature section's pairs for a build: each signer's multikey and its signature over `line` (one of SIGNED_LINES) and the build hash. */
-export async function signatures(buildHash: Uint8Array, signers: Signer[], line?: (typeof SIGNED_LINES)[number]): Promise<[string, Uint8Array][]> {
-  const data = signedText(buildHash, line);
+/** The signature section's pairs for a build: each signer's multikey and its signature over SIGNED_LINE and the build hash. */
+export async function signatures(buildHash: Uint8Array, signers: Signer[]): Promise<[string, Uint8Array][]> {
+  const data = signedText(buildHash);
   const pairs: [string, Uint8Array][] = [];
   for (const signer of signers) pairs.push([toMultikey(signer.key), await signer.sign(data)]);
   return pairs;

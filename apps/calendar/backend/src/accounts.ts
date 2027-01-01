@@ -1,0 +1,162 @@
+// The Google accounts signed in from this file. The host keeps each sign-in under a name of this app's own (the OAuth
+// client's `account`): the first has none, which is the one sign-in a file had before there could be more. Here is which
+// name is whose: the address Google gives for it. Only the file's owner is ever told one.
+//
+// Nothing is read under a name before the token is known to be that account's. A host from before it could keep several, as
+// after a release is taken back, answers the first account's token under every name.
+import { GoogleAccount, GoogleError, type OAuthHost } from "../../../shared/google/account";
+import { GOOGLE_CALENDAR } from "./google";
+
+/** One account. `names`: of each sign-in with it, more than one where it was picked twice. `problem`: why it can't be read now. */
+export type SignedIn = { names: string[]; address: string; problem?: string };
+type Row = { name: string; address: string | null };
+type Sql = { exec(query: string, ...bindings: unknown[]): { toArray(): Record<string, unknown>[] } };
+
+const MOST = 20;
+const WRONG = "This file’s host can’t keep this account right now. Try again later.";
+
+export class Accounts {
+  readonly #sql: Sql;
+  readonly #host: () => OAuthHost | undefined;
+  /** The token last known to be its account's, by name. */
+  readonly #known = new Map<string, string>();
+
+  constructor(sql: Sql, host: () => OAuthHost | undefined) {
+    this.#sql = sql;
+    this.#host = host;
+    sql.exec("CREATE TABLE IF NOT EXISTS accounts (name TEXT PRIMARY KEY, address TEXT)");
+    sql.exec("INSERT OR IGNORE INTO accounts (name) VALUES ('')");
+  }
+
+  #rows(): Row[] {
+    return this.#sql.exec("SELECT name, address FROM accounts ORDER BY rowid").toArray() as Row[];
+  }
+
+  #keep(name: string, address: string) {
+    this.#sql.exec("UPDATE accounts SET address = ? WHERE name = ?", address, name);
+  }
+
+  #token(name: string) {
+    const client = { ...GOOGLE_CALENDAR.client, ...(name && { account: name }) };
+    return new GoogleAccount({ ...GOOGLE_CALENDAR, client }, this.#host()).token();
+  }
+
+  /** What is signed in under `name` now: its token, and whose it is. Undefined: nothing. */
+  async #signedIn(name: string): Promise<{ token: string; address: string } | undefined> {
+    const token = await this.#token(name);
+    return token === undefined ? undefined : { token, address: await this.#address(token) };
+  }
+
+  /** Whose token it is. */
+  async #address(token: string): Promise<string> {
+    const address = await this.#with(token).account();
+    // That is what account() says where Google names nobody: two accounts would be one.
+    if (!address || address === GOOGLE_CALENDAR.service) throw new GoogleError("google", "Google didn’t say whose account this is.");
+    return address;
+  }
+
+  /** Google with this token alone: never another one the host may answer by the next call. */
+  #with(token: string) {
+    return new GoogleAccount(GOOGLE_CALENDAR, { oauth: () => ({ token: async () => token }) });
+  }
+
+  /** Every account signed in, in the order they were added, and a name to sign in the next one under, if one waits. */
+  async list(): Promise<{ accounts: SignedIn[]; waiting?: string }> {
+    const rows = this.#rows();
+    const now = await Promise.all(rows.map((row) => this.#signedIn(row.name).then((is) => ({ row, is }), (e: unknown) => ({ row, e }))));
+    const accounts = new Map<string, SignedIn>();
+    const add = (name: string, address: string, problem?: string) => {
+      const had = accounts.get(address);
+      if (!had) accounts.set(address, { names: [name], address, ...(problem && { problem }) });
+      // One that can be read stands for the account.
+      else if (had.problem && !problem) accounts.set(address, { names: [name, ...had.names], address });
+      else had.names.push(name);
+    };
+    for (const n of now) {
+      const { name, address: was } = n.row;
+      if ("e" in n) {
+        if (!was) continue;
+        add(name, was, n.e instanceof Error ? n.e.message : String(n.e));
+      } else if (n.is) {
+        // Somebody else's token under a name that is taken: the host doesn't know names. Another account only ever comes under a free one.
+        if (name && was && n.is.address !== was) add(name, was, WRONG);
+        else {
+          this.#keep(name, n.is.address);
+          this.#known.set(name, n.is.token);
+          add(name, n.is.address);
+        }
+        // Its sign-in ended: the name waits for another.
+      } else if (was) this.#sql.exec("UPDATE accounts SET address = NULL WHERE name = ?", name);
+    }
+    const failed = now.find((n) => "e" in n);
+    if (!accounts.size && failed && "e" in failed) throw failed.e;
+    return { accounts: [...accounts.values()], waiting: this.#rows().find((row) => row.address === null)?.name };
+  }
+
+  /** The name to sign another account in under: one that has none yet, else a new one. Never one with a sign-in, which that would replace. */
+  async add(): Promise<string> {
+    for (const { name, address } of this.#rows()) if (address === null && (await this.#token(name)) === undefined) return name;
+    const rows = this.#rows();
+    if (rows.length >= MOST) throw new GoogleError("full", `A file takes at most ${MOST} accounts.`);
+    // g0 is never given out: a host with a token for it doesn't know names, and has one for every name.
+    if ((await this.#token("g0")) !== undefined) throw new GoogleError("unsupported", "This file’s host keeps one Google account.");
+    const from = Math.max(...rows.map((row) => Number(row.name.slice(1)) || 0)) + 1;
+    for (let n = from; n < from + MOST; n++) {
+      // One taken off the list whose sign-in stayed has it still.
+      if ((await this.#token(`g${n}`)) !== undefined) continue;
+      this.#sql.exec("INSERT OR IGNORE INTO accounts (name) VALUES (?)", `g${n}`);
+      return `g${n}`;
+    }
+    throw new GoogleError("full", "Sign-ins that were taken off the list are still there. Try again later.");
+  }
+
+  /** These were signed out: the names are nobody's. */
+  forget(names: unknown) {
+    if (!Array.isArray(names) || !names.every((name) => typeof name === "string")) throw new GoogleError("invalid", "Name the sign-ins.");
+    for (const name of names as string[]) {
+      this.#known.delete(name);
+      this.#sql.exec(name ? "DELETE FROM accounts WHERE name = ?" : "UPDATE accounts SET address = NULL WHERE name = ?", name);
+    }
+  }
+
+  /** Google as the account under `name`, once the token is known to be that account's. */
+  async open(name: unknown): Promise<GoogleAccount> {
+    const row = this.#rows().find((r) => r.name === name);
+    if (!row) throw new GoogleError("invalid", "Name an account.");
+    const token = await this.#token(row.name);
+    if (token === undefined) throw new GoogleError("signed-out", "Sign in to Google Calendar first.");
+    const google = this.#with(token);
+    if (this.#known.get(row.name) === token) return google;
+    const address = await this.#address(token);
+    if (row.name && address !== row.address) throw new GoogleError("wrong-account", WRONG);
+    if (!row.name) this.#keep("", address);
+    this.#known.set(row.name, token);
+    return google;
+  }
+
+  /** Google as every account that can be read, and why one can't, if one can't: also one whose sign-in ended, until the page was told of it (list). */
+  async all(): Promise<{ accounts: GoogleAccount[]; unread?: Error }> {
+    const opened = await Promise.all(
+      this.#rows().map(async ({ name, address }) => {
+        try {
+          return { name, is: await this.open(name) };
+        } catch (e) {
+          // A name that waits for an account.
+          if (address === null && e instanceof GoogleError && e.code === "signed-out") return undefined;
+          return { name, is: e instanceof Error ? e : new Error(String(e)) };
+        }
+      }),
+    );
+    const rows = this.#rows();
+    const accounts = new Map<string, GoogleAccount | Error>();
+    for (const o of opened) {
+      if (!o) continue;
+      const account = rows.find((row) => row.name === o.name)?.address ?? o.name;
+      // One sign-in that can be read is enough for its account.
+      const had = accounts.get(account);
+      if (!had || had instanceof Error) accounts.set(account, o.is);
+    }
+    const all = [...accounts.values()];
+    return { accounts: all.filter((a): a is GoogleAccount => a instanceof GoogleAccount), unread: all.find((a) => a instanceof Error) };
+  }
+}

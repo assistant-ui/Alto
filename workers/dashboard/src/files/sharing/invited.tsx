@@ -9,8 +9,13 @@ import { LeftDialog, TakeOverDialog, useHandOverAsks } from "./hand-over-dialogs
 import type { HandOverAsk } from "./hand-over";
 import { shortDayTime } from "alto-ui/by-day";
 import { Name } from "../../components/file-name";
+import { personNow } from "../../account/session";
+import { personStore } from "../../account/person-here";
 
 const invitedError = "error text-danger mt-3 mx-0 mb-0 basis-full [.home-invited_&]:mt-0 [.home-invited_&]:mx-3 [.home-invited_&]:mb-2 [.home-invited_&]:text-ui";
+
+/** As last read, so that they are there as Alto starts and Home doesn't move down for them. */
+const kept = personStore<Invite[]>("alto:invited", (was) => (Array.isArray(was) ? (was as Invite[]) : undefined));
 
 const AS = { editor: "an editor", viewer: "a viewer" } as const;
 
@@ -31,7 +36,7 @@ function Accept({ title, busy, onAccept }: { title: string; busy?: "answering" |
  * opener `onAccept` gives at the press, from the page it was pressed on. Of several accepted before one has opened, the last.
  */
 export function Invited({ account, onAccept }: { account: string; onAccept: () => (i: Invite, last: () => boolean) => Promise<void> }) {
-  const [list, setList] = useState<Invite[]>([]);
+  const [list, setList] = useState<Invite[]>(() => kept.read() ?? []);
   const [busy, setBusy] = useState<Record<string, "answering" | "opening">>({});
   const accepted = useRef(0);
   /** The invites answered here: a read begun before an answer landed doesn't bring its row back. */
@@ -41,16 +46,22 @@ export function Invited({ account, onAccept }: { account: string; onAccept: () =
   const [error, setError] = useState<{ key: string; message: string } | null>(null);
   const keyOf = (i: Invite) => `${i.app} ${i.id}`;
   // Files somebody asks them to take over (hand-over.ts), above the invites.
-  const [asks, answeredAsk, acceptedAsk] = useHandOverAsks(account === "signed-in", visit);
+  const [asks, answeredAsk, acceptedAsk] = useHandOverAsks(account, visit);
   const [taking, setTaking] = useState<HandOverAsk>();
 
   useEffect(() => {
     // Signed out there are none to ask for (the cloud answers 401).
+    if (account === "loading") return;
     if (account !== "signed-in") return setList([]);
     let live = true;
     const read = () =>
       void invites().then(
-        (l) => live && setList(l.filter((i) => !answeredHere.current.has(`${keyOf(i)} ${i.at}`))),
+        (l) => {
+          if (!live) return;
+          const open = l.filter((i) => !answeredHere.current.has(`${keyOf(i)} ${i.at}`));
+          known.current = true;
+          setList(open);
+        },
         // What was listed stays: answering one says what is wrong.
         () => {},
       );
@@ -66,6 +77,13 @@ export function Invited({ account, onAccept }: { account: string; onAccept: () =
       window.removeEventListener("online", read);
     };
   }, [account, visit]);
+
+  /** They were read here: an answer takes one from what is kept too. */
+  const known = useRef(false);
+  useEffect(() => {
+    const who = personNow();
+    if (known.current && who) kept.keep(who, list);
+  }, [list]);
 
   // With the last one gone, why it didn't open still shows, and what the dialog of one says.
   if (list.length === 0 && asks.length === 0 && !error && !taking) return null;

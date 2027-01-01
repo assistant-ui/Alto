@@ -19,6 +19,8 @@ export interface Remote {
 }
 
 export class Full extends Error {}
+/** The file won't take this machine name: not a name, or another member imports under it. */
+export class NameRefused extends Error {}
 
 export interface Report {
   sessions: number;
@@ -44,11 +46,12 @@ function pendingRaw(files: LocalFile[], held: Map<string, { size: number }>, sin
  * Sends every file's new bytes, sessions newest first. Stops at the first refusal that says the Tracelake file is full
  * (Report.full); any other failure throws, and a rerun resumes.
  */
-export async function importAll(remote: Remote, local: LocalFile[], options: { machine: string; since?: number; say?: (line: string) => void; wholes?: Wholes }): Promise<Report> {
+export async function importAll(remote: Remote, local: LocalFile[], options: { machine: string; since?: number; say?: (line: string) => void; wholes?: Wholes; sending?: () => unknown }): Promise<Report> {
   const wholes = options.wholes ?? {};
   const say = options.say ?? (() => {});
   const now = Date.now();
   const { files: heldList, dropped = [] } = await remote.held(options.machine);
+  options.sending?.();
   // Sessions deleted on the page: nothing of them is sent, nor counted as still to send.
   const deleted = new Set(dropped.map((d) => `${d.agent}\n${d.session}`));
   const files = local.filter((f) => !deleted.has(`${f.agent}\n${f.session}`));
@@ -154,7 +157,7 @@ export function remoteAt(url: string): Remote {
 function remoteOver(call: (path: string, init?: RequestInit) => Promise<Response>): Remote {
   const fail = async (res: Response) => {
     const body = (await res.json().catch(() => ({}))) as { error?: string; message?: string };
-    return new Error(`Tracelake answered ${res.status}${body.message ? `: ${body.message}` : ""}`);
+    return new (body.error === "bad-machine" || body.error === "not-yours" ? NameRefused : Error)(`Tracelake answered ${res.status}${body.message ? `: ${body.message}` : ""}`);
   };
   return {
     async held(machine) {

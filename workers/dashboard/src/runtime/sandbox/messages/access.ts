@@ -2,11 +2,11 @@ import type { Access } from "../../backend/access";
 import { accountNow, onAccount, onSignIn } from "../../../account/session";
 import { personHere, personKnown } from "../../../account/person-here";
 import { CLOUD, parseLiveWorkerId, type Role } from "../../../../../../packages/protocol/src/live-workers";
-import type { LiveFile } from "../../../files/livefile/records";
-import { DRAFT_DAY_OVER, tellRefused } from "../../../lib/guest";
+import { getLiveFile, type LiveFile } from "../../../files/livefile/records";
+import { DRAFT_DAY_OVER, tellLost, tellRefused } from "../../../lib/guest";
 import { DRAFT_ANSWER } from "../../../../../../packages/protocol/src/guest-calls";
 import type { FramePost } from "../../../../../../packages/shell/src/sandbox-frame";
-import type { EmbedOf } from "../embeds";
+import type { EmbedOf } from "../../../../../../packages/shell/src/embeds";
 import type { LaunchHandlers, AccessProblem } from "../sandbox";
 
 /** How long a draft made without an account may not answer before anything is said. */
@@ -34,6 +34,8 @@ export function frameAccess({ liveFile, embed, onAccess, onRestart, startNow, po
   let read = false;
   let readAs: string | null | undefined;
   let early = false;
+  // A file with no LiveWorker as its frame starts: its page has all that is in it, whether it has answered yet or not.
+  const begins = !liveFile?.actor;
   const unread = () => !read && !!liveFile?.actor && SHUT.has(problem);
   const found = (next: AccessProblem | null) => {
     if (next === problem) return;
@@ -82,6 +84,8 @@ export function frameAccess({ liveFile, embed, onAccess, onRestart, startNow, po
     // The person's role in a LiveWorker, as each answer from it says, or none once one finds them not on
     // it (revoked, or they left elsewhere): the page hears each change (alto.onAccess).
     if (access.liveWorker && (access.role || access.state === "not-member")) heard(access.liveWorker, access.role ?? null);
+    // An app that lets no viewer in says no to the very call that finds the role changed. Nothing is wrong with the file.
+    if (access.state === "refused") return;
     // And the shell says what's wrong over the frame (AppView): signed out, the wrong account, no answer.
     // Only about the file's own LiveWorkers and one it would make (an app that only lists files signed out says nothing); any
     // answer clears signed out and unreachable, and only one from the file's clears not a member and missing, or
@@ -109,6 +113,7 @@ export function frameAccess({ liveFile, embed, onAccess, onRestart, startNow, po
       readAs = personHere();
       early = !personKnown();
     }
+    if (own && liveFile?.guest && (read || begins) && access.state !== "ok") tellLost(liveFile.id);
     // The cloud may not know for a moment what a draft may do: its page asks again (alto-ui's begun.ts openFile), and
     // nothing is said until that lasts.
     if (own && liveFile?.guest && access.state === "no-answer") return void (late ??= setTimeout(() => signal.aborted || read || found("no-answer"), LATE_MS));
@@ -116,6 +121,9 @@ export function frameAccess({ liveFile, embed, onAccess, onRestart, startNow, po
     if (access.state !== "ok") {
       // Once it is read, its app has its own words for a lost connection, and for the person's own file deleted meanwhile.
       if (read && (access.state === "no-answer" || (access.state === "missing" && !othersFile()))) return;
+      // So does a draft made in this page without an account: signing in makes it anew from there (sign-in.ts draftsGone).
+      // Unless an account took it since, in another tab: its record says so before this page hears of that sign-in.
+      if (own && begins && !signedIn && liveFile?.guest && access.state === "missing") return void getLiveFile(liveFile.id).catch(() => undefined).then((now) => read || signal.aborted || found(!now?.guest ? "missing" : problem === "no-answer" ? null : problem));
       if (own || (access.making && access.state === "signed-out")) found(access.state);
     } else if (own || (!unread() && !["not-member", "missing", "needs-account", "needs-start"].includes(problem ?? ""))) found(null);
   }

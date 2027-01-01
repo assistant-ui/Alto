@@ -10,8 +10,6 @@ export interface GuestMake {
   /** The page's key, which the answer's app token is bound to. */
   jkt: string;
   once: string;
-  /** Only from a check run against the live cloud (ALTO_GUEST_TEST_KEY): lets it in while drafts are off. `address`: as if from there, one of 192.0.2.0/24. */
-  test?: { key: string; address?: string };
 }
 export interface GuestMade {
   id: string;
@@ -26,6 +24,11 @@ export interface GuestMade {
 
 /** GET /api/cloud/guest: null without a guest. */
 export type GuestDrafts = { guest: string; drafts: { app: string; id: string; opened: number }[] } | null;
+
+/** GET /api/cloud/guest/room: whether a new visitor would get a draft now. It counts nothing, and a create may still be refused. */
+export interface GuestRoom {
+  room: boolean;
+}
 
 /** POST /api/cloud/guest/claim: these drafts, by id, become the account's that is signed in. `tz`: an IANA zone, for a date in a name. */
 export interface GuestClaim {
@@ -75,5 +78,5 @@ export const DRAFT_DISPLACED = { close: 4409, code: "guest-displaced" } as const
 export const DRAFT_PAGES_FULL = "This draft is open in too many tabs. Close one and try again.";
 export type DraftAnswer = (typeof DRAFT_ANSWER)[keyof typeof DRAFT_ANSWER];
 
-/** All a day gives to people without an account is given: a draft is read-only, then shut, until there is more or the day is over. */
-export const DAY_OVER = "Alto has given all it can today to people without an account. Sign in to keep your work and go on.";
+/** All a day gives without an account is given, to everybody or to this network or draft alone: a draft is read-only, then shut, until there is more or the day is over. */
+export const DAY_OVER = "That's all Alto can give here today without an account. Sign in to keep your work and go on.";

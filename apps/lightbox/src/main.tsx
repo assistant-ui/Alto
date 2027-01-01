@@ -48,7 +48,7 @@ const KEEP = 24;
 let opened: Opened | undefined;
 /** What is open: the URL it was opened with, the source there (a signed one renews) and its registry. Set in one step as its scenes are drawn, so that a comment on them goes to the server they came from. */
 let current: { url: string; source: Source; registry: Registry } | undefined;
-/** Loads begun: only the last one opens anything. */
+/** Loads begun, and cancels: only a load that is still the last opens anything. */
 let loads = 0;
 let schemes: Scheme[] = readSchemes();
 let sections: Section[] = [];
@@ -64,7 +64,7 @@ const pendingLoad = new WeakMap<HTMLIFrameElement, () => void>();
 let title = "Lightbox";
 let status = "Loading…";
 let asking = false;
-/** What the open form shows: what was typed into it (kept when the source it named didn't load), else the file's URL. */
+/** The form keeps a failed URL for retry until Cancel restores the open source's URL. */
 let typedUrl = "";
 
 const pinsController = createPinsController({
@@ -129,7 +129,8 @@ function sourceFetch(path: string, init?: RequestInit) {
   return fetchFrom(current!, path, init);
 }
 
-async function load(src: Source) {
+/** `keep`: keeps a typed URL, once its scenes have loaded. */
+async function load(src: Source, keep?: () => void) {
   const n = ++loads;
   const holder = { url: src.url, source: src };
   // A URL the file keeps (not a host's signed one): the form starts from it, to fix it or point at another.
@@ -150,13 +151,14 @@ async function load(src: Source) {
     asking = true;
     say(
       blocked
-        ? `Couldn't reach ${src.name}. If it's on your local network, allow local network access for Alto, then reload.`
+        ? `Couldn't reach ${src.name}. If it's on your local network, allow local network access for Alto, then ${keep ? "press Open again" : "reload"}.`
         : `Couldn't load the scenes: ${errorText(e)}`,
     );
     return;
   }
   if (n !== loads) return;
   current = Object.assign(holder, { registry });
+  keep?.();
   title = registry.name;
   pinsController.forget();
   void alto.setTitle(registry.name).catch(() => {});
@@ -356,8 +358,19 @@ function openTyped(typed: string) {
   typedUrl = typed;
   const url = normalizeUrl(typed);
   if (!url) return say("Enter a URL that starts with http:// or https://.");
-  opened?.save(url);
-  void load(fromUrl(url));
+  const keep = () => opened?.save(url);
+  // With no other source to lose, the URL is kept at once, for the reload that allowing local network access asks for.
+  const now = !current && !opened?.source;
+  if (now) keep();
+  void load(fromUrl(url), now ? undefined : keep);
+}
+
+function cancelOpen() {
+  if (!current) return;
+  loads++;
+  asking = false;
+  typedUrl = current.url;
+  say("");
 }
 
 // --- Input on the canvas
@@ -419,7 +432,13 @@ function Lightbox() {
         <main className="viewport relative min-w-0 flex-1" ref={(e) => void (e && (viewport = e))}>
           {/* The canvas's own: React never draws inside it. */}
           <div className="world" ref={(e) => void (e && (world = e))} />
-          {v.asking && <OpenForm defaultUrl={typedUrl} onOpen={openTyped} />}
+          {v.asking && (
+            <OpenForm
+              defaultUrl={typedUrl}
+              onOpen={openTyped}
+              onCancel={v.registry && cancelOpen}
+            />
+          )}
           {v.draft && <Draft key={v.draft.n} d={v.draft} sending={v.sending} onSend={(comment) => void pinsController.send(comment)} onCancel={pinsController.closeDraft} />}
         </main>
         {v.panelOpen && <Pins registry={v.registry} pins={v.pins} pinsFailed={v.pinsFailed} onSelect={focusPin} />}
@@ -447,6 +466,7 @@ listenCanvas({
   onOpenDraft: pinsController.openDraft,
   onToggleCommenting: () => pinsController.setCommenting(!pinsController.isCommenting()),
   onEscape: () => {
+    if (asking) return cancelOpen();
     if (pinsController.hasDraft()) {
       if (!pinsController.keepDraft()) pinsController.closeDraft();
     } else if (using) leaveUsing();

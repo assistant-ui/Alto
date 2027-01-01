@@ -1,6 +1,7 @@
 import { type BrokerInfo } from "./dbat.ts";
 import { ask, tell } from "./shell-ask.ts";
 import { type LiveFile } from "./files.ts";
+import { type Handled } from "../../../protocol/src/embed-data.ts";
 import { type EmbeddedSelection, shownBy, listenForData } from "./embed.ts";
 
 export interface Hello {
@@ -30,6 +31,10 @@ export interface Hello {
   canEmbedData?: true;
   /** JSON the page embedding this app gave it (alto.onData). */
   data?: unknown;
+  /** The id of the card this page is, as the page showing it gave it (alto.card). */
+  card?: string;
+  /** The card is answered: what it showed then, and the answer. This frame stays locked. */
+  handled?: Handled;
   /** Where the host's DBAT broker is (backend.token()): its frame name in the shell and the host's origin. */
   dbat?: BrokerInfo;
 }

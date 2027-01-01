@@ -3,8 +3,30 @@ import { Button, cn } from "alto-ui";
 import { shortcutKey } from "alto-ui/keys";
 import { Markdown } from "alto-ui/markdown";
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type MouseEvent } from "react";
-import { isTitle, titleOf } from "../shared/deck";
+import { HTML_COMMENT, isTitle, titleOf } from "../shared/deck";
 import { slideAfter } from "./merge";
+
+type HastNode = { type: string; value?: string; children?: HastNode[] };
+
+/** Leaves HTML comments out of drawn slides, keeping comments inside code blocks and code spans. */
+const withoutComments = () => (tree: HastNode) => {
+  const walk = (node: HastNode) => {
+    if (!node.children) return;
+    const next: HastNode[] = [];
+    for (const child of node.children) {
+      if (child.type === "raw" && child.value?.includes("<!--")) {
+        const value = child.value.replace(HTML_COMMENT, "");
+        if (value.trim()) next.push({ ...child, value });
+        continue;
+      }
+      walk(child);
+      next.push(child);
+    }
+    node.children = next;
+  };
+  walk(tree);
+};
+const WITHOUT_COMMENTS = [withoutComments];
 
 /** One slide at whatever width its box has: its type is sized to the box (`cqw`), so it reads the same small and full. */
 export function Slide({ text, onOverflow }: { text: string; onOverflow?: (overflows: boolean) => void }) {
@@ -32,7 +54,7 @@ export function Slide({ text, onOverflow }: { text: string; onOverflow?: (overfl
   return (
     <div ref={box} className={cn("slide", isTitle(text) && "slide-title")}>
       <div ref={body} className="slide-body">
-        <Markdown text={text} />
+        <Markdown text={text} asWritten={text.replace(HTML_COMMENT, "")} rehype={WITHOUT_COMMENTS} />
       </div>
     </div>
   );

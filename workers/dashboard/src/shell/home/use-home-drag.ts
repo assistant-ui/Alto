@@ -219,7 +219,6 @@ export function useHomeDrag(options: Options) {
       grid,
       /** Attach to each icon's pointerdown. */
       onPointerDown: press.onPointerDown,
-      consumeClick: press.consumeClick,
       dispose: () => press.finish(false),
     };
   });
@@ -230,4 +229,4 @@ export function useHomeDrag(options: Options) {
 }
 
 /** What AppGrid needs of the drag. */
-export type HomeDrag = Pick<ReturnType<typeof useHomeDrag>, "onPointerDown" | "consumeClick">;
+export type HomeDrag = Pick<ReturnType<typeof useHomeDrag>, "onPointerDown">;

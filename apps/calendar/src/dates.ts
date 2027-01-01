@@ -1,20 +1,15 @@
 import type { DayEvent } from "../backend/src/index";
 
 export const dayKey = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-export const startOfToday = () => {
-  const d = new Date();
-  d.setHours(0, 0, 0, 0);
-  return d;
-};
 /** Local midnight `days` days after `d`'s: by calendar date, so a day of 23 or 25 hours (a clock change) counts as one. */
-export const daysAfter = (d: Date, days: number) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + days);
+const daysAfter = (d: Date, days: number) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + days);
 
 /** A date as written (2026-01-10), at its local midnight. */
-export const localDate = (key: string) => {
+const localDate = (key: string) => {
   const [y, m, d] = key.slice(0, 10).split("-").map(Number) as [number, number, number];
   return new Date(y, m - 1, d);
 };
-export const time = (iso: string) => new Date(iso).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+const time = (iso: string) => new Date(iso).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
 const date = (d: Date) => d.toLocaleDateString(undefined, { month: "short", day: "numeric" });
 
 /** A row on a single day only needs times unless it crosses midnight. An all-day end is exclusive. */
@@ -63,5 +58,7 @@ export function daysOf(event: DayEvent) {
   const { start, end } = interval(event);
   const first = daysAfter(new Date(start), 0).getTime();
   const after = daysAfter(new Date(Math.max(start, end - 1)), 1).getTime();
-  return { first, after: Math.min(after, first + 48 * hour), partial: after - first > 48 * hour };
+  // Two days by the calendar: over a clock change that is more, or less, than 48 hours.
+  const most = daysAfter(new Date(first), 2).getTime();
+  return { first, after: Math.min(after, most), partial: after > most };
 }

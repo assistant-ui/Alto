@@ -10,6 +10,7 @@ import { Dashboard } from "./pages/dashboard";
 import { startUpdateChecks } from "./apps/updates/schedule";
 import { startOverForNextPerson } from "./account/identity/next-person";
 import { startPwa } from "./shell/pwa";
+import { firstReady, wasHere } from "./shell/start";
 import { pinViewport } from "./platform/browser/viewport";
 import { watchInputMode } from "./platform/browser/input-mode";
 import { watchTranslation } from "./platform/browser/translated";
@@ -26,7 +27,9 @@ import { listApps } from "./apps/records/store";
 import { watchBrought } from "./apps/records/brought";
 import { keepDecisions } from "./runtime/permissions/decisions";
 import { tellUnsaved } from "./runtime/permissions/unsaved";
+import { beginAgain } from "./files/livefile/hosts";
 import { listLiveFiles } from "./files/livefile/records";
+import { failed as sayFailed } from "./shell/panels/say";
 import { startHomeSync } from "./shell/home/home-sync";
 import { noteEarly } from "./account/person-here";
 import { accountNow, loadAccount, onPerson } from "./account/session";
@@ -45,6 +48,7 @@ import { LINGER_MS, goWithoutFrames, leaveFrame } from "./runtime/sandbox/leave-
 import { quietApps } from "./runtime/sandbox/sandbox";
 import { reportMessage } from "../../../packages/protocol/src/error-reports";
 import { dbcrReturn } from "./runtime/dbat/dbcr";
+import "alto-ui/first-press";
 import "./tailwind.css";
 import { appMessage, pageWait } from "./components/looks";
 import type { PageName } from "../../../packages/protocol/src/shell-pages";
@@ -52,6 +56,7 @@ import { STORE_PATH } from "./shell/tabs/tab-ids";
 import { ownPage } from "./mini/apps";
 import { KEY_PATH } from "./account/key-ask";
 import { backInTab } from "./account/back";
+import { draftsGone, draftsAtSignIn } from "./account/sign-in/sign-in";
 
 // The dev server's shell says so in the browser's tab.
 if (import.meta.env.DEV) document.title += " dev";
@@ -337,7 +342,12 @@ if (location.pathname.startsWith(KEY_PATH)) {
   void import("./pages/key").then(({ KeyPage }) => createRoot(document.getElementById("root")!).render(<KeyPage />));
 }
 // Not in the page of an app by itself: what that loads later may share a file with this one.
-else if (!ownPage()) start();
+else if (!ownPage()) {
+  const drafts = draftsAtSignIn();
+  // Before anything reads whose the files are, or asks who signed in. Alto starts all the same where this device doesn't answer.
+  if (drafts.length) void Promise.race([draftsGone(drafts).then(beginAgain).catch(sayFailed), new Promise((late) => setTimeout(late, 3_000))]).then(start);
+  else start();
+}
 
 function start() {
   backInTab();
@@ -374,37 +384,43 @@ function start() {
     void Promise.race([loadAccount(), new Promise((r) => setTimeout(r, 5_000))]).then(() => setTimeout(() => (root.style.visibility = ""), signOutNoted() && accountNow().status === "signed-in" ? 5_000 : 0));
   }
   root = createRoot(document.getElementById("root")!);
-  root.render(
-    <StrictMode>
-      <Whole>
-        <BrowserRouter>
-          <Suspense fallback={null}>
-            <Routes>
-              {routesOf("bare")}
-              {/* An app by itself has a page of its own: a way back that leads there from here loads it. */}
-              <Route path="app/*" element={<OwnPage />} />
-              <Route element={<Layout />}>
-                {/* Home. */}
-                <Route index element={<Dashboard />} />
-                {routesOf("layout")}
-                {/* A person's page, /<handle>, and a file's address: /<owner's handle>/<folders>/<name>. Handles never name a route above. */}
-                <Route path=":handle/*" element={<PathOpen />} />
-                {/* Only a path that :handle/* doesn't take (one starting //) lands here; PathOpen says of any other non-address that nothing is there. */}
-                <Route path="*" element={<Navigate to="/" replace />} />
-              </Route>
-            </Routes>
-          </Suspense>
-        </BrowserRouter>
-      </Whole>
-    </StrictMode>,
-  );
+  const draw = () =>
+    root.render(
+      <StrictMode>
+        <Whole>
+          <BrowserRouter>
+            <Suspense fallback={null}>
+              <Routes>
+                {routesOf("bare")}
+                {/* An app by itself has a page of its own: a way back that leads there from here loads it. */}
+                <Route path="app/*" element={<OwnPage />} />
+                <Route element={<Layout />}>
+                  {/* Home. */}
+                  <Route index element={<Dashboard />} />
+                  {routesOf("layout")}
+                  {/* A person's page, /<handle>, and a file's address: /<owner's handle>/<folders>/<name>. Handles never name a route above. */}
+                  <Route path=":handle/*" element={<PathOpen />} />
+                  {/* Only a path that :handle/* doesn't take (one starting //) lands here; PathOpen says of any other non-address that nothing is there. */}
+                  <Route path="*" element={<Navigate to="/" replace />} />
+                </Route>
+              </Routes>
+            </Suspense>
+          </BrowserRouter>
+        </Whole>
+      </StrictMode>,
+    );
+  if (wasHere()) void firstReady().then(draw);
+  else draw();
 
   // The entry and its imports ran. The inline startup check can leave this page alone.
   window.altoStarted = true;
   // Whatever the shell draws in Home's place, the page's own doesn't stay over it.
   setTimeout(showHome, 5_000);
-  // Welcome is over it, in the page of a first visit: its video plays in Alto's own player.
-  if (document.getElementById("welcome")) void import("./shell/home/welcome-film").catch(() => {});
+  // Welcome is over it, in the page of a first visit: its video plays in Alto's own player, and "Continue as guest" opens a board.
+  if (document.getElementById("welcome")) {
+    void import("./shell/home/welcome-film").catch(() => {});
+    void import("./shell/home/welcome-guest").catch(() => {});
+  }
 
   requestAnimationFrame(() => {
     startUpdateChecks();

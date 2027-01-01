@@ -5,7 +5,6 @@ import { IconButton } from "alto-ui/kit/icon-button";
 import { Icon } from "alto-ui/kit/icons";
 import { NumberPop } from "alto-ui/kit/number-pop";
 import { Tip } from "alto-ui/kit/tip";
-import { firstPress } from "alto-ui/first-press";
 import { typedDollars } from "alto-ui/typed-number";
 import { useState, type FormEvent } from "react";
 import "./split.css";
@@ -67,7 +66,7 @@ export default function Split() {
               <label className="split-cost">
                 $<input aria-label={`Cost of ${what}`} inputMode="decimal" value={typing?.id === id ? typing.text : cost ? money(cost).slice(1) : ""} placeholder="0" onChange={(e) => type(id, e.target.value)} onBlur={() => setTyping(undefined)} />
               </label>
-              <IconButton icon={Cancel01Icon} size={16} label="Remove" onClick={firstPress(() => save({ costs: costs.filter((c) => c.id !== id) }))} />
+              <IconButton icon={Cancel01Icon} size={16} label="Remove" onClick={() => save({ costs: costs.filter((c) => c.id !== id) })} />
             </li>
           ))}
         </ul>

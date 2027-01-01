@@ -1,34 +1,36 @@
 /**
- * `alto board …`: the Board's tools, over MCP (runSpan), through the person's Board workspace attached here
- * (inbox.json): its own server at `<workspace>/mcp`, and the boards it links (its `boards` tool), each at `<board>/mcp`.
- * A task key names its board (`alto board show AUI-12`), `--board <PREFIX>` names one, a tool that lists across boards
- * (`tasks`) runs on each. No workspace here: the boards attached here (boards.json).
+ * `alto board …`: Inbox's tools, over MCP (runSpan), through the person's Inbox workspace attached here
+ * (inbox.json): its own server at `<workspace>/mcp`, and the inboxes it links (its `boards` tool), each at `<board>/mcp`.
+ * A task key names its inbox (`alto board show AUI-12`), `--board <PREFIX>` names one, a tool that lists across inboxes
+ * (`tasks`) runs on each. No workspace here: the inboxes attached here (boards.json).
  *
- * What isn't a tool yet runs in the Board module as before: the commands it has itself (its LOCAL: stream,
- * hook, session, thread, triage, agent, routing, …) and `add --message`, told from their words alone, so they
+ * What isn't a tool yet runs in the Inbox module as before: the commands it has itself (its LOCAL: stream,
+ * hook, session, thread, triage, agent, …) and `add --message`, told from their words alone, so they
  * never touch the network to be routed. While the workspace can't be reached (kept a minute, spanToolNames) the inboxes
  * attached here are asked directly. `alto inbox` alone lists the tools.
  *
- * Until those are tools, three things the module did around a board's command are done here too: a named date given to
- * `--until` (the workspace's), an agent's ending that names another board's task, and a
- * task the board filed into its person's session (the tool's `_meta["board/session"]`, as the module's session line).
+ * Until those are tools, three things the module did around an inbox's command are done here too: a named date given to
+ * `--until` (the workspace's), an agent's ending that names another inbox's task, and a
+ * task the inbox filed into its person's session (the tool's `_meta["board/session"]`, as the module's session line).
  */
 import { BOOLEANS, Usage, flag, parseArgs } from "../args.ts";
-import { NONE } from "../boards.ts";
+import { NONE, sameBoardUrl, type Attached } from "../boards.ts";
 import { boards, sessionState } from "../config.ts";
 import { BoardClient } from "../client.ts";
 import { main as boardModule, LOCAL } from "../cli.ts";
 import { withNamedDates } from "../dates.ts";
 import { envSession, identityOf } from "../identity.ts";
 import { personalTriage } from "../triage.ts";
-import { fileThatHas, runSpan, spanToolNames, toolNamed, type McpFile, type Span, type SpanOptions } from "./app.ts";
+import { fileThatHas, linkedFiles, runSpan, spanToolNames, toolNamed, type McpFile, type Span, type SpanOptions } from "./app.ts";
+import { cmd } from "../edition.ts";
 import { movedEndingRefusal } from "../moved-ending.ts";
 import { sessionName } from "../session.ts";
+import { viewArgs } from "../view.ts";
 import { textFromStdin } from "../stdin-text.ts";
 import { NO_WORKSPACE } from "../places.ts";
 import { INBOX, isTriage, NEXT } from "../text.ts";
 import { shellFlag, shellWord } from "../shell.ts";
-import { notePosted, signedFileHash } from "../trust.ts";
+import { notePosted } from "../trust.ts";
 import { CLI_VERSION } from "../update.ts";
 import { WorkspaceClient } from "../workspace.ts";
 import { isLoopback } from "../auth.ts";
@@ -42,27 +44,55 @@ const endpointOf = (url: string) => `${url.replace(/\/+$/, "")}/mcp`;
 function boardSpan(direct = false): Span {
   const workspace = personalTriage();
   if (workspace && !direct) return { root: { url: workspace.url, command: COMMAND, endpoint: endpointOf(workspace.url), ...(workspace.dev !== undefined && { dev: workspace.dev }) }, parts: [], flag: "board" };
-  return { parts: Object.entries(boards()).map(([prefix, e]) => ({ name: prefix, url: e.url, command: COMMAND, endpoint: endpointOf(e.url), ...(e.dev !== undefined && { dev: e.dev }) })), flag: "board" };
+  return { parts: Object.entries(boards()).map(([prefix, e]) => partOf(prefix, e)), flag: "board" };
 }
 
-/** A file as the module's client takes it: a board's on this machine signs in as the workspace's member does. */
+/** An inbox attached here, at its own address. */
+const partOf = (prefix: string, e: BoardEntry): Span["parts"][number] => ({ name: prefix, url: e.url, command: COMMAND, endpoint: endpointOf(e.url), ...(e.dev !== undefined && { dev: e.dev }) });
+
+/** An attached inbox's prefix is that inbox, whatever other one the workspace links under it. */
+const attachedFirst = (part: Span["parts"][number]): Span["parts"][number] => {
+  const here = boards()[part.name.toUpperCase()];
+  return here && !sameBoardUrl(here.url, part.url) ? partOf(part.name, here) : part;
+};
+
+/** A file as the module's client takes it: an inbox's on this machine signs in as the workspace's member does. */
 function entryOf(file: McpFile): BoardEntry {
   const dev = file.dev ?? (isLoopback(file.url) ? personalTriage()?.dev : undefined);
   return { url: file.url, name: file.command, ...(dev !== undefined && { dev }) };
 }
 
-/** Each file's client, one for the whole command: what one request learned (the workspace moved, this agent's name there) holds for the next. */
+/** One client per file for the whole command, so later requests use the agent name learned from the host. */
 const clients = new Map<string, BoardClient>();
 
 /**
- * How a file's MCP requests go out: as every other request of this CLI to it (BoardClient.mcp): its sign-in, a refused
- * token renewed once, this session's agent under the name the host's sign-in gives it, a workspace that moved followed.
+ * MCP requests use the file's usual sign-in. BoardClient.mcp retries once with a new token or with this
+ * session's agent named under the host's sign-in.
  */
 function clientFor(file: McpFile): BoardClient {
   const workspace = personalTriage();
   const client = clients.get(file.url) ?? (workspace && file.url === workspace.url ? new WorkspaceClient(workspace, identityOf()) : new BoardClient(entryOf(file), identityOf()));
   clients.set(file.url, client);
   return client;
+}
+
+/** The workspace's inboxes for a module command, with the same sign-in as their tools. */
+export async function linkedInboxes(wanted?: string): Promise<Attached[]> {
+  const { root } = boardSpan();
+  if (!root) return [];
+  const inboxes: Attached[] = [];
+  for (const file of await linkedFiles(root, { ...OPTIONS, part: undefined })) {
+    const prefix = file.name.toUpperCase();
+    if (wanted && prefix !== wanted) continue;
+    const url = new URL(file.url);
+    const secure = url.protocol === "https:" || (url.protocol === "http:" && isLoopback(file.url));
+    if (!secure || url.username || url.password || url.search || url.hash || sameBoardUrl(root.url, file.url)) throw new Error(`Your workspace gave an unsafe inbox URL for ${prefix}. Check its links.`);
+    if (inboxes.some((b) => sameBoardUrl(b.entry.url, file.url))) continue;
+    if (inboxes.some((b) => b.prefix === prefix)) throw new Usage(`Your workspace links two inboxes named ${prefix}. Check its links before trying again.`);
+    const client = clientFor(file);
+    inboxes.push({ prefix, entry: client.entry, client });
+  }
+  return inboxes;
 }
 
 function sendTo(file: McpFile): typeof fetch {
@@ -79,14 +109,13 @@ const upload: NonNullable<SpanOptions["upload"]> = async (file, files) => client
 /** Only a message id leaves the task for the inbox to tell us. */
 function noteReply(prefix: string, id: string, args: Record<string, unknown>, found?: string): void {
   const key = String(args.key);
-  const target = key.startsWith("m_") ? key : undefined;
-  const task = target ? found : isTriage(key) ? INBOX : /^\d+$/.test(key) ? `${prefix}-${Number(key)}` : key.toUpperCase();
-  if (!task) throw new Usage(`The inbox gave no task for ${key}. Nothing was sent.`);
+  const target = /^m_/i.test(key) ? key : undefined;
+  const task = target ? found! : isTriage(key) ? INBOX : /^\d+$/.test(key) ? `${prefix}-${Number(key)}` : key.toUpperCase();
   const files = Array.isArray(args.uploaded) ? args.uploaded : [];
   notePosted(prefix, id, { task, text: typeof args.text === "string" ? args.text : "", replyTo: typeof args.replyTo === "string" ? args.replyTo : target, files });
 }
 
-/** A task the board filed goes into its person's session only if it belongs to that board. */
+/** A task the inbox filed goes into its person's session only if it belongs to that inbox. */
 const after: NonNullable<SpanOptions["after"]> = async (file, result, io) => {
   const asked = result._meta?.["board/session"];
   const workspace = personalTriage();
@@ -115,18 +144,22 @@ const after: NonNullable<SpanOptions["after"]> = async (file, result, io) => {
   }
 };
 
-/** A file of a signed message is checked against the hash its device signed: other bytes are never written. */
-async function checkFile(meta: Record<string, unknown> | undefined, sha256: string): Promise<string | undefined> {
-  const id = typeof meta?.id === "string" ? meta.id : undefined;
-  const hash = id && signedFileHash(id);
-  if (!hash || sha256 === hash) return undefined;
-  return `refused (file_changed): ${id}'s bytes are not the ones its message was signed with: the file changed on the board since. Nothing was written. Ask your owner for it again.`;
+/**
+ * What a person wrote (a reply, a draft, a quote) goes to one inbox, by its address, and none is searched for it: any
+ * inbox could say that it has the message, and would get the words. For a command that names none: the only one
+ * attached here, else it is asked for.
+ */
+function onlyInbox(): string {
+  const here = Object.keys(boards());
+  if (here.length === 1) return here[0]!;
+  throw new Usage(`Name the inbox it goes to: --board ${here.join(" | ") || "<PREFIX>"}. Nothing was sent.`);
 }
 
-const OPTIONS: SpanOptions = { caller: { name: "alto-cli", version: CLI_VERSION }, send: sendTo, upload, after, checkFile, hint: (code) => (Object.hasOwn(NEXT, code) && !NEXT[code]!.includes("KEY") ? NEXT[code] : undefined) };
+/** An inbox's files are saved by `attachment get` alone (cli.ts), which checks a signed one's bytes. */
+const OPTIONS: SpanOptions = { caller: { name: "alto-cli", version: CLI_VERSION }, send: sendTo, upload, after, noFiles: true, part: attachedFirst, hint: (code) => (Object.hasOwn(NEXT, code) && !NEXT[code]!.includes("KEY") ? NEXT[code] : undefined) };
 
 /** The session's commands that are its workspace's tools; `session`, `session show`, `list` and `move` are the module's. */
-const SESSION_TOOLS = new Set(["start", "say", "rename", "doc", "attach", "detach", "wrap", "reopen", "end"]);
+const SESSION_TOOLS = new Set(["start", "say", "rename", "doc", "attach", "detach", "reopen", "end"]);
 
 /** The agent commands that are the inboxes' tools; the others are this machine's own agent, and `agent <words>` starts one. */
 const AGENT_TOOLS = new Set(["list", "assign"]);
@@ -144,8 +177,8 @@ function unbeaten(argv: readonly string[]): string | undefined {
 }
 
 /**
- * Whether a command line is the module's whatever the Board's files serve: one of its own commands (LOCAL: hook,
- * stream, session, thread, …; but `attachment get`, a tool now, without --temp), `add --message` (addFromSession), help.
+ * Whether a command line is the module's whatever Inbox's files serve: one of its own commands (LOCAL: hook,
+ * stream, session, thread, attachment get, …), `add --message` (addFromSession), help.
  * Told from the words alone, so those commands never touch the network to be routed.
  */
 function moduleOnly(argv: readonly string[]): boolean {
@@ -154,11 +187,11 @@ function moduleOnly(argv: readonly string[]): boolean {
   if (!first || first.startsWith("-")) return false;
   if (first === "session" && second && SESSION_TOOLS.has(second)) return false;
   if (first === "agent" && second && AGENT_TOOLS.has(second)) return false;
-  if (LOCAL.has(first)) return !(first === "attachment" && second === "get") || argv.includes("--temp");
-  return first === "add" && argv.some((a) => a === "--message" || a.startsWith("--message="));
+  if (first === "move") return argv.some((a) => a === "--to" || a.startsWith("--to="));
+  return LOCAL.has(first) || (first === "add" && argv.some((a) => a === "--message" || a.startsWith("--message=")));
 }
 
-const FOOTER = "\nOn this machine too: alto board help lists every command, the ones that aren't tools yet (stream, hook, session, thread, triage, agent, routing, …) with them.";
+const FOOTER = "\nOn this machine too: alto board help lists every command, the ones that aren't tools yet (stream, hook, session, thread, triage, agent, …) with them.";
 
 const UNREACHABLE = "None of your inboxes can be reached now, so nothing was sent. Try again in a minute.";
 
@@ -183,8 +216,41 @@ export async function messageAt(message: string, board?: string, going?: string)
   return { prefix: found.name, task: isTriage(task) ? INBOX : task };
 }
 
-/** `alto board …`: a tool over MCP, or the Board module's command. */
-export async function boardCommand(argv: string[], io: Out): Promise<number> {
+/** The inboxes' own commands, listed after the module's help. */
+export async function inboxCommands(io: Out): Promise<void> {
+  const inboxes = await reachable(boardSpan());
+  if (inboxes) await runSpan(COMMAND, inboxes.span, [], io, OPTIONS);
+  else io.err(UNREACHABLE);
+}
+
+/**
+ * One of the inboxes' tools for a command of the module's. `on`: at that attached inbox's own address alone, `filed`
+ * hearing the task it asks to be put in a session, in place of `after`.
+ */
+export async function inboxTool(argv: string[], io: Out, on?: { board: Attached; filed: (key: string) => void }): Promise<number> {
+  const span: Span = on ? { parts: [partOf(on.board.prefix, on.board.entry)] } : boardSpan();
+  if (!span.root && !span.parts.length) throw new Usage(NONE);
+  const inboxes = await reachable(span);
+  if (!inboxes) {
+    io.err(UNREACHABLE);
+    return 1;
+  }
+  return runSpan(COMMAND, inboxes.span, argv, io, {
+    ...OPTIONS,
+    ...(on && {
+      after: async (_file, result) => {
+        for (const s of (result._meta?.["board/session"] ?? []) as { attach?: unknown }[]) if (typeof s?.attach === "string") on.filed(s.attach);
+      },
+    }),
+  });
+}
+
+/** `alto board …`: a tool over MCP, or the Inbox module's command. */
+export async function boardCommand(line: string[], io: Out): Promise<number> {
+  // A dotted name is the inbox's own tool, but this one: the CLI's command checks a signed file's bytes.
+  // A settings command alone shows them.
+  const shows = (line[0] === "lanes" || line[0] === "internal-names") && (line[1] === undefined || line[1].startsWith("-"));
+  const argv = line[0] === "attachment.get" ? ["attachment", "get", ...line.slice(1)] : shows ? [line[0]!, "show", ...line.slice(1)] : line;
   const listing = !argv.length || (argv.length === 1 && (argv[0] === "--help" || argv[0] === "-h"));
   if (moduleOnly(argv)) return boardModule(argv, io);
   let span = boardSpan();
@@ -205,23 +271,22 @@ export async function boardCommand(argv: string[], io: Out): Promise<number> {
   const { tools } = inboxes;
   if (listing) return runSpan(COMMAND, span, [], io, { ...OPTIONS, footer: FOOTER });
   const name = toolNamed(argv, [...tools].map((name) => ({ name })));
+  // What agents guess for reading a task: `task <KEY>` and `task show <KEY>` are `show <KEY>` (AUI-492).
+  if (!name && argv[0] === "task" && argv[1]) return boardCommand(["show", ...argv.slice(["show", "view", "get"].includes(argv[1]) ? 2 : 1)], io);
   if (!name) return boardModule(argv, io);
   let given = argv;
-  let task: string | undefined;
   if (!argv.includes("--help") && !argv.includes("-h")) {
     const workspace = personalTriage();
     // A lone `-` is the text on stdin, as in the module's commands.
-    given = await withNamedDates(textFromStdin(argv), async () => (workspace ? new WorkspaceClient(workspace, identityOf()).dates() : []));
+    if (name.name === "views.check") {
+      const words = ["check", ...argv.slice(argv[0] === "views.check" ? 1 : 2)];
+      given = ["views", ...viewArgs(parseArgs(words, BOOLEANS), words)];
+    }
+    given = await withNamedDates(textFromStdin(given), async () => (workspace ? new WorkspaceClient(workspace, identityOf()).dates() : []));
     const [command, ...rest] = given;
     const parsed = parseArgs(rest, BOOLEANS);
-    // A message's id names no inbox: the one that has it is asked for first, and the words go to that one alone.
-    const message = command === "reply" ? (flag(parsed, "key") ?? parsed._[0]) : undefined;
-    if (message?.startsWith("m_")) {
-      const board = flag(parsed, "board");
-      const found = await messageAt(message, board);
-      task = found.task;
-      if (board === undefined) given = ["reply", "--board", found.prefix, ...rest];
-    }
+    // The tool takes the rule alone: an inbox's prefix before it would become its first word.
+    if (name.name === "routing.set" && Object.hasOwn(boards(), parsed._[1]?.toUpperCase() ?? "")) throw new Usage(`Name the inbox with --board: ${cmd("routing")} set '<text>' ${shellFlag("board", parsed._[1]!.toUpperCase())}. Nothing was sent.`);
     if (identityOf().agent) {
       const prefixes = span.root ? Object.keys(boards()) : span.parts.map((p) => p.name);
       const moved = movedEndingRefusal(command!, parsed, prefixes);
@@ -232,8 +297,16 @@ export async function boardCommand(argv: string[], io: Out): Promise<number> {
     }
   }
   let reply: string | undefined;
+  let task: string | undefined;
   const code = await runSpan(COMMAND, span, given, io, {
     ...OPTIONS,
+    async alone(tool, args, named) {
+      const message = tool === "reply" && /^m_/i.test(String(args.key));
+      if (!message && tool !== "views.check") return undefined;
+      const board = named ?? onlyInbox();
+      if (message) ({ task } = await messageAt(String(args.key), board));
+      return board;
+    },
     before(file, { tool, args, once }) {
       if (tool !== "reply" || !file.name) return;
       reply = `m_${once}`;

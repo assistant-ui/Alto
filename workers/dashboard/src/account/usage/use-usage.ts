@@ -6,6 +6,7 @@ import { loadCloudAi, onCloudAiChanged } from "../../runtime/capabilities/ai-acc
 import { limitMicros } from "../../../../../packages/ai/src/limits";
 import { listApps } from "../../apps/records/store";
 import { personNow, useAccount } from "../session";
+import { personStore } from "../person-here";
 import { shownName } from "../../../../../packages/protocol/src/shown-name";
 import { myStorage } from "../identity/profile";
 
@@ -27,6 +28,11 @@ const share = (used: number, limit: number) => Math.min(Math.max(1 - used / limi
 const OLD_MS = 5 * 60_000;
 let kept: { who: string; usage: Usage } | undefined;
 let reading: { who: string; done: Promise<void> } | undefined;
+/** What the ring showed last, for it to begin with: no more than that, as the rest is of its day. `left`: as Usage has it. */
+const ring = personStore<Pick<Usage, "left">>("alto:usage-left", (was) => {
+  const { left } = (was ?? {}) as { left?: unknown };
+  return was && (left === undefined || typeof left === "number") ? { left } : undefined;
+});
 const listeners = new Set<() => void>();
 
 async function read(who: string, fresh: boolean): Promise<void> {
@@ -43,6 +49,7 @@ async function read(who: string, fresh: boolean): Promise<void> {
   const lefts = [storage, ...(storage.builds?.used ? [storage.builds] : [])].flatMap((u) => (u.limit === null ? [] : [share(u.used, u.limit)]));
   lefts.push(...apps.map((a) => share(a.spent, a.limit)));
   kept = { who, usage: { storage, spent: ai ? used.reduce((sum, [, a]) => sum + a.spent, 0) : undefined, apps, left: lefts.length ? Math.min(...lefts) : undefined } };
+  ring.keep(who, { left: kept.usage.left });
   listeners.forEach((fn) => fn());
 }
 
@@ -90,4 +97,10 @@ export function useUsage(): Usage | undefined {
     if (who && kept?.who !== who) again();
   }, [who]);
   return who && now?.who === who ? now.usage : undefined;
+}
+
+/** What is left, for the ring: as read, and before that as it was here last. */
+export function useLeft(usage: Usage | undefined): Pick<Usage, "left"> | undefined {
+  const was = ring.use();
+  return usage ?? was;
 }

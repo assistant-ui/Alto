@@ -269,7 +269,7 @@ export class ShellEntry extends WorkerEntrypoint<Env> {
     if (!(await this.ctx.exports.Guest.getByName(known.guest).has(app))) return no;
     const sub = ((await appStore(this.ctx.exports, app).peopleOf([known.guest])) as Record<string, AppPerson>)[known.guest]!.id;
     const { cap } = requester;
-    const token = await mintDbatToken((await this.#dbatKey()).signing, { iss: issuer, aud: requester.did, sub, origin: requester.origin, scope: "app", own: true, ...(cap ? { cap } : {}) });
+    const token = await mintDbatToken((await this.#dbatKey()).signing, { iss: issuer, aud: requester.did, sub, origin: requester.origin, scope: "app", own: true, ...(cap ? { cap, screen: requester.screen } : {}) });
     log("dbat-token", { via: "guest", kind: "app", ...(cap ? { cap } : {}) });
     return { ok: true, token, expires_in: DBAT_TOKEN_S, ...(known.old ? { set: await guestCookie(signing, known.guest) } : {}) };
   }

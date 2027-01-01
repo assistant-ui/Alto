@@ -86,7 +86,7 @@ right panel holds the actions and result.
 
 | Group | Actions |
 |---|---|
-| Text & lists | **Split text** (“1,5 l” and “1,200” stay whole; in a list of numbers, put a space after each comma), **Clean up items** (drops bullets, a list’s numbers and checkboxes, but keeps dates such as “3. Oktober”, “3. OCT”, “29. 12. 2026” and “2026. 12. 29. meeting”), **Remove duplicates**, **Count repeats** (`bread ×2`), **Sort items**, **Limit items** (first or last 1–1,000) |
+| Text & lists | **Split text** (“、”, “，” and “،” count as commas, “；” and “؛” as semicolons; “1,5 l” and “1,200” stay whole; where numbers have both “,” and “，” between them, “，” separates them; in a list of numbers, put a space after each comma), **Clean up items** (drops bullets, a list’s numbers and checkboxes, but keeps dates such as “3. Oktober”, “3. OCT”, “29. 12. 2026” and “2026. 12. 29. meeting”), **Remove duplicates**, **Count repeats** (`bread ×2`), **Sort items**, **Limit items** (first or last 1–1,000) |
 | Filter & change | **Filter items** (keep or remove matches), **Replace text** (plain text, any case), **Format each item** (`Buy {item}`, with `{n}` for its number and `{date}` for the day) |
 | Extract | **Get unchecked tasks**, **Clean links**, **Extract details** (email addresses, `#tags`, `@mentions`, or numbers and prices) |
 | AI | **Ask AI** (an instruction such as “Group by supermarket aisle”) |
@@ -217,6 +217,8 @@ supplied for that run. The examples use no AI.
 
 Each person has one Shortcuts library in Home. Owners and editors can change shortcuts. Viewers can
 run and export them. Statewire shows changes across tabs, and edits to different fields combine.
+If another editor changes what's in a step's row, its open add menu, options menu or choice list
+closes. Check the step and reopen the menu to continue.
 
 The note, the title and the text in steps save when you pause typing or leave the field. **Run** and
 **Export shortcut** use the words in the editor immediately. If someone else changed the same field while

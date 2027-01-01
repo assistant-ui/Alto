@@ -6,6 +6,7 @@ import { LineCounts } from "alto-ui/diff";
 import { errorText } from "alto-ui/error-text";
 import { ErrorLine } from "alto-ui/kit/error-line";
 import { escapes } from "alto-ui/keys";
+import { useSentWords } from "alto-ui/sent-words";
 import { useRef, useState } from "react";
 import { MAX_ANSWER_NOTE } from "../shared/limits";
 import type { Answer, Evidence, Hunch, Miss, Review } from "../backend/src/reviews-schema";
@@ -96,7 +97,7 @@ export function ReviewScreen({ data }: { data: ReviewData }) {
   const { review: r, answers, misses, principles } = data.shown;
   const miss = missTyped ?? keptMiss(r.id) ?? { text: "", principle: "" };
   const missText = miss.text;
-  /** What the missed-hunch field holds now: an add that answers clears only the words it sent. */
+  /** The missed hunch as it is now, for an add that answers. */
   const missNow = useRef(miss);
   missNow.current = miss;
   /** The principle picked, while the menu still offers it: one renamed or gone meanwhile reads and sends as none. */
@@ -107,6 +108,13 @@ export function ReviewScreen({ data }: { data: ReviewData }) {
   const owner = isOwner();
 
   const typeMiss = (next: typeof miss) => (keepMiss(id, next), setMiss(next));
+  const { field: missField, sending: missGoes } = useSentWords<HTMLInputElement>(missText, (text) => typeMiss({ ...miss, text }), (left, was) => {
+    // The principle goes with the words that were sent, unless another was picked since.
+    const { principle } = missNow.current;
+    const next = left ? { text: left, principle: principle === miss.principle ? "" : principle } : undefined;
+    if (keptMiss(id)?.text === was) keepMiss(id, next);
+    setMiss(next);
+  });
 
   /** One tap: the answer is recorded (a disagreement opens the note field); the review is read again. */
   async function answer(h: Hunch, agree: boolean, said: Answer | undefined, note?: string, was?: Was) {
@@ -154,11 +162,11 @@ export function ReviewScreen({ data }: { data: ReviewData }) {
     setMissProblem(undefined);
     // What is sent stays in the field, whatever another window types meanwhile.
     setMiss(miss);
+    const taken = missGoes();
     try {
       await post(`/reviews/${id}/miss`, { text, ...(picked && { principle: picked }) });
       // Kept until here: the answer may be lost, and the same words added again are still one.
-      if (keptMiss(id)?.text.trim() === text) keepMiss(id);
-      if (missNow.current.text.trim() === text) setMiss(undefined);
+      await taken();
       await readAgain(id);
     } catch (e) {
       setMissProblem(errorText(e));
@@ -396,7 +404,7 @@ export function ReviewScreen({ data }: { data: ReviewData }) {
               if (missText.trim().length <= MAX_ANSWER_NOTE) void addMiss();
             }}
           >
-            <Input aria-label="A hunch you had that it missed" placeholder="A hunch you had that it missed" enterKeyHint="done" value={missText} className="h-control-lg" onChange={(e) => typeMiss({ ...miss, text: e.target.value })} />
+            <Input aria-label="A hunch you had that it missed" placeholder="A hunch you had that it missed" enterKeyHint="done" {...missField} className="h-control-lg" />
             <TooLong text={missText} most={MAX_ANSWER_NOTE} />
             <div className="flex gap-2">
               <Select aria-label="Its principle" value={picked} onChange={(e) => typeMiss({ ...miss, principle: e.target.value })} className="h-control-lg flex-1">

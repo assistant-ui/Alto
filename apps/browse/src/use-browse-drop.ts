@@ -88,7 +88,7 @@ export function useBrowseDrop({
     }
     clearInterval(asking);
     goesOn();
-    // Why each failed may be long gone, and didn't always name it: which files failed stays until it is closed.
+    // Why each failed doesn't always name it: which files failed is said too.
     const left = failed.length && files.length > 1 ? [{ id: nextToast(), text: `Not uploaded: ${named(failed)}`, problem: true }] : [];
     setToasts((all) => [...all.filter((t) => t.id !== toast && t.text !== left[0]?.text), ...left]);
     if (!keys.length) return;

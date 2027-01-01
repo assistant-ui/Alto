@@ -48,6 +48,21 @@ export const ESSENTIALS: Record<string, Record<string, readonly Essential[]>> = 
   "04-ai/03-ai-errors": {
     "host/src/host.tsx": [["const ai: AiService = (request) => {", "return echoModel(request);"], "services={{ ai }}"],
   },
+  "02-embedding/04-screens": {
+    "host/src/host.tsx": ["const request = reply({ threadId })", "request.result.then", "allowSave ? page : readOnly", "<ReplyEditor "],
+    "host/src/mail.ts": ["writeBody: tool(", "finishReply: tool(", 'replyPages("/reply.html"', 'screen("/drafts.html"'],
+    "host/src/screen.ts": ["return { path, data,", "canSave: true", "canSave: false"],
+    "app/screens.ts": [["export const screens =", "];"]],
+    "app/open.tsx": [
+      ["export function openDrafts()", "summaries.safeParse("],
+      ["export function openReply()", "reply.safeParse("],
+      'site.call("writeBody"',
+      'await site.call("finishReply"',
+      "const cancel =",
+      "draft.data.canSave",
+    ],
+    "app/mail.tsx": ["<EmailList input=", "<Compose"],
+  },
   "02-embedding/03-error-reports": {
     "host/src/host.tsx": ["forwardErrors={REPORTS}", "onLog={"],
     "host/api/reports.ts": ["const reports = readErrorReports(body);", "if (!reports)"],

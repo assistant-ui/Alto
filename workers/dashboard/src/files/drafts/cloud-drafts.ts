@@ -1,4 +1,4 @@
-import type { GuestClaim, GuestClaimed, GuestDelete, GuestDrafts } from "../../../../../packages/protocol/src/guest-calls";
+import type { GuestClaim, GuestClaimed, GuestDelete, GuestDrafts, GuestRoom } from "../../../../../packages/protocol/src/guest-calls";
 import { takenBack } from "../../platform/cloud/answer-limit";
 import { lostAnswer } from "../../platform/cloud/refusal";
 import { CloudError, cloudJson, readSoon } from "../../platform/cloud/request";
@@ -42,6 +42,9 @@ export async function claimOpen(user: AccountUser): Promise<void> {
     if (e instanceof CloudError && e.code === "guest-claimed") (await import("../../shell/panels/say")).say("Another account already has the drafts made in this browser.", true);
   }
 }
+
+/** Whether the cloud would make a draft for a new visitor from here now. */
+export const roomForDraft = async (): Promise<boolean> => (await readSoon<GuestRoom>("/guest/room")).room;
 
 /** The guest's drafts, as the cloud has them. */
 export const guestDrafts = async (): Promise<NonNullable<GuestDrafts>["drafts"]> => (await readSoon<GuestDrafts>("/guest"))?.drafts ?? [];

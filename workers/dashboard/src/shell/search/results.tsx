@@ -23,7 +23,7 @@ import { openAt, type OpenAt } from "../tabs/opening";
 import { useOthers } from "../../apps/catalog/use-others";
 import { hostsThat, type useFiles } from "../../files/listing/use-files";
 import { docPath, type Doc } from "../../../explore/doc-list";
-import { searchName } from "../../../former-names";
+import { otherWords } from "../../../search-names";
 import { openSettings } from "../settings/open";
 import { type SettingsPane, SETTINGS_FINDS } from "../settings/panes";
 import type { DrawnAt } from "../tabs/live-tab";
@@ -35,6 +35,9 @@ import { folderNames, type HomeFile } from "../../files/listing/entries";
 import { openHomeFile } from "../../files/opening/open-file";
 import { unlisted } from "../../files/listing/tree";
 import { quotedName } from "../../../../../packages/protocol/src/shown-name";
+
+/** Of the apps a guest hasn't added, which all work without an account (useOthers). */
+const NO_ACCOUNT = "No account needed";
 
 /** The most it lists, and a new tab's page: enough to pick from; more of the name finds the rest. */
 export const SHOWN = 50;
@@ -64,7 +67,7 @@ export type Where = { tab: string | OpenAt } | { path: string } | { settings: Se
 const tabOf = (tab: string | OpenAt | undefined): Where | undefined => (tab ? { tab } : undefined);
 
 /** Something found: its kind, its name, what it is (for a file, where), what Enter does in a word, what its preview is a picture of, when not its icon: a file, a guide, an app that has one, and where it goes. */
-export type Hit = { key: string; group: string; name: string; /** One of Alto's own places that has an app's picture: Explore, Library. */ ours?: boolean; /** What a name typed is matched to, when not its name alone. */ finds?: string; ext?: string; within?: string; meta: string; does: string; shows?: { app: string } | { file: HomeFile } | { page: DrawnAt }; icon: { name: string; icon?: string; appKey: string } | IconName; open: () => Promise<Where | undefined> };
+export type Hit = { key: string; group: string; name: string; /** One of Alto's own places that has an app's picture: Explore, Library. */ ours?: boolean; /** What else a name typed finds it by, its own name aside: useFound puts them together. */ finds?: string; ext?: string; within?: string; meta: string; does: string; shows?: { app: string } | { file: HomeFile } | { page: DrawnAt }; icon: { name: string; icon?: string; appKey: string } | IconName; open: () => Promise<Where | undefined> };
 
 /** Whether it is one of Alto's own places or guides, whose name is translated with the page. */
 export const isOurs = (h: Hit) => h.ours || (typeof h.icon === "string" && h.group !== "Agents");
@@ -95,7 +98,8 @@ function useGuides(on: boolean): { guides: Doc[]; coming: boolean; failed: boole
  * there is: some may still be on its way (`waiting`), or not listed (`partly`).
  */
 export function useFound(query: string | undefined, tree: ReturnType<typeof useFiles>) {
-  const signedIn = useAccount().status === "signed-in";
+  const { status } = useAccount();
+  const signedIn = status === "signed-in";
   const storePlace = useStorePlace();
   const phone = useIsMobile();
   const canHide = useTopBarCanHide();
@@ -146,19 +150,19 @@ export function useFound(query: string | undefined, tree: ReturnType<typeof useF
   // By kind, in the order the list has them: files last, as there are the most of them.
   const kinds: Hit[][] = [
     [
-      ...(apps instanceof Error ? [] : apps).filter((a) => a.bundleId !== storePlace.did && !isExploreApp(a.bundleId)).map((a): Hit => ({ ...app, key: `app:${a.id}`, name: a.name, ours: isOurPlace(a.bundleId), finds: searchName(a.name, a.bundleId), meta: a.description && a.description !== a.name ? a.description : "An app.", icon: { name: a.name, icon: a.icon, appKey: a.key }, ...(isOurApp(a.bundleId) && { shows: { app: a.name } }), open: async () => tabOf(await openApp(a.id)) })),
+      ...(apps instanceof Error ? [] : apps).filter((a) => a.bundleId !== storePlace.did && !isExploreApp(a.bundleId)).map((a): Hit => ({ ...app, key: `app:${a.id}`, name: a.name, ours: isOurPlace(a.bundleId), finds: otherWords(a.bundleId), meta: a.description && a.description !== a.name ? a.description : "An app.", icon: { name: a.name, icon: a.icon, appKey: a.key }, ...(isOurApp(a.bundleId) && { shows: { app: a.name } }), open: async () => tabOf(await openApp(a.id)) })),
       // The store, by the names it had too.
-      { ...app, key: "app:store", name: storePlace.name, ours: storePlace.ours, finds: `${storePlace.name} ${STORE.name} App Store`, meta: "Apps to add to Alto.", icon: storePlace, open: async () => ({ path: STORE_PATH }) },
+      { ...app, key: "app:store", name: storePlace.name, ours: storePlace.ours, finds: `${STORE.name} App Store`, meta: "Apps to add to Alto.", icon: storePlace, open: async () => ({ path: STORE_PATH }) },
       { ...app, key: "app:apps", name: "Apps", meta: "Every app, yours and the ones you haven't added.", icon: "grid-view", open: async () => ({ path: APPS_PATH }) },
     ],
-    typed ? others.map((o): Hit => ({ key: `other:${o.did}`, group: "Not added yet", name: o.name, ours: isOurPlace(o.did), finds: searchName(o.name, o.did), meta: o.description || "An app.", does: "Add and open", icon: { name: o.name, icon: o.icon, appKey: o.did }, shows: { app: o.name }, open: async () => tabOf(await o.open()) })) : [],
+    typed ? others.map((o): Hit => ({ key: `other:${o.did}`, group: status === "signed-out" ? NO_ACCOUNT : "Not added yet", name: o.name, ours: isOurPlace(o.did), finds: otherWords(o.did), meta: o.description || "An app.", does: "Add and open", icon: { name: o.name, icon: o.icon, appKey: o.did }, shows: { app: o.name }, open: async () => tabOf(await o.open()) })) : [],
     // A dev app put on the home screen is that app there (an App hit), not a draft, as Home and Developer count it.
     drafts.filter((d) => !promotedApp(d, installed)).map((d) => ({ key: `draft:${d.id}`, group: "App drafts", name: d.name, meta: "A draft in Dev.", does: "Open in Dev", icon: { name: d.name, icon: d.icon, appKey: d.id }, open: async () => ({ path: `/dev/${d.id}` }) })),
     PLACES.filter((p) => (typed || !p.within) && !(p.within === "Customize" && ((phone && NOT_ON_PHONE.includes(p.name)) || (!canHide && p.name === TOP_BAR)))).map(({ key, name, within, meta, glyph, ...to }) => ({ key: `place:${key}`, group: "Settings", name, within, meta, does: "Open", icon: glyph, open: async () => to })),
     typed ? [
-      { key: "place:docs", group: "Help", name: DOCS_NAME, finds: `${DOCS_NAME}, Alto docs, help & docs, documentation guides support`, meta: "Guides for using Alto and building apps.", does: "Open", icon: "book-open-01", open: async () => ({ path: DOCS }) },
-      { key: "place:troubleshooting", group: "Help", name: "Troubleshooting", finds: "Troubleshooting fix a problem", meta: "Find a missing file, check a save or get back into Alto.", does: "Open", icon: "help-circle", shows: { page: `${DOCS}/troubleshooting` }, open: async () => ({ path: `${DOCS}/troubleshooting` }) },
-      { key: "place:whats-new", group: "Help", name: "What's new", finds: "What's new, whats new changelog release notes updates", meta: `What changed in ${PRODUCT_NAME}, day by day.`, does: "Open", icon: "sparkles", open: async () => ({ path: WHATS_NEW_PATH }) },
+      { key: "place:docs", group: "Help", name: DOCS_NAME, finds: "Alto docs, help & docs, documentation guides support", meta: "Guides for using Alto and building apps.", does: "Open", icon: "book-open-01", open: async () => ({ path: DOCS }) },
+      { key: "place:troubleshooting", group: "Help", name: "Troubleshooting", finds: "fix a problem", meta: "Find a missing file, check a save or get back into Alto.", does: "Open", icon: "help-circle", shows: { page: `${DOCS}/troubleshooting` }, open: async () => ({ path: `${DOCS}/troubleshooting` }) },
+      { key: "place:whats-new", group: "Help", name: "What's new", finds: "whats new changelog release notes updates", meta: `What changed in ${PRODUCT_NAME}, day by day.`, does: "Open", icon: "sparkles", open: async () => ({ path: WHATS_NEW_PATH }) },
       ...guides.filter((d) => d.slug !== "troubleshooting").map((d): Hit => ({ key: `guide:${d.slug}`, group: "Help", name: d.title, meta: d.summary, does: "Open", icon: "book-open-01", shows: { page: docPath(d) }, open: async () => ({ path: docPath(d) }) })),
     ] : [],
     sessions.map((s) => ({ key: `session:${s.id}`, group: "Agents", name: s.name, meta: "An agent session.", does: "Open", icon: "robot-01", open: async () => ({ path: `/agents/${s.id}` }) })),
@@ -169,7 +173,7 @@ export function useFound(query: string | undefined, tree: ReturnType<typeof useF
   ];
   // Each kind keeps its own order (Home's for files: the last opened first) until a name is typed, then its best match
   // is first.
-  const found = kinds.flatMap((kind) => (typed ? findByName<Hit>(kind, typed, (h) => h.finds ?? h.name, (h) => h.ext && `.${h.ext}`) : kind));
+  const found = kinds.flatMap((kind) => (typed ? findByName<Hit>(kind, typed, (h) => (h.finds ? `${h.name}\n${h.finds}` : h.name), (h) => h.ext && `.${h.ext}`) : kind));
   const missing = [
     apps instanceof Error && `Couldn't list your apps: ${apps.message}`,
     store.failed && "Couldn't list the apps you haven't added.",

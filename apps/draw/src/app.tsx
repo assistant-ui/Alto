@@ -13,6 +13,7 @@ import { useCanWrite } from "alto-ui/live";
 import { forgetMove, useMoveIn, useMoveSend } from "alto-ui/move-in";
 import { MoveQuestion } from "alto-ui/move-question";
 import { clear, commit, undo, COLORS, EDGE, MAX_POINTS, PEN_COLORS, PEN_SIZES, SIZES, type BoardCommands, type BoardState, type Stroke } from "../shared/board";
+import { notKept, useKeepUnsent } from "../../shared/use-keep-unsent";
 import { MOVE_WORDS, moveOf, type OldBoard } from "./move";
 
 const BOARD_KEY = "draw:board";
@@ -203,8 +204,9 @@ function trace(g: CanvasRenderingContext2D, s: Stroke, k: number, ink: string, f
 }
 
 function Board({ board, kept }: { board: LiveWorker; kept?: Picked["kept"] }) {
+  const unsent = useKeepUnsent<BoardCommands>(board, ({ method }, answer) => (answer || method === "me" ? undefined : {}));
   const [transport] = useState(() => cloudTransport<BoardState, BoardCommands>(board));
-  const { state, getState, commands, invoke, outbox, connection } = useStatewire<BoardState | undefined, BoardCommands>({ transport, optimistic });
+  const { state, getState, commands, invoke, outbox, connection } = useStatewire<BoardState | undefined, BoardCommands>({ transport, optimistic, ...unsent.keeps });
   // Not on an empty board: a command marks the file as used, and New hands out a draft only while it is blank.
   const inked = !!state?.strokes.length;
   useEffect(() => {
@@ -339,7 +341,7 @@ function Board({ board, kept }: { board: LiveWorker; kept?: Picked["kept"] }) {
     const now = Date.now();
     if (now - lastSent.current > 60) {
       lastSent.current = now;
-      void commands.draw({ ...s, points: [...s.points] }).catch(() => {});
+      void notKept<typeof commands>(invoke).draw({ ...s, points: [...s.points] }).catch(() => {});
     }
   };
   const onUp = (e: React.PointerEvent) => {
@@ -409,7 +411,7 @@ function Board({ board, kept }: { board: LiveWorker; kept?: Picked["kept"] }) {
       <Confirm open={!!clearing} onOpenChange={(open) => !open && setClearing(undefined)} title="Clear the board?" action="Clear" onAction={() => void commands.clear(clearing).catch((e: unknown) => flash(errorText(e)))}>
         Every stroke is gone for everyone on it, and Undo can't bring them back.
       </Confirm>
-      <Toasts connection={connection} canEdit={writer} toasts={shownToasts} onClose={(id) => (moved.close(id), setToasts((all) => all.filter((t) => t.id !== id)))} />
+      <Toasts connection={connection} canEdit={writer} toasts={[...unsent.toasts, ...shownToasts]} onClose={(id) => (unsent.close(id), moved.close(id), setToasts((all) => all.filter((t) => t.id !== id)))} />
       <MoveQuestion question={moved.question} />
     </>
   );

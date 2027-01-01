@@ -3,5 +3,5 @@
   "name": "alto",
   "displayName": "Alto",
   "version": "0.1.0",
-  "description": "Puts each conversation on the boards you attached with alto attach: it registers as your agent, starts with the board's guide, and hears the board's news as each turn ends."
+  "description": "Puts each conversation in the inboxes you attached with alto attach: it registers as your agent, starts with the inbox's guide, and hears the inbox's news as each turn ends."
 }

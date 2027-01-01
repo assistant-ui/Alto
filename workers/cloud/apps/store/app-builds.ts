@@ -324,7 +324,7 @@ export class AppBuilds {
       this.#tellUploaded([by]);
     }
     this.#raiseServerFloor(record);
-    log("bundle-stored", { app: did, hash: record.bundleHash.slice(0, 16), version: record.version });
+    log("bundle-stored", { app: did, hash: record.bundleHash.slice(0, 16), version: record.version, screens: record.screens?.length });
     return record;
   }
 

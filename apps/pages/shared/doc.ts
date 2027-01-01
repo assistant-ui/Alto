@@ -21,7 +21,7 @@
 // words, the first row its headings: [["Name","Due"],["Ana","4 March"]]. Its cells are plain too.
 import { pathProblem, SANDBOX, type SandboxFile } from "../../shared/sandbox/files";
 import { revsAfter, unreadBlocks } from "alto-ui/agent-blocks";
-import { markOf, revsOfParts, unreadParts, type Unread } from "alto-ui/as-seen";
+import { leftOf, markOf, revsOfParts, unreadParts, type Unread } from "alto-ui/as-seen";
 import { REACTIONS, TABLE } from "alto-ui/file-rules";
 import { lay, layLine } from "alto-ui/lay";
 import { isOneLine, oneLine } from "alto-ui/one-line";
@@ -125,6 +125,9 @@ export type Page = {
   files: Record<string, string>;
 };
 
+/** What of a page an edit sets whole. */
+type Beside = Omit<Page, "title" | "created" | "author" | "blocks" | "order" | "files">;
+
 /** A page with nothing on it yet, as a new file is. */
 export const emptyPage = (): Page => ({ title: "", icon: "", cover: "", coverMotion: false, pinned: false, parent: "", details: false, look: {}, tags: [], skill: null, created: 0, author: "", blocks: {}, order: [], files: {} });
 
@@ -174,6 +177,11 @@ export type Edit = {
   tags?: string[];
   /** What the skill does and when to use it, which makes the page a skill. Null makes it an ordinary page. */
   skill?: string | null;
+  /**
+   * What the edit sets from `icon` to `skill`, as it was where the change was made. What somebody else changed in it since
+   * stays (BESIDE); without it, the change wins whole.
+   */
+  pageFrom?: Partial<Beside>;
   /** Blocks that are new or changed, whole. A new one goes last unless `place` names it. */
   put?: Block[];
   /** Where blocks go, one after another: after that block, or first (null). One whose `after` is gone stays where it is. */
@@ -309,6 +317,9 @@ export function resolveComment(comments: Comment[], which: string, resolved: boo
   else delete first.resolved;
   return first;
 }
+/** Whether somebody answered in the thread `which` began since the page saw the comments `saw` there (alto-ui/as-seen). */
+export const answeredSince = (comments: Comment[], which: string, saw: unknown): boolean => leftOf(comments.filter((c) => c.parent === which), saw).length > 0;
+
 /** Takes a comment away, and with a thread's first its answers. The ids that went. */
 export function removeComment(comments: Comment[], which: string): string[] {
   const gone = comments.filter((c) => c.id === which || c.parent === which).map((c) => c.id);
@@ -381,6 +392,53 @@ function fileAfter(page: Pick<Page, "files">, edit: Edit, path: string): string 
 
 /** The title after an edit that has one, with what somebody else changed in it since (titleFrom). */
 const titleAfter = (page: Pick<Page, "title">, { title, titleFrom }: Edit): string => (titleFrom === undefined ? title! : layLine(titleFrom, title!, page.title).text);
+
+/** `mine`, where nobody changed it since `from`. */
+const unlessChanged = <T>(mine: T, now: T, from: T): T => (now === from ? mine : now);
+
+/** The page's tags, where `from` was made `mine`: of what somebody else did with them since, only the tags added or taken away here change. */
+export function tagsAfter(mine: string[], now: string[], from: string[]): string[] {
+  if (now.join("\n") === from.join("\n")) return mine;
+  const tags = now.filter((t) => mine.includes(t) || !from.includes(t));
+  return [...tags, ...mine.filter((t) => !from.includes(t) && !tags.includes(t))];
+}
+
+/**
+ * What becomes of each thing an edit sets whole, by what it was where the change was made (`from`, which is `now` where the
+ * edit doesn't say). A page sends what it couldn't up to a day later (useKeepUnsent), over what others did meanwhile: so
+ * a new field of Page doesn't compile before it is said here.
+ */
+const BESIDE: { [K in keyof Beside]: (mine: Exclude<Edit[K], undefined>, now: Page[K], from: Page[K]) => Page[K] } = {
+  icon: unlessChanged,
+  cover: unlessChanged,
+  coverMotion: unlessChanged,
+  pinned: unlessChanged,
+  parent: unlessChanged,
+  details: unlessChanged,
+  // A file still served by a build from before pages had looks says none.
+  look: (mine, now, from) => Object.fromEntries(Object.entries({ ...now, ...Object.fromEntries(Object.entries(mine).filter(([key]) => now?.[key as keyof PageLook] === from?.[key as keyof PageLook])) }).filter(([, to]) => to !== null)),
+  tags: tagsAfter,
+  // What is written in it stays, also where somebody else made it an ordinary page.
+  skill: (mine, now, from) => (now === from || now === null ? mine : mine === null ? now : layLine(from ?? "", mine, now).text),
+};
+const besideIn = (edit: Edit) => (Object.keys(BESIDE) as (keyof Beside)[]).filter((key) => edit[key] !== undefined);
+function besideAfter<K extends keyof Beside>(page: Page, { pageFrom = {}, ...edit }: Edit, key: K): Page[K] {
+  return BESIDE[key](edit[key] as Exclude<Edit[K], undefined>, page[key], Object.hasOwn(pageFrom, key) ? (pageFrom as Page)[key] : page[key]);
+}
+function setBeside<K extends keyof Beside>(page: Page, edit: Edit, key: K) {
+  const after = besideAfter(page, edit, key);
+  if (JSON.stringify(after) !== JSON.stringify(page[key])) page[key] = after;
+}
+
+/** A person's edit, which says what the title and all it sets whole were on `page`, where it doesn't yet. */
+export function fromPage(edit: Edit, page: Page): Edit {
+  const beside = besideIn(edit);
+  return {
+    ...(edit.title !== undefined && { titleFrom: page.title }),
+    ...edit,
+    ...(beside.length && { pageFrom: { ...Object.fromEntries(beside.map((key) => [key, page[key]])), ...edit.pageFrom } }),
+  };
+}
 
 /** What an edit of `files` was made over (Edit.filesFrom), of the page's files as they were. */
 export const filesFrom = (files: Record<string, unknown>, was: Record<string, string>): Record<string, string> =>
@@ -616,6 +674,13 @@ export function readEdit(input: unknown, page: Page): Edit {
     edit[flag] = e[flag];
   }
   if (e.look !== undefined) edit.look = readLook(e.look);
+  // Only compared with, never kept.
+  const before = (typeof e.pageFrom === "object" && e.pageFrom ? e.pageFrom : {}) as Record<string, unknown>;
+  const sort = (value: unknown) => (Array.isArray(value) ? value.every((one) => typeof one === "string") && "tags" : value === null ? "string" : typeof value);
+  const pageFrom = Object.fromEntries(besideIn(edit).flatMap((key) => (Object.hasOwn(before, key) && sort(before[key]) === sort(emptyPage()[key]) ? [[key, before[key]]] : [])));
+  if (Object.keys(pageFrom).length) edit.pageFrom = pageFrom;
+  if (edit.tags && besideAfter(page, edit, "tags").length > MAX.tags) throw new Error(`Someone else has given it tags too. Together they are over ${MAX.tags}.`);
+  if (edit.skill && besideAfter(page, edit, "skill")!.length > MAX.skill) throw new Error(`Someone else is writing what the skill does too. Together it is over ${MAX.skill} characters.`);
   const full = `A page holds at most ${MAX.blocks.toLocaleString("en-US")} blocks.`;
   if (Array.isArray(e.put) && e.put.length > MAX.blocks) throw new Error(full);
   // A page still open from before there were media blocks shows one as words, and sends it back so: the block stays the file it is.
@@ -937,16 +1002,7 @@ export const BLOCKS: Blocks<Block> = {
 export function apply(page: Page, edit: Edit): Set<string> {
   const title = edit.title === undefined ? page.title : titleAfter(page, edit);
   if (title !== page.title) page.title = title;
-  if (edit.icon !== undefined && edit.icon !== page.icon) page.icon = edit.icon;
-  if (edit.cover !== undefined && edit.cover !== page.cover) page.cover = edit.cover;
-  if (edit.coverMotion !== undefined && edit.coverMotion !== page.coverMotion) page.coverMotion = edit.coverMotion;
-  if (edit.pinned !== undefined && edit.pinned !== page.pinned) page.pinned = edit.pinned;
-  if (edit.parent !== undefined && edit.parent !== page.parent) page.parent = edit.parent;
-  if (edit.details !== undefined && edit.details !== page.details) page.details = edit.details;
-  // A file still served by a build from before pages had looks says none.
-  if (edit.look !== undefined) page.look = Object.fromEntries(Object.entries({ ...page.look, ...edit.look }).filter(([, to]) => to !== null));
-  if (edit.tags !== undefined && edit.tags.join("\n") !== page.tags.join("\n")) page.tags = edit.tags;
-  if (edit.skill !== undefined && edit.skill !== page.skill) page.skill = edit.skill;
+  for (const key of besideIn(edit)) setBeside(page, edit, key);
   for (const path of Object.keys(edit.files ?? {})) {
     const text = fileAfter(page, edit, path);
     if (text === undefined) delete page.files[path];

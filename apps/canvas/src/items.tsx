@@ -208,7 +208,7 @@ function Words({ item, editing, ready, onText, onLong, onFit }: { item: Wordy; e
     getSelection()?.removeAllRanges();
     getSelection()?.addRange(all);
     if (resume !== undefined) setWords(el, at.text, [resume, resume]);
-    undo.current = ownUndo(el, WORDS);
+    undo.current = ownUndo<HTMLElement>(el, WORDS);
     return () => {
       // The board's own Undo has these words from here on.
       undo.current?.forget();

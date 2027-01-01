@@ -112,6 +112,8 @@ export interface Call {
    * (AppEntry): with `cap` "viewer". What the platform does for the caller of such a call only reads (CallerTicket.shown).
    */
   shown?: true;
+  /** A method the screen's build lists (screenRefusal). Only that build, `client.hash`, runs it. */
+  screen?: { type: string; action: string; method: string };
   /**
    * A GET or HEAD at a signed URL (atAddress): no user, no token; the
    * signature the LiveWorker asked for lets it in. `exp` is its expiry (epoch seconds), when an event stream ends;

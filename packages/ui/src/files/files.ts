@@ -85,9 +85,10 @@ export function moveTargets(index: Folders, host: string, except?: string | Read
 const appless = (index: FileIndex) => (index as { appless?: true }).appless === true;
 /**
  * Whether the person may move, share and copy a file here: its owner, on a host that keeps names. Its app
- * needn't be on this device. The shell holds the same rule (it refuses the rest); the menus follow it here.
+ * needn't be on this device. Not a draft made without an account (the shell's `guest`, in no SDK type yet): all of it takes one.
+ * The shell holds the same rule (it refuses the rest); the menus follow it here.
  */
-export const ownsFile = (index: FileIndex, f: IndexedFile) => f.role === "owner" && (!f.install || appless(index)) && !!index.hosts.find((h) => h.id === f.host)?.folders;
+export const ownsFile = (index: FileIndex, f: IndexedFile) => f.role === "owner" && !(f as { guest?: true }).guest && (!f.install || appless(index)) && !!index.hosts.find((h) => h.id === f.host)?.folders;
 
 /** Whether the person may rename a file: theirs on a host with names, or a local device file outside a workspace. */
 export const canRename = (index: FileIndex, f: IndexedFile): boolean => ownsFile(index, f) || (f.host === "device" && !f.workspace);

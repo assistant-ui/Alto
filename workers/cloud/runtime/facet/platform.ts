@@ -309,6 +309,7 @@ function wrap(Base, name) {
         // A guest's draft: the rows its constructor may write, before anything can be told (__altoAttach).
         state.may = own(ctx.props, "may");
         state.need = own(ctx.props, "need");
+        state.secrets = own(ctx.props, "secrets");
         state.upgrades = 0;
         sealed = sealCtx(ctx, accept, () => state.room || STORAGE_BYTES, () => (state.room ? undefined : state.full), (what) => {
           const store = current();
@@ -760,7 +761,7 @@ function wrap(Base, name) {
           ? {
               user: who.user,
               roles: IS_ARRAY(who.roles) ? who.roles : [],
-              ...(VIAS.has(who.via) ? { via: who.via } : {}),
+              ...viaOf(who.via),
               ...agentOf(who.agent),
               ...(grant && matches(GRANT_RE, grant) ? { grant } : {}),
             }
@@ -798,7 +799,8 @@ function wrap(Base, name) {
       const was = facetBefore;
       facetBefore = undefined;
       const ended = was && was.nth !== undefined ? { nth: was.nth, rows: was.billed ?? 0, writes: was.writes ?? 0, heard: was.heard ?? 0, busy: was.busy ?? 0, since: was.meter?.since() } : last ? { busy: last.busy, since: last.since } : undefined;
-      return this.#state.most === undefined ? true : { counts: this.#counts(), overran: last?.rows, ...(ended ? { ended } : {}) };
+      const draft = this.#state.most === undefined ? undefined : { counts: this.#counts(), overran: last?.rows, ...(ended ? { ended } : {}) };
+      return { secrets: this.#state.secrets, draft };
     }
     // Why the file may not grow past SMALL_BYTES now (its owner's storage is full), or undefined once it may again.
     __altoFull(why) {
@@ -922,7 +924,7 @@ function wrap(Base, name) {
       if (!fn) return freeze({ [NO_METHOD]: "No method " + method + "." });
       return ran(
         await this.#used(run(
-          { user, roles: Array.isArray(roles) ? roles : [], ...(VIAS.has(via) ? { via } : {}), ...agentOf(agent), ...(typeof ticket === "string" && matches(TICKET_RE, ticket) ? { ticket } : {}) },
+          { user, roles: Array.isArray(roles) ? roles : [], ...viaOf(via), ...agentOf(agent), ...(typeof ticket === "string" && matches(TICKET_RE, ticket) ? { ticket } : {}) },
           () => apply(fn, app, Array.isArray(args) ? args : []),
         )),
       );

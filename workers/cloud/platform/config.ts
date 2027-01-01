@@ -63,8 +63,6 @@ export interface Env extends SealingEnv {
   GUEST_NEW_LIMIT?: RateLimitBinding;
   /** "1": people without an account may make drafts (guest.ts). Anything else: no new ones, and those there are go on. */
   ALTO_GUEST_DRAFTS?: string;
-  /** A secret, set only while drafts are tried on the live cloud before they are switched on: a create that brings it is let in (guest.ts). Once they are on it does nothing. */
-  ALTO_GUEST_TEST_KEY?: string;
   /** Alto's admins and their passkeys (admin-changes.ts adminPasskeys). */
   ALTO_ADMINS?: string;
   /** Who may connect a computer (agentbase.ts mayAddHost). */

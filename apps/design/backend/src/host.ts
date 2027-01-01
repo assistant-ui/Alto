@@ -9,7 +9,7 @@ import { bytes, drawing, duplicate, limits, locate, maxScreenshot, picture as im
 import { parseSource, prepare, syntax } from "../../shared/jsx";
 import { editable } from "../../shared/jsx-serialize";
 import { importedBoard } from "../../shared/paper-layout";
-import { exportJsx } from "../../shared/output";
+import { exportJsx, kitImportNote } from "../../shared/output";
 import { sent } from "../../shared/snapshot";
 import { Store, sheet, type Atomic, type Change, type PageEdit, type Receipt } from "./store";
 import { fromTable } from "alto-ui/from-table";
@@ -200,7 +200,9 @@ const host = resource((store: Store) => {
         parameters: source, annotations: read,
         execute: ({ page, id, offset, revision }) => {
           const design = doc(page);
-          return chunk(exportJsx(design, locate(design, id).node), state.revision, offset, revision);
+          const code = exportJsx(design, locate(design, id).node);
+          const note = kitImportNote(code);
+          return { ...chunk(code, state.revision, offset, revision), ...note && { note } };
         },
       }),
       create_artboard: tool({

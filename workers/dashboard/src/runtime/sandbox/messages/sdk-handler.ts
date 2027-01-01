@@ -5,6 +5,7 @@ import { authorLine } from "../../../apps/catalog/publisher";
 import { backendApp } from "../../backend/app";
 import { uploadedBuild } from "../../backend/builds";
 import { accountNow, loadAccount, personNow } from "../../../account/session";
+import { signIn } from "../../../account/sign-in/sign-in";
 import { CloudError } from "../../../platform/cloud/request";
 import { driveChange } from "../../../files/listing/cloud-cache";
 import { CLOUD, parseLiveWorkerId } from "../../../../../../packages/protocol/src/live-workers";
@@ -32,7 +33,7 @@ import { grantsOf, requestPermission } from "../../permissions/permissions";
 import { outage } from "../../../../../../packages/app-bundle/src/swbn/range";
 import { sdkRequest, mustDeclare, READ_ONLY, type SdkRequestName } from "./sdk-requests";
 import type { ShellRequestReply as Reply } from "../../../../../../packages/sdk/src/page/shell-request-shapes";
-import type { EmbedOf } from "../embeds";
+import type { EmbedOf } from "../../../../../../packages/shell/src/embeds";
 import { opensScreens } from "../app-screen-hosts";
 import { brokerHello } from "../../dbat/shell";
 import { brokerHelloFor } from "../../dbat/remote";
@@ -40,11 +41,12 @@ import type { FrameOf } from "../../../../../../packages/shell/src/dbat";
 import { connectHost, hostOffline } from "../../dbat/connect";
 import { loadHosts } from "../../live-workers/saved-hosts";
 import { wholeCharacters } from "../../../../../../packages/protocol/src/file-names";
+import { SCREEN_ONLY } from "../../../../../../packages/protocol/src/screen-calls";
 import { onShellHost } from "../../../../../../packages/protocol/src/file-host";
 import { eraseAppData } from "../erase";
 import { launchLinks, openShare } from "../../../files/sharing/open-share";
 import { openHomeFile } from "../../../files/opening/open-file";
-import { beginsInPage, signInFrom } from "../../../files/drafts/guest-files";
+import { beginsInPage } from "../../../files/drafts/guest-files";
 import { getTabs } from "../../../shell/tabs/tabs";
 import { moveToHost } from "../../../files/move-to-host";
 import { newOf } from "../../../files/create";
@@ -117,6 +119,15 @@ export async function cloudRequest(
     if (quiet) return quiet;
     throw new CloudError("read-only", READ_ONLY);
   }
+  // A view or locked screen has its own file at most, and an answered card none: neither hears of the app's others, nor
+  // reaches the host of any.
+  const screen = embed?.role === "viewer" ? embed.screen : undefined;
+  if (screen) {
+    const elsewhere = () => msg.to !== undefined && msg.to !== liveFile?.actor && !onShellHost(typeof msg.to === "string" ? msg.to : undefined);
+    if (msg.type === "alto:files-list" || msg.type === "alto:files-recent" ||
+        ((msg.type === "alto:dbat-broker" || msg.type === "alto:dbat-build") && (screen.handled || elsewhere())))
+      throw new CloudError("screen-call", SCREEN_ONLY);
+  }
   const readCurrent = () => (loadCurrent ? loadCurrent() : getApp(app.id).then((a) => a ?? app));
   if (msg.type === "alto:hello") {
     const preflight = msg.preflight === true;
@@ -167,11 +178,11 @@ export async function cloudRequest(
           }
         : {}),
       removed,
-      // A page another app shows (src/runtime/sandbox/embeds.ts): which app, and what is selected there now.
+      // A page another app shows (packages/shell/src/embeds.ts): which app, and what is selected there now.
       // A file's (alto.embedFile) runs as a viewer at most (`role`): @alto-os/sdk caps its own calls with it too.
       ...(embed ? { embedded: { app: embed.by, ...(embed.role ? { role: embed.role } : {}) }, selection: embed.selection.get() } : {}),
       ...(import.meta.env.VITE_APP_SCREENS === "1" && !embed && !picture && opensScreens(app) && { canEmbedData: true }),
-      ...(import.meta.env.VITE_APP_SCREENS === "1" && embed?.screen && { data: embed.screen.hello() }),
+      ...(import.meta.env.VITE_APP_SCREENS === "1" && embed?.screen && { data: embed.screen.hello(), card: embed.screen.card, handled: embed.screen.handled }),
       // DBAT: where this host's broker is (src/runtime/dbat/shell.ts), for the app's own token (backend.token()). A file on
       // another host gets its host's broker only when the app first needs it (alto:dbat-broker): looking it up costs
       // that host a request, and most apps never make a direct call.
@@ -510,7 +521,7 @@ export async function cloudRequest(
       // Read afresh: a tab open since its sign-in ended still holds "signed-in", and would never go sign in.
       // Only from the signed-out state: a frame can't bounce a signed-in user away. Signed in, the app's next call
       // asks the broker again, which asks the host (and the host renews a stale broker cookie).
-      if ((await loadAccount(true)).status === "signed-out") await signInFrom(here, launchLinks.get(here), false);
+      if ((await loadAccount(true)).status === "signed-out") signIn(launchLinks.get(here) ?? `/apps/${here}`, false);
       return {} satisfies Reply<"alto:sign-in">;
     }
     case "alto:check-update": {
@@ -520,7 +531,7 @@ export async function cloudRequest(
     }
     case "alto:dbat-broker":
       // An app's own call to a file on another host, or to its server: that host's broker, framed here the first time.
-      return brokerHelloFor(await callActor(msg.to, liveFile?.actor), picture || embed?.role === "viewer", asks) satisfies Promise<Reply<"alto:dbat-broker">>;
+      return brokerHelloFor(await callActor(msg.to, liveFile?.actor), picture || embed?.role === "viewer", asks, !!screen) satisfies Promise<Reply<"alto:dbat-broker">>;
     case "alto:dbat-connect":
       // An app whose target's host refused its token (login_required, consent_required): "Connect <host>", then its
       // broker again. Only the shell's question and the host's own page: the app learns only whether to ask again.

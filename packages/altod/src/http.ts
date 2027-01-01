@@ -1,5 +1,12 @@
-/** On an agent's call to a file, from toApp alone (it drops a caller's own): the agent's name. */
+/** On an agent's call to a file, from this host alone (toApp drops a caller's own): the agent's name. */
 export const AGENT_HEADER = "x-alto-agent";
+/**
+ * On the owner program's own call to a file, from callFile alone (it drops any other): a secret of this process, so that
+ * no request from outside can carry it. As an x-alto-* header it never reaches the app.
+ */
+export const HOST_CALL_HEADER = "x-alto-host-call";
+/** On a screen's call, from server.ts alone: the build that has to run it (screenRefusal). Any other build refuses. */
+export const SCREEN_BUILD_HEADER = "x-alto-screen-build";
 /** Pinboard's wire REFUSAL_HEADER: each 503 Pinboard mints itself names its reason here. */
 export const REFUSAL_HEADER = "pinned-refusal";
 /** Pinboard's reason when every box slot is taken. */

@@ -1,5 +1,5 @@
 {
-  "description": "Registers each session on the boards attached here (alto attach), tracks its sub-agents as runs and sends heartbeats and presence.",
+  "description": "Registers each session in the inboxes attached here (alto attach), tracks its sub-agents as runs and sends heartbeats and presence.",
   "hooks": {
     "SessionStart": [
       {

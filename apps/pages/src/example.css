@@ -68,7 +68,8 @@
 .sheet.is-project {
   position: relative;
   display: grid;
-  grid-template-columns: minmax(40px, 1fr) minmax(0, 720px) minmax(40px, 1fr);
+  --gutter: 40px;
+  grid-template-columns: minmax(var(--gutter), 1fr) minmax(0, var(--column)) minmax(var(--gutter), 1fr);
   align-content: start;
   box-sizing: border-box;
   max-width: none;
@@ -76,9 +77,6 @@
   padding: 0 0 40vh;
   border-top: 1px solid var(--line);
   background: var(--surface);
-}
-.page[data-wide] .sheet.is-project {
-  grid-template-columns: 40px minmax(0, 1fr) 40px;
 }
 .sheet.is-project > * {
   grid-column: 2;
@@ -141,6 +139,12 @@
 }
 @media (max-width: 720px) {
   .sheet.is-project {
-    grid-template-columns: 16px minmax(0, 1fr) 16px;
+    --gutter: 16px;
+  }
+}
+/* On paper the gutters would narrow the column, and more lines would pass the height the shell printed. */
+@media print {
+  .sheet.is-project {
+    --gutter: 0px;
   }
 }

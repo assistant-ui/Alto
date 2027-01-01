@@ -1,13 +1,14 @@
 import { onPageBack } from "alto-ui/on-page-away";
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useState } from "react";
 import { guestOf, useAccount } from "../../account/session";
+import { draftPages, signIn } from "../../account/sign-in/sign-in";
 import { KEEP } from "./drafts";
 import { DraftBar } from "./save-bar";
-import { DRAFT_GONE, DRAFT_LASTS, GUEST_REFUSED, type Refused } from "../../lib/guest";
+import { DRAFT_GONE, DRAFT_LASTS, DRAFT_LOST, GUEST_REFUSED, type Refused } from "../../lib/guest";
 import { liveFileTitle } from "../livefile/names";
 import type { LiveFile } from "../livefile/records";
 import type { InstalledApp } from "../../apps/records/model";
-import { draftGone, signInFrom } from "./guest-files";
+import { draftGone } from "./guest-files";
 import { ConfirmDialog } from "../../components/home-sheets";
 import { Icon } from "../../components/icon";
 import { ghostButton } from "../../components/button";
@@ -31,6 +32,8 @@ const closedIds = (): string[] => {
 
 /** How often a draft left open is asked about, at most. */
 const LOOK_MS = 10 * 60_000;
+/** And one whose page had no answer from it. */
+const LOST_MS = 10_000;
 
 /**
  * Over the page of a draft made without an account (lib/guest.ts): how long it lasts, or why it couldn't be made, each with
@@ -55,8 +58,15 @@ export function GuestDraft({ id, app, liveFile, shown }: { id: string; app: Inst
     };
   }, [id]);
   // A tab left open for long: its draft may have been deleted meanwhile (workers/cloud/files/guests/guest.ts). Asked as it is looked at again.
-  const [gone, setGone] = useState(false);
+  const [missing, setMissing] = useState<string>();
   const draft = !!liveFile.guest;
+  const gone = draft && !!missing && missing === liveFile.actor;
+  const actor = draft ? liveFile.actor : undefined;
+  useLayoutEffect(() => {
+    if (!actor) return;
+    draftPages.set(id, actor);
+    return () => void draftPages.delete(id);
+  }, [id, actor]);
   useEffect(() => {
     if (!draft || !shown) return;
     let asked = Date.now();
@@ -64,7 +74,7 @@ export function GuestDraft({ id, app, liveFile, shown }: { id: string; app: Inst
     const look = () => {
       if (Date.now() - asked < LOOK_MS) return;
       asked = Date.now();
-      void draftGone(id).then((is) => live && setGone(is), () => {});
+      void draftGone(id).then((actor) => live && setMissing(actor), () => {});
     };
     const stop = onPageBack(look);
     return () => {
@@ -72,7 +82,23 @@ export function GuestDraft({ id, app, liveFile, shown }: { id: string; app: Inst
       stop();
     };
   }, [id, draft, shown]);
-  const keep = () => void signInFrom(id);
+  // Its page had no answer from it: asked at once, whichever tab is in front, as the page may not ask again.
+  useEffect(() => {
+    if (!draft) return;
+    let asked = -Infinity;
+    let live = true;
+    const lost = (e: Event) => {
+      if ((e as CustomEvent<string>).detail !== id || Date.now() - asked < LOST_MS) return;
+      asked = Date.now();
+      void draftGone(id).then((actor) => live && setMissing(actor), () => {});
+    };
+    window.addEventListener(DRAFT_LOST, lost);
+    return () => {
+      live = false;
+      window.removeEventListener(DRAFT_LOST, lost);
+    };
+  }, [id, draft]);
+  const keep = () => signIn(`/apps/${id}`);
   const close = () => {
     setClosed(true);
     try {
@@ -81,7 +107,7 @@ export function GuestDraft({ id, app, liveFile, shown }: { id: string; app: Inst
       // For this visit only.
     }
   };
-  const words = refused ? (draft ? refused.message : `Not saved yet. ${refused.message}`) : gone ? "This draft was deleted. What you see is only in this page." : (liveFile.guest && guest && !closed) ? `Draft. ${DRAFT_LASTS}` : undefined;
+  const words = gone ? "This draft was deleted. What you see is only in this page." : refused ? (draft ? refused.message : `Not saved yet. ${refused.message}`) : (liveFile.guest && guest && !closed) ? `Draft. ${DRAFT_LASTS}` : undefined;
   return (
     <>
       {/* Before the page, which stands before this in the pane. In the layout whichever tab is in front, or the page would change its size with each switch. */}
@@ -92,12 +118,12 @@ export function GuestDraft({ id, app, liveFile, shown }: { id: string; app: Inst
       )}
       {/* In the layout whichever tab is in front, as the line above. */}
       {words && (
-        <div className={noticeLook} role="status" data-guest-draft={refused ? "refused" : gone ? "gone" : "lasts"}>
+        <div className={noticeLook} role="status" data-guest-draft={gone ? "gone" : refused ? "refused" : "lasts"}>
           <span>{words}</span>
           {/* Nor would a sign-in stay without cookies. */}
           {refused?.code !== "guest-cookies" && (
             <button type="button" className={`${ghostButton} max-sm:row-start-2 max-sm:justify-self-start max-sm:-ml-2.5`} onClick={keep}>
-              {refused ? "Sign in" : "Sign in to keep it"}
+              {refused && !gone ? "Sign in" : "Sign in to keep it"}
             </button>
           )}
           {!refused && !gone && (

@@ -1,6 +1,7 @@
 /// <reference lib="webworker" />
 import { COMPANION_RELAY, companionOrigin } from "../config";
 import { agentSource } from "../inject.ts";
+import { EVENT_SOURCE_MARK, eventIds } from "../event-source.ts";
 import { withAgent } from "../page-html.ts";
 import { toResponse, type RemoteMeta, type StoredResponse } from "../store";
 import { NULL_BODY } from "../../../../packages/app-bundle/src/swbn/range";
@@ -12,6 +13,7 @@ declare const self: ServiceWorkerGlobalScope;
 
 const COMPANION_ORIGIN = APP_ORIGIN ? undefined : companionOrigin(self.location.origin);
 const FIREFOX = self.navigator.userAgent.includes("Firefox/");
+const CHROME = self.navigator.userAgent.includes("Chrome/");
 let cachedAgent: { parent: string | null; script: string } | undefined;
 
 /**
@@ -132,12 +134,16 @@ export function text(status: number, body: string) {
  * Hands a request to the page that made it. The Next.js adapter
  * sends route handler requests to the app's server Worker through the backend
  * handle, or runs the server module itself, and model calls to the shell's AI.
- * The response streams back over a MessagePort.
+ * The response streams back over a MessagePort. One that breaks reads as broken,
+ * but to an EventSource (event-source.ts) as ended: then it connects again.
  */
 export async function relayToPage(event: Asker): Promise<Response> {
   const request = event.request;
   const client = event.clientId ? await self.clients.get(event.clientId) : undefined;
   if (!client || client.type !== "window") return text(503, "Alto: only the app's page can reach its server.");
+  const [url, source] = request.url.split(EVENT_SOURCE_MARK);
+  const readIds = source && CHROME ? eventIds() : undefined;
+  let lastId: string | undefined;
   const body = request.method === "GET" || request.method === "HEAD" ? undefined : await request.arrayBuffer();
   const { port1, port2 } = new MessageChannel();
   return new Promise<Response>((resolve) => {
@@ -161,7 +167,8 @@ export async function relayToPage(event: Asker): Promise<Response> {
     const timer = setTimeout(() => finish(text(504, "Alto: the app's page did not answer.")), 60_000);
     const finish = (res: Response) => {
       clearTimeout(timer);
-      if (!settled) resolve(res);
+      // Offline an EventSource gets no answer, as on a site. Chrome and WebKit then try again; a 502 closes it for good.
+      if (!settled) resolve(source && res.status >= 400 && !self.navigator.onLine ? Response.error() : res);
       settled = true;
     };
     request.signal?.addEventListener("abort", () => port1.postMessage({ op: "abort" }), { once: true });
@@ -173,8 +180,12 @@ export async function relayToPage(event: Asker): Promise<Response> {
         const answer = new Response(NULL_BODY.has(status) ? null : stream, { status, statusText: m.statusText, headers: m.headers });
         sending.set(answer, whole);
         finish(answer);
-      } else if (m.op === "chunk" && m.data) controller?.enqueue(new Uint8Array(m.data));
-      else if (m.op === "end") {
+      } else if (m.op === "chunk" && m.data) {
+        const piece = new Uint8Array(m.data);
+        lastId = readIds?.(piece);
+        controller?.enqueue(piece);
+      } else if (m.op === "end" || (m.op === "error" && settled && source)) {
+        if (lastId !== undefined) client.postMessage({ type: "alto:last-event-id", source, id: lastId });
         controller?.close();
         close();
       } else if (m.op === "error") {
@@ -184,7 +195,7 @@ export async function relayToPage(event: Asker): Promise<Response> {
       }
     };
     client.postMessage(
-      { type: "alto:server-fetch", url: request.url, method: request.method, headers: [...request.headers], body },
+      { type: "alto:server-fetch", url, method: request.method, headers: [...request.headers], body, source },
       body ? [port2, body] : [port2],
     );
   });

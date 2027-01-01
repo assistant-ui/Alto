@@ -108,7 +108,7 @@ For new invitations, use a hosted file and `alto.share()` to [choose who can edi
 Save while the person works. Don’t wait for a close event. Frame storage such as IndexedDB is disposable. Other tabs may hold older builds. A file’s durable schema needs its own migration logic on the host.
 
 - `alto.onRestart(fn)` lets you finish saving before an automatic restart. Return `true` only if everything is saved, including open dialogs. Return `false` to ask Alto to try again. If the person chooses **Update**, Alto gives `fn` a moment to save, then updates the app regardless of the answer.
-  - Before a background tab sleeps, Alto calls `fn`. If `fn` returns `false` or is still saving after about a second, the tab stays awake without a prompt. Unsent changes keep it awake even if `fn` returns `true`. Alto checks again after about a minute if the tab is still eligible for sleep.
+  - Alto asks `fn` before a background tab sleeps too. [What else keeps a tab awake](#/app-sdk/updates-and-restarts).
   - When a person closes the tab, Alto runs the same check. For unsent changes, `false` or a save still in progress, it asks whether to close anyway.
 - `alto.restart()` starts a new frame. Save **before** calling it. It skips the listener and doesn’t resolve on success.
 - `alto.onUpgrade(fn)` reports a change from the previous local version label. Cache loss can look like a first visit. `alto.checkForUpdate()` asks Alto to check the feed.
@@ -128,7 +128,7 @@ For permission-aware examples, see [AI and voice](05-ai-and-permissions.md) and 
 
 ## Open a link
 
-Use an ordinary [link](#/app-sdk/window-and-navigation) for a fixed address. In Alto, a click on `<a href="https://example.org/tickets">Tickets</a>` opens the site in a new tab. The app stays where it was. A `mailto:` or `tel:` link uses the person’s mail or phone app if available.
+Use an ordinary [link](#/app-sdk/window-and-navigation) for a fixed address. In Alto, a click on `<a href="https://example.org/tickets">Tickets</a>` opens the site in a new tab. The app stays where it was. A link to one of your app’s own pages that opens in a new tab, such as one with `target="_blank"`, opens the same file on that page. A `mailto:` or `tel:` link uses the person’s mail or phone app if available.
 
 For an address you compute, prepare it before the click. Given a button with `id="tickets"` and an empty `<p role="status"></p>`, try this.
 

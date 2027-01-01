@@ -52,6 +52,7 @@ import { SIG_PARAM, canonicalPath, signPath, signedUrlLifetime } from "../../ide
 import { drop, endable, isLongLived } from "../../platform/streams";
 import { cleanImage, cleanName } from "../../identity/auth/token";
 import { draftFail, fail, json } from "../../answers";
+import { BUILD_CHANGED, screenRefusal } from "../../../../packages/protocol/src/screen-calls";
 import { shellOnlyCall } from "../../../../packages/protocol/src/shell-calls";
 import { cleanText } from "../../../../packages/protocol/src/shown-name";
 import { FileGone, Unreached, type AppFailed } from "./runner-errors";
@@ -87,6 +88,7 @@ import { didFetcher } from "../../identity/did/documents";
 import { inviteNoticeKey, type Invite, type Notice, type Profile } from "../../files/sharing/inbox";
 import { cleanHandle } from "../../../../packages/protocol/src/handles";
 import { log } from "../../platform/log";
+import { OWN_ASSISTANT } from "../../../../packages/app-bundle/src/app-roles";
 import { overFiles } from "../../platform/quota";
 import { urlKey } from "../../identity/keys";
 import { RunnerUpgrades } from "./runner-upgrades";
@@ -132,6 +134,8 @@ class BuildRefused extends Error {
 
 /** The person's access changed between a call's check and the moment the app would have got it (AppRunner #handle). */
 class AccessChanged extends Error {}
+/** The facet that got a screen's call runs another build than the screen: it came while the call waited. */
+class BuildChanged extends Error {}
 
 /** Where the supervisor keeps the file's sign-ins (#signIns), by name. */
 const SIGN_IN = "sign-in:";
@@ -264,6 +268,8 @@ const GUEST_ANSWER_MS = 5_000;
 const today = () => Math.floor(Date.now() / 86_400_000);
 /** What a draft's facet answers as it is attached: what it counted (nth, rows changed, messages, rows billed, `busy` (GuestFacet), since when an event runs that isn't in it), and what the one before left, whoever ended it (`overran`: the rows it was billed as it ended itself). */
 type GuestAttached = { counts: [number, number, number, number, number?, number?]; overran?: number; ended?: { busy?: unknown; since?: unknown; nth?: unknown; rows?: unknown; writes?: unknown; heard?: unknown } };
+/** What a facet answers as it is attached: the revision of the secrets it started with, and of a guest's draft what it counted. */
+type Attached = { secrets?: number; draft?: GuestAttached };
 /** A guest's use of their draft is written down this often at most. */
 const GUEST_SEEN_MS = 10 * 60_000;
 
@@ -828,7 +834,10 @@ export class AppRunner extends DurableObject<Env> {
     await this.#upgrades.followFeeds(call.app);
     const refused = await this.#upgrades.gate(call, isOwner);
     if (refused) return refused;
-    if (!this.#running()!.backend?.classes.includes(meta.className)) {
+    const running = this.#running()!;
+    const otherBuild = call.screen && screenRefusal(running, call.client.hash ?? "", call.screen);
+    if (otherBuild) return fail(otherBuild.error, otherBuild.message, otherBuild.status);
+    if (!running.backend?.classes.includes(meta.className)) {
       return fail("no-class", `This app's backend has no class ${meta.className}.`, 404);
     }
     // The file's MCP server (alto.mcp): /mcp is the platform's. The runtime hands it to the
@@ -836,7 +845,7 @@ export class AppRunner extends DurableObject<Env> {
     // Every spelling of that first segment, and what is under it, is the platform's too: only /mcp itself, in a
     // build that declares it, goes on; nothing reaches fetch() there.
     if (target.call === undefined && (isMcpPath(target.path) || target.path === "/agent")) {
-      const mcp = this.#running()!.mcp === true;
+      const mcp = running.mcp === true;
       if (isMcpPath(target.path) && !(mcp && target.path === "/mcp")) return fail("no-mcp", "This app serves no MCP here (alto.mcp, at /mcp).", 404);
       if (target.path === "/agent" && mcp) {
         if (request.method !== "GET") return fail("method", "GET.", 405);
@@ -872,6 +881,7 @@ export class AppRunner extends DurableObject<Env> {
         const ticket = this.#callerTicket(user, roles[0]!, call);
         const result = await this.#asked((facet) => {
           stillAllowed();
+          if (call.screen && !this.#facetBuild?.endsWith(`:${call.client.hash}`)) throw new BuildChanged();
           return this.#guestTimed(() => facet.__altoRpc(body.method as string, Array.isArray(body.args) ? body.args : [], { user: me, roles, ...(via ? { via } : {}), ...(ticket ? { ticket } : {}) }), isGuest(user) ? JSON.stringify(body.args ?? null).length : 0);
         }).finally(() => ticket && this.#callerTickets.delete(ticket));
         // A method the class doesn't have: the caller's miss, not the app's error (runtime.ts FACET_NO_METHOD).
@@ -882,6 +892,7 @@ export class AppRunner extends DurableObject<Env> {
       } catch (thrown) {
         const e = thrown instanceof Unreached ? thrown.why : thrown;
         if (e instanceof AccessChanged) return access.refused();
+        if (e instanceof BuildChanged) return fail(BUILD_CHANGED.error, BUILD_CHANGED.message, BUILD_CHANGED.status);
         if (e instanceof UpgradeFailed || e instanceof BuildRefused || isRestart(e)) throw thrown;
         return storageFull(e) ?? fail("rpc-error", e instanceof Error ? e.message : String(e), 400);
       }
@@ -1904,6 +1915,12 @@ export class AppRunner extends DurableObject<Env> {
         });
     if (stays) return { notEnded, stays };
     await this.#tellStored({ gone: meta });
+    // Chat's file: what the account keeps of its conversations goes with them. Those of a file made since it went to Trash stay.
+    // A copy that is given up had none.
+    if (!meta.forking)
+      await storageDid(this.ctx.exports, OWN_ASSISTANT)
+        .then(async (chat) => meta.app === chat && (await this.ctx.exports.Workspace.getByName(meta.owner).assistantDeleted({ until: meta.deleted ?? Date.now() })))
+        .catch((e) => log("assistant-chats-kept", { message: e instanceof Error ? e.message : String(e) }));
     this.#fileStorage.saved("attachment", "database");
     this.#blobStore = undefined;
     try {
@@ -2599,8 +2616,7 @@ export class AppRunner extends DurableObject<Env> {
           log("secrets-unreadable", { app: running.did, message: e instanceof Error ? e.message : String(e) });
           return { rev: -1, values: {} };
         });
-      this.#secretsRev = secrets.rev;
-      this.#facetConfig = secrets.values;
+      this.#secretsRead = secrets;
       this.#secretsChecked = checked;
       if (secrets.rev >= 0) {
         this.#secretsTriedRev = undefined;
@@ -2637,7 +2653,7 @@ export class AppRunner extends DurableObject<Env> {
       });
       // With an update due, the constructor has its room too, for this start alone (ROOM_MS).
       const room = this.#updateDue(running) ? this.#updateRoom(running) : 0;
-      return { class: worker.getDurableObjectClass(meta.className, { props: { room, at: Date.now(), ...(isGuest(meta.owner) ? this.#guestStarts() : {}) } }) };
+      return { class: worker.getDurableObjectClass(meta.className, { props: { room, at: Date.now(), secrets: secrets.rev, ...(isGuest(meta.owner) ? this.#guestStarts() : {}) } }) };
     });
     if (!this.#attached) await this.#attach(facet);
     return facet;
@@ -2677,6 +2693,18 @@ export class AppRunner extends DurableObject<Env> {
   }
   /** The app's configuration as that facet got it, in its env. */
   #facetConfig?: Record<string, string>;
+  /** What the last start that was asked for read of them: that facet's, or nobody's, where Cloudflare asked for the start of one that runs on. */
+  #secretsRead?: Secrets;
+  /** The facet's own word, as it is attached, of the revision it runs with. */
+  #hasSecrets(rev: number | undefined) {
+    const read = this.#secretsRead;
+    this.#secretsRead = undefined;
+    if (read?.rev === rev) this.#facetConfig = read?.values;
+    else if (rev !== this.#secretsRev) this.#facetConfig = undefined;
+    // There are others already: its next call finds that out at once (#restartDue).
+    if (read && read.rev !== rev) this.#secretsChecked = 0;
+    this.#secretsRev = rev;
+  }
   #secretsChecked = 0;
   /** Secrets that didn't open: the revision last tried, the wait before trying it again, and when that is. */
   #secretsTriedRev?: number;
@@ -2712,7 +2740,7 @@ export class AppRunner extends DurableObject<Env> {
           full: this.#kv.get<string>("stored-full"),
           ...(isGuest(meta.owner) ? this.#guestInfo() : {}),
         };
-        let answer: true | GuestAttached;
+        let answer: Attached;
         try {
           this.#appStarts = ended;
           answer = await facet.__altoAttach(this.ctx.exports.InstanceApi({ props: { name: this.#name() } }), info);
@@ -2743,12 +2771,13 @@ export class AppRunner extends DurableObject<Env> {
         }
         if (this.#ended !== ended) return;
         // Before the page sends a command again that was too large, and with what it may write from now on.
-        if (typeof answer === "object") {
-          await this.#guestAttached(answer);
+        if (answer.draft) {
+          await this.#guestAttached(answer.draft);
           if (this.#ended !== ended) return;
           await facet.__altoMay(...guestRows(this.#guestAccount()));
           if (this.#ended !== ended) return;
         }
+        this.#hasSecrets(answer.secrets);
         this.#attached = true;
         this.#stopped = false;
         if (this.#kv.get("sockets-until") === undefined) this.#lookLater();
@@ -4624,7 +4653,7 @@ export class AppRunner extends DurableObject<Env> {
     if (this.#lookTimer !== undefined || isGuest(this.#meta()?.owner ?? "")) return;
     this.#lookTimer = setTimeout(() => {
       this.#lookTimer = undefined;
-      if (this.#attached) this.ctx.waitUntil(this.#closeExpired().catch(() => {}));
+      if (this.#spoke()) this.ctx.waitUntil(this.#closeExpired().catch(() => {}));
     }, LOOK_LATER_MS);
   }
   #lookTimer?: ReturnType<typeof setTimeout>;

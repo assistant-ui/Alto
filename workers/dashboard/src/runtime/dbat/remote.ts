@@ -1,7 +1,7 @@
 // A file on another host (one the shell is signed in to) has its own host's broker: framed here the
 // first time an app on such a file asks for a token (brokerHelloFor), found as a site finds it (@alto-os/shell's unstable_dbatBroker:
 // the host's /.well-known/openid-configuration), so the app's calls go to that host with a token of its own too.
-import { brokerHello as hostBrokerHello, brokerNamed, brokerTakesSecrets, nameOnlyWithSecrets, unstable_dbatBroker, type BrokerHello, type DbatBroker as HostBroker, type FrameOf } from "../../../../../packages/shell/src/dbat";
+import { brokerHello as hostBrokerHello, brokerNamed, brokerTakesScreens, brokerTakesSecrets, nameOnlyWithSecrets, saysScreens, unstable_dbatBroker, type BrokerHello, type DbatBroker as HostBroker, type FrameOf } from "../../../../../packages/shell/src/dbat";
 import { fileHost, onShellHost } from "../../../../../packages/protocol/src/file-host";
 import { parseLiveWorkerId } from "../../../../../packages/protocol/src/live-workers";
 import { hostSaved } from "../live-workers/saved-hosts";
@@ -9,7 +9,7 @@ import { clientMetadata } from "../../../client-metadata";
 import { REMOTE_BROKER_PATH } from "./broker-path";
 import { wordAfterSignIn } from "./connect-wait";
 import { shellBroker } from "./shell";
-import { capOfWindow } from "./shown";
+import { capOfWindow, screenOfWindow } from "./shown";
 
 /** The brokers of other hosts framed here, by the host's origin. */
 const remote = new Map<string, HostBroker>();
@@ -22,8 +22,9 @@ export const remoteBroker = (host: string) => remote.get(host);
  * only a host the person added themselves (hostSaved), and only a broker that hands out tokens without asking the
  * person anything. One framed for such a page shows no Allow sheet; the first page that isn't quiet frames it anew,
  * and the person is asked then. `asks`: the frame the answer goes to, which gets its secret at that broker with it.
+ * `screen`: it is a view or locked screen, so only a host whose tokens say which (brokerTakesScreens).
  */
-export async function brokerHelloFor(actor: string | undefined, quiet = false, asks?: FrameOf): Promise<{ dbat?: BrokerHello; signedOut?: boolean }> {
+export async function brokerHelloFor(actor: string | undefined, quiet = false, asks?: FrameOf, screen = false): Promise<{ dbat?: BrokerHello; signedOut?: boolean }> {
   if (onShellHost(actor)) return shellBroker();
   const host = fileHost(actor, location.origin);
   if (!host || missedLately(host) || (retryAfter.get(host) ?? 0) > Date.now()) return {};
@@ -33,6 +34,7 @@ export async function brokerHelloFor(actor: string | undefined, quiet = false, a
     if (!(await hostSaved(parseLiveWorkerId(actor)?.host))) return {};
     if (!remote.has(host)) unasked.add(host);
     if (!(await saidReady(host))) return {};
+    if (screen && !brokerTakesScreens(remote.get(host)!)) return {};
   } else if (unasked.delete(host) && remoteWord.get(host) !== "ready") restartBroker(host);
   const broker = frameRemote(host);
   if (!broker) return {};
@@ -114,6 +116,7 @@ export function frameRemote(host: string): HostBroker | undefined {
   try {
     const broker = unstable_dbatBroker({ host, clientId: me.client_id, redirectUri: me.redirect_uris[0]!, framePath: REMOTE_BROKER_PATH, onReady: () => said("ready"), onSignInRequired: said, onAllowNeeded: (on) => void (unasked.has(host) || allowNeeded(host, on)), shows: capOfWindow });
     nameOnlyWithSecrets(broker, () => unasked.has(host));
+    saysScreens(broker, screenOfWindow);
     remote.set(host, broker);
     framedAt.set(broker, Date.now());
     return broker;

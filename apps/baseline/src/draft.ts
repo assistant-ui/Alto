@@ -41,7 +41,8 @@ export function useDraft(file: string, notes: { id: number; text: string }[] | u
     words,
     onWords(text: string) {
       own.keep(triedKey, undefined);
-      if (text.trim()) own.keep(key, text);
+      // The bar takes the sent words off the start: nothing is typed then, so another window's words, written since, stay.
+      if (text.trim() && (!shown.current.endsWith(text) || (own.kept(key) ?? shown.current) === shown.current)) own.keep(key, text);
       else drop();
       show(text);
     },

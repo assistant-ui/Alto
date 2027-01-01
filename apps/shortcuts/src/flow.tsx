@@ -75,9 +75,11 @@ export function Flow({
       <ol className="steps" aria-label="Actions">
         {steps.map((step, i) => {
           const { title, icon } = actions[step.kind];
+          // Steps have no IDs. Key only the menus by content so a change closes them without interrupting typing.
+          const stepKey = JSON.stringify(step);
           return (
             <li key={i + step.kind}>
-              <Insert index={i} add={add} drop={drop === i} />
+              <Insert key={stepKey} index={i} add={add} drop={drop === i} />
               <div className="card step" tabIndex={-1}>
                 <div className="row">
                   {editable && (
@@ -88,7 +90,7 @@ export function Flow({
                   <Icon name={icon} />
                   <h3>{title}</h3>
                   {editable && (
-                    <Menu align="end" trigger={<IconButton icon={MoreHorizontalIcon} label={title + " options"} />}>
+                    <Menu key={stepKey} align="end" trigger={<IconButton icon={MoreHorizontalIcon} label={title + " options"} />}>
                       <Item icon={ArrowUp02Icon} disabled={!i} onSelect={() => move(i, i - 1)}>
                         Move up
                       </Item>
@@ -105,6 +107,7 @@ export function Flow({
                 <div className="parameter">
                   <Parameter
                     step={step}
+                    stepKey={stepKey}
                     editable={editable}
                     change={(value) => change(without(i, value))}
                     type={(value) => typing.type(without(i, value))}

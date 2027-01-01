@@ -1,7 +1,6 @@
 import { silentAppNames } from "alto-ui/files";
 import { CLOUD, parseLiveWorkerId } from "../../../../../packages/protocol/src/live-workers";
-import { signedOutOf } from "../../runtime/live-workers/saved-hosts";
-import { liveWorkerHosts, type LiveWorkerHost } from "../../runtime/live-workers/hosts";
+import { hostsToList, signedOutOf } from "../../runtime/live-workers/saved-hosts";
 import { listApps } from "../../apps/records/store";
 import type { AppSummary } from "../../apps/records/model";
 import { dropCloudTreeCache } from "./cloud-cache";
@@ -50,40 +49,38 @@ async function treeOf(all: ReturnType<typeof together>, missing: Missing): Promi
   const { apps } = all;
   const [liveFiles, hidden] = await Promise.all([listLiveFiles(), hiddenLiveWorkers()]);
   const trash = trashFiles(apps, all.trash, all.trashElsewhere, all.sessions ?? []);
-  return { ...missing, files: homeFiles(apps, liveFiles, all.actors, { hidden, trashed: new Set(trash.map((t) => t.key)) }, all.others, all.named), folders: all.folders, trash, ...(all.sessions ? {} : { sessionsUnread: true as const }) };
+  return { ...missing, files: homeFiles(apps, liveFiles, all.actors, { hidden, trashed: new Set(trash.map((t) => t.key)), unread: missing.states }, all.others, all.named), folders: all.folders, trash, ...(all.sessions ? {} : { sessionsUnread: true as const }) };
 }
 
 /**
  * Every file, as the Files app lists them: this device's live files and every host's LiveWorkers, without Trash and what was
- * removed from Files; with the hosts' folders and Trash. `hosts`: the ones to ask besides the cloud. `keys`: only these
+ * removed from Files; with the hosts' folders and Trash. `only`: the hosts to ask besides the cloud, by id; every one without it. `keys`: only these
  * files matter, so it waits for none of the cloud's apps but theirs.
  */
-export async function loadFileTree(hosts = liveWorkerHosts(), keys?: readonly string[]): Promise<FileTree> {
-  const apps = await listApps();
+export async function loadFileTree(only?: readonly string[], keys?: readonly string[]): Promise<FileTree> {
+  const [apps, all] = await Promise.all([listApps(), hostsToList()]);
+  const hosts = only ? all.filter((h) => only.includes(h.id)) : all;
   const inCloud = keys?.filter((key) => parseLiveWorkerId(key)?.host === CLOUD);
   const [cloud, ...others] = await Promise.all([inCloud ? (inCloud.length ? cloudWith(inCloud, apps) : undefined) : askCloud(apps).answer, ...hosts.map((h) => listHost(h, apps))]);
   const parts = [...(cloud ? [cloud] : []), ...others].map((value) => ({ host: value.host, value, over: value !== cloud || !cloud.late.size }));
   return treeOf(together(apps, cloud, others), missingOf(apps, parts, cloud));
 }
 
-/** What the hosts have said within a moment, `wait`. `parts`: with the files of the cloud's apps that are in, while others are asked. */
-export async function listedSoFar(parts = true, wait = SO_FAR_MS): Promise<{ listed: ReturnType<typeof together> } & Missing> {
-  const apps = await listApps();
+/**
+ * loadFileTree as far as it is known within a moment, `wait`: `states` has each host whose files aren't all in it. Ask again
+ * for those. `parts`: with the files of the cloud's apps that are in, while others are asked.
+ */
+export async function filesSoFar(parts = true, wait = SO_FAR_MS): Promise<FileTree> {
+  // With the saved hosts in: a listing without one would take its files for gone.
+  const [apps] = await Promise.all([listApps(), hostsToList()]);
   const { cloud, hosts, ended, first, whole } = currentRound(apps);
-  const all = [cloud, ...hosts];
   if (ended === undefined && wait > 0) {
     let timer: ReturnType<typeof setTimeout> | undefined;
     const limit = new Promise<void>((done) => (timer = setTimeout(done, wait)));
     await Promise.race(parts && first ? [whole, first, limit] : [whole, limit]).finally(() => clearTimeout(timer));
   }
   const now = cloud.value ?? (parts ? cloud.now() : undefined);
-  return { listed: together(apps, now, hosts.flatMap((h) => h.value ?? [])), ...missingOf(apps, all, now) };
-}
-
-/** loadFileTree as far as it is known within a moment (listedSoFar): `states` has each host whose files aren't all in it. Ask again for those. */
-export async function filesSoFar(parts = true, wait?: number): Promise<FileTree> {
-  const { listed, ...missing } = await listedSoFar(parts, wait);
-  return treeOf(listed, missing);
+  return treeOf(together(apps, now, hosts.flatMap((h) => h.value ?? [])), missingOf(apps, [cloud, ...hosts], now));
 }
 
 /** Whether an app's files on a host are still being asked for. */
@@ -157,7 +154,7 @@ export function mustAnswer(tree: FileTree, key: unknown): void {
 }
 
 /** The host a file's key names, if it is one besides the cloud. */
-export function hostsOf(key: unknown): LiveWorkerHost[] {
+export function hostsOf(key: unknown): string[] {
   const host = typeof key === "string" ? parseLiveWorkerId(key)?.host : undefined;
-  return liveWorkerHosts().filter((h) => h.id === host);
+  return host && host !== CLOUD ? [host] : [];
 }

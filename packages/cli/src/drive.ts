@@ -150,8 +150,8 @@ export const DRIVE_HELP = `  alto drive [ls] [--all] [--json]
   alto drive rm <file>            Move one of your files to Trash; it is deleted for good after 30 days. To delete it
                                   now, use Delete forever in Trash.
   alto drive restore <file>       Take one of your files back out of Trash (alto drive ls --all lists them).
-  Every drive command takes --host <host> (default: ALTO_SITE, else ${DEFAULT_SITE}) and uses your
-  sign-in there (alto login <host>). Signed in only at its older address, ${OLD_SITE}, it uses that.`;
+  alto drive … --host <host>      Another host than ALTO_SITE, else ${DEFAULT_SITE}, with your sign-in there (alto
+                                  login <host>). Signed in only at its older address, ${OLD_SITE}, it uses that.`;
 
 /** `alto drive …`. */
 export async function driveCommand(given: string[], io: Out): Promise<number> {

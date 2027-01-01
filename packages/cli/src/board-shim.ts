@@ -13,7 +13,7 @@ exec alto board "$@"
 /** The marker line of the shim before the CLI was alto (AUI-1052): such a shim is this CLI's too, and is rewritten. */
 const OLD_SHIM_MARK = "# The board command of the appOS CLI (" + "appos setup): the Board's commands, as " + "appos board runs them.";
 
-/** Whether a file is a board shim alto wrote: this text, or an older one with the same header line. */
+/** Whether a file is an inbox shim alto wrote: this text, or an older one with the same header line. */
 function isShim(file: string): boolean {
   try {
     const mark = readFileSync(file, "utf8").split("\n")[1];
@@ -41,7 +41,7 @@ function shimDir(): string | undefined {
   return dir;
 }
 
-/** Writes the board shim when `board` is free; says what it did, or why not. */
+/** Writes the inbox shim when `board` is free; says what it did, or why not. */
 export function installShim(): { shim?: string; note: string } {
   const taken = onPath("board");
   if (taken && isShim(taken)) {
@@ -59,7 +59,7 @@ export function installShim(): { shim?: string; note: string } {
 }
 
 /**
- * A board shim of this CLI's that still runs appos (written before AUI-1052, which dropped that command): rewritten to
+ * An inbox shim of this CLI's that still runs appos (written before AUI-1052, which dropped that command): rewritten to
  * run alto. Called with every command, as refreshPlugin is; never throws.
  */
 export function refreshShim(): void {

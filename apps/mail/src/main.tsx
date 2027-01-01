@@ -11,6 +11,7 @@ import { ErrorLine, Sidebar, SidebarItem, TextField } from "alto-ui/kit";
 import { GoogleBar, openGoogleApp } from "../../shared/google/sign-in";
 import { gmail } from "../../shared/google/clients";
 import { callDirect, problemOf, type Problem } from "../../shared/direct";
+import { ProblemButton } from "../../shared/problem-button";
 import { ago } from "alto-ui/ago";
 import { useMinute } from "alto-ui/use-minute";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
@@ -40,6 +41,8 @@ function Mailbox({ worker, status, onSettings }: { worker: LiveWorker; status: S
   /** Show more's read in flight, by number: a new list read drops it, so it can't touch another folder's list. */
   const [moreLoading, setMoreLoading] = useState(false);
   const moreRead = useRef(0);
+  /** Why Show more failed, apart from why the list couldn't be read: the next press takes back only this. */
+  const [moreProblem, setMoreProblem] = useState<Problem>();
 
   useEffect(() => {
     let live = true;
@@ -62,6 +65,7 @@ function Mailbox({ worker, status, onSettings }: { worker: LiveWorker; status: S
       let live = true;
       setLoading(true);
       setProblem(undefined);
+      setMoreProblem(undefined);
       moreRead.current++;
       setMoreLoading(false);
       // Why Gmail didn't answer then says nothing about now.
@@ -86,9 +90,11 @@ function Mailbox({ worker, status, onSettings }: { worker: LiveWorker; status: S
   function showMore(q: string, after: string) {
     const mine = ++moreRead.current;
     setMoreLoading(true);
+    setMoreProblem(undefined);
+    // The messages already shown are as old as they were: the next page says nothing newer about them.
     callDirect<Kept<MailList>>(worker, "list", q, { limit: MORE, after })
-      .then((r) => mine === moreRead.current && setList((now) => (now?.query === q && now.after === after ? { ...r, query: q, messages: [...now.messages, ...r.messages] } : now)))
-      .catch((e) => mine === moreRead.current && setProblem(problemOf(e)))
+      .then((r) => mine === moreRead.current && setList((now) => (now?.query === q && now.after === after ? { ...r, query: q, at: Math.min(now.at, r.at), stale: now.stale ?? r.stale, messages: [...now.messages, ...r.messages] } : now)))
+      .catch((e) => mine === moreRead.current && setMoreProblem(problemOf(e)))
       .finally(() => mine === moreRead.current && setMoreLoading(false));
   }
 
@@ -107,6 +113,8 @@ function Mailbox({ worker, status, onSettings }: { worker: LiveWorker; status: S
   const shown = list?.query === query ? list : undefined;
   const after = shown?.after;
   const count = shown?.messages.length;
+  // Show more's is the later of the two.
+  const why = moreProblem ?? problem;
   return (
     <>
       <GoogleBar action={{ label: "Account", run: onSettings }}>
@@ -130,12 +138,8 @@ function Mailbox({ worker, status, onSettings }: { worker: LiveWorker; status: S
               </button>
             ))}
           </div>
-          {(problem || shown?.stale) && <ErrorLine>{shown ? `Last updated ${ago(shown.at)}. ` : ""}{problem?.text ?? shown?.stale}</ErrorLine>}
-          {problem && (
-            <button className={problem.signIn ? "solid-btn" : "muted-btn"} disabled={loading} onClick={() => setAgain((n) => n + 1)}>
-              {problem.signIn ? "Sign in" : "Try again"}
-            </button>
-          )}
+          {(why || shown?.stale) && <ErrorLine>{shown ? `Last updated ${ago(shown.at)}. ` : ""}{why?.text ?? shown?.stale}</ErrorLine>}
+          {why && <ProblemButton problem={why} disabled={loading} onRetry={() => setAgain((n) => n + 1)} />}
           {shown?.skipped?.map((s) => (
             <p key={s.account} className="mail-meta">
               {s.account}: {s.error}
@@ -146,8 +150,8 @@ function Mailbox({ worker, status, onSettings }: { worker: LiveWorker; status: S
               {shown.messages.map((m) => <Row key={m.id} m={m} open={m.id === open} onOpen={(pressed) => ((row.current = pressed), setOpen(m.id))} />)}
             </div>
           )}
-          <p role="status" className={count || (!shown && problem) ? "sr-only" : "mail-status"}>
-            {shown ? (count ? `${count}${after ? " or more" : ""} ${count === 1 ? "message" : "messages"}` : "Nothing here.") : !problem && "Loading…"}
+          <p role="status" className={count || (!shown && why) ? "sr-only" : "mail-status"}>
+            {shown ? (count ? `${count}${after ? " or more" : ""} ${count === 1 ? "message" : "messages"}` : "Nothing here.") : !why && "Loading…"}
           </p>
           {after && (
             <button className="tb" disabled={loading || moreLoading} onClick={() => showMore(query, after)}>

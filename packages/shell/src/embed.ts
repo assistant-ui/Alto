@@ -38,7 +38,7 @@
 //                 Chrome gave this page instead of the app (forwardFramePinch)
 import { ownSandbox, stageBundle, EmbedError, type StageOptions, type TrustStore } from "./copies.ts";
 import { loadApp, loadBundle, type EmbeddedApp, type RemoteSrc, type AppSource } from "./loader.ts";
-import { BASE_FRAME_ALLOW, frameAllow, type FramePermission } from "../../app-bundle/src/swbn/manifest.ts";
+import { BASE_FRAME_ALLOW, frameAllow, screenPathError, type FramePermission } from "../../app-bundle/src/swbn/manifest.ts";
 import { type ColorSchemePreference } from "./color-scheme.ts";
 import { aiBudget, browserSpendStore, pageSpendLimit, serveAiPort, type AiService, type SpendStore } from "./ai.ts";
 import type { SpendLimit } from "../../ai/src/limits.ts";
@@ -83,6 +83,12 @@ export interface PermissionRequest {
 }
 
 export interface EmbedOptions {
+  /**
+   * Experimental. The app page to open, e.g. "/reply.html". Omit to open the app's start page.
+   * The manifest lists screens for discovery. A site that knows a path can open it directly,
+   * even if it isn't listed. The path leaves the app's backend, AI and network access unchanged.
+   */
+  path?: string;
   /**
    * A signed .wbn (URL or bytes), an unsigned .wbn on the embedding page's own origin, or a remote app.
    * Serve the surrounding site over HTTPS, or HTTP on localhost or 127.0.0.1 during development.
@@ -184,7 +190,7 @@ export interface EmbedOptions {
 }
 
 /** What embedApp's handle can change without reloading the app. */
-export type LiveOptions = Omit<EmbedOptions, "src" | "did" | "sandbox" | "spendStore" | "trustStore" | "salt" | "unstable_network">;
+export type LiveOptions = Omit<EmbedOptions, "src" | "did" | "sandbox" | "spendStore" | "trustStore" | "salt" | "unstable_network" | "path">;
 
 export interface Embed {
   /** Replaces the live options, including data and callbacks. */
@@ -217,7 +223,10 @@ export async function stageApp(src: string | URL | ArrayBuffer | Uint8Array, opt
  */
 export function embedApp(iframe: HTMLIFrameElement, options: EmbedOptions): Embed {
   let live: LiveOptions = options;
-  // Check both before anything starts, as in update().
+  const { path } = options;
+  if (path !== undefined && (typeof path !== "string" || screenPathError(path))) {
+    throw new TypeError('Set path to a page in the app, e.g. "/reply.html".');
+  }
   let spendLimit = pageSpendLimit(options.spendLimit);
   let text = dataText(options.data);
   const sealed = options.unstable_network === "none";
@@ -384,6 +393,7 @@ export function embedApp(iframe: HTMLIFrameElement, options: EmbedOptions): Embe
 
   const loader = loadApp(iframe, {
     bundle,
+    path,
     trustStore: options.trustStore,
     sandbox: options.sandbox,
     salt: options.salt,
@@ -506,6 +516,7 @@ export function embedApp(iframe: HTMLIFrameElement, options: EmbedOptions): Embe
       spendLimit = pageSpendLimit(next.spendLimit);
       text = nextText;
       live = next;
+      tools.recheck();
       loader.setColorScheme(next.colorScheme ?? "system");
       // The frame may read the clipboard for as long as it holds the allow it loaded with: a page that stops granting it
       // loads the app again without it, where it was (as alto.restart() does), or, still booting, opens it without.

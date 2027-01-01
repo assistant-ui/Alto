@@ -1,181 +1,121 @@
 import { spawn } from "node:child_process";
-import { mkdtempSync, readFileSync, statSync, writeFileSync, writeSync } from "node:fs";
+import { mkdirSync, mkdtempSync, statSync, writeFileSync, writeSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { plainName, savedName, sentAs } from "./file-name.ts";
 import { BOOLEANS, Usage, flag, has, parseArgs, refuseUnknownFlags, usageIn, type Args } from "./args.ts";
 import { textFromStdin } from "./stdin-text.ts";
 import { SignedOut, auth, bearer, hostOf, isLoopback, loginCommand, saveToken, signIn, signIns, signInAt, userName } from "./auth.ts";
-import { NONE, attached, boardFor, boardLine, boardsFor, fullKey, sameBoardUrl, severalAttached, type Attached } from "./boards.ts";
+import { NONE, attached, boardFor, boardLine, boardsFor, fullKey, sameBoardUrl, type Attached } from "./boards.ts";
 import { BoardClient, Refused, agentAt, agentSays, refusedByCaller, type TaskRead } from "./client.ts";
 import { boards, configDir, dropSessionState, forgetPositions, position, readJson, saveBoards, sessionState, updateSessionState, type BoardEntry } from "./config.ts";
 import { register, registerWith, runHook } from "./hooks.ts";
 import { shellFlag, shellWord } from "./shell.ts";
 import { envHarness, envSession, identityOf } from "./identity.ts";
-import { movedEndingRefusal } from "./moved-ending.ts";
 import { NotFound } from "./mcp/app.ts";
-import { messageAt } from "./mcp/board-app.ts";
-import { serveMcp } from "./mcp.ts";
+import { inboxCommands, inboxTool, linkedInboxes, messageAt } from "./mcp/board-app.ts";
 import { serveChannel } from "./channel.ts";
 import { channelWatch } from "./channel-check.ts";
 import { AGENT_SUBCOMMANDS, launches, mistaken, runAgent, type Setup } from "./agent.ts";
 import { inboxOf, inboxText as waitingText, unreadWhy } from "./agent-inbox.ts";
 import { leave, rename } from "./presence.ts";
 import { addressOf, bareUrl, keepByCliUrl, pageCliUrl, resolveAddress } from "./address.ts";
-import { AntigravityError, antigravityHearing, installAntigravity } from "./antigravity.ts";
+import { antigravityHearing } from "./antigravity.ts";
 import { runAntigravity, runListen } from "./antigravity-wake.ts";
-import { CodexError, installCodex, type CodexInstall } from "./codex.ts";
+import { CodexError } from "./codex.ts";
 import { runCodexWake } from "./codex-wake.ts";
-import { TomlError } from "./codex-toml.ts";
 import { settledSteps } from "./settled.ts";
-import { TRIAGE_LANE, TriageClient, copyId, entriesText, triageClient, personalTriage, savePersonalTriage, sourceOf, type TriageEntry } from "./triage.ts";
-import { WorkspaceClient, actorOfUrl, findWorkspace, workspaceText, type ProjectRef, type WorkspaceInfo } from "./workspace.ts";
-import { compareWorkspaces, exportWorkspace, importWorkspace, markMoved, moveClient } from "./workspace-move.ts";
-import { datesText, startOf as dayStart, withNamedDates, type Moved } from "./dates.ts";
+import { TRIAGE_LANE, triageClient, personalTriage, savePersonalTriage } from "./triage.ts";
+import { WorkspaceClient, actorOfUrl, findWorkspace, workspaceText, type WorkspaceInfo } from "./workspace.ts";
+import { datesText, startOf as dayStart, type Moved } from "./dates.ts";
 import { STAYS_IN_SESSION, citeQuote, sessionName, sessionText, sessionsText, severalOpen, type OpenSession, type Session, type SessionMessage, type SessionView } from "./session.ts";
-import { viewArgs } from "./view.ts";
-import { filePlaces, findAttachment } from "./attachment.ts";
-import { NO_WORKSPACE } from "./places.ts";
-import { readSecret, redact, redactPlaces, redactedText } from "./redact.ts";
-import { COMMAND_KEY, TASK_KEY_PATTERN, type Agent, type DocumentResponse, type LogEntry, type Message, type Step, type Task } from "./protocol.ts";
-import { DEFAULT_ROUTING, ROUTING_TEMPLATES, rulesText } from "./routing.ts";
+import { findAttachment } from "./attachment.ts";
+import { NO_WORKSPACE, said } from "./places.ts";
+import { readSecret, redact, redactedText } from "./redact.ts";
+import { TASK_KEY_PATTERN, type Agent, type DocumentResponse, type LogEntry, type Message, type Step, type Task } from "./protocol.ts";
+import { DEFAULT_ROUTING, ROUTING_TEMPLATES } from "./routing.ts";
 import { startOf } from "./prompts.ts";
 import { newEvents, stream } from "./stream.ts";
 import { stoppedBy } from "./wake.ts";
 import { NOT_NEEDED, SKILL_STARTED, connectPrompt, connectStart, durationMs, hearingOf, listening, pausedLine } from "./connect.ts";
 import { claimPluginStream, pluginStreamAlive, streamAlive } from "./listening.ts";
-import { alto, edition, cmd } from "./edition.ts";
+import { cmd } from "./edition.ts";
 import { joinedOf, markJoined, pluginOf, saveNamed } from "./join.ts";
-import { OneBoard, printable, runAcross, runOnBoard, saidLine, type Effects } from "./remote.ts";
-import { CLI_VERSION, forgetHeard, isUpdateRequired, movedLine, nudgeLine, updateLine, waitForUpdate } from "./update.ts";
-import { autoUpdate, cliName, newsLine, selfUpdate } from "./self-update.ts";
-import { INBOX, NEXT, UNVERIFIED_ASK, clip, inTriage, triageText, isTriage, memberName, projectPath, resolveProject, stepText, threadText, type Check } from "./text.ts";
-import { plainPasted } from "./pasted.ts";
+import { printable, saidLine } from "./printable.ts";
+import { CLI_VERSION, isUpdateRequired, updateLine, waitForUpdate } from "./update.ts";
+import { cliName, selfUpdate, startUpdate } from "./self-update.ts";
+import { INBOX, NEXT, UNVERIFIED_ASK, clip, inTriage, triageText, isTriage, memberName, quotedText, threadText, type Check } from "./text.ts";
 import { CODE_USAGE, commandText, devicesText, findDevice, pairCommand, pairText, tellPaired, unpairCommand } from "./pairing.ts";
 import { answerOf, byAgent, checkAgentMessage, checkEcho, checkMessage, checkOf, checkSessionMessage, checking, inPerson, pairedKeys, signedFileHash, unverified } from "./trust.ts";
 import { normalCode, sha256 } from "./signing.ts";
 
-/** The package's version (package.json), as `board version` and `board mcp` give it. */
+/** The package's version (package.json), as `board version` gives it. */
 const VERSION: string = CLI_VERSION;
 
-/** `board update` in the help: the Board CLI's, from its boards; the Alto CLI's, from the Alto site (edition.ts). */
-const UPDATE_HELP = alto()
-  ? `  board update                     The same as alto update: install the Alto CLI the Alto site serves, when it is
-                                   newer than this one and a signed release; never an older one.`
-  : `  board update                     Install the newest board CLI an attached board serves (each Board build serves its
-                                   own), when it is newer than this one; never an older one. The CLI does this itself,
-                                   in the background, at most once an hour and when board agent starts, and the next
-                                   command says so in one line: board updated to <version>. BOARD_AUTO_UPDATE=0 turns
-                                   that off. Only npm's global install updates itself; a checkout's CLI updates with
-                                   git pull and packages/cli/scripts/install.sh.`;
 
-/** How a session joins, in the help: with the board plugin, by board connect; with the Alto CLI's, from its start (join.ts autoJoin). */
-const JOIN_STREAM_HELP = alto()
-  ? "With the alto plugin every session's monitor follows the board from the session's start."
-  : `In a session that hasn't joined (${cmd("connect")}) the plugin's\n                                   monitor waits quietly, and follows the board once it joins.`;
-const JOIN_HELP = alto()
-  ? `                                   With the alto plugin every session is on the board from its start, without this:
-                                   its hooks act for it until board leave, and in Claude Code the plugin's monitor
-                                   brings the events.`
-  : `                                   With the board plugin in the session (on for every session, and quiet until one
-                                   joins), this is how a session joins: its hooks act for it from then on, also at its
-                                   resumes, until board leave. In Claude Code the plugin's monitor brings the events, and
-                                   the session is told to start it with the skill board:connect (/board:connect, which
-                                   runs board connect --monitor); in Codex and Antigravity the plugin's Stop hook hands
-                                   it its news.`;
+export const HELP = `board: read and write an inbox, follow its events, register this session on it.
 
-export const HELP = `board: read and write a board, follow its events, register this session on it.
-
-Sign-in and boards
+Sign-in and inboxes
   board login [<url>] | logout [<url>] | whoami [<url>]  [--board <PREFIX>]
-                                   Sign in with a board's host (the URL names it). Without one, every sign-in kept
-                                   here: each attached board's host, and each other host or app (on a personal host)
-                                   signed in here; login then only those with no sign-in yet. --board: that board's
+                                   Sign in with an inbox's host (the URL names it). Without one, every sign-in kept
+                                   here: each attached inbox's host, and each other host or app (on a personal host)
+                                   signed in here; login then only those with no sign-in yet. --board: that inbox's
                                    host alone. whoami: who you are on each.
   board attach <url> [--name <name> --prefix <PREFIX>] [--routing-template personal|assistant-ui] [--pair <code>]
-                                   Attach a board (the URL is in its "Connect an agent" dialog), or by its file's
+                                   Attach an inbox (the URL is in its "Connect an agent" dialog), or by its file's
                                    address in Alto (https://<host>/<handle>/<folders>/<name>), or its page's URL
-                                   from the address bar (https://<host>/a/<app>/<id>). A new board is set up
+                                   from the address bar (https://<host>/a/<app>/<id>). A new inbox is set up
                                    with --name and --prefix. Signs you in first when needed. Your own workspace (its
-                                   Triage and sessions) comes too, where the host lists one and none is attached here.
+                                   sessions) comes too, where the host lists one and none is attached here.
                                    --pair <code>: finds the device that showed it, as board pair does (the Connect
                                    dialog puts its own device's code here).
-  board boards [--json]            The boards attached here, by prefix and name (--json: each one's URL too, the
-                                   board's own, which a rename or a move of its file doesn't change).
+  board boards [--json]             The inboxes attached here, by prefix and name (--json: each one's URL too, the
+                                   inbox's own, which a rename or a move of its file doesn't change).
   board detach <PREFIX>
   board pair <code> [--name <name>]
-                                   Finds one of your devices by the code its Board page shows (the menu, This device)
+                                   Finds one of your devices by the code its Inbox page shows (the menu, This device)
                                    and prints the command that pairs it with this machine: sudo <node>
                                    <harness-launcher's bin.js> run pair <code> --key <key> --name <name>, by absolute
                                    paths, which you run yourself.
                                    From then on your words reach your agent as yours only when a device paired here
-                                   signed them; any other message the board says is yours is marked unverified. The
-                                   key comes from your boards and is shown only when it hashes to the code.
+                                   signed them; any other message the inbox says is yours is marked unverified. The
+                                   key comes from your inboxes and is shown only when it hashes to the code.
   board devices [remove <code>] [--json]
                                    The devices paired here (harness-launcher's /etc/harness-launcher/paired-keys.json,
                                    or harnessd's /etc/harnessd/paired-keys.json while that isn't there), each with its
                                    code; remove: prints the command, with sudo, that unpairs one no longer trusted
                                    from the list it is on.
-  board routing [show]             Each board's rule for which new work it takes.
-  board routing set <PREFIX> (<text> | --file <path> | --template <name>)
-                                   Its owner sets it, or their own agent for them (unless they turned "My agent can
-                                   change settings for me" off in Settings).
-  (The board's own commands below: its setup, name, members, capabilities, internal names and lanes.)
+  (The inbox's own commands below: its setup, name, members, routing rule and lanes.)
 
-Read (and the board's own commands below: its tasks, a task, its log, presence, Bosun's alerts)
+Read (and the inbox's own commands below: its tasks, a task, its log, presence, Bosun's alerts)
   board thread <KEY> [--board <PREFIX>] [--json]
-                                   A task's conversation (TRIAGE: the board's Triage), each message with its id, author,
+                                   A task's conversation (TRIAGE: the inbox's Triage), each message with its id, author,
                                    time, whole text and files (their ids, for board attachment get). Your owner's words
                                    are checked here against the devices paired here: one no paired device signed says
                                    it is unverified.
-  board triage [--all] [--board <PREFIX>] [--json]
-                                   Your own Triage's entries waiting to be placed (--all: placed ones too, with where they
-                                   went), then the messages still in every attached board's Triage, oldest first: board,
-                                   id, time, author, first line. A board that can't be read says why; the others still
-                                   list. board thread TRIAGE --board <PREFIX> has a message whole.
-  board triage attach <url> | detach
-                                   Your own Triage, one per person beside your boards: what you write lands there first,
-                                   and your agent places it (board place). Only you read it.
-  board triage add <text> [--file <path>[,<path>…]] [--source typed|phone|pebble|voice|slack|cli]
-                                   A new entry in Triage (a note from your phone, a script), with files if given
-                                   (the text may then be left out). Placing it copies its files to the board.
-  board triage remove <entry id>   An entry out of Triage for good (a test, a mistake); a copy placed on a board stays.
-  board workspace [attach [<url>] | link <PREFIX> | unlink <PREFIX>] [--json]
-                                   Your workspace: one file that links the boards you work across and holds Triage.
-                                   attach: it, its Triage and every board it links, in one step (each board signs in as
+  board triage [--board <PREFIX>] [--json]
+                                   The messages still in every attached inbox's Triage, oldest first: inbox, id, time,
+                                   author, first line. An inbox that can't be read says why; the others still list.
+                                   board thread TRIAGE --board <PREFIX> has a message whole.
+  board workspace [attach [<url>] | detach | link <PREFIX> | unlink <PREFIX>] [--json]
+                                   Your workspace: one file that links the inboxes you work across and holds your
+                                   sessions. attach: it and every inbox it links, in one step (each inbox signs in as
                                    board attach does; without a URL, the workspace attached here). link: an attached
-                                   board into it; unlink: out of it (its tasks stay where they are). Alone: its boards,
+                                   inbox into it; unlink: out of it (its tasks stay where they are). Alone: its inboxes,
                                    and which are attached here.
-  board workspace export <dir> [--from <url>] | import <dir> --to <url> | compare <url> <url>
-                  | moved --to <url> [--from <url>] | moved --clear [--from <url>]
-                                   Your workspace moved to another host, nothing lost: export writes every table's rows
-                                   and every file into <dir>, counted and hashed; import puts them into an empty
-                                   workspace, which checks each table and file before it opens; compare checks two.
-                                   moved marks the old one (the attached one without --from): it then refuses all but
-                                   its info and export and names the new one, which the Board page, this CLI and nomOS
-                                   follow; --clear takes the mark off. Every id, position and the lane's seqs stay.
-  board project link <BOARD>:<project> <BOARD>:<project>… | unlink <BOARD>:<project>… | links [--json]
-                                   Projects on different boards of your workspace as one (LIFE:Alto AUI:Alto; a
-                                   project by its name or path, Customers/Athena). Kept in your workspace, and only
-                                   listed here: the Board page goes by category now and shows no projects. Each board
-                                   keeps its own, and nobody else sees the link. unlink: each on its own again. links:
-                                   every link.
-  board project rename <BOARD>:<project> <new name>
-                                   A project's new name on its board (AUI:Docs Handbook). It keeps its place, its
-                                   sub-projects, its lane, its links and every task in it: tasks name it by its id.
   board dates [list] [--json] | set <name> <YYYY-MM-DD> [--why <text>] | remove <name>
                                    Named dates (in your workspace): a day named once ("Back from the trip") that snoozes and
                                    time waits follow: board snooze <KEY> --until '<name>' (or @<name>; step add|edit
                                    --until too). set: a new one, or one moved: every open snooze or wait that follows it
-                                   on your boards moves with it, and each task's agent is asked to check it still holds.
+                                   in your inboxes moves with it, and each task's agent is asked to check it still holds.
                                    --why: what it is ("an estimate: not booked yet"). remove: what followed it
                                    keeps its time as a plain date.
   board session [show [<id> | --session <id>] | list] [--json]
                                    Your sessions (in your workspace): each a stretch of focused thinking with its own
-                                   thread and the tasks it holds from any board. Several can be open at once, a tab of
+                                   thread and the tasks it holds from any inbox. Several can be open at once, a tab of
                                    your owner's page each. Its owner's messages there stay there: answer them there, and
-                                   never move them (board session move and board place refuse). One that asks for work:
-                                   board add '<title>' --message <its id> --session <id> files the task (the board's add
+                                   never move them (board place refuses). One that asks for work:
+                                   board add '<title>' --message <its id> --session <id> files the task (the inbox's add
                                    flags as ever), its description opening with their words quoted, when, and a link
                                    back; the session shows your reply under the message, "started <task>", its status
                                    live, and the task joins the session.
@@ -184,7 +124,7 @@ Read (and the board's own commands below: its tasks, a task, its log, presence, 
                                    Every command below takes --session <id>, the session it is for (a session.message
                                    event names it). Without it: the one open; with several open it is refused, listing
                                    them, and nothing is written.
-                                   Its writes (start, say, rename, doc, attach, detach, wrap, reopen, end) are the
+                                   Its writes (start, say, rename, doc, attach, detach, reopen, end) are the
                                    workspace's tools: board session <word> --help describes each. board add puts what
                                    it files in the session --session names, else in your owner's current one: the one he
                                    wrote in last, if within the hour (none: no session). --no-session: none.
@@ -195,45 +135,33 @@ Read (and the board's own commands below: its tasks, a task, its log, presence, 
                                    saved as "file", with its ending where it is one of those, a text's or a document's.
                                    Never overwrites without --force. --temp: into a new temporary folder, no name kept:
                                    "file" and that ending. Without --board it looks in your workspace (its session
-                                   thread's and Triage's files) first, then on each attached board; --board TRIAGE: your
-                                   workspace alone.
+                                   thread's files) first, then in inboxes attached here, then in other inboxes your
+                                   workspace links. --board <PREFIX> asks one inbox. --board TRIAGE asks only
+                                   your workspace.
 
-Write (and the board's own commands below: file, claim, start and finish a task; its steps, phase, ending and fields)
-  board redact <message id> --text-file <path>|- [--board <PREFIX> | --board TRIAGE]
+Write (and the inbox's own commands below: file, claim, start and finish a task; its steps, phase, ending and fields)
+  board redact <message id> --text-file <path>|- --board <PREFIX>|TRIAGE
                                        A secret pasted into a message by mistake (a token, a sign-in code), taken out
-                                       of every copy the board keeps (the workspace's, for a session's message): it
+                                       of every copy the inbox keeps (the workspace's, for a session's message): it
                                        reads [redacted] there, in its earlier versions, in replies quoting it, on the
                                        lane and in the logs. The secret comes from the file, or stdin (-), never the
                                        command line, and is never printed. The message stays, marked; its task's log
-                                       says a secret went. The board's owner, or their own agent. Never undone.
-  board place <message id> <KEY> | --new [<title>]   [--with <id,id…>] [--alone]
-                                       Move a message (with what answers it) into a task's conversation, or into a new
-                                       task's (In progress, its title given or taken from the message). Its id, author,
+                                       says a secret went. The inbox's owner, or their own agent. Never undone.
+  board place <message id> <KEY> [--board <PREFIX>]
+                                       Move a message (with what answers it) into a task's conversation. Its id, author,
                                        time and files go along; "Moved to …" stays where it was. A task of another
-                                       attached board takes your owner's own message (and --with more of theirs) with
-                                       copies of its files; answers to it stay. On a board others are on too, a voice
-                                       note goes as its words only: its recording stays here, on the "Moved to …" line.
+                                       attached inbox takes your owner's own message with copies of its files; answers to
+                                       it stay. In an inbox others are on too, a voice note goes as its words only: its
+                                       recording stays here, on the "Moved to …" line. For new work, board add first.
                                        A message of a session isn't placed: it stays there (board add --message cites it).
-  board place <message id> --session [<session id>] [--with <id,id…>] [--board <PREFIX>]
-                                       Your owner's own message in a task's conversation that belongs in their open
-                                       session (a session question on the wrong card), into its thread, with --with more
-                                       of theirs: its id, time and files go along, it comes in at the end, and "Moved to
-                                       the session" stays where it was. Answers to it stay. No session open: refused;
-                                       several open: name one (--session <id>).
-  board place <entry id> <KEY> | --new [<title>] [--board <PREFIX>] [--text <words>]
-                                       An entry of your own Triage onto a task of any attached board: posted there as its
-                                       owner's own words, at the time they were written. --text: the board gets these
-                                       words (the private parts taken out); the original stays only in Triage.
-  board place --back <entry id>        Move back: the board's copy of a placed entry is deleted ("Message deleted"
-                                       there) and the entry waits in Triage again. Sent as you, in person.
-  board move <KEY> --to <PREFIX>       Move a task to another attached board, whole: there it has its steps (each with
+  board move <KEY> --to <PREFIX>       Move a task to another attached inbox, whole: there it has its steps (each with
                                        its age and runs), its log, its conversation (with copies of its files) and its
                                        project; here it is gone, and its key points to the new one (a read or a write of
-                                       it says where it went). To a board others are on, a voice note goes as its words
+                                       it says where it went). To an inbox others are on, a voice note goes as its words
                                        only; its recording stays here. A step whose PR merged or closed already (read
                                        with gh) arrives closed. The owner's own agent moves the owner's own task for them
-                                       when they own both boards (unless they turned "My agent can change settings for
-                                       me" off in Settings). Any other agent asks its person once ("Move to <board>?"),
+                                       when they own both inboxes (unless they turned "My agent can change settings for
+                                       me" off in Settings). Any other agent asks its person once ("Move to <inbox>?"),
                                        and their Move on the task's page does it. Refused while a step's run is live, or
                                        for an approval the host holds. The same command again finishes a stopped move
                                        and makes nothing twice.
@@ -241,17 +169,17 @@ Write (and the board's own commands below: file, claim, start and finish a task;
                                        Several at once (at most 30): any other agent asks its person once, one ask
                                        naming them all, whose Move all moves each; a person (or the owner's own agent, as
                                        above) moves each now, and one that fails is reported while the rest still move.
-                                       (Into a phase, board move <KEY> backlog|…, is the board's own command.)
+                                       (Into a phase, board move <KEY> backlog|…, is the inbox's own command.)
 
 Events
   board stream [--from <seq>|now] [--board <PREFIX>] [--json] [--for <time>]
-                                   Follow events: one JSON array per line, nothing else. The board plugin's monitor runs
+                                   Follow events: one JSON array per line, nothing else. The inbox plugin's monitor runs
                                    it for the whole session and keeps its place: an agent never starts one itself, but
-                                   as board connect says. ${JOIN_STREAM_HELP} --for 29m (or 90s, 1h): it ends after that long, before a
+                                   as board connect says. With the alto plugin every session's monitor follows the inbox from the session's start. --for 29m (or 90s, 1h): it ends after that long, before a
                                    watch's limit (Claude Code's Monitor: 30 minutes), and on any other exit too, with a
                                    last line {"kind":"paused"} that says where it stopped and the command that goes on
                                    from there (next). Without --board, --from or --json it follows what is attached here
-                                   as that changes: a board or your workspace attached later too, and with none yet
+                                   as that changes: an inbox or your workspace attached later too, and with none yet
                                    it waits for one. --json: for a program that keeps its own position: each event
                                    whole on its own line, from --from (else the head); no position saved, no heartbeat;
                                    with --for it ends at its time too, without the paused line.
@@ -259,35 +187,33 @@ Events
                                    step it quotes (step: its number, asked: what it asked), its files (files: id,
                                    name, type, size; open one with board attachment get <id>) and the mode its author
                                    picked (mode: listen, suggest or build; its text starts with what that asks).
-                                   With Triage attached (and no --board or --from), its new entries come too
-                                   (board INBOX, type inbox.entry), each whole, to be placed with board place.
-                                   --board TRIAGE: your workspace's Triage alone (with --from, a seq of its lane).
-                                   A board it can't reach (refused, full, signed out, down) is tried again until it
+                                   With your workspace attached (and no --board or --from), your sessions' messages come
+                                   too. --board TRIAGE: your workspace's lane alone (with --from, a seq of it).
+                                   An inbox it can't reach (refused, full, signed out, down) is tried again until it
                                    answers, the others followed meanwhile; after 5 minutes a line says so ({"kind":
                                    "down"}, with why), and another when it is back ({"kind": "back"}). Not with --json.
                                    As the plugin's monitor (no --board, --from or --json): with BOARD_MONITOR=off it ends
                                    at once, and with INBOX_CHANNEL=on (board agent --channels) it waits quietly for the
-                                   session, which hears the board through the channel. board monitor: the same.
-                                   With BOARD_HEARS=off it is a copy: the same rows, and the board never counts it as
+                                   session, which hears the inbox through the channel. board monitor: the same.
+                                   With BOARD_HEARS=off it is a copy: the same rows, and the inbox never counts it as
                                    the agent hearing it (a host's record of the lane while the agent hears it itself).
   board events [--wait <seconds>] [--since <seq>] [--board <PREFIX>] [--save]
                                    What is new, once: from the agent's saved position (or --since). It leaves the
                                    position where it is, so a look never moves where board stream goes on from;
                                    --save moves it past what it printed (for an agent with no stream running).
-                                   With your workspace attached (and no --board or --since), its Triage's entries and
-                                   your session's messages come too, as in board stream. A board that can't be read
+                                   With your workspace attached (and no --board or --since), your session's messages
+                                   come too, as in board stream. An inbox that can't be read
                                    (refused, signed out, unreachable) says why on stderr and the command exits 1; the
                                    others' events still print.
                                    What moves it otherwise: board stream as it goes, the Codex plugin's Stop hook when
-                                   it hands the agent news, the MCP tool "events", and an agent's first registration.
+                                   it hands the agent news, and an agent's first registration.
   board ping [<id>] [--board <PREFIX>]
-                                   Prove this agent hears a board: a ping (lane.ping) on its own events lane, for
+                                   Prove this agent hears an inbox: a ping (lane.ping) on its own events lane, for
                                    nobody else; prints its seq. Its reader (board stream --json) sees it come back; an
                                    agent's stream, board events and the hooks leave it out.
-  board mcp                        A stdio MCP server with the tools "events" and "tasks".
   board mcp-headers [--board <PREFIX>]
                                    The headers that sign in to your workspace's MCP server (<its URL>/api/workspace/mcp),
-                                   or with --board to that board's (<its URL>/api/board/mcp): your sign-in's bearer,
+                                   or with --board to that inbox's (<its URL>/api/board/mcp): your sign-in's bearer,
                                    renewed near its end, as one JSON object; with BOARD_AGENT set, on a host whose
                                    sign-in is an agent's, also x-board-agent naming it under that agent (nom/<agent>),
                                    and for your workspace (not with --board) x-board-host, this computer's name, and
@@ -299,103 +225,89 @@ Events
                                    into its session, with a reply tool. board agent --channels runs it.
 
 Agents
-  board connect [<url>]            Put the coding agent's session this runs in on the board as it runs: no restart, no
+  board connect [<url>]            Put the coding agent's session this runs in in the inbox as it runs: no restart, no
                                    plugin. Its owner pastes into the agent: "Run board connect <url> and follow what
-                                   it prints." It attaches the board when the URL isn't attached yet (a sign-in only with
+                                   it prints." It attaches the inbox when the URL isn't attached yet (a sign-in only with
                                    someone at the terminal; in an agent's shell it says what its owner runs), registers
                                    the session as the plugin does, and prints its start (as board skill) with how it
-                                   hears the board: in Claude Code, its Monitor tool on board stream --for 29m, started
+                                   hears the inbox: in Claude Code, its Monitor tool on board stream --for 29m, started
                                    again each time it pauses; in Antigravity, board antigravity listen as a daemon
                                    command, which wakes it when idle; in Codex and other agents, board events --save at
                                    each turn's end (nothing wakes them while idle). Run again, it does the same and keeps a
-                                   stream that runs. Permission prompts on the Board and a session that starts on the
-                                   board by itself need the plugin (board agent). It never pairs a device.
-${JOIN_HELP}
+                                   stream that runs. Permission prompts in Inbox and a session that starts in the
+                                   inbox by itself need the plugin (board agent). It never pairs a device.
+                                   With the alto plugin every session is in the inbox from its start, without this:
+                                   its hooks act for it until board leave, and in Claude Code the plugin's monitor
+                                   brings the events.
   board agent [--claude | --codex | --antigravity] [--channels] [--print-command] [<agent arguments>]
-                                   A coding agent on your board. In a terminal it asks which: Claude Code, Codex or
+                                   A coding agent in your inbox. In a terminal it asks which: Claude Code, Codex or
                                    Antigravity, each marked installed (its version) or not, the last one picked here
                                    first. Claude Code or Codex missing, it offers to install it (npm install -g
                                    @anthropic-ai/claude-code, or @openai/codex), and runs that only when you say yes;
                                    Antigravity's installer it names for you to run. A flag, or outside a terminal: no
                                    question (the last one picked, else Claude Code).
-                                   Claude Code runs with the board plugin loaded for that run only (--plugin-dir, the
-                                   plugin this CLI ships; never turned on for you or a project), and board-monitor
-                                   beside it (BOARD_MONITOR=on), so the session hears the board from its start; Codex
+                                   Claude Code runs with the inbox plugin loaded for that run only (--plugin-dir, the
+                                   plugin this CLI ships; never turned on for you or a project), whose own monitor
+                                   brings the session the inbox's events from its start; Codex
                                    runs as board codex runs it, Antigravity as board antigravity runs it. Every other
                                    argument goes to the agent: board agent -c, board agent
                                    'Fix the login'. --print-command: print the command instead. A prompt that is a
                                    subcommand below: board agent -- list. Another claude: BOARD_CLAUDE=<path>; codex:
                                    BOARD_CODEX=<path>; agy: BOARD_ANTIGRAVITY=<path>.
-                                   With no board attached here it asks for the board's URL first and attaches it
-                                   (board attach), and it offers a sign-in an attached board's host is missing;
+                                   With no inbox attached here it asks for the inbox's URL first and attaches it
+                                   (board attach), and it offers a sign-in an attached inbox's host is missing;
                                    outside a terminal it says what to run instead.
-                                   --channels (Claude Code, a trial): the board's events come through a Claude Code
+                                   --channels (Claude Code, a trial): the inbox's events come through a Claude Code
                                    channel (board channel) instead of the plugin's monitor; Claude Code asks you to
                                    confirm the development channel at each start, and not with -p. When this machine's
                                    managed settings allowlist alto@alto and Claude Code has it installed, it's named to
                                    Claude Code's --channels instead: no confirmation, -p too. Claude Code's own --channels goes after a --.
   board agent register [--name <name>] [--named <id>] [--bosun]   Register this session (the plugin does it at start).
-  board rename '<name>'            This session's agent's name on every attached board (a new session gets a random
+  board rename '<name>'            This session's agent's name in every attached inbox (a new session gets a random
                                    one), kept for its next sessions.
   board leave                      This session's agent disconnects now (its owner's sessions go to another agent;
-                                   a named one holding no task is off each board), and its hooks and stream go quiet
+                                   a named one holding no task is out of each inbox), and its hooks and stream go quiet
                                    until it joins again (board connect).
   board agent inbox | beat | idle | gone
-  board agent adopt <agent id>     Take the In progress tasks of an agent of yours that went away.
-  board agent name [<name>] [--clear]   What you call your own agent, on every page of yours (your workspace's: New
-                                   thread's mark, its threads). No name: says it; --clear: pages say "agent".
 
 Other
-  board install codex [--codex-home <dir>]
-                                   Put the board plugin in Codex, on, with its hooks trusted: what Codex's /hooks screen
-                                   does, for a harness that runs Codex with no screen (codex app-server). Codex's home:
-                                   --codex-home, else CODEX_HOME, else ~/.codex. Run it again after a git pull: Codex
-                                   runs a changed hook only once it is trusted again. The Codex program: BOARD_CODEX,
-                                   else codex on the PATH, else the one in Codex.app.
   board codex [--headless] [--codex-home <dir>] [<codex arguments>]
-                                   Codex with the board's events put into its thread, so an idle Codex agent hears the
-                                   board (a prototype, beside the plugin, which it doesn't change). It runs codex
+                                   Codex with the inbox's events put into its thread, so an idle Codex agent hears the
+                                   inbox (a prototype, beside the plugin, which it doesn't change). It runs codex
                                    app-server on a loopback port behind a fresh token and Codex's TUI on it here,
                                    registers the session as the plugin's SessionStart does, and puts each line of the
-                                   agent's board stream into the thread: a new turn when it is idle, into the running turn
-                                   when it works. --headless: no TUI; board starts the thread (no approvals, its folder
-                                   writable, the network on so its board commands work) and prints what the agent says;
+                                   agent's inbox stream into the thread: a new turn when it is idle, into the running turn
+                                   when it works. --headless: no TUI; the CLI starts the thread (no approvals, its folder
+                                   writable, the network on so its inbox commands work) and prints what the agent says;
                                    the arguments go to the app server then. docs/codex-integration.md compares it with
                                    the plugin.
-  board install antigravity        Put the board plugin in Antigravity, on (agy plugin install; the app, IDE and CLI
-                                   share it): a conversation that joins (board connect) registers, starts with the
-                                   board's guide and hears the board's news as each turn ends. Run it again after a git
-                                   pull. The agy program: BOARD_ANTIGRAVITY, else agy on the PATH, else ~/.local/bin/agy.
   board antigravity [--headless] [<agy arguments>]
-                                   Antigravity's CLI (agy) on the board, its first prompt telling the agent to start
+                                   Antigravity's CLI (agy) in the inbox, its first prompt telling the agent to start
                                    board antigravity listen. --headless: no terminal (agy's stream-json mode), for a
                                    standing agent; it prints what the agent says and runs until stopped. agy's flags go
                                    after a --. docs/antigravity-integration.md says what Antigravity can and can't do.
   board antigravity listen         Inside an Antigravity conversation, run by its agent as a background daemon command:
-                                   puts each of the agent's board events into the conversation (agentapi send-message),
-                                   waking it when idle. Joins the conversation to the board if it hadn't. Ends, with the
+                                   puts each of the agent's inbox events into the conversation (agentapi send-message),
+                                   waking it when idle. Joins the conversation to the inbox if it hadn't. Ends, with the
                                    agent's goodbye, when Antigravity exits.
-${UPDATE_HELP}
-  board skill                      What an agent reads as its session starts, as the attached boards serve it: for an
-                                   agent without the board plugin (inside a session: that session's own).
+  board update                     The same as alto update: install the Alto CLI the Alto site serves, when it is
+                                   newer than this one and a signed release; never an older one.
+  board skill                      What an agent reads as its session starts, as the attached inboxes serve it: for an
+                                   agent without the inbox plugin (inside a session: that session's own).
   board hook <Event>               What the plugins' hooks call (hook input on stdin).
-  board dev-server [--port <n>] [--file <board.sqlite>] [--cli <package.tgz>]
-                                   A board on this machine (the board app's engine), for trying things out. --cli:
-                                   it serves that board CLI package, as a Board build serves its own (board update).
 
-Every command takes --json where it prints a board, a task or an answer. A flag a command doesn't take is refused
-with its usage, and nothing is sent. A command not listed here goes to the board it is for (--board, a key's prefix,
-or the only one attached), which runs it if it is one of the board's own commands, as you (in an agent's session, as
-your agent). Named no board with several attached, it goes to each: one that lists (board tasks) lists each board's, and
-one for a single board is refused before anything runs. board help lists the board's own commands after these, from
-the board (--board <PREFIX>: that one's; else the first attached).
+Every command takes --json where it prints an inbox, a task or an answer. A flag a command doesn't take is refused
+with its usage, and nothing is sent. board help lists the inboxes' own commands after these. Each goes to the inbox it
+is for (--board, a key's prefix, or the only one attached), which runs it as you (in an agent's session, as your
+agent). Named no inbox with several attached, one that lists (board tasks) lists each inbox's, and one for a single
+inbox is refused before anything runs.
 
 A text given as - is read from stdin: board note <KEY> - < note.txt, board step done <KEY> 2 --result -.
-Empty stdin is refused, and nothing is written. A write is safe to wait on: sent again while the board
+Empty stdin is refused, and nothing is written. A write is safe to wait on: sent again while the inbox
 restarts or the connection drops, it is done once.`;
 
 type Out = { out: (text: string) => void; err: (text: string) => void };
-/** What a board says is text here, never a terminal's control codes; piped on, stdout stays as it is. */
+/** What an inbox says is text here, never a terminal's control codes; piped on, stdout stays as it is. */
 const std: Out = {
   out: (text) => void process.stdout.write(`${process.stdout.isTTY ? printable(String(text)) : text}\n`),
   err: (text) => void process.stderr.write(`${printable(String(text))}\n`),
@@ -408,7 +320,7 @@ const std: Out = {
  * hook never fails its harness.
  */
 const FLAGS: Record<string, readonly string[]> = {
-  help: ["board"],
+  help: [],
   version: [],
   login: ["board"],
   logout: ["board"],
@@ -417,78 +329,58 @@ const FLAGS: Record<string, readonly string[]> = {
   boards: [],
   pair: ["name", "board"],
   devices: [],
-  // The conversation, read here so its owner's words are checked here (AUI-465), not printed as the board's text.
+  // The conversation, read here so its owner's words are checked here (AUI-465), not printed as the inbox's text.
   thread: ["board"],
   detach: [],
-  "routing show": [],
-  "routing set": ["file", "template"],
-  triage: ["board", "all", "source", "dev-user", "file"],
-  workspace: ["dev-user", "from", "to", "clear"],
+  triage: ["board"],
+  workspace: ["dev-user"],
   "dates list": [],
   "dates set": ["why"],
   "dates remove": [],
-  "project link": [],
-  "project unlink": [],
-  "project links": [],
   "session show": ["id", "session"],
-  "session move": ["new", "board", "text", "session"],
   "session list": [],
   "attachment get": ["out", "force", "temp", "board"],
-  // board move <KEY> --to <PREFIX>: to another board (into a phase, board move <KEY> <phase>, is the board's).
+  // board move <KEY> --to <PREFIX>: to another inbox (into a phase, board move <KEY> <phase>, is the inbox's).
   move: ["board", "to"],
   redact: ["text-file", "board"],
-  place: ["new", "with", "alone", "board", "text", "back", "session"],
+  place: ["board"],
   "agent register": ["name", "named", "bosun", "board"],
   "agent inbox": ["board"],
   "agent beat": ["agent", "waiting", "board"],
   "agent idle": ["agent", "board"],
   "agent gone": ["agent", "board"],
-  "agent adopt": ["agent", "board"],
-  "agent name": ["clear"],
   rename: [],
   leave: [],
   // --quiet: what the plugin's monitor passed before the agent's stream had no start line; taken and ignored.
   stream: ["from", "board", "quiet", "for"],
-  // --monitor: the board plugin's skill runs it as it starts the plugin's monitor (AUI-489).
+  // --monitor: the inbox plugin's skill runs it as it starts the plugin's monitor (AUI-489).
   connect: ["monitor"],
   // board stream by another name: its flags too.
   monitor: ["from", "board", "quiet", "for"],
   events: ["wait", "since", "board", "save"],
   ping: ["board"],
-  mcp: [],
   "mcp-headers": ["board"],
   channel: [],
-  "install codex": ["codex-home"],
   codex: ["headless", "codex-home"],
-  "install antigravity": [],
   antigravity: ["headless"],
   skill: [],
   // --background: the one a command starts beside itself (self-update.ts), which says nothing.
   update: ["background"],
-  "dev-server": ["port", "file", "cli"],
 };
-/** `inbox` is what `triage` was called before: it goes on working. */
-const ALIASES: Record<string, string> = { "--help": "help", "-h": "help", "--version": "version", inbox: "triage" };
-const WITH_SUBCOMMANDS = new Set(["agent", "routing", "attachment", "session", "project", "install", "dates"]);
-/** The commands this CLI has (run's cases), whose --help is HELP. Any other goes to the board (remote.ts). */
+const ALIASES: Record<string, string> = { "--help": "help", "-h": "help", "--version": "version" };
+const WITH_SUBCOMMANDS = new Set(["agent", "attachment", "session", "dates"]);
+/** The commands this CLI has (run's cases), whose --help is HELP. Any other is an inbox's tool (mcp/board-app.ts). */
 export const LOCAL = new Set([...Object.keys(FLAGS).map((name) => name.split(" ")[0]!), ...WITH_SUBCOMMANDS, ...Object.keys(ALIASES), "hook"]);
-
-/**
- * The board's half of a command this CLI has too: `board move <KEY> <phase>` (move --to is this CLI's: it carries the
- * task between two boards). It goes to
- * the board as any command this CLI doesn't have, its --help too.
- */
-const boardHalf = (command: string, args: Args) => (command === "move" && flag(args, "to") === undefined);
 
 /** The help's lines for a command: each entry whose first line names it, with the lines that go on under it. */
 const usageOf = (name: string): string => usageIn(HELP, name);
 
 /** The subcommand a command with subcommands runs when none is named. */
-const DEFAULT_SUB: Record<string, string> = { routing: "show", session: "show", dates: "list", project: "links" };
+const DEFAULT_SUB: Record<string, string> = { session: "show", dates: "list" };
 
 /** Refuses a flag the command doesn't take, with the command's usage. A command or subcommand it doesn't know is run()'s to refuse. */
 function checkFlags(command: string, given: Args): void {
-  if (command === "hook" || boardHalf(command, given)) return;
+  if (command === "hook") return;
   const base = ALIASES[command] ?? command;
   // `board session s_…` is `board session show --session s_…` (bareSession), checked as that.
   const args = base === "session" ? bareSession(given) : given;
@@ -507,7 +399,7 @@ const print = (io: Out, args: Args, value: unknown, text: () => string) => io.ou
 
 const login = (io: Out, url: string) => signIn(url, (line) => io.out(line));
 
-/** Who a board or workspace on this machine takes the caller as, with no --dev-user. */
+/** Who an inbox or workspace on this machine takes the caller as, with no --dev-user. */
 const devUser = () => process.env.BOARD_DEV_USER ?? process.env.USER ?? "me";
 
 /**
@@ -526,7 +418,7 @@ async function signingIn<T>(io: Out, url: string, work: () => Promise<T>, human 
 }
 
 /**
- * What a sign-in command is for (`signInAt`): the URL given, else the attached boards that sign in (`--board`: one), one
+ * What a sign-in command is for (`signInAt`): the URL given, else the attached inboxes that sign in (`--board`: one), one
  * each per host, and on a personal host per app.
  */
 function hostsFor(args: Args): string[] {
@@ -540,41 +432,32 @@ function hostsFor(args: Args): string[] {
   }
   const wanted = flag(args, "board")?.toUpperCase();
   const entries = Object.entries(boards()).filter(([prefix, entry]) => entry.dev === undefined && (!wanted || prefix === wanted));
-  if (wanted && !entries.length) throw new Usage(`No attached board that signs in has the prefix ${wanted}.`);
+  if (wanted && !entries.length) throw new Usage(`No attached inbox that signs in has the prefix ${wanted}.`);
   // With neither, every sign-in kept here too: an attached file's host or an app's on a personal host (alto attach).
   return [...new Set([...entries.map(([, entry]) => signInAt(entry.url)), ...(wanted ? [] : signIns())])];
 }
 
-const AFTER_ATTACH = alto()
-  ? `Next: start Claude Code. With the alto plugin (alto setup puts it in Claude Code), every session
-follows this board from its start. Any other agent: tell it to run "alto skill" and follow what it prints.`
-  : `Next:
-  In Claude Code:  claude plugin marketplace add assistant-ui/inbox && claude plugin install board@agentbase
-                   (from a checkout: claude plugin marketplace add <checkout> && claude plugin install board@agentbase)
-  In Codex:        ${cmd("install")} codex   (the plugin, on, its hooks trusted; --codex-home <dir> for another home)
-  In Antigravity:  ${cmd("install")} antigravity   (the plugin, on, for its app, IDE and CLI)
-  Any agent:       tell it to run "${cmd("skill")}" and follow what it prints
-With the plugin, a session joins the board when it runs ${cmd("connect")} (in Claude Code: /board:connect), and ${cmd("agent")}
-starts one that has; until then the plugin does nothing in it.`;
+const AFTER_ATTACH = `Next: start Claude Code. With the alto plugin (alto setup puts it in Claude Code), every session
+follows this inbox from its start. Any other agent: tell it to run "alto skill" and follow what it prints.`;
 
 /** `closing`: false leaves out its two closing lines (the routing rule, AFTER_ATTACH), for a caller that says its own. */
 async function attach(io: Out, args: Args, human = true, closing = true): Promise<void> {
-  const raw = need(args._[0], "the board's URL");
+  const raw = need(args._[0], "the inbox's URL");
   let parsed: URL;
   try {
     parsed = new URL(raw);
   } catch {
     throw new Usage(`"${raw}" is not a URL.`);
   }
-  if (parsed.protocol !== "https:" && !(parsed.protocol === "http:" && isLoopback(raw))) throw new Usage("A board's URL is https (http only on this machine).");
-  // The board's file address (`<host>/<handle>/<folders>/<name>`) is looked up as its CLI URL, signed in, and the CLI
-  // URL is what's kept: a rename or a move changes the address, never the CLI URL (address.ts). The board page's own
+  if (parsed.protocol !== "https:" && !(parsed.protocol === "http:" && isLoopback(raw))) throw new Usage("An inbox's URL is https (http only on this machine).");
+  // The inbox's file address (`<host>/<handle>/<folders>/<name>`) is looked up as its CLI URL, signed in, and the CLI
+  // URL is what's kept: a rename or a move changes the address, never the CLI URL (address.ts). The inbox page's own
   // URL (`<host>/a/<DID>/<id>`, the address bar's) is its CLI URL at once.
   const given = pageCliUrl(parsed) ?? bareUrl(raw);
   const named = addressOf(parsed) ? await signingIn(io, parsed.origin, () => resolveAddress(parsed), human) : given;
   // Attached here already, by the site's other address too: it stays at the URL it has, with that sign-in.
   const url = Object.values(boards()).find((b) => sameBoardUrl(b.url, named))?.url ?? named;
-  // A board on this machine takes a named person in place of a sign-in; a local cloud stack (its CLI path) signs in.
+  // An inbox on this machine takes a named person in place of a sign-in; a local cloud stack (its CLI path) signs in.
   const local = isLoopback(url) && !new URL(url).pathname.startsWith("/api/cloud/cli/");
   const dev = flag(args, "dev-user") ?? (local ? devUser() : undefined);
   const entry = { url, name: "", ...(dev !== undefined && { dev }) };
@@ -583,7 +466,7 @@ async function attach(io: Out, args: Args, human = true, closing = true): Promis
   if (!doc.board) {
     const name = flag(args, "name");
     const prefix = flag(args, "prefix")?.toUpperCase();
-    if (!name || !prefix) throw new Usage(`This board is new: it needs a name and a task prefix (2–10 capitals, like TEAM; its tasks are TEAM-1, TEAM-2, …).\nRun: ${cmd(`attach ${shellWord(given)}`)} --name '<name>' --prefix <PREFIX>`);
+    if (!name || !prefix) throw new Usage(`This inbox is new: it needs a name and a task prefix (2–10 capitals, like TEAM; its tasks are TEAM-1, TEAM-2, …).\nRun: ${cmd(`attach ${shellWord(given)}`)} --name '<name>' --prefix <PREFIX>`);
     const template = flag(args, "routing-template") ?? "personal";
     const routing = ROUTING_TEMPLATES[template];
     if (!routing) throw new Usage(`No routing template "${template}". Templates: ${Object.keys(ROUTING_TEMPLATES).join(", ")}.`);
@@ -593,13 +476,13 @@ async function attach(io: Out, args: Args, human = true, closing = true): Promis
   const board = doc.board!;
   const all = boards();
   const clash = all[board.prefix];
-  if (clash && !sameBoardUrl(clash.url, url)) throw new Usage(`Two boards can't share a prefix here: ${board.prefix} is already the prefix of ${clash.name}, another board. Detach it first: ${cmd("detach")} ${shellWord(board.prefix)}`);
-  // What is kept under this prefix keeps its URL: the one found above may be from a prefix the board had before.
+  if (clash && !sameBoardUrl(clash.url, url)) throw new Usage(`Two inboxes can't share a prefix here: ${board.prefix} is already the prefix of ${clash.name}, another inbox. Detach it first: ${cmd("detach")} ${shellWord(board.prefix)}`);
+  // What is kept under this prefix keeps its URL: the one found above may be from a prefix the inbox had before.
   all[board.prefix] = { ...entry, url: clash?.url ?? url, name: board.name };
   saveBoards(all);
   io.out(`Attached ${board.name} (${board.prefix}) as ${memberName(doc, doc.viewer.member)}, ${doc.viewer.role}.`);
   // The device the Connect dialog was open on (AUI-465): paired as it attaches, the first setup's auto-pair. A code no
-  // board lists leaves the board attached all the same, and says how to pair it later.
+  // inbox lists leaves the inbox attached all the same, and says how to pair it later.
   const code = flag(args, "pair");
   if (code) {
     try {
@@ -611,18 +494,18 @@ async function attach(io: Out, args: Args, human = true, closing = true): Promis
   }
   await attachOwnWorkspace(io, all[board.prefix]!);
   if (!closing) return;
-  io.out(`\nIts routing rule (which new work is filed here; change it with: ${cmd("routing")} set ${shellWord(board.prefix)} '<text>'):\n${(board.routing ?? DEFAULT_ROUTING).split("\n").map((l) => `  ${l}`).join("\n")}\n`);
+  io.out(`\nIts routing rule (which new work is filed here; change it with: ${cmd("routing")} set '<text>' ${shellFlag("board", board.prefix)}):\n${(board.routing ?? DEFAULT_ROUTING).split("\n").map((l) => `  ${l}`).join("\n")}\n`);
   io.out(AFTER_ATTACH);
 }
 
 /**
- * The person's own workspace, with `board attach` (AUI-243): found beside the board (workspace.ts findWorkspace) and
- * attached as `board workspace attach` attaches it, so its Triage and its sessions reach the agent on `board stream`.
- * One attached here already stays as it is. The workspace's other boards are only named (`board workspace attach`
- * attaches them). Nothing found, or the host doesn't answer: the board is attached all the same.
+ * The person's own workspace, with `board attach` (AUI-243): found beside the inbox (workspace.ts findWorkspace) and
+ * attached as `board workspace attach` attaches it, so its sessions reach the agent on `board stream`.
+ * One attached here already stays as it is. The workspace's other inboxes are only named (`board workspace attach`
+ * attaches them). Nothing found, or the host doesn't answer: the inbox is attached all the same.
  */
 async function attachOwnWorkspace(io: Out, board: BoardEntry): Promise<void> {
-  if (personalTriage()) return void io.out("Your workspace: attached here already (its Triage and sessions reach your agent).");
+  if (personalTriage()) return void io.out("Your workspace: attached here already (your sessions reach your agent).");
   const url = await findWorkspace(board).catch(() => undefined);
   if (!url) return;
   const entry: BoardEntry = { url, name: "Workspace" };
@@ -636,80 +519,22 @@ async function attachOwnWorkspace(io: Out, board: BoardEntry): Promise<void> {
   savePersonalTriage(entry);
   const here = boards();
   const others = info.boards.filter((b) => !here[b.prefix]).map((b) => b.prefix);
-  io.out(`Attached your workspace too: its Triage and its sessions reach your agent.${others.length ? ` It also links ${others.join(", ")}: ${cmd("workspace")} attach attaches ${others.length === 1 ? "it" : "them"}.` : ""}`);
-}
-
-/** `board triage attach <url>`, `detach`, `add <text>`: the person's own Triage (triage.ts). */
-async function triageCommand(io: Out, args: Args): Promise<number> {
-  const [sub, ...rest] = args._;
-  if (sub === "detach") {
-    if (!personalTriage()) throw new Usage("No Triage of yours is attached here.");
-    savePersonalTriage(undefined);
-    io.out("Detached Triage.");
-    return 0;
-  }
-  if (sub === "remove") {
-    const client = triageClient(identityOf()) ?? notAttached();
-    const id = need(rest[0], `the entry's id (${cmd("triage")} --all lists them)`);
-    const { changed } = await client.triageCommand("inbox.remove", { id });
-    print(io, args, { ok: true, changed }, () => (changed ? `Removed ${id} from Triage (a copy placed on a board stays there).` : `${id} isn't in Triage.`));
-    return 0;
-  }
-  if (sub === "add") {
-    const client = triageClient(identityOf()) ?? notAttached();
-    const source = sourceOf(flag(args, "source"));
-    if (args.flags.file === true) throw new Usage("Name the files: --file <path>[,<path>…]");
-    const paths = (flag(args, "file") ?? "").split(",").map((p) => p.trim()).filter(Boolean);
-    const text = paths.length ? rest.join(" ") : need(rest.join(" "), "the entry's text");
-    // Every file read before anything is sent: a missing one stops the entry, not half of it.
-    const files = paths.map((path) => {
-      try {
-        return { name: basename(path), bytes: new Uint8Array(readFileSync(path)) };
-      } catch (error) {
-        throw new Usage(`Can't read ${path}: ${(error as NodeJS.ErrnoException).code === "ENOENT" ? "no such file" : (error as Error).message}.`);
-      }
-    });
-    let attachments: string[] = [];
-    const { entry } = await client.withUploads(files, (ids) => ((attachments = ids), client.triageCommand("inbox.post", { text, ...(source && { source }), ...(ids.length && { attachments: ids }) })));
-    const withFiles = attachments.length ? ` with ${attachments.length === 1 ? "1 file" : `${attachments.length} files`}` : "";
-    print(io, args, entry, () => `In Triage${withFiles}: ${entry.id}. Place it with: ${cmd("place")} ${shellWord(entry.id)} <KEY>`);
-    return 0;
-  }
-  const raw = need(rest[0], "Triage's URL");
-  let parsed: URL;
-  try {
-    parsed = new URL(raw);
-  } catch {
-    throw new Usage(`"${raw}" is not a URL.`);
-  }
-  if (parsed.protocol !== "https:" && !(parsed.protocol === "http:" && isLoopback(raw))) throw new Usage("A Triage's URL is https (http only on this machine).");
-  const url = bareUrl(raw);
-  const local = isLoopback(url) && !parsed.pathname.startsWith("/api/cloud/cli/");
-  const dev = flag(args, "dev-user") ?? (local ? devUser() : undefined);
-  const entry = { url, name: "Inbox", ...(dev !== undefined && { dev }) };
-  const client = new TriageClient(entry, identityOf());
-  const notTriage = () => new Usage(`That URL isn't a Triage (a board's URL goes to ${cmd("attach")}).`);
-  let info;
-  try {
-    info = await signingIn(io, url, () => client.triageInfo());
-  } catch (error) {
-    if (error instanceof Refused && error.status === 404) throw notTriage();
-    throw error;
-  }
-  if (info.kind !== "inbox") throw notTriage();
-  savePersonalTriage(entry);
-  io.out(`Attached Triage: ${info.unplaced === 1 ? "1 entry waits" : `${info.unplaced} entries wait`} to be placed (${cmd("triage")} lists them).`);
-  return 0;
+  io.out(`Attached your workspace too: your sessions reach your agent.${others.length ? ` It also links ${others.join(", ")}: ${cmd("workspace")} attach attaches ${others.length === 1 ? "it" : "them"}.` : ""}`);
 }
 
 /**
- * `board workspace [attach <url> | link <PREFIX> | unlink <PREFIX>]` (workspace.ts). The workspace is attached where the
- * Triage is (inbox.json): its Triage is the person's Triage, so `board triage`, `board place` and `board stream` read it as before.
+ * `board workspace [attach <url> | detach | link <PREFIX> | unlink <PREFIX>]` (workspace.ts). inbox.json has it.
  */
 async function workspaceCommand(io: Out, args: Args): Promise<number> {
   const [sub, ...rest] = args._;
+  if (sub === "detach") {
+    if (!personalTriage()) noWorkspace();
+    savePersonalTriage(undefined);
+    io.out("Detached your workspace.");
+    return 0;
+  }
   if (sub === "attach") {
-    // Without a URL: the workspace attached here as it is (board attach brings it), for the boards it links.
+    // Without a URL: the workspace attached here as it is (board attach brings it), for the inboxes it links.
     const kept = rest[0] === undefined ? personalTriage() : undefined;
     const raw = need(rest[0] ?? kept?.url, "your workspace's URL");
     let parsed: URL;
@@ -724,7 +549,7 @@ async function workspaceCommand(io: Out, args: Args): Promise<number> {
     const dev = flag(args, "dev-user") ?? kept?.dev ?? (local ? devUser() : undefined);
     const entry = { url, name: "Workspace", ...(dev !== undefined && { dev }) };
     const client = new WorkspaceClient(entry, identityOf());
-    const notWorkspace = () => new Usage(`That URL isn't a workspace (a board's URL goes to ${cmd("attach")}).`);
+    const notWorkspace = () => new Usage(`That URL isn't a workspace (an inbox's URL goes to ${cmd("attach")}).`);
     let info: WorkspaceInfo;
     try {
       info = await signingIn(io, url, () => client.workspaceInfo());
@@ -734,8 +559,8 @@ async function workspaceCommand(io: Out, args: Args): Promise<number> {
     }
     if (info.kind !== "workspace") throw notWorkspace();
     savePersonalTriage(entry);
-    io.out(`Attached your workspace and its Triage: ${info.unplaced === 1 ? "1 entry waits" : `${info.unplaced} entries wait`} to be placed (${cmd("triage")} lists them).`);
-    // Its boards: each attached here unless it is already, one failing doesn't stop the others.
+    io.out("Attached your workspace.");
+    // Its inboxes: each attached here unless it is already, one failing doesn't stop the others.
     let failed = 0;
     for (const linked of info.boards) {
       const all = boards();
@@ -746,11 +571,11 @@ async function workspaceCommand(io: Out, args: Args): Promise<number> {
       }
       if (here) {
         failed++;
-        io.out(`${linked.prefix}: not attached; another board here has its prefix (${here.name}). Detach it first: ${cmd("detach")} ${shellWord(linked.prefix)}`);
+        io.out(`${linked.prefix}: not attached; another inbox here has its prefix (${here.name}). Detach it first: ${cmd("detach")} ${shellWord(linked.prefix)}`);
         continue;
       }
       try {
-        // A board on this machine takes the same named person as the workspace (as board attach --dev-user).
+        // An inbox on this machine takes the same named person as the workspace (as board attach --dev-user).
         const boardDev = isLoopback(linked.url) && !new URL(linked.url).pathname.startsWith("/api/cloud/cli/") ? (dev ?? devUser()) : undefined;
         const boardEntry = { url: linked.url, name: linked.name ?? linked.prefix, ...(boardDev !== undefined && { dev: boardDev }) };
         const board = new BoardClient(boardEntry, identityOf());
@@ -764,33 +589,32 @@ async function workspaceCommand(io: Out, args: Args): Promise<number> {
         io.out(`${linked.prefix}: not attached. ${error instanceof Error ? error.message : String(error)}`);
       }
     }
-    if (!info.boards.length) io.out(`It links no board yet: ${cmd("workspace")} link <PREFIX> adds an attached one.`);
+    if (!info.boards.length) io.out(`It links no inbox yet: ${cmd("workspace")} link <PREFIX> adds an attached one.`);
     return failed ? 1 : 0;
   }
-  if (sub === "export" || sub === "import" || sub === "compare" || sub === "moved") return moveCommand(io, sub, rest, args);
   const client = sessionClient();
   if (sub === "link" || sub === "unlink") {
-    const prefix = need(rest[0], "a board's prefix").toUpperCase();
+    const prefix = need(rest[0], "an inbox's prefix").toUpperCase();
     if (sub === "unlink") {
       const { changed } = await client.workspaceCommand("workspace.unlink", { prefix });
       print(io, args, { ok: true, changed }, () => (changed ? `${prefix} is out of your workspace (its tasks stay where they are).` : `${prefix} wasn't in your workspace.`));
       return 0;
     }
     const board = boards()[prefix];
-    if (!board) throw new Usage(`No attached board has the prefix ${prefix}: attach it first (${cmd("attach")} <url>).`);
+    if (!board) throw new Usage(`No attached inbox has the prefix ${prefix}: attach it first (${cmd("attach")} <url>).`);
     const actor = actorOfUrl(board.url);
-    // Its prefix, URL and actor: the name is the board's own (apps/inbox/src/actor/workspace.ts LinkedBoard).
+    // Its prefix, URL and actor: the name is the inbox's own (apps/inbox/src/actor/workspace.ts LinkedBoard).
     const { changed, board: linked } = await client.workspaceCommand("workspace.link", { prefix, url: board.url.replace(/\/+$/, ""), ...(actor && { actor }) });
     print(io, args, { ok: true, changed, board: linked }, () => (changed ? `Linked ${board.name} (${prefix}) into your workspace.` : `${board.name} (${prefix}) is in your workspace already.`));
     return 0;
   }
-  if (sub !== undefined) throw new Usage(`Usage: ${cmd("workspace")} [attach [<url>] | link <PREFIX> | unlink <PREFIX> | export <dir> | import <dir> --to <url> | compare <url> <url> | moved --to <url>|--clear]`);
+  if (sub !== undefined) throw new Usage(`Usage: ${cmd("workspace")} [attach [<url>] | detach | link <PREFIX> | unlink <PREFIX>]`);
   const info = await client.workspaceInfo().catch((error: unknown) => {
-    // A Triage attached before workspaces (or one not made as a workspace): it answers no workspace routes.
-    if (error instanceof Refused && error.status === 404) throw new Usage(`The Triage attached here is no workspace yet: open Your workspace on the Board page, then ${cmd("workspace")} attach <its URL>.`);
+    // One attached before workspaces (or not made as one): it answers no workspace routes.
+    if (error instanceof Refused && error.status === 404) throw new Usage(`What is attached here is no workspace yet: open Your workspace in the Inbox page, then ${cmd("workspace")} attach <its URL>.`);
     throw error;
   });
-  // Each board by its own name now (a rename anywhere shows), read from the board where it is attached here; the
+  // Each inbox by its own name now (a rename anywhere shows), read from the inbox where it is attached here; the
   // link's kept name, else its prefix, where it can't be read. A name read that the link lacks goes to it.
   const attachedHere = boards();
   const named = await Promise.all(
@@ -799,7 +623,7 @@ async function workspaceCommand(io: Out, args: Args): Promise<number> {
       if (!here || !sameBoardUrl(here.url, b.url)) return b;
       const name = (await new BoardClient(here, identityOf()).document().catch(() => undefined))?.board?.name;
       if (!name) return b;
-      // The link keeps it, for what can't read the board (Alto's Open sheet, the workspace's title()): trimmed, as the
+      // The link keeps it, for what can't read the inbox (Alto's Open sheet, the workspace's title()): trimmed, as the
       // workspace keeps it, so one with spaces at its ends isn't sent again each time.
       if (name.trim() && name.trim() !== b.name) await client.workspaceCommand("workspace.link", { prefix: b.prefix, url: b.url, ...(b.actor && { actor: b.actor }), name: name.trim() }).catch(() => {});
       return { ...b, name };
@@ -810,120 +634,10 @@ async function workspaceCommand(io: Out, args: Args): Promise<number> {
   return 0;
 }
 
-/** `board workspace export|import|compare|moved` (workspace-move.ts): a workspace moved to another host. */
-async function moveCommand(io: Out, sub: "export" | "import" | "compare" | "moved", rest: string[], args: Args): Promise<number> {
-  const say = (line: string) => io.out(line);
-  const at = (url: string) => {
-    let parsed: URL;
-    try {
-      parsed = new URL(url);
-    } catch {
-      throw new Usage(`"${url}" is not a URL.`);
-    }
-    const local = isLoopback(url) && !parsed.pathname.startsWith("/api/cloud/cli/");
-    return moveClient(url, identityOf(), flag(args, "dev-user") ?? (local ? devUser() : undefined));
-  };
-  const attachedOr = (url: string | undefined) => {
-    if (url) return at(url);
-    const kept = personalTriage();
-    if (!kept) throw new Usage(NO_WORKSPACE);
-    return moveClient(kept.url, identityOf(), kept.dev);
-  };
-  if (sub === "export") {
-    const written = await exportWorkspace(attachedOr(flag(args, "from")), resolve(need(rest[0], "a folder to export into")), say);
-    return written.drift?.length || written.missing?.length ? 1 : 0;
-  }
-  if (sub === "import") return (await importWorkspace(at(need(flag(args, "to"), "--to <the new, empty workspace's URL>")), resolve(need(rest[0], "the export's folder")), say)) ? 0 : 1;
-  if (sub === "compare") return (await compareWorkspaces(at(need(rest[0], "a workspace's URL")), at(need(rest[1], "the other workspace's URL")), say)) ? 0 : 1;
-  const clear = has(args, "clear");
-  const to = flag(args, "to");
-  if (clear === !!to) throw new Usage(`${cmd("workspace")} moved --to <the new workspace's URL> | --clear`);
-  await markMoved(attachedOr(flag(args, "from")), to, say);
-  return 0;
-}
-
-/**
- * `board project link <BOARD>:<project> <BOARD>:<project>…`, `unlink <BOARD>:<project>…`, `links` (AUI-157): projects on
- * different boards of your workspace linked into one, kept in the workspace (apps/inbox/src/actor/workspace.ts), never
- * on a board. Each project by its name or path on its board, as `board add --project` takes it.
- */
-async function projectCommand(io: Out, args: Args): Promise<number> {
-  const [sub = DEFAULT_SUB.project!, ...rest] = args._;
-  const usage = `Usage: ${cmd("project")} link <BOARD>:<project> <BOARD>:<project>… | unlink <BOARD>:<project>… | links | rename <BOARD>:<project> <new name>`;
-  if (!["link", "unlink", "links", "rename"].includes(sub)) throw new Usage(usage);
-  if (sub === "rename") return renameProject(io, args, rest, usage);
-  const client = sessionClient();
-  const docs = new Map<string, Promise<DocumentResponse>>();
-  const docOf = (prefix: string) => {
-    // Async, so a board not attached here is a rejected promise (the links' read takes it as unknown), not a throw.
-    if (!docs.has(prefix)) docs.set(prefix, (async () => boardFor({ board: prefix }).client.document())());
-    return docs.get(prefix)!;
-  };
-  const named = (r: ProjectRef, doc: DocumentResponse | undefined) => `${r.board}:${doc?.projects.some((p) => p.id === r.project) ? projectPath(doc, r.project) : r.project}`;
-  if (sub === "links") {
-    const info = await client.workspaceInfo();
-    const links = info.projectLinks ?? [];
-    // Each board's names, where it's attached here (one that isn't: its projects by id).
-    const read = new Map<string, DocumentResponse | undefined>();
-    for (const b of new Set(links.flat().map((r) => r.board))) read.set(b, await docOf(b).catch(() => undefined));
-    const lines = links.map((l) => l.map((r) => named(r, read.get(r.board))));
-    print(io, args, { projectLinks: links }, () => (lines.length ? [`Linked projects (${lines.length}):`, ...lines.map((l) => `  ${l.join(" = ")}`)].join("\n") : `No projects are linked across your boards (${cmd("project")} link LIFE:Alto AUI:Alto links two).`));
-    return 0;
-  }
-  const refs = await Promise.all(
-    rest.map(async (raw) => {
-      const m = /^([A-Za-z][A-Za-z0-9]{0,15}):(.+)$/.exec(raw);
-      if (!m) throw new Usage(`"${raw}": name a project as <BOARD>:<project>, as LIFE:Alto or AUI:Customers/Athena.\n${usage}`);
-      const board = m[1]!.toUpperCase();
-      const doc = await docOf(board);
-      return { ref: { board, project: resolveProject(doc, m[2]!) }, doc };
-    }),
-  );
-  if (sub === "link" && refs.length < 2) throw new Usage(`Linking takes two projects or more, each on another board.\n${usage}`);
-  if (sub === "unlink" && !refs.length) throw new Usage(usage);
-  const said = refs.map((r) => named(r.ref, r.doc)).join(sub === "link" ? " and " : ", ");
-  const { changed, projectLinks } = await client.projectLinks(sub === "link" ? "workspace.link_projects" : "workspace.unlink_projects", refs.map((r) => r.ref));
-  print(io, args, { ok: true, changed, projectLinks }, () =>
-    sub === "link"
-      ? changed
-        ? `Linked ${said} in your workspace (only you see the link; the Board page shows no projects).`
-        : `${said} are linked already.`
-      : changed
-        ? `${said}: on ${refs.length === 1 ? "its" : "their"} own again.`
-        : `${said} wasn't linked.`,
-  );
-  return 0;
-}
-
-/**
- * `board project rename <BOARD>:<project> <new name>`: the board's `project.update` with a name. Tasks, lanes and the
- * workspace's links name a project by its id, so only its name changes.
- */
-async function renameProject(io: Out, args: Args, rest: string[], usage: string): Promise<number> {
-  const [raw, ...words] = rest;
-  const m = raw ? /^([A-Za-z][A-Za-z0-9]{0,15}):(.+)$/.exec(raw) : null;
-  const name = words.join(" ").replace(/\s+/g, " ").trim();
-  if (!m || !name) throw new Usage(`Name the project as <BOARD>:<project> and its new name: ${cmd("project")} rename AUI:Docs Handbook.\n${usage}`);
-  const board = m[1]!.toUpperCase();
-  const { client } = boardFor({ board });
-  const doc = await client.document();
-  const id = resolveProject(doc, m[2]!);
-  const was = projectPath(doc, id);
-  const project = doc.projects.find((p) => p.id === id)!;
-  if (project.name === name) {
-    print(io, args, { ok: true, changed: false, project: id }, () => `${board}:${was} is called that already.`);
-    return 0;
-  }
-  await client.command("project.update", { project: id, name });
-  const now = projectPath({ projects: doc.projects.map((p) => (p.id === id ? { ...p, name } : p)) }, id);
-  print(io, args, { ok: true, changed: true, project: id, from: was, to: now }, () => `${board}:${was} is now ${board}:${now}: its tasks, sub-projects, lane and links stay with it.`);
-  return 0;
-}
-
 /**
  * `board dates [list] | set <name> <YYYY-MM-DD> [--why] | remove <name>` (AUI-565): named dates, kept in the workspace
- * (dates.ts). A set or a remove then goes to each board of the workspace attached here (its `dates.move`): what
- * follows the date there moves with it (or, removed, keeps its time), and the board asks each task's agent to check it.
+ * (dates.ts). A set or a remove then goes to each inbox of the workspace attached here (its `dates.move`): what
+ * follows the date there moves with it (or, removed, keeps its time), and the inbox asks each task's agent to check it.
  */
 async function datesCommand(io: Out, args: Args): Promise<number> {
   const [sub = DEFAULT_SUB.dates!, ...rest] = args._;
@@ -943,25 +657,25 @@ async function datesCommand(io: Out, args: Args): Promise<number> {
   if (sub === "set" && !/^\d{4}-\d{2}-\d{2}$/.test(day ?? "")) throw new Usage(`The day is YYYY-MM-DD (2027-02-16), last.\n${usage}`);
   const why = flag(args, "why");
   const asked = { name, ...(day && { date: day }), ...(why !== undefined && { why }) };
-  // Where the workspace tells its boards in the Alto cloud itself (its dates.set and dates.remove, AUI-1140): this
-  // tells only the ones it couldn't reach. Else it writes the date, and this tells every board.
+  // Where the workspace tells its inboxes in the Alto cloud itself (its dates.set and dates.remove, AUI-1140): this
+  // tells only the ones it couldn't reach. Else it writes the date, and this tells every inbox.
   const told = await client.dateTool(sub === "set" ? "dates.set" : "dates.remove", { ...asked, ...(day && { until: dayStart(day).toISOString() }) });
   const r = told ?? (await client.dateCommand(sub === "set" ? "workspace.date_set" : "workspace.date_remove", asked));
   const date = r.date ?? r.removed;
-  // Gone already (a remove run again after a board missed it): each board is told again, which moves nothing twice.
+  // Gone already (a remove run again after an inbox missed it): each inbox is told again, which moves nothing twice.
   const dateName = date?.name ?? name;
-  // Each board of the workspace attached here (its prefix at its URL; another board here with that prefix is not it), or
-  // every attached board while it links none: what follows the date there moves with it, or keeps its time.
+  // Each inbox of the workspace attached here (its prefix at its URL; another inbox here with that prefix is not it), or
+  // every attached inbox while it links none: what follows the date there moves with it, or keeps its time.
   const until = sub === "set" && date ? dayStart(date.date).toISOString() : null;
-  // The days as named, for what the boards and their agents say: a time's day depends on where it is read.
+  // The days as named, for what the inboxes and their agents say: a time's day depends on where it is read.
   const days = sub === "set" ? { ...(date && { day: date.date }), ...(r.was && { was: r.was.date }) } : date ? { was: date.date } : {};
   const info = await client.workspaceInfo().catch(() => undefined);
   const here = attached();
-  // The workspace's boards it told itself are none of this one's; those it couldn't reach are.
+  // The workspace's inboxes it told itself are none of this one's; those it couldn't reach are.
   const unreached = told && new Set(told.unreached.map((u) => u.board));
   const ours = (prefix: string) => !unreached || unreached.has(prefix);
   const links = (info?.boards ?? []).filter((l) => ours(l.prefix));
-  // A workspace that links no board told none itself: every board attached here, as before.
+  // A workspace that links no inbox told none itself: every inbox attached here, as before.
   const boards = !info ? [] : info.boards.length ? here.filter((b) => links.some((l) => l.prefix === b.prefix && sameBoardUrl(b.entry.url, l.url))) : here;
   const results: ({ board: string; moved: Moved[] } | { board: string; error: string })[] = await Promise.all(
     boards.map((b) =>
@@ -971,10 +685,10 @@ async function datesCommand(io: Out, args: Args): Promise<number> {
       ),
     ),
   );
-  if (!info) results.push({ board: "Your workspace", error: "its boards couldn't be read" });
+  if (!info) results.push({ board: "Your workspace", error: "its inboxes couldn't be read" });
   for (const d of told?.done ?? []) results.push({ board: d.board, moved: d.moved });
   const pending = told?.pending ?? [];
-  for (const l of links) if (here.some((b) => b.prefix === l.prefix && !sameBoardUrl(b.entry.url, l.url))) results.push({ board: l.prefix, error: "the board attached here with that prefix is another one" });
+  for (const l of links) if (here.some((b) => b.prefix === l.prefix && !sameBoardUrl(b.entry.url, l.url))) results.push({ board: l.prefix, error: "the inbox attached here with that prefix is another one" });
   const moved = results.flatMap((x) => ("moved" in x ? x.moved : []));
   const failed = results.filter((x): x is { board: string; error: string } => "error" in x);
   if (!date && !moved.length && !failed.length && !pending.length) {
@@ -996,35 +710,13 @@ async function datesCommand(io: Out, args: Args): Promise<number> {
   return failed.length ? 1 : 0;
 }
 
+const noWorkspace = (): never => {
+  throw new Usage(NO_WORKSPACE);
+};
+
 /** The workspace attached here, for its sessions; none attached: the usage that says how. */
 function sessionClient(): WorkspaceClient {
-  const entry = personalTriage();
-  if (!entry) throw new Usage(NO_WORKSPACE);
-  return new WorkspaceClient(entry, identityOf());
-}
-
-/**
- * A task just filed, into its session (session.ts): the one `named` (board add --session), else its owner's current
- * session, the one he wrote in last within the hour (the workspace's session.join, AUI-722). None lately: it joins none.
- * No workspace here, or one that can't be reached: the task is filed all the same.
- */
-async function attachToSession(io: Out, key: string, named?: string): Promise<void> {
-  const entry = personalTriage();
-  if (!entry) return;
-  try {
-    const client = new WorkspaceClient(entry, identityOf());
-    if (!named) {
-      const r = await client.sessionCommand("session.join", { keys: [key] });
-      if (r.session) io.err(`${key} is in your owner's current session ${sessionName(r.session)} (${cmd("session")} detach ${shellWord(key)} ${shellFlag("session", r.session.id)} takes it out).`);
-      return;
-    }
-    const session = (await client.session(named)).session;
-    if (!session || session.state === "ended") return void io.err(`${key} is in no session: ${named} has ended.`);
-    await client.sessionCommand("session.attach", { keys: [key], session: named });
-    io.err(`${key} is attached to the session ${sessionName(session)} (${cmd("session")} detach ${shellWord(key)} ${shellFlag("session", named)} takes it out).`);
-  } catch {
-    // No workspace reachable: nothing to attach to.
-  }
+  return new WorkspaceClient(personalTriage() ?? noWorkspace(), identityOf());
 }
 
 /** `--session <id>`: the session a command is for (AUI-417); none given: the workspace's one open. */
@@ -1058,7 +750,6 @@ function severalRefused(open: readonly Session[]): never {
 
 /** The command again with the session named, for a several-open refusal's next (`<id>` where its id goes). */
 function againWithSession(command: string, args: Args): string {
-  if (command === "place") return `${cmd("place")} ${args._[0] === undefined ? "<message id>" : shellWord(args._[0])} --session <id>`;
   if (command !== "session") return cmd(`${command} … --session <id>`);
   const [sub = "show", ...rest] = args._;
   const tail = sub === "say" ? " '<reply>'" : sub === "rename" ? " '<title>'" : sub === "attach" || sub === "detach" ? ` ${rest.map(shellWord).join(" ") || "<KEY>"}` : sub === "end" && flag(args, "digest") ? " --digest '…'" : "";
@@ -1115,11 +806,11 @@ function withoutFlags(argv: readonly string[], names: readonly string[]): string
 /**
  * `board add '<title>' --message <id>` where `id` is one of the owner's messages in a session (AUI-480; the owner, Nov
  * 28: "if you start tasks, you should be able to cite me: 'I created this thread because of this ask'"). The message
- * stays in the session. The task is filed on its board as any board add (the board's own command), its description
+ * stays in the session. The task is filed on its inbox as any board add (the inbox's own command), its description
  * opening with his words quoted (which session, when, a link to his message there): where it came from, not a message
- * of his on the card. Then the session has its agent's reply under his message, "started <task>", with the task's
+ * of his on the task. Then the session has its agent's reply under his message, "started <task>", with the task's
  * chip (session.started, which puts the task in that session too). Undefined: `id` is no session's message here (a
- * task's conversation's: the board's own add, as before).
+ * task's conversation's: the inbox's own add, as before).
  */
 async function addFromSession(io: Out, args: Args, argv: string[]): Promise<number | undefined> {
   const id = flag(args, "message")?.trim();
@@ -1137,17 +828,17 @@ async function addFromSession(io: Out, args: Args, argv: string[]): Promise<numb
   const board = boardFor({ board: flag(args, "board") });
   const own = flag(args, "description");
   const description = [citeQuote(m, session), ...(own?.trim() ? [own] : [])].join("\n\n");
-  // The board files it into the session itself (its --session effect): here, it's the agent's reply under his message.
+  // The inbox files it into the session itself (its --session effect): here, it's the agent's reply under his message.
   const [, ...rest] = withoutFlags(argv, ["message", "session", "description"]);
   let filed: string | undefined;
-  const code = await runOnBoard(board.client, "add", [...rest, "--description", description, "--session", session.id], io, {
-    effects: {
-      attach: async (key) => {
-        if (TASK_KEY_PATTERN.test(key) && key.startsWith(`${board.prefix}-`)) filed = key;
-      },
+  // Called at the address attached here: his words go to no other inbox a workspace links under its prefix. The flags
+  // come first, as what follows a `--` is the title's.
+  const code = await inboxTool(["add", "--description", description, "--session", session.id, ...withoutFlags(rest, ["board"])], io, {
+    board,
+    filed: (key) => {
+      if (TASK_KEY_PATTERN.test(key) && key.startsWith(`${board.prefix}-`)) filed = key;
     },
   });
-  if (code === undefined) throw new Usage(`${board.prefix} runs a build with no ${cmd("add")} of its own.`);
   if (code !== 0 || !filed) return code;
   const title = (await board.client.task(filed).catch(() => undefined))?.task.title ?? args._.join(" ");
   const r = await client.sessionCommand("session.started", { id: m.id, board: board.prefix, task: filed, title }).catch((error: unknown) => {
@@ -1159,9 +850,9 @@ async function addFromSession(io: Out, args: Args, argv: string[]): Promise<numb
 }
 
 /**
- * `board thread <KEY>` (AUI-465): the conversation read here, not printed as the board's text, so each of the owner's
+ * `board thread <KEY>` (AUI-465): the conversation read here, not printed as the inbox's text, so each of the owner's
  * own messages is checked against the devices paired here (trust.ts) and an unverified one says so on its line. The
- * board has this command too (a CLI before this one runs it there): its copy prints no checks.
+ * inbox has this command too (a CLI before this one runs it there): its copy prints no checks.
  */
 async function threadCommand(io: Out, args: Args): Promise<number> {
   const raw = need(args._[0], "a task key (or TRIAGE)");
@@ -1180,7 +871,7 @@ async function threadCommand(io: Out, args: Args): Promise<number> {
     const me = doc.viewer.member;
     const twice = duplicates(conversation.messages);
     for (const [i, m] of conversation.messages.entries()) {
-      // One of the owner's agents: posted by a board CLI on this machine, else the board's word.
+      // One of the owner's agents: posted by a board CLI on this machine, else the inbox's word.
       if (byAgent(m.by, me)) {
         const v = twice.has(m.id) ? ({ ok: false, why: "duplicate" } as const) : checkAgentMessage({ ...m, task: key }, board.prefix);
         if (v) checks[i] = checkOf(v);
@@ -1205,7 +896,7 @@ async function threadCommand(io: Out, args: Args): Promise<number> {
   // A quoted step reads as the task has it now (what a signature covers), not as the message carries it.
   const shown = conversation.messages.map((m) => {
     const s = m.step ? task?.steps.find((x) => x.id === m.step!.id) : undefined;
-    return s && m.step ? { ...m, step: { ...m.step, title: stepText(s) } } : m;
+    return s && m.step ? { ...m, step: { ...m.step, title: quotedText(s) } } : m;
   });
   print(io, args, { ...conversation, ...(checks.length && { checks: conversation.messages.map((_, i) => checks[i] ?? null) }) }, () => threadText(key, shown, doc, stepNumber, checks));
   if (key !== INBOX) await board.client.markGiven(key, conversation.messages);
@@ -1235,14 +926,14 @@ async function sessionChecks(view: SessionView): Promise<(Check | undefined)[]> 
 /** `board session …` (session.ts): the workspace's session, its thread and its tasks. */
 async function sessionCommand(io: Out, given: Args): Promise<number> {
   const args = bareSession(given);
-  const [sub = "show", ...rest] = args._;
+  const [sub = "show"] = args._;
   const client = sessionClient();
   // The session it is for (AUI-417): --session (a show's or a rename's --id too), else the one open.
   const named = sessionFlag(args);
   if (sub === "show") {
     const view = await sessionView(client, named ?? flag(args, "id"));
     const checks = await sessionChecks(view);
-    print(io, args, { ...view, ...(checks.length && { checks: view.messages.map((_, i) => checks[i] ?? null) }) }, () => sessionText(view, Date.now(), undefined, checks));
+    print(io, args, { ...view, ...(checks.length && { checks: view.messages.map((_, i) => checks[i] ?? null) }) }, () => sessionText(view, undefined, checks));
     return 0;
   }
   if (sub === "list") {
@@ -1250,168 +941,7 @@ async function sessionCommand(io: Out, given: Args): Promise<number> {
     print(io, args, { sessions }, () => sessionsText(sessions));
     return 0;
   }
-  if (sub === "move") {
-    // The owner's words in a session stay there (AUI-480): nothing is moved, and it says what to do instead.
-    const id = need(rest[0], `a message of the session (${cmd("session")} lists their ids)`);
-    const found = await sessionMessage(client, id, named).catch(() => undefined);
-    throw new Usage(STAYS_IN_SESSION(id, found?.session.id ?? named));
-  }
   throw new Usage(`Usage: ${cmd("session")} [show [<id>] | list | <a session tool>]. ${cmd("--help")} lists the tools.`);
-}
-
-const notAttached = (): never => {
-  throw new Usage(`No Triage of yours is attached here. Run: ${cmd("triage attach <url>")}   (Triage's URL, from the Board page)`);
-};
-
-/** The entry of the person's own Triage with this id, if one is attached and has it (any other id: a board's message). */
-async function ownEntry(id: string): Promise<{ client: TriageClient; entry: TriageEntry } | undefined> {
-  const client = triageClient(identityOf());
-  if (!client) return undefined;
-  const entry = (await client.entries(true)).find((e) => e.id === id);
-  return entry && { client, entry };
-}
-
-/**
- * `board place <entry id> <KEY> | --new [<title>] [--text <words>]`: an entry of the person's Triage onto a task of any
- * attached board. The board gets a copy (`message.post` with `placed`: the owner in person, at the time written, its id
- * one per entry so a second try posts nothing new), then Triage records where it went. With --text the copy has those
- * words and Triage keeps the original; nothing on the board points back to it.
- */
-async function placeEntry(io: Out, args: Args, triage: TriageClient, entry: TriageEntry): Promise<number> {
-  const fresh = has(args, "new");
-  const target = args._[1];
-  if (fresh === !!target) throw new Usage(`Name where it goes: ${cmd("place")} <entry id> <KEY>, or --new [<title>] for a new task.`);
-  if (has(args, "with") || has(args, "alone")) throw new Usage("--with and --alone are for a board's messages; a Triage entry is placed alone.");
-  const text = flag(args, "text");
-  if (has(args, "text") && !text?.trim()) throw new Usage("--text takes the words the board gets.");
-  const board = boardFor({ ...(target && { key: target }), board: flag(args, "board") });
-  let key = target && fullKey(target, board);
-  const placed = entry.placement;
-  const title = key ? undefined : need(flag(args, "new") ?? (plainPasted(entry.text).split("\n").find((l) => l.trim()) ?? "").trim().slice(0, 120), "a title");
-  // A task made for it (--new), here or by the workspace's triage.place: taken back off if the copy is elsewhere.
-  let made: string | undefined;
-  // Where the workspace reaches the board itself (its triage.place, AUI-1140), it copies and posts; a board it can't
-  // call (or no such tool), from here as before, on the task it made meanwhile if it made one.
-  if (!placed) {
-    const done = await triage.placeTool({ id: entry.id, ...(key ? { key } : { new: true as const, board: board.prefix, title }), ...(text !== undefined && { text }), url: board.entry.url });
-    if (done && "task" in done) {
-      print(io, args, { ok: true, entry: entry.id, board: done.board, task: done.task, copy: done.copy, ...(done.redacted && { redacted: true }), ...(done.kept && { kept: done.kept }) }, () =>
-        `Placed ${entry.id} on ${done.task}${done.redacted ? " (the board has the words you gave; the original stays only in Triage)" : ""}${done.kept ? ` (others are on ${done.board}: words only there; the recording stays in Triage)` : ""}. Reply there: ${cmd("reply")} ${shellWord(done.task)} '…'`,
-      );
-      return 0;
-    }
-    if (done?.made) key = made = done.made;
-  }
-  if (placed && (!key || placed.task !== key || placed.board !== board.prefix)) throw new Usage(`${entry.id} is placed on ${placed.task} already.`);
-  let kept = 0;
-  if (!placed) {
-    if (!key) {
-      // The task keeps the message it began from (its copy there: Task.fromMessage, AUI-151), so that line offers the owner's answers.
-      const { value } = await board.client.command<Task>("create", { title: title!, phase: "in_progress", fromMessage: copyId(entry) });
-      key = value.key;
-      made = key;
-    }
-    const copy = copyId(entry);
-    // Its files go to the board first (bytes through this client, which reaches both), unless the board has the copy
-    // already: a retry after a stop between the post and Triage's mark uploads nothing again. Only a live copy by the
-    // person in person, placed: one taken back (Move back) is posted again, and the board puts it back.
-    const messages = ((await board.client.conversation(key).catch(() => null)) as { messages: Message[] } | null)?.messages ?? [];
-    const found = messages.find((m) => m.id === copy && !m.deleted && !!m.placed && typeof m.by === "object" && !m.by.agent);
-    const there = !!found && typeof found.by === "object" && found.by.member === (await board.client.document()).viewer.member;
-    const attachments: string[] = [];
-    // A spoken entry (a Pebble note, a voice note) is dictated there; on a board others are on too, as its words only:
-    // its recording stays in Triage (AUI-121).
-    const dictated = SPOKEN.has(entry.source);
-    const held = dictated && shared(await board.client.document()) ? recordings({ dictated, attachments: entry.files ?? [] }) : [];
-    if (!there) {
-      for (const f of entry.files ?? []) {
-        if (held.includes(f.id)) {
-          kept++;
-          continue;
-        }
-        attachments.push((await copyFile(f, triage, board.client, board.prefix, "Nothing was placed")).id);
-      }
-      // The board answers an id it has with that message, where it is: a place that stopped after posting the copy on
-      // one task (before Triage's mark) leaves it there. A copy that isn't this task's, live, places nothing here; a
-      // board that knows refuses it (duplicate, naming the task). A task made for it (--new) goes again.
-      const elsewhere = async (on: string): Promise<never> => {
-        const left = made && (await board.client.command("remove", { key: made, why: `${entry.id} wasn't placed on it: its copy is on ${on} already.` }).then(() => false, () => true));
-        throw new Error(
-          (on !== key
-            ? `Nothing was placed: the copy of ${entry.id} is on ${on} already (placed there before, and Triage didn't record it).${on !== INBOX ? ` To place it there: ${cmd("place")} ${shellWord(entry.id)} ${shellWord(on)}` : ""}`
-            : `Nothing was placed: ${board.prefix} answered with a deleted copy of ${entry.id} on ${key}, which it doesn't put back.`) + (left ? ` ${made}, made for it, is still there.` : ""),
-        );
-      };
-      const posted = await board.client
-        .command<Message>("message.post", { task: key, id: copy, text: text ?? entry.text, placed: { at: new Date(entry.at).toISOString() }, ...(dictated && text === undefined && { dictated: true }), ...(entry.mode && { mode: entry.mode }), ...(attachments.length && { attachments }) })
-        .then(
-          (r) => r.value,
-          (error: unknown) => {
-            if (error instanceof Refused && error.code === "duplicate" && typeof error.data?.task === "string") return elsewhere(error.data.task);
-            throw error;
-          },
-        );
-      if (posted.task !== key || posted.deleted) await elsewhere(posted.task);
-    }
-    const where = { board: board.prefix, task: key, copy, ...(text !== undefined && { text }) };
-    await triage.triageCommand("inbox.placed", { id: entry.id, ...where });
-  }
-  const where = key!;
-  print(io, args, { ok: true, entry: entry.id, board: board.prefix, task: where, copy: placed?.copy ?? copyId(entry), ...(text !== undefined && { redacted: true }), ...(kept && { kept }) }, () =>
-    `Placed ${entry.id} on ${where}${text !== undefined ? " (the board has the words you gave; the original stays only in Triage)" : ""}${kept ? ` (others are on ${board.prefix}: words only there; the recording stays in Triage)` : ""}. Reply there: ${cmd("reply")} ${shellWord(where)} '…'`,
-  );
-  return 0;
-}
-
-/** How many moves of its task Move back follows to the copy: the next one is refused. */
-const HOPS_MAX = 10;
-
-/**
- * `board place --back <entry id>`: the board's copy is deleted, then the entry waits again. The copy is its owner's
- * words, so the delete goes as them in person (no agent header: an agent deletes only its own replies); a copy gone
- * already (a retry) is fine.
- */
-async function moveBack(io: Out, args: Args, triage: TriageClient, entry: TriageEntry): Promise<number> {
-  const p = entry.placement;
-  if (!p) {
-    print(io, args, { ok: true, entry: entry.id, placed: false }, () => `${entry.id} isn't placed: it waits in Triage.`);
-    return 0;
-  }
-  let board = boardFor({ board: p.board }, {});
-  let task = p.task;
-  // A copy not on that board: deleted already (a retry), or its task moved and took it along (same id there), so the
-  // delete follows the task to where it is now. One there's no attached board for, a lookup that failed or a trail
-  // longer than HOPS_MAX stays placed, and says so: the entry waits again only once its copy is known gone.
-  for (let hop = 0; ; hop++) {
-    const gone = await board.client.threadsCommand("deleteMessage", [p.copy]).then(
-      () => false,
-      (error: unknown) => {
-        if (!(error instanceof Refused && error.status === 404)) throw error;
-        return true;
-      },
-    );
-    if (!gone) break;
-    // The task there (the copy deleted already: a retry), gone with its board's copy too, or moved on.
-    const to = await board.client.task(task).then(
-      () => undefined,
-      (e: unknown) => {
-        if (e instanceof Refused && e.code === "moved") return (e.data as { to?: string } | undefined)?.to;
-        if (e instanceof Refused && e.status === 404) return undefined;
-        throw e;
-      },
-    );
-    if (!to) break;
-    if (hop >= HOPS_MAX) throw new Usage(`${p.task} moved more than ${HOPS_MAX} times (last to ${to}); the copy of ${entry.id} wasn't deleted. ${entry.id} stays placed.`);
-    try {
-      board = boardFor({ key: to }, {});
-    } catch {
-      throw new Usage(`${task} moved to ${to}, and the copy of ${entry.id} went with it: attach that board here (${cmd("attach")} <its URL>), then run this again. ${entry.id} stays placed until then.`);
-    }
-    task = to;
-  }
-  await triage.triageCommand("inbox.unplace", { id: entry.id });
-  print(io, args, { ok: true, entry: entry.id, board: board.prefix, task, copy: p.copy }, () => `Moved ${entry.id} back from ${task}: the copy there is deleted, and it waits in Triage again.`);
-  return 0;
 }
 
 async function registerAgent(board: Attached, options: { session?: string; name?: string; named?: string; bosun?: boolean }): Promise<Agent> {
@@ -1430,115 +960,41 @@ async function registerAgent(board: Attached, options: { session?: string; name?
 }
 
 /**
- * `board place` onto another board's task: the boards are apart (often on different hosts), so this client, signed in
- * on both, carries the message. For each message, in order: unless the other board has it already (a retry), each of
- * its files is downloaded here and uploaded there, then it is posted there in person (`placed`: its author's own words
- * at the time they wrote them, under the same id, so posting it again changes nothing). Only then does its board let
- * it go (moveMessage `away`): "Moved to …" in its place, and its files there deleted after that, so the message names
- * only the other board's copies. A stop in between leaves the message where it was; the same command again finishes.
- * Only the caller's own messages go: no answer to them comes along (the other board posts its author's words only).
+ * `board place` onto another inbox's task: the inboxes are apart (often on different hosts), so this client, signed in
+ * on both, carries the message. Unless the other inbox has it already (a retry), each of its files is downloaded here
+ * and uploaded there, then it is posted there in person (`placed`: its author's own words at the time they wrote them,
+ * under the same id, so posting it again changes nothing). Only then does its inbox let it go (moveMessage `away`):
+ * "Moved to …" in its place, and its files there deleted after that, so the message names only the other inbox's copies.
+ * A stop in between leaves the message where it was; the same command again finishes. Only the caller's own message
+ * goes: no answer to it comes along (the other inbox posts its author's words only).
  *
- * To a board others are on too (a team board), a voice note goes as its words only (AUI-121: teammates read what its
+ * To an inbox others are on too (a team inbox), a voice note goes as its words only (AUI-121: teammates read what its
  * author said, never hear them): its recording isn't copied there, and here it stays on the "Moved to …" line
  * (`away.keep`), where its author still plays it.
  */
-async function placeAcross(from: Attached, conversation: string, ids: string[], to: Attached, key: string) {
+async function placeAcross(from: Attached, conversation: string, id: string, to: Attached, key: string) {
   const [{ messages }, doc, { task }, toDoc] = await Promise.all([from.client.conversation(conversation), from.client.document(), to.client.task(key), to.client.document()]);
-  const team = shared(toDoc);
-  const moving = ownMessages(messages, [...new Set(ids)], conversation, doc.viewer.member, "go to another board. Nothing was placed.");
-  const already = new Set(((await to.client.conversation(key)) as { messages: Message[] } | null)?.messages.map((m) => m.id) ?? []);
+  const m = messages.find((x) => x.id === id);
+  if (!m) throw new Usage(`${id} isn't in ${conversation} any more. Nothing was placed.`);
+  if (m.by === "board" || m.by.member !== doc.viewer.member || m.by.agent || (m.kind !== "text" && m.kind !== "answer")) throw new Usage(`${id} isn't your owner's own message: only their own words go to another inbox. Nothing was placed.`);
+  const keep = shared(toDoc) ? recordings(m) : [];
   let files = 0;
-  const keep: string[] = [];
-  for (const m of moving) {
-    const held = team ? recordings(m) : [];
-    keep.push(...held);
-    if (already.has(m.id)) continue;
-    const copies = await copyFiles(from, to, m, held);
+  if (!((await to.client.conversation(key)) as { messages: Message[] } | null)?.messages.some((x) => x.id === id)) {
+    const copies: string[] = [];
+    for (const a of m.attachments ?? []) if (!keep.includes(a.id)) copies.push((await copyFile(a, from.client, to.client, to.prefix, "Nothing was placed")).id);
     // A note with no transcript has nothing to read there but this.
-    const text = m.text.trim() || (held.length ? UNTRANSCRIBED : m.text);
-    await to.client.command<Message>("message.post", { task: key, text, id: m.id, placed: { at: m.at }, ...(m.dictated && { dictated: true }), ...(m.mode && { mode: m.mode }), ...(copies.length && { attachments: copies }) });
-    files += copies.length;
+    const text = m.text.trim() || (keep.length ? UNTRANSCRIBED : m.text);
+    await to.client.command<Message>("message.post", { task: key, text, id, placed: { at: m.at }, ...(m.dictated && { dictated: true }), ...(m.mode && { mode: m.mode }), ...(copies.length && { attachments: copies }) });
+    files = copies.length;
   }
-  const r = await from.client.threadsCommand<{ moved: string[] }>("moveMessage", [ids[0]!, { to: key, away: { title: task.title, ...(keep.length && { keep }) }, from: conversation, ...(moving.length > 1 && { with: moving.filter((m) => m.id !== ids[0]).map((m) => m.id) }) }]);
+  const r = await from.client.threadsCommand<{ moved: string[] }>("moveMessage", [id, { to: key, away: { title: task.title, ...(keep.length && { keep }) }, from: conversation }]);
   return { moved: r.moved, thread: { id: key, title: task.title }, away: true as const, files, ...(keep.length && { kept: keep.length }) };
 }
 
-/**
- * The messages `ids` names in a conversation, in its order, each the owner's own words (a text or an answer of theirs,
- * not an agent's): else refused, `rest` ending the sentence that says only their own words do that.
- */
-function ownMessages(messages: Message[], ids: string[], conversation: string, me: string | undefined, rest: string): Message[] {
-  return ids
-    .map((id) => {
-      const m = messages.find((x) => x.id === id);
-      if (!m) throw new Usage(`${id} isn't in the same conversation as ${ids[0]} (${conversation}).`);
-      if (m.by === "board" || m.by.member !== me || m.by.agent || (m.kind !== "text" && m.kind !== "answer")) throw new Usage(`${id} isn't your owner's own message: only their own words ${rest}`);
-      return m;
-    })
-    .sort((a, b) => messages.indexOf(a) - messages.indexOf(b));
-}
-
-/** Where a message moved into the session reads it went, on its task ("Moved to the session"). */
-const TO_SESSION = { to: "SESSION", title: "the session" } as const;
-
-/**
- * `board place <message id> --session` (AUI-393): one of the owner's own messages in a task's conversation that belongs
- * in his open session, into its thread (his words in a session stay there: AUI-480). The workspace and the board are apart, so
- * this client carries it, as placeAcross does. For each message, in order: unless the session has it already (a retry),
- * its files are downloaded from the board and uploaded to the workspace, then the session takes it (session.take: his
- * own words, under the same id, at the time he wrote them). Only then does the board let it go (moveMessage away to
- * SESSION): "Moved to the session" in its place, its files there deleted after that. A stop in between leaves it where
- * it was; the same command again finishes. Only his own words go; answers to them stay.
- */
-async function placeInSession(io: Out, args: Args, id: string): Promise<number> {
-  const client = sessionClient();
-  // Into the session --session names, else the one open (several: refused, AUI-417).
-  const named = typeof args.flags.session === "string" ? args.flags.session : undefined;
-  const view = await sessionView(client, named);
-  const session = view.session;
-  if (!session || session.state === "ended") throw new Usage(named ? `The session ${named} has ended: the message goes into an open one. Nothing was moved.` : `No session is open: the message goes into an open one (${cmd("session")} start opens one). Nothing was moved.`);
-  const inSession = new Set(view.messages.map((m) => m.id));
-  const found = await messageAt(id, flag(args, "board")).catch((error: unknown) => {
-    // Gone from every board here: in the session already (a retry after its board let it go).
-    if (error instanceof NotFound && inSession.has(id)) return undefined;
-    throw error;
-  });
-  if (!found) {
-    print(io, args, { ok: true, moved: [id], session: session.id }, () => `${id} is in the session ${sessionName(session)} already. Answer there: ${cmd("session")} say ${shellFlag("session", session.id)} '…'`);
-    return 0;
-  }
-  const { prefix, task: conversation } = found;
-  const board = boardFor({ board: prefix });
-  const [{ messages }, doc] = await Promise.all([board.client.conversation(conversation), board.client.document()]);
-  const ids = [...new Set([id, ...(flag(args, "with")?.split(",").map((m) => m.trim()).filter(Boolean) ?? [])])];
-  const moving = ownMessages(messages, ids, conversation, doc.viewer.member, "go into their session. Nothing was moved.");
-  const title = conversation === INBOX ? undefined : (await board.client.task(conversation)).task.title;
-  const from = { board: board.prefix, ...(conversation !== INBOX && { task: conversation }), ...(title && { title }) };
-  const triage = new TriageClient(client.entry, client.identity);
-  let files = 0;
-  for (const m of moving) {
-    if (inSession.has(m.id)) continue;
-    const copies: string[] = [];
-    for (const a of m.attachments ?? []) copies.push((await copyFile(a, board.client, triage, "your workspace", "Nothing was moved")).id);
-    await client.sessionCommand("session.take", { id: m.id, text: m.text, at: Date.parse(m.at), from, session: session.id, ...(m.mode && { mode: m.mode }), ...(m.dictated && { dictated: true }), ...(copies.length && { attachments: copies }) });
-    files += copies.length;
-  }
-  const others = moving.filter((m) => m.id !== id).map((m) => m.id);
-  const r = await board.client.threadsCommand<{ moved: string[] }>("moveMessage", [id, { to: TO_SESSION.to, away: { title: TO_SESSION.title }, from: conversation, ...(others.length && { with: others }) }]);
-  const where = conversation === INBOX ? `${board.prefix}'s Triage` : conversation;
-  print(io, args, { ok: true, moved: r.moved, session: session.id, from: { board: board.prefix, conversation }, files }, () =>
-    `Moved ${r.moved.length > 1 ? `${r.moved.length} messages` : id} into the session ${sessionName(session)}${files ? `, with ${files === 1 ? "its file" : `${files} files`}` : ""}: same id and time, and ${where} says "Moved to the session" where it was. Answer there: ${cmd("session")} say ${shellFlag("session", session.id)} '…'`,
-  );
-  return 0;
-}
-
-/** A voice note's words on a team board when it has no transcript (its recording stayed with its author). */
+/** A voice note's words on a team inbox when it has no transcript (its recording stayed with its author). */
 export const UNTRANSCRIBED = "(A voice note with no transcript. The recording stays with its author.)";
 
-/** A Triage entry's sources that are speech: its text is a transcript, its audio file the recording. */
-const SPOKEN = new Set(["pebble", "voice"]);
-
-/** A board others are on too (a team board): more than one member. */
+/** An inbox others are on too (a team inbox): more than one member. */
 export const shared = (doc: Pick<DocumentResponse, "members">) => doc.members.length > 1;
 
 /** What a voice recording's file is called: its type, or (stored as plain bytes) its name's ending. */
@@ -1546,7 +1002,7 @@ const AUDIO_NAME = /\.(m4a|mp4a|aac|mp3|wav|ogg|oga|opus|webm|caf|flac|amr|3gp)$
 
 /**
  * A voice note's recordings: the audio files of a dictated message (a Pebble note's M4A, a voice message's). On a
- * board others are on, they stay with their author (AUI-121).
+ * inbox others are on, they stay with their author (AUI-121).
  */
 export const recordings = (m: Pick<Message, "dictated" | "attachments">): string[] =>
   m.dictated ? (m.attachments ?? []).filter((a) => a.type.startsWith("audio/") || AUDIO_NAME.test(a.name)).map((a) => a.id) : [];
@@ -1562,14 +1018,7 @@ async function copyFile(f: { id: string; name: string }, from: BoardClient, to: 
   return copy;
 }
 
-/** A message's files, copied from one board to another (but `skip`): the other board's ids, in order. */
-async function copyFiles(from: Attached, to: Attached, m: Message, skip: readonly string[] = []): Promise<string[]> {
-  const copies: string[] = [];
-  for (const a of m.attachments ?? []) if (!skip.includes(a.id)) copies.push((await copyFile(a, from.client, to.client, to.prefix, "Nothing was placed")).id);
-  return copies;
-}
-
-/** The ask an agent's `board move` leaves on the task (the board's move.ts has the same): its ref and its question. */
+/** The ask an agent's `board move` leaves on the task (the inbox's move.ts has the same): its ref and its question. */
 export const MOVE_ASK = "move:";
 export const moveQuestion = (board: string, team: boolean) => (team ? `Move to ${board}? Teammates there will see it.` : `Move to ${board}?`).slice(0, 300);
 
@@ -1577,21 +1026,21 @@ export const moveQuestion = (board: string, team: boolean) => (team ? `Move to $
 const MOVE_BATCH_MAX = 30;
 
 /**
- * `board move KEY KEY … --to <PREFIX>`: several tasks of one board to another. An agent asks its person ONCE: one ask,
+ * `board move KEY KEY … --to <PREFIX>`: several tasks of one inbox to another. An agent asks its person ONCE: one ask,
  * on the first task that can move, naming every one by title ("Move 13 cards to Team?"), its ref `move:<PREFIX>:<n>,<n>…`
  * (their numbers here); the person's Move all on the page moves each, the ask's own task last, so the ask arrives
- * closed with it. A task the board holds back is named and left out; the rest are asked for. A person moves each now,
+ * closed with it. A task the inbox holds back is named and left out; the rest are asked for. A person moves each now,
  * one after another; one that fails is reported and the rest still move. Again: what moved already is said, not redone.
  */
 async function moveTasks(io: Out, args: Args, from: Attached, keys: string[], to: Attached): Promise<number> {
   const unique = [...new Set(keys)];
   if (unique.length === 1) return moveTask(io, args, from, unique[0]!, to);
   if (unique.length > MOVE_BATCH_MAX) throw new Usage(`At most ${MOVE_BATCH_MAX} tasks move in one go: run it again for the rest.`);
-  for (const k of unique) if (!k.startsWith(`${from.prefix}-`)) throw new Usage(`${k} isn't on ${from.prefix}: the tasks of one move are all on one board.`);
+  for (const k of unique) if (!k.startsWith(`${from.prefix}-`)) throw new Usage(`${k} isn't on ${from.prefix}: the tasks of one move are all in one inbox.`);
   const toDoc = await to.client.document();
   const name = toDoc.board?.name ?? to.prefix;
   const team = shared(toDoc);
-  // The owner's own agent, let move each of them on both boards (task.depart's check says `self`; takesAgent there),
+  // The owner's own agent, let move each of them on both inboxes (task.depart's check says `self`; takesAgent there),
   // moves them as a person does, below. Any other agent asks its person once.
   const agent = from.client.identity.agent;
   if (agent) {
@@ -1625,8 +1074,8 @@ async function moveTasks(io: Out, args: Args, from: Attached, keys: string[], to
         print(io, args, { ok: true, asked: true, keys: movable.map((t) => t.key), to: to.prefix, step, ...(held.length && { held }) }, () => said(step, true));
         return 0;
       }
-      const question = (team ? `Move ${movable.length} cards to ${name}? Teammates there will see them.` : `Move ${movable.length} cards to ${name}?`).slice(0, 300);
-      const detail = [...movable.map((t) => `- ${clip(t.title, 120)}`), "", `Move all, on this card, moves each to ${name} whole: its steps, conversation and files${team ? " (a voice note goes as its words)" : ""}. Their keys here then point to the new ones.`].join("\n").slice(0, 4000);
+      const question = (team ? `Move ${movable.length} tasks to ${name}? Teammates there will see them.` : `Move ${movable.length} tasks to ${name}?`).slice(0, 300);
+      const detail = [...movable.map((t) => `- ${clip(t.title, 120)}`), "", `Move all, on this task, moves each to ${name} whole: its steps, conversation and files${team ? " (a voice note goes as its words)" : ""}. Their keys here then point to the new ones.`].join("\n").slice(0, 4000);
       const { value } = await from.client.op(holder.key, [{ op: "step.add", steps: [{ type: "user.ask", data: { question, detail, ref } }] }]);
       const step = value.steps.length;
       print(io, args, { ok: true, asked: true, keys: movable.map((t) => t.key), to: to.prefix, step, ...(held.length && { held }) }, () => said(step, false));
@@ -1651,8 +1100,8 @@ async function moveTasks(io: Out, args: Args, from: Attached, keys: string[], to
 }
 
 /**
- * Whether the board a task moves to takes it from the caller's agent itself (task.arrive): the caller owns that board,
- * the agent is registered to them there, and they haven't turned "My agent can change settings for me" off. The board
+ * Whether the inbox a task moves to takes it from the caller's agent itself (task.arrive): the caller owns that inbox,
+ * the agent is registered to them there, and they haven't turned "My agent can change settings for me" off. The inbox
  * checks it again; this only picks between moving now and asking.
  */
 function takesAgent(doc: DocumentResponse, to: Attached): boolean {
@@ -1665,20 +1114,20 @@ const PART_FILES = 25;
 const PART_BYTES = 400_000;
 
 /**
- * `board move <KEY> --to <PREFIX>`: the task moves to another attached board whole,
+ * `board move <KEY> --to <PREFIX>`: the task moves to another attached inbox whole,
  * and is gone from this one, its key a forward to the new one.
  *
- * The board owner's own agent moves the owner's own task for them, as a person does, when both boards let it
+ * The inbox owner's own agent moves the owner's own task for them, as a person does, when both inboxes let it
  * (`task.depart check` answers `self` here, takesAgent there). Any other agent doesn't move a task: it asks its person
- * once, with an ask the board keeps on the task (ref `move:<PREFIX>`, "Move to <board>? Teammates there will see it."),
- * after the board's own checks (`task.depart check`). Their Move on the task's page does it; the ask arrives closed
+ * once, with an ask the inbox keeps on the task (ref `move:<PREFIX>`, "Move to <board>? Teammates there will see it."),
+ * after the inbox's own checks (`task.depart check`). Their Move on the task's page does it; the ask arrives closed
  * with the task.
  *
  * A person (no agent here) moves it now: the checks first, nothing copied for a move that can't finish; then the task,
- * its log and its conversation read here, each message's files copied there (but a voice recording, to a board others
+ * its log and its conversation read here, each message's files copied there (but a voice recording, to an inbox others
  * are on: it stays here, kept with the forward, and the message goes as its words), sent in parts (`task.arrive`, the
  * last part files it there in one write), and the departure here (`task.depart`). A step whose PR merged or closed
- * already (read with gh) arrives closed, as no longer actionable. It departs on what the other board took (`accepted`):
+ * already (read with gh) arrives closed, as no longer actionable. It departs on what the other inbox took (`accepted`):
  * a message or log entry added here meanwhile goes there too first. The same command again finishes a stopped move,
  * adds what was added since, and makes nothing twice. `moved`: told the task's key there once it is there.
  */
@@ -1701,7 +1150,7 @@ async function moveTask(io: Out, args: Args, from: Attached, key: string, to: At
   const name = toDoc.board?.name ?? to.prefix;
   const team = shared(toDoc);
   const depart = (args: Record<string, unknown>) => from.client.command<{ ok?: true; self?: boolean; departed?: string; kept?: number }>("task.depart", { key, board: name, ...args });
-  // The board's own checks, before anything: a live run, a host's ask, another task's wait. For an agent, whether it
+  // The inbox's own checks, before anything: a live run, a host's ask, another task's wait. For an agent, whether it
   // may move the task itself (`self`: the owner's own agent, on the owner's own task).
   let self = false;
   try {
@@ -1710,7 +1159,7 @@ async function moveTask(io: Out, args: Args, from: Attached, key: string, to: At
     if (e instanceof Refused) throw new Usage(e.message);
     throw e;
   }
-  // The owner's own agent, let move it on both boards, moves it as a person does (below); any other agent asks.
+  // The owner's own agent, let move it on both inboxes, moves it as a person does (below); any other agent asks.
   if (from.client.identity.agent && !(self && takesAgent(toDoc, to))) {
     const ref = `${MOVE_ASK}${to.prefix}`;
     const n = (s: Step) => task.steps.indexOf(s) + 1;
@@ -1729,18 +1178,16 @@ async function moveTask(io: Out, args: Args, from: Attached, key: string, to: At
   const { messages, reads } = await from.client.conversation(key);
   const open = task.steps.filter((s) => s.state !== "closed");
   const settled = await settledSteps(open);
-  const pathOf = (doc: DocumentResponse, task: Task) => (task.project && doc.projects.some((p) => p.id === task.project) ? projectPath(doc, task.project).split("/") : []);
   const keep: string[] = [];
   let copied = 0;
-  // What the other board has taken: the messages by id, the log up to its last seq (`task.depart` `accepted`).
+  // What the other inbox has taken: the messages by id, the log up to its last seq (`task.depart` `accepted`).
   const sent = { messages: new Set<string>(), log: 0 };
   /**
    * Carries the task there: log entries and messages in order, in parts within PART_BYTES and PART_FILES (a message's
    * files are copied just before its part goes; each part's files are taken with it), the last part with the task.
    */
   const carry = async (doc: DocumentResponse, { task, log, category }: TaskRead, messages: Message[], reads: Record<string, string>) => {
-    // Where it is here, by name (`category` too): each board has its own ids for projects and categories.
-    const path = pathOf(doc, task);
+    // Its category goes by name: each inbox has its own ids.
     type Part = { log: LogEntry[]; messages: Message[] };
     const parts: Part[] = [{ log: [], messages: [] }];
     const sizes = [0];
@@ -1778,7 +1225,6 @@ async function moveTask(io: Out, args: Args, from: Attached, key: string, to: At
     const { value } = await send(parts.at(-1)!, {
       task,
       ...(Object.keys(reads).length && { reads }),
-      ...(path.length && { project: path }),
       ...(category && { category }),
       ...(settled.size && { settled: [...settled].map(([step, why]) => ({ step, why: why.slice(0, 1000) })) }),
     });
@@ -1787,10 +1233,10 @@ async function moveTask(io: Out, args: Args, from: Attached, key: string, to: At
     return value;
   };
   let arrived = await carry(doc, read, messages, reads);
-  // The board answers a move it took before (a retry) with that task: one from another board that had this key once
+  // The inbox answers a move it took before (a retry) with that task: one from another inbox that had this key once
   // (a prefix detached and taken again) is not this one, and departing would lose this one.
   if (arrived.createdAt !== task.createdAt) throw new Usage(`${to.prefix} took a task moved from another ${key} before (${arrived.key}, "${arrived.title.slice(0, 80)}"), and answers that one for this key: ${key} isn't moved, and is still here, whole.`);
-  // It departs on what the other board took. What was added here meanwhile (a message posted during the move) keeps it
+  // It departs on what the other inbox took. What was added here meanwhile (a message posted during the move) keeps it
   // here (`changed`): that goes there too (task.arrive again adds what's new), and it departs again.
   let latest = task;
   let latestDoc = doc;
@@ -1814,11 +1260,10 @@ async function moveTask(io: Out, args: Args, from: Attached, key: string, to: At
     }
   }
   const left = open.filter((s) => settled.has(s.id)).map((s) => `step ${task.steps.indexOf(s) + 1} arrived closed: ${settled.get(s.id)!}`);
-  const path = pathOf(latestDoc, latest);
   moved?.(arrived.key);
-  print(io, args, { ok: true, from: key, to: arrived.key, board: to.prefix, steps: latest.steps.length, messages: sent.messages.size, files: copied, ...(gone.kept && { kept: gone.kept }), ...(path.length && { project: path.join("/") }), ...(left.length && { settled: left }) }, () =>
+  print(io, args, { ok: true, from: key, to: arrived.key, board: to.prefix, steps: latest.steps.length, messages: sent.messages.size, files: copied, ...(gone.kept && { kept: gone.kept }), ...(left.length && { settled: left }) }, () =>
     [
-      `Moved ${key} to ${arrived.key} on ${to.prefix}${path.length ? ` (project ${path.join("/")})` : ""}: ${latest.steps.length} step${latest.steps.length === 1 ? "" : "s"}, ${sent.messages.size} message${sent.messages.size === 1 ? "" : "s"}${copied ? `, ${copied} file${copied === 1 ? "" : "s"}` : ""}. ${key} points there now.`,
+      `Moved ${key} to ${arrived.key} on ${to.prefix}: ${latest.steps.length} step${latest.steps.length === 1 ? "" : "s"}, ${sent.messages.size} message${sent.messages.size === 1 ? "" : "s"}${copied ? `, ${copied} file${copied === 1 ? "" : "s"}` : ""}. ${key} points there now.`,
       ...(gone.kept ? [`  Others are on ${to.prefix}: voice notes went as their words only; ${gone.kept === 1 ? "the recording stays" : `${gone.kept} recordings stay`} on ${from.prefix} (${cmd("attachment")} get <id> ${shellFlag("board", from.prefix)}).`] : []),
       ...left.map((l) => `  ${l}.`),
     ].join("\n"),
@@ -1826,7 +1271,7 @@ async function moveTask(io: Out, args: Args, from: Attached, key: string, to: At
   return 0;
 }
 
-/** Whether the board at this URL (its CLI URL or its page's) is attached here already. */
+/** Whether the inbox at this URL (its CLI URL or its page's) is attached here already. */
 function attachedAt(raw: string): boolean {
   let parsed: URL;
   try {
@@ -1838,21 +1283,21 @@ function attachedAt(raw: string): boolean {
   return Object.values(boards()).some((entry) => sameBoardUrl(entry.url, given));
 }
 
-/** What `board connect` says when the board's host needs a sign-in and nobody is at a terminal to approve it. */
+/** What `board connect` says when the inbox's host needs a sign-in and nobody is at a terminal to approve it. */
 const signInFirst = (what: string) =>
   `Not signed in to ${what}. A sign-in needs your owner at their own terminal: ask them to run ${loginCommand(what)} there (it shows a link and a code to approve). Then run ${cmd("connect")} again.`;
 
 /**
- * `board connect [<url>]` (AUI-487, connect.ts): the coding agent's session this runs in joins the board as it runs, no
- * restart and no plugin. The board attached first when the URL isn't (signed in only with someone at the terminal:
+ * `board connect [<url>]` (AUI-487, connect.ts): the coding agent's session this runs in joins the inbox as it runs, no
+ * restart and no plugin. The inbox attached first when the URL isn't (signed in only with someone at the terminal:
  * `human`; an agent's shell is told what its owner runs). Then the session registers as the plugin's SessionStart
- * registers it (hooks.ts register), and it prints the session's start with how this session hears the board, by its
+ * registers it (hooks.ts register), and it prints the session's start with how this session hears the inbox, by its
  * harness, in place of the start's line on that (connect.ts listening). Run again it does the same: the registration is
  * the same agent's, and a stream that runs already is kept (it says so). It never pairs a device or changes trust.
  */
 async function connect(io: Out, args: Args): Promise<number> {
   const human = !!(process.stdin.isTTY && process.stdout.isTTY);
-  // --monitor: the board plugin's skill (`board:connect`) runs this as it starts the plugin's monitor (AUI-489). What it
+  // --monitor: the inbox plugin's skill (`board:connect`) runs this as it starts the plugin's monitor (AUI-489). What it
   // prints is the skill's text, so it says everything there, its failures too, and never fails the skill (a failed
   // command would leave the session nothing to read).
   if (has(args, "monitor") && envHarness() === "claude-code") {
@@ -1883,15 +1328,15 @@ async function connecting(io: Out, args: Args, human: boolean, fromSkill: boolea
   }
   const session = envSession();
   if (!session) {
-    if (!attached().length) throw new Usage(`No board is attached here. Run: ${cmd("connect <url>")}, with the URL from the board's "Connect an agent" dialog.`);
+    if (!attached().length) throw new Usage(`No inbox is attached here. Run: ${cmd("connect <url>")}, with the URL from the inbox's "Connect an agent" dialog.`);
     io.out(`This shell isn't a coding agent's session, so there is nothing to connect here. Paste this into your agent (Claude Code, Codex, any agent with a shell):\n  ${connectPrompt(raw)}`);
     return 0;
   }
   const state = sessionState(session);
   const agent = state?.agent ?? session;
   let boardsHere = attached({ agent, session });
-  if (!boardsHere.length) throw new Usage(`No board is attached here. Run: ${cmd("connect <url>")}, with the URL from the board's "Connect an agent" dialog.`);
-  // A board whose host wants a sign-in: signed in with someone at the terminal, else named, and the others go on.
+  if (!boardsHere.length) throw new Usage(`No inbox is attached here. Run: ${cmd("connect <url>")}, with the URL from the inbox's "Connect an agent" dialog.`);
+  // An inbox whose host wants a sign-in: signed in with someone at the terminal, else named, and the others go on.
   const reads = await Promise.all(boardsHere.map((b) => b.client.document().then(() => undefined, (error: unknown) => error)));
   const out: string[] = [];
   for (const [i, error] of reads.entries()) {
@@ -1903,42 +1348,28 @@ async function connecting(io: Out, args: Args, human: boolean, fromSkill: boolea
   for (const at of new Set(out)) io.err(signInFirst(at));
   boardsHere = boardsHere.filter((b) => !out.includes(signInAt(b.entry.url)));
   if (!boardsHere.length) return 2;
-  // How this session hears the board, by its harness and what already brings it the board (connect.ts hearingOf): the
-  // board plugin's monitor or Stop hook when the plugin is in the session (its SessionStart noted it, join.ts).
+  // How this session hears the inbox, by its harness and what already brings it the inbox (connect.ts hearingOf): the
+  // inbox plugin's monitor or Stop hook when the plugin is in the session (its SessionStart noted it, join.ts).
   const harness = envHarness();
   const antigravity = harness === "antigravity";
   const { wake, already, skill } = hearingOf({ harness, env: process.env, wake: state?.wake, streaming: streamAlive([agent, session]), plugin: pluginOf(session), pluginStream: pluginStreamAlive(session), fromSkill });
   // BOARD_STREAM_FOR: a shorter window than the Monitor's, for a trial that wants to see the stream re-armed.
   const forText = process.env.BOARD_STREAM_FOR && durationMs(process.env.BOARD_STREAM_FOR) ? process.env.BOARD_STREAM_FOR : undefined;
-  // It joins (AUI-489): the plugin's hooks act for it from now on, and its monitor follows the board once it runs.
+  // It joins (AUI-489): the plugin's hooks act for it from now on, and its monitor follows the inbox once it runs.
   markJoined(session, "choice");
-  // The skill after `board connect` (it said to invoke it): on the board already, so one line instead of its start again.
+  // The skill after `board connect` (it said to invoke it): on the inbox already, so one line instead of its start again.
   const again = fromSkill && !!state && !state.leftAt && boardsHere.every((b) => (state as { boards?: string[] }).boards?.includes(b.prefix));
-  const start = await register(session, state, boardsHere, process.cwd(), harness, { wake, env: process.env, start: (served) => connectStart(served, antigravity ? antigravityHearing(streamAlive([agent, session]), `## Hearing the board (from ${cmd("connect")}, the board CLI on this machine)`) : listening(harness, already, forText, skill)) });
+  const start = await register(session, state, boardsHere, process.cwd(), harness, { wake, env: process.env, start: (served) => connectStart(served, antigravity ? antigravityHearing(streamAlive([agent, session]), `## Hearing the inbox (from ${cmd("connect")}, the inbox CLI on this machine)`) : listening(harness, already, forText, skill)) });
   if (!start) {
-    io.err(`No attached board took this session's registration. ${cmd("boards")} lists them; ${cmd("agent")} register says why.`);
+    io.err(`No attached inbox took this session's registration. ${cmd("boards")} lists them; ${cmd("agent")} register says why.`);
     return 1;
   }
-  io.out(again ? SKILL_STARTED : `This session is on the board now, as it runs. What follows is how to work there; its end says how you hear the board.\n\n${start}`);
+  io.out(again ? SKILL_STARTED : `This session is in the inbox now, as it runs. What follows is how to work there; its end says how you hear the inbox.\n\n${start}`);
   return 0;
 }
 
 async function agentCommand(io: Out, args: Args): Promise<number | void> {
   const sub = need(args._[0], `an agent command (${AGENT_SUBCOMMANDS.join(", ")})`);
-  if (sub === "name") {
-    // What the person calls their own agent (AUI-1065): their workspace's, on every page of theirs. None: "agent".
-    const client = sessionClient();
-    const given = args._.slice(1).join(" ").trim();
-    if (!given && !has(args, "clear")) {
-      const me = await client.me();
-      print(io, args, { ok: true, agentName: me.agentName ?? null }, () => (me.agentName ? `Your agent is ${me.agentName}.` : `Your agent has no name of yours: pages say "agent". ${cmd("agent")} name <name> names it.`));
-      return;
-    }
-    if (given.length > 40) throw new Usage("A name is at most 40 characters.");
-    const me = await client.setMe({ agentName: has(args, "clear") ? null : given });
-    print(io, args, { ok: true, agentName: me.agentName ?? null }, () => (me.agentName ? `Your agent is ${me.agentName} now, on every page of yours.` : 'Your agent\'s name is cleared: pages say "agent".'));
-    return;
-  }
   const session = envSession();
   const identity = identityOf(session);
   const all = boardsFor(flag(args, "board"), identity);
@@ -1961,26 +1392,11 @@ async function agentCommand(io: Out, args: Args): Promise<number | void> {
   }
   if (sub === "inbox") {
     const { found, more, unread } = await inboxOf(all);
-    // The only board's failure is the command's, as any other command's here: its update line, its exit code.
+    // The only inbox's failure is the command's, as any other command's here: its update line, its exit code.
     if (all.length === 1 && unread[0]) throw unread[0].error;
-    if (unread.some((u) => isUpdateRequired(u.error))) autoUpdate({ force: true });
+    if (unread.some((u) => isUpdateRequired(u.error))) startUpdate({ force: true });
     print(io, args, { items: found.map(({ board, item }) => ({ board: board.prefix, ...item })), more, ...(unread.length && { unread: unread.map((u) => ({ board: u.board, error: unreadWhy(u) })) }) }, () => waitingText(found, more, unread, all.length));
     return unread.length ? 1 : 0;
-  }
-  if (sub === "adopt") {
-    const from = need(args._[1], "the id of the agent that went away");
-    const me = need(flag(args, "agent") ?? identity.agent, "an agent to adopt them (run inside a registered session, or --agent <id>)");
-    let count = 0;
-    for (const board of all) {
-      const doc = await board.client.document();
-      for (const task of doc.tasks.filter((t) => t.agent === from && t.claimedBy === doc.viewer.member && t.phase !== "completed")) {
-        await board.client.op(task.key, [{ op: "agent.assign", agent: me }]);
-        io.out(`${task.key} is now with ${me}: ${task.title}`);
-        count++;
-      }
-    }
-    if (!count) io.out(`No task of yours is with agent ${from}.`);
-    return;
   }
   if (sub === "beat" || sub === "idle" || sub === "gone") {
     const agent = need(flag(args, "agent") ?? identity.agent, "an agent (run inside a registered session, or --agent <id>)");
@@ -1992,108 +1408,13 @@ async function agentCommand(io: Out, args: Args): Promise<number | void> {
   throw new Usage(`Unknown: ${cmd(`agent ${sub}`)}. See: ${cmd("help")}`);
 }
 
-async function routing(io: Out, args: Args): Promise<void> {
-  const sub = args._[0] ?? "show";
-  if (sub === "show") {
-    const docs = await Promise.all(attached().map(async (b) => ({ prefix: b.prefix, doc: await b.client.document() })));
-    if (!docs.length) throw new Usage(NONE);
-    return print(io, args, { boards: docs.map((d) => ({ prefix: d.prefix, routing: d.doc.board?.routing ?? null })) }, () => rulesText(docs));
-  }
-  if (sub === "set") {
-    // As the caller is (#150): in an agent's session the board sees the agent; it takes the owner's own agent, for them.
-    const board = boardFor({ board: need(args._[1], "a board's prefix") });
-    const template = flag(args, "template");
-    const file = flag(args, "file");
-    const text = template ? ROUTING_TEMPLATES[template] : file ? readFileSync(file === "-" ? 0 : file, "utf8").trim() : args._.slice(2).join(" ");
-    if (!text) throw new Usage(template ? `No routing template "${template}". Templates: ${Object.keys(ROUTING_TEMPLATES).join(", ")}.` : "Give the rule's text, --file <path> or --template <name>.");
-    // The rule is the owner's: they change it, or their own agent for them (the board refuses any other agent).
-    await board.client.command("board.update", { routing: text });
-    return io.out(`${board.prefix}'s routing rule is set.`);
-  }
-  throw new Usage(`Unknown: ${cmd(`routing ${sub}`)}. See: ${cmd("help")}`);
-}
-
-/** What a board's own command asks of this machine (remote.ts): a task it filed, into your session here (board add). */
-const effectsOn = (io: Out, board: Attached): Effects => ({
-  // Only that board's own task: a board never puts another board's task into the session.
-  attach: async (key, session) => {
-    if (TASK_KEY_PATTERN.test(key) && key.startsWith(`${board.prefix}-`)) await attachToSession(io, key, session);
-  },
-});
-
-/**
- * A command this CLI doesn't have, on the board it is for (remote.ts): `--board`, else its first argument's key prefix,
- * else the only board attached. With several attached and none named, each of them (runAcross): a command that lists
- * across boards (board tasks) lists each one's, and one for a single board is refused before anything runs. The board
- * knows where its command names a task (board step add <KEY>: after the subcommand), and says the key: then it runs on
- * that key's board; naming none, it is said here as boardFor says it. --help and views use the first attached unless
- * one is named. Undefined when the board has no such command, or no board is attached.
- */
-async function onBoard(given: string[], args: Args, io: Out): Promise<number | undefined> {
-  // `--until <name>`: a named date of the workspace's (dates.ts), sent as its time and its name.
-  const argv = has(args, "help") ? given : await withNamedDates(given, () => sessionClient().dates());
-  const [command = "help", ...words] = argv;
-  const rest = command === "views" ? viewArgs(args, words) : words;
-  // A task's key names its board, for a command that takes one where it does (COMMAND_KEY): nothing else's argument is
-  // read as a key, so `board name Q4-2026` is a name.
-  const at = Object.hasOwn(COMMAND_KEY, command) ? COMMAND_KEY[command] : undefined;
-  const key = at !== undefined && args._[at] && TASK_KEY_PATTERN.test(args._[at].toUpperCase()) ? args._[at] : undefined;
-  const all = attached();
-  // An agent's ending that names another board's task is a move: Same as the new card (moved-ending.ts).
-  const moved = !has(args, "help") && identityOf().agent ? movedEndingRefusal(command, args, all.map((b) => b.prefix)) : undefined;
-  if (moved) throw new Usage(moved);
-  const named = flag(args, "board");
-  const on = async (board: Attached) => {
-    const exit = await runOnBoard(board.client, command, rest, io, { effects: effectsOn(io, board) });
-    if (command === "name" && exit === 0 && args._.length) await keepBoardName(board);
-    return exit;
-  };
-  if (named !== undefined || key) return on(boardFor({ key, board: named }));
-  if (!all.length) return undefined;
-  if (all.length === 1 || has(args, "help") || command === "views") return on(all[0]!);
-  try {
-    return await runAcross(all.map((b) => ({ prefix: b.prefix, name: b.entry.name, client: b.client })), command, rest, io, { json: has(args, "json") });
-  } catch (error) {
-    if (!(error instanceof OneBoard)) throw error;
-    if (error.key) return on(boardFor({ key: error.key }));
-    throw new Usage(severalAttached(all));
-  }
-}
-
-/**
- * After `board name` renamed a board: the name this machine keeps for it (board boards), as the board has it now.
- * Failing leaves the old label, and the board renamed. A workspace shows every board by its own name, so it has none to
- * change (apps/inbox/src/actor/workspace.ts LinkedBoard).
- */
-async function keepBoardName(board: Attached): Promise<void> {
-  const name = (await board.client.document().catch(() => undefined))?.board?.name;
-  if (!name || name === board.entry.name) return;
-  const all = boards();
-  if (all[board.prefix] && sameBoardUrl(all[board.prefix]!.url, board.entry.url)) saveBoards({ ...all, [board.prefix]: { ...all[board.prefix]!, name } });
-}
-
-/** The board's own commands' help, after this CLI's (board help): the board named, else the first attached. */
-async function boardHelp(io: Out, args: Args): Promise<void> {
-  const board = flag(args, "board") !== undefined ? boardFor({ board: flag(args, "board") }) : attached()[0];
-  if (!board) {
-    io.out(`\nA board's own commands are listed here once a board is attached: ${cmd("attach")} <url>`);
-    return;
-  }
-  io.out("");
-  try {
-    if ((await runOnBoard(board.client, "help", [], io)) === undefined) io.out(`${board.prefix} runs a build with no commands of its own yet.`);
-  } catch (error) {
-    io.err(`board: ${board.prefix} didn't list its own commands: ${error instanceof Error ? error.message : String(error)}`);
-  }
-}
-
 async function run(command: string, args: Args, io: Out, argv: string[]): Promise<number> {
   switch (command) {
     case "help":
     case "--help":
     case "-h":
       io.out(HELP);
-      await boardHelp(io, args);
+      if (attached().length || personalTriage()) await inboxCommands(io);
       return 0;
     case "version":
     case "--version":
@@ -2101,7 +1422,7 @@ async function run(command: string, args: Args, io: Out, argv: string[]): Promis
       return 0;
     case "login": {
       const hosts = hostsFor(args);
-      if (!hosts.length) throw new Usage(`Name the board's URL: ${cmd("login")} <url>. Or attach the board, which signs you in: ${cmd("attach")} <url>`);
+      if (!hosts.length) throw new Usage(`Name the inbox's URL: ${cmd("login")} <url>. Or attach the inbox, which signs you in: ${cmd("attach")} <url>`);
       for (const host of hosts) {
         // Without a URL, a host already signed in is left as it is.
         const user = args._[0] ? undefined : await (await auth(host)).whoami();
@@ -2114,7 +1435,7 @@ async function run(command: string, args: Args, io: Out, argv: string[]): Promis
       const hosts = hostsFor(args);
       for (const host of hosts) {
         await (await auth(host)).logout();
-        // Every app token cached on this host goes: the boards', the workspace's and its Triage's, and the Alto CLI's
+        // Every app token cached on this host goes: the inboxes', the workspace's, and the Alto CLI's
         // attached files' (all in tokens.json, by URL). Each is an hour's token with no tie to the sign-in; on a
         // personal host another app's is traded again from its own sign-in.
         for (const url of Object.keys(readJson<Record<string, unknown>>(join(configDir(), "tokens.json"), {}))) if (hostOf(url) === hostOf(host)) saveToken(url, undefined);
@@ -2130,7 +1451,7 @@ async function run(command: string, args: Args, io: Out, argv: string[]): Promis
       if (has(args, "json")) io.out(JSON.stringify({ hosts: signedIn, local: Object.fromEntries(dev.map(([prefix, entry]) => [prefix, entry.dev])) }));
       else {
         for (const [host, user] of Object.entries(signedIn)) io.out(user ? `${host}: signed in as ${userName(user)}.` : `${host}: not signed in. Run: ${loginCommand(host)}`);
-        for (const [prefix, entry] of dev) io.out(`${prefix}: a board on this machine, as ${entry.dev}.`);
+        for (const [prefix, entry] of dev) io.out(`${prefix}: an inbox on this machine, as ${entry.dev}.`);
         if (!Object.keys(signedIn).length && !dev.length) io.out(NONE);
       }
       return Object.values(signedIn).some(Boolean) || dev.length ? 0 : 1;
@@ -2148,51 +1469,33 @@ async function run(command: string, args: Args, io: Out, argv: string[]): Promis
     case "detach": {
       const prefix = need(args._[0], "a prefix").toUpperCase();
       const all = boards();
-      if (!all[prefix]) throw new Usage(`No attached board has the prefix ${prefix}.`);
+      if (!all[prefix]) throw new Usage(`No attached inbox has the prefix ${prefix}.`);
       delete all[prefix];
       saveBoards(all);
       forgetPositions(prefix);
       io.out(`Detached ${prefix}.`);
       return 0;
     }
-    case "routing":
-      await routing(io, args);
-      return 0;
-    case "triage":
-    case "inbox": {
-      if (args._[0] === "attach" || args._[0] === "detach" || args._[0] === "add" || args._[0] === "remove") return await triageCommand(io, args);
-      if (has(args, "source")) throw new Usage(`--source goes with ${cmd("triage")} add.`);
-      // Your own Triage first (not with --board: that asks one board's), then every attached board's.
-      const own = flag(args, "board") ? undefined : triageClient(identityOf());
-      const entries = own ? await own.entries(has(args, "all")).then((e) => ({ entries: e }), (error: unknown) => ({ error: error instanceof Error ? error.message : String(error) })) : undefined;
+    case "triage": {
+      if (args._.length) throw new Usage(usageOf("triage"));
       const chosen = boardsFor(flag(args, "board"));
-      if (!chosen.length && !own) throw new Usage(NONE);
+      if (!chosen.length) throw new Usage(NONE);
       // Nothing signs a Triage's words yet (AUI-465): once a device is paired here, the list says they're unverified.
       const doubt = checking() ? { unverified: unverified("unsigned") } : undefined;
-      const doubtLine = doubt ? [`(Each of these is ${doubt.unverified}: ${UNVERIFIED_ASK}.)`] : [];
-      if (!chosen.length && entries) {
-        if ("error" in entries) throw new Usage(`Triage: not read. ${entries.error}`);
-        print(io, args, { entries: entries.entries, messages: [], ...doubt }, () => [entriesText(entries.entries, has(args, "all")), ...(entries.entries.length ? doubtLine : [])].join("\n"));
-        return 0;
-      }
-      // One board signed out or down doesn't hide the others' Triages (as board tasks).
+      // One inbox signed out or down doesn't hide the others' Triages (as board tasks).
       const read = await Promise.allSettled(chosen.map((b) => Promise.all([b.client.conversation(INBOX), b.client.document()])));
       const found = read
         .flatMap((r, i) => (r.status === "fulfilled" ? r.value[0].messages.filter(inTriage).map((message) => ({ board: chosen[i]!.prefix, message, doc: r.value[1] })) : []))
         .sort((a, b) => Date.parse(a.message.at) - Date.parse(b.message.at));
       const failed = read.flatMap((r, i) => (r.status === "rejected" ? [{ board: chosen[i]!.prefix, error: r.reason instanceof Error ? r.reason.message : String(r.reason) }] : []));
       if (failed.length === chosen.length && failed.length === 1) throw (read[0] as PromiseRejectedResult).reason;
-      const ownText = entries && ("error" in entries ? `Triage: not read. ${entries.error}` : entriesText(entries.entries, has(args, "all")));
-      const listed = found.length + (entries && "entries" in entries ? entries.entries.length : 0);
-      print(io, args, { ...(entries && "entries" in entries && { entries: entries.entries }), messages: found.map((f) => ({ board: f.board, ...f.message })), ...(failed.length && { unread: failed }), ...doubt }, () =>
-        [...(ownText ? [ownText, ""] : []), triageText(found), ...failed.map((f) => `${chosen.find((b) => b.prefix === f.board)!.entry.name} (${f.board}): not read. ${f.error}`), ...(listed ? doubtLine : [])].join("\n"),
+      print(io, args, { messages: found.map((f) => ({ board: f.board, ...f.message })), ...(failed.length && { unread: failed }), ...doubt }, () =>
+        [triageText(found), ...failed.map((f) => `${chosen.find((b) => b.prefix === f.board)!.entry.name} (${f.board}): not read. ${f.error}`), ...(doubt && found.length ? [`(Each of these is ${doubt.unverified}: ${UNVERIFIED_ASK}.)`] : [])].join("\n"),
       );
       return failed.length < chosen.length ? 0 : 1;
     }
     case "workspace":
       return await workspaceCommand(io, args);
-    case "project":
-      return await projectCommand(io, args);
     case "dates":
       return await datesCommand(io, args);
     case "session":
@@ -2201,7 +1504,7 @@ async function run(command: string, args: Args, io: Out, argv: string[]): Promis
       // AUI-465: one of the owner's devices, trusted on this machine by the code its page shows.
       const code = need(args._[0], `the device's pairing code. ${CODE_USAGE}`);
       const on = boardsFor(flag(args, "board"));
-      if (!on.length) throw new Usage(`No board is attached here: attach one first (${cmd("attach")} <url>); its page registers the device.`);
+      if (!on.length) throw new Usage(`No inbox is attached here: attach one first (${cmd("attach")} <url>); its page registers the device.`);
       const found = await findDevice(code, on, { ...(flag(args, "name") && { name: flag(args, "name")! }) });
       if (found.paired) await tellPaired(on);
       print(io, args, { ok: true, device: { code: found.code, name: found.name, key: found.key, paired: found.paired }, boards: found.boards, ...(!found.paired && pairCommand(found)) }, () => pairText(found));
@@ -2226,19 +1529,19 @@ async function run(command: string, args: Args, io: Out, argv: string[]): Promis
       if (args._[0] !== "get") throw new Usage(`Usage: ${cmd("attachment")} get <id> [--out <path>] [--force] | [--temp] [--board <PREFIX> | --board TRIAGE]`);
       if (has(args, "temp") && (has(args, "out") || has(args, "force"))) throw new Usage("--temp makes its own folder: leave out --out and --force.");
       const id = need(args._[1], `the file's id (${cmd("thread")} <KEY> lists a conversation's files, ${cmd("session")} its thread's)`);
-      // A board's message's file, or one in your workspace (a session thread's, a Triage entry's): AUI-270.
-      const identity = identityOf();
-      const { prefix, file } = await findAttachment(id, filePlaces(flag(args, "board"), attached(identity), triageClient(identity)));
+      const board = has(args, "board") ? need(flag(args, "board"), "a prefix or TRIAGE after --board") : undefined;
+      const { prefix, file } = await findAttachment(id, board, linkedInboxes);
       // A file of a signed message (AUI-465) is checked against the hash its device signed: other bytes are refused, never
       // written. One no checked message vouches for (on a machine that checks) is written and said to be unverified.
       const hash = signedFileHash(id);
-      if (hash !== undefined && (await sha256(file.bytes)) !== hash) throw new Refused({ code: "file_changed", status: 409, message: `${id}'s bytes are not the ones its message was signed with: the file changed on the board since. Nothing was written. Ask your owner for it again.` });
+      if (hash !== undefined && (await sha256(file.bytes)) !== hash) throw new Refused({ code: "file_changed", status: 409, message: `${id}'s bytes are not the ones its message was signed with: the file changed in the inbox since. Nothing was written. Ask your owner for it again.` });
       const unvouched = hash === undefined && checking();
       const name = has(args, "temp") ? plainName(file.name) : savedName(file.name);
       const out = flag(args, "out");
       // --temp: nothing of the name its sender gave but a known ending, in a folder nothing else is in.
       let path = has(args, "temp") ? join(mkdtempSync(join(tmpdir(), "board-file-")), name) : resolve(out ?? name);
-      if (out && statSync(path, { throwIfNoEntry: false })?.isDirectory()) path = join(path, name);
+      if (out && (/[\\/]$/.test(out) || statSync(path, { throwIfNoEntry: false })?.isDirectory())) path = join(path, name);
+      mkdirSync(dirname(path), { recursive: true });
       try {
         writeFileSync(path, file.bytes, { flag: has(args, "force") ? "w" : "wx" });
       } catch (error) {
@@ -2251,74 +1554,48 @@ async function run(command: string, args: Args, io: Out, argv: string[]): Promis
     case "redact": {
       const id = need(args._[0], `the id of the message the secret is in (${cmd("thread")} <KEY> or ${cmd("session")} lists them)`);
       // Never the secret itself on the command line (argv is in the shell's history and every process listing): and never echoed.
-      if (args._.length > 1) throw new Usage(`${cmd("redact")} takes the secret from a file or stdin, never the command line: ${cmd("redact")} <message id> --text-file -   (then the secret on stdin). Nothing was sent.`);
+      if (args._.length > 1) throw new Usage(`${cmd("redact")} takes the secret from a file or stdin, never the command line: ${cmd("redact")} <message id> --board <PREFIX> --text-file -   (then the secret on stdin). Nothing was sent.`);
       const path = flag(args, "text-file") ?? (args.flags["text-file"] === true ? "-" : undefined);
-      if (path === undefined) throw new Usage(`Give the secret on stdin or in a file: ${cmd("redact")} <message id> --text-file -   (or --text-file <path>). Nothing was sent.`);
+      if (path === undefined) throw new Usage(`Give the secret on stdin or in a file: ${cmd("redact")} <message id> --board <PREFIX> --text-file -   (or --text-file <path>). Nothing was sent.`);
+      const board = flag(args, "board");
+      if (!board) throw new Usage("Name the inbox the message is in: --board <PREFIX> (its tasks' keys start with it), or --board TRIAGE for a session's message. Nothing was sent.");
       const secret = readSecret(path);
-      const identity = identityOf();
       const personal = personalTriage();
-      const r = await redact(id, secret, redactPlaces(flag(args, "board"), attached(identity), personal && new WorkspaceClient(personal, identity)));
+      const r = await redact(id, secret, board, personal && new WorkspaceClient(personal, identityOf()), linkedInboxes);
       print(io, args, { ok: true, ...r }, () => redactedText(r));
       return 0;
     }
     case "place": {
-      // `--session` alone or with a session's id (AUI-417). A message's id or a task's key after it is no session's: a
-      // positional, after a bare --session.
-      const s = args.flags.session;
-      if (typeof s === "string" && (/^m_/.test(s) || /^[A-Za-z][A-Za-z0-9]*-\d+$/.test(s))) (/^m_/.test(s) && !args._.length ? args._.unshift(s) : args._.push(s), (args.flags.session = true));
       const id = need(args._[0], `the id of the message to place (${cmd("thread")} TRIAGE lists Triage's)`);
-      // An entry of the person's own Triage (board triage lists them): placed on any attached board.
-      const entry = await ownEntry(id);
-      if (has(args, "back")) {
-        if (!entry) throw new Usage(`${id} isn't an entry of Triage (${cmd("triage")} --all lists them).`);
-        return await moveBack(io, args, entry.client, entry.entry);
-      }
-      if (has(args, "session")) {
-        if (entry) throw new Usage(`${id} is an entry of Triage: it goes on a task (${cmd("place")} ${shellWord(id)} <KEY>). --session takes a message of a task's conversation.`);
-        if (args._[1] || has(args, "new") || has(args, "text")) throw new Usage(`Name one place: ${cmd("place")} <message id> --session, or <KEY>, or --new [<title>].`);
-        return await placeInSession(io, args, id);
-      }
-      if (entry) return await placeEntry(io, args, entry.client, entry.entry);
-      if (has(args, "text")) throw new Usage(`--text is for an entry of your own Triage (${cmd("triage")} lists them); a board's message moves as it is.`);
-      const fresh = has(args, "new");
-      const target = args._[1];
-      if (fresh === !!target) throw new Usage(`Name where it goes: ${cmd("place")} <message id> <KEY>, or --new [<title>] for a new task.`);
-      // Another attached board's task: the message goes there with copies of its files (placeAcross).
-      const there = target && !/^\d+$/.test(target) && TASK_KEY_PATTERN.test(target.toUpperCase()) ? boardFor({ key: target }) : undefined;
+      const target = need(args._[1], `the task it goes to: ${cmd("place")} <message id> <KEY> (new work: ${cmd("add")} '<title>' first)`);
+      // Another attached inbox's task: the message goes there with copies of its files (placeAcross).
+      const there = !/^\d+$/.test(target) && TASK_KEY_PATTERN.test(target.toUpperCase()) ? boardFor({ key: target }) : undefined;
       const found = await messageAt(id, flag(args, "board"), there?.prefix).catch(async (error) => {
         if (!(error instanceof NotFound)) throw error;
-        // Gone from every board here: placed there already (a retry after it was let go here).
-        if (there && (await there.client.conversation(fullKey(target!, there)).catch(() => null))?.messages.some((m) => m.id === id)) return undefined;
+        // Gone from every inbox here: placed there already (a retry after it was let go here).
+        if (there && (await there.client.conversation(fullKey(target, there)).catch(() => null))?.messages.some((m) => m.id === id)) return undefined;
         // One of the owner's messages in a session: it stays there (AUI-480).
         const session = await inASession(id);
         if (session) throw new Usage(STAYS_IN_SESSION(id, session));
         throw error;
       });
       if (!found) {
-        const key = fullKey(target!, there!);
+        const key = fullKey(target, there!);
         print(io, args, { ok: true, moved: [id], thread: { id: key }, away: true }, () => `${id} is in ${key} already. Reply there: ${cmd("reply")} ${shellWord(key)} '…'`);
         return 0;
       }
       const board = boardFor({ board: found.prefix });
       if (there && there.prefix !== board.prefix) {
-        const withIds = flag(args, "with")?.split(",").map((m) => m.trim()).filter(Boolean) ?? [];
-        const moved = await placeAcross(board, found.task, [id, ...withIds], there, fullKey(target!, there));
-        print(io, args, { ok: true, ...moved }, () => `Placed ${moved.moved.length > 1 ? `${moved.moved.length} messages` : id} in ${moved.thread.id}${moved.thread.title ? ` (${moved.thread.title})` : ""} on ${there.prefix}${moved.files ? `, with ${moved.files === 1 ? "its file" : `${moved.files} files`}` : ""}${moved.kept ? ` (others are on ${there.prefix}: ${moved.kept === 1 ? "its recording stays" : `${moved.kept} recordings stay`} on ${board.prefix}, words only there)` : ""}. Reply there: ${cmd("reply")} ${shellWord(moved.thread.id)} '…'`);
+        const moved = await placeAcross(board, found.task, id, there, fullKey(target, there));
+        print(io, args, { ok: true, ...moved }, () => `Placed ${id} in ${moved.thread.id}${moved.thread.title ? ` (${moved.thread.title})` : ""} on ${there.prefix}${moved.files ? `, with ${moved.files === 1 ? "its file" : `${moved.files} files`}` : ""}${moved.kept ? ` (others are on ${there.prefix}: ${moved.kept === 1 ? "its recording stays" : `${moved.kept} recordings stay`} on ${board.prefix}, words only there)` : ""}. Reply there: ${cmd("reply")} ${shellWord(moved.thread.id)} '…'`);
         return 0;
       }
-      const input = {
-        ...(target ? { to: fullKey(target, board) } : { new: true, ...(flag(args, "new") && { title: flag(args, "new") }) }),
-        ...(flag(args, "with") && { with: flag(args, "with")!.split(",").map((m) => m.trim()).filter(Boolean) }),
-        ...(has(args, "alone") && { alone: true }),
-        from: found.task,
-      };
-      const moved = await board.client.threadsCommand<{ moved: string[]; thread: { id: string; title?: string } }>("moveMessage", [id, input]);
+      const moved = await board.client.threadsCommand<{ moved: string[]; thread: { id: string; title?: string } }>("moveMessage", [id, { to: fullKey(target, board), from: found.task }]);
       print(io, args, { ok: true, ...moved }, () => `Placed ${moved.moved.length > 1 ? `${moved.moved.length} messages` : id} in ${moved.thread.id}${moved.thread.title ? ` (${moved.thread.title})` : ""}. Reply there: ${cmd("reply")} ${shellWord(moved.thread.id)} '…'`);
       return 0;
     }
     case "move": {
-      // board move KEY --to PREFIX: to another board. Into a phase (board move KEY <phase>), the board's own command.
-      if (boardHalf(command, args)) return await onBoardOrUnknown(command, argv, args, io);
+      // board move KEY --to PREFIX: to another inbox. Into a phase (board move KEY <phase>), the inbox's tool (mcp/board-app.ts).
       const from = boardFor({ key: args._[0], board: flag(args, "board") });
       const keys = args._.map((k) => fullKey(k, from));
       need(keys[0], "a task key");
@@ -2329,7 +1606,7 @@ async function run(command: string, args: Args, io: Out, argv: string[]): Promis
     case "agent":
       return (await agentCommand(io, args)) ?? 0;
     case "rename": {
-      // AUI-447 (presence.ts): the agent's own name, on every attached board.
+      // AUI-447 (presence.ts): the agent's own name, on every attached inbox.
       const name = need(args._.join(" ").trim() || undefined, `the new name: ${cmd("rename")} '<name>'`);
       if (name.length > 60) throw new Usage("A name is at most 60 characters.");
       const r = await rename(envSession(), identityOf(), name).catch((error: unknown) => {
@@ -2350,26 +1627,26 @@ async function run(command: string, args: Args, io: Out, argv: string[]): Promis
     // a CLI from before `board monitor` has too).
     case "monitor":
     case "stream": {
-      // --board TRIAGE: your workspace's lane alone (its Triage's entries), as a program that keeps its position follows it.
+      // --board TRIAGE: your workspace's lane alone, as a program that keeps its position follows it.
       const ownLane = isTriage(flag(args, "board") ?? "", Object.keys(boards()));
       const from = flag(args, "from");
       if (from !== undefined && from !== "now" && !/^\d+$/.test(from)) throw new Usage("--from is a seq or \"now\".");
       // The agent's own stream (the plugin's monitor, started with the session): what is attached here as it changes, so
-      // a board or the workspace attached after the session started reaches it too, and with none yet it waits (AUI-436).
+      // an inbox or the workspace attached after the session started reaches it too, and with none yet it waits (AUI-436).
       const own = !flag(args, "board") && from === undefined && !has(args, "json");
       // --for (AUI-487): a watch with a time limit (a Claude Code Monitor's, 30 minutes) that this stream ends first, with
       // a last line that says where it stopped and the command that goes on, on any exit (connect.ts pausedLine).
       const forText = flag(args, "for");
       const forMs = forText === undefined ? undefined : durationMs(forText);
       if (has(args, "for") && forMs === undefined) throw new Usage("--for is a time: 29m, 90s, 1h.");
-      // As the plugin's monitor, unless the session hears the board another way. INBOX_CHANNEL=on (board agent
+      // As the plugin's monitor, unless the session hears the inbox another way. INBOX_CHANNEL=on (board agent
       // --channels, AUI-455): the channel follows it, and this waits quietly for the whole session (a monitor that ends is
-      // news Claude Code hands the model). BOARD_MONITOR=off (a host that feeds the board's events to its agent itself, as
+      // news Claude Code hands the model). BOARD_MONITOR=off (a host that feeds the inbox's events to its agent itself, as
       // nomOS does): it ends at once. A CLI from before these guards ignores them (the plugin's line once held them).
       // Launched by board agent --channels (INBOX_CHANNEL_STATUS, AUI-474), it watches that the channel is heard: a server
-      // Claude Code never started, or a first message it dropped, and it says why and follows the board itself.
+      // Claude Code never started, or a first message it dropped, and it says why and follows the inbox itself.
       let channelOff = false;
-      // A session that hears the board another way: no stream for it to re-arm, which would loop. The board plugin's
+      // A session that hears the inbox another way: no stream for it to re-arm, which would loop. The inbox plugin's
       // monitor running for the session (its skill started it, AUI-489) is one.
       const inSession = envSession();
       if (own && forMs !== undefined && (process.env.INBOX_CHANNEL === "on" || process.env.BOARD_MONITOR === "off" || (!!inSession && pluginStreamAlive(inSession)))) {
@@ -2386,19 +1663,18 @@ async function run(command: string, args: Args, io: Out, argv: string[]): Promis
         channelOff = true;
       }
       if (own && process.env.BOARD_MONITOR === "off" && !channelOff) return 0;
-      // As the board plugin's monitor in a session that hasn't joined (join.ts, AUI-489): it waits quietly, and follows
-      // the board once the session joins (board connect, the plugin's skill). The installed plugin starts it with that
+      // As the inbox plugin's monitor in a session that hasn't joined (join.ts, AUI-489): it waits quietly, and follows
+      // the inbox once the session joins (board connect, the plugin's skill). The installed plugin starts it with that
       // skill; an older copy starts it with every session, and it must not end (an ended monitor is a turn).
       const session = own && forMs === undefined && !channelOff ? envSession() : undefined;
       if (session && !(await untilJoined(session))) return 0;
-      // One plugin monitor follows the board per session: another that runs already (board-monitor's, and then the board
-      // plugin's skill started its own) keeps it, and this one waits quietly in case that one ends.
+      // One plugin monitor follows the inbox per session: another that runs already keeps it, and this one waits quietly in case that one ends.
       if (session && !(await untilAlone(session))) return 0;
       const chosen = ownLane ? [] : boardsFor(flag(args, "board"));
-      // Your own Triage's lane too (not with another --board, which names one board; nor with --from, a seq of one lane).
-      const triage = ownLane ? (triageClient(identityOf()) ?? notAttached()) : flag(args, "board") || from !== undefined ? undefined : triageClient(identityOf());
+      // Your workspace's lane too (not with another --board, which names one inbox; nor with --from, a seq of one lane).
+      const triage = ownLane ? (triageClient(identityOf()) ?? noWorkspace()) : flag(args, "board") || from !== undefined ? undefined : triageClient(identityOf());
       if (!chosen.length && !ownLane && !own) throw new Usage(NONE);
-      if (!chosen.length && !triage && own) io.err(`No board is attached here yet: this stream follows one as soon as ${cmd("attach")} <url> attaches it.`);
+      if (!chosen.length && !triage && own) io.err(`No inbox is attached here yet: this stream follows one as soon as ${cmd("attach")} <url> attaches it.`);
       const controller = new AbortController();
       process.once("SIGINT", () => controller.abort());
       process.once("SIGTERM", () => controller.abort());
@@ -2411,29 +1687,29 @@ async function run(command: string, args: Args, io: Out, argv: string[]): Promis
           from: from === undefined ? undefined : from === "now" ? "now" : Number(from),
           signal: controller.signal,
           json: has(args, "json"),
-          // A program's stream (--json) says where each board starts (a host's feed takes the head from it); an agent's
+          // A program's stream (--json) says where each inbox starts (a host's feed takes the head from it); an agent's
           // prints events alone. BOARD_STREAM_STARTS=1: an agent's too, for a test to tell when a lane is followed.
           ...(process.env.BOARD_STREAM_STARTS === "1" && { starts: true }),
           // An npm install updates itself now (self-update.ts); a checkout waits for its owner's git pull and install.
-          updated: (needed, signal) => (autoUpdate({ force: true }), waitForUpdate(needed, signal)),
+          updated: (needed, signal) => (startUpdate({ force: true }), waitForUpdate(needed, signal)),
           ...(triage && { triage }),
           // It starts with what already waits on its agent, once a session (AUI-451).
           ...(own && { identity: identityOf(), attached: () => ({ boards: attached(), triage: triageClient(identityOf()) }), open: true }),
           // The channel's first messages never reached the session: what waits is handed over again here.
           ...(channelOff && { reopen: true }),
-          // The board plugin's monitor: marked as the plugin's, so board connect knows it runs (listening.ts pluginKey),
-          // and it follows the board while the session is on it (AUI-767: a join by itself lasts as long as its reason).
+          // The inbox plugin's monitor: marked as the plugin's, so board connect knows it runs (listening.ts pluginKey),
+          // and it follows the inbox while the session is on it (AUI-767: a join by itself lasts as long as its reason).
           ...(session && { plugin: true, joined: () => !!joinedOf(session, process.env, process.cwd()) }),
           // The Alto CLI's keeps its lines for a restart in the session (replay.ts): ALTO_REPLAY=0 turns that off.
-          ...(session && alto() && process.env.ALTO_REPLAY !== "0" && { replay: session }),
-          // A record of the lane, not the agent hearing it (BOARD_HEARS=off: nomOS's feed while nom has the board's channel).
+          ...(session && process.env.ALTO_REPLAY !== "0" && { replay: session }),
+          // A record of the lane, not the agent hearing it (BOARD_HEARS=off: nomOS's feed while nom has the inbox's channel).
           ...(process.env.BOARD_HEARS === "off" && { copy: true }),
         });
       } catch (error) {
         paused?.say(error instanceof Error ? error.message : String(error));
         throw error;
       }
-      // The board refused this CLI as older, and the CLI on disk is now new: go on as it (same arguments, same output).
+      // The inbox refused this CLI as older, and the CLI on disk is now new: go on as it (same arguments, same output).
       if (ended === "restart") {
         paused?.handOver();
         return restartAsUpdated();
@@ -2446,7 +1722,7 @@ async function run(command: string, args: Args, io: Out, argv: string[]): Promis
       if (!chosen.length) throw new Usage(NONE);
       const since = flag(args, "since");
       if (since !== undefined && !/^\d+$/.test(since)) throw new Usage("--since takes an event's seq: a whole number.");
-      // Your own workspace's lane too, as board stream reads it (not with --board, which names one board; nor --since).
+      // Your own workspace's lane too, as board stream reads it (not with --board, which names one inbox; nor --since).
       const triage = flag(args, "board") || since !== undefined ? undefined : triageClient(identityOf());
       const { events, failed } = await newEvents(chosen, { since: since === undefined ? undefined : Number(since), waitMs: Math.min(100, Number(flag(args, "wait") ?? 0)) * 1000, keep: !has(args, "save"), ...(triage && { triage }) });
       io.out(JSON.stringify(events));
@@ -2461,13 +1737,10 @@ async function run(command: string, args: Args, io: Out, argv: string[]): Promis
       print(io, args, { board: board.prefix, id, seq: value.seq }, () => `${board.prefix}: ping ${id} at seq ${value.seq}`);
       return 0;
     }
-    case "mcp":
-      await serveMcp(VERSION);
-      return 0;
     case "mcp-headers": {
       const named = flag(args, "board");
       const entry = named ? boardFor({ board: named }).entry : personalTriage();
-      if (!entry) throw new Usage(`No workspace of yours is attached here: ${cmd("workspace")} attach attaches it, or --board names a board.`);
+      if (!entry) throw new Usage(`No workspace of yours is attached here: ${cmd("workspace")} attach attaches it, or --board names an inbox.`);
       // A session agent's harness names its agent (x-board-agent: BOARD_AGENT) on its own connection; on a host whose
       // sign-in is an agent's, that name goes under it (`nom/<agent>`), as this CLI's own requests do, or the host refuses it.
       const agent = process.env.BOARD_AGENT;
@@ -2478,8 +1751,6 @@ async function run(command: string, args: Args, io: Out, argv: string[]): Promis
     case "channel":
       await serveChannel(VERSION);
       return 0;
-    case "install":
-      return installCommand(io, args);
     case "codex": {
       const home = args.flags["codex-home"];
       if (home === true) throw new Usage("--codex-home <dir>: the Codex home to run (its CODEX_HOME).");
@@ -2503,8 +1774,8 @@ async function run(command: string, args: Args, io: Out, argv: string[]): Promis
     case "connect":
       return connect(io, args);
     case "skill": {
-      // The session's start as the attached boards serve it (AUI-468: the one text, no copy of its own). Inside a
-      // session, with its wake; else as an agent that runs its own board stream gets it. No board answering: the fallback.
+      // The session's start as the attached inboxes serve it (AUI-468: the one text, no copy of its own). Inside a
+      // session, with its wake; else as an agent that runs its own board stream gets it. No inbox answering: the fallback.
       const session = envSession();
       const wake = (session ? sessionState(session)?.wake : undefined) ?? "stream";
       io.out(startOf(await Promise.all(attached().map((b) => b.client.prompts({ wake, cwd: process.cwd() })))));
@@ -2514,131 +1785,46 @@ async function run(command: string, args: Args, io: Out, argv: string[]): Promis
       return runHook(need(args._[0], "a hook event"), args);
     case "update":
       return updateCli(io, args);
-    case "dev-server": {
-      const { startDevServer } = await import("./dev/server.ts");
-      const cli = flag(args, "cli");
-      const server = await startDevServer({ port: Number(flag(args, "port") ?? 4747), file: flag(args, "file"), ...(cli && { cli: readFileSync(cli) }) });
-      io.out(`A board on this machine: ${server.url}  (pid ${process.pid})\nAttach it: ${cmd("attach")} ${server.url} --name 'My board' --prefix ME`);
-      await new Promise<void>((resolve) => {
-        process.once("SIGINT", resolve);
-        process.once("SIGTERM", resolve);
-      });
-      await server.close();
-      return 0;
+    case "add": {
+      // board add --message <one of the owner's session messages> (AUI-480): cited, never moved. Any other add is the inbox's alone.
+      return (await addFromSession(io, args, argv)) ?? (await inboxTool(argv, io));
     }
     default: {
-      // board add --message <one of the owner's session messages> (AUI-480): cited, never moved; the board's own add
-      // files it. Any other add (its --help too) is the board's alone.
-      const cited = command === "add" && has(args, "message") && !has(args, "help") ? await addFromSession(io, args, argv) : undefined;
-      return cited ?? onBoardOrUnknown(command, argv, args, io);
+      const meant = ({ task: `${cmd("show")} <KEY>`, list: cmd("tasks") } as Record<string, string | undefined>)[command];
+      throw new Usage(`Unknown command "${command}".${meant ? ` Did you mean: ${meant}?` : ""} See: ${cmd("help")}${attached().length ? "" : `. No inbox is attached here to run it: ${cmd("attach <url>")}`}`);
     }
   }
 }
 
 /**
- * What agents guess for reading a task (AUI-492): `board task <KEY>` and `board task show <KEY>` are board show <KEY>.
- * Only where no attached board has the command, so a board's own `task` would run first.
- */
-function guessed(argv: string[]): string[] | undefined {
-  const [command, ...rest] = argv;
-  if (command !== "task") return undefined;
-  const words = ["show", "view", "get"].includes(rest[0] ?? "") ? rest.slice(1) : rest;
-  return words[0] && TASK_KEY_PATTERN.test(words[0].toUpperCase()) ? ["show", ...words] : undefined;
-}
-
-/** The command meant, for one no board has (AUI-492): said with the unknown one. */
-const DID_YOU_MEAN: Record<string, string> = { task: `${cmd("show")} <KEY>`, list: `${cmd("tasks")}` };
-
-/** A command for the board (onBoard); one no board has is unknown here. */
-async function onBoardOrUnknown(command: string, argv: string[], args: Args, io: Out): Promise<number> {
-  const code = await onBoard(argv, args, io);
-  if (code !== undefined) return code;
-  const guess = guessed(argv);
-  if (guess) {
-    const again = await onBoard(guess, parseArgs(guess.slice(1), BOOLEANS), io);
-    if (again !== undefined) return again;
-  }
-  const meant = DID_YOU_MEAN[command];
-  throw new Usage(`Unknown command "${command}".${meant ? ` Did you mean: ${meant}?` : ""} See: ${cmd("help")}${attached().length ? "" : `. No board is attached here to run it: ${cmd("attach <url>")}`}`);
-}
-
-/** `board install codex`: the board plugin in Codex with its hooks trusted (codex.ts); `board install antigravity` (antigravity.ts). */
-async function installCommand(io: Out, args: Args): Promise<number> {
-  // The Alto CLI puts its one plugin in each harness with `alto setup` (setup.ts setupHarness).
-  if (alto()) throw new Usage("In the Alto CLI this is alto setup: alto setup --codex [--codex-home <dir>] for Codex, alto setup --antigravity for Antigravity.");
-  const [harness, ...rest] = args._;
-  if (harness === "antigravity" && !rest.length) {
-    try {
-      const result = await installAntigravity();
-      print(io, args, { ok: true, ...result }, () =>
-        [
-          `Antigravity: the board plugin is on${result.path ? ` (${result.path})` : ""}, for the Antigravity app, IDE and CLI alike.`,
-          `New conversations run its hooks, and stay quiet until one joins your boards with ${cmd("connect")} (or ${cmd("agent")} --antigravity starts it).`,
-          "After a git pull, run this again: Antigravity runs the copy it installed.",
-        ].join("\n"),
-      );
-      return 0;
-    } catch (error) {
-      if (!(error instanceof AntigravityError)) throw error;
-      if (has(args, "json")) io.out(JSON.stringify({ ok: false, message: error.message }));
-      else io.err(error.message);
-      return 1;
-    }
-  }
-  if (harness !== "codex" || rest.length) throw new Usage(`${cmd("install")} codex [--codex-home <dir>] | ${cmd("install")} antigravity   (Claude Code: claude plugin install board@agentbase)`);
-  const home = args.flags["codex-home"];
-  if (home === true) throw new Usage("--codex-home <dir>: the Codex home the harness uses (its CODEX_HOME).");
-  let result: CodexInstall;
-  try {
-    result = await installCodex({ ...(home && { home }) });
-  } catch (error) {
-    if (!(error instanceof CodexError || error instanceof TomlError)) throw error;
-    if (has(args, "json")) io.out(JSON.stringify({ ok: false, message: error.message }));
-    else io.err(error.message);
-    return 1;
-  }
-  const n = result.trusted.length;
-  print(io, args, { ok: true, ...result }, () => [
-    `Codex (${result.codexHome}): the board plugin is on, and its ${n} hook${n === 1 ? "" : "s"} ${result.changed ? (n === 1 ? "is" : "are") + " trusted now" : (n === 1 ? "was" : "were") + " trusted already"}: ${result.trusted.join(", ")}.`,
-    `New Codex sessions run them, and stay quiet until one joins your boards with ${cmd("connect")}.`,
-    "After a git pull, run this again: Codex runs a changed hook only once it is trusted again.",
-  ].join("\n"));
-  return 0;
-}
-
-/**
- * `board update` (self-update.ts): the newest CLI an attached board serves, now (the Alto CLI's `alto update`: the one
- * the Alto site serves, its own self-update.ts). --background says nothing.
+ * `board update` (self-update.ts): `alto update`, the newest CLI the Alto site serves, now. --background says nothing.
  */
 async function updateCli(io: Out, args: Args): Promise<number> {
   const background = has(args, "background");
   const result = await selfUpdate({ background });
   if (background) return 0;
-  // What an earlier background run left to say: this says where the CLI is now.
-  newsLine();
   const ok = result.done === "updated" || result.done === "current";
   if (has(args, "json")) {
     io.out(JSON.stringify({ ok, ...result }));
     return ok ? 0 : 1;
   }
-  const me = edition.cli;
-  for (const note of result.notes) io.err(`${me}: ${note}`);
-  if (result.done === "updated") io.out(`${me} updated to ${cliName(result.to)}, from ${result.source}; it was ${cliName(result.from)}.`);
-  else if (result.done === "current") io.out(`${me} is up to date: ${cliName(result.cli)}. ${alto() ? "The Alto site serves no newer one." : "No attached board serves a newer one."}`);
-  else if (result.done === "skipped") io.err(`${me}: ${result.why}`);
-  else io.err(`${me}: the update${result.to ? ` to ${cliName(result.to)}` : ""} failed: ${result.why}`);
+  for (const note of result.notes) io.err(`alto: ${note}`);
+  if (result.done === "updated") io.out(`alto updated to ${cliName(result.to)}, from ${result.source}; it was ${cliName(result.from)}.`);
+  else if (result.done === "current") io.out(`alto is up to date: ${cliName(result.cli)}. The Alto site serves no newer one.`);
+  else if (result.done === "skipped") io.err(`alto: ${result.why}`);
+  else io.err(`alto: the update${result.to ? ` to ${cliName(result.to)}` : ""} failed: ${result.why}`);
   return ok ? 0 : 1;
 }
 
-/** How often the board plugin's monitor in a dormant session looks whether it has joined (a file or two on this machine). */
+/** How often the inbox plugin's monitor in a dormant session looks whether it has joined (a file or two on this machine). */
 const JOIN_POLL_MS = 1000;
-/** How often a second plugin monitor of a session looks whether the first still follows the board. */
+/** How often a second plugin monitor of a session looks whether the first still follows the inbox. */
 const ALONE_POLL_MS = 2000;
 /** How long it waits, once the session joined, for the registration `board connect` does next. */
 const REGISTER_WAIT_MS = 15_000;
 
 /**
- * The board plugin's monitor in a session that hasn't joined (join.ts, AUI-489): waits, saying nothing, until it joins
+ * The inbox plugin's monitor in a session that hasn't joined (join.ts, AUI-489): waits, saying nothing, until it joins
  * (true) or the monitor is stopped (false). `board connect` marks the session joined and then registers it, so it waits
  * for that too (a few seconds at most), and the stream reads as the session's agent from its first line.
  */
@@ -2663,7 +1849,7 @@ async function untilJoined(session: string): Promise<boolean> {
 }
 
 /**
- * Waits, saying nothing, while another of the session's plugin monitors follows the board: true once none does and
+ * Waits, saying nothing, while another of the session's plugin monitors follows the inbox: true once none does and
  * this one holds the session's claim (claimPluginStream), false if stopped.
  */
 async function untilAlone(session: string): Promise<boolean> {
@@ -2744,24 +1930,21 @@ function restartAsUpdated(): Promise<number> {
 /**
  * `board attach <url> [--pair <code>]` and `board login <host>` as `board agent` runs them before Claude Code starts
  * (agent.ts): the commands themselves, with their output and refusals. Attach's "Next:" is how to start an agent, which
- * board agent is doing, so it is left out.
+ * inbox agent is doing, so it is left out.
  */
 export const agentSetup: Setup = {
   attach: (url, io, pair) => main(["attach", url, ...(pair ? ["--pair", pair] : [])], { ...io, out: (text) => void (text !== AFTER_ATTACH && io.out(text)) }),
   login: (host, io) => main(["login", host], io),
 };
 
-/** Commands whose output a program reads, or that nobody sees: the news of an update waits for another. */
-const NO_NEWS = new Set(["hook", "mcp", "stream", "monitor", "events", "update"]);
-
 /** The commands that read stdin themselves (a hook's input, a server's messages): a `-` among their arguments is theirs. */
-const OWN_STDIN = new Set(["hook", "mcp", "channel", "views"]);
+const OWN_STDIN = new Set(["hook", "channel"]);
 
-/** The words after `board agent` that name a command, this CLI's or the board's own (HELP's). */
+/** The words after `board agent` that name a command, this CLI's or the inbox's own (HELP's). */
 const AGENT_MISTAKES = new Set([...LOCAL, ...HELP.matchAll(/^ {2}board ([a-z][a-z-]*)/gm)].map((c) => (typeof c === "string" ? c : c[1]!)));
 
 export async function main(given: string[], io: Out = std): Promise<number> {
-  // `board agent` with no subcommand of its own is Claude Code with the board plugin: its arguments are claude's. It
+  // `board agent` with no subcommand of its own is Claude Code with the inbox plugin: its arguments are claude's. It
   // checks for a newer CLI as it starts, beside claude (self-update.ts).
   if (given[0] === "agent" && launches(given.slice(1))) {
     const word = mistaken(given.slice(1), AGENT_MISTAKES);
@@ -2769,8 +1952,7 @@ export async function main(given: string[], io: Out = std): Promise<number> {
       io.err(`There is no ${cmd("agent")} ${word}. Its commands: ${AGENT_SUBCOMMANDS.join(", ")}. What waits on you: ${cmd("agent")} inbox. To start an agent with that word as its prompt: ${cmd("agent")} -- ${word}`);
       return 2;
     }
-    autoUpdate({ force: true });
-    for (const line of [newsLine(), movedLine()]) if (line) io.err(line);
+    startUpdate({ force: true });
     return runAgent(given.slice(1), io, { usage: usageOf("agent"), setup: agentSetup });
   }
   // `-` in place of a text is the text on stdin (stdin-text.ts); empty stdin is refused here, before anything is sent.
@@ -2786,39 +1968,19 @@ export async function main(given: string[], io: Out = std): Promise<number> {
   }
   const [command = "help", ...rest] = argv;
   const args = parseArgs(rest, BOOLEANS);
-  if (has(args, "help") && LOCAL.has(command) && !boardHalf(command, args)) {
+  if (has(args, "help")) {
     io.out(HELP);
     return 0;
   }
-  // At most once an hour, a newer CLI from an attached board, installed beside this command (self-update.ts).
-  if (command !== "update") autoUpdate();
-  // A board that answered said a newer CLI is out: one quiet line on stderr, at most once a day (update.ts). Or this
-  // CLI updated itself: one line says so, once. And an npm install says, once a day, that the CLI moved to Alto.
-  forgetHeard();
-  const nudge = () => {
-    const line = nudgeLine();
-    if (line) io.err(line);
-    if (NO_NEWS.has(command)) return;
-    for (const said of [newsLine(), movedLine()]) if (said) io.err(said);
-  };
   try {
-    // --help of a command this CLI doesn't have is the board's, when the board has the command; else HELP. It never
-    // runs a command of this CLI's.
-    if (has(args, "help")) {
-      const code = await onBoard(argv, args, io);
-      if (code === undefined) io.out(HELP);
-      return code ?? 0;
-    }
     checkFlags(command, args);
-    // A board kept here by its address is kept by its CLI URL from now on (address.ts); with none, this is one read.
+    // An inbox kept here by its address is kept by its CLI URL from now on (address.ts); with none, this is one read.
     await keepByCliUrl();
-    const code = await run(command, args, io, argv);
-    nudge();
-    return code;
+    return await run(command, args, io, argv);
   } catch (error) {
     if (isUpdateRequired(error)) {
       // An npm install updates itself now, in the background (self-update.ts).
-      autoUpdate({ force: true });
+      startUpdate({ force: true });
       if (has(args, "json")) io.out(JSON.stringify({ ok: false, code: error.code, message: updateLine(error), ...(error.data && { data: error.data }) }));
       else io.err(updateLine(error));
       return 3;
@@ -2831,17 +1993,15 @@ export async function main(given: string[], io: Out = std): Promise<number> {
       const next = several?.next ?? (Object.hasOwn(NEXT, error.code) ? NEXT[error.code]!.replaceAll("KEY", key) : undefined);
       if (has(args, "json")) io.out(JSON.stringify({ ok: false, code: error.code, message, ...(error.data && { data: error.data }), ...(next && { next }) }));
       else io.err(`refused (${saidLine(error.code, 60)}): ${message}${next ? `\n${next}` : ""}`);
-      nudge();
-      // Only a final 4xx the board coded is the caller's to act on (exit 2, not logged by bin/failure-log.js).
-      // An inconclusive status (exit.ts) or an answer the board didn't code is a failure (exit 1).
+      // Only a final 4xx the inbox coded is the caller's to act on (exit 2, not logged by bin/failure-log.js).
+      // An inconclusive status (exit.ts) or an answer the inbox didn't code is a failure (exit 1).
       return refusedByCaller(error) ? 2 : 1;
     }
     if (error instanceof Usage || error instanceof SignedOut) {
       io.err(error.message);
       return 2;
     }
-    const cause = error instanceof Error && error.cause instanceof Error ? `: ${error.cause.message}` : "";
-    io.err(`board: ${saidLine(`${error instanceof Error ? error.message : String(error)}${cause}`)}`);
+    io.err(`board: ${saidLine(said(error))}`);
     return 1;
   }
 }

@@ -20,6 +20,7 @@ import {
   importVerifyingKey,
   labelForId,
   mintAppToken,
+  movedSince,
   parseDid,
   singleUserAuth,
   verifyAppToken,
@@ -185,7 +186,7 @@ export async function createAgents(o: { store: Store; dataDir: string; origin: s
     }
     const app = typeof named?.app === "string" ? named.app : typeof named?.url === "string" ? cliUrlApp(named.url) : undefined;
     if (!app || !parseDid(app)) return fail(400, "bad-did", "Name the app by its DID ({ app }) or a live file's CLI URL ({ url }).");
-    if (person.login.app !== app) return fail(403, "wrong-app", "This sign-in is for another app.");
+    if (store.keptDid(person.login.app ?? "") !== store.keptDid(app)) return fail(403, "wrong-app", "This sign-in is for another app.");
     const { token, claims } = await mintAppToken(signing, { sub: person.id, aud: app, lbl: await labelForId(app), via: "cli", sid: person.login.id }, now());
     return answer({ token, user: person.id, app, exp: claims.exp, expiresAt: claims.exp * 1000, lifetime: TOKEN_LIFETIME_S });
   }
@@ -203,13 +204,16 @@ export async function createAgents(o: { store: Store; dataDir: string; origin: s
     }
     const login = () => (claims.exp * 1000 > now() ? store.logins(now()).find((l) => l.id === claims.sid) : undefined);
     const found = login();
-    if (!found || found.app !== claims.aud || claims.sub !== store.owner()!.id) return signInEnded();
-    return { app: claims.aud, agent: found.agent, live: () => login() !== undefined };
+    if (!found || store.keptDid(found.app ?? "") !== store.keptDid(claims.aud) || claims.sub !== store.owner()!.id) return signInEnded();
+    return { app: store.keptDid(claims.aud), agent: found.agent, live: () => login() !== undefined };
   }
 
   /** The app's name as Alto shows it, from the signed manifest of the build of it kept last. Undefined when this host keeps none. */
   async function nameOf(did: string): Promise<string | undefined> {
-    const build = store.newestBuild(did);
+    const app = store.keptDid(did);
+    // Not by a build of a DID it moved from, which may be somebody else's by now.
+    const own = store.builds(app).filter((b) => !movedSince(b.record, store.didsOf(app)));
+    const build = own.length ? own.reduce((a, b) => (b.kept >= a.kept ? b : a)) : store.newestBuild(app);
     // None that reads: "This app", beside its DID.
     return build && shownName((await buildName(o, build.hash)) ?? "", did);
   }

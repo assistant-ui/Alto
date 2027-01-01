@@ -68,13 +68,13 @@ export type HostName = Pick<HostFile, "title" | "folder" | "path" | "draft" | "l
  * but for someone else's that the cloud listed before (LiveFile.unlisted).
  * `others`: hosts' files of apps not on this device, shown with the app their
  * host names. `named`: each file's name and folder as its host keeps them (the
- * cloud's Drive); a host's name wins over this device's.
+ * cloud's Drive); a host's name wins over this device's. `unread`: the hosts whose answer isn't whole.
  */
 export function homeFiles(
   apps: AppSummary[],
   liveFiles: LiveFile[],
   liveWorkers: Map<string, LiveWorkerEntry[]>,
-  { hidden, trashed }: { hidden?: ReadonlySet<string>; trashed?: ReadonlySet<string> } = {},
+  { hidden, trashed, unread }: { hidden?: ReadonlySet<string>; trashed?: ReadonlySet<string>; unread?: { has(host: FileHost): boolean } } = {},
   others: HostFile[] = [],
   named: ReadonlyMap<string, HostName> = new Map(),
 ): HomeFile[] {
@@ -118,7 +118,8 @@ export function homeFiles(
         // Its host keeps the mark of an app that has no home file any more.
         ...(e.home && app.home ? { home: true as const } : {}),
         ...hostFacts(e),
-        ...(n ? placed(n) : { unplaced: true as const }),
+        // The cloud says it later (its tree). Another host has said all it will, unless its answer isn't whole: then what was known of the file stays (keepingFiles).
+        ...(n ? placed(n) : ref.host === CLOUD || unread?.has(ref.host) ? { unplaced: true as const } : {}),
       });
     }
   }

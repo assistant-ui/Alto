@@ -41,10 +41,11 @@ const PROTOCOL_FILES = [
   "workers/dashboard/src/apps/install/store-boot.ts",
 ];
 
-// Internal strings used only for database names, dashboard events, Web Locks and localStorage keys.
+// Internal strings used only for database names, dashboard events, Web Locks, localStorage keys and a history step's state.
 const NON_WIRE_STRINGS = new Set([
   "alto:asked",
   "alto:files",
+  "alto:navigation",
   "alto:running:",
   "alto:version",
 ]);

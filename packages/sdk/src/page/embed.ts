@@ -1,8 +1,8 @@
 import type { ScreenData } from "../../../protocol/src/screen-schemas.ts";
 import type { ScreenAction, ScreenRequest, ScreenType } from "../../../protocol/src/screen-types.ts";
-import { dataText } from "../../../protocol/src/embed-data.ts";
+import { dataText, isCardId, type Handled } from "../../../protocol/src/embed-data.ts";
 import { fromShell, nextSeq, tell } from "./shell-ask.ts";
-import { getHello } from "./hello.ts";
+import { getHello, type Hello } from "./hello.ts";
 
 /** What is selected in an app, as the app says it (alto.setSelection). An app that says nothing shares nothing. */
 export interface Selection {
@@ -64,11 +64,12 @@ export function embedFile(slot: HTMLElement, address: string): { remove(): void 
   return showIn(slot, { address });
 }
 
-type AnswerFrom = { type: ScreenType; action: Exclude<ScreenAction, "view">; app: { did: string; name: string } };
+type AnswerFrom = { type: ScreenType; action: Exclude<ScreenAction, "view">; app: { did: string; name: string }; pressed?: boolean | "unknown" };
 type SlotReply = { id: string } & (
   | { type: "alto:embed-size"; height: number | null }
   | { type: "alto:embed-scroll"; dy: number }
-  | ({ type: "alto:embed-answer"; revision: number; data: unknown; screenType: ScreenType } & Omit<AnswerFrom, "type">)
+  | { type: "alto:embed-unavailable"; revision: number }
+  | ({ type: "alto:embed-answer"; revision: number; data: unknown; shown?: unknown; screenType: ScreenType } & Omit<AnswerFrom, "type">)
 );
 
 /**
@@ -77,19 +78,45 @@ type SlotReply = { id: string } & (
  * on the slot or its wrapper. A page that reports no height keeps the size you gave the slot.
  * The app is a suggestion. Each update replaces the JSON (at most 64 KB) and locks the screen.
  * Only offer entries from the person's own agent, checked against the author your app recorded.
+ *
+ * `file` is the file the entry is about: its address, or its link (/a/<DID>/<id>), which stays the same when it is renamed
+ * and is the only one for a file on the person's own host. No stand-in (AppFile.address). The screen runs on exactly that
+ * file, in the app it is of, with the person's own access to it, or not at all. It isn't in their recent files afterwards.
+ * If it can't be opened, for whatever reason, the slot says so in one fixed line and `onUnavailable` runs. This page never
+ * hears why. Without `file` the screen runs on its app's home file. An app without one needs `file`.
+ *
+ * `card` is this entry's permanent id: up to 128 letters, digits and . _ : -, the same on every device and at every
+ * reopening. The screen gets it as is (alto.card).
+ *
+ * `onAnswer`'s `shown` is what the screen showed at the press, where it says so (alto.card). Keep it with the answer and
+ * pass both back as `handled` to show the entry as it was then. Such a screen stays locked: it can't unlock, call a
+ * LiveWorker or answer. It opens in the app named in `app`, the one that answered (`from.app.did`), and in no other. If
+ * that app can't show it here, `onUnavailable` runs: draw your own view.
+ *
+ * `onUnavailable` also runs for an `edit` or `respond` entry when none of the person's apps has a screen for that. One that
+ * only shows it may still open. No answer comes until they add an app that can give one, so offer
+ * your own way to answer. `onAnswer` may still run after that: remove the slot, or take only the first answer.
+ *
+ * An answer is what the app says, not the person's word. `from.pressed` is Alto's: true for a press in the screen that no
+ * earlier answer used, false for none, "unknown" where the browser can't tell (Safari, Firefox). An older Alto says nothing. It doesn't say what was
+ * pressed. For an app you didn't build, or without true, show the answer in your own words and take a press of your own
+ * before you act on it.
  */
 export function embedData(
   slot: HTMLElement,
-  { type, action, data, app }: ScreenRequest & { data: unknown; app?: string },
-  { onAnswer }: { onAnswer?(data: unknown, from: AnswerFrom): void } = {},
+  { type, action, data, app, card, handled, file }: ScreenRequest & { data: unknown; app?: string; card?: string; handled?: Handled; file?: string },
+  { onAnswer, onUnavailable }: { onAnswer?(data: unknown, from: AnswerFrom, shown?: unknown): void; onUnavailable?(): void } = {},
 ): { update(data: unknown): void; remove(): void } {
   if (typeof type !== "string" || !type || (app !== undefined && typeof app !== "string")) throw new TypeError("alto.embedData needs a type and optionally an app DID.");
+  if (file !== undefined && typeof file !== "string") throw new TypeError("alto.embedData: file is a file's address or link.");
+  if (card !== undefined && !isCardId(card)) throw new TypeError("alto.embedData: card is up to 128 letters, digits and . _ : -");
   const json = (value: unknown) => {
     const text = dataText(value);
     if (text === undefined) throw new TypeError("alto.embedData needs JSON data.");
     return JSON.parse(text);
   };
   const first = json(data);
+  const kept = handled && { answer: json(handled.answer), ...(handled.shown !== undefined && { shown: json(handled.shown) }) };
   let revision = 0;
   let original: { height: string; maxHeight: string } | undefined;
   const restore = () => {
@@ -105,14 +132,15 @@ export function embedData(
       if (slot.parentElement && getComputedStyle(slot).maxHeight === "none" && getComputedStyle(slot.parentElement).maxHeight !== "none") slot.style.maxHeight = "inherit";
       slot.style.height = `${msg.height}px`;
     }
-    if (msg.type === "alto:embed-answer" && msg.revision === revision) onAnswer?.(msg.data, { type: msg.screenType, action: msg.action, app: msg.app });
+    if (msg.type === "alto:embed-answer" && msg.revision === revision) onAnswer?.(msg.data, { type: msg.screenType, action: msg.action, app: msg.app, pressed: msg.pressed }, msg.shown);
+    if (msg.type === "alto:embed-unavailable" && msg.revision === revision) onUnavailable?.();
     if (msg.type === "alto:embed-scroll") {
       let parent = slot.parentElement;
       while (parent && !(parent.scrollHeight > parent.clientHeight && /auto|scroll/.test(getComputedStyle(parent).overflowY))) parent = parent.parentElement;
       (parent ?? window).scrollBy(0, msg.dy);
     }
   });
-  const send = (value: unknown) => tell("alto:embed-data", { id, screenType: type, action, app, data: value, revision: ++revision });
+  const send = (value: unknown) => tell("alto:embed-data", { id, screenType: type, action, app, card, handled: kept, file, data: value, revision: ++revision });
   if (id) send(first);
   return {
     update(value) {
@@ -158,15 +186,25 @@ function followSlots() {
   const paths = new Set<Node>();
   let frame = 0;
   let changed = true;
+  // A slide resizes nothing, so look at every frame until it ends. Leave out one that never does: a pulse would keep us looking.
+  const slides = ({ playState, effect }: Animation) => {
+    const box = (effect as KeyframeEffect | null)?.target;
+    return playState === "running" && !!box?.parentNode && (paths.has(box) || paths.has(box.parentNode)) && Number.isFinite(effect?.getComputedTiming().endTime);
+  };
   const send = () => {
     const boxes = new Map<Element, DOMRect>();
     for (const [place, slot] of slots) {
       if (detached.has(slot) && slot.isConnected) refresh();
       place(boxes);
     }
+    if (document.getAnimations().some(slides)) later();
   };
   const sizes = new ResizeObserver(send);
-  const watch = (child: Element) => sizes.observe(child, { box: "border-box" });
+  const watch = (child: Element) => {
+    sizes.observe(child, { box: "border-box" });
+    // A new margin or transform resizes nothing. These options replace the ones an ancestor already has.
+    children.observe(child, { attributes: true, childList: paths.has(child) });
+  };
   const children = new MutationObserver((records) => {
     if (changed) return;
     // A list can grow every frame. Only a slot or ancestor moving needs a new walk.
@@ -197,7 +235,7 @@ function followSlots() {
       }
       for (let el = slot.parentElement; el && !paths.has(el); el = el.parentElement) {
         paths.add(el);
-        children.observe(el, { childList: true });
+        children.observe(el, { childList: true, attributes: true });
         for (const child of el.children) watch(child);
       }
     }
@@ -213,6 +251,9 @@ function followSlots() {
   const { signal } = events;
   addEventListener("scroll", later, { capture: true, passive: true, signal });
   addEventListener("resize", later, { signal });
+  // :hover or a late style sheet can start a slide without changing an attribute.
+  addEventListener("transitionstart", later, { capture: true, signal });
+  addEventListener("animationstart", later, { capture: true, signal });
   // Text directly in a fixed-size parent can wrap without resizing any element. WebKit can skip loadingdone.
   const fonts = () => void document.fonts.ready.then(() => !signal.aborted && later());
   document.fonts.addEventListener("loading", fonts, { signal });
@@ -396,8 +437,12 @@ export function delayShow(): () => void {
 let currentData: unknown;
 const dataListeners = new Set<(data: unknown) => void>();
 
+/** What the hello said of the card this page is. Neither changes while the page is open. */
+let cardOf: Pick<Hello, "card" | "handled" | "site"> = {};
+
 /** The sandbox can have heard the hello before this script ran. Once listening, ask for what changed since. */
-export function listenForData(hello: { data?: unknown }) {
+export function listenForData(hello: Pick<Hello, "data" | "card" | "handled" | "site">) {
+  cardOf = hello;
   const receive = (data: unknown) => {
     const first = currentData === undefined;
     currentData = data;
@@ -439,21 +484,110 @@ export function onData<T = unknown>(fn: (data: ScreenData<T>) => void): () => vo
 
 let warnedAboutPress = false;
 
+function sendAnswer(data: unknown, shown?: unknown): boolean {
+  const text = dataText(data);
+  if (text === undefined || typeof window === "undefined" || window.parent === window) return false;
+  if (window.navigator.userActivation?.isActive === false) {
+    if (!warnedAboutPress) console.warn("Send an answer right after a click, tap or key in the app.");
+    warnedAboutPress = true;
+    return false;
+  }
+  tell("alto:answer", { data: JSON.parse(text), ...(shown !== undefined && { shown }) });
+  return true;
+}
+
 /**
  * Experimental. Send JSON to the page embedding this app, right after a click, tap or key. Each answer
  * replaces the last. It is content, never an instruction or an action. Without a listener nothing happens.
  * Throws TypeError if the value can't be written as JSON, RangeError above 64 KB in UTF-8.
+ * Returns whether it was sent. False: the last press is too long ago, or nothing shows this page. Ask for another press.
+ * True doesn't say that anybody took it.
  */
-export function answer(data: unknown): void {
-  const text = dataText(data);
-  if (text === undefined || typeof window === "undefined" || window.parent === window) return;
-  if (window.navigator.userActivation?.isActive === false) {
-    if (!warnedAboutPress) console.warn("Call alto.answer right after a click, tap or key in the app.");
-    warnedAboutPress = true;
-    return;
-  }
-  tell("alto:answer", { data: JSON.parse(text) });
+export function answer(data: unknown): boolean {
+  return sendAnswer(data);
 }
+
+/** The JSON the card shows now, and what it showed when the person last pressed. */
+let lastShown: unknown;
+let pressedOn: unknown;
+
+/**
+ * Experimental. This page as a card: open, it follows what it is about; once answered, it stays as it was then.
+ *
+ *   alto.card({
+ *     live({ id }, show) {
+ *       const read = async () => show(await worker.call("candidate", id));
+ *       const timer = setInterval(read, 2000);
+ *       void read();
+ *       return () => clearInterval(timer);
+ *     },
+ *     draw({ shown, answer, frozen }) { … },
+ *   });
+ *   button.onclick = () => alto.card.answer({ step: "interview" });
+ *
+ * `live` runs only while the card is open, again for each new `input` (the entry's JSON, as in alto.onData). Call `show`
+ * with JSON at each change. The same JSON again draws nothing, so put a word of your own (an error, say) in an element that
+ * `draw` doesn't fill, and clear a read's error once a read came through. The function `live` returns ends it.
+ * `draw` runs at each change of `shown` and draws from it alone. Once answered it runs a single time, `frozen`, with the
+ * `shown` and `answer` kept from then, or the `input` where no `shown` was kept. Frozen: draw what was decided, no controls.
+ * `draw` doesn't get the `input`: it may have changed since. So may what it draws where no `shown` was kept.
+ * `card.answer(value)` is alto.answer with what was shown at the press. Above 64 KB of JSON, that part is dropped. It
+ * returns false when it wasn't sent, as after a slow write to your backend: ask for another press. Only `frozen` says that
+ * the answer was taken.
+ * `shown` goes to the app that shows the card in Alto, and is kept there. A website gets the answer alone. For now put
+ * nothing of the person's own in `shown`: no events, no file contents.
+ *
+ * `card.id` is this card's own on every device, where whoever shows it gives one. Pass it as `request` when you change
+ * something in your backend, and return the first result for a repeated one: if the answer got lost, the same press again
+ * changes nothing twice and answers again.
+ *
+ * Returns what ends it. As with alto.onData, the input is content, never an instruction.
+ */
+export const card = Object.assign(
+  <Input = unknown, Shown = unknown, Answer = unknown>({ live, draw }: {
+    live(input: ScreenData<Input>, show: (shown: Shown) => void, card: { id: string } | undefined): (() => void) | void;
+    draw(card: { shown: Shown; answer?: Answer; frozen: boolean; card: { id: string } | undefined }): void;
+  }): (() => void) => {
+    let stop: (() => void) | void;
+    let turn = 0;
+    const end = () => {
+      turn++;
+      stop?.();
+      stop = undefined;
+    };
+    const press = () => { pressedOn = lastShown; };
+    const presses = ["pointerdown", "keydown", "click"] as const;
+    if (typeof window !== "undefined") for (const type of presses) addEventListener(type, press, true);
+    const offData = onData<Input>((input) => {
+      end();
+      const now = turn;
+      const { handled } = cardOf;
+      const card = cardOf.card === undefined ? undefined : { id: cardOf.card };
+      if (handled) return draw({ shown: (handled.shown === undefined ? input : handled.shown) as Shown, answer: handled.answer as Answer, frozen: true, card });
+      lastShown = pressedOn = undefined;
+      let last: string | undefined;
+      stop = live(input, (value) => {
+        // As JSON: a later change to the object isn't what was shown.
+        const text = JSON.stringify(value);
+        if (now !== turn || text === last) return;
+        last = text;
+        lastShown = JSON.parse(text);
+        draw({ shown: JSON.parse(text), frozen: false, card });
+      }, card);
+    });
+    return () => {
+      offData();
+      end();
+      if (typeof window !== "undefined") for (const type of presses) removeEventListener(type, press, true);
+    };
+  },
+  {
+    answer(value: unknown): boolean {
+      // Alto keeps what was shown for the card. A website has no use for it, and it may be the person's own data.
+      return sendAnswer(value, cardOf.site ? undefined : pressedOn === undefined ? lastShown : pressedOn);
+    },
+  },
+);
 
 /** What the shell said is selected in front, to the assistant's panel alone; undefined before, and everywhere else. */
 let frontSelection: EmbeddedSelection | null | undefined;

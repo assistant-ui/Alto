@@ -1,9 +1,9 @@
 // A wallpaper: color that flows slowly behind a page, as a phone's moving one. Each has a light look and a dark one,
 // picked by hand; any other name makes its own. An entry of its own, as it brings Paper's shaders. It fills what it
 // is put in. It holds still with `motion` off, and for who asked for less motion.
-import { ShaderFitOptions, getShaderColorFromString, meshGradientFragmentShader } from "@paper-design/shaders";
+import { ShaderFitOptions, getShaderColorFromString, meshGradientFragmentShader, type PaperShaderElement } from "@paper-design/shaders";
 import { ShaderMount } from "@paper-design/shaders-react";
-import { useMemo, type CSSProperties } from "react";
+import { useImperativeHandle, useMemo, useRef, type CSSProperties, type Ref } from "react";
 import { bgColors, bgGradient } from "./bg-colors";
 import { useCalm, useWebGL } from "./shader";
 
@@ -30,6 +30,21 @@ const FRAGMENT = meshGradientFragmentShader.replace(DRAWN, DITHER + DRAWN);
  */
 const MAX_PIXELS = 1920 * 1080;
 
+/** The width of a moment's small picture: it has nothing finer than this. */
+const STILL = 96;
+
+/** Where a wallpaper is in its flow. */
+export type BgMoment = {
+  /** For `from`, to go on there. */
+  frame: number;
+  /** How it looks then, small, as a data: URL: stretched, it is what to show until the shader draws. */
+  still: string;
+};
+export type BgHandle = {
+  /** Where it is now; undefined while no shader draws it. */
+  now(): BgMoment | undefined;
+};
+
 export type BgProps = {
   /** One of BACKGROUNDS, or any name: the same one is the same wallpaper everywhere. */
   name: string;
@@ -37,16 +52,41 @@ export type BgProps = {
   dark?: boolean;
   /** Whether it flows. Off, it holds where it is. */
   motion?: boolean;
+  /** The `frame` of a moment it had (BgHandle), to go on from there. */
+  from?: number;
+  ref?: Ref<BgHandle>;
   /** A small picture without a shader. It keeps its colors even in a contrast theme. */
   swatch?: boolean;
   className?: string;
   style?: CSSProperties;
 };
 
-export function Bg({ name, dark = false, motion = true, swatch = false, className, style }: BgProps) {
+export function Bg({ name, dark = false, motion = true, swatch = false, from = 0, ref, className, style }: BgProps) {
   const colors = bgColors(name, dark);
   const calm = useCalm();
   const draws = useWebGL(!swatch);
+  const speed = calm || !motion ? 0 : 0.22;
+  const drawn = useRef<PaperShaderElement>(null);
+  useImperativeHandle(ref, () => ({
+    now() {
+      const shader = drawn.current?.paperShaderMount;
+      const canvas = drawn.current?.querySelector("canvas");
+      const small = document.createElement("canvas");
+      const to = small.getContext("2d");
+      // A browser may take the graphics from a page it put away: all there is to copy then is empty.
+      if (!shader || !canvas?.width || !canvas.height || !to || canvas.getContext("webgl2")?.isContextLost()) return undefined;
+      small.width = STILL;
+      small.height = Math.max(1, Math.round((STILL * canvas.height) / canvas.width));
+      // What it drew is gone from its canvas once it is on screen: drawn again, at once, as it only is while it holds still.
+      const frame = shader.getCurrentFrame();
+      shader.setSpeed(0);
+      shader.setFrame(frame);
+      to.imageSmoothingQuality = "high";
+      to.drawImage(canvas, 0, 0, small.width, small.height);
+      shader.setSpeed(speed);
+      return { frame, still: small.toDataURL() };
+    },
+  }), [speed]);
   // As Paper's own MeshGradient sets them: the colors, how far they bend and swirl, and a little larger than the box.
   const uniforms = useMemo(
     () => ({
@@ -75,7 +115,7 @@ export function Bg({ name, dark = false, motion = true, swatch = false, classNam
       aria-hidden
       style={{ overflow: "hidden", background: bgGradient(colors), forcedColorAdjust: swatch ? "none" : undefined, ...style }}
     >
-      {draws && <ShaderMount width="100%" height="100%" fragmentShader={FRAGMENT} uniforms={uniforms} minPixelRatio={1} maxPixelCount={MAX_PIXELS} speed={calm || !motion ? 0 : 0.22} />}
+      {draws && <ShaderMount ref={drawn} frame={from} width="100%" height="100%" fragmentShader={FRAGMENT} uniforms={uniforms} minPixelRatio={1} maxPixelCount={MAX_PIXELS} speed={speed} />}
     </div>
   );
 }

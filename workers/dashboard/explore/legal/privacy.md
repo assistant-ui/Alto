@@ -20,7 +20,7 @@ Alto is made by AgentbaseAI Inc., a Delaware company in San Francisco. This page
 
 **Drafts without an account.** A draft you make without an account is on our servers. It's deleted 24 hours after it was last open, unless you sign in and keep it. If its page stays open, it can stay up to 7 days longer. This is for Canvas and Stickies. We don't know whose a draft is, only which browser made it. Anyone using that browser can open it, delete it, or add it to their account.
 
-**Your conversations with Chat.** Chat is Alto's assistant. In your account we keep what you write to it and what it answers, the pictures and text files you attach, and the steps it took to make an app, with parts of that app's code. You can delete a conversation in Chat.
+**Your conversations with Chat.** Chat is Alto's assistant. In your account we keep what you write to it and what it answers, the pictures and text files you attach, and the steps it took to make an app, with parts of that app's code. You can delete a conversation in Chat. With your yes, Chat can read and change the file you have open, through that file's app. What it reads there goes to the AI provider whose key you added, as part of your request, and stays in the conversation in your account until you delete it. What it writes goes to the file's app, and to everybody the file is shared with.
 
 **Your Home.** Which apps, and which files and folders in Alto's cloud, are on it, with their names and where they stand, and how Home is shown, and when and in which of your browsers each was last changed. Files and folders on a host you run yourself are left out. When you remove something, we keep only a code that tells your other devices it is gone.
 

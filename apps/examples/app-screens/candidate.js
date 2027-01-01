@@ -2,53 +2,41 @@ import { alto } from "@alto-os/sdk";
 import { openPeople } from "./screen.js";
 
 const record = document.querySelector("main > div");
+// Each has its own writer: the read below, and the press.
+const [readError, pressError] = document.querySelectorAll("p");
 const button = document.querySelector("button");
-button?.remove();
-let current = 0;
 
-// A new id replaces the whole record, even if a read or write is still in flight.
-alto.onData(async data => {
-  const turn = ++current;
-  button?.remove();
-  if (typeof data?.id !== "string") {
-    record.textContent = "Not found";
-    return;
-  }
-  record.textContent = "Loading…";
-  try {
-    const worker = await openPeople();
-    if (turn !== current) return;
-    if (!worker) {
-      record.textContent = "Open " + document.title + " in its own tab once to set up its file.";
-      return;
-    }
-    const person = await worker.call("candidate", data.id);
-    if (turn !== current) return;
-    if (!person) {
-      record.textContent = "Not found";
-      return;
-    }
-    const show = step => { record.textContent = [person.name, person.role, step].join(" · "); };
-    show(person.step);
-    if (!button || person.step === "interview") return;
-    button.disabled = false;
-    record.after(button);
-    button.onclick = async () => {
-      if (turn !== current) return;
-      button.disabled = true;
+alto.card({
+  // While the card is open: read the person from this app's own file, now and every few seconds.
+  live(entry, show) {
+    const read = async () => {
       try {
-        const result = await worker.call("interview", person.id);
-        if (turn !== current) return;
-        show(result.step);
-        button.remove();
-        alto.answer(result);
+        const worker = await openPeople();
+        if (worker) show(await worker.call("candidate", entry?.id));
+        readError.textContent = worker ? "" : "Open " + document.title + " in its own tab once to set up its file.";
       } catch {
-        if (turn !== current) return;
-        record.textContent = "Couldn’t update " + person.name + ".";
-        button.disabled = false;
+        readError.textContent = "Couldn’t load the candidate.";
       }
     };
-  } catch {
-    if (turn === current) record.textContent = "Couldn’t load the candidate.";
-  }
+    const timer = setInterval(read, 3000);
+    void read();
+    return () => clearInterval(timer);
+  },
+  draw({ shown: person, answer, frozen, card }) {
+    record.textContent = person ? [person.name, person.role, person.step, answer && "Answered: " + answer.step].filter(Boolean).join(" · ") : "Not found";
+    if (!button) return;
+    button.parentElement.hidden = frozen || !person;
+    button.onclick = async () => {
+      button.disabled = true;
+      pressError.textContent = "";
+      try {
+        const worker = await openPeople();
+        const result = await worker.call("interview", person.id, card?.id);
+        if (!alto.card.answer(result)) pressError.textContent = "Press again to send the answer.";
+      } catch {
+        pressError.textContent = "Couldn’t update " + person.name + ".";
+      }
+      button.disabled = false;
+    };
+  },
 });

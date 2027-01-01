@@ -1,14 +1,14 @@
-import { signIn } from "../../account/sign-in/sign-in";
+import { starterKey } from "../../apps/catalog/public-apps";
 import { listApps } from "../../apps/records/store";
-import type { InstalledApp } from "../../apps/records/model";
+import type { AppSummary, InstalledApp } from "../../apps/records/model";
 import { guestDraftsOn, isGuestApp } from "../../lib/guest";
 import { accountNow, guestOf, loadAccount, makeGuestDraft } from "../../account/session";
 import { CloudError } from "../../platform/cloud/request";
 import { allLiveFiles, findLiveWorkerLiveFile, getLiveFile } from "../livefile/records";
-import { beginAgain } from "../livefile/hosts";
 import { createLiveFile } from "../livefile/create";
 import { keepGuestDrafts } from "./local-drafts";
 import { firstClass } from "../picker/picker";
+import { getHomeLayout } from "../../shell/home/layout";
 import { getTabs } from "../../shell/tabs/tabs";
 import { guestDrafts } from "./cloud-drafts";
 
@@ -41,18 +41,13 @@ export async function guestDraftOf(...ask: Parameters<typeof makeGuestDraft>): P
   }
 }
 
-/** Whether the cloud deleted the draft of live file `id`, made without an account. Not known (no answer): no. */
-export async function draftGone(id: string): Promise<boolean> {
+/** The LiveWorker of the draft the cloud deleted, if known. No answer says nothing about a deletion. */
+export async function draftGone(id: string): Promise<string | undefined> {
   const g = await getLiveFile(id);
-  if (!g?.guest || !g.actor) return false;
-  if (!guestOf(await loadAccount(true))) return accountNow().status === "signed-out";
-  return guestDrafts().then((there) => !there.some((d) => d.id === g.actor), () => false);
-}
-
-/** Leaves for the sign-in from live file `id`, back to it after: a draft deleted meanwhile is made anew then, from what its page still has. `pressed`: sign-in.ts signIn. */
-export async function signInFrom(id: string, path = `/apps/${id}`, pressed = true): Promise<void> {
-  if (await draftGone(id)) await beginAgain(id);
-  signIn(path, pressed);
+  if (!g?.guest || !g.actor) return;
+  if (!guestOf(await loadAccount(true))) return accountNow().status === "signed-out" ? g.actor : undefined;
+  const there = await guestDrafts().catch(() => undefined);
+  return there && !there.some((d) => d.id === g.actor) ? g.actor : undefined;
 }
 
 /** Puts this device's list of the drafts made without an account in step with the cloud's: one deleted there leaves it. */
@@ -62,9 +57,17 @@ export async function readGuestDrafts(): Promise<void> {
   if (account.status !== "signed-out") return;
   const there = account.guest ? await guestDrafts() : [];
   await keepGuestDrafts(new Set(there.map((d) => d.id)), getTabs());
+  const { hidden = [] } = there.length ? await getHomeLayout() : {};
   for (const { app: did, id } of there) {
-    const app = (await listApps()).find((a) => a.bundleId === did);
-    // One this browser forgot, as Safari does what pages keep: its cookie stays.
-    if (app && !(await findLiveWorkerLiveFile(app.id, id))) await createLiveFile(app, { kind: "cloud", actor: id, from: "home", guest: true });
+    let app: AppSummary | undefined = (await listApps()).find((a) => a.bundleId === did);
+    // This browser forgot the app with its drafts, as Safari does what pages keep: its cookie stays. One the person removed is noted, and stays away.
+    if (!app && !hidden.includes(starterKey(did))) {
+      const { addForGuest } = await import("../../apps/catalog/catalog");
+      // Signed in since: no app is added to theirs.
+      if (accountNow().status !== "signed-out") return;
+      // One that can't be had now is tried again as Alto next starts.
+      app = await addForGuest(did).catch(() => undefined);
+    }
+    if (app && !(await findLiveWorkerLiveFile(app.id, id))) await createLiveFile(app, { kind: "cloud", actor: id, from: "home", guest: true, who: null });
   }
 }

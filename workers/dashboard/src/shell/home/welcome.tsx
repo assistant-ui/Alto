@@ -35,7 +35,7 @@ export function Welcome() {
       className={`${sides} [--dialog-width:480px] [&.dialog]:backdrop:bg-[#0000004d] [&.dialog]:[animation:none] [&.dialog]:backdrop:[animation:none] max-xs:[&_.dialog-actions]:flex-wrap-reverse`}
       actions={
         <>
-          <Button outlined type="submit" className={wide}>
+          <Button outlined type="submit" data-guest className={`${wide} aria-busy:opacity-50`}>
             Continue as guest
           </Button>
           {/* A link, so it works before any script and without one. */}

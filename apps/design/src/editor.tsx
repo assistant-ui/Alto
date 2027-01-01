@@ -4,7 +4,7 @@ import type { LiveWorker } from "@alto-os/sdk";
 import { pictureOf } from "alto-ui/attach";
 import { FileBar } from "alto-ui/file-bar";
 import type { HerePerson } from "alto-ui/here";
-import { Confirm, CreateTiles, Dialog, FileInput, IconButton, Item, Line, Menu, Sub, useNarrow } from "alto-ui/kit";
+import { Confirm, CreateTiles, Dialog, FileInput, IconButton, Item, Line, Menu, Notice, Sub, useNarrow } from "alto-ui/kit";
 import { Code } from "alto-ui/kit/code";
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { flushSync } from "react-dom";
@@ -20,7 +20,7 @@ import { Library } from "./library";
 import { apply, artboard, container, drawnAs, duplicate, hasText, layers, locate, make, type Layer, type Op } from "../shared/model";
 import { importedBoard } from "../shared/paper-layout";
 import { Import } from "./import";
-import { exportJsx, fontRules } from "../shared/output";
+import { exportJsx, fontRules, kitImportNote } from "../shared/output";
 import { buildApp, download } from "./project";
 import { Preview } from "./render";
 
@@ -44,7 +44,7 @@ type Props = {
   children: ReactNode;
   /** What stands in the bar before the app's own buttons. */
   earlier?: ReactNode;
-  choose: (id: string) => void; manage: (target: string, op: PageEdit) => Promise<boolean>; backup: () => void;
+  choose: (id: string) => void; manage: (target: string, op: PageEdit, revision?: number) => Promise<boolean>; backup: () => void;
   importPages: (file: File) => Promise<boolean>;
   views: Map<string, Viewport>;
   pageScroll: React.RefObject<number>;
@@ -385,7 +385,7 @@ export function Editor({ importPages, views, pageScroll, layersOpen, showLayers,
         <IconButton label="Insert image" icon={Image01Icon} onClick={() => chooseImage()} />
       </>}
     </div>}
-    {left && <LayerList pageScroll={pageScroll} pages={state.pages} page={state.page} manage={canEdit ? manage : undefined}
+    {left && <LayerList pageScroll={pageScroll} pages={state.pages} page={state.page} revision={state.revision} manage={canEdit ? manage : undefined}
       choose={(id) => { if (narrow) showLayers(false); choose(id); }} doc={doc} chosen={ids} width={leftRoom ? leftRoom - 16 : 264} size={setLeft} pick={reveal} edit={canEdit ? edit : undefined} close={() => showLayers(false)} library={library} insert={(node) => void add([node])} />}
     {properties && selected && <Inspector asked={asked} node={selected} doc={doc} edit={edit} editTo={editTo} select={reveal}
       selected={chosen} canEdit={canEdit} lock={lock} width={rightRoom ? rightRoom - 16 : 296} size={setRight}
@@ -402,13 +402,20 @@ export function Editor({ importPages, views, pageScroll, layersOpen, showLayers,
     </Dialog>}
     {canEdit && modal?.kind === "jsx" && <Import doc={doc} parent={parent} jsx={jsx} change={setJsx} close={close} insert={(nodes, ops, separate) => add(nodes, separate ? null : parent?.id ?? null, ops)} />}
     {board && modal?.kind === "preview" && <Dialog open title={board.name} width={1490} onOpenChange={(v) => !v && close()}><Preview doc={doc} board={board} /></Dialog>}
-    {board && modal?.kind === "code" && <Dialog open title="Export React" width={740} about={"Copy " + (selected ?? board).name + " or download the full " + board.name + " prototype with linked screens."} onOpenChange={(v) => !v && close()}
-      foot={<><button type="button" className="outline-btn" onClick={() => void run(png)}>Download PNG</button><button type="button" className="solid-btn" disabled={busy} onClick={() => {
-        setBusy(true);
-        void run(() => buildApp(doc, board)).finally(() => setBusy(false));
-      }}>{busy ? "Building…" : "Build as app"}</button></>}>
-      <div className="design-code"><Code title="App.jsx" language="jsx" code={exportJsx(doc, selected ?? board)} /></div>
-    </Dialog>}
+    {board && modal?.kind === "code" && (() => {
+      const code = exportJsx(doc, selected ?? board);
+      const note = kitImportNote(code);
+      return <Dialog open title="Export React" width={740} about={"Copy " + (selected ?? board).name + " or download the full " + board.name + " prototype with linked screens."} onOpenChange={(v) => !v && close()}
+        foot={<><button type="button" className="outline-btn" onClick={() => void run(png)}>Download PNG</button><button type="button" className="solid-btn" disabled={busy} onClick={() => {
+          setBusy(true);
+          void run(() => buildApp(doc, board)).finally(() => setBusy(false));
+        }}>{busy ? "Building…" : "Build as app"}</button></>}>
+        <div className="design-form">
+          {note && <Notice title={note} />}
+          <div className="design-code"><Code title="App.jsx" language="jsx" code={code} /></div>
+        </div>
+      </Dialog>;
+    })()}
     {children}
     <Confirm open={!!removing && canEdit} onOpenChange={(v) => !v && remove(undefined)} title={removing && removing.ids.length > 1 ? "Delete " + removing.ids.length + " layers?" : "Delete this layer?"} action="Delete" onAction={() => {
       if (removing) void edit(removing.ids.map((id) => ({ type: "remove", id })), removing.revision);

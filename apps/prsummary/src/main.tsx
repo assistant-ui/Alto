@@ -13,7 +13,7 @@ import { MoveNotes } from "alto-ui/move-notes";
 import { ArrowUpRight, GitPullRequest, Trash2 } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
-import { ALTO_TOKEN, isUnavailable, routeGithubThroughAlto } from "./github";
+import { aborted, ALTO_TOKEN, isUnavailable, routeGithubThroughAlto } from "./github";
 import { MOVE_WORDS, moveOf, newer, openStore, sameRef, type Saved, type Store } from "./store";
 import { fetchPr, parsePrRef, type PrRef } from "../vendor/src/github";
 import { Markdown } from "../vendor/web/src/markdown";
@@ -111,6 +111,9 @@ function App({ store }: { store: Store }) {
   const canWrite = useCanWrite(store.worker);
   const [saved, setSaved] = useState<Saved[]>([]);
   const [read, setRead] = useState(false);
+  // Why the first read failed. It is said only until a later read answers.
+  const [unread, setUnread] = useState<string>();
+  const heard = (list: Saved[]) => (setSaved(list), setRead(true));
   // What this browser kept from before the file moved to a host goes into it, into the person's own file only.
   const { worker } = store;
   const moved = useMoveIn(read && !!worker?.roles.includes("owner"), () => [moveOf(store, worker!, saved, setSaved)], MOVE_WORDS);
@@ -134,8 +137,8 @@ function App({ store }: { store: Store }) {
   const abort = useRef<AbortController>(undefined);
 
   useEffect(() => {
-    void store.summaries().then((list) => (setSaved(list), setRead(true)), (e: unknown) => setProblem(`Couldn't read your summaries: ${errorText(e)}`));
-    return store.watch(setSaved);
+    void store.summaries().then(heard, (e: unknown) => setUnread(`Couldn't read your summaries: ${errorText(e)}`));
+    return store.watch(heard);
   }, [store]);
   // Alto asks before it closes the tab: one being written stops with the page, and one that isn't saved is only here.
   const onlyHere = !!busy || waiting.length > 0;
@@ -151,7 +154,7 @@ function App({ store }: { store: Store }) {
     try {
       const list = await store.put(entry, replacing);
       setUnsaved((all) => all.filter((u) => !sameRef(u.entry.ref, entry.ref)));
-      setSaved(list);
+      heard(list);
       setShown(list.find((p) => sameRef(p.ref, entry.ref)));
     } catch (e) {
       setUnsaved((all) => [{ entry, replacing, why: errorText(e), retry: isRetryable(e) }, ...all.filter((u) => !sameRef(u.entry.ref, entry.ref))]);
@@ -177,7 +180,7 @@ function App({ store }: { store: Store }) {
     const { signal } = controller;
     const log = (line: string) => setLog((prev) => [...prev, line]);
     // Through Alto's GitHub alone. With none to offer, Connect GitHub shows (and Alto's own notice).
-    const read = async () => {
+    const readPr = async () => {
       try {
         return await fetchPr(ref, ALTO_TOKEN, signal);
       } catch (e) {
@@ -188,12 +191,25 @@ function App({ store }: { store: Store }) {
       }
     };
     try {
+      // The list isn't read yet: a summary that is there opens, and isn't paid for again.
+      if (!read && !again) {
+        log("Reading your summaries…");
+        const list = await Promise.race([store.summaries(), aborted(signal)]).catch((e: unknown) => {
+          throw new Error(`${name} wasn't summarized, as your summaries couldn't be read: ${errorText(e)}`);
+        });
+        heard(list);
+        const found = list.find((s) => sameRef(s.ref, name));
+        if (found) {
+          setShown(found);
+          return;
+        }
+      }
       // Start all three on submit. Only the first bash command has to wait for the interpreter.
       log(`Reading ${name} from GitHub…`);
       const shell = import("just-bash");
       // A missing interpreter would turn every command into another failed tool result for the model.
       void shell.catch(() => controller.abort(new Error("Couldn't finish loading. Check your connection and try again.")));
-      const [pr, { runAgent }] = await Promise.all([read(), import("./agent")]);
+      const [pr, { runAgent }] = await Promise.all([readPr(), import("./agent")]);
       signal.throwIfAborted();
       if (!pr) return;
       log(`Read ${Object.keys(pr.files).length} files. Claude is exploring the PR.`);
@@ -228,6 +244,8 @@ function App({ store }: { store: Store }) {
   const held = left.find((u) => u.entry === shown);
   const current = held?.entry ?? saved.find((s) => s.key === shown?.key);
 
+  const problem = ended && ended !== "connect" ? ended.words : !read && unread;
+
   const body: ReactNode = (
       <>
         {ended === "connect" && <ConnectGithub onCancel={() => setEnded(undefined)} />}
@@ -241,7 +259,7 @@ function App({ store }: { store: Store }) {
         ) : (
           <p className="mx-auto max-w-3xl text-[13.5px] text-muted-foreground">View only</p>
         )}
-        {ended && ended !== "connect" && <p className="mx-auto mt-4 max-w-3xl rounded-md border border-rose-500/20 bg-rose-500/5 px-3 py-2 text-[13px] text-rose-700 dark:text-rose-300">{ended.words}</p>}
+        {problem && <p className="mx-auto mt-4 max-w-3xl rounded-md border border-rose-500/20 bg-rose-500/5 px-3 py-2 text-[13px] text-rose-700 dark:text-rose-300">{problem}</p>}
         {busy && (
           <section className="mx-auto mt-6 max-w-3xl rounded-lg border border-border bg-card px-4 py-3" aria-label="Progress">
             <div className="flex items-center gap-3 text-[13.5px]">
@@ -305,7 +323,7 @@ function App({ store }: { store: Store }) {
             </ul>
           </section>
         )}
-        {!busy && !current && listed.length === 0 && (
+        {!busy && !current && listed.length === 0 && (canWrite || read) && (
           <p className="mx-auto mt-6 max-w-3xl text-[13.5px] leading-relaxed text-muted-foreground">
             {canWrite
               ? "Paste a pull request. Claude reads it (the diff, the files after it and linked issues) and writes one page: what changed, how, and the API changes. It runs on your Anthropic key from Alto Settings → AI & voice."

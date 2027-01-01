@@ -7,7 +7,7 @@
 // evicted and its folders removed (server.ts finishDeletion), so an instance started for it after that creates nothing.
 import { AsyncLocalStorage } from "node:async_hooks";
 import { hash } from "node:crypto";
-import { accessSync, constants, readFileSync } from "node:fs";
+import { accessSync, constants, lstatSync, mkdirSync, readFileSync } from "node:fs";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -19,7 +19,7 @@ import { Hono } from "hono";
 import { codePath, runnableBuild } from "./bundles.ts";
 import { altodCommand } from "./commands.ts";
 import { HOP, boxOutbound, type Lookup } from "./egress.ts";
-import { BOX_PLATFORM, FILE_STORAGE_BYTES, NoMethodError, NotReached, boxModules, boxPlatform, boxedLiveWorker, type BoxPlatform, type BoxedLiveWorker, type Deployed, type ScheduleRuntime, type Schedules } from "./kit.ts";
+import { BOX_PLATFORM, FILE_STORAGE_BYTES, NoMethodError, NotReached, boxModules, boxPlatform, boxedLiveWorker, parseHostLiveWorkerId, type BlobRoom, type BoxCaller, type BoxPlatform, type BoxedLiveWorker, type Deployed, type ScheduleRuntime, type Schedules } from "./kit.ts";
 import {
   BOX_DATABASE,
   HOST_DATABASE,
@@ -30,6 +30,7 @@ import {
   expectsHostDb,
   fileBlobs,
   hostDir,
+  isSealKey,
   makeSealKey,
   makeUpdateRoom,
   noteData,
@@ -39,9 +40,10 @@ import {
   setDeleteJournal,
   settleBuild,
 } from "./file-database.ts";
-import { AGENT_HEADER, REFUSAL_HEADER } from "./http.ts";
+import { AGENT_HEADER, HOST_CALL_HEADER, REFUSAL_HEADER, SCREEN_BUILD_HEADER } from "./http.ts";
 import type { FileLog } from "./log.ts";
 import { noRoomToOpen } from "./sqlite.ts";
+import type { UnstableOwner } from "./public.ts";
 import type { FileRow, Store } from "./store.ts";
 import {
   LinkedBoxDatabase,
@@ -56,6 +58,7 @@ import {
 } from "./sqlite-pages.ts";
 import type { WakeDetail } from "./wakes.ts";
 import { isPlatformHeader, roleCapOf } from "../../protocol/src/cloud-headers.ts";
+import { BUILD_CHANGED } from "../../protocol/src/screen-calls.ts";
 
 export interface BoxLimits {
   /** Wall time for one call into the box, and for starting it. */
@@ -80,6 +83,8 @@ export interface FilesOptions {
   limits: BoxLimits;
   /** The most a file's own SQLite may hold. */
   storageBytes: number;
+  /** What a file's attachments may take. */
+  room: BlobRoom;
   lookup?: Lookup;
   /** altod's own lines about a file. */
   onLog?: FileLog;
@@ -103,6 +108,10 @@ export interface FilesOptions {
    * Alto makes a frame's origin from the app and the shell's own salt, so only a token names it.
    */
   appOrigins?: (did: string) => readonly string[];
+  /** What HOST_CALL_HEADER says on the owner program's own calls. */
+  hostCallSecret: string;
+  hostCall?: UnstableOwner["hostCall"];
+  sealKey?: UnstableOwner["sealKey"];
 }
 
 /** The most a file's own SQLite may hold, in MB, unless the owner says otherwise (--storage-mb): the cloud's. */
@@ -187,7 +196,8 @@ function logFailure(wake: WakeDetail | undefined, reason: string, log: () => voi
  * Refuses a file that has run and has lost a piece of its data (a backup without one of its folders, a disk that isn't
  * mounted): opened, it would get a new, empty one in its place, as if nothing were wrong. Every altod has made all
  * three before it recorded `ran`. With neither `ran` nor a box database, only the sealing key is required here,
- * after makeSealKey had a chance to create it. A file whose databases differ from the ones in `open` must reopen.
+ * after makeSealKey had a chance to create it. Where the owner program gives the key, none may lie here: what the app
+ * sealed would open with one of the two, and nothing says which. A file whose databases differ from the ones in `open` must reopen.
  */
 function checkData(
   o: OpenOptions,
@@ -203,12 +213,23 @@ function checkData(
   const missing = dbPaths.filter((_, i) => !identities[i]);
   const [box, host] = identities;
   const sealPath = join(own, SEAL_KEY);
-  if (!dataAt(sealPath)) missing.push(sealPath);
+  if (!o.sealKey && !dataAt(sealPath)) missing.push(sealPath);
+  if (o.sealKey && lstatSync(sealPath, { throwIfNoEntry: false })) {
+    const line = `Did not open this file because it has a sealing key at ${sealPath}, and the program that runs altod gives it one too. Find out which of them it was sealed with, and keep that one.`;
+    logFailure(wakeDetail.getStore(), line, () => o.onLog?.(id, line));
+    throw new FileError("two-seal-keys", "This file has two sealing keys on this host, so it can't open. altod's log says more.", 409);
+  }
   const replaced = ran && open && (host !== open.host || (open.box && box !== open.box));
   if (!missing.length && !replaced) return dbPaths;
   // Once it opens again its schedules may be others.
   o.unarmed.add(id);
   if (!missing.length) throw new FileError("box-stopped", "This file's data was replaced on this host. Call it again to open what is there now.", 503);
+  if (missing.length === 1 && missing[0] === sealPath) {
+    // Its data is all there, and an older copy of it would be a loss: a file's key never changes, so the key alone will do.
+    const line = `Did not open this file because its sealing key is missing. Leave its folders as they are. If a program that runs altod gave the key, start altod with that program's sealKey again. Otherwise stop altod and put back ${sealPath} alone, from any backup of this file.`;
+    logFailure(wakeDetail.getStore(), line, () => o.onLog?.(id, line));
+    throw new FileError("seal-key-missing", "This file's sealing key is missing on this host, so it can't open. Its data is still there: don't replace it with an older copy. altod's log says how to give the key back.", 409);
+  }
   const line = `Did not open this file because its data is missing or incomplete at ${missing.join(", ")}. Stop altod first, then replace the file's whole boxes/${id} and host/${id} folders from a backup (README, "Attachment storage and backups").`;
   logFailure(wakeDetail.getStore(), line, () => o.onLog?.(id, line));
   throw new FileError(
@@ -218,7 +239,7 @@ function checkData(
   );
 }
 
-type OpenOptions = Pick<FilesOptions, "dataDir" | "unarmed" | "onLog">;
+type OpenOptions = Pick<FilesOptions, "dataDir" | "unarmed" | "onLog" | "sealKey">;
 
 /** Only for a closed file. Reading a header here could drop SQLite's locks on an open database. */
 export function checkColdData(o: OpenOptions, file: FileRow) {
@@ -227,6 +248,15 @@ export function checkColdData(o: OpenOptions, file: FileRow) {
   const [box, host] = checkData(o, file);
   if (host && shortWithoutRecovery(host)) throw openError(o, file.id, shortPageError(host));
   if (box && shortWithoutRecovery(box)) throw shortBoxPage();
+}
+
+/** A start that failed, as every call that waited for it hears it. */
+class StartFailed extends Error {
+  readonly why: unknown;
+  constructor(why: unknown) {
+    super("The file didn't start.");
+    this.why = why;
+  }
 }
 
 interface Live {
@@ -288,7 +318,10 @@ function openFile(o: FilesOptions) {
     if (!owner) throw new Error(`altod has no owner in ${o.dataDir}. Run: ${altodCommand("init", o.dataDir)}`);
     const own = hostDir(o.dataDir, id);
     const sealPath = join(own, SEAL_KEY);
-    if (!opened.ran) makeSealKey(o.dataDir, id);
+    if (!opened.ran) {
+      if (o.sealKey) mkdirSync(own, { recursive: true, mode: 0o700 });
+      else makeSealKey(o.dataDir, id);
+    }
     checkData(o, opened);
     const hostDb = join(own, HOST_DATABASE);
     let db = openHostDb(hostDb);
@@ -317,7 +350,7 @@ function openFile(o: FilesOptions) {
     if (!opened.ran) makeUpdateRoom(db);
     /** The databases open here, by dataAt: the box's once it has started one. */
     const inUse: DatabaseIdentities = { host: dataAt(hostDb) };
-    const blobs = fileBlobs(getDb, join(own, "blobs"), (line) => o.onLog?.(id, line));
+    const blobs = fileBlobs(getDb, join(own, "blobs"), o.room, (line) => o.onLog?.(id, line));
     // Write access can return during an RPC or a stream, after withWorker checked it.
     function hostWrite<T>(operation: () => Promise<T>) {
       try {
@@ -375,11 +408,32 @@ function openFile(o: FilesOptions) {
         throw openError(o, id, e);
       }
     };
+    const hosted = { app: opened.did, id };
+    const hostCall = o.hostCall?.(hosted);
+    const fromProgram = async <T>(what: string, ask: () => T): Promise<Awaited<T>> => {
+      try {
+        return await ask();
+      } catch (e) {
+        // The owner program's own trouble, which may quote what only it knows. What the app may hear, it answers.
+        o.onLog?.(id, `${what} failed: ${messageOf(e)}`);
+        throw new Error("This host couldn't answer, and its log says why.");
+      }
+    };
+    const answerHostCall = async (name: unknown, payload: unknown) => {
+      if (typeof name !== "string") throw new TypeError("A host call's name is a string.");
+      return fromProgram(`the host call ${JSON.stringify(name.slice(0, 64))}`, () => hostCall!(name, payload));
+    };
+    const programSealKey = () =>
+      fromProgram("the program's sealKey", async () => {
+        const key: unknown = await o.sealKey!(hosted);
+        if (!isSealKey(key)) throw new Error("it must be 32 bytes as 43 base64url characters.");
+        return key;
+      });
     const offered = {
       profiles: () => people,
       // As the cloud's platformMembers: members and roles leave the owner out, and this host has nobody else.
       members: () => ({ owner: owner.id, members: [], roles: {} }),
-      sealKey: () => readFileSync(sealPath, "utf8"),
+      sealKey: () => (o.sealKey ? programSealKey() : readFileSync(sealPath, "utf8")),
       blobPut: (key: unknown, bytes: Uint8Array, options?: { type?: unknown; append?: unknown }) =>
         blobWrite(() => blobs.put(key, bytes, options)),
       blobHead: (key: unknown) => blobs.head(key),
@@ -389,6 +443,8 @@ function openFile(o: FilesOptions) {
       schedule: (at: unknown, data: unknown, options?: unknown) =>
         hostWrite(() => schedules.schedule(at, data, options)),
       cancelSchedule: (schedule: unknown) => hostWrite(() => schedules.cancel(schedule)),
+      // Absent, so is env.alto.host (attachOf).
+      ...(hostCall ? { hostCall: answerHostCall } : {}),
     } satisfies BoxPlatform;
     /** A call of `offered` as the box makes it: a file error stays in the log, as the app may pass on what a call says. */
     const pathless = ([name, call]: [string, (...args: never[]) => unknown]) => [
@@ -405,8 +461,18 @@ function openFile(o: FilesOptions) {
       },
     ];
     const platform = boxPlatform(Object.fromEntries(Object.entries(offered).map(pathless)));
-    /** Who a call is for: the owner, or a viewer when the call says it is one at most (a file shown inside another app). */
-    const callerOf = (request: Request) => ({ user: owner.id, roles: [roleCapOf(request) ?? "owner"] });
+    /**
+     * Who a call is for: the owner, or a viewer when the call says it is one at most (a file shown inside another app).
+     * An agent's call is its person's, marked as the cloud marks a CLI call (caller().via). The owner program's own has
+     * the role `host` too, which only the secret callFile puts there gives.
+     */
+    const callerOf = (request: Request): BoxCaller => {
+      const { headers } = request;
+      const cap = roleCapOf(request);
+      const agent = headers.get(AGENT_HEADER);
+      const roles = cap ? [cap] : headers.get(HOST_CALL_HEADER) === o.hostCallSecret ? ["owner", "host"] : ["owner"];
+      return { user: owner.id, roles, ...(agent ? { via: "cli", agent } : {}) };
+    };
 
     const originsOf = (did: string) =>
       new Set([...o.store.shellOrigins(), ...(o.appOrigins?.(did) ?? [])]);
@@ -509,7 +575,7 @@ function openFile(o: FilesOptions) {
             if (e.code === "handler-error") logBoxError(e, attachWake);
             else if (attachWake) onStop(e, attachWake);
             else live.dead = true;
-            throw forCaller(e);
+            throw blamed(e, forCaller(e));
           });
         // Each wrapper attaches lazily. Order just those calls so a slow attach can't undo a later addition.
         let attaching: Promise<unknown> = Promise.resolve();
@@ -528,7 +594,7 @@ function openFile(o: FilesOptions) {
           return response;
         };
         const attach = (origins: string[]) =>
-          boxedLiveWorker(fetch, attachOf(record, row, owner.id, origins), { pieceMs: o.limits.callMs });
+          boxedLiveWorker(fetch, { ...attachOf(record, row, owner.id, origins), ...(hostCall ? { hostCalls: true as const } : {}) }, { pieceMs: o.limits.callMs });
         const worker = attach(origins);
         const live: Live = { box, build: row.build, origins, attach, dead: false, updating, worker };
         // Pinboard rejects the attach first. By the time box.stopped resolves with the same error, the wake can be over.
@@ -559,7 +625,7 @@ function openFile(o: FilesOptions) {
             // Every call runs the update first, so there's no removing something, as the box says to. Nor is the box's
             // limit (updateRoom) the one the owner set.
             const why = STORAGE_FULL.test(messageOf(e)) ? `the update needs more room than this host gives it. Start altod with a higher --storage-mb (it's ${o.storageBytes / 1024 / 1024} now).` : messageOf(forCaller(e));
-            throw new FileError("upgrade-failed", `This file's onUpgrade(${version}, ${record.version}) failed: ${why}`, 503);
+            throw blamed(e, new FileError("upgrade-failed", `This file's onUpgrade(${version}, ${record.version}) failed: ${why}`, 503));
           } finally {
             // The hook can commit before throwing, and the call that started it may stay open.
             sawCommits("after onUpgrade()");
@@ -589,11 +655,32 @@ function openFile(o: FilesOptions) {
       current = undefined;
     };
 
+    /** Why a call gets no box, in words for its caller. */
+    const noBox = (e: unknown) => {
+      if (e instanceof FileError) return e;
+      if (e instanceof LinkedBoxDatabase) {
+        return boxRefused(
+          `${e.message} Stop altod and keep the current database in the box's folder as a regular file with a link count of one.`,
+        );
+      }
+      // A filesystem error can come from any step before the box runs.
+      const error =
+        e instanceof SandboxError
+          ? e
+          : new SandboxError("start-failed", messageOf(e), { cause: e });
+      logBoxError(error, wakeDetail.getStore());
+      return blamed(error, forCaller(error));
+    };
+    /** The last start that failed. */
+    let failed: { build: string; at: number; why: StartFailed } | undefined;
+
     // Admit calls in turn but run them together. A build switch holds the turn until the old calls answer
     // (for fetch, at the headers), so no more can enter the old box while it drains.
-    const withWorker = async <T>(run: (worker: BoxedLiveWorker) => Promise<T>): Promise<T> => {
+    // `only`: a screen's build. No other takes its call, and it starts none.
+    const withWorker = async <T>(run: (worker: BoxedLiveWorker) => Promise<T>, only?: string | null): Promise<T> => {
       // A shell may have signed out while we were waiting to switch builds.
       wake?.();
+      const came = performance.now();
       const worker = await inTurn(async () => {
         let row = file();
         while (current) {
@@ -615,6 +702,7 @@ function openFile(o: FilesOptions) {
           }
           row = file();
         }
+        if (only && row.build !== only) throw new FileError(BUILD_CHANGED.error, BUILD_CHANGED.message, BUILD_CHANGED.status);
         try {
           checkData(o, row, inUse);
         } catch (e) {
@@ -625,33 +713,28 @@ function openFile(o: FilesOptions) {
         }
         // An update can write before the first call reaches the box.
         if (openedReadOnly && canWrite()) reopenHostDb(row);
+        // That start was this call's too: each call that waited for it would start the same build again, one after another.
+        if (!current && failed?.build === row.build && came < failed.at) throw failed.why;
         if (!current) {
-          // Own the box before recording the upgrade so a failed write leaves it available for retry and shutdown.
-          current = await start(row);
-          finishUpgrade(row);
-          if (current.updating) {
-            await stopForRestart();
+          try {
+            // Own the box before recording the upgrade so a failed write leaves it available for retry and shutdown.
             current = await start(row);
+            finishUpgrade(row);
+            if (current.updating) {
+              await stopForRestart();
+              current = await start(row);
+            }
+            inUse.box = dataAt(boxDb);
+            o.onStarted?.(id);
+          } catch (e) {
+            failed = { build: row.build, at: performance.now(), why: new StartFailed(noBox(e)) };
+            throw failed.why;
           }
-          inUse.box = dataAt(boxDb);
-          o.onStarted?.(id);
         }
         calls++;
         return current.worker;
       }).catch((e: unknown) => {
-        if (e instanceof FileError) throw e;
-        if (e instanceof LinkedBoxDatabase) {
-          throw boxRefused(
-            `${e.message} Stop altod and keep the current database in the box's folder as a regular file with a link count of one.`,
-          );
-        }
-        // A filesystem error can come from any step before the box runs.
-        const error =
-          e instanceof SandboxError
-            ? e
-            : new SandboxError("start-failed", messageOf(e), { cause: e });
-        logBoxError(error, wakeDetail.getStore());
-        throw forCaller(error);
+        throw e instanceof StartFailed ? e.why : noBox(e);
       });
       try {
         return await run(worker);
@@ -690,7 +773,7 @@ function openFile(o: FilesOptions) {
     app.post("/control/rpc", async (c) => {
       const { method, args } = (await c.req.json()) as { method: string; args: unknown[] };
       try {
-        const result = await withWorker((worker) => worker.rpc(method, args, callerOf(c.req.raw)));
+        const result = await withWorker((worker) => worker.rpc(method, args, callerOf(c.req.raw)), c.req.header(SCREEN_BUILD_HEADER));
         return c.json({ result: result === undefined ? null : result });
       } catch (e) {
         return answer(e, "rpc-error", 400);
@@ -702,15 +785,13 @@ function openFile(o: FilesOptions) {
       const url = new URL(c.req.url);
       const path = url.pathname.slice("/app".length) || "/";
       const headers = new Headers(c.req.raw.headers);
-      const agent = headers.get(AGENT_HEADER);
-      for (const k of Array.from(headers.keys())) if (isPlatformHeader(k)) headers.delete(k);
       const caller = callerOf(c.req.raw);
+      for (const k of Array.from(headers.keys())) if (isPlatformHeader(k)) headers.delete(k);
       headers.set("x-alto-user", caller.user);
       headers.set("x-alto-roles", caller.roles.join(","));
-      // An agent's call is its person's. Mark it as the cloud marks a CLI call (caller().via).
-      if (agent) {
-        headers.set("x-alto-via", "cli");
-        headers.set("x-alto-agent", agent);
+      if (caller.via) {
+        headers.set("x-alto-via", caller.via);
+        headers.set("x-alto-agent", caller.agent!);
       }
       const method = c.req.method;
       const body = c.req.raw.body === null ? null : await c.req.arrayBuffer();
@@ -765,6 +846,15 @@ function openFile(o: FilesOptions) {
       // Setting a wake would also cancel the retry of a failed startup read.
       if (delivering && !stopped && !o.unarmed.has(id)) await pending.arm();
     };
+    // An update's own start (updates.ts): the box and onUpgrade, and nothing of the app's that answers calls.
+    app.post("/control/start", async () => {
+      try {
+        await withWorker(async () => {});
+        return new Response(null, { status: 204 });
+      } catch (e) {
+        return Response.json({ message: messageOf(e), bad: e instanceof Error && buildsFault.has(e) }, { status: 503 });
+      }
+    });
     app.post("/control/wake", async () => {
       try {
         // A box that can't start is the host's trouble, not a try of the app's: its schedules wait as they are.
@@ -815,7 +905,9 @@ function attachOf(record: Deployed, row: FileRow, owner: string, origins: string
     app: row.did,
     owner,
     version: record.version,
-    instance: { className: row.className, name: row.id, owner },
+    // The key alone, as in the cloud. Apps save this name to know a duplicate by, and seal with keys made from it: it never
+    // changes for a file.
+    instance: { className: row.className, name: row.instance ?? parseHostLiveWorkerId(row.id)!.key, owner },
     origins,
   };
 }
@@ -860,6 +952,23 @@ export const boxLog = ({ message, sentence, lastLines }: SandboxError) => (lastL
 
 /** A write over the storage quota, which the app let through: it has the platform's code (the cloud's storage-full). */
 const STORAGE_FULL = /^storage-full: (.*)/;
+
+/** What an app's own error says when this host, not its code, failed: no room in its storage or on the disk, or altod's words for its own trouble. */
+const HOSTS_OWN = /storage-full|database or disk is full|disk I\/O error|altod couldn't read or write|This host couldn't answer/;
+/** Whether a start failed by what the build's own code threw, and not by a limit, a full disk or the computer. */
+function buildsOwn(e: unknown): boolean {
+  // Said of what the box threw, before it was put in a caller's words.
+  if (e instanceof Error && buildsFault.has(e)) return true;
+  if (e instanceof SandboxError && (!e.thrown || e.cause)) return false;
+  return !(e instanceof Error && "syscall" in e) && !HOSTS_OWN.test(e instanceof SandboxError ? e.thrown!.message : messageOf(e));
+}
+/** The errors callers hear of starts that failed by the build's own code, which would fail again. */
+const buildsFault = new WeakSet<Error>();
+/** `heard`, what the caller hears of `e`, with whose fault it was kept for the update that asks. */
+function blamed<T>(e: unknown, heard: T): T {
+  if (heard instanceof Error && buildsOwn(e)) buildsFault.add(heard);
+  return heard;
+}
 
 /** What the shell gets for a call that failed: the app's own error, the box's end, or the file's. */
 function answer(e: unknown, appCode: string, appStatus: number): Response {

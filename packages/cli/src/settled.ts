@@ -1,5 +1,5 @@
 /**
- * Whether an open step's reason already went away, read before a task moves to another board (AUI-118: a review ask on
+ * Whether an open step's reason already went away, read before a task moves to another inbox (AUI-118: a review ask on
  * a PR closed 12 hours before was carried over, and read as new there). Only a step that is about one PR: a pr step, or
  * a person's ask or choice that names exactly one PR (a pull request URL or `owner/repo#n`), or a review of one (its
  * `of.ref` the PR's URL; a check after a release, which names its merged PR, is not). Its PR's state is
@@ -11,7 +11,6 @@ import type { Step } from "./protocol.ts";
 
 export type PrState = "open" | "merged" | "closed";
 /** A PR's state by its `owner/repo#n`, or undefined when it can't be read. */
-type PrReader = (ref: string) => Promise<PrState | undefined>;
 
 const URL_REF = /github\.com\/([\w.-]+)\/([\w.-]+)\/pull\/(\d+)/g;
 const SHORT_REF = /(?<![\w./-])([\w.-]+)\/([\w.-]+)#(\d+)\b/g;
@@ -29,7 +28,7 @@ export function prOf(s: Step): string | undefined {
 }
 
 /** `gh api` for the PR's state; undefined on any failure (no gh, not signed in, no access, a timeout). */
-const ghPrState: PrReader = (ref) =>
+const ghPrState = (ref: string): Promise<PrState | undefined> =>
   new Promise((resolve) => {
     const m = /^([\w.-]+)\/([\w.-]+)#(\d+)$/.exec(ref);
     if (!m) return resolve(undefined);
@@ -39,10 +38,6 @@ const ghPrState: PrReader = (ref) =>
       resolve(merged === "true" ? "merged" : state === "closed" ? "closed" : state === "open" ? "open" : undefined);
     });
   });
-
-let reader: PrReader = ghPrState;
-/** Tests read PRs from a table. */
-export const setPrReader = (r: PrReader) => void (reader = r);
 
 /**
  * Each open step whose PR already merged or closed, with why ("acme/app#7 merged"). A pr step says so itself when its
@@ -55,7 +50,7 @@ export async function settledSteps(steps: readonly Step[]): Promise<Map<string, 
     const ref = prOf(s);
     if (!ref) continue;
     const own = s.type === "pr" ? (s.data as { state?: string }).state : undefined;
-    const state = own === "merged" || own === "closed" ? own : await (seen.get(ref) ?? seen.set(ref, reader(ref).catch(() => undefined)).get(ref)!);
+    const state = own === "merged" || own === "closed" ? own : await (seen.get(ref) ?? seen.set(ref, ghPrState(ref).catch(() => undefined)).get(ref)!);
     if (state === "merged") out.set(s.id, `${ref} merged`);
     else if (state === "closed") out.set(s.id, `${ref} was closed unmerged`);
   }

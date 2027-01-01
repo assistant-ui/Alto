@@ -2,16 +2,18 @@
 
 `apps/slides` (did:web:alto-os.com:apps:slides) is slide decks in Markdown, one deck per file, live
 for everyone on the file and for their agents. A line of `---` with a blank line before it starts the next slide, as in
-Marp and reveal.js; without the blank line it is a setext heading, as in any Markdown, and inside a fenced code block it
-is code. Settings at the top, as Marp has them (`marp: true` between two `---`), stay in the deck but aren't a slide, and
-change nothing. An h1 (`# Title` or `Title` over `===`) with up to two short lines of plain text makes a centered title slide.
+Marp and reveal.js; without the blank line it is a setext heading, as in any Markdown, inside a fenced code block it
+is code, and inside an HTML comment that starts a line and closes at a line's end it is
+part of the comment. Settings at the top, as Marp has them (`marp: true` between two `---`), stay in the deck but aren't
+a slide, and change nothing. An h1 (`# Title` or `Title` over `===`) with up to two short lines of plain text makes a centered title slide.
 `1.2 million users` and `| Q4 report` both count as subtitles. A table, a numbered list (`1. First`), a footnote
 or an image in the heading or subtitle keeps the slide left-aligned.
 
 - **The page** (`src/main.tsx`) marks a thumbnail "Too long" if its content is too wide or too tall. Edit shows the Markdown
   beside the slide the caret is in; Present, one slide filling the frame (arrows, Space, Page Up and Down, Home, End,
   Escape; a tap on the left third goes back), asking the browser to keep the screen on. Slides are alto-ui's Markdown,
-  sized to the slide's width (`cqw`), so a thumbnail and the full frame show the same slide. Thumbnail labels,
+  sized to the slide's width (`cqw`), so a thumbnail and the full frame show the same slide. HTML comments
+  (`<!-- … -->`) outside code are left out of drawn slides and titles and kept in the deck's text. Thumbnail labels,
   screen reader announcements in Present and the titles agents get from `read` use the first heading's text.
   They keep a link’s label even when the length limit falls inside its address or quoted title.
   They read `Caf&eacute;` as Café. In code spans, punctuation, character references and short examples
@@ -41,5 +43,5 @@ it while they are the newest.
 Present fills the app's frame, not the screen: Alto doesn't delegate `fullscreen` to app frames. No speaker notes or
 themes yet.
 
-Not in the App Store yet. Release: `pnpm app publish slides` (Mint signs it), then add it
-to `workers/dashboard/public/apps/catalog.json`. See it with no shell: `pnpm app:stub slides`.
+In the App Store. Release: `pnpm app publish slides` has Mint sign it and uploads it.
+See it with no shell: `pnpm app:stub slides`.

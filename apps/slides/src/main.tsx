@@ -15,6 +15,7 @@ import { Unsaved } from "alto-ui/unsaved";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { useStatewire } from "statewire";
+import { useKeepUnsent } from "../../shared/use-keep-unsent";
 import { openAppFile } from "../../shared/open-file";
 import { startOf, titleOf } from "../shared/deck";
 import type { Commands, State } from "../backend/src/host";
@@ -41,8 +42,9 @@ function Thumbnail({ text, number, onOpen }: { text: string; number: number; onO
 }
 
 function Deck({ worker }: { worker: LiveWorker }) {
+  const kept = useKeepUnsent<Commands>(worker, ({ method, params }, answer) => (answer || method !== "write" ? undefined : { deck: params[0] }));
   const [transport] = useState(() => cloudTransport<State, Commands>(worker));
-  const { state, commands, connection } = useStatewire<State | undefined, Commands>({ transport });
+  const { state, commands, connection } = useStatewire<State | undefined, Commands>({ transport, ...kept.keeps });
   const canEdit = useCanWrite(worker);
   const [editing, setEditing] = useState(false);
   const [presenting, setPresenting] = useState<number>();
@@ -153,7 +155,7 @@ function Deck({ worker }: { worker: LiveWorker }) {
       <div className="flex h-dvh flex-col text-body">
         {header}
         {unsaved}
-        <Toasts connection={connection} canEdit={canEdit} />
+        <Toasts connection={connection} canEdit={canEdit} toasts={kept.toasts} onClose={kept.close} />
         {ed.problem && <ErrorLine className="px-gutter pt-2 text-meta">{ed.problem}</ErrorLine>}
         {notice}
         {agentNotice}
@@ -190,7 +192,7 @@ function Deck({ worker }: { worker: LiveWorker }) {
         {agentNotice}
       </div>
       <main className="mx-auto max-w-6xl px-gutter pb-8">
-        <Toasts connection={connection} canEdit={canEdit} />
+        <Toasts connection={connection} canEdit={canEdit} toasts={kept.toasts} onClose={kept.close} />
         {ed.problem && <ErrorLine className="pt-3 text-meta">{ed.problem}</ErrorLine>}
         {ed.slides.length ? (
           <ol ref={thumbnails} className="grid grid-cols-[repeat(auto-fill,minmax(14rem,1fr))] gap-x-4 gap-y-5 py-4">

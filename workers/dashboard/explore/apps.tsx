@@ -23,7 +23,7 @@ export interface AppMenu {
 }
 
 /** `open`: where an app's add button goes (Home, or sign-in first: the store is in Home). `onDetails`: its row was pressed. `added`: whether an app is the person's already: its button has its menu, or with no `menu` is a tick, and opens it. */
-type Shows = { t: Strings; open: (app: App) => void; onDetails: (app: App) => void; added: (app: App) => boolean; /** An app is being added: its button waits. */ adding: (app: App) => boolean; /** An app's details open beside the page, and not over it: whose are, by its DID. */ beside?: { open?: string }; menu?: AppMenu };
+type Shows = { t: Strings; open: (app: App) => void; onDetails: (app: App) => void; added: (app: App) => boolean; /** An app is being added: its button waits. */ adding: (app: App) => boolean; /** Whether an app's row says that it works without an account: for somebody who has none. */ noAccount?: (app: App) => boolean; /** An app's details open beside the page, and not over it: whose are, by its DID. */ beside?: { open?: string }; menu?: AppMenu };
 
 /**
  * `apps`: what is listed. `end`: a button at the end of the title's row (the Explore app has its search there).
@@ -102,7 +102,7 @@ function Rows({ id, label, apps, docs, catalog, ...shows }: Shows & { id: string
 const about = (description: string) => description.replace(/^(.+?)[.:](\s.*)?$/s, "$1");
 
 /** One app: the kit's list row, but for a frame around its icon. The whole row opens its details, but for its button. */
-function Row({ app, t, open, onDetails, beside, added, adding, menu }: Shows & { app: App }) {
+function Row({ app, t, open, onDetails, beside, added, adding, noAccount, menu }: Shows & { app: App }) {
   const button = app.soon ? null : added(app) && menu ? (
     <IconButton icon="more-horizontal" iconSize={18} label={`More for ${app.name}`} aria-haspopup="menu" aria-expanded={menu.open === app.did} onClick={(e) => menu.show(app, e.currentTarget)} />
   ) : added(app) ? (
@@ -119,7 +119,7 @@ function Row({ app, t, open, onDetails, beside, added, adding, menu }: Shows & {
   return (
     <li className="ex-row">
       <button type="button" className="ex-row-open" aria-label={app.team ? `${app.name}, Dev` : app.name} {...(beside ? { "aria-expanded": beside.open === app.did } : { "aria-haspopup": "dialog" as const })} onClick={() => onDetails(app)} />
-      <ListRow title={app.team ? <Dev name={app.name} onPress={() => onDetails(app)} /> : <span translate="no">{app.name}</span>} description={about(app.description)} media={<AppIcon did={app.did} name={app.name} {...(app.icon && { icon: app.icon })} size={36} />} action={action} />
+      <ListRow title={app.team ? <Dev name={app.name} onPress={() => onDetails(app)} /> : <span translate="no">{app.name}</span>} description={noAccount?.(app) ? <span className="ex-whole">{about(app.description)} · {t.noAccount}</span> : about(app.description)} media={<AppIcon did={app.did} name={app.name} {...(app.icon && { icon: app.icon })} size={36} />} action={action} />
     </li>
   );
 }

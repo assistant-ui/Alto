@@ -4,9 +4,8 @@
 // sent when the same person opens the file again (unstable_keepUnsent), and the next note as it is typed (draft.ts). Drawn with the kit (alto-ui/kit, .claude/skills/alto-app/design.md): a wall of cards to write in, and
 // one place to add another, floating over them, with Ask Alto (assistant.ts) in the corner.
 import "./styles.css";
-import { alto, CloudError, type LiveWorker } from "@alto-os/sdk";
+import { CloudError, type LiveWorker } from "@alto-os/sdk";
 import { cloudTransport } from "@alto-os/sdk/statewire";
-import { unstable_keepUnsent } from "../../../packages/sdk/src/statewire/keep-unsent.ts";
 import { CheckListIcon, File01Icon, Idea01Icon, Luggage01Icon, PencilEdit02Icon, TextCheckIcon } from "@hugeicons/core-free-icons";
 import { AskAlto, PANEL, type Suggested } from "alto-ui/ask-alto";
 import { isBusy, useAssistant, type Given } from "alto-ui/assistant";
@@ -14,17 +13,20 @@ import { useAssistantLook } from "alto-ui/assistant-look";
 import { canDictate, dictate } from "alto-ui/dictate";
 import { carriedOut, errorText, refusedAs } from "alto-ui/error-text";
 import { Flag } from "alto-ui/flag";
+import { lastAnswer } from "alto-ui/last-answer";
 import { useHere, useProfiles } from "alto-ui/here";
 import { AskBar, Confirm, Skeleton, SkeletonReveal, Toasts, useNarrow, Waiting, type Toast } from "alto-ui/kit";
 import { lay, type Kept } from "alto-ui/lay";
 import { useCanWrite } from "alto-ui/live";
 import { useOnce } from "alto-ui/once";
 import { useRemovedWords } from "alto-ui/removed-words";
+import { mayRestart, onRestart } from "alto-ui/restart";
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { createRoot } from "react-dom/client";
 import { useStatewire, type Statewire } from "statewire";
 import { firstWithDial } from "../../../packages/sdk/src/statewire/statewire-socket.ts";
 import { openAppFile } from "../../shared/open-file";
+import { notKept, useKeepUnsent } from "../../shared/use-keep-unsent";
 import type { Commands, State } from "../backend/src/host";
 import { sameNote, type Saw } from "../shared/saw";
 import { place } from "../shared/order";
@@ -79,23 +81,14 @@ function optimistic(draft: State, command: Statewire.Command<Commands>) {
 }
 
 function Notes({ worker }: { worker: LiveWorker }) {
-  /** The commands made on this page, by Statewire's id: any other that ends here was kept by a page before it (unstable_keepUnsent). */
-  const made = useRef(new Set<string>()).current;
-  // A command is first sent by the page that made it, as "enqueue". One kept from before comes as "reload" or "reconnect".
-  const [transport] = useState(() => cloudTransport<State, Commands>(worker, { onFlush: ({ commands, reason }) => void (reason === "enqueue" && commands.forEach(({ id }) => made.add(id))) }));
+  const kept = useKeepUnsent<Commands>(worker, ({ method, params }, answer): Record<string, string> => (answer ? {} : method === "change" ? { [params[0]]: params[1] } : method === "add" ? { [params[0]]: params[0] } : {}));
+  const [transport] = useState(() => cloudTransport<State, Commands>(worker));
   const [toasts, setToasts] = useState<Toast[]>([]);
-  const { state, getState, commands, connection, outbox, setContext } = useStatewire<State | undefined, Commands>({
+  const { state, getState, commands, invoke, connection, outbox, setContext } = useStatewire<State | undefined, Commands>({
     transport,
     optimistic,
     // What a page sent while disconnected is sent by the next one. A change says what it began with, so both stay.
-    storage: { session: unstable_keepUnsent(worker) },
-    onCommandChange: ({ id, status, method, params, failure }) => {
-      // Refused now, with nobody there who typed it: they get their words back. Each is said on its own, as Statewire
-      // hands them over one after another and keeps none once this has returned.
-      if (status !== "settled" || failure?.fate !== "rejected" || (id && made.has(id))) return;
-      const words = method === "change" ? params[1] : method === "add" ? params[0] : "";
-      removed.say({ problem: true, text: `A change you made before you left couldn't be saved. ${failure.message ?? ""}`.trim() }, words);
-    },
+    ...kept.keeps,
   });
   const once = useOnce(outbox);
   const removed = useRemovedWords<Note>("note", {
@@ -117,7 +110,7 @@ function Notes({ worker }: { worker: LiveWorker }) {
   const names = useProfiles(worker, (state?.notes ?? []).flatMap((note) => note.by?.user ?? []));
   const me = people.find((person) => person.me)?.id;
   const [assistant] = useState(() => new NotesAssistant(worker.id));
-  assistant.desk = { notes: state?.notes ?? [], commands: canEdit ? commands : undefined };
+  assistant.desk = { notes: state?.notes ?? [], commands: canEdit ? notKept<typeof commands>(invoke) : undefined };
   // Its chat, whole: a panel where there is room for one, what to ask it, and the person picks which changes it asks about.
   const narrow = useNarrow();
   const width = Math.min(useAssistantLook().wide ?? PANEL, MOST);
@@ -126,19 +119,19 @@ function Notes({ worker }: { worker: LiveWorker }) {
   const desk = useRef<Desk>(assistant.desk);
   desk.current = assistant.desk;
   const here = !!state;
-  useEffect(() => (here ? offerNotes(() => desk.current, canEdit) : undefined), [here, canEdit]);
+  const offer = useRef<ReturnType<typeof offerNotes>>(undefined);
+  useEffect(() => {
+    if (!here) return;
+    const one = (offer.current = offerNotes(() => desk.current, canEdit, (...made) => assistant.onChanged?.(...made)));
+    return () => ((offer.current = undefined), one.stop());
+  }, [here, canEdit, assistant]);
   /** The note Remove asks about, as it is while it asks: what somebody else changes meanwhile doesn't go with it. */
   const [removing, setRemoving] = useState<{ id: number; text: string; picture: Saw["picture"] | Promise<Saw["picture"]> }>();
-  /** What the assistant wrote that the person hasn't seen to: each of its changes to a note, in the order it made them. */
-  const [flags, setFlags] = useState<ReadonlyMap<number, Wrote[]>>(new Map());
-  assistant.onChanged = (id, wrote, read) =>
-    setFlags((all) => {
-      const next = new Map(all);
-      if (read) next.delete(id);
-      else next.set(id, [...(all.get(id) ?? []), wrote]);
-      return next;
-    });
-  const flagged = canEdit ? (state?.notes ?? []).filter((note) => flags.has(note.id)) : [];
+  /** What the assistant wrote that the person hasn't seen to: each of its changes, in the order it made them. */
+  const [flags, setFlags] = useState<readonly Wrote[]>([]);
+  assistant.onChanged = (wrote, read) => setFlags((all) => (read ? all.filter(({ id }) => id !== wrote.id) : [...all, wrote]));
+  const flagged = canEdit ? (state?.notes ?? []).filter((note) => flags.some(({ id }) => id === note.id)) : [];
+  const { last, earlier } = lastAnswer(flags.filter(({ id }) => flagged.some((note) => note.id === id)), ({ turn }) => turn);
   const answering = useAssistant(assistant, (a) => a.turns.some(isBusy));
 
   /** A note as the page has it now, with what was written on it here a moment ago. */
@@ -186,13 +179,16 @@ function Notes({ worker }: { worker: LiveWorker }) {
     return kept;
   };
 
-  /** Takes back what the assistant wrote. What somebody wrote in a note since stays, and so does a note it added that has some. */
+  /** Takes back what the assistant wrote in its last answer. What somebody wrote in a note since stays, and so does a note it added that has some. */
   const unwrite = () => {
-    setFlags(new Map());
+    setFlags((all) => all.filter((wrote) => !last.includes(wrote)));
+    offer.current?.undid();
     void run(() =>
       Promise.all(
         flagged.map(async (note) => {
-          const [wrote, was] = [flags.get(note.id)!, now(note).text];
+          const wrote = last.filter(({ id }) => id === note.id);
+          if (!wrote.length) return;
+          const was = now(note).text;
           const { text, left } = takenBack(wrote, was);
           const [first] = wrote;
           if (first!.from === undefined && text === first!.to) return await removed.take(note.id, () => commands.remove(note.id, { text: was, picture: null }));
@@ -236,10 +232,10 @@ function Notes({ worker }: { worker: LiveWorker }) {
 
   /** The picks on their way. */
   const sending = useRef(new Set<string>()).current;
-  // A picture on its way is only here (a change the file hasn't taken is kept, unstable_keepUnsent): Alto waits with a
-  // new build, and Dictate with the restart its first yes to the microphone takes.
-  const mayRestart = useRef(() => (sending.size || putting.size ? false : undefined)).current;
-  useEffect(() => alto.onRestart(mayRestart), []);
+  // A picture on its way is only here (a change the file hasn't taken is kept, unstable_keepUnsent, and a note's words that
+  // are only in its field onRestart knows of): Alto waits with a new build, and Dictate with the restart its first yes to
+  // the microphone takes.
+  useEffect(() => onRestart(() => (sending.size || putting.size ? false : undefined)), []);
   /**
    * A new note for each picture of a pick, with nothing said on it yet: what one alone says is written next. The same pick
    * again after it failed is sent whole under the same ids, so what the file has of it already isn't added twice.
@@ -280,7 +276,7 @@ function Notes({ worker }: { worker: LiveWorker }) {
                   <NoteCard
                     key={note.id}
                     note={note}
-                    flagged={canEdit && flags.has(note.id)}
+                    flagged={flagged.includes(note)}
                     by={note.by && { ...names[note.by.user], agent: note.by.agent, me: note.by.user === me }}
                     canEdit={canEdit}
                     onChange={(text, from) => write(note, text, from)}
@@ -315,9 +311,10 @@ function Notes({ worker }: { worker: LiveWorker }) {
         <Flag
           els={() => flagged.map((note) => document.querySelector(`.note[data-id="${note.id}"]`))}
           over=".add:not([data-empty])"
+          last={earlier}
           onUndo={unwrite}
           onAsk={rewrite}
-          onAccept={() => setFlags(new Map())}
+          onAccept={() => setFlags([])}
           onProblem={(text) => setToasts([{ id: Date.now(), text, problem: true }])}
           mayRestart={mayRestart}
           onRestart={(words) => assistant.draft(words, [written()])}
@@ -327,7 +324,7 @@ function Notes({ worker }: { worker: LiveWorker }) {
       <Confirm open={!!removing} onOpenChange={(open) => !open && setRemoving(undefined)} title="Remove this note?" action="Remove" onAction={() => void remove(removing!)}>
         It's gone for everyone on the file.
       </Confirm>
-      <Toasts connection={connection} canEdit={canEdit} toasts={removed.toasts.length ? [...removed.toasts, ...toasts] : toasts} onClose={(id) => (removed.close(id), setToasts((all) => all.filter((t) => t.id !== id)))} />
+      <Toasts connection={connection} canEdit={canEdit} toasts={[...kept.toasts, ...removed.toasts, ...toasts]} onClose={(id) => (kept.close(id), removed.close(id), setToasts((all) => all.filter((t) => t.id !== id)))} />
     </>
   );
 }

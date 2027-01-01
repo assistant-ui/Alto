@@ -94,6 +94,12 @@ export class Store {
     return { design: unpack({ ...layout, assets: {} }), assetRefs: Object.keys(assets) };
   }
 
+  /** A page's layers and data, to compare. Its tokens and fonts are every page's: a new one gives them all a new slot. */
+  private own(item: Sheet) {
+    const { boards, data } = this.tree(item).design;
+    return JSON.stringify([boards, data]);
+  }
+
   readAsset(item: Sheet, ref: string) {
     const { assets } = JSON.parse(this.body(item));
     if (!Object.hasOwn(assets, ref)) throw new Error("No such asset on this page.");
@@ -196,17 +202,18 @@ export class Store {
       if (revision !== now && !(after && this.once.answer<Receipt>(user + "/" + after)?.revision === now)) throw new Error("The design changed. Check the new version and try again.");
       let step = Number(this.sql("SELECT step FROM current_design")[0]?.step ?? 0);
       const pages = state.pages.map((p) => ({ ...p }));
-      let page = sheet({ pages }, id);
+      let page: Sheet;
       if (changes === "undo" || changes === "redo") {
         if (state[changes] !== user) throw new Error("You can only undo or redo your own latest change.");
         step += changes === "undo" ? -1 : 1;
         saved = this.read(step, now + 1);
-        // The page whose design this changed, so the person sees it: the open one if it is among them.
-        const changed = (p: Sheet) => pages.some((was) => was.id === p.id && was.slot !== p.slot);
-        const open = saved.pages.find((p) => p.id === page.id);
+        // The page whose own design this changed, so the person sees it: the open one if it is among them, or if there is none.
+        const changed = (p: Sheet) => pages.some((was) => was.id === p.id && was.slot !== p.slot && this.own(was) !== this.own(p));
+        // The step before may have taken `id` away, unanswered when this was pressed: then this may bring it back.
+        const open = saved.pages.find((p) => p.id === id);
         page = (open && changed(open) ? open : saved.pages.find(changed) ?? open) ?? saved.pages[0]!;
       } else {
-        const target = this.change(pages, page, changes);
+        const target = this.change(pages, sheet({ pages }, id), changes);
         page = pages.find((p) => p.id === target)!;
         if (!now) this.sql("INSERT INTO versions VALUES (0, NULL, ?)", JSON.stringify(state.pages));
         this.sql("DELETE FROM versions WHERE step > ? OR step < ?", step, step - 29);

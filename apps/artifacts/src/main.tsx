@@ -31,6 +31,9 @@ import { Start } from "./start-page";
 /** Past this many characters the code shows in ink alone: coloring that much holds the page up. */
 const MAX_COLORED = 100_000;
 
+/** The toast for a newer version that couldn't be read. The others are numbered by the time. */
+const OLDER = 0;
+
 // --- A file: one artifact
 
 function OneArtifact({ worker }: { worker: LiveWorker }) {
@@ -44,6 +47,9 @@ function OneArtifact({ worker }: { worker: LiveWorker }) {
   const sending = useRef(false);
   const artifact = state?.artifact ?? undefined;
   const page = useHtml(worker, artifact?.version, !!artifact);
+  // The one before stays up when a newer one can't be read: said, so it isn't taken for the newest.
+  const older = page.html !== undefined && page.failedAt === artifact?.version && page.version !== artifact?.version ? page.failedAt : undefined;
+  const [dismissed, setDismissed] = useState<string>();
   // The file is named as its artifact is titled, also when an agent gives it another title. Alto takes that as the app's
   // word: a name the person gave the file stands, wherever they gave it and whatever the artifact is titled since.
   const title = artifact?.title;
@@ -78,6 +84,15 @@ function OneArtifact({ worker }: { worker: LiveWorker }) {
     } finally {
       sending.current = false;
     }
+  };
+
+  const detail = page.busy ? "Trying again…" : page.failed;
+  const olderToast: Toast = {
+    id: OLDER,
+    text: "Couldn't read the newest version: this is an earlier one.",
+    detail,
+    // A busy toast with an action can't be dismissed if the read never answers.
+    ...(page.busy ? { busy: true } : { problem: true, action: { label: "Try again", run: page.retry, stays: true } }),
   };
 
   return (
@@ -116,8 +131,9 @@ function OneArtifact({ worker }: { worker: LiveWorker }) {
             {canEdit && <CreateMenu onKind={(kind) => setMaking({ kind })} onFile={(file) => void fromFile(file).then(make, say)} />}
           </div>
         ) : page.html === undefined && page.failed ? (
-          <div className="alone" role="alert">
-            <p>{page.failed}</p>
+          <div className="alone" role={page.busy ? "status" : "alert"}>
+            {page.busy && <span className="spin" />}
+            <p>{detail}</p>
             <button type="button" className="outline-btn" onClick={page.retry}>
               Try again
             </button>
@@ -129,7 +145,7 @@ function OneArtifact({ worker }: { worker: LiveWorker }) {
         )}
       </Panels>
       <NewArtifact making={making} onClose={() => setMaking(undefined)} onMake={make} />
-      <Toasts connection={connection} canEdit={canEdit} toasts={toasts} onClose={(id) => setToasts((all) => all.filter((t) => t.id !== id))} />
+      <Toasts connection={connection} canEdit={canEdit} toasts={older && older !== dismissed ? [...toasts, olderToast] : toasts} onClose={(id) => (id === OLDER ? setDismissed(older) : setToasts((all) => all.filter((t) => t.id !== id)))} />
     </>
   );
 }

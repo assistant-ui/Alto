@@ -36,6 +36,8 @@ const key = (a: Listed) => a.file.address;
 const nameOf = ({ file, about }: Listed) => (about && !(file as { named?: true }).named && /^Artifacts( \(\d+\))?$/.test(file.name) ? about.title : file.name);
 /** When it last changed, for the order: as Alto has it, else as the artifact does. */
 const changedAt = (a: Listed) => a.file.updatedAt ?? a.about?.at ?? 0;
+/** It didn't say what it holds: not the same as holding nothing (`about` is null then). */
+const unread = (a: Listed) => !!a.file.actor && !a.waiting && a.about === undefined;
 const inOrder = (a: Listed, b: Listed) => changedAt(b) - changedAt(a) || nameOf(a).localeCompare(nameOf(b));
 
 /** What the start page shows, as the person left it. `folder`: only what is in that folder of theirs. */
@@ -80,6 +82,8 @@ function Gallery({ artifacts, looking, look, onOpen, create, menu }: { artifacts
             <p>
               {named.some((a) => a.waiting)
                 ? "Loading…"
+                : tab !== "all" && named.some(unread)
+                  ? "Some artifacts couldn't be read, so their kind isn't known."
                 : query.trim()
                   ? `Nothing here is named “${query.trim()}”.`
                   : tab !== "all"
@@ -112,7 +116,7 @@ function Gallery({ artifacts, looking, look, onOpen, create, menu }: { artifacts
                   <button type="button" className="art-name" onClick={() => onOpen(a)}>
                     {nameOf(a)}
                   </button>
-                  <small>{[a.about ? kindOf(a.about).one : a.waiting ? "" : "Empty", changedAt(a) ? ago(changedAt(a)) : ""].filter(Boolean).join(" · ")}</small>
+                  <small>{[a.about ? kindOf(a.about).one : a.waiting ? "" : unread(a) ? "Couldn't be read" : "Empty", changedAt(a) ? ago(changedAt(a)) : ""].filter(Boolean).join(" · ")}</small>
                 </span>
                 {!a.waiting && <div className="art-more">{menu(a)}</div>}
               </li>

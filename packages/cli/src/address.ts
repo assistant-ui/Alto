@@ -1,25 +1,25 @@
 /**
- * A board by its file's address (AUI-432). Alto gives every file one: its owner's handle, its folders and its name on
+ * An inbox by its file's address (AUI-432). Alto gives every file one: its owner's handle, its folders and its name on
  * the host's origin, `https://appos.assistant-ui.workers.dev/simon/Work/Team.board` (the extension is optional). The
- * CLI talks to a board at its CLI URL (`<origin>/api/cloud/cli/app/<DID>/actor/<id>`), so `board attach` resolves an
+ * CLI talks to an inbox at its CLI URL (`<origin>/api/cloud/cli/app/<DID>/actor/<id>`), so `board attach` resolves an
  * address to that first: `GET <origin>/api/cloud/cli/path?p=<path>` with the device login's access token answers
  * `{ app, id, role }` to the file's owner and members, and 404 to anyone else.
  *
- * The CLI URL is the board's permalink (AUI-453): it names the board by its id, which a rename, a move or a new handle
+ * The CLI URL is the inbox's permalink (AUI-453): it names the inbox by its id, which a rename, a move or a new handle
  * never changes, while the address then names nothing (Alto has no redirects). So boards.json keeps the CLI URL, never
- * the address, and the CLI prints a board by its prefix and name.
+ * the address, and the CLI prints an inbox by its prefix and name.
  */
 import { Usage } from "./args.ts";
 import { BOARD_APP, SignedOut, deviceHeaders, loginCommand } from "./auth.ts";
 import { boards, saveBoards } from "./config.ts";
 
-// An address must name one of the Board's files.
+// An address must name one of Inbox's files.
 export { BOARD_APP };
 
-export const NO_BOARD_THERE = "No board at that address you can open.";
+export const NO_BOARD_THERE = "No inbox at that address you can open.";
 
 /**
- * The address in a board URL: a path of a handle and a name at least, outside the host's /api/ (a CLI URL is under it,
+ * The address in an inbox URL: a path of a handle and a name at least, outside the host's /api/ (a CLI URL is under it,
  * or under a base path: `/base/api/cloud/cli/…`) and the page's own /a/ (pageCliUrl; "a" is never a handle, which has
  * 2 to 32 characters). A folder named api further in is the file's own: `/simon/Work/api/Plan`.
  */
@@ -35,9 +35,9 @@ export const bareUrl = (raw: string): string => raw.replace(/\/(api\/[a-z]+\/?)?
 const pageOf = (url: URL) => /^\/a\/([^/]+)\/([^/]+)\/?$/.exec(url.pathname);
 
 /**
- * The board's CLI URL from its page's URL (AUI-459): Alto opens a file at `<origin>/a/<DID>/<id>` (an invite
+ * The inbox's CLI URL from its page's URL (AUI-459): Alto opens a file at `<origin>/a/<DID>/<id>` (an invite
  * link adds `?h=…#k=…`), which is `<origin>/api/cloud/cli/app/<DID>/actor/<id>` for the CLI, with no lookup. Not that
- * form: undefined. That form of anything but a board (the person's workspace, another app's file): NO_BOARD_THERE.
+ * form: undefined. That form of anything but an inbox (the person's workspace, another app's file): NO_BOARD_THERE.
  */
 export function pageCliUrl(url: URL): string | undefined {
   const page = pageOf(url);
@@ -55,7 +55,7 @@ export function pageCliUrl(url: URL): string | undefined {
 }
 
 /**
- * The board's CLI URL from its address. Not a board, or not one shared with the person: NO_BOARD_THERE, as Alto
+ * The inbox's CLI URL from its address. Not an inbox, or not one shared with the person: NO_BOARD_THERE, as Alto
  * answers the same for a path that names nothing. A host that refuses the sign-in: SignedOut, which signs in again.
  */
 export async function resolveAddress(url: URL): Promise<string> {
@@ -71,7 +71,7 @@ export async function resolveAddress(url: URL): Promise<string> {
   if (response.status === 404) throw new Usage(NO_BOARD_THERE);
   if (!response.ok) throw new Error(`${host} didn't look the address up (${response.status}).`);
   const file = (await response.json().catch(() => null)) as { app?: unknown; id?: unknown } | null;
-  // A board is a LiveWorker of the Board's class Board ("cloud-Board-…"); its workspace is the same app's Workspace.
+  // An inbox is a LiveWorker of Inbox's class Inbox ("cloud-Board-…"); its workspace is the same app's Workspace.
   const id = file?.id;
   if (file?.app !== BOARD_APP || typeof id !== "string" || !/^[A-Za-z0-9._:-]+$/.test(id) || !/(^|-)Board-./.test(id)) throw new Usage(NO_BOARD_THERE);
   return `${host}/api/cloud/cli/app/${encodeURIComponent(BOARD_APP)}/actor/${id}`;
@@ -86,9 +86,9 @@ const keptByAddress = (url: string) => {
 };
 
 /**
- * A board kept here by its address (a boards.json written by hand; `board attach` keeps the CLI URL) is kept by its CLI
+ * An inbox kept here by its address (a boards.json written by hand; `board attach` keeps the CLI URL) is kept by its CLI
  * URL from the next command on, once, saying nothing. One the host can't look up now (signed out, offline, no such
- * board) stays as it is, for a later command to try again; it never asks for a sign-in.
+ * inbox) stays as it is, for a later command to try again; it never asks for a sign-in.
  */
 export async function keepByCliUrl(): Promise<void> {
   const stale = Object.entries(boards()).filter(([, entry]) => entry.dev === undefined && keptByAddress(entry.url));

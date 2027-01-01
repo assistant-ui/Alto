@@ -7,6 +7,7 @@ import remarkCjkFriendly from "remark-cjk-friendly/parseOnly";
 import remarkGfm from "remark-gfm";
 import { Boundary } from "../controls/boundary";
 import { cn } from "../controls/cn";
+import { bareAddresses } from "./bare-address";
 import { addressed, bounded, isQuick, tooMuch, unkerned } from "./markdown-limits";
 import { ownPicture } from "./own-picture";
 import { useWithin } from "./use-within";
@@ -41,7 +42,8 @@ export function Image({ node: _, ...props }: ComponentProps<"img"> & { node?: un
   return inLink ? label : <Written href={URL.parse(src, document.baseURI)?.href}>{label}</Written>;
 }
 
-type Props = { text: string; pre?: (props: ComponentProps<"pre">) => ReactElement; rehype?: Options["rehypePlugins"] };
+/** `asWritten`: what shows instead of `text` where that would show as written, for an app whose steps leave something out. */
+type Props = { text: string; asWritten?: string; pre?: (props: ComponentProps<"pre">) => ReactElement; rehype?: Options["rehypePlugins"] };
 
 /** The text as it was written; `soon`, for as long as it is being read: one that is read at once isn't seen as its source before. */
 const Plain = ({ text, soon }: { text: string; soon?: boolean }) => (
@@ -59,7 +61,7 @@ type Read = { text: string; tree?: Tree };
 const Drawn = ({ read: { text, tree }, pre, rehype }: Omit<Props, "text"> & { read: Read }) => (
   <div className={cn("prose", unkerned(text))}>
     <ReactMarkdown
-      remarkPlugins={tree ? [] : [[remarkGfm, { singleTilde: false }], remarkCjkFriendly, addressed]}
+      remarkPlugins={tree ? [] : [[remarkGfm, { singleTilde: false }], remarkCjkFriendly, bareAddresses, addressed]}
       // An app's steps change the tree they get, and React may draw more than once.
       rehypePlugins={[tree ? () => () => (rehype?.length ? structuredClone(tree) : tree) as never : bounded, ...(rehype ?? [])]}
       components={{ a: Link, img: Image, ...(pre && { pre }) }}
@@ -72,13 +74,13 @@ const Drawn = ({ read: { text, tree }, pre, rehype }: Omit<Props, "text"> & { re
 const reader = () => new Worker(new URL("./markdown-worker.ts", import.meta.url), { type: "module" });
 
 /** A short text is read here, a long one by a worker, whose tree the page draws as react-markdown draws its own. */
-function Reading({ text, pre, rehype }: Props) {
+function Reading({ text, asWritten = text, pre, rehype }: Props) {
   const { made, working } = useWithin<Read>(
     reader,
     useMemo(() => (isQuick(text) ? { now: { text } } : { ask: text, made: (tree: Tree) => ({ text, tree }) }), [text]),
   );
   const drawn = useMemo(() => made && <Drawn read={made} pre={pre} rehype={rehype} />, [made, pre, rehype]);
-  return drawn ?? <Plain text={text} soon={working} />;
+  return drawn ?? <Plain text={asWritten} soon={working} />;
 }
 
 /**
@@ -88,11 +90,11 @@ function Reading({ text, pre, rehype }: Props) {
  * drawn shows as it was written, and the page round it goes on.
  */
 export function Markdown(props: Props) {
-  const { text } = props;
+  const { text, asWritten = text } = props;
   const much = useMemo(() => tooMuch(text), [text]);
-  if (much) return <Plain text={text} />;
+  if (much) return <Plain text={asWritten} />;
   return (
-    <Boundary of={text} instead={<Plain text={text} />}>
+    <Boundary of={text} instead={<Plain text={asWritten} />}>
       <Reading {...props} />
     </Boundary>
   );

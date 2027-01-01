@@ -3,7 +3,7 @@ import {
   embedApp,
   type Capability,
   type Embed,
-  type EmbedError,
+  EmbedError,
   type EmbedOptions,
   type EmbeddedApp,
   type PermissionRequest,
@@ -37,7 +37,8 @@ const srcKey = (src: EmbedOptions["src"]) =>
   src instanceof URL ? src.href : typeof src === "object" && src !== null && "remote" in src ? `remote:${String(src.remote)} ${src.start ?? ""}` : src;
 
 /**
- * An Alto app in a sandboxed frame, with this page as its shell. `services`
+ * An Alto app in a sandboxed frame. Changing `path` opens a new frame.
+ * This page acts as its shell. `services`
  * answer its capability calls; `permissions` are the defaults ("prompt" when
  * missing). Without onPermissionRequest, a "prompt" shows a small built-in
  * question over the frame. `colorScheme` ("light", "dark", default
@@ -46,7 +47,7 @@ const srcKey = (src: EmbedOptions["src"]) =>
  * such as `onAnswer` or `onHeight` doesn't reload the app. Taking away a clipboard grant can.
  * Changing `src`, `did`, `sandbox`, `salt` or `unstable_network` does.
  */
-export function AltoApp({ src, did, sandbox, salt, unstable_network, className, style, title, ...live }: AltoAppProps) {
+export function AltoApp({ src, path, did, sandbox, salt, unstable_network, className, style, title, ...live }: AltoAppProps) {
   const frame = useRef<HTMLIFrameElement>(null);
   const embed = useRef<Embed | null>(null);
   const [app, setApp] = useState<EmbeddedApp>();
@@ -98,8 +99,27 @@ export function AltoApp({ src, did, sandbox, salt, unstable_network, className, 
   const latest = useRef(liveOptions);
   latest.current = liveOptions;
 
+  const destroy = () => {
+    embed.current?.destroy();
+    embed.current = null;
+    setPrompt((p) => {
+      p?.answer(false);
+      return undefined;
+    });
+  };
+  const invalidOptions = (cause: unknown) => {
+    // An invalid replacement must not leave the previous site's tools or permission question active.
+    destroy();
+    if (!(cause instanceof TypeError || cause instanceof RangeError)) throw cause;
+    setLoaded(false);
+    latest.current.onError(new EmbedError("invalid-options", cause.message));
+  };
   useEffect(() => {
-    embed.current?.update(latest.current);
+    try {
+      embed.current?.update(latest.current);
+    } catch (cause) {
+      invalidOptions(cause);
+    }
   });
 
   useEffect(() => {
@@ -109,18 +129,14 @@ export function AltoApp({ src, did, sandbox, salt, unstable_network, className, 
     setApp(undefined);
     setLoaded(false);
     setError(undefined);
-    const e = embedApp(iframe, { ...latest.current, src, did, sandbox, salt, unstable_network });
-    embed.current = e;
-    return () => {
-      e.destroy();
-      embed.current = null;
-      setPrompt((p) => {
-        p?.answer(false);
-        return undefined;
-      });
-    };
+    try {
+      embed.current = embedApp(iframe, { ...latest.current, src, path, did, sandbox, salt, unstable_network });
+    } catch (cause) {
+      invalidOptions(cause);
+    }
+    return destroy;
     // eslint-disable-next-line react-hooks/exhaustive-deps -- a URL or an app from a URL by what it names, not the object
-  }, [srcKey(src), did, sandbox, salt, unstable_network, tries]);
+  }, [srcKey(src), path, did, sandbox, salt, unstable_network, tries]);
 
   const answer = (yes: boolean) => {
     prompt?.answer(yes);
@@ -135,6 +151,7 @@ export function AltoApp({ src, did, sandbox, salt, unstable_network, className, 
       data-alto-app={app?.id}
     >
       <iframe
+        key={typeof path === "string" ? path : undefined}
         ref={frame}
         title={title ?? app?.name ?? "Alto app"}
         // Until the app is shown its frame can't be seen or reached, but it is painted: the app is shown at its first

@@ -60,6 +60,8 @@ export interface Deployed {
   home?: true;
   /** alto.embeddable: the pages of the app other apps may show inside theirs (alto.embed), by path. */
   embeddable?: string[];
+  /** Kit 80: alto.screens: the methods each registered screen lists in `calls`. A screen that lists none is left out. */
+  screens?: { type: string; action: string; calls: string[] }[];
   /**
    * alto.connections: the person's accounts at other services through env.alto.connections (their GitHub with these
    * scopes; their Atmosphere account, to publish records of these collections; servers they choose). A host without
@@ -80,10 +82,38 @@ export declare function verifyStoredBundle(
   bytes: Uint8Array,
   identity: VerifiedIdentity,
 ): Promise<string>;
+/** Kit 84: the hosts an update may reach (Deployed.network) that the installed build may not: "public" for any public host; empty when it isn't wider. */
+export declare function addedHosts(installed: "public" | string[] | undefined, next: "public" | string[] | undefined): string[];
+/** Kit 85: addedHosts as a sentence names them. */
+export declare function hostsText(hosts: string[]): string;
+/** Kit 85: the feed an app's files follow: its DID document's, else the bundle's own alto.update. `identity`: a kept build's. */
+export declare function followedFeed(did: string, identity: Pick<VerifiedIdentity, "id" | "feeds"> | undefined, bundleFeed: string | undefined): string | undefined;
+/** Kit 89: the DID an app moved to since `build` was signed (`dids`: the app's, first to newest), or undefined. Move no file to such a build, and make none on it. */
+export declare function movedSince(build: { identity: { id: string } }, dids: readonly string[]): string | undefined;
+/** Kit 88: the keys a DID's document lists, for committedMove. */
+export declare function keysFromDidDocument(doc: unknown, did: string): string[];
+/** Kit 88: the update feeds a DID's document names: the first is the one its app follows. */
+export declare function updateFeedsFromDidDocument(doc: unknown, did: string): string[];
+/** Kit 85: a build a feed lists, at an https address. */
+export interface UpdateEntry {
+  version: string;
+  build?: number;
+  src: string;
+  hash?: string;
+}
+export declare const MAX_FEED_BYTES: number;
+/** Kit 85: what a feed read from `base` lists. Throws when it isn't one. */
+export declare function parseUpdateManifest(json: unknown, base: string, devOrigins?: readonly string[]): UpdateEntry[];
+/** Kit 85: the newest of them above `current`, or of them all. */
+export declare function pickUpdate(entries: UpdateEntry[], current: Release | undefined): UpdateEntry | undefined;
 /** Kit 41: the file at `path` in a bundle verifyStoredBundle checked (its LiveWorker module, say), or undefined. */
 export declare function bundleFile(bytes: Uint8Array, path: string): Uint8Array | undefined;
 /** Kit 47: the manifest of a bundle verifyStoredBundle checked, found as that check finds it, or undefined. */
 export declare function bundleManifest(bytes: Uint8Array): Record<string, unknown> | undefined;
+/** Kit 83: the screens a bundle's manifest (bundleManifest) declares for other apps, alto.screens, checked; undefined for none. */
+export declare function manifestScreens(
+  manifest: unknown,
+): { path: string; title: string; calls?: string[]; type?: string; action?: string; input?: string; output?: string }[] | undefined;
 /** Sets the response's range headers. A selected range ends at the first byte to exclude. */
 export declare function rangeAnswer(
   rangeHeader: string | null,
@@ -800,8 +830,10 @@ export interface DbatSql {
   exec(query: string, ...bindings: unknown[]): { toArray(): Record<string, unknown>[] };
 }
 export type MintError = "no_refresh" | "login_required" | "consent_required" | "wrong_origin" | "invalid_request";
+/** Kit 81: a view or locked screen: its type and action, the build its shell opened and its file. */
+type ScreenFrame = { type: string; action: string; hash: string; file?: string };
 /** Who asks the broker: an app (its DID, proved by its chain on `origin`) or a shell (its CIMD URL, on `origin`). Kit 76: `cap`: the app's frame only shows a file, as its shell told the broker; its token says so (DbatClaims.cap). */
-export type Requester = { did: string; chain: string; origin: string; shell: string; cap?: "viewer" } | { client_id: string; origin: string };
+export type Requester = { did: string; chain: string; origin: string; shell: string; cap?: "viewer"; screen?: ScreenFrame } | { client_id: string; origin: string };
 export type MintResult = { ok: true; token: string; expires_in: number; refresh: string } | { ok: false; error: MintError };
 /** One person's broker cookies, refresh families and approved shells over `sql` (with DBAT_TABLES). Override `approved` for shells the person let in another way. */
 export declare class DbatRecord {
@@ -852,6 +884,8 @@ export interface DbatClaims {
   origin: string;
   /** Kit 76: it went to a page that only shows a file: run its calls as a viewer's at most; the app's code gets that role, and what it then does is the app's to hold. Unlike x-alto-role-cap, the page can't leave it out. */
   cap?: "viewer";
+  /** Kit 81: it went to a view or locked screen of this file and build: take only GET _info and the methods Deployed.screens lists for it. */
+  screen?: ScreenFrame;
   scope: "app";
   iat: number;
   exp: number;
@@ -905,6 +939,12 @@ export declare function appPreflight(request: Request, templates: readonly strin
 export declare function withAppCors(res: Response, origin: string): Response;
 /** The backend calls only Alto's shell makes, never an app's own token. */
 export declare const shellOnlyCall: (path: string, method: string) => boolean;
+/** Kit 87: what a screen's token (DbatClaims.screen) may ask of its file: GET /actor/<file>/_info or POST /actor/<file>/_rpc, without a query or an upgrade; undefined for anything else (answer 403 screen-call, SCREEN_ONLY). */
+export declare function screenRoute(file: string | undefined, method: string, path: string): "info" | "rpc" | undefined;
+/** Kit 87: why the build about to run `method` for a screen opened with the build `hash` doesn't: it is another build (BUILD_CHANGED), or lists no such method for it. Ask after the last wait before the call. */
+export declare function screenRefusal(build: { bundleHash: string; screens?: { type: string; action: string; calls: string[] }[] }, hash: string, screen: { type: string; action: string; method: string }): { error: string; message: string; status: number } | undefined;
+export declare const BUILD_CHANGED: { error: string; message: string; status: number };
+export declare const SCREEN_ONLY: string;
 export declare const APP_SANDBOXES: readonly ["https://{key}.apps.auiusercontent.com"];
 
 export declare const KIT_VERSION: number;
@@ -923,6 +963,8 @@ export interface OAuthDefinition {
   params: Record<string, string>;
   clientId: string;
   clientSecret?: string;
+  /** Kit 86: which of the file's sign-ins with this client, each kept apart. Keep it in a definition you change. */
+  account?: string;
 }
 /** A client the owner gave, bound to the token URL and authorize origin it was given for. */
 export interface KeptClient {
@@ -997,13 +1039,21 @@ export interface OldSignInRow {
   at: number;
 }
 export interface KeptSignIns {
-  state(def: unknown): Promise<{ status: "needs-client" } | { status: "signed-in" } | { status: "signed-out"; own: boolean; error?: string }>;
+  /**
+   * Pass the answer on to the page whole. Kit 80: error "refused": the provider doesn't take the app's client. `kept`: the
+   * file still has a sign-in whose renewal was refused so; the page then offers to forget it (op "sign-out"). Kit 86:
+   * `account`: the definition's, which the page takes as the host keeping several. Add the redirect URI to "needs-client"
+   * without leaving it out.
+   */
+  state(def: unknown): Promise<{ status: "needs-client"; account?: string } | { status: "signed-in"; account?: string } | { status: "signed-out"; account?: string; own: boolean; error?: string; kept?: true }>;
   start(def: unknown, input: { state: string; redirectUri: string }): Promise<{ url: string } | { error: "needs-client" }>;
   /** The flow kept the definition it started with. */
   finish(input: { state: string; code?: string; error?: string }): Promise<{ ok: true } | { error: string }>;
   /** Kit 79: whether a sign-in at this token URL was kept, with any client. It may have run out since: state() tells. */
   keptAt(token: string): boolean;
   signOut(def: unknown): Promise<void>;
+  /** Kit 86: op "forget-client": every sign-in with the definition's client goes, whatever its account. */
+  signOutClient(def: unknown): Promise<void>;
   /** As the file is deleted: each sign-in ended where its row says; a row goes only once its provider said so. */
   signOutAll(): Promise<{ ended: number; failed: number }>;
   /** The platform call oauthToken's answer: a fresh access token, none while not signed in, or what token() throws in the app. */
@@ -1348,6 +1398,8 @@ export declare class CustomConnections {
   /** Kit 50: a new sign-in for connection `id` of `app`, where it was signed in before; finish puts it in the old one's place, and the connection keeps its id. */
   renew(id: string, app: string, redirectUri: string): Promise<{ url: string } | CustomRefused>;
   finish(code: string, state: string, iss?: string): Promise<CustomSummary | CustomRefused>;
+  /** Kit 82: ends a sign-in that was started, unfinished: what comes back for its state finds nothing. False: there was none. */
+  cancel(state: string): boolean;
   remove(id: string, app?: string, liveWorker?: string): Promise<{ removed: boolean; app?: string; liveWorker?: string; ended?: boolean }>;
   memberLeft(id: string, user: string): void;
   call(caller: CustomCaller, id: unknown, request: unknown): Promise<ConnectionResult>;

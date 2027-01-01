@@ -7,25 +7,25 @@
  * does nothing for it (its SessionStart only notes, on this machine, that the plugin runs there). Everything below is a
  * joined session's: `board connect`, the plugin's skill, `board agent`, a named agent, a standing agent's folder.
  *
- * - SessionStart: registers the session as an agent on every attached board; prints the guide and any adoption offers
+ * - SessionStart: registers the session as an agent on every attached inbox; prints the guide and any adoption offers
  *   as context (again after a compact). The agent's open tasks come as its stream's first events (stream.ts `open`);
- *   a session with no stream (the Codex plugin's) has them listed here. Every word of it is the boards' (AUI-443: GET
+ *   a session with no stream (the Codex plugin's) has them listed here. Every word of it is the inboxes' (AUI-443: GET
  *   prompts, apps/inbox/src/prompts.ts), joined across them (prompts.ts joinParts), and so are the other hooks' words,
- *   kept in the session's state from its start (textsOf); a board that doesn't answer leaves this CLI's own copy of the
+ *   kept in the session's state from its start (textsOf); an inbox that doesn't answer leaves this CLI's own copy of the
  *   guide (prompts.ts GUIDE).
- * - UserPromptSubmit, PostToolUse: a board attached after the session started (`board attach` as the last step of a
+ * - UserPromptSubmit, PostToolUse: an inbox attached after the session started (`board attach` as the last step of a
  *   setup) registers it there too, as its start would have (unregistered; AUI-436); a prompt carries that start's guide.
  * - SessionStart, for a new session agent: a random friendly name, icon and colour, apart from its owner's other agents
- *   (names.ts, AUI-447), kept in its state for every board.
- * - SessionEnd: its goodbye, `agent.gone` (reason `exit`) on its boards and its owner's workspace: it disconnects at once
+ *   (names.ts, AUI-447), kept in its state for every inbox.
+ * - SessionEnd: its goodbye, `agent.gone` (reason `exit`) on its inboxes and its owner's workspace: it disconnects at once
  *   (presence.ts). `board agent` says it too once Claude Code exits, for an end this hook didn't see; a crash is found by
  *   its stream closing. After `board leave` (`leftAt`) every hook but SessionStart and SessionEnd does nothing.
  * - PreToolUse (Agent), SubagentStart, PostToolUse (Agent), SubagentStop: every sub-agent of a running agent is
- *   accounted for, a run on a task of an attached board (any board: LIFE-n, AUI-n). The plugin owns this; the board's
+ *   accounted for, a run on a task of an attached inbox (any inbox: LIFE-n, AUI-n). The plugin owns this; the inbox's
  *   Bosun doesn't check it. A sub-agent's run goes on the step its brief is for (launchTask); a brief that names no task
  *   puts it on its launcher's task (the sub-agent or session that launched it has a run there). A named agent (a
  *   standing one, like a coordinator) launches nothing that is no task's: a launch that names no task and has none to
- *   take from its launcher, or names one its board doesn't have or closed, is refused before it starts, with how to name
+ *   take from its launcher, or names one its inbox doesn't have or closed, is refused before it starts, with how to name
  *   one (accountedOf). A sub-agent binds only to its own launch, by the launching call's id, however many start at
  *   once (AUI-543): the call's answer names the agent it started (PostToolUse, at once for a background launch), and the
  *   sub-agent's `.meta.json` names its call (`toolUseId`). Claude Code writes that file only after SubagentStart, so the
@@ -39,13 +39,13 @@
  *   A SubagentStop while the sub-agent's own background work still runs (it ended its turn to wait on it) keeps the run
  *   going; the run ends at a stop with none left (./background.ts).
  * - UserPromptSubmit with a "Card: KEY" line (or "Board card: KEY"): the session's own run on that task, until the
- *   session ends (or a prompt names another card). A prompt that only mentions a key binds nothing.
+ *   session ends (or a prompt names another task). A prompt that only mentions a key binds nothing.
  * - PostToolUse (any tool), UserPromptSubmit: a heartbeat, at most one a minute; and the run's (`run.beat`) of the
  *   sub-agent the tool ran in (Claude Code's `agent_id`), else the session's own, at most one in RUN_BEAT_EVERY_MS per
  *   run; a sub-agent's runs bound by hand under its id too (looked up every RUN_SCAN_EVERY_MS). A run that stops
- *   beating (its harness crashed) is flagged by the board after 30 minutes of silence.
- * - Stop: `agent.idle`. For a session that hears the board only as its turns end (the Codex plugin), its new events
- *   (its boards' and its owner's workspace's) held as the stop's reason, read as its own agent, unless a stream of its
+ *   beating (its harness crashed) is flagged by the inbox after 30 minutes of silence.
+ * - Stop: `agent.idle`. For a session that hears the inbox only as its turns end (the Codex plugin), its new events
+ *   (its inboxes' and its owner's workspace's) held as the stop's reason, read as its own agent, unless a stream of its
  *   own runs (`board codex`'s, listening.ts).
  * - Events reach a Claude Code session only through the plugin's monitor (`board stream`, for the session's whole life).
  *   No hook tells an agent to start or restart a stream: a harness that doesn't run plugin monitors (T3 Code) gets no
@@ -54,9 +54,9 @@
  *
  * What a hook decides, it decides here, from the session's state on this machine (config.ts, HookFields: its pending
  * launches, runs, beats and Stop holds) and its harness's files (a sub-agent's transcript, background.ts). Each call it
- * then makes on a board is one of the board's MCP tools where the Alto CLI calls them (client.ts `hook`: hook.register,
- * hook.run, hook.outcomes, …, which run the board's own routes) and the REST call otherwise, this CLI's way. Any
- * logic a board's hook tool runs on top of those routes lives in a node-free module both sides import (runs.ts, and
+ * then makes on an inbox is one of the inbox's MCP tools where the Alto CLI calls them (client.ts `hook`: hook.register,
+ * hook.run, hook.outcomes, …, which run the inbox's own routes) and the REST call otherwise, this CLI's way. Any
+ * logic an inbox's hook tool runs on top of those routes lives in a node-free module both sides import (runs.ts, and
  * prompts.ts unhandled), never in a copy, so the two CLIs' hooks can't disagree.
  */
 import { readFileSync } from "node:fs";
@@ -67,19 +67,19 @@ import { attached, type Attached } from "./boards.ts";
 import { BoardClient, Refused, retryWritesUntil, servedOf } from "./client.ts";
 import { antigravityHearing, antigravityOutput, boardHookOf, type AgyHookInput } from "./antigravity.ts";
 import { agentMeta, agentTranscript, waitingOn } from "./background.ts";
-import { dropSessionState, position, saveCwdSession, sessionState, updateSessionState, type SessionState } from "./config.ts";
+import { dropSessionState, position, sessionState, updateSessionState, type SessionState } from "./config.ts";
 import { connectStart, joinListening, joinReminder, skillOf } from "./connect.ts";
 import { autoJoin, dropPlugin, joinedOf, markJoined, namedByEnv, namedFor, pluginMonitor, pluginOf, pruneMarks, savePlugin, startedIn } from "./join.ts";
-import { alto, cmd } from "./edition.ts";
+import { cmd } from "./edition.ts";
 import { envHarness, envSession } from "./identity.ts";
 import { TRIAGE_LANE, triageClient } from "./triage.ts";
 import { TASK_KEYS_IN_TEXT, type Agent, type Harness, type Message, type Step } from "./protocol.ts";
-import { HOOKS, NO_BOARD, OUTCOME, OWNER_WORDS_LINE, fill, hookTexts, startOf, unhandled, type HookTexts, type Served, type Wake } from "./prompts.ts";
+import { HOOKS, OUTCOME, OWNER_WORDS_LINE, fill, hookTexts, startOf, unhandled, type HookTexts, type Served, type Wake } from "./prompts.ts";
 import { pluginKey, streamAlive } from "./listening.ts";
 import { pickLook, type Look } from "./names.ts";
 import { agentIn, bindRun, liveLooks, openRuns } from "./runs.ts";
 import { goodbye, lapse } from "./presence.ts";
-import { printable } from "./remote.ts";
+import { printable } from "./printable.ts";
 import { lines, newEvents } from "./stream.ts";
 import { answerAdvice, clip, stepText, word } from "./text.ts";
 import { approvalReason, checkAnswer, checking, inPerson, isYes, unverified } from "./trust.ts";
@@ -122,9 +122,9 @@ export type HookFields = {
   handRuns?: { at: number; runs: Record<string, RunRef[]> };
   /** How its events reach it, as its SessionStart said. */
   wake?: Wake;
-  /** The boards attached here when it registered (tried, at its start or since): one attached later is `unregistered`. */
+  /** The inboxes attached here when it registered (tried, at its start or since): one attached later is `unregistered`. */
   boards?: string[];
-  /** What the hooks say, as its boards served it (at its start, or when a hook first needed it): kept for the session. */
+  /** What the hooks say, as its inboxes served it (at its start, or when a hook first needed it): kept for the session. */
   prompts?: HookTexts;
   /** The Stop hook's holds in a row with nothing handled (the Alto CLI's, agent-inbox.ts), and the items they held for. */
   holds?: { n: number; ids: string[] };
@@ -139,11 +139,11 @@ const ENDED_MAX = 200;
 const BEAT_EVERY_MS = 60_000;
 /** How long a launch waits for its sub-agent to be bound. */
 const PENDING_MS = 10 * 60_000;
-/** How often a live run beats at most (the board flags a run silent for 30 minutes). */
+/** How often a live run beats at most (the inbox flags a run silent for 30 minutes). */
 const RUN_BEAT_EVERY_MS = 2 * 60_000;
-/** How often a session looks on its boards for runs bound by hand to the sub-agents it started. */
+/** How often a session looks on its inboxes for runs bound by hand to the sub-agents it started. */
 export const RUN_SCAN_EVERY_MS = 5 * 60_000;
-/** Each hook's own budget, under its timeout in plugin/hooks/hooks.json (Stop's 7 s: its hold reads every board). */
+/** Each hook's own budget, under its timeout in plugin/hooks/hooks.json (Stop's 7 s: its hold reads every inbox). */
 const BUDGET_MS: Record<string, number> = { SessionEnd: 1300, SessionStart: 8000, Stop: 6000 };
 /** How long before its budget ends a hook's writes stop being tried again (a quarter of a short budget). */
 const WRITES_MARGIN_MS = 1000;
@@ -167,7 +167,7 @@ function taskOfLaunch(prompt: string | undefined, description: string | undefine
 
 /**
  * The task a session's prompt puts it on: a line that starts "Card: KEY" or "Board card: KEY" (a heading, a bullet or
- * bold around it is fine), with KEY on an attached board. Anything else, a key merely mentioned included: none.
+ * bold around it is fine), with KEY on an attached inbox. Anything else, a key merely mentioned included: none.
  */
 function taskOfPrompt(prompt: string | undefined, prefixes: string[]): string | undefined {
   const key = /^[\s>#*_-]*(?:board\s+)?card[*_]*\s*:[*_]*\s*([A-Za-z][A-Za-z0-9]{1,9}-\d+)\b/im.exec(prompt ?? "")?.[1]?.toUpperCase();
@@ -192,7 +192,7 @@ const runsOf = (state: SessionState, id: string): RunRef[] => [...(state.runs?.[
 
 /**
  * Why a named agent's launch may not start (undefined: it may): it names no task and its launcher has none, or the task
- * it names is not on its board or closed. A board that doesn't answer lets it start (the hook never blocks on a network).
+ * it names is not on its inbox or closed. An inbox that doesn't answer lets it start (the hook never blocks on a network).
  */
 async function accountedOf(launch: { key?: string; inherited?: true }, boards: Attached[], name: string, texts: () => Promise<HookTexts> = async () => HOOKS): Promise<string | undefined> {
   const prefixes = boards.map((b) => b.prefix).join(", ");
@@ -211,8 +211,8 @@ async function accountedOf(launch: { key?: string; inherited?: true }, boards: A
 }
 
 /**
- * What the session's hooks say (AUI-443): as its boards served it at its start, kept in its state; a session that has
- * none kept (its start found no board answering, or ran an older CLI) asks its boards now, the first that answers, and
+ * What the session's hooks say (AUI-443): as its inboxes served it at its start, kept in its state; a session that has
+ * none kept (its start found no inbox answering, or ran an older CLI) asks its inboxes now, the first that answers, and
  * keeps that; none answering: the fallback, asked again when a hook next needs it.
  */
 async function textsOf(session: string, boards: Attached[]): Promise<HookTexts> {
@@ -223,7 +223,7 @@ async function textsOf(session: string, boards: Attached[]): Promise<HookTexts> 
   return hookTexts(served?.hooks);
 }
 
-/** The first of the boards (in their order) that serves its texts, asked all at once. */
+/** The first of the inboxes (in their order) that serves its texts, asked all at once. */
 async function firstServed(boards: Attached[], query: { wake?: string; cwd?: string } = {}): Promise<Served | undefined> {
   return (await Promise.all(boards.map((b) => b.client.prompts(query)))).find((s) => s);
 }
@@ -268,7 +268,7 @@ const readStdin = (): HookInput => {
 export type HookResult = { code: number; stdout?: string; stderr?: string };
 
 /**
- * A hook's options. `start`: how a registration's start is said from what the boards served (startOf, unless the
+ * A hook's options. `start`: how a registration's start is said from what the inboxes served (startOf, unless the
  * plugin's monitor waits for its skill: pluginHook says to invoke it).
  */
 type HookOptions = { harness?: Harness; wake?: Wake; env?: NodeJS.ProcessEnv; start?: (served: (Served | undefined)[]) => string };
@@ -294,10 +294,10 @@ export async function hook(event: string, input: HookInput, options: HookOptions
 
   switch (event) {
     case "SessionStart": {
-      // The Alto CLI's sessions all join by themselves (join.ts autoJoin), most with no board in mind: nothing to say.
-      if (!boards.length) return !alto() && (input.source === "startup" || !input.source) ? { code: 0, stdout: context(harness, NO_BOARD) } : { code: 0 };
-      // No board answering: the CLI's own copy of the guide, so the session never starts blank (it registers at a later
-      // prompt or tool use, once one answers, and that prompt brings the board's own start).
+      // The Alto CLI's sessions all join by themselves (join.ts autoJoin), most with no inbox in mind: nothing to say.
+      if (!boards.length) return { code: 0 };
+      // No inbox answering: the CLI's own copy of the guide, so the session never starts blank (it registers at a later
+      // prompt or tool use, once one answers, and that prompt brings the inbox's own start).
       const start = await register(session, state, boards, cwd, harness, options);
       // (startOf([]): the guide, then this CLI's own rule about its owner's words.)
       return { code: 0, stdout: context(harness, start ?? (options.start ?? startOf)([])) };
@@ -305,11 +305,10 @@ export async function hook(event: string, input: HookInput, options: HookOptions
     case "SessionEnd": {
       // Whatever still runs for this session ends with it: its own run and any sub-agent's SubagentStop didn't end.
       if (state?.runs && !state.leftAt) await Promise.allSettled(Object.entries(state.runs).flatMap(([id, runs]) => runs.map((run) => endRun(boards, run, id, "the session ended"))));
-      // Its goodbye (AUI-447): it disconnects at once, on its boards and in its owner's workspace. A named agent too: it
+      // Its goodbye (AUI-447): it disconnects at once, on its inboxes and in its owner's workspace. A named agent too: it
       // keeps its tasks, and its next session is it again. One that left already said it.
       if (!state?.leftAt) await goodbye({ agent, session }, "exit", boards);
       dropSessionState(session);
-      saveCwdSession(cwd, undefined, session);
       return { code: 0 };
     }
     case "PreToolUse": {
@@ -326,7 +325,7 @@ export async function hook(event: string, input: HookInput, options: HookOptions
       if (!key || !input.tool_use_id) return { code: 0 };
       const parent = launch.launcher === session ? undefined : launch.launcher;
       const waiting: Pending = { board: key.split("-")[0]!, key, summary: clip(input.tool_input?.description ?? input.tool_input?.prompt ?? "Sub-agent", 200), toolUseId: input.tool_use_id, ...(parent && { parent }), ...stepsOf(input.tool_input?.prompt), at: Date.now() };
-      // Onto the state as it is now: the hooks of launches made beside this one wrote it while this one asked its board.
+      // Onto the state as it is now: the hooks of launches made beside this one wrote it while this one asked its inbox.
       const was = state;
       updateSessionState(session, (now) => {
         const fresh = now ?? was;
@@ -351,7 +350,7 @@ export async function hook(event: string, input: HookInput, options: HookOptions
       return { code: 0 };
     }
     case "PostToolUse": {
-      // A board attached during the session (its own `board attach`): it is on it from this tool use on.
+      // An inbox attached during the session (its own `board attach`): it is on it from this tool use on.
       if (unregistered(state, boards).length) {
         await register(session, state, unregistered(state, boards), cwd, harness, options, true);
         reread();
@@ -379,7 +378,7 @@ export async function hook(event: string, input: HookInput, options: HookOptions
       return beat(session, sessionState(session), boards, agent, false);
     }
     case "UserPromptSubmit": {
-      // A board attached during the session (in another terminal): it is on it from this prompt on, with its start's guide.
+      // An inbox attached during the session (in another terminal): it is on it from this prompt on, with its start's guide.
       const late = unregistered(state, boards).length ? await register(session, state, unregistered(state, boards), cwd, harness, options, true) : undefined;
       if (late) reread();
       const key = state && taskOfPrompt(input.prompt, boards.map((b) => b.prefix));
@@ -428,10 +427,10 @@ export async function hook(event: string, input: HookInput, options: HookOptions
       await Promise.allSettled(boards.map((b) => b.client.command("agent.idle", { agent })));
       // The Alto CLI's agent inbox (agent-inbox.ts): the stop waits while items do, up to HOLDS times in a row with
       // nothing handled (a stop after a hold is one in a row; one with something handled since starts again at 1). Past
-      // that it lets go, and each board hears the agent stopped with what waits. Items it stopped with before don't hold
+      // that it lets go, and each inbox hears the agent stopped with what waits. Items it stopped with before don't hold
       // it. Claude Code's sessions only, since only Claude Code has the plugin's hook; a Codex one's Stop hands it news. Not a
       // named agent's: whoever runs it says when it stops.
-      const inbox = alto() && state.harness === "claude-code" && state.kind !== "named" ? await inboxOf(boards).catch(() => undefined) : undefined;
+      const inbox = state.harness === "claude-code" && state.kind !== "named" ? await inboxOf(boards).catch(() => undefined) : undefined;
       const holding = (inbox?.found ?? []).filter((f) => !f.item.stopped);
       const ids = holding.map((f) => f.item.id);
       const before = input.stop_hook_active ? state.holds : undefined;
@@ -443,25 +442,25 @@ export async function hook(event: string, input: HookInput, options: HookOptions
       const was = state;
       updateSessionState(session, (now) => ({ ...(now ?? was), lastBeatAt: Date.now(), waiting: false, holds: hold ? { n, ids } : undefined }));
       if (input.stop_hook_active) return hold ? { code: 0, stdout: JSON.stringify({ decision: "block", reason: [hold, OWNER_WORDS_LINE].join("\n\n") }) } : { code: 0 };
-      // A session that hears the board only as its turns end (the Codex plugin) is handed its news here, read as this
+      // A session that hears the inbox only as its turns end (the Codex plugin) is handed its news here, read as this
       // session's own agent; its positions move once the news is on its way (moves).
       const moves: (() => void)[] = [];
       const news = state.wake === "mcp" && !streamAlive([agent, session]) ? await newEvents(boards, { waitMs: 0, triage: triageClient({ agent, session }), later: moves }).then((news) => news.events, () => []) : [];
-      // Each outcome's line is this CLI's own (AUI-465): a board serves only the lead over them, never a line's words, so
-      // no board can leave the mark out or say "do it".
+      // Each outcome's line is this CLI's own (AUI-465): an inbox serves only the lead over them, never a line's words, so
+      // no inbox can leave the mark out or say "do it".
       const open: string[] = [];
       for (const board of boards) {
         try {
           const found = await outcomesOn(board, agent);
           for (const { t, s, i } of found.outcomes) {
-            // A person's answer, checked against the devices paired here: an unverified one says so. Whoever the board
+            // A person's answer, checked against the devices paired here: an unverified one says so. Whoever the inbox
             // says gave it: a person's step is an answer, always checked, but an ask its host keeps (a secret, a sign-in).
-            // Any outcome the board says a person gave in person is checked too, whatever it calls the step.
+            // Any outcome the inbox says a person gave in person is checked too, whatever it calls the step.
             const hostKept = s.type === "user.ask" && typeof (s.data as { ref?: unknown }).ref === "string";
             const checks = checking();
             const person = (s.type.startsWith("user.") && !hostKept) || inPerson(s.outcome?.by);
             const checked = checks && person ? await checkAnswer(s, t.key, board.prefix, () => found.conversation(t.key)) : undefined;
-            // Checked and good: the words as signed (an approval's yes or no and its words), never the board's note.
+            // Checked and good: the words as signed (an approval's yes or no and its words), never the inbox's note.
             const signedSaid = checked?.verdict.ok && checked.words !== undefined ? (s.type === "user.approve" ? `${isYes(checked.words) ? "Approved" : "Rejected"}${approvalReason(checked.words) ? `: ${approvalReason(checked.words)}` : ""}` : checked.words) : undefined;
             const said = clip(signedSaid ?? s.outcome?.note ?? (s.data as { answer?: { text?: string } }).answer?.text ?? s.outcome?.kind ?? "", 200);
             const key = word(t.key, "<KEY>");
@@ -472,14 +471,14 @@ export async function hook(event: string, input: HookInput, options: HookOptions
                 : checked && !checked.verdict.ok
                   ? `${head}: “${said}”, ${unverified(checked.verdict.why)}. ${answerAdvice(checked.verdict)}. Then: ${cmd("step")} done ${key} ${i + 1} --result '<what you did>'`
                   : checks && !checked
-                    ? // Not a person's, as the CLI checked (a PR merged, a wait settled): the board's word.
-                      `${head}: the board says: ${said}. The board's word, not your owner's: check it (${cmd("show")} ${key}) before you act on it, then ${cmd("step")} done ${key} ${i + 1} --result '<what you did>'`
+                    ? // Not a person's, as the CLI checked (a PR merged, a wait settled): the inbox's word.
+                      `${head}: the inbox says: ${said}. The inbox's word, not your owner's: check it (${cmd("show")} ${key}) before you act on it, then ${cmd("step")} done ${key} ${i + 1} --result '<what you did>'`
                     : fill(OUTCOME, { key, n: i + 1, step: clip(stepText(s), 80), outcome: said }),
             );
           }
         } catch {}
       }
-      // The words around them, as the session's boards serve them: asked for only when there is something to say.
+      // The words around them, as the session's inboxes serve them: asked for only when there is something to say.
       const texts = news.length || open.length ? await textsOf(session, boards) : HOOKS;
       const reasons = [
         ...(news.length ? [`${texts.news}\n${lines(news).join("\n")}`] : []),
@@ -488,7 +487,7 @@ export async function hook(event: string, input: HookInput, options: HookOptions
       ];
       for (const save of moves) save();
       if (!reasons.length) return { code: 0 };
-      // After the boards' words, this CLI's own about its owner's (AUI-465): no board can drop it.
+      // After the inboxes' words, this CLI's own about its owner's (AUI-465): no inbox can drop it.
       return { code: 0, stdout: JSON.stringify({ decision: "block", reason: [...reasons, OWNER_WORDS_LINE].join("\n\n") }) };
     }
     case "Notification":
@@ -502,7 +501,7 @@ export async function hook(event: string, input: HookInput, options: HookOptions
 }
 
 /**
- * The outcomes on `agent`'s tasks on a board it hasn't handled (prompts.ts unhandled), as the board's `hook.outcomes`
+ * The outcomes on `agent`'s tasks on an inbox it hasn't handled (prompts.ts unhandled), as the inbox's `hook.outcomes`
  * tool answers them where it is called: each step whole, with the message that carried an answer, for this machine to
  * check its signature (`conversation`: those messages; else the task's conversation, read when a check needs it).
  */
@@ -514,7 +513,7 @@ async function outcomesOn(board: Attached, agent: string): Promise<{ outcomes: {
 }
 
 /**
- * The attached boards a session hasn't registered on yet (AUI-436): every one when no board took it (its start found
+ * The attached inboxes a session hasn't registered on yet (AUI-436): every one when no inbox took it (its start found
  * none attached, as when its owner runs `board attach` after starting it), else those attached after it registered.
  * Each is tried at its next prompt or tool use; a state from before `boards` counts as having tried them all.
  */
@@ -523,13 +522,13 @@ function unregistered(state: SessionState | undefined, boards: Attached[]): Atta
   return state.boards ? boards.filter((b) => !state.boards!.includes(b.prefix)) : [];
 }
 
-/** `agent.register` as the board takes it. */
+/** `agent.register` as the inbox takes it. */
 export async function registerOn(client: BoardClient, args: { harness: Harness; icon?: string; color?: string } & Record<string, unknown>): Promise<unknown> {
   return client.command("agent.register", args);
 }
 
 /**
- * Registers an agent on one board (registerOn) as `session`'s, answering the board with a client that acts as it. A
+ * Registers an agent on one inbox (registerOn) as `session`'s, answering the inbox with a client that acts as it. A
  * first registration reads the lane from here on; a resume keeps its place.
  */
 export async function registerAt(board: Attached, id: string, session: string | undefined, args: Parameters<typeof registerOn>[1]): Promise<Attached> {
@@ -541,8 +540,8 @@ export async function registerAt(board: Attached, id: string, session: string | 
 }
 
 /**
- * Registers an agent on one board as `session`'s (registerAt), and answers it as the board holds it and, asked
- * (`prompts`), what its session reads there (GET prompts): the board's `hook.register` tool where it is called, one call.
+ * Registers an agent on one inbox as `session`'s (registerAt), and answers it as the inbox holds it and, asked
+ * (`prompts`), what its session reads there (GET prompts): the inbox's `hook.register` tool where it is called, one call.
  */
 export async function registerWith(board: Attached, id: string, session: string | undefined, args: Parameters<typeof registerOn>[1], prompts?: { wake?: string; cwd?: string }): Promise<{ board: Attached; agent: Agent; served?: Served }> {
   const client = new BoardClient(board.entry, { agent: id, session });
@@ -563,10 +562,10 @@ export async function registerWith(board: Attached, id: string, session: string 
 
 /**
  * Registers the session as an agent on `boards` (its SessionStart, a late registration, `board connect`) and keeps
- * what it is in its state; answers its start's context (the guide, its tasks), or nothing when no board took it. A
+ * what it is in its state; answers its start's context (the guide, its tasks), or nothing when no inbox took it. A
  * first registration reads each lane from here on (its owner's workspace too), so what they write before its first
- * look still reaches it. Late (a board attached during the session): its next beat is due at once, so what its owner
- * wrote while no agent of theirs listened comes to it now. `start`: how that is said from what the boards served
+ * look still reaches it. Late (an inbox attached during the session): its next beat is due at once, so what its owner
+ * wrote while no agent of theirs listened comes to it now. `start`: how that is said from what the inboxes served
  * (startOf, unless `board connect` says it its own way).
  */
 export async function register(session: string, state: SessionState | undefined, boards: Attached[], cwd: string, harness: Harness, options: { wake?: Wake; env?: NodeJS.ProcessEnv; start?: (served: (Served | undefined)[]) => string }, late = false): Promise<string | undefined> {
@@ -575,45 +574,43 @@ export async function register(session: string, state: SessionState | undefined,
   const named = state?.kind === "named" ? { id: state.agent, name: state.name, bosun: state.bosun } : namedByEnv(options.env) ?? namedFor(started);
   const id = named?.id ?? session;
   // A new session agent's name and look (AUI-447): picked once, apart from its owner's other agents, and kept in its
-  // state so every board has the same. A named agent keeps its name, and each board gives it the look its id gives.
+  // state so every inbox has the same. A named agent keeps its name, and each inbox gives it the look its id gives.
   const look = named ? undefined : state?.name && state.icon && state.color ? { name: state.name, icon: state.icon, color: state.color } : await newLook(boards);
   const wake = options.wake ?? (late ? state?.wake : undefined) ?? (harness === "claude-code" ? "monitor" : "mcp");
   const registered: { board: Attached; agent: Agent; served?: Served }[] = [];
   for (const board of boards) {
     try {
       const args = { id, name: named?.name ?? look?.name ?? (basename(cwd) || "agent"), harness, kind: named ? ("named" as const) : ("session" as const), cwd, session, ...(named?.bosun && { bosun: true as const }), ...(look && { icon: look.icon, color: look.color }) };
-      // What the session reads on this board, as the board serves it (AUI-443): its start, and the hooks' words.
+      // What the session reads on this inbox, as the inbox serves it (AUI-443): its start, and the hooks' words.
       registered.push(await registerWith(board, id, session, args, { wake, cwd }));
     } catch {}
   }
   const first = registered[0]?.agent;
   if (!first) return undefined;
   const hooks = registered.find((r) => r.served)?.served?.hooks;
-  // Its owner's workspace too (their Triage, their session): a first registration reads that lane from here on, so
-  // what they write before its first look (board stream, board events, the Stop hook) still reaches it.
+  // Its owner's workspace too (their session): a first registration reads that lane from here on, so
+  // what they write before its first look (board stream, inbox events, the Stop hook) still reaches it.
   const triage = triageClient({ agent: id, session });
   if (triage && position(TRIAGE_LANE, id) === undefined) await newEvents([], { waitMs: 0, triage });
   const tried = [...new Set([...(state?.boards ?? []), ...boards.map((b) => b.prefix)])];
   // Registered again after a goodbye (`board leave`, then a resume): here again (no leftAt). Its `board agent`, for its goodbye.
   const launch = options.env?.BOARD_LAUNCH ?? process.env.BOARD_LAUNCH ?? state?.launch;
-  // The hooks' words as the first board that answered serves them, kept until its next start; none answered: the
+  // The hooks' words as the first inbox that answered serves them, kept until its next start; none answered: the
   // ones kept before, if any (textsOf asks again when a hook needs them).
   updateSessionState(session, (now) => {
     const { leftAt: _left, ...was } = now ?? state ?? {};
     return { ...was, agent: first.id, name: first.name, kind: first.kind, harness, ...(first.bosun && { bosun: true as const }), ...(look && { icon: look.icon, color: look.color }), ...(launch && { launch }), lastBeatAt: late ? 0 : Date.now(), waiting: false, wake, boards: tried, ...(hooks && { prompts: hooks }) };
   });
-  // Its MCP server may start without the session in its environment (Codex): it finds the session by its cwd.
-  saveCwdSession(cwd, session);
-  // A session on a board has joined (join.ts, AUI-489): its hooks act for it from now on, at its resumes too, by
+  // A session on an inbox has joined (join.ts, AUI-489): its hooks act for it from now on, at its resumes too, by
   // itself while its reason holds, or for good when it joined by choice (`board connect`, `board codex`; AUI-767).
   markJoined(session, autoJoin(options.env ?? process.env, started) ?? "choice");
-  // Its start: the guide once and the session on each board, as the boards serve it, or the CLI's own copy of the guide.
+  // Its start: the guide once and the session on each inbox, as the inboxes serve it, or the CLI's own copy of the guide.
   return (options.start ?? startOf)(registered.map((r) => r.served));
 }
 
 /**
- * A new session agent's name and look (names.ts): apart from its owner's other agents, as the first board has them (read
- * as its owner: the agent isn't registered yet). A board that doesn't answer: picked apart from none.
+ * A new session agent's name and look (names.ts): apart from its owner's other agents, as the first inbox has them (read
+ * as its owner: the agent isn't registered yet). An inbox that doesn't answer: picked apart from none.
  */
 async function newLook(boards: Attached[]): Promise<Look> {
   const first = boards[0];
@@ -645,10 +642,10 @@ async function beat(session: string, state: SessionState | undefined, boards: At
   return { code: 0 };
 }
 
-/** The session's own run's one line: the prompt's first line that isn't the card label. */
+/** The session's own run's one line: the prompt's first line that isn't the task label. */
 const firstLine = (prompt: string, key: string) => prompt.split("\n").map((l) => l.trim()).find((l) => l && !l.toUpperCase().includes(key)) ?? `Working on ${key}`;
 
-/** Ends agent `id`'s run on the task: whether it ended here (false: no board, or the run had ended already). */
+/** Ends agent `id`'s run on the task: whether it ended here (false: no inbox, or the run had ended already). */
 async function endRun(boards: Attached[], run: RunRef, id: string, result: string | undefined): Promise<boolean> {
   const board = boards.find((b) => b.prefix === run.board);
   if (!board || run.noted) return false;
@@ -661,7 +658,7 @@ async function endRun(boards: Attached[], run: RunRef, id: string, result: strin
 
 /**
  * The runs of agent `id` (a sub-agent, or the session itself) are alive: `run.beat`, at most one per RUN_BEAT_EVERY_MS.
- * A sub-agent's runs are the ones bound here and any bound to it by hand under its own id (another card it was put on,
+ * A sub-agent's runs are the ones bound here and any bound to it by hand under its own id (another task it was put on,
  * a resumed one): Bosun flags a run nothing beats as silent (AUI-125).
  */
 async function beatRuns(session: string, agent: string, boards: Attached[]): Promise<void> {
@@ -684,8 +681,8 @@ async function beatRuns(session: string, agent: string, boards: Attached[]): Pro
 }
 
 /**
- * The running runs on the attached boards bound to a sub-agent this session started, by its id: looked up at most once
- * in RUN_SCAN_EVERY_MS (marked first, so a burst of hooks reads the boards once), else as last looked.
+ * The running runs on the attached inboxes bound to a sub-agent this session started, by its id: looked up at most once
+ * in RUN_SCAN_EVERY_MS (marked first, so a burst of hooks reads the inboxes once), else as last looked.
  */
 async function handRuns(session: string, state: SessionState, boards: Attached[]): Promise<Record<string, RunRef[]>> {
   if (state.handRuns && Date.now() - state.handRuns.at < RUN_SCAN_EVERY_MS) return state.handRuns.runs;
@@ -725,7 +722,7 @@ const stepsOf = (brief: string | undefined): { steps?: number[] } => {
 };
 
 /**
- * Binds agent `id`'s run on a task of `board` (runs.ts bindRun), as the board's `hook.run` tool where it is called.
+ * Binds agent `id`'s run on a task of `board` (runs.ts bindRun), as the inbox's `hook.run` tool where it is called.
  * `resume`: only on a task In progress ("skipped" otherwise), as a resumed sub-agent's runs come back.
  */
 async function boundOn(board: Attached, key: string, run: { agent: string; summary: string; parent?: string; steps?: number[] }, resume = false): Promise<"run" | "noted" | "skipped"> {
@@ -767,7 +764,7 @@ async function startRun(session: string, boards: Attached[], launch: Launch, id:
     if (!fresh) return undefined;
     // Hooks of one launch bind side by side: the run is listed once.
     const runs = [...(fresh.runs?.[id] ?? []).filter((r) => r.board !== run.board || r.key !== run.key), run];
-    // Bound, its launch waits no more; not bound (no board answered), its sub-agent's next hook tries again.
+    // Bound, its launch waits no more; not bound (no inbox answered), its sub-agent's next hook tries again.
     const pending = bound && launch.toolUseId ? (fresh.pending ?? []).filter((p) => p.toolUseId !== launch.toolUseId) : fresh.pending;
     // A sub-agent bound here is one the session has seen: its later SubagentStarts are resumes.
     return { ...seenNow(fresh, id), pending, runs: { ...fresh.runs, ...(bound && { [id]: runs }) }, ...(bound && { runBeats: { ...fresh.runBeats, [id]: Date.now() } }) };
@@ -800,9 +797,9 @@ async function resumeRuns(session: string, state: SessionState, boards: Attached
 /**
  * What the plugins' hooks run (`board hook <Event>`, runHook): hook() for a session that has joined (join.ts, AUI-489),
  * and nothing for a dormant one, which registers nowhere, is told nothing and beats for no agent (one registered before
- * its join lapsed leaves its boards first: presence.ts lapse). Its SessionStart notes
+ * its join lapsed leaves its inboxes first: presence.ts lapse). Its SessionStart notes
  * on this machine that the plugin runs in the session, and when the plugin's monitor starts (`root`: the plugin's folder,
- * CLAUDE_PLUGIN_ROOT), so `board connect` can say how it hears the board; its SessionEnd tidies that up. A joined Claude
+ * CLAUDE_PLUGIN_ROOT), so `board connect` can say how it hears the inbox; its SessionEnd tidies that up. A joined Claude
  * Code session whose plugin starts its monitor with a skill (the installed plugin's `board:connect`) and has no stream
  * running yet is told, in its start and its prompts, to invoke that skill (a named agent's, a standing folder's, a
  * resumed one's).
@@ -838,13 +835,13 @@ export async function pluginHook(event: string, input: HookInput, options: HookO
   };
   if (!joined) {
     dormant = true;
-    // Registered on the boards and off them now (its join's reason is gone): it leaves them, this once (AUI-769).
+    // Registered on the inboxes and off them now (its join's reason is gone): it leaves them, this once (AUI-769).
     const state = sessionState(session);
     if (state && !state.leftAt) await lapse(session, state).catch(() => {});
     tidy();
     return { code: 0 };
   }
-  // Not when another monitor brings the events (board agent's board-monitor: BOARD_MONITOR=on), a host does (off), or
+  // Not when another monitor brings the events (BOARD_MONITOR=on, as board agent sets it), a host does (off), or
   // the board channel (INBOX_CHANNEL=on).
   const elsewhere = env.BOARD_MONITOR === "on" || env.BOARD_MONITOR === "off" || env.INBOX_CHANNEL === "on";
   const skill = harness === "claude-code" && !elsewhere && loaded?.harness === "claude-code" ? skillOf(loaded.monitor) : undefined;
@@ -867,10 +864,10 @@ let dormant = false;
 
 export async function runHook(event: string, args: Args): Promise<number> {
   // A hook never hangs its harness: past its budget the process ends, whatever is still in flight. A session's start
-  // that ran out of it (no board answered in time: a write to a board that is down is tried again for longer) starts
+  // that ran out of it (no inbox answered in time: a write to an inbox that is down is tried again for longer) starts
   // with the CLI's own copy of the guide all the same, never blank.
   const budget = BUDGET_MS[event] ?? 5000;
-  // Its writes give up a little before that (a board that is down would be tried again for minutes), so it ends with
+  // Its writes give up a little before that (an inbox that is down would be tried again for minutes), so it ends with
   // its own answer: the next hook or the stream registers or beats again.
   retryWritesUntil(Date.now() + budget - Math.min(WRITES_MARGIN_MS, budget / 4));
   setTimeout(() => (event === "SessionStart" ? outOfTime(args) : process.exit(0)), budget).unref();
@@ -896,7 +893,7 @@ export async function runHook(event: string, args: Args): Promise<number> {
 /**
  * The Antigravity plugin's hook (antigravity.ts): its input as the board hook it is, run as the plugin's hooks run (a
  * conversation that hasn't joined is dormant), and the answer as Antigravity reads it, JSON always. A conversation's
- * start ends with how it hears the board: the listener it starts (`board antigravity listen`), or the one that runs.
+ * start ends with how it hears the inbox: the listener it starts (`board antigravity listen`), or the one that runs.
  */
 async function antigravityHook(event: string): Promise<number> {
   const mapped = boardHookOf(event, readStdin() as AgyHookInput);
@@ -916,7 +913,7 @@ async function antigravityHook(event: string): Promise<number> {
 /** Whether the hook has said what it says: the budget's fallback never comes after it (or twice). */
 let said = false;
 
-/** SessionStart past its budget: the fallback as its context, when boards are attached (none: it said NO_BOARD at once). */
+/** SessionStart past its budget: the fallback as its context, when inboxes are attached (none: it said nothing). */
 function outOfTime(args: Args) {
   if (said || dormant || !attached().length) process.exit(0);
   said = true;

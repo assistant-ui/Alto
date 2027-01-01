@@ -25,7 +25,7 @@ function sandboxApi(): Plugin {
     const request = new Request(new URL(req.url ?? "/", `http://${req.headers.host ?? "localhost"}`), {
       method: req.method,
       headers: Object.fromEntries(
-        (["origin", "sec-fetch-site", "sec-fetch-mode", "accept"] as const).flatMap((h) => {
+        (["origin", "sec-fetch-site", "sec-fetch-mode", "accept", "service-worker"] as const).flatMap((h) => {
           const v = req.headers[h];
           return typeof v === "string" ? [[h, v]] : [];
         }),

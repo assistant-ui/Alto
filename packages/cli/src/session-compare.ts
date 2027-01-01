@@ -1,10 +1,10 @@
 /**
- * A lane read from its board, compared row by row with what its agent's Alto session brings (session-lane.ts,
- * `compare`), before the session takes over. Counted in `session-compare.json` beside boards.json, by board, with the
+ * A lane read from its inbox, compared row by row with what its agent's Alto session brings (session-lane.ts,
+ * `compare`), before the session takes over. Counted in `session-compare.json` beside boards.json, by inbox, with the
  * newest differences: which row, never what it says.
  *
- * - `same`: brought as the board has it, signature and all; `late` of them, more than LATE_MS after the board's.
- * - `missing`: the board's, not brought within WAIT_MS. `extra`: brought, and not the board's. `changed`: not the same.
+ * - `same`: brought as the inbox has it, signature and all; `late` of them, more than LATE_MS after the inbox's.
+ * - `missing`: the inbox's, not brought within WAIT_MS. `extra`: brought, and not the inbox's. `changed`: not the same.
  */
 import { join } from "node:path";
 import { configDir, readJson, writeJson } from "./config.ts";
@@ -56,7 +56,7 @@ export class Comparison {
     look.unref();
     signal.addEventListener("abort", () => clearInterval(look), { once: true });
   }
-  /** Where the board's lane is first read from: an older row the session brings isn't extra. */
+  /** Where the inbox's lane is first read from: an older row the session brings isn't extra. */
   starts(from: number) {
     this.#from ??= from;
   }

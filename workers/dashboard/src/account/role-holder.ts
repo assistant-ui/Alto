@@ -3,9 +3,10 @@
 // the store are each one of these.
 import { useSyncExternalStore } from "react";
 import { copyOf } from "../../app-moves";
-import { listApps, onAppsChanged } from "../apps/records/store";
+import { lastApps, listApps, onAppsChanged } from "../apps/records/store";
 import type { AppSummary, InstalledApp } from "../apps/records/model";
 import { isUnread, loadAccount } from "./session";
+import { onPersonHere, personHere, personStore } from "./person-here";
 import { appNamed, committedMoves } from "../apps/updates/identities";
 import type { BROWSE_ENTRY } from "../apps/catalog/public-apps";
 import { canHoldRole, type RoleName } from "../../../../packages/app-bundle/src/app-roles";
@@ -43,9 +44,14 @@ export function roleHolder(role: RoleName, entry: () => typeof BROWSE_ENTRY | un
   /** The DID of the one that didn't come up here (giveUp), until they pick another. */
   let down: string | undefined;
   const listeners = new Set<() => void>();
+  /** The holder's DID as last read for who is here ("": none), for how it looks until it is read again. */
+  const kept = personStore<string>(`alto:role-${role}`, (was) => (typeof was === "string" ? was : undefined));
+  let before: { holder: Holder | null | undefined } | undefined;
+  onPersonHere(() => (before = undefined));
 
   /** Who it is now: undefined until the account and the apps say, null for what the shell has itself. */
-  function who(): Holder | null | undefined {
+  const who = () => whoOf(user, holder, apps);
+  function whoOf(user: string | null | undefined, holder: string | null | undefined, apps: AppSummary[] | undefined): Holder | null | undefined {
     const own = guests || user ? entry() : undefined;
     if (holder === undefined || ((holder || own) && !apps)) return undefined;
     // The account has the DID the app was picked under, here or on another device.
@@ -88,6 +94,7 @@ export function roleHolder(role: RoleName, entry: () => typeof BROWSE_ENTRY | un
     const now = roles ? (roles.holders[role] ?? null) : (holder ?? null);
     if (now !== holder) down = undefined;
     holder = now;
+    if (roles && user) kept.keep(user, now ?? "");
     settle();
     // It may be an app here that hasn't followed its move yet, picked on a device where it has.
     if (holder && !appNamed(apps ?? (await listApps()), holder, moves)) {
@@ -112,11 +119,20 @@ export function roleHolder(role: RoleName, entry: () => typeof BROWSE_ENTRY | un
     return () => void listeners.delete(fn);
   }
   const now = () => current;
+  /** Read once: what is drawn first stays till the account says. */
+  const shown = () => {
+    if (current !== undefined) return current;
+    const [was, here] = [kept.read(), lastApps()];
+    if (was === undefined || !here) return undefined;
+    return (before ??= { holder: whoOf(personHere(), was || null, here) }).holder;
+  };
 
   return {
     now,
     subscribe,
     use: (): Holder | null | undefined => useSyncExternalStore(subscribe, now),
+    /** The same, and until it is read, who it was here last: for its name and picture alone, never for what it may do. */
+    useShown: (): Holder | null | undefined => useSyncExternalStore(subscribe, shown),
     async is(did: string, ask: boolean): Promise<boolean> {
       if (current === undefined)
         await new Promise<void>((resolve) => {

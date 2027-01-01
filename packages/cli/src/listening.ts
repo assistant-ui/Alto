@@ -81,7 +81,7 @@ export function streamAlive(keys: (string | undefined)[], now = Date.now()): boo
 /**
  * Whether another monitor took the session's plugin claim from this process: after a sleep longer than STREAM_MARK_MS
  * the claim is stale though this process runs, and a waiting monitor may take it over before this one's next beat. It
- * then stops, so one monitor follows the board. A claim that's gone (none) is not another's.
+ * then stops, so one monitor follows the inbox. A claim that's gone (none) is not another's.
  */
 export function lostPluginClaim(session: string, pid = process.pid): boolean {
   const c = claimOf(ownerFile(pluginKey(session)));
@@ -91,13 +91,13 @@ export function lostPluginClaim(session: string, pid = process.pid): boolean {
 /** The key the plugin's monitor marks its stream under, beside its agent's and its session's. */
 export const pluginKey = (session: string) => `plugin:${session}`;
 
-/** Whether the board plugin's monitor runs a stream for this session now. */
+/** Whether the inbox plugin's monitor runs a stream for this session now. */
 export const pluginStreamAlive = (session: string, now = Date.now()): boolean => streamAlive([pluginKey(session)], now);
 
 /**
  * Takes the session's plugin monitor for this process: true when it holds it (it made the claim, or the claim went
  * stale), false while another holds it. The claim is one file made with O_EXCL, so of two monitors that start together
- * only one follows the boards (their marks come later, once each stream runs). Its holder renews it at each mark and
+ * only one follows the inboxes (their marks come later, once each stream runs). Its holder renews it at each mark and
  * removes it as it ends (markStream, unmarkStream); one whose process is gone, or that wasn't renewed for
  * STREAM_MARK_MS (its pid may be another process's now), is stale. A stale claim is taken over in place by the one
  * monitor that holds its lock (`owner.lock`, made with O_EXCL too), which reads it again first; the others wait for

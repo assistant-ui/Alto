@@ -3,11 +3,11 @@ import { ArrowLeft01Icon, Attachment01Icon } from "@hugeicons/core-free-icons";
 import { ago } from "alto-ui/ago";
 import { shortDay } from "alto-ui/by-day";
 import { Boundary } from "alto-ui/boundary";
-import { errorText } from "alto-ui/error-text";
 import { ErrorLine, Icon } from "alto-ui/kit";
 import { useMinute } from "alto-ui/use-minute";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { callDirect } from "../../shared/direct";
+import { callDirect, problemOf, type Problem } from "../../shared/direct";
+import { ProblemButton } from "../../shared/problem-button";
 import type { InnerMessage, Kept, Late, MailBody, MailMessage, MailPart, MailSummary } from "../backend/src/index";
 import { keptGet, keptPut } from "./kept";
 import { safeMailHtml } from "./safe-html";
@@ -30,7 +30,8 @@ const LABEL_NAMES: Record<string, string> = { IMPORTANT: "Important", STARRED: "
 
 /** One message in the list, or in a thread where the subject is already above it. */
 export function Row({ m, open, onOpen, inThread }: { m: MailSummary; open: boolean; onOpen: (row: HTMLElement) => void; inThread?: boolean }) {
-  const labels = inThread ? [] : (m.labels ?? []).map((l) => LABEL_NAMES[l]).filter(Boolean);
+  // In a thread only that one is a draft is said: unsaid, it reads as sent.
+  const labels = (m.labels ?? []).filter((l) => !inThread || l === "DRAFT").map((l) => LABEL_NAMES[l]).filter(Boolean);
   return (
     <button type="button" className="mail-row" aria-current={open} data-unread={!inThread && m.unread ? "" : undefined} onClick={(e) => onOpen(e.currentTarget)}>
       <span className="mail-sender">
@@ -225,7 +226,10 @@ function MessageBody({ message }: { message: MailMessage }) {
 
 function useMessage(worker: LiveWorker, id: string | undefined) {
   const [shown, setShown] = useState<{ id: string; message: MailMessage; late?: Late }>();
-  const [problem, setProblem] = useState<string>();
+  const [problem, setProblem] = useState<Problem>();
+  const [again, setAgain] = useState(0);
+  /** The one a press asked to read again, until that read answers. */
+  const [asked, setAsked] = useState<string>();
   useEffect(() => {
     if (!id) return;
     let live = true;
@@ -234,20 +238,23 @@ function useMessage(worker: LiveWorker, id: string | undefined) {
     callDirect<Kept<{ message: MailMessage; late?: Late }>>(worker, "message", id)
       .then((r) => {
         if (!live) return;
+        setAsked(undefined);
         setShown({ id, message: r.message, ...(r.late && { late: r.late }) });
         void keptPut(worker.id, `message:${id}`, { message: r.message });
       })
-      .catch((e) => live && setProblem(errorText(e)));
+      .catch((e) => live && (setAsked(undefined), setProblem(problemOf(e))));
     return () => {
       live = false;
     };
-  }, [worker, id]);
-  return { message: shown?.id === id ? shown : undefined, problem };
+  }, [worker, id, again]);
+  // The line goes at the press, so a second one can't send the read twice.
+  const retry = () => (setProblem(undefined), setAsked(id), setAgain((n) => n + 1));
+  return { message: shown?.id === id ? shown : undefined, problem, reading: asked === id, retry };
 }
 
 export function Reader({ worker, id, onOpen, onBack }: { worker: LiveWorker; id: string; onOpen: (id: string) => void; onBack: () => void }) {
   useMinute();
-  const { message: shown, problem } = useMessage(worker, id);
+  const { message: shown, problem, reading, retry } = useMessage(worker, id);
   const m = shown?.message;
   const page = useRef<HTMLElement>(null);
   // What was pressed to open it is gone: a row of the list, where there is room for one of the two, or of the thread before.
@@ -255,8 +262,10 @@ export function Reader({ worker, id, onOpen, onBack }: { worker: LiveWorker; id:
     const at = document.activeElement;
     if (at === document.body || !at?.checkVisibility()) page.current!.focus();
   }, [id]);
-  // Nothing at all came: what is shown is this browser's copy.
-  const late = shown?.late ?? (problem ? { why: problem } : undefined);
+  // This read failed: what is shown is from before it.
+  const late = problem ? { at: shown?.late?.at, why: problem.text } : shown?.late;
+  // Pressing its row again reads nothing. The button goes with the press, so the focus moves off it first.
+  const wayOn = <ProblemButton problem={problem} onRetry={() => (page.current!.focus(), retry())} />;
   return (
     <article ref={page} tabIndex={-1} aria-label="Message" className="mail-reader">
       <div className="mail-back">
@@ -265,11 +274,17 @@ export function Reader({ worker, id, onOpen, onBack }: { worker: LiveWorker; id:
           Back
         </button>
       </div>
-      {!m && <p role={problem ? "alert" : undefined} className="mail-status">{problem ?? "Opening…"}</p>}
+      {!m && (
+        <div className="mail-status">
+          <p role={problem ? "alert" : undefined}>{problem?.text ?? "Opening…"}</p>
+          {problem && wayOn}
+        </div>
+      )}
       {m && (
         <>
           <h2>{m.subject || "(No subject)"}</h2>
           <div className="mail-meta">
+            {m.labels?.includes("DRAFT") && <p>Draft, not sent</p>}
             <p className="mail-from">{m.from}</p>
             {m.to && <p>To {m.to}</p>}
             {m.cc && <p>Cc {m.cc}</p>}
@@ -287,10 +302,19 @@ export function Reader({ worker, id, onOpen, onBack }: { worker: LiveWorker; id:
             </p>
           </div>
           <MessageBody key={m.id} message={m} />
-          {(m.thread.length > 1 || late) && (
+          {(m.thread.length > 1 || late || reading) && (
             <section className="mail-thread">
               <h3>This thread{m.thread.length > 1 && ` (${m.thread.length})`}</h3>
-              {late && <ErrorLine>{late.at ? `Last updated ${ago(late.at)}. ` : "It may have more messages. "}{late.why}</ErrorLine>}
+              {reading ? (
+                <p className="mail-meta">Opening…</p>
+              ) : (
+                late && (
+                  <>
+                    <ErrorLine>{late.at ? `Last updated ${ago(late.at)}. ` : "It may have more messages. "}{late.why}</ErrorLine>
+                    {wayOn}
+                  </>
+                )
+              )}
               {m.thread.length > 1 && (
                 <div className="card">
                   {m.thread.map((t) => <Row key={t.id} m={t} inThread open={t.id === m.id} onOpen={() => t.id !== m.id && onOpen(t.id)} />)}

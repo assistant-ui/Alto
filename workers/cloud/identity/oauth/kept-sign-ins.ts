@@ -70,10 +70,11 @@ const PROVIDER_MS = 15_000;
 const PROVIDER_BYTES = 65_536;
 
 /**
- * Refusals of a renewal that waiting doesn't end, besides invalid_grant (RFC 6749, 5.2; the last two are GitHub's). Most
- * are about the client, which its publisher may repair, so the sign-in is kept.
+ * Refusals of the app's client that waiting doesn't end (RFC 6749, 5.2; the last is GitHub's). Its publisher may repair
+ * it, so a sign-in whose renewal is refused for one is kept. A new sign-in may be refused for them too: state()'s error
+ * says "refused" of both.
  */
-const REFUSED = new Set<unknown>(["invalid_client", "unauthorized_client", "incorrect_client_credentials", "bad_refresh_token"]);
+const REFUSED = new Set<unknown>(["invalid_client", "unauthorized_client", "incorrect_client_credentials"]);
 
 const b64url = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 const unb64url = (text: string) => Uint8Array.from(atob(text.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
@@ -124,7 +125,7 @@ export function keptSignIns(host: SignInHost) {
     return (await open(key, `sign-in:${name}`, row.value)) as T | undefined;
   };
   const drop = (name: string) => host.rows.delete(name);
-  const keyOf = (def: OAuthDefinition) => `${def.token}\n${def.clientId}`;
+  const keyOf = (def: OAuthDefinition) => `${def.token}\n${def.clientId}${def.account ? `\n${def.account}` : ""}`;
   const checked = (raw: unknown): OAuthDefinition => {
     const def = oauthDefinition(raw);
     if (typeof def === "string") throw new Refused(`oauth: ${def}`);
@@ -146,7 +147,8 @@ export function keptSignIns(host: SignInHost) {
   const fresh = (t: Tokens) => typeof t.expires !== "number" || t.expires - 60_000 > Date.now();
   // The sign-in, when it is this client's, at this token URL, with every scope def asks for, and still good for a token:
   // one that ran out with nothing to renew it is none, for token() and state() alike. One that can be renewed stays,
-  // whatever its provider answers but invalid_grant (state() says signed-out of one it refused, see REFUSED).
+  // whatever its provider answers but that it is over (invalid_grant, GitHub's bad_refresh_token). Of one it refused,
+  // state() says signed-out (see REFUSED).
   const tokensOf = async (def: OAuthDefinition, client: Client | undefined): Promise<Tokens | undefined> => {
     const t = await get<Tokens>(`tokens:${keyOf(def)}`);
     if (!t || !client || t.client !== client.id || t.token !== def.token) return undefined;
@@ -225,15 +227,16 @@ export function keptSignIns(host: SignInHost) {
     const flows = host.rows.names("flow:").map((name) => ({ name, at: host.rows.get(name)?.at ?? 0 })).sort((a, b) => b.at - a.at);
     for (const [i, f] of flows.entries()) if (i >= MOST_FLOWS - 1 || f.at < Date.now() - OAUTH_FLOW_MS) drop(f.name);
   };
-  const state = async (raw: unknown): Promise<{ status: "needs-client" } | { status: "signed-in" } | { status: "signed-out"; own: boolean; error?: string }> => {
+  const state = async (raw: unknown): Promise<{ status: "needs-client"; account?: string } | { status: "signed-in"; account?: string } | { status: "signed-out"; account?: string; own: boolean; error?: string; kept?: true }> => {
     const def = checked(raw);
     const client = await clientOf(def);
-    if (!client) return { status: "needs-client" };
+    const account = def.account ? { account: def.account } : {};
+    if (!client) return { status: "needs-client", ...account };
     const t = await tokensOf(def, client);
-    if (t && !t.refused) return { status: "signed-in" };
+    if (t && !t.refused) return { status: "signed-in", ...account };
     const error = await get<string>(`error:${keyOf(def)}`);
     if (error) drop(`error:${keyOf(def)}`);
-    return { status: "signed-out", own: client.own, ...(typeof error === "string" ? { error } : {}) };
+    return { status: "signed-out", ...account, own: client.own, ...(typeof error === "string" ? { error } : t ? { error: "refused" } : {}), ...(t ? { kept: true } : {}) };
   };
   const expiry = (answer: Record<string, unknown>) => (typeof answer.expires_in === "number" ? { expires: Date.now() + answer.expires_in * 1000 } : {});
   const tokenOf = async (def: OAuthDefinition): Promise<string | undefined> => {
@@ -257,7 +260,7 @@ export function keptSignIns(host: SignInHost) {
         const name = `tokens:${k}`;
         const row = host.rows.get(name);
         if ((await get<Tokens>(name))?.refresh !== now.refresh) return undefined;
-        // Sealing waits too: only over the row just read.
+        // Reading and sealing wait too: only the row just read is written over or dropped.
         const keep = async (t: Tokens) => {
           const value = await seal(name, t);
           if (host.rows.get(name)?.value !== row?.value) return false;
@@ -265,8 +268,8 @@ export function keptSignIns(host: SignInHost) {
           return true;
         };
         if (!ok || typeof answer.access_token !== "string") {
-          if (answer.error === "invalid_grant") {
-            drop(name);
+          if (answer.error === "invalid_grant" || answer.error === "bad_refresh_token") {
+            if (host.rows.get(name)?.value === row?.value) drop(name);
             return undefined;
           }
           if (REFUSED.has(answer.error)) {
@@ -322,7 +325,7 @@ export function keptSignIns(host: SignInHost) {
       const client = await clientOf(def);
       if (!client || client.id !== flow.client || typeof input.code !== "string") return fail("failed");
       const { ok, answer } = await exchange(def, client, { grant_type: "authorization_code", code: input.code, redirect_uri: flow.redirect, code_verifier: flow.verifier }).catch(() => ({ ok: false, answer: {} as Record<string, unknown> }));
-      if (!ok || typeof answer.access_token !== "string") return fail("failed");
+      if (!ok || typeof answer.access_token !== "string") return fail(REFUSED.has(answer.error) ? "refused" : "failed");
       // Not compared as written, because each provider writes what it gave in its own way: GitHub with commas between,
       // Microsoft in its own capitals and without offline_access (a refresh token says it was given), Google with URLs for
       // email and profile. Both sides are split alike: an app may hold a comma list in one entry, as Slack wants it.
@@ -353,6 +356,18 @@ export function keptSignIns(host: SignInHost) {
       drop(`tokens:${keyOf(def)}`);
       drop(`error:${keyOf(def)}`);
       if (t && def.revoke) await revoke(def.revoke, t);
+    },
+    /**
+     * The client is forgotten: every sign-in with it goes, whatever its account, and is ended where its row says
+     * (revokeOf). One that stayed would be signed in again as the same client is given another time.
+     */
+    async signOutClient(raw: unknown): Promise<void> {
+      const { account: _, ...def } = checked(raw);
+      const mine = (kind: string) => host.rows.names(`${kind}:${keyOf(def)}`).filter((name) => name === `${kind}:${keyOf(def)}` || name.startsWith(`${kind}:${keyOf(def)}\n`));
+      for (const name of mine("error")) drop(name);
+      const kept = await Promise.all(mine("tokens").map(async (name) => ({ name, t: await get<Tokens>(name) })));
+      for (const { name } of kept) drop(name);
+      await Promise.all(kept.map(({ t }) => t && revokeOf(t)).map((url, i) => url && revoke(url, kept[i]!.t!)));
     },
     /**
      * Every sign-in of the file, which is being deleted: no app names them, so each is ended where its row says (revokeOf). A row goes only once

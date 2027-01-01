@@ -72,7 +72,7 @@ export function Explore() {
       {/* Until it is known which apps are here, each has a +. The docs and the texts list none. */}
       {path === STORE_PATH && (status === "loading" || store?.coming) && <Loads />}
       <PictureOf value={pictureOf}>
-        <ExplorePage catalog={{ member, toHome: (app) => void toHome(app), adding, needsAccount: setWanted, store, menu: store && { open: menu?.app.did, show: (app, button) => setMenu({ app, button }) }, detailed: opened ? info.did : undefined, details: (app) => show({ did: app.did, app }) }} />
+        <ExplorePage catalog={{ member, guest: status === "signed-out", toHome: (app) => void toHome(app), adding, needsAccount: setWanted, store, menu: store && { open: menu?.app.did, show: (app, button) => setMenu({ app, button }) }, detailed: opened ? info.did : undefined, details: (app) => show({ did: app.did, app }) }} />
       </PictureOf>
       <BesidePage name="explore-app" title="Info" label={info?.app?.name ?? "App"} open={opened} onClose={close} onOpen={() => info && show(info)}>
         {info && (

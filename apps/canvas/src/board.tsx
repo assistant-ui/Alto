@@ -54,8 +54,9 @@ export type Actions = {
 const elsewhere = (target: EventTarget | null) => target instanceof Element && !!target.closest("input, textarea, [contenteditable], [role='menu'], [role='dialog'], [popover], .panel");
 
 const NOBODY: readonly Other[] = [];
+const NONE: Toast[] = [];
 
-export function Board({ state, send, canEdit, connection, pictures, keepPicture, pictureMax, begun, movingOut, here, peers = NOBODY, onPresence, onShare, note, onCloseNote }: {
+export function Board({ state, send, canEdit, connection, pictures, keepPicture, pictureMax, begun, guest, movingOut, here, peers = NOBODY, onPresence, onShare, note, kept = NONE, onCloseNote }: {
   state: State;
   send: Send;
   canEdit: boolean;
@@ -67,6 +68,8 @@ export function Board({ state, send, canEdit, connection, pictures, keepPicture,
   pictureMax?: number;
   /** Whether anybody changed the board yet, for one that isn't made before that (alto-ui/begun): drawing it is no change. */
   begun?: () => boolean;
+  /** Whether what is made here is a draft for somebody without an account: said on the empty board. */
+  guest?: boolean;
   /** Whether the board is on its way out of this browser (alto-ui/move-in): words still being typed then wait until they are done. */
   movingOut?: () => boolean;
   /** How many have the board open by its link, this page among them: said in the bar once there are others. */
@@ -79,6 +82,8 @@ export function Board({ state, send, canEdit, connection, pictures, keepPicture,
   onShare: () => Promise<unknown>;
   /** What the page itself has to say, with the board's own messages, and what closing one does (its id). */
   note?: Toast;
+  /** What came of changes a page before this one made (useKeepUnsent). */
+  kept?: Toast[];
   onCloseNote?: (id: number) => void;
 }) {
   const { items, settings } = state;
@@ -337,8 +342,8 @@ export function Board({ state, send, canEdit, connection, pictures, keepPicture,
 
   // While it goes on a toast says so, with Stop, and no other message takes its place. Undoing the board stops it too (undo).
   const shownToasts = useMemo<Toast[]>(
-    () => [...(ai.isMaking ? [{ id: 0, text: "Drawing your board…", busy: true, action: { label: "Stop", run: () => ai.stopMaking() } }] : []), ...(note ? [note] : []), ...removed.toasts, ...toasts],
-    [ai.isMaking, ai.stopMaking, note, removed.toasts, toasts],
+    () => [...(ai.isMaking ? [{ id: 0, text: "Drawing your board…", busy: true, action: { label: "Stop", run: () => ai.stopMaking() } }] : []), ...(note ? [note] : []), ...kept, ...removed.toasts, ...toasts],
+    [ai.isMaking, ai.stopMaking, note, kept, removed.toasts, toasts],
   );
 
   // The keyboard
@@ -447,7 +452,7 @@ export function Board({ state, send, canEdit, connection, pictures, keepPicture,
       >
         <Stage items={shown} parts={ai.drawing.parts} peers={peers} agent={ai.drawing.cursor} mine={mine} view={view} picked={sel} editing={editing} faint={faint} ready={fonts} pictures={pictures} onText={onText} onLong={onLong} onFit={onFit} canEdit={canEdit && tool === "select"} band={band} guides={guides} joining={joining} quiet={busy} />
       </div>
-      {!items.length && !draft && !ai.isMaking && <p className="alone cv-blank">{canEdit ? <span>Pick a tool below and draw<span className="by-mouse">, or drop a picture in</span>.</span> : "Nothing on this board yet."}</p>}
+      {!items.length && !draft && !ai.isMaking && <p className="alone cv-blank">{canEdit ? <span>Pick a tool below and draw<span className="by-mouse">, or drop a picture in</span>.</span> : "Nothing on this board yet."}{canEdit && guest && <span>Without an account it’s a draft, deleted 24 hours after it was last open.</span>}</p>}
 
       <TopBar
         narrow={narrow}

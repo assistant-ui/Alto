@@ -259,7 +259,7 @@ function Images({ worker }: { worker: LiveWorker }) {
                           resolve: (thread, resolved) => void run(() => commands.resolve(thread, resolved)),
                           react: (thread, note, emoji, on) => void run(() => commands.react(thread, note, emoji, on)),
                           edit: (thread, note, text) => void run(() => commands.edit(thread, note, text)),
-                          drop: (thread, note) => void run(() => commands.drop(thread, note)),
+                          drop: (thread, note, saw) => void run(() => commands.drop(thread, note, saw)),
                         }
                       : undefined
                   }

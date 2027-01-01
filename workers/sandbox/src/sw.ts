@@ -342,8 +342,20 @@ async function inBundle(path: string): Promise<boolean> {
   }
 }
 
-self.addEventListener("install", () => {
+// A sealed copy has this one service worker. The app could register it a second time, for a part of the address, and Chrome would let
+// that one out later, as nothing puts a fresh one in its place (sealed). Every other script is refused it by the server (api.ts).
+if (SEALED && self.registration.scope !== `${self.location.origin}/`) throw new Error("A sealed copy has one service worker, for its whole address.");
+
+self.addEventListener("install", (event: ExtendableEvent & { addRoutes?(rules: object[]): Promise<void> }) => {
   void self.skipWaiting();
+  // So that a page's last save or beacon gets out in Chrome: a request to a host the fetch listener doesn't answer for goes
+  // to the network without asking this worker. Asked, Chrome has the page send it once this worker has declined it, and a
+  // page that goes is gone by then, always so where this worker has to start first. Not in other browsers: they lose none,
+  // and with these routes WebKit asks a server for preflights that it skips without. A companion origin's listener answers
+  // for the app's address, and for no model calls. A sealed copy reaches no other server, so it gets none.
+  if (SEALED || !self.navigator.userAgent.includes("Chrome/")) return;
+  const answered = [self.location.hostname, APP_ORIGIN ? new URL(APP_ORIGIN).hostname : AI_GATEWAY_HOST].map((hostname) => ({ condition: { urlPattern: new URLPattern({ hostname }) }, source: "fetch-event" }));
+  void event.addRoutes?.([...answered, { condition: { urlPattern: new URLPattern({}) }, source: "network" }]).catch(() => {});
 });
 
 self.addEventListener("activate", (event) => {
@@ -356,15 +368,23 @@ self.addEventListener("activate", (event) => {
 
 /** Whether this worker is held to its address too (sealed.ts): asked each time it starts, before its first page, and again while it is unsure. */
 let workerHold: Promise<Hold> | undefined;
-/** A sealed copy's answer, whichever of the paths below it comes from: under the seal, or none where a worker isn't held. */
+/**
+ * A sealed copy's answer, whichever of the paths below it comes from: under the seal, or none where a worker isn't held. One that
+ * couldn't look says so to the page around it, in the boot page's place. One that got out goes: Chrome 159 holds a worker only while
+ * it keeps the registration in memory, and not one it read back from the disk. The boot page is then loaded again, from the server, and
+ * registers a fresh one. By a refresh: a page around it that has a Connection-Allowlist of its own stops a redirect.
+ */
 async function sealed(event: FetchEvent, given: Response | PromiseLike<Response>): Promise<Response> {
   const res = await given;
   if (event.request.mode === "navigate") {
     const hold = await (workerHold ??= stopped());
     if (hold !== "held") {
       if (hold === "unsure") workerHold = undefined;
-      const says = hold === "open" ? "This browser doesn't keep this app from other servers, so it isn't opened.\n" : "Whether this browser keeps this app from other servers couldn't be checked, so it isn't opened. Check the connection and try again.\n";
-      return new Response(says, { status: hold === "open" ? 403 : 503, headers: seal(new Headers({ "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" })) });
+      const boot = new URL(event.request.url).pathname === BOOT_PATH;
+      let says = hold === "open" ? "This browser doesn't keep this app from other servers, so it isn't opened." : "Whether this browser keeps this app from other servers couldn't be checked, so it isn't opened. Check the connection and try again.";
+      if (boot && hold === "unsure") says += `<script>parent.postMessage(${JSON.stringify({ type: "alto:error", message: says, code: "network-not-checked" })}, "*")</script>`;
+      if (boot && hold === "open" && (await self.registration.unregister())) says = '<meta http-equiv="refresh" content="0">';
+      return new Response(says, { status: hold === "open" ? 403 : 503, headers: seal(new Headers({ "content-type": "text/html; charset=utf-8", "cache-control": "no-store" })) });
     }
   }
   if (res.type === "error") return res;

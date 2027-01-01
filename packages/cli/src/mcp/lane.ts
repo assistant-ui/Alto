@@ -1,5 +1,5 @@
 /**
- * A board's or a workspace's events lane over its MCP server, for the Board module's stream (`alto stream`, the plugin's
+ * An inbox's or a workspace's events lane over its MCP server, for the Inbox module's stream (`alto stream`, the plugin's
  * monitor, `alto channel`, the Codex and Antigravity wakes: the stream follows each lane through the client's `follow`,
  * which asks this first, registered by the front door). It hands the stream what GET events would, so every line an agent reads
  * is the same as before: the lane's own rows, in their order, from the position the stream keeps (positions/, a seq of
@@ -9,7 +9,7 @@
  *   1. It subscribes to the lane's MCP event `lane` (events/stream: every row, of every type, in the lane's order), from
  *      now. A server from before it has one event per type instead: it subscribes to each (`owner.words` aside: the
  *      stream checks the signed words on the rows themselves). Each one open is the agent hearing the lane, as
- *      its GET events stream was (the Board's presence and the workspace's listeners count them).
+ *      its GET events stream was (Inbox's presence and the workspace's listeners count them).
  *   2. Once every one is active, it reads the lane from the position with the server's `events` tool (with `open` when
  *      the stream asks for what waits): the start, then those rows, as GET events' start and replay (at most REPLAY_MAX).
  *   3. Then each row the subscriptions bring that the read didn't, in the lane's order. `lane`'s rows come in it. Over
@@ -21,7 +21,7 @@
  * subscription without it no rows, so a stream of every event gets each row once).
  *
  * Besides the stream, callToolsWith takes from here the writes the servers' tools send (callTool, after their
- * listing), the calls made at once with no listing first (callDirect: a hook's board calls, the agent's own, the agent
+ * listing), the calls made at once with no listing first (callDirect: a hook's inbox calls, the agent's own, the agent
  * inbox), and the one read of the lane with nothing to wait for (readLane: what a restarted stream missed, where a first
  * registration starts), each going the REST way where the server doesn't serve it.
  */
@@ -176,7 +176,7 @@ function decodeToolResult(name: string, result: Record<string, unknown>): unknow
 
 /**
  * One write as the server's MCP tool (callToolsWith): its result (its structured content, else its text read
- * as JSON), any answer refusing it thrown as the board's Refused (the server did nothing), or "unserved" where the
+ * as JSON), any answer refusing it thrown as the inbox's Refused (the server did nothing), or "unserved" where the
  * server has no such tool or won't take the call this large.
  */
 export async function callTool(client: BoardClient, name: string, args: Record<string, unknown>): Promise<unknown> {
@@ -192,7 +192,7 @@ export async function callTool(client: BoardClient, name: string, args: Record<s
  * one or two calls and lists nothing). "unserved" where the server is known not to serve it (no such tool, a build from
  * before; no such method; 404, 405, 501): the tool never ran, and the call goes the REST way. "unanswered" where the
  * outcome is unknown (no answer, an inconclusive status, exit.ts): it may have run, so a write is sent to the tool again
- * with its same `once` key (BoardClient.hook), never the REST way. A refusal is thrown as the board's Refused.
+ * with its same `once` key (BoardClient.hook), never the REST way. A refusal is thrown as the inbox's Refused.
  */
 export async function callDirect(client: BoardClient, name: string, args: Record<string, unknown>): Promise<unknown> {
   const body = request("tools/call", { name, arguments: args });

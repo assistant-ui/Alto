@@ -66,7 +66,10 @@ function PathField({ was, onDone }: { was?: string; onDone: (path?: string) => v
 export function FileEditor({ name, files, most, canEdit, dark, onChange, onText, onProblem }: { onText?: (path: string, text: string, from: string) => Promise<boolean>; name: string; files: SandboxFile[]; most: number; canEdit: boolean; dark: boolean; onChange: (files: SandboxFile[]) => boolean; onProblem: (text: string) => void }) {
   /** The file whose text shows: the one picked, or the page itself until one is, and again once that one is gone. */
   const [picked, setPicked] = useState<string>();
-  const open = files.find((f) => f.path === picked) ?? files.find((f) => f.path === "index.html") ?? files[0]!;
+  /** The one last shown. Until one is picked it stays while it is there: an index.html added meanwhile doesn't take the field from under the person typing. */
+  const [shown, setShown] = useState<string>();
+  const open = files.find((f) => f.path === picked) ?? files.find((f) => f.path === shown) ?? files.find((f) => f.path === "index.html") ?? files[0]!;
+  if (open.path !== shown) setShown(open.path);
   const [closed, setClosed] = useState<ReadonlySet<string>>(new Set());
   const rows = treeOf(files, closed);
   /** The file whose path is being typed again, or "" for a new one's. */

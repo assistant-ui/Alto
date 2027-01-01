@@ -9,6 +9,7 @@
 import { getApp, listApps } from "../../apps/records/store";
 import type { InstalledApp } from "../../apps/records/model";
 import { CLOUD, CLOUD_NAME, parseLiveWorkerId } from "../../../../../packages/protocol/src/live-workers";
+import { hostsToList } from "../../runtime/live-workers/saved-hosts";
 import { askHostsAgain, liveWorkerHosts, defaultLiveWorkerHost, type LiveWorkerEntry, type Sending } from "../../runtime/live-workers/hosts";
 import { backendApp } from "../../runtime/backend/app";
 import { onPersonHere, personHere } from "../../account/person-here";
@@ -299,7 +300,7 @@ export async function newableApps(now: (apps: InstalledApp[]) => void): Promise<
 
 /** Whether New can make a file on a host here: signed in to the cloud, or to another host. */
 export async function canMakeOnHosts(): Promise<boolean> {
-  return liveWorkerHosts().length > 0 || (await loadAccount()).status === "signed-in";
+  return (await hostsToList()).length > 0 || (await loadAccount()).status === "signed-in";
 }
 
 /**
@@ -327,7 +328,7 @@ export const accountNeeded = (app: Pick<InstalledApp, "name">) =>
   liveWorkerHosts().length ? `${app.name} needs an ${CLOUD_NAME} account for this.` : `${app.name} keeps its files in your account. Sign in or create one.`;
 
 /** Whether the person has nowhere to have a file but this device: no account and no host. */
-export const noHosts = async (): Promise<boolean> => !liveWorkerHosts().length && (await loadAccount()).status === "signed-out";
+export const noHosts = async (): Promise<boolean> => !(await hostsToList()).length && (await loadAccount()).status === "signed-out";
 
 /** The dialogs are of hosts' files alone: with none there is nothing in them, and the app hears why (the sandbox tells the person). */
 async function mustHaveHosts(app: InstalledApp) {

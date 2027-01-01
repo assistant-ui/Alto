@@ -54,10 +54,10 @@ export function appPathIn(pathname: string, search: string, hash: string): strin
 }
 
 type ShellLocation = { pathname: string; search: string; hash: string; state: unknown };
-type Page = { path: string; state: unknown; doc?: string };
+type Page = { path: string; state: unknown; doc?: string; entry?: string };
 
 /**
- * A frame always has a load id. Null means a refused path, undefined means no report yet.
+ * A frame always has a load id and is on an entry. Null means a refused path, undefined means no report yet.
  */
 export type AppPlace = Required<Page> | null | undefined;
 
@@ -67,16 +67,46 @@ export type AppPlace = Required<Page> | null | undefined;
  * app's path, its own history state, and which load of the app's pages it is on (`doc`): steps on one load move the page
  * that is there (popstate), a step on another loads its page. The shell owns an app's history (alto:own-history), so Back and
  * Forward reach the page from this even after the app's frame is gone (a hibernated tab) and opens again.
+ * `entry`: which entry of the app's own history that is. Several steps show one entry where the person went elsewhere or
+ * the app beside took a step, and the app may replace its page meanwhile. Only the step that shows can be written, so the
+ * others hold an older copy: `newest` has the page.
  */
 export type PageStep = Page & { id: string };
 
-/** The page a history step's state (react-router's location.state) records for file `id`, its path cleaned. */
+/** The page each entry is on now, for the 200 told of last. Kept for this window over a load of Alto (navigation.ts). One without a `state` had one that isn't kept. */
+const newest = new Map<string, Omit<Page, "state"> & { state?: unknown }>();
+
+/** JSON holds it as it is: no Date or Map, say. */
+const plain = (v: unknown): boolean => typeof v !== "object" || v === null || ((Array.isArray(v) || Object.getPrototypeOf(v) === Object.prototype) && Object.values(v).every(plain));
+const STATE_MAX = 5_000;
+/** Those pages for the window's storage, and back from it. */
+export const pagesToKeep = () =>
+  [...newest.values()].map(({ state, ...page }) => {
+    try {
+      return JSON.stringify(state).length <= STATE_MAX && plain(state) ? { ...page, state } : page;
+    } catch {
+      return page;
+    }
+  });
+export const bringPages = (kept: unknown): void => void (Array.isArray(kept) && kept.forEach((page) => typeof page?.entry === "string" && newest.set(page.entry, page)));
+
+/** The app is on `page`: every step that shows its entry names this one from now on. */
+export function keepPage(page: Required<Page>): void {
+  newest.delete(page.entry);
+  newest.set(page.entry, page);
+  if (newest.size > 200) newest.delete(newest.keys().next().value!);
+}
+
+/** The page of file `id` a history step's state (react-router's location.state) records, as its entry is now, its path cleaned. */
 export function pageStep(state: unknown, id: string): PageStep | undefined {
   const pages = state as { appPage?: Partial<PageStep>; sidePage?: Partial<PageStep> } | null;
-  const page = [pages?.appPage, pages?.sidePage].find((p) => p?.id === id);
-  if (!page) return undefined;
+  const recorded = [pages?.appPage, pages?.sidePage].find((p) => p?.id === id);
+  if (!recorded) return undefined;
+  const now = newest.get(recorded.entry ?? "");
+  // Without its state, a page is only another one than the step's: never the step's state with it.
+  const page = now && ("state" in now || now.path !== recorded.path) ? now : recorded;
   const path = cleanAppPath(page.path);
-  return path === undefined ? undefined : { id, path, state: page.state ?? null, ...(typeof page.doc === "string" && { doc: page.doc }) };
+  return path === undefined ? undefined : { id, path, state: page.state ?? null, ...(typeof page.doc === "string" && { doc: page.doc }), ...(typeof page.entry === "string" && { entry: page.entry }) };
 }
 
 /**
@@ -88,14 +118,15 @@ export function pageAt(id: string, url: ShellLocation): Page | undefined {
 }
 
 function mainPage(url: ShellLocation, step: PageStep | undefined): Page | undefined {
-  if (step) return { path: step.path, state: step.state, doc: step.doc };
+  if (step) return step;
   const path = appPathIn(url.pathname, url.search, url.hash);
   return path === undefined ? undefined : { path, state: null };
 }
 
 /**
  * Where a step of the shell's history moves the app that is on `now`: the step's page and state; null when the app is
- * there already; undefined when the step names no page (pageAt). A step the shell recorded counts its state too, so
+ * there already, on the step's entry or on a page just like it; undefined when the step names no page (pageAt). A step
+ * the shell recorded counts its state too, so
  * Back over a step that changed only the app's state (a modal, router state) or dropped a hash still moves the app.
  * `side`: the app is in the side window, whose page the URL doesn't name.
  */
@@ -103,6 +134,7 @@ export function moveFor(id: string, url: ShellLocation, now: Page, side = false)
   const recorded = pageStep(url.state, id);
   const wanted = side ? recorded : mainPage(url, recorded);
   if (wanted === undefined) return undefined;
+  if (wanted.entry && wanted.entry === now.entry) return null;
   if (wanted.path !== now.path || otherLoad(wanted, now)) return wanted;
   return !recorded || sameState(wanted.state, now.state) ? null : wanted;
 }
@@ -112,8 +144,8 @@ export function otherLoad(a: { doc?: string }, b: { doc?: string }): boolean {
   return !!a.doc && !!b.doc && a.doc !== b.doc;
 }
 
-/** Two history states alike (both came through structured clone, so JSON tells them apart well enough). */
-function sameState(a: unknown, b: unknown): boolean {
+/** Two history states alike, or two pages with theirs (both came through structured clone, so JSON tells them apart well enough). */
+export function sameState(a: unknown, b: unknown): boolean {
   if (a === b) return true;
   try {
     return JSON.stringify(a) === JSON.stringify(b);

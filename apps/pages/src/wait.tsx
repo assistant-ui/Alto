@@ -85,10 +85,10 @@ export function Wait({ shape }: { shape?: Shape }) {
                 <Skeleton width={190} height={12} />
               </p>
               {shape.details >= 40 && (
-                <div className="tags">
-                  <Skeleton width={52} height={20} radius={999} />
-                  <Skeleton width={44} height={20} radius={999} />
-                </div>
+                <p className="byline">
+                  <Skeleton width={76} height={28} radius={999} />
+                  <Skeleton width={68} height={28} radius={999} />
+                </p>
               )}
             </div>
           )}

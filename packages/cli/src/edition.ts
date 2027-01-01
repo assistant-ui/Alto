@@ -1,18 +1,7 @@
 /**
- * Which CLI runs the Board module's code: this one, the Alto CLI. The Board CLI (assistant-ui/inbox `packages/cli`)
- * runs a copy of that code with its own edition.ts, which says "board" and what asks it.
- */
-
-/** `cli` is also the command, as the CLI's own lines name it. */
-export const edition: { cli: "board" | "alto" } = { cli: "alto" };
-
-/** The Alto CLI runs this code. */
-export const alto = () => edition.cli === "alto";
-
-/**
- * The Alto CLI's own commands, the same for every app, at its top level (alto attach): each runs in the Board module
- * (cli.ts), since the Board is the one app with events, hooks and a sign-in of its own here.
- * The Board's other commands run as alto board <command>.
+ * The Alto CLI's own commands, the same for every app, at its top level (alto attach): each runs in the Inbox module
+ * (cli.ts), since Inbox is the one app with events, hooks and a sign-in of its own here.
+ * Inbox's other commands run as alto board <command>.
  */
 export const OWN = new Set(["login", "logout", "whoami", "attach", "detach", "stream", "monitor", "events", "ping", "hook", "pair", "devices", "rename", "leave", "connect", "skill", "agent", "channel", "update"]);
 

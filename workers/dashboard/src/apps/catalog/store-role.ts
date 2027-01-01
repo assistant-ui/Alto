@@ -27,7 +27,7 @@ const OWN_PAGE = { ...STORE, ours: true };
  * `ours`: Explore, Alto's own, whose name is a word like any other; a picked app's is a name.
  */
 export function useStorePlace(): { name: string; icon: string | undefined; appKey: string; did?: string; ours: boolean } {
-  const holder = storeRole.use();
+  const holder = storeRole.useShown();
   if (!holder) return OWN_PAGE;
   // Explore isn't here before its first open: it has the same picture as the page's icon.
   return { name: holder.name, did: holder.did, ours: !!holder.own, ...(holder.app && !holder.own ? { icon: holder.app.icon, appKey: holder.app.key } : { icon: STORE.icon, appKey: STORE.appKey }) };

@@ -13,6 +13,19 @@ import type { Kept } from "../text/lay";
  */
 type Instead<Id> = { key: string; notice: number; by: number; sent?: string; adding?: Promise<Id>; made?: Id; words?: string };
 
+/** Notes that hand somebody their words back. The page shows `toasts`, each until it is closed. */
+export function useWordNotes() {
+  const [toasts, setToasts] = useState<Toast[]>([]);
+  /** Says it, with `words` to copy. Said again under the same `id`, it takes the place of the first. */
+  const say = (said: Omit<Toast, "id">, words?: string, id = Math.random()) => {
+    const put = (toast: Omit<Toast, "id">) => setToasts((all) => [...all.filter((t) => t.id !== id), { ...toast, id }]);
+    // Pressed, the notice closes: where the copy fails it comes back.
+    const whole: Omit<Toast, "id"> = words ? { ...said, action: { label: "Copy your words", run: () => void copyText(words).then(() => put({ text: "Copied", good: true }), () => put(whole)) } } : said;
+    put(whole);
+  };
+  return { toasts, say, close: (id: number) => setToasts((all) => all.filter((t) => t.id !== id)) };
+}
+
 /**
  * `thing`: what the page calls one. `change` writes in one, refused as "not-found" where it is gone; `add` makes the new
  * one with the words and answers its id: tried again under the same `key`, it isn't added twice. `has`: whether the page
@@ -22,15 +35,8 @@ export function useRemovedWords<T extends { id: string | number }>(
   thing: string,
   { change, add, has = () => true }: { change: (id: T["id"], text: string, from: string) => Promise<unknown>; add: (gone: T, text: string, key: string) => Promise<T["id"]>; has?: (id: T["id"]) => boolean },
 ) {
-  const [toasts, setToasts] = useState<Toast[]>([]);
+  const { toasts, say, close } = useWordNotes();
   const [at] = useState(() => ({ taken: new Set<T["id"]>(), saves: 0, sent: new Map<T["id"], string>(), instead: new Map<T["id"], Instead<T["id"]>>() }));
-  /** Says it, with `words` to copy. Said again under the same `id`, it takes the place of the first. */
-  const say = (said: Omit<Toast, "id">, words?: string, id = Math.random()) => {
-    const put = (toast: Omit<Toast, "id">) => setToasts((all) => [...all.filter((t) => t.id !== id), { ...toast, id }]);
-    // Pressed, the notice closes: where the copy fails it comes back.
-    const whole: Omit<Toast, "id"> = words ? { ...said, action: { label: "Copy your words", run: () => void copyText(words).then(() => put({ text: "Copied", good: true }), () => put(whole)) } } : said;
-    put(whole);
-  };
   const write = async (one: T, text: string, from: string): Promise<Kept> => {
     const by = ++at.saves;
     // The save that sent the words these were changed from isn't answered, so they may not be in the file.
@@ -82,7 +88,7 @@ export function useRemovedWords<T extends { id: string | number }>(
   return {
     toasts,
     say,
-    close: (id: number) => setToasts((all) => all.filter((t) => t.id !== id)),
+    close,
     write,
     /** Removes one from this page: words still on their way to it go with it. */
     take: async (id: T["id"], remove: () => Promise<unknown>) => {

@@ -1,26 +1,26 @@
 /**
  * `board redact <message id> --text-file <path | ->` (AUI-374): a secret pasted into a message by mistake, out of every
- * copy the board (or the workspace, for a session's message) keeps. The secret is read from a file or stdin, never the
+ * copy the inbox (or the workspace, for a session's message) keeps. The secret is read from a file or stdin, never the
  * command line (argv is in the shell's history and every process listing), and is never printed: what comes back is
  * where, and how many copies went.
  *
- * Where the message is: each place is asked first with no text (`check`), the workspace first (a session's message),
- * then each attached board; the secret goes only to the place that has the message, never to the others.
- * `--board <PREFIX>` asks that board alone; `--board TRIAGE` the workspace alone.
+ * The caller names the inbox: `--board <PREFIX>` (one attached here or linked in the workspace), `--board TRIAGE` the
+ * workspace, for a session's message. It is never searched for: any inbox could say that it has the message, and would
+ * get the secret. The named one is asked with no text first (`check`), so a wrong name sends the secret nowhere.
  */
 import { readFileSync } from "node:fs";
 import { Usage } from "./args.ts";
 import type { Attached } from "./boards.ts";
 import { Refused } from "./client.ts";
 import { TRIAGE_LANE } from "./triage.ts";
-import { firstPlace, placesFor } from "./places.ts";
+import { placeName, placesNamed, type Linked } from "./places.ts";
 import type { WorkspaceClient } from "./workspace.ts";
 
-/** The shortest and longest secret a board takes out (board-threads lib/redact.ts MIN_SECRET, MAX_SECRET). */
+/** The shortest and longest secret an inbox takes out (board-threads lib/redact.ts MIN_SECRET, MAX_SECRET). */
 const MIN_SECRET = 8;
 const MAX_SECRET = 4096;
 
-/** A place a message may be: a board (message.redact) or the workspace (session.redact). */
+/** A place a message may be: an inbox (message.redact) or the workspace (session.redact). */
 type RedactPlace =
   | { kind: "board"; prefix: string; client: Pick<Attached["client"], "command"> }
   | { kind: "workspace"; prefix: typeof TRIAGE_LANE; client: Pick<WorkspaceClient, "sessionCommand"> };
@@ -29,7 +29,7 @@ export type Redacted = { place: string; message: string; task?: string; session?
 
 /**
  * The secret, from `path` (`-`: stdin): one trailing line break dropped (a file's, an `echo`'s). Checked for length
- * here so a wrong file is refused before anything is sent; the board checks again.
+ * here so a wrong file is refused before anything is sent; the inbox checks again.
  */
 export function readSecret(path: string, read: (path: string | 0) => string = (p) => readFileSync(p, "utf8")): string {
   let text: string;
@@ -44,45 +44,30 @@ export function readSecret(path: string, read: (path: string | 0) => string = (p
   return secret;
 }
 
-/** The places to ask, in order, for `--board` (or none) over what is attached here. */
-export function redactPlaces(wanted: string | undefined, boards: Attached[], workspace: WorkspaceClient | undefined): RedactPlace[] {
-  const own: RedactPlace | undefined = workspace && { kind: "workspace", prefix: TRIAGE_LANE, client: workspace };
-  return placesFor(wanted, boards, own, (b): RedactPlace => ({ kind: "board", prefix: b.prefix, client: b.client }));
-}
-
-/** Not there: no such message (a board's not_found, a workspace's no-message). */
+/** Not there: no such message (an inbox's not_found, a workspace's no-message). */
 const notThere = (error: unknown) => error instanceof Refused && (error.code === "not_found" || error.code === "no-message");
 
-/** Where the message is: the first place whose check finds it. */
-async function locate(id: string, places: RedactPlace[]): Promise<{ place: RedactPlace; task?: string; session?: string }> {
-  const r = await firstPlace(places, async (place): Promise<{ task?: string; session?: string }> => {
-    if (place.kind === "workspace") {
-      const answer = await place.client.sessionCommand("session.redact", { id, check: true });
-      return answer.message?.session ? { session: answer.message.session } : {};
-    }
-    const { value } = await place.client.command<{ message: string; task: string }>("message.redact", { message: id, check: true });
-    return { task: value.task };
-  }, notThere);
-  if (r.found) return { place: r.found.place, ...r.found.value };
-  const failed = r.failed.map((f) => ({ prefix: f.place.prefix, error: f.error }));
-  const where = places.map((p) => (p.kind === "workspace" ? "your workspace" : p.prefix)).join(", ");
-  if (failed.length) throw new Error(`No message ${id} found in ${where}; ${failed.map((f) => `${f.prefix} couldn't be asked (${f.error instanceof Error ? f.error.message : String(f.error)})`).join("; ")}. Nothing was sent.`);
-  throw new Refused({ code: "not_found", status: 404, message: `No message ${id} in ${where}. Nothing was sent.` });
-}
-
-/** Takes the secret out where the message is; the answer names the place and the counts, never the secret. */
-export async function redact(id: string, secret: string, places: RedactPlace[]): Promise<Redacted> {
-  const { place, task, session } = await locate(id, places);
-  if (place.kind === "workspace") {
-    const r = await place.client.sessionCommand("session.redact", { id, text: secret });
-    return { place: TRIAGE_LANE, message: r.message?.id ?? id, ...((r.message?.session ?? session) && { session: r.message?.session ?? session }), messages: r.redacted?.messages ?? 0, copies: r.redacted?.copies ?? 0 };
+/** Takes the secret out of the message in the inbox `wanted` names; the answer gives the counts, never the secret. */
+export async function redact(id: string, secret: string, wanted: string, workspace: WorkspaceClient | undefined, linked: Linked): Promise<Redacted> {
+  const own: RedactPlace | undefined = workspace && { kind: "workspace", prefix: TRIAGE_LANE, client: workspace };
+  const [place] = await placesNamed(wanted, own, (b): RedactPlace => ({ kind: "board", prefix: b.prefix, client: b.client }), linked);
+  const absent = (error: unknown) => {
+    throw notThere(error) ? new Refused({ code: "not_found", status: 404, message: `No message ${id} in ${placeName(place!)}. Nothing was sent.` }) : error;
+  };
+  if (place!.kind === "workspace") {
+    const { client } = place!;
+    await client.sessionCommand("session.redact", { id, check: true }).catch(absent);
+    const r = await client.sessionCommand("session.redact", { id, text: secret });
+    return { place: TRIAGE_LANE, message: r.message?.id ?? id, ...(r.message?.session && { session: r.message.session }), messages: r.redacted?.messages ?? 0, copies: r.redacted?.copies ?? 0 };
   }
-  const { value } = await place.client.command<{ message: string; task: string; messages: number; copies: number }>("message.redact", { message: id, text: secret });
-  return { place: place.prefix, message: value.message, task: value.task ?? task, messages: value.messages, copies: value.copies };
+  const { client, prefix } = place!;
+  await client.command("message.redact", { message: id, check: true }).catch(absent);
+  const { value } = await client.command<{ message: string; task: string; messages: number; copies: number }>("message.redact", { message: id, text: secret });
+  return { place: prefix, message: value.message, task: value.task, messages: value.messages, copies: value.copies };
 }
 
 /** The line `board redact` prints. */
 export function redactedText(r: Redacted): string {
-  const where = r.place === TRIAGE_LANE ? `your session's thread${r.session ? ` (${r.session})` : ""}` : `${r.task ?? "the board"} on ${r.place}`;
+  const where = r.place === TRIAGE_LANE ? `your session's thread${r.session ? ` (${r.session})` : ""}` : `${r.task ?? "the inbox"} on ${r.place}`;
   return `Took the secret out of ${r.message} in ${where}: ${r.messages === 1 ? "1 message" : `${r.messages} messages`}, ${r.copies === 1 ? "1 copy" : `${r.copies} copies`} in all now read [redacted].`;
 }

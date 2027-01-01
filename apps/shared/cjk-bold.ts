@@ -1,5 +1,6 @@
 // Bold and italic next to Chinese, Japanese and Korean in marked, as alto-ui/markdown reads them (remark-cjk-friendly): in
 // **회의록(초안)**은 the marks close, though punctuation comes before them and a letter after. Only ~~ strikes.
+import { addressEnd } from "alto-ui/bare-address";
 import { Marked, Tokenizer, type MarkedExtension } from "marked";
 
 /** The wide, fullwidth and halfwidth characters of East Asian text, its punctuation included. */
@@ -38,5 +39,22 @@ export const cjkBold: MarkedExtension = {
   },
 };
 
+/** A bare address ends as in alto-ui/markdown; Forge reads one as GitHub does. As an extension: with a tokenizer's `url`, marked reads e-mail addresses another way. */
+export const cjkAddresses: MarkedExtension = {
+  extensions: [
+    {
+      name: "bareAddress",
+      level: "inline",
+      tokenizer(src) {
+        if (this.lexer.state.inLink || !/^(?:https?:|www\.)/i.test(src)) return;
+        const url = (text: string) => this.lexer["tokenizer"].url(text);
+        const raw = url(src)?.raw ?? "";
+        const end = addressEnd(raw);
+        return end < raw.length ? url(src.slice(0, end)) : undefined;
+      },
+    },
+  ],
+};
+
 /** What a Lexer of marked's takes, to read a heading's words the same way. */
-export const cjkReading = new Marked(cjkBold, { gfm: true }).defaults;
+export const cjkReading = new Marked(cjkBold, cjkAddresses, { gfm: true }).defaults;

@@ -18,7 +18,7 @@ import { canWrite, statewireFile, type AltoClaims, type FileEvents, type Sql as 
 import { useStatewireCommands, useStatewireState, type StatewireHost } from "statewire/host";
 import { useEffect, useState } from "react";
 import { useMcpEvent, useMcpServer } from "statewire/mcp";
-import { asSeen } from "alto-ui/as-seen";
+import { asSeen, leftOf } from "alto-ui/as-seen";
 import { REACTIONS } from "alto-ui/file-rules";
 import { Here, type OpenIn } from "alto-ui/here-host";
 import type { Original } from "alto-ui/original";
@@ -68,8 +68,8 @@ export type Commands = {
   comment(place: { x: number; y: number; w?: number; h?: number }, id: string, text: string, agent?: boolean, of?: string): { thread: string };
   reply(thread: string, id: string, text: string, agent?: boolean): { thread: string };
   edit(thread: string, note: string, text: string): { thread: string };
-  /** Deletes an answer, or with the first one the thread. */
-  drop(thread: string, note: string): { thread: string };
+  /** Deletes an answer, or with the first one the thread: not where somebody answered since the page saw the notes `saw` in it (alto-ui/as-seen). */
+  drop(thread: string, note: string, saw?: string[]): { thread: string };
   resolve(thread: string, resolved: boolean): { thread: string };
   react(thread: string, note: string, emoji: string, on: boolean): { thread: string };
   /** The picture as this page draws it, small, for agents to look at. */
@@ -265,7 +265,7 @@ const ImagesHost = resource((file: ImagesFile) => {
       if (words !== note.text) events.emit("commented", { thread, note: id, text: words, by: note.by }, this.caller);
       return setThread({ ...to, notes: put(to.notes, { ...note, text: words, edited: true as const }) });
     },
-    drop(thread: string, id: string) {
+    drop(thread: string, id: string, saw?: string[]) {
       mayWrite(this, "comment");
       const on = onto(edits.whose(thread));
       const to = on.threads.find((one) => one.id === thread);
@@ -274,6 +274,7 @@ const ImagesHost = resource((file: ImagesFile) => {
       if (!to || !note) return { thread };
       if (note.by.user !== this.caller.auth && !(this.caller.claims as AltoClaims).roles.includes("owner")) reject("Only who wrote a comment, and the file's owner, delete it.", "forbidden");
       if (to.notes[0]!.id !== id) return setThread({ ...to, notes: to.notes.filter((one) => one.id !== id) });
+      if (leftOf(to.notes, saw).length) reject("Someone answered since, so it stays.", "changed");
       edits.take([thread]);
       on.threads = on.threads.filter((one) => one.id !== thread);
       return { thread };

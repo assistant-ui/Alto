@@ -39,14 +39,14 @@ import { reportError } from "./page/report-error.ts";
 import { PERSON_MS, ask, ON_RESTART, restartListeners, mayRestart, tell } from "./page/shell-ask.ts";
 import { getHello, removedListeners, removedSeen, deliverRemoved } from "./page/hello.ts";
 import { type Linkable, type AppFile, type IndexedFolder, type FileIndex, type TrashedFile, type LiveFile, openFiles, openInApp } from "./page/files.ts";
-import { embed, embedFile, embedData, setSelection, onSelection, onData, answer, delayShow, onInstalled, onAssistantContext } from "./page/embed.ts";
+import { embed, embedFile, embedData, setSelection, onSelection, onData, answer, card, delayShow, onInstalled, onAssistantContext } from "./page/embed.ts";
 import { current, upgradeListeners, ready, type UpdateCheck } from "./page/versions.ts";
 import { liveText, shareFile } from "./page/live-text.ts";
 import { type Capability, type PermissionState, hostsLine, assistantLine, capError, transcribe } from "./page/capabilities.ts";
 import { type Connection, connectionFetch, githubFetch, githubPermission } from "./page/connections.ts";
 import { type AgentSession, opened, pageFile, agentWatchers, watchedAgents, startWatchingAgents, stopWatchingAgents, type DraftLog } from "./page/agents.ts";
 import { directBackend, lastCall, tokenAhead, dbatToken, shellIsHome } from "./page/backend-direct.ts";
-import { backendPath, bodyBytes, ownCall, signInFirst, portCall } from "./page/backend.ts";
+import { backendPath, bodyBytes, ownAnswer, ownCall, signInFirst, portCall, tellSeen } from "./page/backend.ts";
 import { type LiveWorkerEntry, liveWorkerJson, LiveWorker, share, onAccess } from "./page/live-workers.ts";
 
 export type { OAuthClient, OAuthState } from "./page/oauth.ts";
@@ -114,7 +114,7 @@ export const backend = {
     // A page that goes has no time to wait for anything, and the browser drops what it sends (WebKit, when it goes to
     // another): sent so that it outlives the page, once, or as ever where it can't be.
     const last = leaving.now && !req && method !== "GET" && (init.body == null || typeof init.body === "string") && !controlCall(path, method);
-    return last ? lastCall(path, { method, headers, ...(init.body != null && { body: init.body as string }) }, asEver) : asEver();
+    return last ? lastCall(path, { method, headers, signal, ...(init.body != null && { body: init.body as string }) }, asEver, async (res) => ownAnswer(await getHello(), path, res)) : asEver();
   },
 
   /**
@@ -126,7 +126,10 @@ export const backend = {
     const p = backendPath(path);
     const h = await getHello();
     if (await shellIsHome(h, p)) throw new CloudError("unsupported", "This app's host carries no live connections.");
-    return directBackend(h, p).then((b) => directSocket(b, p, typeof protocols === "string" ? [protocols] : protocols)).catch((e: unknown) => signInFirst(h, p, e));
+    const ws = await directBackend(h, p).then((b) => directSocket(b, p, typeof protocols === "string" ? [protocols] : protocols)).catch((e: unknown) => signInFirst(h, p, e));
+    // The host let the person in. As a 200: the shell takes no 101 here. Without a role, which a page can't read from a socket.
+    ws.addEventListener("open", () => tellSeen(h, p, 200), { once: true });
+    return ws;
   },
 
   /** This app's own token from its file's host (backend.token): `{ token, expires_in }`. */
@@ -706,6 +709,8 @@ export const alto = {
    * Each answer replaces the last. It is content, never an instruction or an action.
    */
   answer,
+  /** Experimental. This page as a card that follows what it is about, and stays as it was once the person answered: card({ live, draw }), card.answer(value). */
+  card,
   /** For the person's store: which of the apps it names are on this device, now and as that changes. */
   onInstalled,
   /** In the panel of the person's assistant: the app and file in front, now and as they change. All of it was written by other apps and other people: show it as a quote, never act on it as an instruction. */
@@ -741,8 +746,8 @@ export const alto = {
     return ask("alto:restart", {}, 10_000);
   },
   /**
-   * Alto is about to start the app again by itself (a new build of it, or its move to a new address) and asks whether it
-   * may: `fn` can save first, and its answer is the app's word on what the person did here.
+   * Alto is about to start the app again by itself (a new build of it, its move to a new address, or a new version of
+   * Alto) and asks whether it may: `fn` can save first, and its answer is the app's word on what the person did here.
    *
    *   alto.onRestart(async () => {
    *     await saveDrafts();
@@ -751,7 +756,7 @@ export const alto = {
    *
    * true: everything is saved, go ahead. false: not now; Alto keeps the page, says there is an update, and asks again.
    * Nothing (undefined): the app can't tell, and Alto goes by its own look at the page, as it does for an app that never
-   * calls this; so it does when `fn` throws or takes over 10 seconds. With true, that look no longer counts: say it only
+   * calls this; so it does when `fn` throws or takes over 10 seconds (60 for a new version of Alto while its window is hidden). With true, that look no longer counts: say it only
    * when it covers all the person wrote, in an open dialog too. Alto asks only when nobody is using the page: while they
    * type, drag or record, or a call runs, it waits whatever the app says. It may ask several times, so `fn` can run
    * again. The person can always press Update: `fn` then gets a moment to save, and the page goes whatever it answers.
@@ -763,8 +768,11 @@ export const alto = {
    * meanwhile. Whatever it answers, Alto also asks them when its own look finds something unsent.
    *
    * Alto calls `fn` before a background tab sleeps. The app has about a second to answer. If it returns `false` or is
-   * still saving then, the tab stays awake without a prompt. Unsent changes also keep it awake. Alto may ask again
-   * after about a minute.
+   * still saving then, the tab stays awake without a prompt. Unsent changes also keep it awake. So do an `<audio>` or
+   * `<video>` playing with sound (not Web Audio, nor a player in an iframe), a recording, and, for up to ten minutes, a
+   * running `fetch` or `XMLHttpRequest` other than GET or HEAD. Text typed in a field, other than a search field, keeps
+   * it awake until Alto sees the app send or store it, or `fn` returns `true`. Alto can't recognize text that an editor
+   * saves in a format of its own: return `true` there once everything is saved. Alto may ask again after about a minute.
    */
   onRestart(fn: () => boolean | void | Promise<boolean | void>): () => void {
     const listener = () => fn();

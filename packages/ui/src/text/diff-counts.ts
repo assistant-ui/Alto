@@ -1,7 +1,7 @@
 // What a page of many changed files knows of each before it diffs any (alto-ui/diff does that): its lines added and
-// removed (lineCounts), and whether its box starts open (openAtFirst), the one rule for Forge's commits and
-// Bakeoff's runs. No React and no diffing here, so a LiveWorker counts a commit's lines with it (Forge's
-// changesIn) without carrying either.
+// removed (lineCounter), and whether its box starts open (openAtFirst), the one rule for Forge's commits and
+// Bakeoff's runs. No React here, so a LiveWorker counts a commit's lines with it (Forge's changesIn) without carrying it.
+import { diffArrays } from "diff";
 
 /** Past this many characters of the two texts together, lineDiff doesn't try: its cheap check before its time limit. */
 const DIFF_MAX = 1024 * 1024;
@@ -16,14 +16,52 @@ export const tooLargeToDiff = (before: string, after: string) => before.length +
 const linesOf = (text: string) => (text ? text.replace(/\n$/, "").split("\n") : []);
 
 /**
+ * The most lines and characters, of both sides together, a file is counted with a diff at, and all of a change's files
+ * so counted. Sizes, not a time, so a change has the same counts each time it's opened. A diff takes time in lines
+ * times differences times line length: at the limits, with every file's lines in reverse order, it took under 0.2 s in
+ * Node.
+ */
+const COUNT_FILE_LINES = 1_800;
+const COUNT_LINES = 3_600;
+const COUNT_FILE_CHARS = 200_000;
+const COUNT_CHARS = 400_000;
+
+/**
+ * Counts the lines added and removed in each file of one change (a commit, a run), in order: as a diff does up to
+ * COUNT_FILE_LINES / COUNT_FILE_CHARS per file and COUNT_LINES / COUNT_CHARS in all, and with lineCounts past them.
+ */
+export function lineCounter(): (before: string, after: string) => { add: number; del: number } {
+  let leftLines = COUNT_LINES;
+  let leftChars = COUNT_CHARS;
+  return (before, after) => {
+    const [a, b] = [linesOf(before), linesOf(after)];
+    const lines = a.length + b.length;
+    const chars = before.length + after.length;
+    // With an empty side nothing can have moved.
+    if (!a.length || !b.length || lines > Math.min(COUNT_FILE_LINES, leftLines) || chars > Math.min(COUNT_FILE_CHARS, leftChars)) {
+      return lineCounts(a, b);
+    }
+    leftLines -= lines;
+    leftChars -= chars;
+    let add = 0;
+    let del = 0;
+    for (const part of diffArrays(a, b)) {
+      if (part.added) add += part.count;
+      else if (part.removed) del += part.count;
+    }
+    return { add, del };
+  };
+}
+
+/**
  * The lines only `after` has and only `before` has, by count: one pass over each, never a diff, so lines that moved
  * count as kept. A diff's own count matches it unless lines moved; 100 files of 3,000 lines took 45 ms in all.
  */
-export function lineCounts(before: string, after: string): { add: number; del: number } {
+function lineCounts(before: readonly string[], after: readonly string[]): { add: number; del: number } {
   const left = new Map<string, number>();
-  for (const l of linesOf(before)) left.set(l, (left.get(l) ?? 0) + 1);
+  for (const l of before) left.set(l, (left.get(l) ?? 0) + 1);
   let add = 0;
-  for (const l of linesOf(after)) {
+  for (const l of after) {
     const n = left.get(l) ?? 0;
     if (n) left.set(l, n - 1);
     else add++;

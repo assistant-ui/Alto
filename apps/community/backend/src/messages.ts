@@ -214,9 +214,10 @@ export function messageCommands({
       // nobody wrote in goes with the message it started from.
       const whole = from && (from.count === 0 || (c.forum && isAdmin(this)));
       if (m.deleted && !whole) return { deleted: id };
+      // Unlike a channel people go on writing in, also when it comes at once: held back once, it comes without `at` and goes.
+      if (whole && saw?.at !== undefined && file.store.wroteSince("thread_id", from.id, saw)) reject("Someone wrote there since, so it stays.", "changed");
       if (isLate(this, saw)) {
         if (whole && !from.count && !c.forum) unchanged(saw, `thread:${from.id}`, "Someone started a thread there since, so it stays.");
-        if (whole && file.store.wroteSince("thread_id", from.id, saw)) reject("Someone wrote there since, so it stays.", "changed");
         if (file.store.editedSince(id, saw)) reject("That message was changed since, so it stays.", "changed");
       }
       if (whole) {

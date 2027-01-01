@@ -40,7 +40,7 @@ function Explore() {
   const [detail, setDetail] = useState<App>();
   const [detailed, setDetailed] = useState(false);
   const [finding, setFinding] = useState(false);
-  const [problem, setProblem] = useState<{ text: string; settings?: true }>();
+  const [problem, setProblem] = useState<{ did: string; text: string; settings?: true }>();
   useEffect(() => {
     // Without it, the list this build came with stands.
     void fetch(LIST)
@@ -71,8 +71,8 @@ function Explore() {
       .install(app.did)
       .catch((e: unknown) => {
         const code = e instanceof CloudError ? e.code : undefined;
-        if (code === "not-store") setProblem({ text: `Pick ${STORE_NAME} as your store in Settings, under Roles, to add apps from here.`, settings: true });
-        else if (code !== "declined") setProblem({ text: errorText(e) });
+        if (code === "not-store") setProblem({ did: app.did, text: `Pick ${STORE_NAME} as your store in Settings, under Roles, to add apps from here.`, settings: true });
+        else if (code !== "declined") setProblem({ did: app.did, text: errorText(e) });
       })
       .finally(() => setAsking((dids) => dids.filter((d) => d !== app.did)));
   };
@@ -89,18 +89,21 @@ function Explore() {
   const adding = (app: App) => asking.includes(app.did);
   const byId = new Map(apps.map((app) => [`app-${app.did}`, app]));
   const found = (item: { id?: string }) => byId.get(item.id!);
+  const alert = problem && (
+    <p className="explore-problem" role="alert">
+      {problem.text}
+      {problem.settings && (
+        <Button variant="outline" size="sm" onClick={() => void alto.openSettings()}>
+          Settings
+        </Button>
+      )}
+    </p>
+  );
+  /** The sheet is modal, over the page: what went wrong with its app is said in it. */
+  const inSheet = detailed && problem?.did === detail?.did;
   return (
     <main className="ex-main">
-      {problem && (
-        <p className="explore-problem" role="alert">
-          {problem.text}
-          {problem.settings && (
-            <Button variant="outline" size="sm" onClick={() => void alto.openSettings()}>
-              Settings
-            </Button>
-          )}
-        </p>
-      )}
+      {!inSheet && alert}
       <Apps apps={apps} t={t} lang={detected} open={add} onDetails={(app) => void show(app)} beside={{ open: beside }} link={link} added={added} adding={adding} end={<IconButton icon="search-01" label={t.searchAlto} onClick={() => setFinding(true)} />} />
       <SearchDialog
         label={t.searchAlto}
@@ -112,7 +115,8 @@ function Explore() {
         open={finding}
         onClose={() => setFinding(false)}
       />
-      <AppSheet open={detailed} onClose={() => setDetailed(false)} t={t}>
+      <AppSheet open={detailed} onClose={() => { if (inSheet) setProblem(undefined); setDetailed(false); }} t={t}>
+        {inSheet && alert}
         {detail && <AppDetails app={detail} t={t} added={added(detail)} adding={adding(detail)} add={() => add(detail)} tools={toolsOf} />}
       </AppSheet>
     </main>

@@ -1,27 +1,29 @@
 /**
  * What the app's page holds that a newer build's page wouldn't have: the shell asks before it moves the frame to an
- * update (workers/dashboard/src/apps/updates/build-moves.ts) and moves it at a quiet moment. The answer is how long ago the
- * person last touched the page, and one fixed word for what still waits, never what it is:
+ * update (workers/dashboard/src/apps/updates/build-moves.ts) and moves it at a quiet moment. It asks too before the page
+ * goes: as its tab sleeps or is closed, at a sign-out (saved-work.ts beside it), and for a new version of Alto (pwa.ts).
+ * The answer is how long ago the person last touched the page, and one fixed word for what still waits, never what it is:
  *
  *   typing     a key's composition, or a frame of the app's own has the keyboard (nothing in it is seen from here)
  *   drag       a pointer is down, or something is dragged
  *   text       a field the person was in holds text not known to be saved
- *   call       a request that changes something, or a streamed answer, still running
+ *   call       a fetch or XMLHttpRequest other than GET or HEAD is running, or a streamed answer to one
  *   unsent     the person did something while the file's host was out of reach or didn't take their sign-in, or a socket
  *              hasn't sent all it has
  *   recording  a microphone, camera or screen track is live
  *   picking    the browser's file picker is open
- *   playing    sound or video with sound is playing
+ *   playing    sound or video with sound is playing, in the document or not (new Audio())
  *
  * `owes`: the page keeps text of theirs that no host took yet, though no field may show it any more: the page alone has
  * it, and sends it again. For CALL_MAX_MS after it was last sent; one its host refused for good too, as long. Also while
- * something is `unsent` as above, when `waiting` names a field's text first. `dropped`:
+ * something is `unsent` as above, when `waiting` names another thing first (a field's text, a sound). `dropped`:
  * all of it is text whose field went and that was never seen sent: the person may have thrown it away. `text`: a field
  * shows text not known to be saved, which `waiting` leaves out while something else holds the page (sound, a recording).
  *
  * `placed`: the person has a place in the page that a new page loses: the caret in a field, or an open menu or dialog with
  * the keyboard. What they type next goes there, however long they think first. `idle` counts from when it came there, if
- * that is later. `untouched`: the app put it there itself, and nobody has touched the page since it opened.
+ * that is later; inject.ts takes that back for a caret it put there for the app (putCaret). `untouched`: the app put it
+ * there itself, and nobody has touched the page since it opened.
  *
  * `loading` (blank.ts, not the shell): the page waits for something from the network (`awaited`).
  *
@@ -29,7 +31,7 @@
  * anything outside it: it is stringified into the page (inject.ts), before the app's own scripts.
  */
 export function watchUse(painted: () => boolean): () => { idle: number; waiting?: string; owes: boolean; dropped?: true; text?: true; placed?: true; untouched?: true; loading: boolean } {
-  /** A call not seen to end counts as running this long at most. */
+  /** A call or a press not seen to end counts as going on this long at most. */
   const CALL_MAX_MS = 10 * 60_000;
   /** An answer that started and has no record of its end after this long counts as over: not every load gets one. */
   const RECORD_MAX_MS = 30_000;
@@ -213,12 +215,18 @@ export function watchUse(painted: () => boolean): () => { idle: number; waiting?
   /** A call's body, on its way: what to call once it got there; undefined when it can hold none of the person's text. */
   const carries = (body: unknown): (() => void) | undefined => {
     if (!fields.size && !gone.size) return undefined;
+    const at = performance.now();
+    // Reading one takes a moment: that is done once it got there.
+    if (body instanceof Blob) return body.size <= CARRIED_MAX ? () => void body.text().then((sent) => settle(sent, at), () => {}) : undefined;
     let whole: string | undefined;
-    if (typeof body === "string") whole = body;
+    if (typeof body === "string" && body.length <= CARRIED_MAX) whole = body;
     else if (body instanceof ArrayBuffer || ArrayBuffer.isView(body)) whole = body.byteLength <= CARRIED_MAX ? new TextDecoder().decode(body as BufferSource) : undefined;
+    // A form's values, as JSON. One sent as text has a "=" and no space or quote. So may an address they wrote: the whole
+    // stays beside the values. jQuery's serialize() ends a line with \r\n, a field with \n.
+    if (body instanceof FormData || body instanceof URLSearchParams || (whole?.includes("=") && !/[\s"]/.test(whole)))
+      whole = JSON.stringify([whole, ...new URLSearchParams(whole ?? (body as URLSearchParams)).values()].map((value) => value?.replace(/\r\n/g, "\n")));
     if (!whole || whole.length > CARRIED_MAX) return undefined;
     const sent = whole;
-    const at = performance.now();
     return () => settle(sent, at);
   };
   /**
@@ -366,7 +374,7 @@ export function watchUse(painted: () => boolean): () => { idle: number; waiting?
   };
 
   // Calls. The answers themselves are untouched, but for Statewire's stream (readAnswers): the browser's own record of a
-  // load says when a streamed one ended.
+  // load says when a streamed one ended. An XMLHttpRequest says that itself.
   type Load = { url: string; at: number; over?: true; signal?: AbortSignal | null; aborted?: () => void };
   const calls = new Set<Load>();
   /**
@@ -530,14 +538,59 @@ export function watchUse(painted: () => boolean): () => { idle: number; waiting?
       return source;
     },
   });
+  /**
+   * What an XMLHttpRequest was last opened for. If that changes something: `load` from send() to its end, and `arrived`
+   * (carries) until it is answered.
+   */
+  type Asked = { method: string; load?: Load; arrived?: () => void };
+  const asked = new WeakMap<XMLHttpRequest, Asked>();
+  const over = (its: Asked) => {
+    if (its.load) ended(its.load);
+    its.load = its.arrived = undefined;
+  };
+  /** By its state, whatever the event: a listener of the app's may have aborted it by now (0), or used it again. */
+  const howFar = ({ currentTarget }: Event) => {
+    const xhr = currentTarget as XMLHttpRequest;
+    const its = asked.get(xhr)!;
+    if (xhr.status >= 200 && xhr.status < 300) {
+      its.arrived?.();
+      its.arrived = undefined;
+    }
+    if (xhr.readyState === 4 || xhr.readyState === 0) over(its);
+  };
+  XMLHttpRequest.prototype.open = new Proxy(XMLHttpRequest.prototype.open, {
+    apply(target, xhr: XMLHttpRequest, args: Parameters<XMLHttpRequest["open"]>) {
+      const before = asked.get(xhr);
+      // First: a listener of the event this brings may send.
+      asked.set(xhr, { method: args[0] });
+      try {
+        Reflect.apply(target, xhr, args);
+      } catch (error) {
+        if (before) asked.set(xhr, before);
+        throw error;
+      }
+      // One that still ran is over, and no event says so.
+      if (before) over(before);
+    },
+  });
   const send = XMLHttpRequest.prototype.send;
   XMLHttpRequest.prototype.send = function (this: XMLHttpRequest, ...args: Parameters<typeof send>) {
     waitFor(this);
     if (awaited.has(this)) this.addEventListener("loadend", () => awaited.delete(this), { once: true });
+    const its = asked.get(this);
+    // The browser refuses a second while one runs, and that one goes on.
+    const starts = its && !its.load && !/^(get|head)$/i.test(its.method);
+    if (starts) {
+      // The second for an app that keeps the first from others.
+      for (const type of ["readystatechange", "loadend"]) listen.call(this, type, howFar);
+      its.arrived = carries(args[0]);
+      calls.add((its.load = { url: "", at: performance.now() }));
+    }
     try {
       send.apply(this, args);
     } catch (error) {
       awaited.delete(this);
+      if (starts) over(its);
       throw error;
     }
   };
@@ -614,6 +667,34 @@ export function watchUse(painted: () => boolean): () => { idle: number; waiting?
     };
   }
 
+  // Sound. What plays in the document is found there (waiting). What script starts may be outside it (new Audio()) or in a
+  // shadow root: it is kept here, only for as long as it plays, as a game may make one for each effect.
+  const started = new Set<HTMLMediaElement>();
+  /** Plays, or waits for more to play. One without a source, whose file failed or (in Chrome) whose stream is over isn't `paused` either. */
+  const plays = (m: HTMLMediaElement) => !m.paused && !m.ended && !m.error && (m.networkState === 1 || m.networkState === 2) && (m.srcObject as MediaStream | null)?.active !== false;
+  const changed = ({ currentTarget }: Event) => {
+    started.add(currentTarget as HTMLMediaElement);
+    for (const m of started) if (!plays(m)) started.delete(m);
+  };
+  // The browser's own: an app's subclass may have another.
+  const listen = EventTarget.prototype.addEventListener;
+  const follow = (m: unknown) => {
+    if (m instanceof HTMLMediaElement) for (const type of ["play", "playing", "pause", "ended", "emptied", "error"]) listen.call(m, type, changed, true);
+  };
+  const play = HTMLMediaElement.prototype.play;
+  HTMLMediaElement.prototype.play = function (...args) {
+    follow(this);
+    return play.apply(this, args);
+  };
+  const autoplay = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, "autoplay")!;
+  Object.defineProperty(HTMLMediaElement.prototype, "autoplay", {
+    ...autoplay,
+    set(on: boolean) {
+      follow(this);
+      autoplay.set!.call(this, on);
+    },
+  });
+
   // The browser's file picker, which takes the keyboard from the page: from the press that opens it to its answer.
   let picking = -Infinity;
   const picks = (input: HTMLInputElement) => {
@@ -637,10 +718,13 @@ export function watchUse(painted: () => boolean): () => { idle: number; waiting?
     if (input instanceof HTMLInputElement) picks(input);
   });
 
+  /** A socket hasn't sent all it has, or was cut off with a change of theirs. */
+  const unsent = () => cutOff() || [...sockets].some((ws) => ws.readyState === 1 && ws.bufferedAmount > 0);
   const waiting = (now: number): string | undefined => {
     if (composing) return "typing";
     if (now - picking < CALL_MAX_MS) return "picking";
-    if (down || dragging) return "drag";
+    // A press may end where the page doesn't see it: over a tab that came in front meanwhile, in the browser's own menu.
+    if ((down || dragging) && now - touched < CALL_MAX_MS) return "drag";
     if (document.hasFocus() && document.activeElement instanceof HTMLIFrameElement) return "typing";
     for (const track of tracks) {
       if (track.readyState === "live") return "recording";
@@ -650,12 +734,10 @@ export function watchUse(painted: () => boolean): () => { idle: number; waiting?
       if (now - call.at < CALL_MAX_MS) return "call";
       ended(call);
     }
-    for (const m of document.querySelectorAll<HTMLMediaElement>("audio, video")) if (!m.paused && !m.ended && !m.muted && m.volume > 0) return "playing";
+    for (const m of [...started, ...document.querySelectorAll<HTMLMediaElement>("audio, video")]) if (plays(m) && !m.muted && m.volume > 0) return "playing";
     // Last, what the app itself may know better (alto.onRestart): none of the above hides behind it.
     if (drafts().length) return "text";
-    if (cutOff()) return "unsent";
-    for (const ws of sockets) if (ws.readyState === 1 && ws.bufferedAmount > 0) return "unsent";
-    return undefined;
+    return unsent() ? "unsent" : undefined;
   };
   const placed = () => {
     if (!document.hasFocus()) return false;
@@ -673,9 +755,10 @@ export function watchUse(painted: () => boolean): () => { idle: number; waiting?
     // First: it finds the fields that went, whose text owes() counts.
     const why = waiting(now);
     const held = owes(now);
+    const left = unsent();
     const place = placed();
     // One that came without a word of it counts from now.
     if (place && placedAt === -Infinity) placedAt = now;
-    return { idle: now - (place ? Math.max(touched, placedAt) : touched), waiting: why, owes: held || cutOff(), ...(held && !owed.size && !cutOff() && { dropped: true as const }), ...(drafts().length > 0 && { text: true as const }), ...(place && { placed: true as const, ...(touched === -Infinity && { untouched: true as const }) }), loading: loading() };
+    return { idle: now - (place ? Math.max(touched, placedAt) : touched), waiting: why, owes: held || left, ...(held && !owed.size && !left && { dropped: true as const }), ...(drafts().length > 0 && { text: true as const }), ...(place && { placed: true as const, ...(touched === -Infinity && { untouched: true as const }) }), loading: loading() };
   };
 }

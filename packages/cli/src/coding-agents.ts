@@ -1,5 +1,5 @@
 /**
- * The coding agents `board agent` starts (AUI-488): Claude Code (the board plugin for that run, agent.ts), Codex (as
+ * The coding agents `board agent` starts (AUI-488): Claude Code (the inbox plugin for that run, agent.ts), Codex (as
  * `board codex` runs it, codex-wake.ts) or Antigravity's CLI (as `board antigravity` runs it, antigravity-wake.ts). In
  * a terminal it asks which, each marked installed or not, and offers to install a missing one instead of failing. Each
  * is found as its launch finds it: claude is BOARD_CLAUDE, else `claude` on the PATH; codex is BOARD_CODEX, else
@@ -38,7 +38,7 @@ type Located = { bin: string; app?: true };
  * taken as it is (its launch says what's wrong with it): set on purpose, it is never offered an install. `codexApp`:
  * the Codex app's program, looked for on any platform (by default findCodex's: Codex.app's on macOS, none elsewhere).
  */
-export function locate(agent: CodingAgent, env: NodeJS.ProcessEnv, codexApp?: string): Located | undefined {
+export function locate(agent: CodingAgent, env: NodeJS.ProcessEnv): Located | undefined {
   if (agent === "claude") {
     const bin = env.BOARD_CLAUDE || onPath("claude", env);
     return bin ? { bin } : undefined;
@@ -51,7 +51,7 @@ export function locate(agent: CodingAgent, env: NodeJS.ProcessEnv, codexApp?: st
   const path = onPath("codex", env);
   if (path) return { bin: path };
   try {
-    return { bin: findCodex(env, codexApp), app: true };
+    return { bin: findCodex(env), app: true };
   } catch {
     return undefined;
   }
@@ -67,10 +67,10 @@ export function versionOf(bin: string, env: NodeJS.ProcessEnv, timeoutMs = 3000)
 export type Found = Located & { version?: string };
 
 /** Each agent, where it is and its version, looked up side by side (each `--version` takes a few ms). */
-export async function detect(env: NodeJS.ProcessEnv, codexApp?: string): Promise<Record<CodingAgent, Found | undefined>> {
+export async function detect(env: NodeJS.ProcessEnv): Promise<Record<CodingAgent, Found | undefined>> {
   const found = await Promise.all(
     CODING_AGENTS.map(async (agent) => {
-      const where = locate(agent, env, codexApp);
+      const where = locate(agent, env);
       return where && { ...where, version: await versionOf(where.bin, env) };
     }),
   );
@@ -92,9 +92,7 @@ export const lastPicked = (): CodingAgent | undefined => {
 export const savePicked = (agent: CodingAgent) => savePickedAgent(agent);
 
 /** Runs an install command in this terminal, answering its exit code (127: its program isn't on the PATH). */
-export type Installer = (command: string[]) => Promise<number>;
-
-export const runInstall: Installer = ([bin, ...args]) =>
+export const runInstall = ([bin, ...args]: string[]): Promise<number> =>
   new Promise((done) => {
     // Windows' npm is npm.cmd, which only a shell runs.
     const child = spawn(bin!, args, { stdio: "inherit", shell: process.platform === "win32" });

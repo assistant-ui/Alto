@@ -56,6 +56,16 @@
       "loadApp",
       "loadBundle"
     ],
+    "./embeds": [
+      "EmbedOf",
+      "EmbedShell",
+      "ScreenApp",
+      "unstable_serveEmbeds"
+    ],
+    "./screens": [
+      "ScreenHost",
+      "unstable_dataSlot"
+    ],
     "./react": [
       "AltoApp",
       "AltoAppProps"
@@ -73,6 +83,8 @@
   },
   "approvedBy": {
     ".": "Simon, Dec 29, AUI-1455 step 2, \"Approved\": unstable_tool and unstable_ToolError, a site's own data and actions for the app it embeds; experimental",
-    "./react": "Simon, Dec 18, AUI-1099: AltoApp and AltoAppProps (were AppOSApp, AppOSAppProps), with no aliases"
+    "./react": "Simon, Dec 18, AUI-1099: AltoApp and AltoAppProps (were AppOSApp, AppOSAppProps), with no aliases",
+    "./embeds": "New experimental names (scripts/check-exports.mjs): unstable_serveEmbeds and its types, for a page that is a shell of its own",
+    "./screens": "New experimental names (scripts/check-exports.mjs): unstable_dataSlot and its type, for a page that is a shell of its own"
   }
 }

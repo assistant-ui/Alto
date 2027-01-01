@@ -35,7 +35,7 @@ import { useFileAgents, useTabFile } from "./agents/sessions/file-agents";
 import { AssistantButton, ChatPanel, useSidebar } from "./shell/sidebar/sidebar";
 import { HistoryButtons, useHistoryKeys } from "./shell/header/history-buttons";
 import { NavOpen, NavPanel, NavToggle, useNavSidebar } from "./shell/sidebar/nav-sidebar";
-import { askName, assistantNow, isAssistantKey, pickedApp, toggleChat, useAssistant } from "./agents/assistant/assistant";
+import { askName, assistantNow, isAssistantKey, pickedApp, toggleChat, useAssistant, useAssistantShown } from "./agents/assistant/assistant";
 import { Wallpaper } from "./shell/home/wallpaper";
 import { AccountButton } from "./shell/header/header-menus";
 import { TipsBar } from "./shell/header/help";
@@ -147,8 +147,10 @@ export function Layout() {
   const active = activeAppId(location.pathname);
   // The sidebar is the person's assistant, which Alto's eyes open, in the corner of the shell's pages.
   const assistant = useAssistant();
+  /** Who its button shows. */
+  const asked = useAssistantShown();
   const sidebar = useSidebar();
-  const picked = pickedApp(assistant);
+  const picked = pickedApp(asked);
   const phoneNow = useRef(sidebar.phone);
   phoneNow.current = sidebar.phone;
   const dockNow = useRef(sidebar.dock);
@@ -671,18 +673,18 @@ export function Layout() {
           {/* Beside it: over it is the panel. */}
           <Tooltip
             side="left"
-            shortcut={assistant ? "mod+." : undefined}
+            shortcut={asked ? "mod+." : undefined}
             trigger={
               picked ? (
-                <button type="button" {...face} className={`${face.className} size-8 rounded-full bg-transparent shadow-kit-pill [--icon:32px] [&_.icon-tile]:rounded-full`} aria-label={askName(assistant)}>
+                <button type="button" {...face} className={`${face.className} size-8 rounded-full bg-transparent shadow-kit-pill [--icon:32px] [&_.icon-tile]:rounded-full`} aria-label={askName(asked)}>
                   <AppIcon name={picked.name} icon={picked.icon} appKey={picked.key} />
                 </button>
               ) : (
-                <AgentDots pill glass={clear.ask} label={askName(assistant)} {...face} />
+                <AgentDots pill glass={clear.ask} label={askName(asked)} {...face} />
               )
             }
           >
-            {askName(assistant)}
+            {askName(asked)}
           </Tooltip>
         </div>
       )}
@@ -902,6 +904,8 @@ function AppTab({ id, active, reorder, onPick, peeked, onPeek, onMenu }: { id: s
     e.stopPropagation();
     void closeIt([id]);
   };
+  /** Whether the last press on the tab, its buttons included, asked for its menu: the click that ends such a press isn't one. Safari sends it after a Mac's Control-click, and the tab takes it though the menu is open. */
+  const asked = useRef(false);
   return (
     // A tab as the kit's WebPreview has one (.doctab): 28px high and 238px wide, narrower as
     // there are more, down to 88px, and then the strip scrolls. What is at its end is always there, each in its own
@@ -922,6 +926,7 @@ function AppTab({ id, active, reorder, onPick, peeked, onPeek, onMenu }: { id: s
         onPeek();
         if (e.pointerType === "mouse" && e.buttons === 0) unhover(id);
       }}
+      onPointerDownCapture={() => (asked.current = false)}
       onPointerDown={(e) => {
         onPeek(undefined, true);
         if (e.button === 0 && !active) preload(id);
@@ -931,10 +936,17 @@ function AppTab({ id, active, reorder, onPick, peeked, onPeek, onMenu }: { id: s
         unhover(id);
         cancelPreload(id);
       }}
+      onClickCapture={(e) => {
+        // A keyboard click (`detail` 0) ends no press.
+        if (!asked.current || !e.detail) return;
+        e.preventDefault();
+        e.stopPropagation();
+      }}
       onContextMenu={(e) => {
         e.preventDefault();
         // A touch hold lifts the tab for dragging, which opens its menu (AppTabs' onLift).
         if (reorder.touchActive()) return;
+        asked.current = true;
         // From the keyboard's menu key there is no point: under the tab.
         const r = e.currentTarget.getBoundingClientRect();
         onMenu(e.clientX || r.left, e.clientY || r.bottom);
@@ -949,11 +961,6 @@ function AppTab({ id, active, reorder, onPick, peeked, onPeek, onMenu }: { id: s
         draggable={false}
         onDragStart={(e) => e.preventDefault()}
         onClick={(e) => {
-          // The click that ends a drag doesn't select the tab.
-          if (reorder.consumeClick(e.detail)) {
-            e.preventDefault();
-            return;
-          }
           if (onPick && e.button === 0 && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
             e.preventDefault();
             onPick(id);
@@ -993,6 +1000,7 @@ function AppTab({ id, active, reorder, onPick, peeked, onPeek, onMenu }: { id: s
       {/* Close, last in the tab and always there, as Base's is: 20px, a little more to hit than it shows. */}
       <button
         className="app-tab-close relative flex-none w-5 h-5 mr-1 p-0 inline-flex items-center justify-center border-none rounded-[50%] bg-transparent text-(color:--kit-ink-2) [transition:background-color_150ms_cubic-bezier(0.215,0.61,0.355,1),color_150ms_cubic-bezier(0.215,0.61,0.355,1)] after:content-[''] after:absolute after:top-1/2 after:left-1/2 after:w-6 after:h-6 after:[translate:-50%_-50%] [&:is(:hover,:focus-visible)]:bg-kit-press [&:is(:hover,:focus-visible)]:text-ink outline-none"
+        data-many
         aria-label={`Close ${name}`}
         onPointerDown={(e) => e.stopPropagation()}
         onClick={close}

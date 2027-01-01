@@ -14,6 +14,8 @@ import { InviteDetails } from "./invite-details";
 import "./screen.css";
 
 type Entry = ScreenData<"calendar-invite">["invite"];
+type Answer = "accepted" | "tentative" | "declined";
+const answers = { accepted: "Accepted", tentative: "Maybe", declined: "Declined" };
 const root = document.getElementById("root")!;
 const respond = root.hasAttribute("data-respond");
 const page = createRoot(root);
@@ -64,10 +66,10 @@ function statusOf(day: InviteDay, entry: Entry): { message?: string; canAnswer: 
   }
 }
 
-function Screen({ entry }: { entry: Entry }) {
+function Screen({ entry, answer, frozen }: { entry: Entry; answer?: Answer; frozen: boolean }) {
   const [result, setResult] = useState<InviteDay | null | "failed">();
   useEffect(() => {
-    if (entry.state === "cancelled") return;
+    if (frozen || entry.state === "cancelled") return;
     let current = true;
     let ready = true;
     const read = async () => {
@@ -86,16 +88,19 @@ function Screen({ entry }: { entry: Entry }) {
       stop();
       document.documentElement.removeEventListener("pointerenter", read);
     };
-  }, [entry]);
+  }, [entry, frozen]);
 
   const day = result === "failed" ? undefined : result;
+  if (frozen) {
+    return <main><InviteDetails event={proposal(entry)}>{answer && Object.hasOwn(answers, answer) && <p>{answers[answer]}</p>}</InviteDetails></main>;
+  }
   if (entry.state === "cancelled") {
     return <main><InviteDetails event={proposal(entry)}><p>This invite was cancelled.</p></InviteDetails></main>;
   }
   const event = day?.state === "found" ? day.event : proposal(entry);
   const title = words(entry.title)?.trim();
   const status = day && statusOf(day, entry);
-  const send = (answer: "accepted" | "tentative" | "declined") => alto.answer({ start: entry.start, answer });
+  const send = (answer: Answer) => alto.card.answer({ start: entry.start, answer });
   const reading = result === undefined;
   if (words(entry.id) && reading) {
     return <main><div className="spin" role="status" aria-label="Reading your calendar" /></main>;
@@ -120,11 +125,15 @@ function Screen({ entry }: { entry: Entry }) {
 }
 
 let version = 0;
-alto.onData<"calendar-invite">((data) => {
-  const entry = data?.invite;
-  if (typeof entry?.start !== "string" || typeof entry.end !== "string" || !realTime(entry.start) || !realTime(entry.end) || Date.parse(entry.end) < Date.parse(entry.start)) {
-    page.render(<main><ErrorLine>This invite needs a valid start and end time.</ErrorLine></main>);
-    return;
-  }
-  page.render(<Screen key={++version} entry={entry} />);
+alto.card<"calendar-invite", ScreenData<"calendar-invite">, { answer?: Answer }>({
+  // What is shown is kept with the answer, where others may read it. So it is the invite alone, never the person's own day.
+  live: (data, show) => show(data),
+  draw({ shown, answer, frozen }) {
+    const entry = shown?.invite;
+    if (typeof entry?.start !== "string" || typeof entry.end !== "string" || !realTime(entry.start) || !realTime(entry.end) || Date.parse(entry.end) < Date.parse(entry.start)) {
+      page.render(<main><ErrorLine>This invite needs a valid start and end time.</ErrorLine></main>);
+      return;
+    }
+    page.render(<Screen key={++version} entry={entry} answer={answer?.answer} frozen={frozen} />);
+  },
 });

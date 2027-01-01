@@ -4,13 +4,16 @@ Sketch a Saturday walk in Canvas. You can try it signed out. The board is then a
 
 ## Start a blank board
 
-[Open Alto](https://alto-os.com/). If you’re asked, choose **Continue as guest**. Home starts empty, so add Canvas first.
+[Open Alto](https://alto-os.com/). If you’re asked, choose **Continue as guest**. A blank board opens: skip these three steps and name it first. If you’re on Home instead, start one there:
 
 1. On Home, choose **Explore**. If you’re signed in, it’s in the sidebar, or in the top-left menu on a phone.
 2. Under **Studio**, choose **+** beside **Canvas**. A guest goes straight back to Home. If you’re signed in, choose **Home** yourself. Canvas now has an icon there.
 3. Right-click **Canvas** and choose **New file**. On a phone, touch and hold the icon, then tap **New file**.
 
-A blank board opens. Its tab says **Canvas.canvas** until you name it.
+A blank board opens. Its tab says **Canvas.canvas** until you name it. Signed out, name it now: after the first note, renaming it takes an account.
+
+1. Look under **Files** in the sidebar. On a phone, open the top-left menu and expand **Files**.
+2. Look for **…** beside your board. On a computer, point at the board’s name to see it. Choose **… → Rename**. Enter *Saturday route* and choose **Rename**. If a bar over the board has a **Save** button, use that to name the board instead.
 
 ## Add two stops
 
@@ -21,12 +24,10 @@ A blank board opens. Its tab says **Canvas.canvas** until you name it.
 3. Choose **Arrow** (or press **A** on a computer). Drag from inside the station note to the lake note.
 4. Choose **Select**. Drag the lake a little. The arrow should follow it.
 
-## Name it and find it again
+## Find it again
 
-1. Look under **Files** in the sidebar. On a phone, open the top-left menu and expand **Files**.
-2. Look for **…** beside your board. On a computer, point at the board’s name to see it. Choose **… → Rename**. Enter *Saturday route* and choose **Rename**. If a bar over the board has a **Save** button, use that to name the board instead.
-3. Close the board’s tab in Alto. Open **Library** in the sidebar or the phone menu, choose the **Files** tab and find **Saturday route.canvas**.
-4. Double-click it on a computer or tap it on a phone. If the board opens beside Library, choose **Open here** to give it the full window. Check for both notes and the arrow.
+1. Close the board’s tab in Alto. Open **Library** in the sidebar or the phone menu, choose the **Files** tab and find **Saturday route.canvas**.
+2. Double-click it on a computer or tap it on a phone. If the board opens beside Library, choose **Open here** to give it the full window. Check for both notes and the arrow.
 
 **Canvas** is the app. **Saturday route** is your file. To work on the route again, [open the file](../02-apps-and-files/02-files-and-drafts.md).
 

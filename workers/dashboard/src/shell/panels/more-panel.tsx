@@ -122,7 +122,7 @@ function TabRow({ id, front, onPick, onClose }: { id: string; front: boolean; on
   const info = useTabInfo(id);
   const name = info?.name ?? "…";
   return (
-    <SidebarItem media={<TabIcon info={info} name={name} id={id} size={16} />} selected={front} onClick={onPick} end={onClose && <IconButton size="sm" className="size-7!" icon="cancel-01" label={`Close ${name}`} onClick={onClose} />}>
+    <SidebarItem media={<TabIcon info={info} name={name} id={id} size={16} />} selected={front} onClick={onPick} end={onClose && <IconButton size="sm" className="size-7!" icon="cancel-01" data-many label={`Close ${name}`} onClick={onClose} />}>
       <TabName info={info} />
     </SidebarItem>
   );

@@ -39,9 +39,10 @@ function violation(file, spec) {
 }
 
 const files = filesAt(ref, ["apps", protocol, ui + "/src", ...shellBoundary], 8 << 20);
-// Source files other repositories copy by name (the Board, a personal host): a listed one that moved fails here, so its line moves with it.
-const copiedPackages = ["packages/sdk", "packages/shell", "packages/app-bundle", "packages/protocol"];
-const copied = filesAt(ref, copiedPackages, 8 << 20);
+// Source files other repositories copy by name (the Board): a listed one that moved fails here, so its line moves with it.
+const copiedPackages = ["packages/sdk", "packages/shell"];
+// The SDK's list also names files of packages/protocol.
+const copied = filesAt(ref, [...copiedPackages, protocol], 8 << 20);
 for (const dir of copiedPackages) {
   const list = dir + "/copied.json";
   const [[, json]] = readSources(copied, [list]);

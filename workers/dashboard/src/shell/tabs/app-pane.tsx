@@ -12,6 +12,7 @@ import { runsOn } from "../../runtime/sandbox/origins";
 import { focusFrame, opening } from "../../runtime/sandbox/frame-focus";
 import { leaveFrame } from "../../runtime/sandbox/leave-frame";
 import { followEntry } from "../../files/browser/drive-entry";
+import { homeInstead } from "../../files/opening/open-app";
 import { grantsToOpen, readPaneRecord } from "../../files/opening/pane-record";
 import { ownJar, signIn } from "../../account/sign-in/sign-in";
 import { isIos } from "../pwa";
@@ -46,7 +47,7 @@ import { contentShown, frameGone, going, refused, resumeOpen, shown as tellShown
 import { PageSkeleton } from "../../components/skeleton-reveal";
 import { getLiveFile, listLiveFiles, notifyLiveFilesChanged, onLiveFilesChanged, updateLiveFile, type LiveFile } from "../../files/livefile/records";
 import { dropCloudTreeCache } from "../../files/listing/cloud-cache";
-import { isBlank } from "../../files/livefile/blank";
+import { isBlank, untouched } from "../../files/livefile/blank";
 import { dropBlank } from "../../files/livefile/drop-blank";
 import { liveFileTitle } from "../../files/livefile/names";
 import { become } from "../../apps/start/become";
@@ -112,6 +113,8 @@ export function AppPane({ id, active, side, behind, reopens }: PaneProps) {
   /** The installed app as the open found it: its name and icon while a queued update activates. */
   const [installed, setInstalled] = useState<InstalledApp | undefined>(undefined);
   const [liveFile, setLiveFile] = useState<LiveFile | undefined>(undefined);
+  /** The person's own home file, which takes this tab: what began in it before they signed in is untouched (homeInstead). */
+  const [own, setOwn] = useState<string>();
   const [error, setError] = useState<string | null>(null);
   const [errorCode, setErrorCode] = useState<string | undefined>(undefined);
   const [generation, setGeneration] = useState(0);
@@ -248,6 +251,10 @@ export function AppPane({ id, active, side, behind, reopens }: PaneProps) {
         none = !g;
         if (!g) return keep(undefined);
         appId = g.app;
+        // Asked before its app starts, so that an empty page doesn't show first.
+        const home = raw && (await homeInstead(raw, g));
+        if (cancelled) return;
+        if (home) return setOwn(home);
         // A host's file of an app with no update feed: the build the host names first (appForHostFile).
         const base = raw && g.kind === "cloud" && g.actor && !g.actors ? await appForHostFile(raw, g.actor) : raw;
         if (cancelled) return;
@@ -353,6 +360,32 @@ export function AppPane({ id, active, side, behind, reopens }: PaneProps) {
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id, next, loaded, error]);
+
+  // Signed in since, from another tab, or no host had said it in time: the home file is asked for while the app runs, each time its pane comes in front.
+  const since = showing && account.status === "signed-in" && !!app && !!liveFile && untouched(liveFile);
+  useEffect(() => {
+    if (!since) return;
+    let over = false;
+    void homeInstead(app!, liveFile!, true).then((home) => !over && home && setOwn(home)).catch(() => {});
+    return () => void (over = true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [since]);
+  // In front alone: an open under way still goes to this tab (opening.ts).
+  useEffect(() => {
+    if (!own || !showing) return;
+    const give = () => {
+      become(id, own, navigate, true);
+      void dropBlank(id, own).catch(() => {});
+    };
+    if (!app) return give();
+    return whenQuiet({
+      frames,
+      working: () => isHeld(id),
+      looked: () => isShowing.current && document.visibilityState === "visible",
+      move: () => void getLiveFile(id).then((g) => g && untouched(g) && give()),
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [id, own, showing]);
 
   // The app moves to another DID (release-app-tabs.ts): the frame goes, at a moment nothing in it waits, and comes back on the page
   // it was on, as the app then is.
@@ -587,9 +620,9 @@ export function AppPane({ id, active, side, behind, reopens }: PaneProps) {
     if (frame.current) frame.current.inert = covered;
   }, [covered, generation, loaded]);
 
-  // Opening behind what shows (src/shell/tabs/opening.ts): the open goes on once the app has painted, or has something to say.
-  // A frame kept (a sleeping tab's lingering one, chosen again) is ready already: its new open is told so at once.
-  const settled = loaded || !!error || app === null;
+  // Opening behind what shows (src/shell/tabs/opening.ts): the open goes on once the app has painted, or has something to say, or
+  // gives its tab to another file. A frame kept (a sleeping tab's lingering one, chosen again) is ready already: its new open is told so at once.
+  const settled = loaded || !!error || app === null || !!own;
   useEffect(() => {
     if (settled) return ready(id);
   }, [id, settled, behind]);

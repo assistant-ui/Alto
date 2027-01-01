@@ -251,9 +251,15 @@ export async function directFetch(b: DirectBackend, path: string, init: { method
     const [token, hash] = await Promise.all([b.token(fresh), b.build(again).catch((e: unknown) => (again ? Promise.reject(e) : undefined))]);
     return fetchUntil(url, { method: init.method, headers: directHeaders(b, init.headers, token, hash), body: init.body, mode: "cors", credentials: "omit", cache: "no-store", redirect: "manual" }, init.signal);
   };
-  const errorOf = async (res: Response) => ((await res.clone().json().catch(() => null)) as { error?: unknown } | null)?.error;
   let res = await go(false, false);
-  if (res.status === 401 && (await errorOf(res)) === "bad-token") res = await go(true, false);
-  if (res.status === 409 && (await errorOf(res)) === "bundle-unknown") res = await go(false, true);
+  if ((await refusedFor(res)) === "token") res = await go(true, false);
+  if ((await refusedFor(res)) === "build") res = await go(false, true);
   return res;
+}
+
+/** What the host refused a call for that it takes with another: the app's "token", or the "build" it lost. */
+export async function refusedFor(res: Response): Promise<"token" | "build" | undefined> {
+  if (res.status !== 401 && res.status !== 409) return undefined;
+  const { error } = ((await res.clone().json().catch(() => null)) ?? {}) as { error?: unknown };
+  return res.status === 401 && error === "bad-token" ? "token" : res.status === 409 && error === "bundle-unknown" ? "build" : undefined;
 }

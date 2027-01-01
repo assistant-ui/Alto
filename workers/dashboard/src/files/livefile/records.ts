@@ -51,10 +51,11 @@ export interface LiveFile {
   drafted?: true;
   /**
    * Of a file on this device: it began in its page, and is made at the first change to it (files/move-to-host.ts makeBegun).
-   * With `of`: somebody signed in began it while the cloud couldn't be asked (files/create.ts begunInstead). It is theirs alone,
-   * with what its page keeps of it here: shown and made only while they are signed in.
+   * "untouched": with nobody signed in, and there was no change yet, so the home file of who signs in may take its place
+   * (files/opening/open-app.ts homeInstead). With `of`: somebody signed in began it while the cloud couldn't be asked
+   * (files/create.ts begunInstead). It is theirs alone, with what its page keeps of it here: shown and made only while they are signed in.
    */
-  unmade?: true;
+  unmade?: true | "untouched";
   /** Of one New began while the cloud couldn't be asked: what its create was sent under, if it went out at all, so that the one at its first change finds a file that made (makeBegun); and the folder picked for it. Gone once it is made. */
   once?: string;
   folder?: string;
@@ -293,7 +294,7 @@ export async function findLiveWorkerLiveFile(appId: string, liveWorker: string):
   return (await listLiveFiles()).find((g) => g.app === appId && g.kind === "cloud" && g.actor === liveWorker);
 }
 
-export async function updateLiveFile(id: string, patch: Partial<Pick<LiveFile, "title" | "named" | "theirs" | "openedAt" | "hash" | "live" | "spare" | "without">>) {
+export async function updateLiveFile(id: string, patch: Partial<Pick<LiveFile, "title" | "named" | "theirs" | "openedAt" | "hash" | "live" | "spare" | "without" | "unmade">>) {
   // One transaction: a change made between a read and a write of its own (takeSpare) would be undone.
   const files = await store("readwrite", LIVE_FILES);
   const g = (await req(files.get(id))) as LiveFile | undefined;

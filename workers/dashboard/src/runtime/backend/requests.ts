@@ -1,7 +1,9 @@
 import { CloudError } from "../../platform/cloud/request";
+import { onShellHost } from "../../../../../packages/protocol/src/file-host";
 import { CLOUD, parseLiveWorkerId } from "../../../../../packages/protocol/src/live-workers";
 import { routeLiveWorker } from "../live-workers/hosts";
 import { ROLE_CAP_HEADER, isPlatformHeader } from "../../../../../packages/protocol/src/cloud-headers";
+import { SCREEN_HEADER, screenRoute, SCREEN_ONLY } from "../../../../../packages/protocol/src/screen-calls";
 import { controlCall, shellOnlyCall } from "../../../../../packages/protocol/src/shell-calls";
 import { buildOf } from "./app";
 import { backendUrl, pathOf, jsonError, sendToCloud, cloudSide } from "./cloud";
@@ -28,8 +30,11 @@ export async function frameRequest(m: FrameRequest, frame: BackendFrame, signal:
   const url = backendUrl(m.path);
   const path = url ? pathOf(url) : "";
   const method = typeof m.method === "string" ? m.method.toUpperCase() : "";
+  const screen = frame.screen && await frame.screen;
   let res: Response;
   if (!url) res = jsonError(400, "bad-path", "Not a backend path.");
+  // Another host takes a screen's call from its page alone, whose token says which screen it is: one through here couldn't.
+  else if (screen && (path !== m.path || !screenRoute(screen.file, method, path) || !onShellHost(screen.file))) res = jsonError(403, "screen-call", SCREEN_ONLY);
   else if (!METHODS.has(method)) res = jsonError(405, "method", `${m.method} is not allowed.`);
   // A read-only frame (a file another app shows) makes no new file and joins no link either; what else it may, the host says.
   else if (cap && method !== "GET" && method !== "HEAD" && /^\/actors(?:[/?]|$)|^\/actor\/[^/?]+\/_join(?:[/?]|$)/.test(path)) res = jsonError(403, "read-only", "This file is shown inside another app, read-only.");
@@ -60,6 +65,7 @@ export async function frameRequest(m: FrameRequest, frame: BackendFrame, signal:
     // A warmed answer is the person's own role's: never a capped frame's.
     const warmed = method === "GET" && ![...headers.keys()].length && !cap ? await takeWarmedInfo(app, path) : undefined;
     if (cap) headers.set(ROLE_CAP_HEADER, cap);
+    if (screen) headers.set(SCREEN_HEADER, JSON.stringify(screen));
     signal.throwIfAborted();
     res =
       made ??

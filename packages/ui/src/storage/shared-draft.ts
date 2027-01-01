@@ -12,6 +12,11 @@ type Field = HTMLInputElement | HTMLTextAreaElement;
 
 export type { Kept };
 
+/** Each field on the page: whether it has words its file doesn't. */
+const fields = new Set<() => boolean>();
+/** Whether any field of useSharedDraft has words that its file doesn't, typed a moment ago or refused: they are only on the page (onRestart). */
+export const hasUnsavedWords = (): boolean => [...fields].some((unsaved) => unsaved());
+
 /** How long a pause in typing is, before what was typed is saved. */
 const PAUSE_MS = 600;
 
@@ -53,6 +58,11 @@ export function useSharedDraft(value: string, save: (text: string, from: string)
     put(text);
   };
   const same = (text: string) => (code ? text : text.trim());
+  useEffect(() => {
+    const unsaved = () => at.held && same(at.text) !== same(at.file);
+    fields.add(unsaved);
+    return () => void fields.delete(unsaved);
+  }, []);
   /** `going`: the field goes from the page. `now`: the page goes, so nothing waits. */
   const commit = async (going = false, now = going): Promise<boolean> => {
     clearTimeout(at.pause);

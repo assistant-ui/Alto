@@ -2,6 +2,10 @@ export const ENVIRONMENT = String.raw`
 // How a request reached the app, as the supervisor stamps it in x-alto-via: a CLI's app token, an agent's file
 // token for MCP, a CLI or git, or another file of the app calling as the person it serves.
 const VIAS = new Set(["cli", "mcp", "git", "file"]);
+// One this runtime has no word for is "other", never left out. A page's call has none, but that alone
+// doesn't make a page: a caller that isn't a member's or another file's has none either, and a field of its own that says
+// what it is (every run() in platform.ts that sets one, and stampOf's serving).
+const viaOf = (via) => (via === null || via === undefined ? {} : { via: VIAS.has(via) ? via : "other" });
 // The file of the app whose call this is (x-alto-from, with via "file"): its LiveWorker id, "<host>-<Class>-<key>".
 const FROM_RE = /^[a-z0-9.:-]{1,259}-[A-Z][A-Za-z0-9_]{0,63}-[A-Za-z0-9_-]{1,64}$/;
 const fromOf = (via, file) => (via === "file" && matches(FROM_RE, file) ? { from: freeze({ file }) } : {});
@@ -60,7 +64,7 @@ function stampOf(headers) {
   return {
     user,
     roles,
-    ...(VIAS.has(via) ? { via } : {}),
+    ...viaOf(via),
     ...fromOf(via, get("x-alto-from")),
     ...sessionOf(via, get("x-alto-session")),
     ...agentOf(headers.get("x-alto-agent")),
@@ -293,8 +297,9 @@ function makeAlto(state) {
     },
     /**
      * The verified caller of the request or call being handled, or undefined: { user, roles, role, via?, agent? }. role
-     * is the one role they hold ("owner", "editor" or "viewer"); via "cli" when their token was minted for a CLI (an
-     * agent on its person's account); agent, the name of that agent of the user's, where the host's sign-in names it
+     * is the one role they hold ("owner", "editor" or "viewer"); via, how a member's program or another file came:
+     * "cli" when their token was minted for a CLI (an agent on its person's account), "other" for a way this
+     * runtime has no word for; agent, the name of that agent of the user's, where the host's sign-in names it
      * (a personal host's CLIs sign in as agents). Only the platform sets these, never a request. A request from the open
      * web (a file its owner opened to it) has { roles: [], web: true }: nobody the platform vouches for. A request at a
      * URL this LiveWorker signed (signUrl) has { roles: [], signed: true }: nobody signed in, only the URL's holder.

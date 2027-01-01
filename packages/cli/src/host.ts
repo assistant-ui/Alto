@@ -95,7 +95,7 @@ export class Refused extends Error {
 }
 
 /**
- * Whether a refusal is the caller's to act on (exit 2) or a failure (exit 1): the Board module's rule, the
+ * Whether a refusal is the caller's to act on (exit 2) or a failure (exit 1): the Inbox module's rule, the
  * host's answer coded when it named an `error`. One with no status (an answer that made no sense) is a failure.
  */
 export const refusedByCaller = (e: Refused) => e.status !== undefined && callersMistake(e.status, !e.code.startsWith("http-"));

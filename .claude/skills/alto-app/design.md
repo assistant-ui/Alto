@@ -52,7 +52,7 @@ written under it.
 |---|---|
 | do something, with an icon everybody knows | `IconButton`, in a `.pill` with the ones it belongs with |
 | do something that needs its word | `.tb` in a pill; `button.pill` on its own |
-| do the one main thing in a dialog or an empty page | `.solid-btn`, one at most in sight; beside it `.outline-btn` or `.muted-btn` |
+| do the one main thing in a dialog or an empty page | `.solid-btn`, one at most in sight; beside it `.outline-btn` or `.muted-btn`. On an empty page they stand in `.alone-do` |
 | delete or remove, in a dialog | `.solid-btn.is-danger`: dark red words on light red |
 | delete or remove, with an icon | `IconButton` with the class `is-danger`: a red icon, on light red under the pointer |
 | delete or remove, in a menu | `Item` with `danger`: red words, on light red under the pointer |
@@ -98,6 +98,7 @@ written under it.
 | look through things side by side, a few at a time | `Carousel`; big cards with `large` |
 | type more, or anything else | `.field` around an `input` or a `textarea`, with `useDraft` when the words are the file's; `NumberField` for a number; `.field` around an `input type="time"` for a time |
 | take words that may be too many, as a message | no `maxLength`, which cuts a long paste without a word: the field takes it all, `TooLong` under it says how much to take out, and Send or Save waits. For a short name `maxLength` will do |
+| empty a field once what was typed in it was taken, as a message or an invitation | `useSentWords` (`alto-ui/sent-words`), which `AskBar` has in it: people type on meanwhile, so only the words that were sent go |
 | list things on the page | rows in a `.card` |
 | list apps, services or accounts to add and manage | `ListRow`, with the brand's mark as its `icon`; with `onClick` where a press opens its settings |
 | show files in a grid | `FileCard` |
@@ -148,7 +149,7 @@ written under it.
 | let people try an app, and read its code | `Sandbox` from `alto-ui/kit/sandbox`, with the app's `icon` and its `files`. Code that isn't trusted runs in an iframe with a `sandbox` of its own |
 | show how long each step of a run took | `TraceWaterfall` with a span for each step |
 | say something that stays true, in the page | `Notice`, its `tone` `info`, `good`, `warning` or `problem`. One at a time where you can. For text a file refused, `Unsaved` (`alto-ui/unsaved`) |
-| take a row, a file or a question away at one press | `firstPress` (`alto-ui/first-press`) round what the button does: the second press of a double-click is on the next one |
+| take a row, a file or a question away at one press | Nothing, where the button goes with it: the second press of a double-click isn't heard on what moved there. `firstPress` (`alto-ui/first-press`) round what the button does, where the button stays and is the next one's. `data-many` on a button made to be pressed fast, as a tab's Close |
 | say how long ago something was | `ago` or `agoShort` (`alto-ui/ago`), and `useMinute` (`alto-ui/use-minute`) in the component that says it, or "just now" stays on a page left open |
 | say that what somebody just did failed, in one line beside it | `ErrorLine` (`alto-ui/kit/error-line`), which screen readers say. Never a red `p` of your own |
 | show a list whose newest is at its foot (a chat, a log, words that stream in) | `useFoot` (`alto-ui/use-foot`): it goes along with what comes until the person goes up, and again once they are back down |
@@ -257,8 +258,9 @@ itself. An icon with no word beside it must be one everybody knows.
 ## Phones
 
 Everything works at 375px. The bar keeps the icons and drops the words, then the least needed buttons. Panels become
-sheets. What a finger presses is 28px at least with room around it, and what hover shows is reachable without it. A field
-has 16px text on a touch screen (the kit does it), or an iPhone zooms in.
+sheets. What a finger presses is 28px at least with room around it, and what hover shows is reachable without it. The kit
+does what it can of that on a touch screen: a menu's rows are 44px high, an icon button takes presses 6px around it where
+nothing else is, and a field has 16px text, or an iPhone zooms in.
 
 ## Before you hand it over
 

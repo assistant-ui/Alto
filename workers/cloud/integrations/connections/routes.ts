@@ -45,7 +45,7 @@ const REFUSAL_STATUS: Record<RefusalCode, number> = {
  * - Custom ones, for Alto's own Add connection dialog: POST /connections/custom/probe { app, liveWorker?, url } (does the server sign
  *   people in itself?), POST /connections/custom { app, liveWorker?, url, label?, key? } (with the key the person
  *   typed there, or none), POST /connections/custom/oauth { app, liveWorker?, url, label? } (the server's sign-in
- *   URL; { renew: <id> } for a new sign-in in the old one's place) and { code, state, iss? } (finish it), DELETE /connections/custom/<id> (remove; with ?app= only that app's).
+ *   URL; { renew: <id> } for a new sign-in in the old one's place), { code, state, iss? } (finish it) and { cancel: <state> } (end it unfinished), DELETE /connections/custom/<id> (remove; with ?app= only that app's).
  * - An app frame's calls, which the shell relays with what the app's signed manifest declares: POST
  *   /connections/call { app, declared, id, request } and POST /connections/list { app, declared }.
  */
@@ -150,6 +150,10 @@ export async function connectionsRoute(request: Request, path: string, user: str
     }
     if (path === "/connections/custom/oauth" && request.method === "POST") {
       const b = await body();
+      if (b.cancel !== undefined) {
+        if (typeof b.cancel !== "string" || b.cancel.length > 128) return fail("bad-request", "Send { cancel: the sign-in's state }.", 400);
+        return json({ cancelled: await account.cancelCustom(b.cancel) });
+      }
       if (b.code === undefined && b.state === undefined) {
         if (!fromShell()) return fail("bad-origin", "Add connections from Alto's own page.", 403);
         // Signing in again, for a connection of the person's agent sessions.

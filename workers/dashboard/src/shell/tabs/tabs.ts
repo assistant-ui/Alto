@@ -1,5 +1,5 @@
 import type { DevApp } from "../../developer/dev-store";
-import type { EmbeddedSelection } from "../../runtime/sandbox/embeds";
+import type { EmbedOf } from "../../../../../packages/shell/src/embeds";
 import type { AppOffer } from "../../agents/assistant/offers";
 import { useSyncExternalStore } from "react";
 import { deviceStore } from "../../platform/storage/device-store";
@@ -9,16 +9,16 @@ import { noteActivity, startWork } from "./work";
 // Open app tabs, in the order they were opened. Kept in localStorage so the
 // tabs (and the in-app page each was on) come back after a reload. Because
 // every sandboxed app runs on its own PSL site (`<label>.apps.auiusercontent.com`)
-// in its own renderer process, only recently used / active app tabs stay
-// mounted ("awake"); the rest hibernate with zero iframe or process cost and
-// wake behind the current view when selected.
+// in its own renderer process, only recently used / active app tabs, and those
+// whose page holds work, stay mounted ("awake"); the rest hibernate with zero
+// iframe or process cost and wake behind the current view when selected.
 
 const MAX_TABS = 16;
-/** Maximum mounted sandboxed app frames kept alive at once (excluding extra visible/held panes). */
+/** Maximum mounted sandboxed app frames kept alive at once (excluding extra visible/held panes). Those that stay for what their page holds come on top: the other apps sleep as they would without them. */
 const MAX_AWAKE_APPS = 3;
 /** Background idle time after which an unpinned, unheld app frame hibernates. */
 const IDLE_HIBERNATE_MS = 10 * 60 * 1000;
-/** How long a tab stays awake for work that isn't saved before it may be picked to sleep, and so asked, again. */
+/** How long a tab stays awake for what its page holds before it may be picked to sleep, and so asked, again. */
 const ASK_AGAIN_MS = 60 * 1000;
 
 const KEY = "alto:tabs";
@@ -197,14 +197,14 @@ export function isAwake(id: string): boolean {
 
 /** Tabs asked whether they may sleep, and those that answered no. */
 const asking = new Set<string>();
-const unsaved = new Set<string>();
+const staying = new Set<string>();
 let holdsWork = async (_id: string): Promise<boolean> => false;
-/** Whether a tab's page holds work that sleep would lose (close-ask.ts, which reads this file). */
+/** Whether a tab's page holds work that sleep would lose or cut off (close-ask.ts, which reads this file). */
 export const askBeforeSleep = (fn: typeof holdsWork) => void (holdsWork = fn);
 
-const isProtected = (id: string) => visiblePinned.has(id) || openingPinned.has(id) || isHeld(id) || asking.has(id) || unsaved.has(id);
+const isProtected = (id: string) => visiblePinned.has(id) || openingPinned.has(id) || isHeld(id) || asking.has(id) || staying.has(id);
 
-/** Puts `id` to sleep, unless its page says that would lose something. */
+/** Puts `id` to sleep, unless its page says that would lose or cut off something. */
 async function sleep(id: string) {
   asking.add(id);
   const used = state.used[id];
@@ -213,8 +213,8 @@ async function sleep(id: string) {
   // Used, or closed and opened, since: the answer is from before that.
   if (awake.has(id) && state.used[id] === used) {
     if (holds) {
-      unsaved.add(id);
-      setTimeout(() => unsaved.delete(id) && trimAwake(), ASK_AGAIN_MS);
+      staying.add(id);
+      setTimeout(() => staying.delete(id) && trimAwake(), ASK_AGAIN_MS);
     } else if (!isProtected(id)) awake.delete(id);
   }
   trimAwake();
@@ -254,7 +254,7 @@ function trimAwake(now = Date.now()) {
     }
     if (!isProtected(id) && now - (state.used[id] ?? 0) >= IDLE_HIBERNATE_MS) void sleep(id);
   }
-  while (awake.size - asking.size > MAX_AWAKE_APPS) {
+  while ([...awake].filter((id) => !asking.has(id) && !staying.has(id)).length > MAX_AWAKE_APPS) {
     let victim: string | undefined;
     let oldest = Infinity;
     for (const id of awake) {
@@ -580,7 +580,7 @@ function saidByTab<T>() {
   };
 }
 /** What is selected in it (alto.setSelection). */
-export const { set: setTabSelection, use: useTabSelection } = saidByTab<EmbeddedSelection>();
+export const { set: setTabSelection, use: useTabSelection } = saidByTab<NonNullable<ReturnType<EmbedOf["selection"]["get"]>>>();
 /** What the person's assistant may use there (alto.experimental.assistant.offer). */
 export const { set: setTabOffer, use: useTabOffer } = saidByTab<AppOffer>();
 

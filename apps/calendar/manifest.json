@@ -1,7 +1,7 @@
 {
   "name": "Calendar",
   "short_name": "Calendar",
-  "description": "Your primary Google Calendar, read-only. Today's and upcoming events. You sign in to Google once in Calendar; your events go from Google to your file and nowhere else. For people only: no agent access.",
+  "description": "Your Google Calendar, read-only: the week, the day or an agenda, over one or more Google accounts and all of their calendars, with guests and meeting links. You sign in to Google in Calendar; your events go from Google to your file and nowhere else. For people only: no agent access.",
   "start_url": "/",
   "display": "standalone",
   "icons": [{ "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml" }],

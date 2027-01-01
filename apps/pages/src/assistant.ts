@@ -5,8 +5,8 @@ import type { LiveWorkerProfile } from "@alto-os/sdk";
 import { Assistant, tagged, tooling, WHOLE, type Change, type Job, type May, type OwnTool, type Part, type Turn } from "alto-ui/assistant";
 import { missingIn, strayField } from "alto-ui/agent-blocks";
 import { notDone } from "alto-ui/as-seen";
-import { losing } from "alto-ui/gone";
-import { apply, fileRevs, metadataOf, readEdit, revOf, revsOf, same, SOLIDS, unreadIn, type Block, type Comment, type Edit, type Page, type PageLook } from "../shared/doc";
+import { apart, fileLines, losing } from "alto-ui/gone";
+import { apply, fileRevs, gridRows, mediaOf, metadataOf, readEdit, revOf, revsOf, same, sandboxFiles, SOLIDS, tableRows, unreadIn, type Block, type Comment, type Edit, type Page, type PageLook } from "../shared/doc";
 import { toMarkdown } from "../shared/inline";
 import { EDIT, GUIDE, READ } from "../shared/tools";
 import { cut } from "../../../packages/protocol/src/cut";
@@ -27,7 +27,7 @@ const AROUND = 80;
 class PageAssistant extends Assistant {
   desk!: Desk;
   protected job(turn: Turn, did: (part: Part) => void): Job {
-    return { system: SYSTEM + (this.desk.canEdit ? EDITS : READS), input: inputOf(this.desk, turn), tools: toolsOf(() => this.desk, did, this.may, () => turn.id) };
+    return { system: SYSTEM + (this.desk.canEdit ? EDITS : READS), input: inputOf(this.desk, turn), tools: toolsOf(() => this.desk, did, this.may) };
   }
 }
 
@@ -142,6 +142,38 @@ const line = ([was, now]: [string, string], loses: boolean): Asked => ({ lines: 
 const LOOK: { [K in keyof Required<PageLook>]: [name: string, plain: string] } = { font: ["Font", "plain"], spacing: ["Spacing", "plain"], paper: ["Paper", "plain"], numbers: ["Numbered headings", "no"], center: ["Centered title", "no"] };
 const worn = (key: keyof PageLook, value: string | true | undefined) => `${LOOK[key][0]}: ${value === true ? "yes" : (value ?? LOOK[key][1])}`;
 
+const asKept = (text: string) => text;
+const filesIn = (text: string) => sandboxFiles(text).flatMap((file) => [file.path, file.text]).join("\n");
+/** The words of each kind of block as the person reads them, a line each: a table's rows, a grid's boxes and a sandbox's files with their code, a file's name. */
+const WORDS: Record<Block["kind"], (text: string) => string> = {
+  text: asKept,
+  h1: asKept,
+  h2: asKept,
+  h3: asKept,
+  bullet: asKept,
+  number: asKept,
+  todo: asKept,
+  quote: asKept,
+  callout: asKept,
+  code: asKept,
+  math: asKept,
+  app: asKept,
+  example: asKept,
+  divider: asKept,
+  sandbox: filesIn,
+  grid: (text) => gridRows(text).flat().flatMap(({ name, html }) => [name, html.trimStart().startsWith("[") ? filesIn(html) : html]).join("\n"),
+  media: (text) => mediaOf(text).name,
+  table: (text) => tableRows(text).map((row) => row.join(" | ")).join("\n"),
+};
+function wordsIn({ kind, text }: Block): string {
+  try {
+    return WORDS[kind](text);
+  } catch {
+    // What can't be read is said as it is kept.
+    return text;
+  }
+}
+
 /** What the person is asked about each thing an edit can change, by the page before and `after` it: all of Edit's keys, so that none goes through unsaid. */
 const ASKED: { [K in keyof Required<Edit>]: (to: Required<Edit>[K], before: Page, after: Page) => Asked } = {
   title: (_, before, after) => line([before.title, after.title], losing(before.title, after.title)),
@@ -158,7 +190,10 @@ const ASKED: { [K in keyof Required<Edit>]: (to: Required<Edit>[K], before: Page
   put: (to, { blocks }, after) => {
     const all = to.map(({ id }) => ({ was: blocks[id], now: after.blocks[id] }));
     return {
-      lines: all.map(({ was, now }) => (was?.text === now?.text ? { now: now?.text } : { was: was?.text, now: now?.text })),
+      lines: all.flatMap(({ was, now }) => {
+        const [had, has] = [was && wordsIn(was), now && wordsIn(now)];
+        return had === has ? [{ was: had, now: has }] : apart(had, has);
+      }),
       loses: all.some(({ was, now }) => losing(was?.text, now?.text)),
       // Its words don't say what is drawn, nor that it became another kind or color.
       partial: all.some(({ was, now }) => !now || SOLIDS.includes(now.kind) || (!!was && !same({ ...was, text: now.text }, now))),
@@ -167,18 +202,18 @@ const ASKED: { [K in keyof Required<Edit>]: (to: Required<Edit>[K], before: Page
   place: (to, { blocks }) => ({ lines: [], loses: false, partial: to.some((p) => !!blocks[p.id]) }),
   remove: (to, { blocks }) => {
     const gone = to.flatMap((id) => blocks[id] ?? []);
-    return { lines: gone.map((b) => ({ was: b.text })), loses: gone.length > 0, partial: gone.some((b) => SOLIDS.includes(b.kind)) };
+    return { lines: gone.map((b) => ({ was: wordsIn(b) })), loses: gone.length > 0, partial: gone.some((b) => SOLIDS.includes(b.kind)) };
   },
   files: (to, { files }, after) => {
-    const said = (path: string, text: string | undefined) => (text === undefined ? undefined : text ? `${path}\n${text}` : `${path} (empty)`);
     const all = Object.keys(to).filter((path) => files[path] !== after.files[path]);
-    return { lines: all.map((path) => ({ was: said(path, files[path]), now: said(path, after.files[path]) })), loses: all.some((path) => losing(files[path], after.files[path])) };
+    return { lines: all.flatMap((path) => fileLines(path, files[path], after.files[path])), loses: all.some((path) => losing(files[path], after.files[path])) };
   },
   // Not in an edit of its own (ownEdit).
   from: () => ({ lines: [], loses: false }),
   words: () => ({ lines: [], loses: false }),
   filesFrom: () => ({ lines: [], loses: false }),
   titleFrom: () => ({ lines: [], loses: false }),
+  pageFrom: () => ({ lines: [], loses: false }),
 };
 const both = ([before, after]: [Page, Page], said: (page: Page) => string): [string, string] => [said(before), said(after)];
 
@@ -211,8 +246,11 @@ function changeOf(edit: Edit, before: Page): Change {
   };
 }
 
-/** The page's tools for the model: who can't change the page gets none that does. `did` hears what each one did. `may`: the person's word on a change; without it Alto has that. `turn`: the answer that calls. */
-export function toolsOf(desk: () => Desk, did: (part: Part) => void, may?: (change: Change) => Promise<May>, turn?: () => string): OwnTool[] {
+/** Whether a reading names something: only that is in its answer then, not the whole page. */
+export const isPart = ({ ids, files, comments }: { ids?: unknown; files?: unknown; comments?: unknown }): boolean => Array.isArray(ids) || Array.isArray(files) || comments === true;
+
+/** The page's tools for the model: who can't change the page gets none that does. `did` hears what each one did. `may`: the person's word on a change; without it Alto has that. */
+export function toolsOf(desk: () => Desk, did: (part: Part) => void, may?: (change: Change) => Promise<May>): OwnTool[] {
   const tool = tooling(did, "Ask for less: read takes the blocks (ids) and files (files) to give, and leaves the comments out with comments: false.", may);
   const read = tool({
     name: "read",
@@ -228,7 +266,7 @@ export function toolsOf(desk: () => Desk, did: (part: Part) => void, may?: (chan
     },
     act: ({ ids, files, comments }: { ids?: unknown; files?: unknown; comments?: unknown }) => {
       const page = pageOf(desk());
-      const named = Array.isArray(ids) || Array.isArray(files) || comments === true;
+      const named = isPart({ ids, files, comments });
       const has = (list: unknown, one: string) => (Array.isArray(list) ? list.includes(one) : !named);
       const threads = desk().page.comments;
       /** Whether a comment's thread is about one of `ids`, or with none in it about no block there is. */
@@ -257,8 +295,7 @@ export function toolsOf(desk: () => Desk, did: (part: Part) => void, may?: (chan
     description: EDIT.description,
     inputSchema: EDIT.parameters,
     change: (input: unknown) => changeIn(input, pageOf(desk())),
-    act: async (input: unknown, seen) => {
-      const answer = turn?.();
+    act: async (input: unknown, seen, turn) => {
       await desk().editor?.composed();
       const { editor, canEdit } = desk();
       const before = pageOf(desk());
@@ -268,7 +305,7 @@ export function toolsOf(desk: () => Desk, did: (part: Part) => void, may?: (chan
         // The person may have written there since it read.
         const unread = unreadIn(before, edit, input);
         if (unread.length) throw new Error(notDone(...unread));
-        editor.edit(edit, before, seen, answer);
+        editor.edit(edit, before, { turn, seen });
         const after = Object.fromEntries(editor.held.map((b) => [b.id, b]));
         return { said: saidOf(edit, before), answer: { blocks: editor.held.length, ...missingIn(before.blocks, edit), ...revsOf({ blocks: after, files: { ...before.files, ...edit.files } as Record<string, string> }, { put: edit.put, files: Object.fromEntries(Object.entries(edit.files ?? {}).filter(([, text]) => text !== null)) }) } };
       } catch (e) {

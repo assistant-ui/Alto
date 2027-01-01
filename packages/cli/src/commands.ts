@@ -24,7 +24,7 @@ type Command = {
 } & ({ group: HelpGroup; help: string } | { alias: string } | { hidden: true });
 
 export const COMMANDS = new Map<string, Command>([
-  ["files", { group: "files", run: listFiles, help: `  alto files [--json]             The files attached here that aren't boards (alto board boards lists those).` }],
+  ["files", { group: "files", run: listFiles, help: `  alto files [--json]             The files attached here that aren't inboxes (alto board boards lists those).` }],
   ["headers", {
     group: "files",
     run: headersCommand,
@@ -32,9 +32,9 @@ export const COMMANDS = new Map<string, Command>([
     help: `  alto headers <name> [--board <PREFIX>]
                                   The headers that sign a program on this machine in to that file's MCP server, as
                                   one JSON object (harness-launcher's headersCommand). board: your workspace, or
-                                  the board --board names.`,
+                                  the inbox --board names.`,
   }],
-  ["inbox", { group: "files", run: inboxCommand, help: `  alto inbox [--json]             What waits on this agent on its boards, each with the command that handles it.
+  ["inbox", { group: "files", run: inboxCommand, help: `  alto inbox [--json]             What waits on this agent in its inboxes, each with the command that handles it.
   alto inbox <command> …          What alto board <command> does, by the app's new name (alto inbox show
                                   AUI-12). alto inbox help lists the commands.` }],
   ["dismiss", { group: "files", run: dismissCommand, help: `  alto dismiss <item> '<why>'     An item that needs nothing: closed, and its owner sees why.` }],
@@ -51,14 +51,14 @@ export function groupHelp(group: HelpGroup): string {
 
 /**
  * `alto headers <name>`: what signs another program here in to a file's MCP server (its app token, and this agent under
- * the host's sign-in agent where it has one), as one JSON object. `board`: the Board module's mcp-headers (the
- * workspace, or `--board <PREFIX>`'s board).
+ * the host's sign-in agent where it has one), as one JSON object. `board`: the Inbox module's mcp-headers (the
+ * workspace, or `--board <PREFIX>`'s inbox).
  */
 async function headersCommand(argv: string[], io: Out): Promise<number> {
   const parsed = parseArgs(argv);
   const name = parsed._[0];
-  if (!name) throw new Usage("Usage: alto headers <name> [--board <PREFIX>] (alto files lists the names; board: your boards).");
-  // Every word but the name, flags before it too (--board AUI board): the name is the first word no flag takes as its value.
+  if (!name) throw new Usage("Usage: alto headers <name> [--board <PREFIX>] (alto files lists the names; board: your inboxes).");
+  // Every word but the name, flags before it too (--board AUI inbox): the name is the first word no flag takes as its value.
   const at = argv.findIndex((word, i) => word === name && !(i > 0 && argv[i - 1] === "--board"));
   if (APPS.has(name)) return board(["mcp-headers", ...argv.filter((_, i) => i !== at)], io);
   const file = fileNamed(name);
@@ -74,14 +74,14 @@ async function headersCommand(argv: string[], io: Out): Promise<number> {
 function listFiles(argv: string[], io: Out): number {
   const all = Object.values(files());
   if (argv.includes("--json")) io.out(JSON.stringify({ files: all }));
-  else if (!all.length) io.out("No files attached here but boards (alto board boards lists those).");
+  else if (!all.length) io.out("No files attached here but inboxes (alto board boards lists those).");
   else for (const f of all) io.out(`${f.command}  ${f.surface}  ${f.url}`);
   return 0;
 }
 
 /**
- * `alto board agent inbox`: one answer for both, also where a board can't be read. `agent` is this CLI's own command (cli.ts
- * LOCAL), so its lines are made here; the board's tool of that name would answer with what people wrote.
+ * `alto board agent inbox`: one answer for both, also where an inbox can't be read. `agent` is this CLI's own command (cli.ts
+ * LOCAL), so its lines are made here; the inbox's tool of that name would answer with what people wrote.
  */
 function inboxCommand(rest: string[], io: Out): Promise<number> {
   return boardCommand(["agent", "inbox", ...rest], io);
@@ -91,7 +91,7 @@ async function dismissCommand(rest: string[], io: Out): Promise<number> {
   const [id, ...why] = rest;
   if (!id || !ITEM_ID.test(id) || !why.join(" ").trim()) throw new Usage("Usage: alto dismiss <item> '<why it needs nothing>' (alto inbox lists the items).");
   const board = await dismiss(attached(), id, why.join(" ").trim());
-  if (!board) throw new Usage(`No item ${id} waits on you on your boards (handled already, or another agent's).`);
+  if (!board) throw new Usage(`No item ${id} waits on you in your inboxes (handled already, or another agent's).`);
   io.out(`Dismissed ${id} on ${board.prefix}: its owner sees why.`);
   return 0;
 }

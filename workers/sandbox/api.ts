@@ -19,10 +19,12 @@
 //       appos-keep so cross-site app frames coalesce onto it.
 //   GET /__alto/probe.js
 //       A sealed boot page's worker (src/sealed.ts): whether a worker there gets out.
+//   GET <any path but /__alto/sw.js>, as a service worker on a sealed address
+//       404: the app registers none of its own there, which Chrome would let out on a later visit (src/sw.ts, sealed).
 //   GET <any other path>, unless a page may answer it (src/downloads.ts)
 //       404: a download, or a file asked for where no service worker answers.
 import { mayAnswerPage, notSaved } from "./src/downloads.ts";
-import { CLEAR_PATH, EMBEDDER_SOURCES, PROBE_PATH, WARM_PATH } from "./src/config.ts";
+import { CLEAR_PATH, EMBEDDER_SOURCES, PROBE_PATH, SW_PATH, WARM_PATH, sealedHost } from "./src/config.ts";
 import { PROBE } from "./src/sealed.ts";
 
 /**
@@ -56,6 +58,7 @@ export function handleApi(request: Request): Promise<Response> | undefined {
       }),
     );
   }
+  if (request.headers.has("service-worker") && url.pathname !== SW_PATH && sealedHost(url.hostname)) return Promise.resolve(notSaved(request));
   if (url.pathname === PROBE_PATH && request.method === "GET") {
     return Promise.resolve(new Response(PROBE, { headers: { "Content-Type": "text/javascript; charset=utf-8", "Cache-Control": "no-cache", "X-Content-Type-Options": "nosniff" } }));
   }

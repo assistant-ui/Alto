@@ -155,3 +155,12 @@ export function exportJsx(doc: Design, root: Layer, bundled = false) {
     bundled ? '\ncreateRoot(document.getElementById("root")).render(<App />);' : "",
   ].filter(Boolean).join("\n");
 }
+
+/** Note for exported React that imports Alto's kit (Calendar, DatePicker, Pop), or undefined when it needs only react. */
+export function kitImportNote(code: string): string | undefined {
+  const match = code.split("\n", 2)[1]?.match(/^import \{ ([^}]+) \} from "alto-ui\/kit";$/);
+  if (!match) return undefined;
+  const parts = match[1]!.split(", ");
+  const list = parts.length === 1 ? parts[0]! : parts.slice(0, -1).join(", ") + " and " + parts.at(-1)!;
+  return `${list} ${parts.length === 1 ? "comes" : "come"} from Alto's kit, and "Build as app" brings ${parts.length === 1 ? "it" : "them"}.`;
+}

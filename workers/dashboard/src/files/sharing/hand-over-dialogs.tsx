@@ -1,5 +1,7 @@
 // Handing a file over (src/files/sharing/hand-over.ts): the owner's question, the shared files a person owns under Close account
 // (accounts.tsx), and the answer in Home of who is asked (invited.tsx).
+import { personNow } from "../../account/session";
+import { personStore } from "../../account/person-here";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Skeleton, SkeletonWait } from "../../components/skeleton-reveal";
 import { amount } from "../../../../cloud/files/storage/person-storage";
@@ -413,18 +415,26 @@ export function LeftDialog({ ask, onClose, onAnswered }: { ask: HandOverAsk; onC
   );
 }
 
+/** As last read (Invited has its own the same way). */
+const kept = personStore<HandOverAsk[]>("alto:hand-overs", (was) => (Array.isArray(was) ? (was as HandOverAsk[]) : undefined));
 /**
  * Home's rows of what this person is asked to take over: read again each time the window or the connection is back or one was answered, and on `visit`. The
  * second takes one out that was answered here; the third notes when an accepted one is theirs.
  */
-export function useHandOverAsks(signedIn: boolean, visit: string): [HandOverAsk[], (a: HandOverAsk) => void, (a: HandOverAsk, due: number) => void] {
-  const [asks, setAsks] = useState<HandOverAsk[]>([]);
+export function useHandOverAsks(account: string, visit: string): [HandOverAsk[], (a: HandOverAsk) => void, (a: HandOverAsk, due: number) => void] {
+  const [asks, setAsks] = useState<HandOverAsk[]>(() => kept.read() ?? []);
   const over = useRef(new Set<string>());
   useEffect(() => {
-    if (!signedIn) return setAsks([]);
+    if (account === "loading") return;
+    if (account !== "signed-in") return setAsks([]);
     let live = true;
     // What was listed stays when it can't be read: answering one says what is wrong.
-    const read = () => void handOvers().then((r) => live && setAsks(r.handOvers.filter((a) => !over.current.has(a.id))), () => {});
+    const read = () => void handOvers().then((r) => {
+      if (!live) return;
+      const open = r.handOvers.filter((a) => !over.current.has(a.id));
+      known.current = true;
+      setAsks(open);
+    }, () => {});
     read();
     window.addEventListener("focus", read);
     window.addEventListener("online", read);
@@ -435,6 +445,11 @@ export function useHandOverAsks(signedIn: boolean, visit: string): [HandOverAsk[
       window.removeEventListener("online", read);
       off();
     };
-  }, [signedIn, visit]);
+  }, [account, visit]);
+  const known = useRef(false);
+  useEffect(() => {
+    const who = personNow();
+    if (known.current && who) kept.keep(who, asks);
+  }, [asks]);
   return [asks, (a) => (over.current.add(a.id), setAsks((all) => all.filter((x) => x.id !== a.id))), (a, due) => setAsks((all) => all.map((x) => (x.id === a.id ? { ...x, due } : x)))];
 }

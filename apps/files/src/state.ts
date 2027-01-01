@@ -33,11 +33,17 @@ const keep = (k: string, v: string) => {
 
 let index: FileIndex | undefined;
 let trash: TrashedFile[] = [];
+/** Trash is being read, so an empty list says nothing yet. */
+let trashReading = false;
+/** What the last Trash read said it couldn't read. Shown over Trash until a read works: no other action clears it. */
+let trashStatus: string | undefined;
 let view: View = { level: "hosts" };
 let layout: "grid" | "list" = pref("layout", "grid") === "list" ? "list" : "grid";
 let sort: SortBy = pref("sort", "name") === "date" ? "date" : "name";
 let selected = "";
 let status = "";
+/** What the last listing that failed said. Shown beside `status` until a listing works: no other action clears it. */
+let listStatus: string | undefined;
 /** What's typed in Search. While there's any, the pane shows the files it finds instead of the view. */
 let query = "";
 let searchBox: HTMLInputElement | null = null;
@@ -52,7 +58,7 @@ let asking: (Ask & { answer: (value: string | null) => void; back?: HTMLElement 
 let over = "";
 
 /** What the page shows. A new object on every change, which redraws it. */
-const snapshot = () => ({ index, trash, view, layout, sort, selected, status, menu, asking, over, query });
+const snapshot = () => ({ index, trash, trashReading, trashStatus, view, layout, sort, selected, status, listStatus, menu, asking, over, query });
 export type Snapshot = ReturnType<typeof snapshot>;
 
 let shown = snapshot();
@@ -252,6 +258,24 @@ export async function newFolder(host: string, parent: string) {
   if (name) await run(() => alto.files.folders.create(host, name, parent), "Couldn't make the folder");
 }
 
+/** The files on their way back from Trash: another press meanwhile is the same one's. */
+const restoring = new Set<string>();
+export async function putBack(t: TrashedFile) {
+  if (restoring.has(t.key)) return;
+  restoring.add(t.key);
+  await run(async () => {
+    try {
+      await alto.files.restore(t.key);
+      // The row goes now, and a Trash read begun before this, which may still list it, doesn't show.
+      trashReads++;
+      trash = trash.filter((x) => x.key !== t.key);
+    } finally {
+      restoring.delete(t.key);
+    }
+  }, `Couldn't put ${t.title} back`);
+  await loadTrash();
+}
+
 export async function emptyTrash() {
   // Only what the person was shown goes.
   const shown = trash;
@@ -315,11 +339,12 @@ export async function load() {
   loading = (async () => {
     try {
       index = await alto.files.all();
-      if (status === "Loading…") status = "";
+      listStatus = undefined;
     } catch (e) {
       index = undefined;
-      status = e instanceof CloudError && e.code === "forbidden" ? "Only the Files app from the App Store can list your files." : `Couldn't list your files: ${errorText(e)}`;
+      listStatus = e instanceof CloudError && e.code === "forbidden" ? "Only the Files app from the App Store can list your files." : `Couldn't list your files: ${errorText(e)}`;
     }
+    if (status === "Loading…") status = "";
     redraw();
   })();
   await loading;
@@ -328,27 +353,24 @@ export async function load() {
 
 /** Trash reads started: only the newest one's answer shows (an older one may answer after a restore). */
 let trashReads = 0;
-/** What the last read said it couldn't read. */
-let trashStatus: string | undefined;
-export const hasTrashStatus = () => Boolean(trashStatus);
 
 export async function loadTrash() {
   const n = ++trashReads;
+  trashReading = true;
   try {
     const listed = await alto.files.trash();
     if (n !== trashReads) return;
+    trashReading = false;
     trash = listed;
     // What the shell couldn't read of it (on the array itself, in no SDK type yet): the files show all the same.
-    const unread = (listed as { sessionsUnread?: string }).sessionsUnread;
-    if (unread) status = unread;
-    else if (status === trashStatus) status = "";
-    trashStatus = unread;
+    trashStatus = (listed as { sessionsUnread?: string }).sessionsUnread;
     // What is in Trash isn't in its folder any more, though the list was read before.
     if (index) index = withoutTrashed(index, trash);
   } catch (e) {
     if (n !== trashReads) return;
+    trashReading = false;
     trash = [];
-    status = `Couldn't read Trash: ${errorText(e)}`;
+    trashStatus = `Couldn't read Trash: ${errorText(e)}`;
   }
   redraw();
 }

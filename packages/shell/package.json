@@ -1,6 +1,6 @@
 {
   "name": "@alto-os/shell",
-  "version": "0.0.15",
+  "version": "0.0.17",
   "description": "Embed Alto apps in a website: embedApp, loadApp (./loader), <AltoApp src> (./react), host services (./server), default permissions. Formerly @alto-os/host.",
   "license": "MIT",
   "repository": {
@@ -13,6 +13,8 @@
   "exports": {
     ".": "./src/index.ts",
     "./loader": "./src/loader.ts",
+    "./embeds": "./src/embeds.ts",
+    "./screens": "./src/screens.ts",
     "./react": "./src/react.ts",
     "./server": "./src/server.ts"
   },
@@ -25,6 +27,14 @@
       "./loader": {
         "types": "./dist/types/packages/shell/src/loader.d.ts",
         "default": "./dist/loader.js"
+      },
+      "./embeds": {
+        "types": "./dist/types/packages/shell/src/embeds.d.ts",
+        "default": "./dist/embeds.js"
+      },
+      "./screens": {
+        "types": "./dist/types/packages/shell/src/screens.d.ts",
+        "default": "./dist/screens.js"
       },
       "./react": {
         "types": "./dist/types/packages/shell/src/react.d.ts",

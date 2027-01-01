@@ -21,7 +21,7 @@
 // its metadata document (/oauth-client.json, served by the dashboard worker).
 import { limited, takenBack } from "../../platform/cloud/answer-limit";
 import { META, SAVED_HOSTS, committed, req, store } from "../../platform/storage/db";
-import { onLocalNetwork, registerLiveWorkerHost, setDefaultLiveWorkerHost, type HostFile } from "./hosts";
+import { liveWorkerHosts, onLocalNetwork, registerLiveWorkerHost, setDefaultLiveWorkerHost, type HostFile, type LiveWorkerHost } from "./hosts";
 import {
   HostError,
   LiveWorkerHostClient,
@@ -168,14 +168,15 @@ export async function fileOnLocalNetwork(actor: string | undefined): Promise<boo
  * listing may have run before IndexedDB answered, with the cloud alone.
  */
 export function startHosts(): Promise<void> {
-  started = (async () => {
+  return (started ??= (async () => {
     const saved = await loadHosts();
     register(saved);
     if (saved.hosts.length) for (const fn of listeners) fn();
-  })();
-  return started;
+  })());
 }
 let started: Promise<void> | undefined;
+/** The hosts there are to list, once the saved ones are registered: liveWorkerHosts alone may be asked before, and has none of them then. It never fails. */
+export const hostsToList = async (): Promise<LiveWorkerHost[]> => (await startHosts().catch(() => {}), liveWorkerHosts());
 
 /** Whether the person added `id` as a host here themselves (Manage accounts), once the saved hosts are read. */
 export async function hostSaved(id: string | undefined): Promise<boolean> {

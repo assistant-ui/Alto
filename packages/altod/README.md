@@ -180,6 +180,28 @@ Anything else is refused at `start`, before altod serves.
   New calls wait for the switch and the class's `onUpgrade(from, to)`. Even an older shell then gets the newer
   build. See [Recovering an upgrade](#recovering-an-upgrade) if the switch fails. A file shown inside another app
   is never moved from there: its calls get `409 upgrade-pending` until you open the file itself.
+- **Keeps files on their app's newest build**, with no Alto open. Every 10 minutes altod reads the update feed of each app
+  that has a file here: the one the app's DID document names, else its build's `alto.update`. It fetches the newest build
+  the feed lists, checks it as one a shell sends, and moves each file of the app that has run to it. Feeds and builds are
+  read from public https addresses only.
+  - The file's folders are copied to `updates/<id>/` first, and that copy stays for 14 days, or until the next
+    update or the file's deletion. Calls to the file
+    wait meanwhile. Open streams end, and their pages connect again.
+  - If the build doesn't start on the file, its `onUpgrade` included, altod puts the copy and the build before it back and
+    doesn't try that build on the file again, for a shell that runs it neither. What the app did outside its file by then,
+    such as a request it sent, can't be undone. What is no fault of the build's, such as a full disk, too little
+    `--storage-mb`, a limit of its box or every box in use, is undone in the same way and tried again later, less and less
+    often, at most 6 hours apart, and after altod starts again. Each such try runs `onUpgrade` again, with what it does outside
+    the file, and closes the file and its open streams for as long as it takes. If altod stops in the middle, its next start puts the copy back.
+  - A build whose backend may reach hosts the file's own build may not waits for you: open the file in Alto to take it.
+  - altod keeps the builds its files run or may go back to, and the newest one each feed lists. Others go an hour after a
+    shell last asked for them; a shell that still runs one sends it again.
+  - The log says once why a file isn't on its app's newest build.
+  - **An app that moved to another DID for good** is followed there, once Alto's public list says the move is committed and
+    the old publisher's signature on it checks out. Its files and builds stay under the first DID here, both DIDs reach
+    them, and Alto lists them under the newer one. From then on no file moves to a build
+    signed as the older DID, and an Alto still on that DID opens the files there are but makes no new one (`409 moved`). If the newer DID already has files of its own here, the two stay apart.
+    While that list can't be read, an app that isn't here yet gets `503 try-again`, as it may be one that moved.
 - **Hands each app a token of its own** (the spec's "App tokens", with the kit's broker and record). An app's frame
   asks altod's broker page, framed by the shell, for a 10-minute token. It then calls its file at
   `/api/cloud/app/v1/actor/…` itself, so its data never passes through the shell. A token names one app and the origin
@@ -198,6 +220,7 @@ an agent ──/api/cloud/cli/app (its login's token)─▶ ┘
                                          │                                       └─ boxes/Doc-…/  (its SQLite)
                                          ├─ altod.sqlite  (owner, sign-ins, app token record and key, builds, files)
                                          ├─ builds/        (kept signed bundles, their LiveWorker modules)
+                                         ├─ updates/Doc-…/ (its two folders as they were before its last update)
                                          └─ host/Doc-…/    (its blobs, sealing key and schedules: never the box's)
 ```
 
@@ -269,6 +292,7 @@ the folder's place.** Each part holds what no other does:
   `blobs/` (the attachments' bytes) and `seal-key`, without which the app can't read what it sealed. Restore
   `host.sqlite` and `blobs/` together, from the same copy. A schedule that was pending in the backup is pending again,
   and runs at the next start if it is past due.
+- `updates/<id>/`: a file's two folders (`box` and `host`) as they were before its last update, for 14 days.
 - `builds/`: the apps' code. Without it, a file opens again once a shell sends its build, or a newer one.
 
 If an existing host's database (`altod.sqlite` or, on older hosts, `apposd.sqlite`) is shorter than 512 bytes,
@@ -282,7 +306,9 @@ For a new host, use `init` with an empty folder.
 If a file has run, altod refuses to open it when `liveworker.sqlite`, `host.sqlite` or `seal-key` is missing or isn't a
 regular file. The same goes for a database shorter than SQLite's smallest page (512 bytes) or a `seal-key` that
 isn't exactly 43 bytes long. Calls get `data-missing` (409), schedules wait, and the log names the affected path.
-altod leaves the files in place.
+altod leaves the files in place. When only the key is missing, calls get `seal-key-missing` (409) instead. Then keep the
+folders: a file's key never changes, so put back `seal-key` alone, from any backup of the file, with altod stopped. If a
+program that runs altod [gives the key](#inside-another-program-experimental), start altod with that again.
 
 A file that has never run gets its `seal-key` at its first start. If the key is missing or incomplete while anything else
 is already kept for the file, altod refuses it in the same way: what is there may need the key it had.
@@ -329,6 +355,75 @@ those do outside altod, such as sending a message, can happen a second time.
 
 When restoring an older backup, a complete attachment can be read even if another attachment is missing parts.
 Restore the missing parts to their original folder and restart altod. The next attachment read migrates the recovered bytes.
+
+## Inside another program (experimental)
+
+A server that already knows its owner can run altod in its own process, in place of altod's password and sign-in pages.
+Everything named `unstable_` here changes without notice. `pnpm altod:build` builds the package's `dist/`.
+
+```ts
+import { createAltod } from "./packages/altod/dist/index.js";
+
+const altod = await createAltod({
+  dataDir: "/srv/me/altod",
+  origin: "https://me.example.com",
+  unstable_owner: {
+    id: "u_me", // who apps see as their caller, and name in what they save: never change it
+    name: "Me",
+    hostCall: (file) => (file.app === INBOX ? (name, payload) => answer(file, name, payload) : undefined),
+  },
+});
+altod.start();
+
+// Your own door has checked who this is. `app` is what your check says, never what the request says.
+const url = `https://me.example.com/alto-host/v1/actor/${id}/api/list`;
+const response = await altod.unstable_asOwner(new Request(url), { app });
+```
+
+- **altod then has no door.** `altod.fetch` answers every request 404: there is no password, shell, app token or agent
+  sign-in of altod's. Your program has the doors, checks each request, and passes it on with `unstable_asOwner`. When a
+  sign-in ends while an answer streams, ending that answer is your program's job too.
+- **`unstable_asOwner(request, caller)`** takes the requests a shell sends a host on `/alto-host/v1`: a file's calls, its
+  deletion, a new file, a signed build (`PUT /bundles/<hash>`), the lists. It also takes `GET` and `HEAD` for
+  `/apps/<hash>.wbn`, the address at which the list of files says a kept build is: pass that path on without a sign-in, or
+  Alto on a new device can't load the app. Whoever knows a build's hash can then read it. Every `x-alto-*` header that says who is
+  calling is dropped. Only these two are read: `x-alto-client-hash`, the build the caller's page runs, and
+  `x-alto-role-cap: viewer`, which can only lower the role. Without the first, the call runs on the build the file has.
+  A build sent once isn't here for good (see what altod keeps, above). On `409 bundle-unknown`, send it again, or name none.
+  `caller` says the rest:
+  - `app`: the DID of the app whose files the call may reach, its first one or the one it moved to. Another app's file is a 404.
+  - `origin`: the web origin your door checked. The app sees it as `Origin`, and in `env.alto.origins`.
+  - `agent`: the name of your agent it is from. The app sees `via: "cli"` and that name. An agent reaches a file, its
+    `/mcp` too, and can't delete one, make one or move one to a newer build.
+  - `cap: "viewer"`: the call runs as a viewer's, and reaches only a file. Pass it where your token says the page only
+    shows a file, whatever the request says: that page can leave `x-alto-role-cap` out.
+  - `screen`: your token says the page is a view or locked screen of the app (the kit's `DbatClaims.screen`). The call runs
+    as a viewer's, on the build the screen was opened with and no other (`409 build-changed`), and reaches only that file's
+    `_info` and the methods the screen lists.
+  - `host: true`: the call is your program's own. The app sees the roles `owner` and `host`, and may trust it with more
+    than its owner's page. Set it only on requests your program makes itself, never on one it passes on.
+- **`hostCall(file)`** is asked each time a file opens. What it returns answers that file's `env.alto.host.call(name,
+  payload)`; without it the file has no `env.alto.host`. Name and payload are the app's word, so check both. A viewer's
+  or an agent's call can set off a host call too, and altod doesn't say whose it was: never take one as the person's wish. What you
+  return goes to the app, and what you throw only to altod's log.
+- **`sealKey(file)`** gives the key an app seals with (`env.alto.sealKey()`): 32 bytes as 43 base64url characters, always
+  the same for a file. altod asks at each call and keeps it nowhere, so a copy of the data folder doesn't open what apps
+  sealed. What you throw goes to altod's log, so never put the key in an error. Back the key up apart: without it nothing does. altod refuses a file that has a `seal-key` of its own as well
+  (`two-seal-keys`, 409), and, should you later leave `sealKey` out, a file that ran without one (`seal-key-missing`, 409; give `sealKey` again).
+  Without `sealKey`, altod makes each file a key and keeps it in the data folder.
+- **`updates(app)`** says how an app's files follow its feed: `"same-hosts"` as above, `"all"` for a publisher you trust
+  (a build that reaches more hosts is taken too), or `"none"`, which leaves them where a call puts them.
+  While an update starts a file, every other call to it waits. So if its `onUpgrade` makes a host call that has your program
+  call that same file, both wait until the start's time limit.
+  **`onUpdateProblem({ app, id, message })`** hears what the log says about updates, with `id` when it is about one file.
+- **`altod.unstable_takeFile({ app, id, build, home, created, updated })`** takes over a file from another host. Put its
+  folders in place first, `boxes/<id>/` and `host/<id>/` with their databases, and send its build (`PUT /bundles/<hash>`).
+  If it throws, the file isn't here and the folders are as you put them.
+  **`altod.unstable_leaveFile({ app, id })`** gives a file up and leaves both folders, for you to move away. altod runs on
+  for its other files in both.
+- `storageBytes` (256 MB) and `attachmentBytes` (1 GB) say how much each file's database and its attachments may take.
+- The data folder is made at the first start. A folder that belongs to another user id, or that has files and no
+  database, is refused. Without the program, `altod passwd` gives the folder a password.
 
 ## What it doesn't do (yet)
 
@@ -632,7 +727,8 @@ A file shown inside another app (a widget on Alto's Home, `alto.embedFile`) is r
 (`x-alto-role-cap: viewer`), and altod runs them as a viewer, whose role the app's code sees. The mark only lowers a
 role. On the page's own calls it is `@alto-os/sdk` in that page that sends it, as with Alto's cloud, so it keeps the app
 around the file from changing it, not the file's own app. Where the app's token itself says the page only shows a file,
-altod goes by the token, whatever the page sends.
+altod goes by the token, whatever the page sends. Where it says which locked screen of the app the page is, the page reaches
+that one file's `_info` and the methods the screen lists (`calls`), on the build the screen was opened with.
 
 The token stays with the host: a file's `fetch()` and `onMcp()` never see `authorization` or `dpop`. Nor do they see the
 headers common proxies add about who is calling, such as your IP address (`X-Forwarded-For`) or the login, name and

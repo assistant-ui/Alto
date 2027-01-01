@@ -385,7 +385,7 @@ export function AllTabs({ ref, tabs, front, beside, onStay, onNew, onClose }: {
                 key={id}
                 id={id}
                 front={id === front}
-                onPick={(detail) => press.consumeClick(detail) || leave(id)}
+                onPick={() => leave(id)}
                 onPress={(e) => press.onPointerDown(id, e)}
                 // A touch held still picks the card up, and is not for the browser's menu of a link.
                 onMenu={(e) => press.current()?.touch && e.preventDefault()}
@@ -420,7 +420,7 @@ export function AllTabs({ ref, tabs, front, beside, onStay, onNew, onClose }: {
 const cardBox = "w-[min(300px,calc(50%_-_12px))] max-desk:w-[calc(50%_-_8px)]";
 
 /** A tab's card, in the page's own shape, and its name under it with Close at its end, which nothing that is over the card covers. */
-function Card({ id, front, onPick, onPress, onMenu, onClose }: { id: string; front: boolean; onPick: (detail: number) => void; onPress: (e: ReactPointerEvent) => void; onMenu: (e: MouseEvent) => void; onClose: () => void }) {
+function Card({ id, front, onPick, onPress, onMenu, onClose }: { id: string; front: boolean; onPick: () => void; onPress: (e: ReactPointerEvent) => void; onMenu: (e: MouseEvent) => void; onClose: () => void }) {
   const info = useTabInfo(id);
   const name = info?.name ?? "…";
   return (
@@ -447,7 +447,7 @@ function Card({ id, front, onPick, onPress, onMenu, onClose }: { id: string; fro
         onClick={(e) => {
           if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
           e.preventDefault();
-          onPick(e.detail);
+          onPick();
         }}
         onAuxClick={(e) => {
           if (e.button !== 1) return;
@@ -458,6 +458,7 @@ function Card({ id, front, onPick, onPress, onMenu, onClose }: { id: string; fro
       <button
         type="button"
         className="absolute right-0 bottom-1.5 size-5 p-0 inline-flex items-center justify-center border-none rounded-full bg-transparent text-(color:--kit-ink-2) after:content-[''] after:absolute after:-inset-1.5 [&:is(:hover,:focus-visible)]:bg-hover [&:is(:hover,:focus-visible)]:text-ink outline-none"
+        data-many
         aria-label={`Close ${name}`}
         onPointerDown={(e) => e.stopPropagation()}
         onClick={onClose}

@@ -4,7 +4,7 @@ import { defineConfig } from "vite";
 export default defineConfig({
   plugins: [alto({
     screens: [
-      { html: "candidate.html", type: "candidate", action: "respond" },
+      { html: "candidate.html", type: "candidate", action: "respond", calls: ["candidate"] },
       { html: "mail.html", type: "mail", action: "edit" },
     ],
   })],

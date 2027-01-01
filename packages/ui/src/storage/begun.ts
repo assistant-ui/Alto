@@ -10,20 +10,20 @@
 //
 // Another window that shows the same file hears of it on a channel of the app's own (BroadcastChannel), and goes over to
 // it. A page that goes before the file has its changes keeps them in this browser for the next that opens it (leftOf). The
-// page of a draft made without an account that lost the line to it keeps all it has for the page after it in the tab: it may
-// have been deleted under it, and once the person signs in Alto makes the file anew, from what was still here.
+// page of a draft made without an account keeps all it has for the page after it in the tab, too: the draft may have been
+// deleted under it, with no word to the page, and once the person signs in Alto makes the file anew, from what was still here.
 //
 // Such a draft takes only so many changes a second, and may be read-only for the rest of a day: its page sends through a
-// queue (Queue), so nothing done on it is lost or done out of turn. No other file's page has one.
+// queue (Queue), so nothing done on it is lost or done out of turn. So does a page that starts a file or takes over what such a page left, even signed in; no other has one.
 import { alto, CloudError, LiveWorker, type LiveFile } from "@alto-os/sdk";
 import { useEffect, useRef, useState } from "react";
 import { errorText } from "../text/error-text";
 import type { Connection, Toast } from "../kit/toasts";
-import { allKey, device, leaveIn, leftOf, PARTS, tab, TELL_MS, unsentKeys, useQueue, type LeftSent, type Sent } from "./begun-queue";
-import { BEGUN_CHANNEL } from "./kept-names";
+import { device, forgetAll, leaveIn, leftOf, PARTS, tab, TELL_MS, unsentKeys, useQueue, type LeftSent, type Sent } from "./begun-queue";
+import { allKey, BEGUN_CHANNEL } from "./kept-names";
 import { onPageBack } from "./on-page-away";
 
-export { leftOf, PARTS, useQueue, type LeftSent, type Sent };
+export { forgetAll, leftOf, PARTS, useQueue, type LeftSent, type Sent };
 
 /** Whether Alto says that this file isn't made yet and starts in the page. */
 export const startsHere = (file: LiveFile | undefined): file is LiveFile => !!file && !file.actor && !!file.unmade;
@@ -189,9 +189,9 @@ const [NOTE, SAID] = [3, 4];
 /**
  * How the page of a file sends, and what it says of it. `begun`: the file isn't made before the first change to it.
  * `restore`: what the page before this one had, which goes first (leftOf). `whole`: the commands that make all that is on
- * the page. `commands`: the file's own, which any file but a draft made without an account takes as they are.
+ * the page. `draft`: it is, or begins as, a draft made without an account. `commands`: the file's own, which a page without a queue sends as they are.
  */
-export function useBegun<S, C>({ begun, queue: { queue, refused }, connection, commands, invoke, canEdit, restore, whole, getState, worker }: {
+export function useBegun<S, C>({ begun, queue: { queue, refused }, connection, commands, invoke, canEdit, restore, whole, draft = false, getState, worker }: {
   begun: Begun | undefined;
   worker: Pick<LiveWorker, "info">;
   queue: ReturnType<typeof useQueue<S>>;
@@ -201,6 +201,7 @@ export function useBegun<S, C>({ begun, queue: { queue, refused }, connection, c
   canEdit: boolean;
   restore: readonly LeftSent[];
   whole: () => Sent[];
+  draft?: boolean;
   getState: () => S | undefined;
 }): { send: C; connection: Connection; note?: Toast; onCloseNote: (id: number) => void } {
   const [, heard] = useState(0);
@@ -243,26 +244,25 @@ export function useBegun<S, C>({ begun, queue: { queue, refused }, connection, c
   // The cloud may not be able to tell for a moment what a draft may do: nothing is wrong then, and nothing is said.
   const failing = begun?.problem() === "failed" && !begun.made();
   const lasting = useLasting(!!queue && (failing || (connection.degraded && connection.status === "retrying")));
-  const now = useRef({ whole, lost: false });
-  now.current = { whole, lost: arrived && connection.degraded };
+  const all = useRef(whole);
+  all.current = whole;
   useEffect(() => {
     if (!queue) return;
     // What the pages before had is this one's now, and kept again as it goes.
     for (const key of unsentKeys(queue.file)) leaveIn(device, key, []);
-    leaveIn(tab, allKey(queue.file), []);
+    forgetAll(queue.file);
     const leave = () => {
       if (queue.over) return;
       queue.leaves = () => queue.keep();
       queue.leaves();
-      if (!queue.whole) leaveIn(tab, allKey(queue.file), []);
-      else if (now.current.lost) leaveIn(tab, allKey(queue.file), now.current.whole(), undefined, queue.began);
+      if (draft) leaveIn(tab, allKey(queue.file), queue.whole ? all.current() : [], undefined, queue.began);
     };
     const hidden = () => (document.visibilityState === "hidden" ? leave() : back());
     // In sight again, or back as it was from the browser's own memory of it.
     const back = () => {
       queue.leaves = undefined;
       queue.drop();
-      leaveIn(tab, allKey(queue.file), []);
+      forgetAll(queue.file);
     };
     addEventListener("pagehide", leave);
     addEventListener("pageshow", back);
@@ -272,7 +272,7 @@ export function useBegun<S, C>({ begun, queue: { queue, refused }, connection, c
     told?.addEventListener("message", (e: MessageEvent<{ file?: unknown; over?: unknown; before?: unknown }>) => {
       if (e.data?.file !== queue.file) return;
       if (typeof e.data.before === "number") {
-        leaveIn(tab, allKey(queue.file), []);
+        forgetAll(queue.file);
         return queue.keepSince(e.data.before);
       }
       if (!e.data.over) return;

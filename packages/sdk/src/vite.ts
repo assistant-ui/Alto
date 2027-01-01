@@ -29,6 +29,7 @@ import { bundleBackend } from "./build/backend-build.ts";
 import { SERVER_BANNER, SERVER_MAIN, declareServer, defaultManifest, refuseOldKey } from "./build/default-manifest.ts";
 import { packApp } from "./build/pack-app.ts";
 import { writePageScript } from "./build/page-script.ts";
+import { checkScreenMethods } from "./build/screens.ts";
 import { serveScreens, viteScreens, type ViteScreen } from "./build/vite-screens.ts";
 import { startupInput } from "./build/startup.ts";
 
@@ -64,6 +65,7 @@ export interface AltoPluginOptions {
    * Pages relative to the Vite root. Give a registered type and an action (default view), or
    * input and optional output as Standard Schemas with JSON Schema (e.g. Zod 4).
    * The plugin builds each page and writes alto.screens. The title defaults to the page's name.
+   * List the LiveWorker methods a view or locked screen uses in calls (default none).
    */
   screens?: readonly ViteScreen[];
   /**
@@ -201,6 +203,7 @@ export function alto({ out, manifest: writeManifest = true, server, screens }: A
         if (!manifestFile) throw new Error("alto(): an app with screens needs a linked web app manifest in the build.");
         pages.write(outDir, manifestFile);
       }
+      if (manifestFile) await checkScreenMethods(outDir, manifestFile);
       // The APIs the code calls, in the manifest's alto.apis: what it adds, said.
       const said = manifestFile && (await uses?.declare(manifestFile, outDir));
       if (said) config.logger.warn(`alto: ${said}`);

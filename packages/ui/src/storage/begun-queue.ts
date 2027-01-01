@@ -3,7 +3,7 @@ import { useState } from "react";
 import { brokeOver, carriedOut, refusedAs } from "../text/error-text";
 import { shownInside } from "../files/here";
 import { since, type Thing, type Things } from "../text/since";
-import { UNSENT, UNSENT_MS, unsentKey } from "./kept-names";
+import { allKey, UNSENT, UNSENT_MS, unsentKey } from "./kept-names";
 import { afterNote, signedOutAt } from "./signed-out";
 
 /** One command of a page's to its file. */
@@ -15,7 +15,12 @@ export interface Sent {
 export interface LeftSent extends Sent {
   at: number;
 }
-/** What a page left of a file as it went, and when. */
+/**
+ * What a page left of a file as it went, and when. The commands the file hasn't taken stay in this browser until somebody
+ * opens the file again, however the page went (a request it makes as it goes may be dropped), under a key of each page's own
+ * (unsentKey), since two may go. What would make all that was on a draft made without an account, as it may have been
+ * deleted, stays in the tab alone (allKey), for the way to a sign-in and back.
+ */
 interface Left {
   at: number;
   /** When the first of `sent` was done: Alto's erase page goes by it as somebody signed out (signed-out.ts). */
@@ -24,13 +29,6 @@ interface Left {
   /** The things they change, as they were before. Not there: null. */
   before?: [string, Thing | null][];
 }
-/**
- * Where a page keeps, as it goes, what its file doesn't have. The commands the file hasn't taken stay in this browser until
- * somebody opens the file again, however the page went (a request it makes as it goes may be dropped): each page's own, since
- * two may go. What would make all that was on a draft whose line was lost, as it may have been deleted, stays in the tab
- * alone, for the way to a sign-in and back.
- */
-export const allKey = (file: string) => `left:${file}`;
 /** What a page left, unless it is too old to count (UNSENT_MS). */
 const leftIn = (storage: () => Storage, key: string): Left | undefined => {
   try {
@@ -63,6 +61,8 @@ export const unsentKeys = (file: string): string[] => {
     return [];
   }
 };
+/** The file isn't a draft any more: the tab keeps nothing of it. */
+export const forgetAll = (file: string) => leaveIn(tab, allKey(file), []);
 const unsentOf = (file: string): Left[] =>
   unsentKeys(file)
     .flatMap((key) => leftIn(device, key) ?? [])
@@ -74,9 +74,9 @@ export const leftOf = (file: string, anew = false): LeftSent[] => {
   // Nothing is done on a page only shown inside another, so it neither sends nor takes what another left.
   if (shownInside()) return [];
   const timed = ({ at, from = at, sent }: Left): LeftSent[] => sent.map((one) => ({ ...one, at: from }));
-  const unsent = unsentOf(file).flatMap(timed);
-  const all = unsent.length || !anew ? undefined : leftIn(tab, allKey(file));
-  return (all ? timed(all) : unsent).filter((one) => one.at > signedOutAt(file));
+  // All that was on it, where a page left that, has what it hadn't sent in it.
+  const all = anew ? leftIn(tab, allKey(file)) : undefined;
+  return (all ? [all] : unsentOf(file)).flatMap(timed).filter((one) => one.at > signedOutAt(file));
 };
 
 /** The most parts of one command that go at once: a draft made without an account takes only so many changes a second. */
@@ -107,7 +107,7 @@ interface QueueOf<S> extends Things<S> {
  * What the page did to a draft made without an account that the file hasn't said yes to, in order: it is on the page all the
  * while (useStatewire's `materialize`), and goes to the file one after the other, each once the one before it is there. One
  * that the file can't take yet, or not while the draft is read-only for the day or full, or whose answer was lost, stays
- * first, and goes again; what makes room goes past it. So nothing that was done is dropped without a word, or done out of turn. Any other file's page sends as it always did.
+ * first, and goes again; what makes room goes past it. So nothing that was done is dropped without a word, or done out of turn. A page that starts a file or takes over what such a page left has one too; any other sends as it always did.
  */
 class Queue<S> {
   sent: Sent[];
@@ -382,7 +382,7 @@ class Queue<S> {
     this.next();
   }
 }
-/** The queue of a draft made without an account, for useStatewire's `materialize` and `materializeKey`; undefined for any other file. `file`: draftOf. */
+/** The queue of a page that starts a file, opens a draft made without an account, or takes over what such a page left, for useStatewire's `materialize` and `materializeKey`; undefined for any other. `file`: its id here, or draftOf. */
 export function useQueue<S>(file: string | undefined, of: QueueOf<S>): { queue?: Queue<S>; refused?: unknown } {
   const [, draw] = useState(0);
   const [refused, setRefused] = useState<unknown>();

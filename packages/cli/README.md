@@ -1,14 +1,14 @@
 # alto (CLI)
 
-The Alto CLI (`alto`, package `alto-cli`) attaches a coding agent to Alto apps, starting with the Board. It runs
+The Alto CLI (`alto`, package `alto-cli`) attaches a coding agent to Alto apps, starting with Inbox. It runs
 Claude Code, Codex and Antigravity's CLI (`alto agent [--claude | --codex | --antigravity]`, `alto board codex`,
-`alto board antigravity`). Only Claude Code gets the plugin, so only it gets permission prompts on the Board and the
+`alto board antigravity`). Only Claude Code gets the plugin, so only it gets permission prompts in Inbox and the
 inbox check before a session stops.
 
-Its Board commands are `alto board <command>`: the Board's tools over MCP (below, "Other apps"), and the Board module for what isn't a tool yet; the `board` shim runs the same (below, "The Board
+Its Inbox commands are `alto board <command>`: Inbox's tools over MCP (below, "Other apps"), and the Inbox module for what isn't a tool yet; the `board` shim runs the same (below, "Inbox
 module"). The commands every app shares (sign-in, attach, the
-stream, the hooks, pairing, presence, names, updates) are `alto <command>`, and each runs in the Board module, since
-the Board is the one app with events and hooks here (`src/edition.ts` says which CLI the code runs in).
+stream, the hooks, pairing, presence, names, updates) are `alto <command>`, and each runs in the Inbox module, since
+Inbox is the one app with events and hooks here (`src/edition.ts` names them).
 
 ## Install
 
@@ -32,31 +32,31 @@ install two things, and keeps the answer; elsewhere it only attaches, and names 
 setup`. They are the Alto plugin in Claude Code for every session (`claude plugin install alto@alto`, from this package's own marketplace, `.claude-plugin/marketplace.json`; an install under its ids before the
 Alto rename, `appos@appos` from marketplace `appos`, is taken out first, and the next command of a CLI that finds one
 moves it so), and a `board` command beside
-`alto` when no `board` is on the PATH. Once `board` is that command, it takes the Board CLI's plugin
+`alto` when no `board` is on the PATH. Once `board` is that command, it takes the Inbox CLI's plugin
 (`board@agentbase`) out of Claude Code: its hooks would run alto a second time. `alto setup` does all of it at any
 time. A computer that has the plugin is asked nothing.
 
-Switching from the Board CLI installed with npm is one line, which the Board CLI says once a day and npm's last
+Switching from the Inbox CLI installed with npm is one line, which the Inbox CLI says once a day and npm's last
 `@agentbase/board` offers to run (there with the release's URL in place of npm's package):
 
 ```sh
 command -v alto >/dev/null || npm i -g @alto-os/cli && { alto help | grep -q "^alto: the Alto CLI" || { echo "The alto command here did not answer as the Alto CLI, so nothing was removed. If it is npm's unrelated alto-cli, run npm rm -g alto-cli, then this line again." >&2; false; }; } && npm rm -g @agentbase/board && alto setup
 ```
 
-The first alto command on a machine that ran the Board CLI copies `~/.config/board` to `~/.config/alto` (the boards
+The first alto command on a machine that ran the Inbox CLI copies `~/.config/board` to `~/.config/alto` (the inboxes
 attached, app tokens, sessions) and leaves the old folder as it was (`src/setup.ts` migrateConfig).
 
 ## Every session
 
 If `alto connect <url>` asks you to sign in, run the `alto login` command it prints in your terminal, then retry.
-The CLI looks up a file by name at the address you give it and reads an attached board at the address saved on this
+The CLI looks up a file by name at the address you give it and reads an attached inbox at the address saved on this
 machine. Each address has its own sign-in.
 
 The plugin (`plugin/`) is hooks plus one monitor, `command -v alto >/dev/null && exec alto stream || exit 0`, on for
-every session: a session follows the attached boards from its start, with no join step. A session the Board CLI runs
+every session: a session follows the attached inboxes from its start, with no join step. A session the Inbox CLI runs
 is left alone, so none registers twice or runs two streams: a named agent's (`BOARD_AGENT` or `BOARD_JOIN=on`, or a folder a
-standing agent registered in) and one the Board CLI's `board agent` started (`src/join.ts` boardCliSession). A named agent
-whose environment has its name in `ALTO_AGENT` too is alto's: it follows the boards like any other session.
+standing agent registered in) and one the Inbox CLI's `board agent` started (`src/join.ts` inboxCliSession). A named agent
+whose environment has its name in `ALTO_AGENT` too is alto's: it follows the inboxes like any other session.
 
 Codex and Antigravity get the same plugin: `alto setup --codex [--codex-home <dir>]` adds this package as Codex's
 marketplace (`.agents/plugins/marketplace.json`), turns alto@alto on and trusts its hooks
@@ -66,7 +66,7 @@ does changes with alto and the hooks themselves don't: Codex asks for each hook'
 
 ## Other apps
 
-`alto attach <url>` reads the file's `GET <file>/agent`. A board goes to the Board module. A file whose app serves
+`alto attach <url>` reads the file's `GET <file>/agent`. An inbox goes to the Inbox module. A file whose app serves
 MCP runs as its app's name (`--as` picks another): `alto harvest` lists its tools, `alto harvest <tool> --help`
 describes one, `alto harvest <tool> …` calls one, with toolport's CLI over its schema: dotted names as words
 (`step.done` is `step done`), positionals from `_meta["toolport/args"]`, `--<arg>-file <path|->` for any text, `--json`
@@ -78,14 +78,27 @@ A command can span several files of one app: a root file whose MCP server lists 
 when only the root has it, by `_meta["alto/routeBy"]` (the file whose name prefixes that argument: `AUI-12` is AUI),
 to every file by `_meta["alto/across"]` (`merge`, `lines`, or `first` until one answers), else to the only one. A result
 with a file's bytes (an embedded resource) is written to disk (`--out`, `--force`), never printed, by a tool named
-`attachment.get` or `file`; any other's writes nothing, and says so. Without `--out`, a picture, sound, film,
+`file`; any other's writes nothing, and says so. (An inbox's files: `alto inbox attachment get`, the CLI's own command.) Without `--out`, a picture, sound, film,
 PDF, CSV or zip keeps its name and any other file is saved as `file`, with its ending where it is a text's or a document's
 (`src/file-name.ts`).
 
-`alto board` is the Board's tools this way: your workspace (attached by `alto board workspace attach`, or found by
-`alto attach`) at `<workspace>/mcp`, and each board it links at `<board>/mcp`; with no workspace, the boards attached
-here (`src/mcp/board-app.ts`). A command that isn't a tool yet, and every command while the boards serve no MCP, runs in the
-Board module as before.
+`alto board` is Inbox's tools this way: your workspace (attached by `alto board workspace attach`, or found by
+`alto attach`) at `<workspace>/mcp`, and each inbox it links at `<board>/mcp`; with no workspace, the inboxes attached
+here (`src/mcp/board-app.ts`). A command that isn't a tool yet, and every command while the inboxes serve no MCP, runs in the
+Inbox module as before.
+
+`alto inbox attachment get <id>` looks in your workspace first, then in the inboxes attached on this machine, then in
+the other inboxes your workspace links. Use `--board <PREFIX>` to ask just one inbox, or `--board TRIAGE` to ask only
+your workspace. You don't need to attach a linked inbox to download its files.
+If the CLI can't find the file, it shows the first request to sign in (exit 2) or update (exit 3), even if another
+inbox reported the file missing. It keeps the sign-in command or the inbox's version and required CLI contract.
+
+If neither is required, you see the original error for a single failure or a list of the inboxes that failed and why.
+The CLI exits 2 if every inbox returns a final 4xx with an error code. It reports `no_file` if the file is missing
+everywhere. Otherwise it shows the first refusal's code and any hint, skipping inboxes that reported the file missing.
+For example, `not_found` and `pending_approval` give `pending_approval` in either order. Both text and `--json` say
+which inbox lacked the file and which refused. A failed connection, a response without a code or an inconclusive
+status (408, 425, 429 or 5xx) in that list makes the command exit 1.
 
 ## Your files
 
@@ -100,26 +113,26 @@ in only at the site's older address, `https://appos.assistant-ui.workers.dev`, g
 
 ## What waits, and when it is handled
 
-`alto inbox` lists what waits on this agent on its boards (`GET <board>/agent/inbox`), each with a command made
-here. An item closes only with a write tied to it: the board's own rule, any command with `--re <item>` (sent as the
+`alto inbox` lists what waits on this agent in its inboxes (`GET <board>/agent/inbox`), each with a command made
+here. An item closes only with a write tied to it: the inbox's own rule, any command with `--re <item>` (sent as the
 `alto-re` header), or `alto dismiss <item> '<why>'`. The Stop hook holds the stop while items wait, up to three times
-in a row with nothing handled; then it lets go, and the board notes that the agent stopped with each
+in a row with nothing handled; then it lets go, and the inbox notes that the agent stopped with each
 (`src/agent-inbox.ts`). Claude Code sessions only.
 
 ## Events over MCP
 
-The stream (the plugin's monitor, `alto stream`) and the channel (`alto channel`) hear each board and the workspace
-through their MCP servers' events (`src/mcp/lane.ts`), and print the same lines as when they read the Board's events
+The stream (the plugin's monitor, `alto stream`) and the channel (`alto channel`) hear each inbox and the workspace
+through their MCP servers' events (`src/mcp/lane.ts`), and print the same lines as when they read Inbox's events
 lane (`GET events`): the lane's rows, from the position kept in `positions/`, with what already waits first. Each
-subscription open is the agent hearing that board. A board whose build has no events tool with `open`, or that refuses a
+subscription open is the agent hearing that inbox. An inbox whose build has no events tool with `open`, or that refuses a
 subscription, is read the old way, and asked again ten minutes later. A copy (`BOARD_HEARS=off`) still reads
 `GET events`; the one read of what a restarted stream missed, and where a first registration starts, is the `events`
 tool.
 
 The hooks decide what to do on this machine, from the session's state in `sessions/` (its pending sub-agent launches,
-runs, beats and Stop holds) and the harness's transcripts, then make each board call as that board's MCP tool: the
+runs, beats and Stop holds) and the harness's transcripts, then make each inbox call as that inbox's MCP tool: the
 agent's own (`agent.register`, `.beat`, `.idle`, `.gone`), the agent inbox, and the hook tools (`hook.register`,
-`hook.run`, `hook.outcomes`, …, which `alto board` doesn't list). A board from before them gets the REST call.
+`hook.run`, `hook.outcomes`, …, which `alto board` doesn't list). An inbox from before them gets the REST call.
 
 ## Restarts
 
@@ -142,24 +155,15 @@ commit's time), never an older one. One key is pinned so far, the one that signs
 (`docs/release-keys.md`: how, and what to do when the first is lost or leaked). A CLI from before the key was pinned there doesn't update itself: install
 again from the site's URL (above, Install).
 
-## The Board module
+## The Inbox module
 
-The Board module (`alto board …`, and the top-level commands `src/edition.ts` names) is the Board's commands: this
-package is where they are changed. `docs/contract.md` says what it needs from a board, `docs/board-cli.md` what the
-module does (written for the `board` command: where it says `board`, read `alto board`; the config folder is
-`~/.config/alto` (`ALTO_CONFIG_DIR`), updates come from the Alto site (above, Install; not npm), a session follows the
-attached boards from its start (no dormant sessions, no `board:connect` skill), and the install lines are this
-README's).
-
-The Board CLI (`board`, assistant-ui/inbox `packages/cli`) still runs a copy of this code, which its `pnpm sync:alto`
-takes from here at one commit of main: its `src` (but `edition.ts`, `self-update.ts` and `release.ts`, which each CLI
-has its own of, and `pasted.ts`, which the Board's engine writes), the three docs and that manual. `src/pasted.ts` is
-the one file here that comes the other way: it is the Board engine's, taken at one commit of inbox's main by
+The Inbox module (`alto board …`, and the top-level commands `src/edition.ts` names) is Inbox's commands: this
+package is where they are changed. `docs/contract.md` says what it needs from an inbox. `src/pasted.ts` comes from assistant-ui/inbox: it is the Inbox engine's, taken at one commit of inbox's main by
 `pnpm -C packages/cli sync:pasted <an inbox checkout>` (`pasted.json` records it, and the pre-push hook refuses an edit
-made here). Where the two CLIs
-differ (the config folder, updates, every session following the boards, the agent inbox's Stop hold, the replay), the
-code asks `src/edition.ts`; keep both ways working until the Board CLI is gone. A line the code prints names a
-Board command through `cmd()` there, which the pre-push hook checks (`scripts/checks/cli-hints.mjs`; `--fix` rewrites).
+made here). A line the code prints names an Inbox command through `cmd()` (`src/edition.ts`): `cmd("log")` prints as
+`alto board log`. The pre-push check takes command names from the cases in `src/cli.ts`, calls to `cmd()` under `src`,
+and its own list of the inboxes' tools. Run `node scripts/checks/cli-hints.mjs --fix` from the repo root
+to rewrite bare commands in hints.
 
 ## Develop
 

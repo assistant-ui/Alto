@@ -1,8 +1,9 @@
 import { useRef, useState } from "react";
-import { Dialog, dialogActions } from "../../components/dialog";
+import { Dialog, dialogActions, useHeld } from "../../components/dialog";
 import { AddKey } from "../../components/add-key";
 import { AppIcon } from "../../components/app-icon";
-import { addWithKey, addWithSignIn, answerConnectionPrompt, type ConnectionPrompt } from "../../account/connections/connections-account";
+import { addWithKey, answerConnectionPrompt, type ConnectionPrompt } from "../../account/connections/connections-account";
+import { useSignIn } from "../../account/connections/use-sign-in";
 import { useArmed } from "../../components/use-armed";
 import { answerLeavePrompt, type LeavePrompt } from "../dbat/dbcr";
 import { answerConnectPrompt, type ConnectPrompt } from "../dbat/prompts";
@@ -12,11 +13,18 @@ import { promptNote } from "./prompt-looks";
 /**
  * "Connect Deal Notes to mcp.example.com?": an app asked for a connection to a server (alto.connections.add). The
  * person signs in at the server (when it offers that), or adds a key (components/add-key.tsx), or connects with none.
- * The key goes from Alto to the Alto cloud; the app's page never gets it. Escape or Cancel: nothing is added.
+ * The key goes from Alto to the Alto cloud; the app's page never gets it. Escape or Cancel: nothing is added. So the dialog stays while
+ * something is being added, and Cancel ends a sign-in that is open in its window.
  */
 function ConnectionDialog({ prompt }: { prompt: ConnectionPrompt }) {
   const answered = useRef(false);
   const [busy, setBusy] = useState(false);
+  const signIn = useSignIn();
+  const open = signIn.phase === "open" || signIn.phase === "closed";
+  /** Cancel couldn't end the sign-in, and the person knows: the next press leaves all the same. */
+  const [unsure, setUnsure] = useState(false);
+  const adding = busy && !open;
+  const held = useHeld(adding);
   const [error, setError] = useState<string>();
   // The sign-in is at another service's host: the person says they trust the server with that account first.
   const signInHost = prompt.signIn ?? prompt.host;
@@ -30,6 +38,7 @@ function ConnectionDialog({ prompt }: { prompt: ConnectionPrompt }) {
   };
   const run = (work: () => Promise<{ id: string }>) => {
     setBusy(true);
+    setUnsure(false);
     setError(undefined);
     work().then(
       (added) => answer({ id: added.id }),
@@ -39,18 +48,23 @@ function ConnectionDialog({ prompt }: { prompt: ConnectionPrompt }) {
       },
     );
   };
-  const signIn = () => {
-    // Opened by this click, so the browser lets it; it goes to the server's sign-in once the cloud names it.
-    const popup = window.open("about:blank", "_blank", "popup,width=560,height=720");
-    if (!popup) return setError("Your browser blocked the sign-in window. Allow pop-ups for Alto, then try again.");
-    // The server's pages get no handle on this tab (they could send it anywhere): the answer comes back on a
-    // BroadcastChannel (connections-account.ts finishSignIn), and this tab keeps its handle on the window.
-    popup.opener = null;
-    run(() => addWithSignIn(prompt.target, popup, prompt.signIn));
+  const dialog = useRef<HTMLDialogElement>(null);
+  const ending = open && !unsure;
+  const cancel = () => {
+    if (!ending) return answer(undefined);
+    signIn.cancel().then(
+      () => answer(undefined),
+      (e: unknown) => (setUnsure(true), setError(e instanceof Error ? e.message : String(e))),
+    );
   };
   return (
     <Dialog
-      onClose={() => answer(undefined)}
+      ref={dialog}
+      busy={held}
+      running={adding}
+      // It stays till the sign-in is ended, to say so where that can't be done.
+      onCancel={(e) => ending && (e.preventDefault(), cancel())}
+      onClose={() => (ending && dialog.current?.showModal(), cancel())}
       heading={`Connect ${prompt.appName} to ${prompt.host}?`}
       icon={<AppIcon name={prompt.appName} icon={prompt.icon} appKey={prompt.appKey} />}
       description={<p>{prompt.publisher}</p>}
@@ -84,14 +98,15 @@ function ConnectionDialog({ prompt }: { prompt: ConnectionPrompt }) {
             service. What you allow there goes to {prompt.host}. I trust {prompt.host} with my {signInHost} account.
           </label>
         )}
+        {signIn.phase === "closed" && !error && <p className={promptNote} role="status">The sign-in window seems closed. If it is still open, finish there. If not, cancel and try again.</p>}
         <p className={promptNote}>You can remove it in Settings.</p>
         <div className={dialogActions}>
-          <button type="button" className="ghost" onClick={() => answer(undefined)}>
-            Cancel
+          <button type="button" className="ghost" disabled={held} onClick={cancel}>
+            {unsure || (adding && !held) ? "Close" : "Cancel"}
           </button>
           <AddKey className="ghost" label={`Key for ${prompt.host}`} then={{ kind: "connection", target: prompt.target }} disabled={!armed || busy} onKey={(key) => run(() => addWithKey(prompt.target, key))} />
           {prompt.oauth ? (
-            <button type="button" disabled={!armed || busy || (elsewhere && !trusted)} onClick={signIn}>
+            <button type="button" disabled={!armed || busy || (elsewhere && !trusted)} onClick={() => run(() => signIn.add(prompt.target, prompt.signIn))}>
               Sign in at {signInHost}
             </button>
           ) : (

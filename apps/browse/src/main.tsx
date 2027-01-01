@@ -45,7 +45,8 @@ function App() {
     const text = showMarks(said);
     const id = nextToast();
     setToasts((all) => [...all.filter((t) => t.text !== text), { id, text, problem, action }]);
-    setTimeout(() => setToasts((all) => all.filter((t) => t.id !== id)), problem ? 8000 : 4000);
+    // What went wrong stays until it is closed: Library may be behind another tab as it comes, and isn't told.
+    if (!problem) setTimeout(() => setToasts((all) => all.filter((t) => t.id !== id)), 4000);
   };
 
   const idx = useBrowseIndex(say);

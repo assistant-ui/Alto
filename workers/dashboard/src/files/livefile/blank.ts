@@ -9,3 +9,6 @@ import type { LiveFile } from "./records";
 export const alone = (g: LiveFile) => g.kind === "local" && !g.actor && !g.actors && !g.live && !g.unmade;
 
 export const isBlank = (app: InstalledApp, g: LiveFile): boolean => alone(g) && keepsFilesOnHosts(app);
+
+/** Nobody put anything on it since it began in its page (LiveFile.unmade), nor gave it a name. */
+export const untouched = (g: LiveFile) => g.unmade === "untouched" && !g.named;

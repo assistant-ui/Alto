@@ -63,6 +63,8 @@ import { readMcpListing } from "./app-stub/read-mcp-listing.mjs";
 import { stubShell } from "./app-stub/shell.mjs";
 import { stubServer } from "./app-stub/vite.ts";
 import { backendEntry } from "./apps/backend.ts";
+import { manifestScreens } from "../packages/app-bundle/src/swbn/manifest.ts";
+import { SCREEN_ONLY, screenRoute } from "../packages/protocol/src/screen-calls.ts";
 import { ROLE_HEADER, isPlatformHeader } from "../packages/protocol/src/cloud-headers.ts";
 
 const repo = resolve(import.meta.dirname, "..");
@@ -104,8 +106,11 @@ export async function startStub(app, { env = {}, platform: more = {}, files = {}
     if (!webhook && /^\/_info(\?|$)/.test(req.url)) return sendJson(res, 200, await file.info(caller));
     // A LiveWorker's call (liveWorker.call), as the runner makes it: the class's method, with the caller, for { result }.
     if (!webhook && req.url === "/_rpc" && req.method === "POST") {
-      const { method, args } = JSON.parse(body.toString("utf8") || "{}");
       try {
+        const { method, args } = JSON.parse(body.toString("utf8") || "{}") ?? {};
+        if (req.screen && !req.screen.calls?.includes(method)) {
+          return sendJson(res, 403, { error: "screen-call", message: `Screen ${req.screen.path} does not list "${method}" in calls.` });
+        }
         const result = await to.__altoRpc(method, Array.isArray(args) ? args : [], caller);
         const refused = noMethod(result);
         if (refused !== undefined) {
@@ -161,7 +166,7 @@ export async function startStub(app, { env = {}, platform: more = {}, files = {}
     const redirectUri = oauth.redirectUriFor(url, manifest.alto.did);
     const state = async () => {
       const r = await stubFile.signIns.state(def);
-      return sendJson(res, 200, r.status === "needs-client" ? { status: r.status, redirectUri } : r);
+      return sendJson(res, 200, r.status === "needs-client" ? { ...r, redirectUri } : r);
     };
     if (op === "state") return state();
     if (op === "set-client") {
@@ -172,7 +177,7 @@ export async function startStub(app, { env = {}, platform: more = {}, files = {}
     }
     if (op === "forget-client" || op === "sign-out") {
       if (op === "forget-client") oauthClients.delete(def.clientId);
-      await stubFile.signIns.signOut(def);
+      await stubFile.signIns[op === "forget-client" ? "signOutClient" : "signOut"](def);
       return state();
     }
     if (op !== "start") return sendJson(res, 400, { error: "bad-op" });
@@ -225,6 +230,18 @@ export async function startStub(app, { env = {}, platform: more = {}, files = {}
   const doors = {
     name: "app-stub-doors",
     configureServer(s) {
+      s.middlewares.use("/__alto", (req, res, next) => {
+        if (!screens || !req.headers.referer) return next();
+        const page = new URL(req.headers.referer, "http://stub");
+        const screen = viewerScreen(page);
+        if (!screen) return next();
+        const file = page.searchParams.get("file") || "stub";
+        if (!screenRoute(file, req.method, req.url)) return sendJson(res, 403, { error: "screen-call", message: SCREEN_ONLY });
+        req.screen = screen;
+        req.headers["x-alto-roles"] = "viewer";
+        req.headers["x-alto-user"] = page.searchParams.get("user") || OWNER;
+        next();
+      });
       s.middlewares.use("/__alto/actors", served(filesCall));
       // Serve the stub's current tools and events at the same path writeMcpListing uses in a build.
       if (typeof manifest.alto?.mcpListing === "string" && /^[\w.-]+$/.test(manifest.alto.mcpListing))
@@ -277,6 +294,11 @@ export async function startStub(app, { env = {}, platform: more = {}, files = {}
   const attachStatewireNode = className && (await import("statewire/node")).attach;
   const unclaimedResponse = className && (await import("statewire/host-internal")).unclaimedResponse;
   const { server, loadBackend } = await stubServer(app, { className, startPage: manifest.alto.startPage === true }, shellDoor, doors);
+  const screens = manifestScreens(server.altoScreens ? JSON.parse(server.altoScreens(JSON.stringify(manifest))) : manifest);
+  function viewerScreen(page) {
+    const path = page.pathname.replace(/\/index\.html$/, "/");
+    return screens?.find(s => s.path === path && "type" in s && (s.action === "view" || page.searchParams.get("role") === "viewer"));
+  }
   const { PROVIDER_REFUSALS, CUSTOM_REFUSALS } = await server.ssrLoadModule(join(repo, "workers/cloud/integrations/connections/connections.ts"));
   // With none given, as a host answers a person with nothing connected (workers/cloud/runtime/runner/app-runner.ts): an empty list, and
   // a fetch through GitHub or atproto "not-connected", through any other id "not-found".
@@ -344,6 +366,8 @@ export async function startStub(app, { env = {}, platform: more = {}, files = {}
     if (request.headers.get("upgrade")?.toLowerCase() !== "websocket") return unclaimedResponse();
     const u = new URL(request.url);
     const [, id, subPath = "/"] = /^\/__alto\/actor\/([^/]+)(\/.*)?$/.exec(u.pathname) ?? [];
+    const page = u.searchParams.get("stub_page");
+    if (id && page && viewerScreen(new URL(page, url))) return new Response(SCREEN_ONLY, { status: 403 });
     const target = id && fileAt(id)?.worker;
     if (!target) return unclaimedResponse();
     const headers = new Headers(request.headers);
@@ -355,6 +379,7 @@ export async function startStub(app, { env = {}, platform: more = {}, files = {}
     const origin = request.headers.get("origin");
     if (origin) headers.set("x-alto-origin", origin);
     const clean = new URLSearchParams(u.searchParams);
+    clean.delete("stub_page");
     clean.delete("stub_role");
     clean.delete("stub_user");
     const qs = clean.toString();

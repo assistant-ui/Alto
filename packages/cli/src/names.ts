@@ -2,9 +2,9 @@
  * A new agent's name and look (AUI-447; the owner, Nov 27: "on launch of board agent it picks a random name and the
  * agent can rename itself if it want", "agents should get random icons and colors so they are easier to distinguish"):
  * a session agent's first registration picks a friendly name no other agent of its owner's has, and an icon and a colour
- * apart from theirs where one is left. The board keeps them on its record (`Agent.icon`, `Agent.color`), so every page
- * draws it the same; `board rename '<name>'` changes the name. A named agent keeps its name, and the board gives it the
- * look its id gives. The icons and colours are the board's own lists (inbox-engine agent-look.ts, which these must
+ * apart from theirs where one is left. The inbox keeps them on its record (`Agent.icon`, `Agent.color`), so every page
+ * draws it the same; `board rename '<name>'` changes the name. A named agent keeps its name, and the inbox gives it the
+ * look its id gives. The icons and colours are the inbox's own lists (inbox-engine agent-look.ts, which these must
  * match): a page draws one it doesn't know as its id's.
  */
 import type { Agent } from "./protocol.ts";

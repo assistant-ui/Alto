@@ -24,7 +24,7 @@ import { appStore, movedTo, storageDid } from "../../identity/did/did-alias";
 import { cut } from "../../../../packages/protocol/src/cut";
 import { DurableObject, type DurableObjectState } from "cloudflare:workers";
 import { FormatError, parseAppHead, signatures, signBundle, webCryptoSigner, innerBundle } from "../../../../packages/app-bundle/src/swbn/integrity";
-import { resignedLayout, withSignatures } from "../../../../packages/app-bundle/src/swbn/sections";
+import { resignedLayout } from "../../../../packages/app-bundle/src/swbn/sections";
 import { bootManifestInfo } from "../../../../packages/app-bundle/src/swbn/boot-manifest";
 import { HEAD_READ, MAX_HEAD } from "../../../../packages/app-bundle/src/swbn/range";
 import { bundleObject, bundleUrl } from "../../../../packages/protocol/src/bundle-url";
@@ -91,9 +91,6 @@ function keptBack(e: unknown): MintError {
   const { code, message, status, cause } = unchecked(e);
   return status === 503 ? new MintError(code, message, status, { cause }) : new MintError("refused", `Mint signed it, but it wouldn't run: ${message}`, 400);
 }
-
-/** Apps whose builds Mint signs under the Alto name of the signed line (sections.ts SIGNED_LINES), before all are. */
-const ALTO_LINE = new Set(["did:web:alto-os.com:apps:tictactoe"]);
 
 /** Infers PublicKey from stored raw bytes: 49-byte compressed SEC1 P-384, or 32-byte legacy Ed25519. */
 function storedPublicKey(raw: Uint8Array): PublicKey {
@@ -750,9 +747,7 @@ export class MintStore extends DurableObject<MintEnv> {
   async #heldSign(user: string, did: string, wbn: Uint8Array): Promise<Signed> {
     const h = this.#held(user, did);
     const { key, raw } = await this.#heldKey(h);
-    const signer = webCryptoSigner(key, raw);
-    let bundle = await signBundle(wbn, did, [signer]);
-    if (ALTO_LINE.has(did)) bundle = withSignatures(bundle, await signatures(parseAppHead(bundle).buildHash, [signer], "alto-bundle-integrity\n"));
+    const bundle = await signBundle(wbn, did, [webCryptoSigner(key, raw)]);
     // The checks Alto and the App Store run, against the DID document as it is now: only a build that would run goes back.
     let hash: string;
     try {

@@ -7,9 +7,38 @@ Versions up to 0.0.10 were published as `@alto-os/host`. Those below 0.0.1 (0.0.
 
 ## Unreleased
 
+- With `unstable_network: "none"`, an app opens each time someone comes back to your site, and `erase()` works then too.
+  In Chrome, each visit after a minute away, or after the browser was started again, ended in `no-sandbox` after 15
+  seconds, until the site's data was cleared. A later visit that can't check the browser, offline for example, now gets
+  `network-not-checked`. And an app can no longer reach other servers through a service worker that it registers itself.
+  All of this is in Alto's sandbox and needs no new version.
+
+## 0.0.17
+
+Nothing in this package changed. This version is for hosts that build their parts from the commit a version came from: there,
+a file can now sign in to several accounts of one provider.
+
+## 0.0.16
+
+What changes:
+
+1. Highly experimental, and may break in any release: a page that is a shell of its own (`loadApp`) can show one app's page
+   inside another, as Alto does (`alto.embed`), with `unstable_serveEmbeds` from the new `@alto-os/shell/embeds`.
+   `unstable_dataSlot` from the new `@alto-os/shell/screens` shows an app's entry in the screen another app has for it. The
+   [guide](https://alto-os.com/docs/shell-loader) says what your page has to enforce. Both bring their own styles.
+2. Experimental: open an app at one of its pages with `path`.
+
+Everything else that changed:
+
+- Alto now signs apps with `alto-bundle-integrity` where it had `appos-bundle-integrity`. To load an app signed since, you need
+  at least `@alto-os/host` 0.0.5.
 - When an app has used its `spendLimit` up, the message of `over-limit` says that limits reset at midnight UTC. It said "for
   today", which is another time for most people. It says so too when a request could take the app over the limit and the
   app has spent something today.
+- Experimental. Open a page with `path` in `<AltoApp>` or `embedApp`. Changing the path opens a new frame.
+  On invalid options, the React component answers no to its open permission prompt and reports the error through `onError`.
+- On every page, a tool replaced during input validation no longer runs. Removing a tool signals
+  unfinished calls to stop. Replacing a tool after it starts still lets it return its result.
 
 ## 0.0.15
 

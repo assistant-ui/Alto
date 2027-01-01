@@ -1,6 +1,7 @@
 // Statewire sync for Images: optimistic updates while commands are in flight, and history pieces that read and set the
 // file's state. Made at module scope, not in the page's component: a step is kept long after, and a closure made inside
 // the component would retain everything on the page then, including the painted picture.
+import { leftOf } from "alto-ui/as-seen";
 import type { Statewire, useStatewire } from "statewire";
 import type { Commands, State } from "../backend/src/host";
 import { lookKept, markKept, PLAIN, strokeKept, type Look, type Mark, type MarkEdit, type Note, type Stroke, type Thread } from "../shared/picture";
@@ -43,8 +44,9 @@ export const optimistic = (me: () => string) => (draft: State, command: Statewir
       return inThread(thread, (one) => ({ ...one, notes: one.notes.map((was) => (was.id === id ? { ...was, text, edited: true as const } : was)) }));
     }
     case "drop": {
-      const [thread, id] = command.params;
-      if (draft.threads.find((one) => one.id === thread)?.notes[0]?.id === id) return void (draft.threads = draft.threads.filter((one) => one.id !== thread));
+      const [thread, id, saw] = command.params;
+      const notes = draft.threads.find((one) => one.id === thread)?.notes ?? [];
+      if (notes[0]?.id === id) return void (leftOf(notes, saw).length || (draft.threads = draft.threads.filter((one) => one.id !== thread)));
       return inThread(thread, (one) => ({ ...one, notes: one.notes.filter((was) => was.id !== id) }));
     }
     case "resolve":

@@ -9,20 +9,26 @@ import type { Page as Html } from "../backend/src/host";
 import { kindOf } from "./create";
 import type { Listed } from "./start-page";
 
-/** An artifact's HTML, asked of its file when `wanted`, and again when it is written (`version`). While a newer one comes, the one before stays. */
-export function useHtml(worker: LiveWorker | undefined, version: string | undefined, wanted = true): { html?: string; version?: string; failed?: string; retry: () => void } {
-  const [got, setGot] = useState<{ html?: string; version?: string; failed?: string }>();
+/** An artifact's HTML, asked of its file when `wanted`, and again when it is written (`version`). The previous HTML stays while a newer one comes. A retry keeps the error and the version it was for (`failedAt`) until it answers. */
+export function useHtml(worker: LiveWorker | undefined, version: string | undefined, wanted = true) {
+  const [got, setGot] = useState<{ html?: string; version?: string; failed?: string; failedAt?: string; busy: boolean }>({ busy: false });
   const [again, setAgain] = useState(0);
   useEffect(() => {
     if (!worker || !wanted) return;
     let current = true;
     worker.call<Html | null>("page").then(
-      (page) => current && setGot({ html: page?.html, version: page?.version }),
-      (e: unknown) => current && setGot((now) => ({ ...now, failed: errorText(e) })),
+      (page) => current && setGot({ html: page?.html, version: page?.version, busy: false }),
+      (e: unknown) => current && setGot((now) => ({ ...now, failed: errorText(e), failedAt: version, busy: false })),
     );
     return () => void (current = false);
   }, [worker, version, wanted, again]);
-  return { ...got, retry: () => setAgain((n) => n + 1) };
+  return {
+    ...got,
+    retry() {
+      setGot((now) => ({ ...now, busy: true }));
+      setAgain((n) => n + 1);
+    },
+  };
 }
 
 /** What a page shows by itself: each of these, though no text is in it. A canvas is drawn by a script, so it isn't one. */

@@ -1,6 +1,6 @@
 import { resolve } from "node:path";
 import { DEV_COMMANDS } from "../src/dev-tool.ts";
-import { printable } from "../src/remote.ts";
+import { printable } from "../src/printable.ts";
 
 /** The folder the command was typed in: pnpm runs this script in the repo root and names that folder INIT_CWD. */
 export const typedIn = process.env.INIT_CWD ?? process.cwd();

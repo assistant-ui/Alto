@@ -16,9 +16,11 @@
 //     couldn't tell or was still loading: dbatToken's `temporary`): the connection needs the token too;
 //   - one page holds a place at a time (Web Locks), as a file's host knows a page by its id: a second tab on the same
 //     file gets a place of its own, and a place whose page is gone is taken by the next that opens the file;
+//   - a page only shown inside another (a card in Library) takes no place: it could send nothing;
 //   - where storage is full or blocked it stays in the page, as without this.
 // The file's host lets a page's id be used by the person it belongs to alone, and runs no number twice (statewire.ts).
 import { KeyValueSessionStorage } from "statewire/storage";
+import { shownInside } from "../../../ui/src/files/here.ts";
 import { KEPT, OWN, UNSENT_COMMANDS, UNSENT_MS } from "../../../ui/src/storage/kept-names.ts";
 import { followSignOut, heldFrom, signedOutSince } from "../../../ui/src/storage/signed-out.ts";
 import { dbatToken, shellIsHome } from "../page/backend-direct.ts";
@@ -71,6 +73,8 @@ const hold = (name: string) =>
 /** Where this page keeps what the file hasn't answered; undefined: in the page only. */
 async function place(liveWorker: LiveWorker): Promise<string | undefined> {
   if (typeof navigator === "undefined" || !navigator.locks) return undefined;
+  // One only shown inside another reads the file, whoever looks at it: what it took over would be refused.
+  if (shownInside()) return undefined;
   const who = await person(liveWorker.path);
   if (!who || left || signedOutSince()) return undefined;
   const [host] = who.split(" ");
@@ -112,6 +116,38 @@ function listen() {
 
 type Backend = KeyValueSessionStorage.Backend;
 
+/** The parameters of two commands of one method, one right after the other, as one that does what both do; undefined where none can. */
+export type Join = (first: any[], then: any[]) => unknown[] | undefined;
+
+/** The `localMeta` of a person's command that a page before this one kept. One the page itself made has none. */
+export const KEPT_COMMAND = "kept";
+const own = ({ localMeta }: { localMeta?: unknown }) => localMeta === undefined || localMeta === KEPT_COMMAND;
+/** The method of a command kept without what it was: no file has it. */
+const NOTHING = "nothing";
+/**
+ * Statewire's record as the next page gets it: the person's commands, marked KEPT_COMMAND. Of those that say in `localMeta`
+ * whose they are, it doesn't have what they do: an assistant's, whose run ends with the page, and a move's, which goes on by
+ * itself (alto-ui/move-in). One with a number keeps that, as a file takes a page's numbers without a gap or not at all.
+ * One that was never sent has none yet: `join` may put it into the one before.
+ */
+function toKeep(value: string, join?: Join): string {
+  type Kept = { localMeta?: unknown; method: string; params: unknown[] };
+  const record = JSON.parse(value) as { lanes: Record<string, { commands: Kept[]; outbox?: Kept[]; inbox?: Kept[] }> };
+  const mark = (one: Kept) => ({ ...one, localMeta: KEPT_COMMAND });
+  for (const lane of Object.values(record.lanes)) {
+    lane.commands = lane.commands.map((one) => (own(one) ? mark(one) : { ...one, method: NOTHING, params: [] }));
+    lane.inbox = lane.inbox?.filter(own).map(mark);
+    lane.outbox = lane.outbox?.filter(own).reduce<Kept[]>((all, one) => {
+      const last = all.at(-1);
+      const params = last?.method === one.method ? join?.(last.params, one.params) : undefined;
+      if (params) all.pop();
+      all.push(mark(params ? { ...one, params } : one));
+      return all;
+    }, []);
+  }
+  return JSON.stringify(record);
+}
+
 /**
  * Tells Alto's shell, once, that this app keeps unsent commands here for the person (alto:keeps-unsent): it then looks at
  * what the app keeps before they sign out, which it does for no other app. A command waits from when it is made until its
@@ -131,14 +167,14 @@ function tell() {
  */
 function waiting(value: string): number {
   try {
-    const { lanes } = JSON.parse(value) as { lanes: Record<string, { commands: unknown[]; outbox?: unknown[]; inbox?: { failure?: unknown }[] }> };
-    return Object.values(lanes).reduce((n, lane) => n + lane.commands.length + (lane.outbox?.length ?? 0) + (lane.inbox?.filter((told) => told.failure).length ?? 0), 0);
+    const { lanes } = JSON.parse(value) as { lanes: Record<string, { commands: { localMeta?: unknown }[]; outbox?: unknown[]; inbox?: { failure?: unknown }[] }> };
+    return Object.values(lanes).reduce((n, lane) => n + lane.commands.filter(own).length + (lane.outbox?.length ?? 0) + (lane.inbox?.filter((told) => told.failure).length ?? 0), 0);
   } catch {
     return 1;
   }
 }
 
-function backendOf(liveWorker: LiveWorker): Backend {
+function backendOf(liveWorker: LiveWorker, join?: Join): Backend {
   /** What the page has of it: storage may not. Undefined until it is read. */
   let here: string | null | undefined;
   let key: string | undefined;
@@ -160,6 +196,8 @@ function backendOf(liveWorker: LiveWorker): Backend {
       if (here !== undefined) return here;
       try {
         here = (key && (JSON.parse(localStorage.getItem(key) ?? "null") as { value?: string } | null)?.value) || null;
+        // Marked here too: a build before the marks may have kept it.
+        if (here) here = toKeep(here, join);
       } catch {
         here = null;
       }
@@ -172,9 +210,10 @@ function backendOf(liveWorker: LiveWorker): Backend {
       here = value;
       if (!key || signedOutSince()) return;
       try {
-        const waits = waiting(value);
+        const keeps = toKeep(value, join);
+        const waits = waiting(keeps);
         if (waits) tell();
-        localStorage.setItem(key, JSON.stringify({ at: Date.now(), from: heldFrom(), waits, value }));
+        localStorage.setItem(key, JSON.stringify({ at: Date.now(), from: heldFrom(), waits, value: keeps }));
       } catch {
         // Full or blocked: an older copy would lack what was sent since, so none stays.
         drop();
@@ -198,12 +237,12 @@ const unsendable = () => null;
  * when the same person opens the file again, each command once. Off unless an app passes it. Only for a file whose
  * commands say what they saw, so the file can tell that somebody changed the same thing meanwhile: it then merges, or
  * refuses, and `onCommandChange` hears a kept command's end (`status: "settled"`, with `failure` where it was refused)
- * in the page that sent it again, which can hand the person their words back. It hears the page's own commands end
- * too: those are the ones `cloudTransport`'s `onFlush` named with the reason "enqueue". Needs statewire 0.38.7 or newer.
+ * in the page that sent it again, which can hand the person their words back. A kept
+ * command has KEPT_COMMAND as its `localMeta` there, the page's own none. Needs statewire 0.38.7 or newer.
  */
-export function unstable_keepUnsent(liveWorker: LiveWorker) {
+export function unstable_keepUnsent(liveWorker: LiveWorker, join?: Join) {
   listen();
   let backend = backends.get(liveWorker.path);
-  if (!backend) backends.set(liveWorker.path, (backend = backendOf(liveWorker)));
+  if (!backend) backends.set(liveWorker.path, (backend = backendOf(liveWorker, join)));
   return KeyValueSessionStorage({ backend, key: liveWorker.id, principal: "own", migrate: unsendable });
 }

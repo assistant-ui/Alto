@@ -40,7 +40,7 @@ export function TabStrip({ label, tabs, value, onChange, onClose, add }: { label
             {tab.waiting ? <Skeleton width={56} /> : <span>{tab.label}</span>}
           </>
         ),
-        end: onClose && <IconButton icon="close" size={12} side="left" label={`Close ${tab.label}`} onClick={() => onClose(tab.id)} />,
+        end: onClose && <IconButton icon="close" size={12} side="left" data-many label={`Close ${tab.label}`} onClick={() => onClose(tab.id)} />,
       }))}
     />
   );

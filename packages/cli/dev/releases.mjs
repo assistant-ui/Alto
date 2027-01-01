@@ -8,6 +8,7 @@ import { isSigned } from "../../app-bundle/src/swbn/integrity.ts";
 import { platformFields } from "../../app-bundle/src/swbn/platform-key.ts";
 import { MAX_BUILD, minimumBuildError, parseBuild } from "../../app-bundle/src/swbn/release.ts";
 import { readWbn, wbnText } from "../../app-bundle/src/swbn/wbn.ts";
+import { fetchMessage } from "../src/printable.ts";
 import { die, pathArg } from "./arguments.mjs";
 import { devKey, keysDir, readKey, resolveDid, signBundle } from "./keys.mjs";
 
@@ -77,7 +78,9 @@ async function liveFeedTop(url, what) {
   try {
     res = await fetch(url, { headers: { accept: "application/json" }, signal: AbortSignal.timeout(15_000) });
   } catch (e) {
-    die(`Could not read ${what} (${url}): ${e instanceof Error ? e.message : e}. The next build goes above the builds it lists, so it must be readable.`);
+    die(
+      `Could not read ${what} (${url}): ${fetchMessage(e)}. The next build goes above the builds it lists, so it must be readable.`,
+    );
   }
   if (res.status === 404) {
     await res.body?.cancel().catch(() => {});
@@ -152,7 +155,9 @@ export async function checkDidCors(did) {
       signal: AbortSignal.timeout(10_000),
     });
   } catch (e) {
-    die(`Could not read ${parsed.url} (${e instanceof Error ? e.message : e}). Alto reads it from the browser: it must be reachable over https, with no redirects, and send\n\n  ${header}\n`);
+    die(
+      `Could not read ${parsed.url} (${fetchMessage(e)}). Alto reads it from the browser: it must be reachable over https, with no redirects, and send\n\n  ${header}\n`,
+    );
   }
   if (res.status === 404) {
     await res.body?.cancel().catch(() => {});

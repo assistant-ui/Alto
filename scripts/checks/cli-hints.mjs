@@ -1,64 +1,97 @@
 #!/usr/bin/env node
 // Every line the CLI prints that names one of the Board's commands names it through cmd() (packages/cli/src/edition.ts):
-// here `board <command>` is `alto <command>` or `alto board <command>`, and the Board CLI (assistant-ui/inbox), which
-// runs a copy of this code, says `board <command>`. This refuses a string in packages/cli/src (not edition.ts, not a
+// here `board <command>` is `alto <command>` or `alto board <command>`. This refuses a string in packages/cli/src (not edition.ts, not a
 // *HELP text, which is the Board module's own manual) that says `board <command>` for a command of the CLI's, unless
 // it spells out `alto board <command>`. --fix rewrites each through cmd(). The pre-push hook runs it.
 //   node scripts/checks/cli-hints.mjs [--fix]
 import { readFileSync, readdirSync, realpathSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
-import { join } from "node:path";
+import { dirname, join, relative } from "node:path";
 
 const src = join(import.meta.dirname, "../../packages/cli/src");
 // Oxc's parser, as Vite's rolldown carries it: TypeScript to an ESTree, with each node's offsets.
 const { parseAst } = createRequire(realpathSync(join(import.meta.dirname, "../../node_modules/vite/package.json")))("rolldown/parseAst");
 const fix = process.argv.includes("--fix");
 
-// The CLI's commands: each `case "<word>":` of its own dispatch (cli.ts), and the tools a board serves it.
-const cli = readFileSync(join(src, "cli.ts"), "utf8");
-const COMMANDS = new Set([...cli.matchAll(/case "([a-z][a-z-]*)":/g)].map((m) => m[1]));
-for (const w of "add show tasks note step setup takeover capabilities finish start claim release edit block answer snooze search assign review feedback move".split(" ")) COMMANDS.add(w);
+// A command may be named through cmd() in a different file. Collect those names and the dispatch cases before checking
+// any strings. These are the inboxes' tools, which the CLI's code doesn't list.
+const COMMANDS = new Set("show log thread note start finish claim ack watch unwatch move edit ending snooze rank step run".split(" "));
 const NAMED = /(?<![\w$.@/-]|alto )board ([a-z][a-z-]*)\b(?!'s|-)/g;
 // Some commands are nouns too: "the board channel", "a list of board events" are words, not commands. Those count only
 // in backticks, or as a line's own name before a colon (board channel: …).
 const NOUNS = new Set(["channel", "events"]);
 const counts = (c, text, at) => COMMANDS.has(c) && (!NOUNS.has(c) || text[at - 1] === "`" || text[at + 6 + c.length] === ":");
-const named = (text) => [...text.matchAll(NAMED)].filter((m) => counts(m[1], text, m.index));
+const named = (text) => [...text.matchAll(NAMED)].find((m) => counts(m[1], text, m.index));
 
-let found = 0;
-for (const file of readdirSync(src).filter((f) => f.endsWith(".ts") && !f.endsWith(".test.ts") && f !== "edition.ts")) {
+const sources = [];
+for (const file of readdirSync(src, { recursive: true })) {
+  if (!file.endsWith(".ts") || file.endsWith(".test.ts") || file === "edition.ts") continue;
   const path = join(src, file);
   const text = readFileSync(path, "utf8");
+  const tree = parseAst(text, { lang: "ts" });
+  const strings = [];
+  const visit = (node, help = false) => {
+    if (!node || typeof node !== "object") return;
+    if (Array.isArray(node)) return node.forEach((child) => visit(child, help));
+    if (node.type === "VariableDeclarator" && node.id.name?.endsWith("HELP")) help = true;
+    if (node.type === "ImportDeclaration" || node.type === "ExportAllDeclaration" || (node.type === "ExportNamedDeclaration" && node.source)) return;
+    if (file === "cli.ts" && node.type === "SwitchCase" && typeof node.test?.value === "string")
+      COMMANDS.add(node.test.value);
+    if (node.type === "CallExpression" && node.callee.name === "cmd") {
+      const arg = node.arguments[0];
+      const head = arg?.type === "TemplateLiteral" ? arg.quasis[0] : undefined;
+      const line = head ? head.value.cooked : arg?.value;
+      // In a template the first word must be complete before the first interpolation.
+      if (typeof line === "string" && (!head || head.tail || /\s/.test(line)))
+        COMMANDS.add(line.split(/\s/, 1)[0]);
+    }
+    if (node.type === "Literal" || node.type === "TemplateElement") {
+      const value = node.type === "Literal" ? node.value : node.value.raw;
+      if (!help && typeof value === "string" && value.includes("board "))
+        strings.push({ node, value });
+      return;
+    }
+    for (const v of Object.values(node)) if (v && typeof v === "object") visit(v, help);
+  };
+  visit(tree);
+  if (strings.length) {
+    const imports = tree.body.filter((node) => node.type === "ImportDeclaration");
+    sources.push({ file, path, text, strings, imports });
+  }
+}
+
+let found = 0;
+for (const { file, path, text, strings, imports } of sources) {
   const edits = [];
   const lineOf = (at) => text.slice(0, at).split("\n").length;
-  const visit = (node) => {
-    if (!node || typeof node !== "object") return;
-    if (Array.isArray(node)) return node.forEach(visit);
-    if (node.type === "VariableDeclarator" && node.id?.type === "Identifier" && /HELP$/.test(node.id.name)) return;
-    if (node.type === "ImportDeclaration" || node.type === "ExportAllDeclaration" || (node.type === "ExportNamedDeclaration" && node.source)) return;
-    const string = node.type === "Literal" && typeof node.value === "string";
-    const quasi = node.type === "TemplateElement";
-    if ((string || quasi) && named(string ? node.value : node.value.raw).length) {
+  for (const { node, value } of strings) {
+    const match = named(value);
+    if (match) {
       found++;
-      const c = named(string ? node.value : node.value.raw)[0][1];
+      const c = match[1];
       if (!fix) console.error(`packages/cli/src/${file}:${lineOf(node.start)}: names "board ${c}": use cmd("${c} …") (edition.ts)`);
       const raw = text.slice(node.start, node.end);
-      const out = string
+      const out = node.type === "Literal"
         ? "`" + node.value.replace(/\\/g, "\\\\").replace(/`/g, "\\`").replace(/\$\{/g, "\\${").replace(NAMED, (w, k, at, all) => (counts(k, all, at) ? `\${cmd("${k}")}` : w)) + "`"
         : raw.replace(NAMED, (w, k, at, all) => (counts(k, all, at) ? `\${cmd("${k}")}` : w));
       edits.push([node.start, node.end, out]);
-      return;
     }
-    for (const [k, v] of Object.entries(node)) if (k !== "type" && k !== "start" && k !== "end" && v && typeof v === "object") visit(v);
-  };
-  visit(parseAst(text, { lang: "ts" }));
+  }
   if (fix && edits.length) {
+    const rel = relative(dirname(path), join(src, "edition.ts")).replaceAll("\\", "/");
+    const edition = rel.startsWith(".") ? rel : `./${rel}`;
+    const existing = imports.find(
+      (node) => node.source.value === edition && node.importKind !== "type",
+    );
+    if (!existing?.specifiers.some((s) => s.local.name === "cmd")) {
+      const last = existing?.specifiers.findLast((s) => s.type === "ImportSpecifier");
+      const at = imports[0]?.start ?? 0;
+      edits.push(
+        last ? [last.end, last.end, ", cmd"] : [at, at, `import { cmd } from "${edition}";\n`],
+      );
+    }
     let next = text;
     for (const [from, to, out] of edits.sort((a, b) => b[0] - a[0])) next = next.slice(0, from) + out + next.slice(to);
-    if (!/import \{[^}]*\bcmd\b[^}]*\} from "\.\/edition\.ts"/.test(next)) {
-      const m = /import \{([^}]*)\} from "\.\/edition\.ts";/.exec(next);
-      next = m ? next.replace(m[0], `import { ${[...m[1].split(",").map((s) => s.trim()).filter(Boolean), "cmd"].join(", ")} } from "./edition.ts";`) : next.replace(/\nimport /, '\nimport { cmd } from "./edition.ts";\nimport ');
-    }
     writeFileSync(path, next);
   }
 }

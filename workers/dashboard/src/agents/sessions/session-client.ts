@@ -13,7 +13,7 @@ import { HOST_ID } from "../../../../cloud/agents/sessions/protocol";
 import { isConversation } from "../../../../cloud/agents/sessions/hidden";
 import { signHide, signResume, signStart, thisDevice, type ThisDevice } from "../../account/identity/device-key";
 import type { HostSessionView, HostView as AgentbaseHostView } from "../../../../cloud/agents/sessions/agentbase";
-import { appOn, resumeAsSent, startAsSent, type EndedWhy, type HostResume, type HostStart } from "../../../../cloud/agents/sessions/protocol";
+import { resumeAsSent, startAsSent, type EndedWhy, type HostResume, type HostStart } from "../../../../cloud/agents/sessions/protocol";
 import { ShellError } from "../../platform/telemetry/shell-error";
 import { personNow } from "../../account/session";
 import { quotedName } from "../../../../../packages/protocol/src/shown-name";

@@ -112,7 +112,7 @@ export class LiveWorker {
    * next step (OAuthState): needs-client, signed-out (signIn()) or signed-in. Its actions answer the next snapshot. The
    * calls go to the file's host from this app's origin with its own token, never through Alto's shell; the provider's
    * code goes to the host and on to the file's backend, never to this page. Reading it is for anyone who may call the
-   * file; the actions are its owner's. Rejects with a CloudError, "unsupported" on a host without it.
+   * file; the actions are its owner's. Rejects with a CloudError, "unsupported" on a host without it, or for a client with an `account` on one that keeps a single one.
    */
   async oauth<C extends OAuthClient>(client: C): Promise<OAuthState<C>> {
     const def = { ...client, scopes: [...client.scopes] };
@@ -122,7 +122,7 @@ export class LiveWorker {
       const err = (await errorOf(res)) ?? new CloudError("error", `The sign-in call failed (${res.status}).`, res.status);
       throw err.code === "not-found" ? new CloudError("unsupported", "This file's host has no sign-in for apps.", res.status) : err;
     };
-    return oauthSnapshot<C>({ call, redirect: signInRedirect }, await call("state"));
+    return oauthSnapshot<C>({ call, redirect: signInRedirect }, await call("state"), client.account);
   }
 
   /** Calls a method of the LiveWorker's class. Throws CloudError on failure. */

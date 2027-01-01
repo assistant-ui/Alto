@@ -2,7 +2,7 @@ import type { DatabaseSync } from "node:sqlite";
 import type { Login } from "./kit.ts";
 import { transaction } from "./sqlite.ts";
 
-interface Owner {
+export interface Owner {
   /** The user id LiveWorkers see as `user`: made once, never shown as a name. */
   id: string;
   name: string;
@@ -69,6 +69,10 @@ export function signInRecords(db: DatabaseSync) {
         .prepare("INSERT INTO meta (k, v) VALUES ('owner', ?) ON CONFLICT (k) DO NOTHING")
         .run(JSON.stringify(owner));
       return changes === 1;
+    },
+    /** In place, as `altod passwd` may be changing the password from another process. Nobody is signed out. */
+    renameOwner(name: string) {
+      db.prepare("UPDATE meta SET v = json_set(v, '$.name', ?) WHERE k = 'owner'").run(name);
     },
     /**
      * The owner with a new password. Every shell and every agent is signed out with it, and every sign-in on the host's

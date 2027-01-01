@@ -121,7 +121,7 @@ export async function run(shortcut: Shortcut, input: string, signal: AbortSignal
     }
     switch (step.kind) {
       case "split": {
-        const by = step.by === "semicolons" ? /[;\n]/ : "\n";
+        const by = step.by === "semicolons" ? /[;；؛\n]/ : "\n";
         items = items
           .flatMap((item) => (step.by === "commas" ? splitCommas(item) : item.split(by)))
           .map((s) => s.trim())

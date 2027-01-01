@@ -267,7 +267,7 @@ function CommunityPage({ worker, state, send, outbox, documents, me, canEdit, co
     onRetry: post,
     onEdit: (m: Message, text: string, at?: number) => run(send.edit(m.id, text, saw(at))),
     onLost: keepLost,
-    onDelete: (m: Message) => setDeleting({ kind: "message", message: m }),
+    onDelete: (m: Message) => setDeleting({ kind: "message", message: m, thread: state.threads.find((t) => t.root === m.id) }),
     onCopy: copy,
     onReact: (m: Message, emoji: string, on: boolean) => run(send.react(m.id, emoji, on)),
     onSeen: (m: { id: string; n: number }) => {
@@ -398,7 +398,6 @@ function CommunityPage({ worker, state, send, outbox, documents, me, canEdit, co
         channel={channel}
         categories={categories}
         ordered={ordered}
-        threads={threads}
         sessions={sessions}
         mentionable={mentionable}
         editing={editing}

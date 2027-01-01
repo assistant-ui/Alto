@@ -1,6 +1,6 @@
 // The Code tab and ZIPs use versions installed and built from npm. A workspace bump
 // can reach the website before npm finishes publishing that version.
-export const versions = { sdk: "0.0.19", shell: "0.0.15" } as const;
+export const versions = { sdk: "0.0.19", shell: "0.0.17" } as const;
 
 /** A page's text with these versions in place of `{{versions.sdk}}` and `{{versions.shell}}`. A minimum ("0.0.10 or later") stays written by hand. */
 export const withVersions = (text: string) =>
@@ -54,6 +54,7 @@ const HIGHLIGHTS: Record<string, string[]> = {
   pack: ["app/package.json"],
   "without-react": ["host/src/host.ts", "app/main.ts"],
   "error-reports": ["host/api/reports.ts"],
+  screens: ["host/src/screen.ts", "app/open.tsx"],
   ai: ["host/src/host.tsx", "app/main.tsx"],
   "ai-gateway": ["host/src/host.tsx", "host/api/ai.ts"],
   assistant: ["app/public/manifest.webmanifest", "app/main.tsx"],

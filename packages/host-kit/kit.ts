@@ -24,6 +24,13 @@ export { rangeAnswer } from "../app-bundle/src/swbn/range";
 export { verifyStoredBundle } from "../app-bundle/src/swbn/verify";
 import { findManifestAt, type ManifestJson } from "../app-bundle/src/swbn/boot-manifest";
 import { pathOfUrl, readWbn } from "../app-bundle/src/swbn/wbn";
+export { manifestScreens } from "../app-bundle/src/swbn/manifest";
+export { addedHosts, hostsText } from "../app-bundle/src/swbn/network";
+// Kit 85: which feed an app follows and the newest build one lists, for a host that keeps its files on it.
+export { followedFeed } from "../app-bundle/src/swbn/identity";
+// Kit 88: what a DID document says of its app, for a host that takes a move (committedMove).
+export { keysFromDidDocument, updateFeedsFromDidDocument } from "../app-bundle/src/swbn/identity";
+export { MANIFEST_MAX_BYTES as MAX_FEED_BYTES, parseUpdateManifest, pickUpdate, type UpdateEntry } from "../app-bundle/src/swbn/updates";
 
 /** Kit 41: the file at `path` in a bundle verifyStoredBundle checked (its LiveWorker module, say), or undefined. */
 export function bundleFile(bytes: Uint8Array, path: string): Uint8Array | undefined {
@@ -95,6 +102,16 @@ export async function committedMove(
   if (!(await verifyMove(from, to, { proof: move.proof, op: move.op }, keys))) return undefined;
   return to;
 }
+/**
+ * Kit 89: the DID an app moved to since `build` was signed, or undefined when it is signed as the app's newest. `dids`: the
+ * app's DIDs, the first to the newest (committedMove). A host takes no new build from a DID that moved, as the cloud
+ * refuses one (shell-entry.ts movedOut): its key or its domain may be somebody else's by now. So no file moves to such a
+ * build, whatever its release, and no file is made on one. A file that runs one already keeps it until the next.
+ */
+export function movedSince(build: { identity: { id: string } }, dids: readonly string[]): string | undefined {
+  const newest = dids.at(-1);
+  return build.identity.id === newest ? undefined : newest;
+}
 export { sha512Hex } from "../app-bundle/src/swbn/digest";
 export { packFiles } from "../app-bundle/src/pack";
 // Kit 62: the reader of a shell's error reports, the cloud's own: it checks each and takes addresses out of its message.
@@ -120,6 +137,8 @@ export { fetchDidDocument } from "../app-bundle/src/swbn/did-fetch";
 export { BROKER_COOKIE, REFRESH_COOKIE, dbatRoute, endBrokerCookie, isDbatPath, syncBrokerCookie, type DbatCloud, type DbatDeps, type DbatSession } from "../../workers/dashboard/worker/dbat/dbat";
 export { appPreflight, directAppOrigin, onSandbox, withAppCors } from "../../workers/dashboard/app-direct";
 export { shellOnlyCall } from "../protocol/src/shell-calls";
+// Kit 87: what a screen's token (DbatClaims.screen) lets through, and on which build.
+export { BUILD_CHANGED, SCREEN_ONLY, screenRefusal, screenRoute } from "../protocol/src/screen-calls";
 
 // Agent sessions (kit 33): the session itself (workers/cloud/agents/sessions/session-core.ts SessionCore), as Alto Cloud runs it in a
 // Durable Object, over a SessionPlace a host gives it (its own database, alarm, log and connections' egress); its
@@ -135,7 +154,7 @@ export const APP_SANDBOXES = ["https://{key}.apps.auiusercontent.com"] as const;
  * Bumped when the kit's API or wire changes; a host may check it. "Kit N:" in a comment is the version whose code brought
  * what it describes (git log -S on that code), not the one that first wrote it down.
  */
-export const KIT_VERSION = 79;
+export const KIT_VERSION = 89;
 
 /**
  * The cloud's deploy checks, plus one of a host's own: it refuses an app whose backend may reach any public host

@@ -8,7 +8,8 @@
 // onSignIn):
 //   alto:signing-out  theirs goes, from the device and the page. What is written until the next word is only in the page.
 //   alto:signed-in    somebody is there: they are asked for again, and get what the page has. Also after a sign-out that led
-//                     nowhere. For another person than before, Alto starts the page again.
+//                     nowhere. Until the answer, a signed-out page keeps its drafts under nobody. Ask Alto treats the
+//                     person as unknown until it hears either way. For another person than before, Alto starts the page again.
 //   alto:signed-out   it is nobody's from now on. Where nobody signed out, and only the sign-in ended, it stays theirs.
 // An app that isn't open as they sign out has Alto erase it, by the names below (workers/sandbox/src/erase-page.ts eraseOwn).
 // The time that Alto notes there is asked at each write, whatever the page has heard (signed-out.ts).
@@ -35,7 +36,7 @@ export type Own = {
   keep(key: string, value: unknown, now?: "now"): void;
   /** All there is under a key: what `kept` answers, then what waits for that to be dropped. Nothing changes by it, and the page doesn't show it by that. */
   every<T>(key: string): T[];
-  /** Who it is, for what an app keeps elsewhere: their host and their id there, or "nobody". Undefined until it is known, and while they sign out. */
+  /** Who it is, for what an app keeps elsewhere: their host and their id there, or "nobody". Undefined until it is known: as the page opens, while they sign out, and from a sign-in on. */
   who(): string | undefined;
   /** The keys that start with `prefix` and have something of theirs, without it: from before too, once it is known who it is. */
   keys(prefix: string): string[];
@@ -52,6 +53,8 @@ export type Follow = {
    * it again here, each time after a `left`: nobody comes first, and then whoever signs in, the same person too.
    */
   known(before: <T>(key: string) => T | undefined, now: ReadonlyMap<string, unknown>): void;
+  /** Somebody signs in to a page that is nobody's, or it was nobody after all: `who` answers otherwise, and nothing that is kept changed. */
+  asked?(): void;
 };
 
 /** Before the key, in a person's place: what waits until the page has dropped what it has under that key, as a list. */
@@ -66,6 +69,8 @@ function open() {
   forget((key) => OLD.test(key));
   /** Where it is kept: a person's place or nobody's. None while they sign out, or while it isn't known who it is. */
   let at: string | undefined;
+  /** Somebody signed in to a page that is nobody's, and it isn't known yet who. */
+  let coming = false;
   /** What the page has that is kept nowhere: all of it without a place, and what is `held`. */
   let here = new Map<string, unknown>();
   /** The keys the page has read or kept something under, ever, and those since it is kept where it is now: it knows what is there. */
@@ -84,7 +89,7 @@ function open() {
   const later = (key: string) => kept<unknown[]>(at + LATER + key) ?? [];
   const wait = (key: string, values: unknown[]) => keep(at + LATER + key, values.length ? values : undefined);
   const own: Own = {
-    who: () => at?.slice(OWN.length).trim(),
+    who: () => (coming ? undefined : at?.slice(OWN.length).trim()),
     kept: <T>(key: string) => {
       touched.add(key);
       if (held.delete(key)) here.delete(key);
@@ -129,7 +134,9 @@ function open() {
 
   /** It is kept at `place` from now on, with what the page has from where it was before. */
   const settle = (place: string) => {
-    if (place === at) return;
+    const asked = coming;
+    coming = false;
+    if (place === at) return asked ? following.forEach((app) => app.asked?.()) : undefined;
     const has = [...(at ? [...touched].map((key) => [key, kept<unknown>(at + key)] as const) : []), ...here];
     const now = new Map(has.filter(([key, value]) => value !== undefined && (place === heldAt || !held.has(key))));
     for (const key of now.keys()) held.delete(key);
@@ -168,6 +175,7 @@ function open() {
     if (said !== "alto:signing-out" && said !== "alto:signed-in" && said !== "alto:signed-out") return;
     if (said === "alto:signing-out") {
       turn++;
+      coming = false;
       for (const key of touched) if ((at ? kept(at + key) : here.get(key)) !== undefined) held.add(key);
       heldAt = at;
       at = undefined;
@@ -176,8 +184,11 @@ function open() {
       for (const app of following) app.left();
     } else if (!at || at === NOBODY) {
       turn++;
-      if (said === "alto:signed-in") void ask();
-      else settle(NOBODY);
+      if (said === "alto:signed-in") {
+        coming = at === NOBODY;
+        following.forEach((app) => app.asked?.());
+        void ask();
+      } else settle(NOBODY);
     }
   });
   void ask();

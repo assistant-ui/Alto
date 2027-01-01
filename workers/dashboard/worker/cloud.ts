@@ -135,6 +135,9 @@ export async function cloud(request: Request, env: Env, ctx: Ctx, extra: Record<
   if ((write || upgrade) && request.headers.get("origin") !== url.origin) {
     return Response.json({ error: "cross-origin" }, { status: 403 });
   }
+  // What it answers goes by the visitor's address: for Alto's own page alone, which a browser says it comes from.
+  const site = request.headers.get("sec-fetch-site");
+  if (url.pathname === "/api/cloud/guest/room" && site && site !== "same-origin") return Response.json({ error: "cross-site" }, { status: 403 });
   const { session, setCookies, unread: unknown } = await sessionOf(request, env, ctx);
   // Bundles stay public (share links, hosts and publish scripts read them), but for the hash of a store-only app's newest build.
   // So do apps' DID moves: every device follows them, signed in or not;

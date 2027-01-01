@@ -3,23 +3,23 @@
  * the backend gets hacked, I don't want someone to be able to send messages as me"). The list is harness-launcher's
  * (AUI-869; harnessd's before it, AUI-738): `/etc/harness-launcher/paired-keys.json`, which only root writes (`sudo
  * harness-launcher run pair <code>`, `sudo harness-launcher run unpair <code>`), read here with the checks it is read
- * with there (root's file in root's folders, no link) and nowhere else from: no board's word adds to it, and nothing this
+ * with there (root's file in root's folders, no link) and nowhere else from: no inbox's word adds to it, and nothing this
  * CLI or an agent runs can write it. While that file isn't there, harnessd's (`/etc/harnessd/paired-keys.json`, the same
  * format) is read the same way, for a machine still on harnessd or not paired anew yet; once it is, harnessd's counts for
- * nothing. `board pair <code>` only finds the key on the boards and prints the command its owner runs.
+ * nothing. `board pair <code>` only finds the key on the inboxes and prints the command its owner runs.
  *
  * Before the owner's words reach the agent (the stream's events and what waits at its start, `board thread`, `board
- * session`, the Stop hook's outcomes), the CLI checks each message or answer the board says is a person's: signed
- * (@statewire/signature, `owner.words`) by a key on that list, for this board's file and this place, over these words,
+ * session`, the Stop hook's outcomes), the CLI checks each message or answer the inbox says is a person's: signed
+ * (@statewire/signature, `owner.words`) by a key on that list, for this inbox's file and this place, over these words,
  * these files, its mode, the message it replies to and the step it quotes (an answer: the question it answers), at
- * about the time the board says (an event heard as it comes: within a day of this machine's clock), and never seen on
+ * about the time the inbox says (an event heard as it comes: within a day of this machine's clock), and never seen on
  * another message. Anything else is marked unverified, with why; so is a signature of the first format (`{ p, s }`).
  * The check is on once a paired list is there (even empty), or once a device was paired here before AUI-738 (the
  * old `devices.json` says only that: none of its keys is trusted); before that, nothing is marked: a machine that never
  * paired has nothing to check against.
  *
- * What a signature can't cover: a teammate's words (they are information already), the agent's own, the board's lines,
- * and anything a board command prints (`board show` and the rest are the board's text): the owner's words count as
+ * What a signature can't cover: a teammate's words (they are information already), the agent's own, the inbox's lines,
+ * and anything a board command prints (`board show` and the rest are the inbox's text): the owner's words count as
  * theirs only as this CLI hands them over.
  */
 import { createHash, randomBytes } from "node:crypto";
@@ -29,7 +29,7 @@ import { SKEW_MS, verify as verifySignature, type StatewireSignature } from "@st
 import { boards, configDir, readJson, writeJson } from "./config.ts";
 import { personalTriage } from "./triage.ts";
 import type { By, Message, Step } from "./protocol.ts";
-import { printable } from "./remote.ts";
+import { printable } from "./printable.ts";
 import type { SessionMessage } from "./session.ts";
 import { clipPasted, plainPasted } from "./pasted.ts";
 import { WORDS_EVENT, askedOf, isLegacy, placeOf, samePlace, signedText, signedWordsOf, wordsAudience, type Signature } from "./signing.ts";
@@ -43,10 +43,6 @@ export const HARNESSD_PAIRED_KEYS = "/etc/harnessd/paired-keys.json";
 export type PairedKey = StatewireSignature.PairedKey & { pairedAt?: string };
 /** What this machine checks against: the paired keys, or none, whether it checks at all, and the file they came from. */
 type Paired = { checking: boolean; keys: PairedKey[]; problem?: string; file?: string };
-
-let pairedHere: PairedKey[] | null | undefined;
-/** The tests' own paired list, in their process (null: no list); nothing outside a process can set it. */
-export const setPairedKeys = (keys: PairedKey[] | null | undefined) => void (pairedHere = keys);
 
 /** Throws unless `dir` and every folder above it, links followed, are folders only root can write to (harness-launcher's checkRootOnly). */
 function rootOnly(dir: string): void {
@@ -84,16 +80,12 @@ const pairedBefore = (): boolean => {
   const file = readJson<{ devices?: unknown; removed?: unknown }>(join(configDir(), "devices.json"), {});
   return (Array.isArray(file.devices) && file.devices.length > 0) || (Array.isArray(file.removed) && file.removed.length > 0);
 };
-/** The paired list as this machine has it. A list that isn't root's alone, or isn't a list, trusts no key (the check stays on). */
-function paired(): Paired {
-  if (pairedHere !== undefined) return pairedHere === null ? { checking: pairedBefore(), keys: [] } : { checking: true, keys: pairedHere };
-  return readPaired();
-}
 /**
  * The list in the first of `files` that is there (harness-launcher's, else harnessd's), read as harness-launcher reads
  * it: a later file counts only while every one before it is absent, never because one before it is broken.
+ * A list that isn't root's alone, or isn't a list, trusts no key (the check stays on).
  */
-export function readPaired(...files: string[]): Paired {
+function readPaired(...files: string[]): Paired {
   const [file, ...rest] = files.length ? files : [PAIRED_KEYS, HARNESSD_PAIRED_KEYS];
   let text: string | undefined;
   try {
@@ -111,13 +103,13 @@ export function readPaired(...files: string[]): Paired {
   }
 }
 /** The keys paired on this machine. */
-export const pairedKeys = (): PairedKey[] => paired().keys;
-/** The file the paired keys are read from (undefined: none is there, or the tests' own list). */
-export const pairedFile = (): string | undefined => paired().file;
+export const pairedKeys = (): PairedKey[] => readPaired().keys;
+/** The file the paired keys are read from (undefined: none is there). */
+export const pairedFile = (): string | undefined => readPaired().file;
 /** Whether this machine checks signatures (see above). */
-export const checking = (): boolean => paired().checking;
+export const checking = (): boolean => readPaired().checking;
 /** Why the paired list trusts nothing here, when it is there but unreadable. */
-export const pairedProblem = (): string | undefined => paired().problem;
+export const pairedProblem = (): string | undefined => readPaired().problem;
 
 /** How long a delivery is remembered: past a day (the oldest a live event's signature may be) a delivery again is old anyway. */
 const DELIVERED_KEPT_MS = 3 * 24 * 3600_000;
@@ -191,7 +183,7 @@ function pruneDelivered(dir: string) {
 
 /**
  * The owner's words handed to an agent on this machine as they come (an event, or what waits at a stream's start): the
- * first time, undefined; again (the board delivered the same message or answer twice, to this agent or another of this
+ * first time, undefined; again (the inbox delivered the same message or answer twice, to this agent or another of this
  * machine's), when it was first handed over. Kept for the machine, not per agent, and atomic across processes.
  */
 export function delivered(key: string): string | undefined {
@@ -203,15 +195,15 @@ export function delivered(key: string): string | undefined {
 
 /**
  * The messages a board CLI on this machine posted as an agent (`board reply`, the channel's reply tool): a message the
- * board says one of the owner's agents wrote, that none here posted, is the board's word (AUI-465: the board can post as
- * the owner's agent, and nom instructs its builders on the board). One file each, as the nonces.
+ * inbox says one of the owner's agents wrote, that none here posted, is the inbox's word (AUI-465: the inbox can post as
+ * the owner's agent, and nom instructs its builders on the inbox). One file each, as the nonces.
  */
 export const notePosted = (board: string, id: string, posted: Posted): void => void keepOnce("posted", `${board}|${id}`, postedHash(posted));
-/** What a CLI here sent in a `message.post`, as the board keeps it: `step` the quoted step's id, `files` the attachment ids. */
+/** What a CLI here sent in a `message.post`, as the inbox keeps it: `step` the quoted step's id, `files` the attachment ids. */
 export type Posted = { task: string; text: string; replyTo?: string; step?: string; mode?: string; kind?: string; dictated?: boolean; files?: readonly string[] };
 /**
- * What a post is kept by: all it said, its words as the board keeps them and where it put them (its task, the message it
- * replies to, the step it quotes, its mode, kind and files), so the board can't serve its id with other words, or with
+ * What a post is kept by: all it said, its words as the inbox keeps them and where it put them (its task, the message it
+ * replies to, the step it quotes, its mode, kind and files), so the inbox can't serve its id with other words, or with
  * these words under another question.
  */
 const postedHash = (p: Posted) =>
@@ -256,14 +248,14 @@ const WHY: Record<Why, string> = {
   old: "signed more than a day ago",
   replayed: "a signature already seen on another message",
   duplicate: "another message here has the same id",
-  unposted: "from the board: no board CLI on this machine posted it",
-  reposted: "changed since a board CLI on this machine posted it (its words, task, reply, quoted step, mode or files)",
+  unposted: "from the inbox: no inbox CLI on this machine posted it",
+  reposted: "changed since an inbox CLI on this machine posted it (its words, task, reply, quoted step, mode or files)",
 };
 
 /**
- * A message the board says one of the reader's owner's agents wrote: posted by a board CLI on this machine as it reads
+ * A message the inbox says one of the reader's owner's agents wrote: posted by a board CLI on this machine as it reads
  * (these words on this task, replying to this message, quoting this step, in this mode, with these files), or else the
- * board's word (unposted; anything of it changed since it was posted here: reposted). Undefined: nothing to say.
+ * inbox's word (unposted; anything of it changed since it was posted here: reposted). Undefined: nothing to say.
  */
 export function checkAgentMessage(m: Pick<Message, "id" | "task" | "text" | "replyTo" | "step" | "mode" | "kind" | "dictated" | "attachments">, board: string): Verdict | undefined {
   const kept = postedAs(board, m.id);
@@ -278,23 +270,23 @@ export const unverified = (why: Why): string => `unverified: ${WHY[why]}`;
 
 /** What the words should be, where the CLI read them. */
 export type Expected = {
-  /** The board's prefix, or `workspace` for a session's. */
+  /** The inbox's prefix, or `workspace` for a session's. */
   board: string;
   /** The places it may be signed for (a task's key; a step's answer; a session). */
   targets: string[];
   text: string;
   files?: readonly { id: string; size: number }[];
-  /** When the board says they were written (or last edited), ms. */
+  /** When the inbox says they were written (or last edited), ms. */
   at: number;
   /** What its nonce belongs to: the message's id, or the answer's place. */
   id: string;
-  /** The board took a secret out of it: a changed text says so. */
+  /** The inbox took a secret out of it: a changed text says so. */
   redacted?: boolean;
-  /** A message's mode, the message it replies to and the step it quotes, as the board says (none: none was signed). */
+  /** A message's mode, the message it replies to and the step it quotes, as the inbox says (none: none was signed). */
   mode?: string;
   replyTo?: string;
   step?: string;
-  /** An answer's question (askedOf the step as the board says it is now): the one its device signed. */
+  /** An answer's question (askedOf the step as the inbox says it is now): the one its device signed. */
   asked?: string;
   /** This machine's time, for an event heard as it comes: its signature must be younger than a day, by this machine's clock. */
   live?: number;
@@ -311,7 +303,7 @@ function audOf(board: string): string | undefined {
 
 const REASONS: Record<StatewireSignature.VerifyReason, Why> = { malformed: "bad", invalid: "bad", unpaired: "unknown", "wrong-place": "elsewhere", stale: "stale", replayed: "replayed" };
 
-/** Checks a signature (anything the board handed over as one) against what the words should be. */
+/** Checks a signature (anything the inbox handed over as one) against what the words should be. */
 export async function verify(raw: unknown, expected: Expected): Promise<Verdict> {
   if (raw === undefined || raw === null) return no("unsigned");
   if (isLegacy(raw)) return no("legacy");
@@ -354,19 +346,19 @@ export async function verify(raw: unknown, expected: Expected): Promise<Verdict>
 /** A verdict as the texts read it (text.ts Check): the device's name, or the mark. */
 export const checkOf = (v: Verdict): Check => (v.ok ? { signed: v.device } : { unverified: unverified(v.why), why: v.why });
 
-/** Whether `by` is a person in person (not the board's line, not an agent): words a signature can vouch for. */
+/** Whether `by` is a person in person (not the inbox's line, not an agent): words a signature can vouch for. */
 export const inPerson = (by: By | undefined): by is { member: string } => !!by && by !== "board" && !by.agent;
 
 /**
- * A board's message that is its reader's owner's words, whatever its kind: signed over its words, files, task, mode, the
- * message it replies to and the step it quotes. One with no signature that may be an answer the board wrote into the
+ * An inbox's message that is its reader's owner's words, whatever its kind: signed over its words, files, task, mode, the
+ * message it replies to and the step it quotes. One with no signature that may be an answer the inbox wrote into the
  * conversation for a step is that answer's check (`answer`, checkEcho). `live`: heard as it comes, now.
  */
 export async function checkMessage(m: Message, board: string, o: { answer?: () => Promise<Verdict | undefined>; live?: number; quoted?: QuotedStep } = {}): Promise<Verdict> {
   if (m.sig === undefined) return (await o.answer?.()) ?? no("unsigned");
   // A message that quotes a step is signed for what that step asks (askedOf), as the task has it now: one the task
-  // doesn't have (or the caller didn't read) can't be what was signed.
-  const asked = m.step ? (o.quoted ? askedOf(o.quoted) : NO_STEP) : undefined;
+  // doesn't have (or the caller didn't read), or that asks nothing, can't be what was signed.
+  const asked = m.step ? (o.quoted && askedOf(o.quoted)) || NO_STEP : undefined;
   return verify(m.sig, {
     ...(asked !== undefined && { asked }),
     board,
@@ -385,7 +377,7 @@ export async function checkMessage(m: Message, board: string, o: { answer?: () =
 
 /** The step a message quotes, as its task has it now (the question its signature covers). */
 type QuotedStep = { type: string; data: Record<string, unknown> };
-/** What a quoted step that isn't on the task asks: nothing a page ever signed. */
+/** What a quoted step that isn't on the task, or asks nothing, counts as asking: nothing a page ever signed. */
 const NO_STEP = "\u0000no such step";
 
 /** One of the owner's messages in a session's thread (`board: workspace`), signed for that session by its id. */
@@ -393,21 +385,12 @@ export function checkSessionMessage(m: SessionMessage, live?: number): Promise<V
   return verify(m.sig, { board: "workspace", targets: [`SESSION:${m.session}`], text: m.text, files: m.files ?? [], at: m.editedAt ?? m.at, id: m.id, redacted: m.redactedAt !== undefined, ...(m.mode && { mode: m.mode }), ...(live !== undefined && { live }) });
 }
 
-/**
- * A forward (`message.forward`): the owner handed message `message` of `key` to their agent `agent`, with their own words
- * (`text`), signed for that message and that agent. What was forwarded is its author's (a teammate's: information).
- */
-export function checkForward(f: { at?: unknown; text?: unknown; sig?: unknown }, key: string, message: string, agent: string, board: string, live?: number): Promise<Verdict> {
-  const at = typeof f.at === "string" ? Date.parse(f.at) : NaN;
-  return verify(f.sig, { board, targets: [`${key}#forward:${message}:${agent}`], text: typeof f.text === "string" ? f.text : "", at, id: `${key}#forward:${message}:${agent}:${f.at}`, ...(live !== undefined && { live }) });
-}
-
 /** A step as the answer checks read it. */
 type AnswerStep = Pick<Step, "id" | "type" | "state" | "data" | "outcome">;
 
 /**
  * The answer on a step of `key`: verifyAnswer, and for an ask or a review whose answer no device signed on the step, the
- * reply the board says carried it (`answer.message`), read from `conversation`: signed, quoting this step, and saying
+ * reply the inbox says carried it (`answer.message`), read from `conversation`: signed, quoting this step, and saying
  * what the answer says. An approval or a choice counts only when signed on the step itself.
  */
 export function checkAnswer(step: AnswerStep, key: string, board: string, conversation: () => Promise<Message[] | undefined>, live?: number): Promise<{ verdict: Verdict; words?: string }> {
@@ -427,7 +410,7 @@ export function checkAnswer(step: AnswerStep, key: string, board: string, conver
 }
 
 /**
- * The step a message may be the answer of, as the board wrote that answer into the conversation (it quotes the step,
+ * The step a message may be the answer of, as the inbox wrote that answer into the conversation (it quotes the step,
  * and the step's answer is signed, or names this message as the one that carried it).
  */
 export function answerOf<S extends Pick<Step, "id" | "data">>(m: Pick<Message, "id" | "step">, steps: readonly S[] | undefined): S | undefined {
@@ -438,7 +421,7 @@ export function answerOf<S extends Pick<Step, "id" | "data">>(m: Pick<Message, "
 }
 
 /**
- * A message the board wrote for an answer given on a step (it quotes the step), checked as that answer: good when the
+ * A message the inbox wrote for an answer given on a step (it quotes the step), checked as that answer: good when the
  * answer is, and the message says what was signed (an ask's words; an approval's Approved or Rejected; a choice's
  * options by their labels). Anything else it says is nobody's signed words.
  */
@@ -453,7 +436,7 @@ export async function checkEcho(m: Pick<Message, "text">, step: AnswerStep, key:
   return echoes ? verdict : no("unsigned");
 }
 
-/** A step's signed answer as the board keeps it (`data.signed`): each answer given on it, with its signature. */
+/** A step's signed answer as the inbox keeps it (`data.signed`): each answer given on it, with its signature. */
 export type SignedAnswer = { text: string; at: string; sig: Signature };
 export function signedAnswers(data: unknown): SignedAnswer[] {
   const list = (data as { signed?: unknown } | undefined)?.signed;
@@ -467,7 +450,7 @@ export function signedAnswers(data: unknown): SignedAnswer[] {
 
 /**
  * A person's answer on a step (an ask, a choice, an approval): every answer given on it signed by a paired device for
- * this step and this question (askedOf), and what the board made of it the same (an approval's yes or no and its note;
+ * this step and this question (askedOf), and what the inbox made of it the same (an approval's yes or no and its note;
  * a choice's note; an ask's words). Answers the verdict and the words as signed, the answer to show. `message`: for an
  * ask or a review with no answer of its own signed, the check of the reply that carried it (checkAnswer). `live`: the
  * newest answer must be younger than a day by this machine's clock.
@@ -490,11 +473,11 @@ export async function verifyAnswer(step: { id: string; type: string; state: stri
   const words = entries.map((e) => signedText(e.text)).join("\n");
   const answer = (step.data.answer as { text?: unknown } | undefined)?.text;
   if (step.type === "user.ask" || step.type === "user.review") {
-    // The board keeps a step's last SIGNED_KEPT signed answers (the board's task-ops.ts), the text all of them: past that, its end.
+    // The inbox keeps a step's last SIGNED_KEPT signed answers (the inbox's task-ops.ts), the text all of them: past that, its end.
     const text = typeof answer === "string" ? signedText(answer) : undefined;
     if (text !== undefined && text !== words && !(entries.length >= SIGNED_KEPT && text.endsWith(`\n${words}`))) return { verdict: no("changed") };
   }
-  // What the board made of the words is what the agent reads (the outcome's note): it is what they say, or there is none.
+  // What the inbox made of the words is what the agent reads (the outcome's note): it is what they say, or there is none.
   const note = step.outcome?.note;
   if (step.type === "user.approve") {
     const said = step.state === "doing" || step.outcome?.kind === "done";
@@ -505,20 +488,20 @@ export async function verifyAnswer(step: { id: string; type: string; state: stri
   return { verdict: first!, words };
 }
 
-/** How many signed answers the board keeps on a step (the board's task-ops.ts SIGNED_KEPT). */
+/** How many signed answers the inbox keeps on a step (the inbox's task-ops.ts SIGNED_KEPT). */
 const SIGNED_KEPT = 20;
 
-/** Whether an approval's words say yes (the board's task-ops.ts decided). */
+/** Whether an approval's words say yes (the inbox's task-ops.ts decided). */
 export const isYes = (text: string) => /^(approve|approved|yes|ok|send)\b/i.test(text.trim());
 /** The words after an approval's yes or no ("approve: after 5pm" → "after 5pm"). */
 export const approvalReason = (text: string) => text.trim().replace(/^[a-z]+[\s:,.-]*/i, "");
-/** An approval's outcome note as the board writes it from the words (the board's task-ops.ts decided): Approved or Rejected, and the rest. */
+/** An approval's outcome note as the inbox writes it from the words (the inbox's task-ops.ts decided): Approved or Rejected, and the rest. */
 const approvalNotes = (text: string) => {
   const reason = approvalReason(text);
   return noted(`${isYes(text) ? "Approved" : "Rejected"}${reason ? `: ${reason}` : ""}`);
 };
 /**
- * A person's words as the board's note has them: whole, or cut at 4,000 characters as it cuts them now, or with their
+ * A person's words as the inbox's note has them: whole, or cut at 4,000 characters as it cuts them now, or with their
  * pasted marks closed. A cut after a space loses the space where the note, or the message it is posted as, is stored.
  */
 const noted = (words: string) => {
@@ -526,9 +509,9 @@ const noted = (words: string) => {
   return [cut, cut.trimEnd(), clipPasted(words, 4000)];
 };
 /**
- * A choice's words as the board writes its outcome note (the board's task-ops.ts decided): each option by its label, any
- * other words as they are. An option said as a list prints it, "Tuesday (recommended)", is that option, and the board
- * keeps those words as the note; the Board's builds 708 and 709 wrote the option's label there, and their answers stay:
+ * A choice's words as the inbox writes its outcome note (the inbox's task-ops.ts decided): each option by its label, any
+ * other words as they are. An option said as a list prints it, "Tuesday (recommended)", is that option, and the inbox
+ * keeps those words as the note; Inbox's builds 708 and 709 wrote the option's label there, and their answers stay:
  * both, and nothing else.
  */
 function chosen(text: string, raw: unknown): string[] {
@@ -537,7 +520,7 @@ function chosen(text: string, raw: unknown): string[] {
   const exact = (x: string) => options.find((o) => o.id === x) ?? options.find((o) => typeof o.id === "string" && typeof o.label === "string" && (o.id.toLowerCase() === x.toLowerCase() || labeled(x)(o)));
   const printed = (x: string) => exact(x) ?? (unmarked(x) === x ? undefined : options.find((o) => typeof o.id === "string" && labeled(unmarked(x))(o)));
   const t = text.trim();
-  // Picks only when the words are an option whole or a list of nothing but options; else the words, whole (the board's task-ops.ts decided).
+  // Picks only when the words are an option whole or a list of nothing but options; else the words, whole (the inbox's task-ops.ts decided).
   const picked = (find: typeof exact) => {
     const parts = find(t) ? [t] : t.split(/[\n,]+/).map((x) => x.trim()).filter(Boolean);
     return parts.length && parts.every((x) => find(x)) ? [...new Set(parts.map((x) => find(x)!.label as string))].join(", ").slice(0, 4000) : undefined;

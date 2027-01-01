@@ -1,5 +1,5 @@
 /**
- * The board over HTTP: every call is one request to the actor's `/api/board/…` (docs/contract.md).
+ * The inbox over HTTP: every call is one request to the actor's `/api/board/…` (docs/contract.md).
  * `x-board-agent` and `x-board-session` name the agent; the member is the sign-in's.
  */
 import { hostname } from "node:os";
@@ -8,13 +8,12 @@ import { join } from "node:path";
 import { bearer, forgetToken, SignedOut } from "./auth.ts";
 import { configDir, readJson, writeJson, type BoardEntry } from "./config.ts";
 import { callersMistake } from "./exit.ts";
-import { hearLatest } from "./update.ts";
 import { givenPaths } from "./text.ts";
 import type { TriageLaneEvent } from "./triage.ts";
 import type { HookTexts, Part, Served } from "./prompts.ts";
-import { BOARD_PROTOCOL, CLI_CONTRACT, type BoardDevice, type BoardEvent, type Conversation, type Topic, type DocumentResponse, type CommandResult, type LogEntry, type Message, type Refusal, type Task } from "./protocol.ts";
+import { BOARD_PROTOCOL, CLI_CONTRACT, type BoardDevice, type BoardEvent, type Conversation, type DocumentResponse, type CommandResult, type LogEntry, type Message, type Refusal, type Task } from "./protocol.ts";
 
-/** A task by its key, with its log. `category`: the name of the one it shows in, as the board works it out (none: it has no categories). */
+/** A task by its key, with its log. `category`: the name of the one it shows in, as the inbox works it out (none: it has no categories). */
 export type TaskRead = { task: Task; log: LogEntry[]; category?: string };
 
 export class Refused extends Error {
@@ -22,7 +21,7 @@ export class Refused extends Error {
   status: number;
   data?: Record<string, unknown>;
   /**
-   * Not a refusal the board coded: an answer with no `code` (a platform's `{ error }`, a proxy's page, a bare status).
+   * Not a refusal the inbox coded: an answer with no `code` (a platform's `{ error }`, a proxy's page, a bare status).
    * Such an answer may be no mistake of the caller's, so it exits 1 (exit.ts callersMistake).
    */
   uncoded?: true;
@@ -38,7 +37,7 @@ export class Refused extends Error {
 /** Whether a refusal is the caller's to act on (exit 2, not logged): exit.ts's rule. */
 export const refusedByCaller = (error: Refused) => callersMistake(error.status, !error.uncoded);
 
-/** How long a write whose outcome is unknown is tried again: a board's or its host's restart, with room. */
+/** How long a write whose outcome is unknown is tried again: an inbox's or its host's restart, with room. */
 export const WRITE_RETRY_MS = 120_000;
 
 /**
@@ -48,7 +47,7 @@ export const WRITE_RETRY_MS = 120_000;
  */
 let writesUntil = Infinity;
 export const retryWritesUntil = (at: number) => void (writesUntil = at);
-/** Answers that mean the board (or the host in front of it) is restarting: the write's outcome is unknown. */
+/** Answers that mean the inbox (or the host in front of it) is restarting: the write's outcome is unknown. */
 export const RESTARTING = new Set([502, 503, 504]);
 
 /** A fetch that never reached a server (no such host, nothing listening, no route, a port fetch refuses): what it carried was not done. */
@@ -62,7 +61,7 @@ const neverSent = (error: unknown) => {
 class WriteUnknown extends Error {
   constructor(cause: unknown) {
     super(
-      `The board didn't answer (${cause instanceof Error ? cause.message : String(cause)}), so this may or may not have happened. Check before doing it again (${cmd("show")} <KEY>, ${cmd("thread")} <KEY>); the same command again is safe only once you know it didn't.`,
+      `The inbox didn't answer (${cause instanceof Error ? cause.message : String(cause)}), so this may or may not have happened. Check before doing it again (${cmd("show")} <KEY>, ${cmd("thread")} <KEY>); the same command again is safe only once you know it didn't.`,
     );
     this.name = "WriteUnknown";
   }
@@ -76,12 +75,12 @@ const parseJson = (text: string): unknown => {
   }
 };
 
-/** A refusal from the board's answer (or from the platform in front of it, which answers { error, message }). */
+/** A refusal from the inbox's answer (or from the platform in front of it, which answers { error, message }). */
 function refusedOf(status: number, parsed: unknown, text: string): Refused {
   const refusal = parsed as (Partial<Refusal> & { error?: unknown }) | undefined;
   if (refusal && typeof refusal.code === "string") return new Refused({ code: refusal.code, status, message: refusal.message ?? refusal.code, data: refusal.data });
   if (refusal && typeof refusal.error === "string") return new Refused({ code: refusal.error, status, message: refusal.message ?? `The cloud answered ${status} (${refusal.error}).` }, true);
-  return new Refused({ code: `http_${status}`, status, message: `The board answered ${status}: ${text.slice(0, 200)}` }, true);
+  return new Refused({ code: `http_${status}`, status, message: `The inbox answered ${status}: ${text.slice(0, 200)}` }, true);
 }
 
 export type Identity = { agent?: string; session?: string };
@@ -89,8 +88,8 @@ export type Identity = { agent?: string; session?: string };
 /**
  * The agent the sign-in is on each file, where a host signs every CLI in as one of its owner's agents (a personal Alto host,
  * such as nomOS's: `nom`), learned from its refusal (`agent_not_yours` with `data.signIn`) and kept in
- * `sign-in-agents.json` by the file's URL (one board never names this agent on another). On such a host this CLI's agent is that agent's sub-agent (AUI-1092): `nom/antigravity`,
- * `nom/<session>`, which the Board takes as the sign-in's own; elsewhere it is as it was.
+ * `sign-in-agents.json` by the file's URL (one inbox never names this agent on another). On such a host this CLI's agent is that agent's sub-agent (AUI-1092): `nom/antigravity`,
+ * `nom/<session>`, which Inbox takes as the sign-in's own; elsewhere it is as it was.
  */
 const keyOf = (url: string) => url.replace(/\/+$/, "");
 const signInAgentsFile = () => join(configDir(), "sign-in-agents.json");
@@ -119,10 +118,10 @@ const signInIn = (refused: Refused, identity: Identity): string | undefined => {
   const over = refused.code === "agent_not_yours" ? refused.data?.signIn : undefined;
   return typeof over === "string" && /^[A-Za-z0-9][A-Za-z0-9._:@-]{0,150}$/.test(over) && underSignIn(identity, over) !== identity ? over : undefined;
 };
-/** An item of a board's agent inbox (apps/inbox/src/engine/agent-inbox.ts). Its `text` is the board's words. */
+/** An item of an inbox's agent inbox (apps/inbox/src/engine/agent-inbox.ts). Its `text` is the inbox's words. */
 export type InboxItem = { id: string; kind: "outcome" | "words" | "turn"; task: string; title: string; text: string; command: string; waitedOn?: string; stopped?: { agent?: string; at: string } };
 export type Op = { op: string } & Record<string, unknown>;
-/** A row of a lane: a board's, or the workspace's, whose `at` is a number (a board's: an ISO time). */
+/** A row of a lane: an inbox's, or the workspace's, whose `at` is a number (an inbox's: an ISO time). */
 export type LaneRow = BoardEvent | TriageLaneEvent;
 /** Where a connection to a lane starts; asked for (`follow`'s `open`), what already waits on the agent there. */
 export type LaneStart = { seq: number; head: number; open?: LaneRow[]; more?: number };
@@ -164,7 +163,7 @@ export type ToolCaller = {
    * A tool called at once, without listing the server's tools first (a hook's process lists none: one call, not
    * three): its result, its refusal thrown, "unserved" where the server is known not to serve it (no such method or
    * tool, a 404: the tool never ran), or "unanswered" when the tool may have run (no answer or an inconclusive status,
-   * exit.ts). The hooks' board calls (`hook`), the agent's own (agent.*: toolOf) and the agent inbox go this way. A write
+   * exit.ts). The hooks' inbox calls (`hook`), the agent's own (agent.*: toolOf) and the agent inbox go this way. A write
    * goes the REST way only when it is "unserved", never when "unanswered": it is sent to the tool again, with the same
    * `once` key, so a write whose answer was lost runs once (BoardClient.hook).
    */
@@ -185,23 +184,23 @@ function toolOf(command: string, args: Record<string, unknown>): [string, Record
   if (command === "message.redact" && args.check === undefined) return ["redact", { message: args.message, text: args.text }];
   if (command === "board.update" && keys.length === 1 && typeof args.routing === "string") return ["routing.set", { text: args.routing }];
   if (command === "session.redact" && args.check === undefined) return ["session.redact", { id: args.id, text: args.text }];
-  // The agent's own: its registration, look, beats, turn's end and goodbye, each the board's tool of the same name.
+  // The agent's own: its registration, look, beats, turn's end and goodbye, each the inbox's tool of the same name.
   if (AGENT_TOOLS.has(command)) return [command, args];
-  // The workspace's calls to its boards (AUI-1140), each its tool of the same name.
+  // The workspace's calls to its inboxes (AUI-1140), each its tool of the same name.
   if (WORKSPACE_TOOLS.has(command)) return [command, args];
   return undefined;
 }
-/** The workspace's tools that tell its boards themselves (apps/inbox/src/statewire/workspace-mcp.ts): no protocol command's. */
-const WORKSPACE_TOOLS = new Set(["dates.set", "dates.remove", "triage.place"]);
-/** The board's hook tools that write (apps/inbox/src/statewire/mcp.ts hookTools): each takes its `once` key. */
+/** The workspace's tools that tell its inboxes themselves (apps/inbox/src/statewire/workspace-mcp.ts): no protocol command's. */
+const WORKSPACE_TOOLS = new Set(["dates.set", "dates.remove"]);
+/** The inbox's hook tools that write (apps/inbox/src/statewire/mcp.ts hookTools): each takes its `once` key. */
 const HOOK_WRITES = new Set(["hook.register", "hook.run", "hook.run.end", "hook.run.beat", "agent.inbox.handle"]);
-/** The protocol commands of an agent's own that are the board's tools as they are (its MCP server's agentTools). */
+/** The protocol commands of an agent's own that are the inbox's tools as they are (its MCP server's agentTools). */
 const AGENT_TOOLS = new Set(["agent.register", "agent.update", "agent.beat", "agent.idle", "agent.gone"]);
 
-/** The most of a file one upload request carries (the board refuses a larger part). */
+/** The most of a file one upload request carries (the inbox refuses a larger part). */
 const UPLOAD_PART_BYTES = 1024 * 1024;
 
-/** How long the CLI waits for a board's texts (BoardClient.prompts) before it goes on with its fallback. */
+/** How long the CLI waits for an inbox's texts (BoardClient.prompts) before it goes on with its fallback. */
 const PROMPTS_TIMEOUT_MS = 3000;
 /** How long a read of the events may take to sign in and connect before its lane starts. */
 const CONNECT_MS = 10_000;
@@ -210,9 +209,9 @@ const isParts = (v: unknown): v is Part[] => Array.isArray(v) && v.every((p) => 
 const textsOf = <T extends Record<string, unknown>>(v: unknown): Partial<T> =>
   v && typeof v === "object" ? (Object.fromEntries(Object.entries(v).filter(([, t]) => typeof t === "string")) as Partial<T>) : {};
 /**
- * What an agent's requests to its owner's workspace and Triage say of it beside its name (BoardClient.says): the computer
+ * What an agent's requests to its owner's workspace say of it beside its name (BoardClient.says): the computer
  * it runs on (x-board-host), and, from its launcher (BOARD_STATE: signed-out, stuck, or ok), whether it can answer
- * (x-board-state). A name no header takes is left out. Never sent to a board, which may be on another person's host.
+ * (x-board-state). A name no header takes is left out. Never sent to an inbox, which may be on another person's host.
  */
 export function agentSays(agent: string | undefined, env: NodeJS.ProcessEnv = process.env): Record<string, string> {
   if (!agent) return {};
@@ -220,7 +219,7 @@ export function agentSays(agent: string | undefined, env: NodeJS.ProcessEnv = pr
   return { ...(/^[A-Za-z0-9][A-Za-z0-9 ._-]{0,62}$/.test(host) && { "x-board-host": host }), ...(/^[a-z-]{1,20}$/.test(env.BOARD_STATE ?? "") && { "x-board-state": env.BOARD_STATE! }) };
 }
 
-/** A board's answer to GET prompts, when it is one: its texts strings, its parts `{ id, text }`. */
+/** An inbox's answer to GET prompts, when it is one: its texts strings, its parts `{ id, text }`. */
 export function servedOf(v: unknown): Served | undefined {
   const s = v as Partial<Record<keyof Served, unknown>> | undefined;
   if (!s || !isParts(s.start)) return undefined;
@@ -259,28 +258,7 @@ export class BoardClient {
     return true;
   }
 
-  /**
-   * A workspace that moved (its 409 `moved`, `data.movedTo`): where this client goes instead, or undefined to stay
-   * refused. A board never moves this way; the workspace's and Triage's clients follow it (workspace-move.ts).
-   */
-  protected followMove(_to: { url?: string; actor?: string }): BoardEntry | undefined {
-    return undefined;
-  }
-  /** The refusal's new place, when it says this moved and this client follows it there. */
-  #moved(refused: Refused): boolean {
-    if (refused.code !== "moved" || refused.status !== 409) return false;
-    const to = refused.data?.movedTo as { url?: string; actor?: string } | undefined;
-    const next = to && typeof to === "object" ? this.followMove(to) : undefined;
-    if (!next || next.url === this.entry.url) return false;
-    this.entry = next;
-    return true;
-  }
-  /** Sent again after a refusal: as the sign-in's sub-agent (learnSignIn), or to where the workspace moved. */
-  protected again(refused: Refused): boolean {
-    return this.learnSignIn(refused) || this.#moved(refused);
-  }
-
-  /** Headers of this client's own on every request: the workspace's and Triage's clients add agentSays. */
+  /** Headers of this client's own on every request: the workspace's clients add agentSays. */
   protected says(): Record<string, string> {
     return {};
   }
@@ -289,28 +267,27 @@ export class BoardClient {
     return {
       authorization: `Bearer ${await bearer(this.entry, fetcher)}`,
       "x-board-protocol": `${BOARD_PROTOCOL.name}/${BOARD_PROTOCOL.version}`,
-      // The CLI contract this CLI speaks: a board of a later one refuses it (426 update-required, update.ts).
+      // The CLI contract this CLI speaks: an inbox of a later one refuses it (426 update-required, update.ts).
       "x-board-cli-contract": String(CLI_CONTRACT),
       ...(this.identity.agent && { "x-board-agent": this.identity.agent }),
       ...(this.identity.session && { "x-board-session": this.identity.session }),
       ...this.says(),
-      // The agent inbox's item this command handles (the Alto CLI's `alto … --re <item>`, agent-inbox.ts): the board
+      // The agent inbox's item this command handles (the Alto CLI's `alto … --re <item>`, agent-inbox.ts): the inbox
       // marks it handled by the write (apps/inbox/src/engine/agent-inbox.ts).
       ...(process.env.ALTO_RE && { "alto-re": process.env.ALTO_RE }),
       ...extra,
     };
   }
 
-  /** Where the actor's routes are: `/api/board/` (a person's Triage: `/api/triage/`, triage.ts). */
+  /** Where the actor's routes are: `/api/board/` (a workspace's lane and files: `/api/triage/`, triage.ts). */
   protected readonly area: string = "board";
-  /** Where its MCP server is, under `/api/`: the board's (a person's workspace: `workspace`, triage.ts). */
+  /** Where its MCP server is, under `/api/`: the inbox's (a person's workspace: `workspace`, triage.ts). */
   protected readonly mcpArea: string = "board";
 
   /**
-   * One JSON-RPC request to the actor's MCP server, signed in as every request here, with `headers` beside (the MCP
-   * client's own): its response as it came. A 401: once more with a new token. A refusal before MCP answered (the
-   * board's JSON refusal: not on the board, an agent not yours): Refused, after once more as the sign-in's sub-agent or
-   * at the workspace's new place, as the events lane does.
+   * Sends a JSON-RPC request to the actor's MCP server with the usual sign-in and the MCP client's own `headers`.
+   * Retries once with a new token on a 401 or as a sub-agent if the inbox names the sign-in's agent.
+   * Throws Refused for a JSON refusal from the inbox before MCP answers. Returns the MCP response unchanged.
    */
   async mcp(body: unknown, headers: Record<string, string>, signal?: AbortSignal, retried = false): Promise<Response> {
     const url = `${this.entry.url.replace(/\/$/, "")}/api/${this.mcpArea}/mcp`;
@@ -326,7 +303,7 @@ export class BoardClient {
     // A JSON-RPC answer (an MCP error) is the caller's to read.
     if (!parsed || typeof parsed !== "object" || parsed.jsonrpc !== undefined || typeof parsed.code !== "string") return new Response(text, { status: response.status, headers: response.headers });
     const refused = refusedOf(response.status, parsed, text);
-    if (!retried && this.again(refused)) return this.mcp(body, headers, signal, true);
+    if (!retried && this.learnSignIn(refused)) return this.mcp(body, headers, signal, true);
     throw refused;
   }
 
@@ -334,24 +311,13 @@ export class BoardClient {
     return `${this.entry.url.replace(/\/$/, "")}/api/${this.area}/${path}`;
   }
 
-  /** One request as it is, bytes in or out (a workspace's move, workspace-move.ts), signed in as every other; a 401 once more. */
-  protected async raw(method: string, path: string, body?: Uint8Array, type?: string, retried = false): Promise<Response> {
-    const response = await this.fetcher(this.url(path), { method, headers: await this.headers(type ? { "content-type": type } : {}), ...(body && { body: body as Uint8Array<ArrayBuffer> }) });
-    if (response.status === 401 && !retried && this.entry.dev === undefined) {
-      await response.body?.cancel().catch(() => {});
-      forgetToken(this.entry);
-      return this.raw(method, path, body, type, true);
-    }
-    return response;
-  }
-
   /** Waits between the tries of a write whose outcome is unknown (tests set none). */
   retry: { budgetMs: number; sleep: (ms: number) => Promise<void> } = { budgetMs: WRITE_RETRY_MS, sleep: (ms) => new Promise((r) => setTimeout(r, ms)) };
 
   /**
-   * Sends one write until the board answers it: when its outcome is unknown (no connection, the connection dropped, the
-   * board or its host answered 502, 503 or 504 while restarting), `send` runs again, for up to `retry.budgetMs` (and
-   * never past retryWritesUntil's time). Every try carries the write's one `Idempotency-Key`, so the board does it once
+   * Sends one write until the inbox answers it: when its outcome is unknown (no connection, the connection dropped, the
+   * inbox or its host answered 502, 503 or 504 while restarting), `send` runs again, for up to `retry.budgetMs` (and
+   * never past retryWritesUntil's time). Every try carries the write's one `Idempotency-Key`, so the inbox does it once
    * and answers a repeat with the first answer. Still unknown at the end: WriteUnknown, which says it may have happened.
    * `unlessUnsent`: a try that never reached anything (neverSent) fails at once, as it is: nothing happened.
    */
@@ -363,7 +329,7 @@ export class BoardClient {
         const response = await send();
         if (!RESTARTING.has(response.status)) return response;
         await response.body?.cancel().catch(() => {});
-        lost = new Error(`the board answered ${response.status}`);
+        lost = new Error(`the inbox answered ${response.status}`);
       } catch (error) {
         if (error instanceof SignedOut || (unlessUnsent && neverSent(error))) throw error;
         lost = error;
@@ -379,7 +345,7 @@ export class BoardClient {
   }
 
   /**
-   * One request. A write (anything but GET) carries one `Idempotency-Key` for all its tries and is sent until the board
+   * One request. A write (anything but GET) carries one `Idempotency-Key` for all its tries and is sent until the inbox
    * answers it (#untilAnswered); a read is sent once. `signal` ends the request's own fetch only: headers()' token
    * renewal runs to its end (auth.ts: a rotation cut midway can lose the new refresh token), so a caller that can't wait
    * for it stops waiting on its own.
@@ -397,14 +363,13 @@ export class BoardClient {
       forgetToken(this.entry);
       return this.request(method, path, body, true, key, signal);
     }
-    // Which CLI the board was built beside: a newer one is said once a day (update.ts).
-    hearLatest(response.headers);
+    // Which CLI the inbox was built beside: a newer one is said once a day (update.ts).
     const text = await response.text();
     const parsed = parseJson(text);
     if (!response.ok) {
       const refused = refusedOf(response.status, parsed, text);
-      // Once: as the sign-in's sub-agent, or at the workspace's new place (a write keeps its Idempotency-Key).
-      if (!retried && this.again(refused)) return this.request(method, path, body, true, key, signal);
+      // Retry once as the sign-in's sub-agent. A write keeps its Idempotency-Key.
+      if (!retried && this.learnSignIn(refused)) return this.request(method, path, body, true, key, signal);
       throw refused;
     }
     return parsed as T;
@@ -412,7 +377,7 @@ export class BoardClient {
 
   /**
    * Uploads a file for a message (`POST attachments?name=`, then `POST attachments/<id>?append=1` for each further part
-   * of at most 1 MB, as the page does). Its id goes on the message (`message.post`'s `attachments`); the board sniffs its type.
+   * of at most 1 MB, as the page does). Its id goes on the message (`message.post`'s `attachments`); the inbox sniffs its type.
    */
   async upload(name: string, bytes: Uint8Array): Promise<{ id: string; name: string; type: string; size: number }> {
     const begun: { id?: string } = {};
@@ -420,7 +385,7 @@ export class BoardClient {
       return await this.#upload(name, bytes, (id) => (begun.id = id));
     } catch (error) {
       // A part after the first refused: the file begun is removed, not left waiting for a message (AUI-580). Not when
-      // the board didn't answer: the removal wouldn't reach it either, and the board lets go of it within the hour.
+      // the inbox didn't answer: the removal wouldn't reach it either, and the inbox lets go of it within the hour.
       if (begun.id && error instanceof Refused) await this.removeUpload(begun.id).catch(() => undefined);
       throw error;
     }
@@ -445,17 +410,17 @@ export class BoardClient {
     return file;
   }
 
-  /** Removes a file of the caller's not on a message yet (`DELETE attachments/<id>`); the board refuses one on a message. */
+  /** Removes a file of the caller's not on a message yet (`DELETE attachments/<id>`); the inbox refuses one on a message. */
   async removeUpload(id: string): Promise<void> {
     await this.request("DELETE", `attachments/${encodeURIComponent(id)}`);
   }
 
   /**
-   * Uploads `files`, then `post`s with their ids. A post the board refused (or an upload refused after the first went)
-   * removes the files it uploaded, so they don't wait on the board for a message that never comes (AUI-580: they filled
-   * the board's cap of files waiting per member, and every upload after was refused). Not when the board didn't answer
+   * Uploads `files`, then `post`s with their ids. A post the inbox refused (or an upload refused after the first went)
+   * removes the files it uploaded, so they don't wait on the inbox for a message that never comes (AUI-580: they filled
+   * the inbox's cap of files waiting per member, and every upload after was refused). Not when the inbox didn't answer
    * (the post's outcome unknown, the connection gone): the post may have gone with them, a removal wouldn't reach the
-   * board either, and the board lets go of a file waiting an hour on its own.
+   * inbox either, and the inbox lets go of a file waiting an hour on its own.
    */
   async withUploads<T>(files: readonly { name: string; bytes: Uint8Array }[], post: (ids: string[]) => Promise<T>): Promise<T> {
     const ids: string[] = [];
@@ -468,7 +433,7 @@ export class BoardClient {
     }
   }
 
-  /** A message's file (`GET attachments/<id>`): its bytes, type and name, as the board serves them to its members. */
+  /** A message's file (`GET attachments/<id>`): its bytes, type and name, as the inbox serves them to its members. */
   async attachment(id: string, retried = false): Promise<{ bytes: Uint8Array; type: string; name: string; size: number }> {
     const response = await this.fetcher(this.url(`attachments/${encodeURIComponent(id)}`), { headers: await this.headers() });
     if (response.status === 401 && !retried && this.entry.dev === undefined) {
@@ -480,7 +445,7 @@ export class BoardClient {
       throw refusedOf(response.status, parseJson(text), text);
     }
     const bytes = new Uint8Array(await response.arrayBuffer());
-    // The board names the file in content-disposition (filename*=UTF-8''…).
+    // The inbox names the file in content-disposition (filename*=UTF-8''…).
     const named = /filename\*=UTF-8''([^;]+)/i.exec(response.headers.get("content-disposition") ?? "")?.[1];
     let name = id;
     try {
@@ -490,51 +455,9 @@ export class BoardClient {
   }
 
   /**
-   * One of the board's own commands (docs/contract.md, "The board's own commands"): `POST <url>/cli { command, args,
-   * cwd, across? }`, with the headers every request has: this sign-in's person, and this client's agent and session
-   * (x-board-agent, x-board-session), as whom the board runs it. Its answer, application/x-ndjson as the command runs
-   * (remote.ts prints it); undefined when the board has no such command (404 unknown-command). It carries one
-   * `Idempotency-Key` for all its tries (`key`: the one a caller's own further try reuses, remote.ts) and is sent until the board answers
-   * (#untilAnswered; one that never reached a server fails at once): the board keys each write the command makes by
-   * it, so a command sent again writes nothing twice.
-   * `across`: it goes to every attached board, none named (remote.ts). `tz`: this machine's time zone, in which the
-   * board reads a time typed with no zone (--until 2026-11-27T09:00), as this CLI read it when it ran the command here.
-   */
-  async cli(command: string, args: string[], cwd: string, options: { across?: boolean; key?: string } = {}, retried = false): Promise<Response | undefined> {
-    const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
-    const key = options.key ?? crypto.randomUUID();
-    // Most of these commands only read: a board that can't be reached at all says so at once, as a read does.
-    const response = await this.#untilAnswered(
-      async () =>
-        this.fetcher(`${this.entry.url.replace(/\/$/, "")}/cli`, {
-          method: "POST",
-          headers: await this.headers({ "content-type": "application/json", accept: "application/x-ndjson", "idempotency-key": key }),
-          body: JSON.stringify({ command, args, cwd, ...(options.across && { across: true }), ...(tz && { tz }) }),
-        }),
-      true,
-    );
-    if (response.status === 401 && !retried && this.entry.dev === undefined) {
-      await response.body?.cancel().catch(() => {});
-      forgetToken(this.entry);
-      return this.cli(command, args, cwd, { ...options, key }, true);
-    }
-    hearLatest(response.headers);
-    if (!response.ok || !response.body) {
-      const text = await response.text();
-      const parsed = parseJson(text) as { code?: unknown; error?: unknown } | undefined;
-      const code = parsed?.code ?? parsed?.error;
-      if (response.status === 404 && code === "unknown-command") return undefined;
-      const refused = refusedOf(response.status, parsed, text);
-      if (!retried && this.learnSignIn(refused)) return this.cli(command, args, cwd, { ...options, key }, true);
-      throw refused;
-    }
-    return response;
-  }
-
-  /**
-   * What this board's agent reads (GET prompts, AUI-443): the session's start for this client's agent and the hooks'
-   * words, as the board's build has them (prompts.ts). `wake`: how the session's events reach it; `cwd`: where it runs.
-   * Given up after `timeoutMs`, so a board that doesn't answer never holds a start up.
+   * What this inbox's agent reads (GET prompts, AUI-443): the session's start for this client's agent and the hooks'
+   * words, as the inbox's build has them (prompts.ts). `wake`: how the session's events reach it; `cwd`: where it runs.
+   * Given up after `timeoutMs`, so an inbox that doesn't answer never holds a start up.
    * Undefined for no answer, a refusal or an answer that isn't one: the caller falls back.
    */
   async prompts(query: { wake?: string; cwd?: string } = {}, timeoutMs = PROMPTS_TIMEOUT_MS, retried = false): Promise<Served | undefined> {
@@ -551,7 +474,6 @@ export class BoardClient {
         forgetToken(this.entry);
         return this.prompts(query, timeoutMs, true);
       }
-      hearLatest(response.headers);
       if (!response.ok) {
         await response.body?.cancel().catch(() => {});
         return undefined;
@@ -564,25 +486,22 @@ export class BoardClient {
 
   /** `signal` ends the read's fetch; a token renewal it waits on runs to its end (request). */
   document = (signal?: AbortSignal) => this.request<DocumentResponse>("GET", "document", undefined, false, undefined, signal);
-  /** What waits on this agent (`GET agent-inbox`, the board's /agent/inbox; its `agent.inbox` tool where one is called: callToolsWith). */
+  /** What waits on this agent (`GET agent-inbox`, the inbox's /agent/inbox; its `agent.inbox` tool where one is called: callToolsWith). */
   agentInbox = () => this.hook("agent.inbox", {}, () => this.request<{ items: InboxItem[]; more?: number }>("GET", "agent-inbox"));
   /** An item that needs nothing, with why; or the items this agent stopped with (the Stop hook let go). */
   inboxWrite = (body: { dismiss: { id: string; why: string } } | { stopped: string[] }) => this.hook("agent.inbox.handle", body, () => this.request<{ dismissed?: string; stopped?: string[] }>("POST", "agent-inbox", body));
-  /** The board's info: `maxAttachmentBytes`, the most one file may be (the board protocol's 1 GB, or its host's own cap). */
+  /** The inbox's info: `maxAttachmentBytes`, the most one file may be (the inbox protocol's 1 GB, or its host's own cap). */
   info = () => this.request<{ maxAttachmentBytes?: number }>("GET", "info");
-  /** The board CLI this board serves (self-update.ts): a signed URL of its package, good for an hour, and which CLI it is. */
-  cliInstall = () => this.request<{ url?: unknown; cli?: unknown }>("GET", "cli-install");
   task = (key: string) => this.request<TaskRead>("GET", `tasks/${encodeURIComponent(key)}`);
   conversation = (key: string) => this.request<Conversation>("GET", `conversations/${encodeURIComponent(key)}`);
   /**
-   * These messages of a task were printed whole for this agent: the board counts them as given to it (contract.md), so its
+   * These messages of a task were printed whole for this agent: the inbox counts them as given to it (contract.md), so its
    * next message there answers them. Call it last, once they are printed: one that wasn't seen would be lost. Not told
-   * (the board can't be reached), they still wait, which only says them again.
+   * (the inbox can't be reached), they still wait, which only says them again.
    */
   markGiven = async (key: string, messages: readonly Message[]): Promise<void> => {
     for (const path of givenPaths(key, messages)) await this.request("GET", path).catch(() => {});
   };
-  topics = () => this.request<{ topics: Topic[] }>("GET", "topics");
   /** The caller's own devices as their pages registered them (AUI-465): what `board pair` looks a code up in (and tells, once harness-launcher paired one). */
   devices = () => this.request<{ devices: BoardDevice[] }>("GET", "devices");
   command = <T = unknown>(command: string, args: Record<string, unknown>): Promise<CommandResult<T>> =>
@@ -599,7 +518,7 @@ export class BoardClient {
   /**
    * A tool called at once (callToolsWith `direct`), sent again while its outcome is unknown, as #untilAnswered sends a
    * REST write: for up to `retry.budgetMs`, never past retryWritesUntil's time, then WriteUnknown. Each try carries the
-   * same arguments, a write's `once` key among them, so the board does it once.
+   * same arguments, a write's `once` key among them, so the inbox does it once.
    */
   async #directUntilAnswered(name: string, args: Record<string, unknown>): Promise<unknown> {
     const end = Math.min(Date.now() + this.retry.budgetMs, writesUntil);
@@ -612,10 +531,10 @@ export class BoardClient {
   }
 
   /**
-   * One call a hook makes on the board (hooks.ts) as the board's tool `name` (its MCP server's hookTools), called at
-   * once where the Alto CLI calls them (callToolsWith `direct`); else, or where the board has no such tool (a build
+   * One call a hook makes on the inbox (hooks.ts) as the inbox's tool `name` (its MCP server's hookTools), called at
+   * once where the Alto CLI calls them (callToolsWith `direct`); else, or where the inbox has no such tool (a build
    * from before), as `otherwise` makes it. The tool runs the routes `otherwise` calls, so both answer the same. A write
-   * (HOOK_WRITES) carries one `once` key for all its tries and goes `otherwise` only when the board doesn't serve the
+   * (HOOK_WRITES) carries one `once` key for all its tries and goes `otherwise` only when the inbox doesn't serve the
    * tool; one whose answer was lost is sent to the tool again (#directUntilAnswered), never written a second way.
    */
   async hook<T>(name: string, args: Record<string, unknown>, otherwise: () => Promise<T>): Promise<T> {
@@ -636,7 +555,7 @@ export class BoardClient {
    * starts, then `onEvent` for each event. Resolves when the server ends the stream, `signal` aborts, or the connection
    * is `maxAgeMs` old (the caller reads on from its last seq on a new one).
    *
-   * Why the age: a stream stays with the actor instance that opened it. When the board's actor is upgraded (a new
+   * Why the age: a stream stays with the actor instance that opened it. When the inbox's actor is upgraded (a new
    * build), the old instance may keep the connection open and pinging while the new one writes the events, so the
    * stream neither errors nor gets them. A connection never older than `maxAgeMs` reaches the running instance again
    * within that time, and reading from the last seq loses and repeats nothing.
@@ -682,8 +601,8 @@ export class BoardClient {
         refusal = JSON.parse(text) as Partial<Refusal>;
       } catch {}
       const refused = new Refused({ code: refusal?.code ?? refusal?.error ?? `http_${response.status}`, status: response.status, message: refusal?.message ?? `The events lane answered ${response.status}.`, ...(refusal?.data && { data: refusal.data }) }, typeof refusal?.code !== "string");
-      // Once: as the sign-in's sub-agent, or the moved workspace's lane at its new place (its seqs are the same there).
-      if (!retried && this.again(refused)) return this.#follow(from, handlers, signal, open, copy, true);
+      // Retry once as the sign-in's sub-agent from the same position in the events lane.
+      if (!retried && this.learnSignIn(refused)) return this.#follow(from, handlers, signal, open, copy, true);
       throw refused;
     }
     const decoder = new TextDecoder();

@@ -35,6 +35,8 @@ For example, to let an agent review a Pages file, choose **Selected tools**, ope
 
 Switching modes replaces your previous choices. Your file role still applies: a file you may only view gives the agent only its read-only tools. These settings cover calls through the session’s MCP URLs. They don’t change which events the agent receives or what it can do outside the session.
 
+If a connection signs you out, choose **Sign in again** and use the same account. The connection stays open in the session. If you retry while the first window is still open, you can finish in either window.
+
 ## Start from a phone or browser
 
 To reach your Mac while you’re away, leave Alto open and keep the Mac awake and connected. Before you go, open **Settings → Agents → Open Agents** on your phone and check that the Mac says **Online**.

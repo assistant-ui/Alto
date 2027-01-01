@@ -16,7 +16,7 @@ import { Crumbs, Search, Tools } from "./bar";
 import { AskDialog, Menu } from "./dialogs";
 import { AppIcon, dragProps, DROP, dropProps, Entry, FolderIcon, HostIcon, lead, SharedMark } from "./entry";
 import { fileMeta, fileSearch, hostMeta, hostTiles, itemsIn } from "./group";
-import { confirmIt, fileItems, find, focusSearch, folderItems, getShown, go, hasTrashStatus, hostOf, load, loadTrash, newFolder, openFile, openMenu, pickIn, reveal, run, say, subscribe, up, type Found, type Snapshot, type View } from "./state";
+import { confirmIt, fileItems, find, focusSearch, folderItems, getShown, go, hostOf, load, loadTrash, newFolder, openFile, openMenu, pickIn, putBack, reveal, run, say, subscribe, up, type Found, type Snapshot, type View } from "./state";
 
 /** Search's results: each file with where it is, under its name on a tile or a phone, in Where in the list. */
 function Results({ v, found }: { v: Snapshot; found: Found }) {
@@ -128,7 +128,7 @@ function Host({ v, view }: { v: Snapshot; view: Extract<View, { level: "host" }>
 
 function Trash({ v }: { v: Snapshot }) {
   useMinute();
-  if (!v.trash.length) return hasTrashStatus() ? null : <Empty>Trash is empty.</Empty>;
+  if (!v.trash.length) return v.trashReading ? <Empty>Loading…</Empty> : v.trashStatus ? null : <Empty>Trash is empty.</Empty>;
   return v.trash.map((t) => {
     // The shell says who gets in again, in no SDK type.
     const again = sharesAgain([t as BackTo]);
@@ -141,7 +141,7 @@ function Trash({ v }: { v: Snapshot }) {
           {again && <span className="text-meta text-pretty text-muted-foreground">{again}</span>}
         </span>
         <span className="flex gap-1.5 max-sm:col-start-2">
-          <Button variant="outline" size="sm" onClick={() => void run(() => alto.files.restore(t.key), `Couldn't put ${t.title} back`).then(loadTrash)}>
+          <Button variant="outline" size="sm" onClick={() => void putBack(t)}>
             Put back
           </Button>
           <Button
@@ -220,7 +220,8 @@ function Files() {
   const searching = !!v.query.trim();
   const search = useMemo(() => (v.index && searching ? fileSearch(v.index, v.sort) : undefined), [v.index, searching, v.sort]);
   const found = useMemo(() => search?.(v.query), [search, v.query]);
-  const missing = v.index && (found || v.view.level !== "trash") && unlisted(v.index, (host) => !!found || v.view.level !== "host" || host === v.view.host);
+  // Under the status and a failed listing's line: what Trash couldn't read over Trash, else what isn't listed.
+  const missing = !found && v.view.level === "trash" ? v.trashStatus : v.index && unlisted(v.index, (host) => !!found || v.view.level !== "host" || host === v.view.host);
   return (
     <div className="min-h-dvh text-body">
       <header className="sticky top-0 z-10 border-b bg-background pt-[env(safe-area-inset-top)]">
@@ -233,9 +234,11 @@ function Files() {
       </header>
       <main className="mx-auto max-w-5xl px-gutter pt-3 pb-12">
         <p role="status" aria-live="polite" className="mb-3 text-meta text-muted-foreground empty:hidden">
-          {v.status}
-          {v.status && missing && <br />}
-          {missing}
+          {[v.status, v.listStatus, missing].filter(Boolean).map((line, i) => (
+            <span key={i} className="block">
+              {line}
+            </span>
+          ))}
         </p>
         <p aria-live="polite" className="sr-only">
           {found && (found.length ? `${found.length} ${found.length === 1 ? "file" : "files"} found` : "No files found")}

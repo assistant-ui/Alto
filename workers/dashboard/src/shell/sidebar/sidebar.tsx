@@ -7,7 +7,7 @@ import { IconButton } from "../../components/button";
 import { floatBar } from "../../components/looks";
 import { glassParts, onThemeChanged } from "../theme";
 import { useKept } from "../../platform/storage/use-kept";
-import { TOGGLE_CHAT, askName, pickedApp, recheckAssistant, toggleChat, useAssistant, type ChatTo } from "../../agents/assistant/assistant";
+import { TOGGLE_CHAT, askName, pickedApp, recheckAssistant, toggleChat, useAssistant, useAssistantShown, type ChatTo } from "../../agents/assistant/assistant";
 
 const AssistantPanel = lazy(() => import("../../agents/assistant/assistant-panel"));
 
@@ -69,7 +69,7 @@ export function useSidebar() {
  * who the assistant is, but `always`.
  */
 export function AssistantButton({ open, always }: { open: boolean; always?: boolean }) {
-  const assistant = useAssistant();
+  const assistant = useAssistantShown();
   if (!assistant && !always) return null;
   const name = assistant ? askName(assistant) : "Ask Alto";
   const picked = assistant && pickedApp(assistant);

@@ -1,0 +1,116 @@
+// The calendar's side panel: one event, with when and where it is, the call to join, its guests and their answers, and
+// its description.
+import { Cancel01Icon, LinkSquare02Icon, Location01Icon, RepeatIcon, UserGroupIcon, Video01Icon } from "@hugeicons/core-free-icons";
+import { showMarks } from "alto-ui/hidden-marks";
+import { Icon, IconButton } from "alto-ui/kit";
+import type { CalendarEvent } from "../backend/src/index";
+import { endMs, JOIN_EARLY_MS, joinLink, startMs } from "./calendar";
+import { Dot, otherZone, RsvpMark, rsvpLabel, titleOf, whenOf } from "./parts";
+import type { CalendarInfo } from "./use-calendar";
+
+const callOf = (url: string) => (/zoom\.(us|com)/.test(url) ? "Zoom" : /meet\.google/.test(url) ? "Google Meet" : /teams\.(microsoft|live)/.test(url) ? "Teams" : "meeting");
+
+export function EventPanel({
+  event: e,
+  zone,
+  now,
+  calendar,
+  autoFocus,
+  onClose,
+}: {
+  event: CalendarEvent;
+  zone: string;
+  now: number;
+  calendar: CalendarInfo | undefined;
+  autoFocus: boolean;
+  onClose: () => void;
+}) {
+  const s = startMs(e);
+  const en = endMs(e);
+  const [days, hours] = whenOf(e, zone);
+  const people = e.attendees ?? [];
+  const counts = (["accepted", "tentative", "declined", "none"] as const).map((r) => [r, people.filter((p) => p.response === r).length] as const).filter(([, n]) => n);
+  const call = joinLink(e);
+  const joinable = now >= s - JOIN_EARLY_MS && now < en;
+  const other = otherZone(e, zone);
+  return (
+    <>
+      <header>
+        <Dot hue={calendar?.hue} />
+        <span>{calendar?.label}</span>
+        <div className="pill">
+          <IconButton icon={Cancel01Icon} label="Close" shortcut="Esc" autoFocus={autoFocus} onClick={onClose} />
+        </div>
+      </header>
+      <div className="cal-details">
+        <div>
+          <h2>{titleOf(e)}</h2>
+          <div className="cal-date">
+            {days}
+            {e.recurring && (
+              <span role="img" aria-label="Repeats">
+                <Icon name={RepeatIcon} />
+              </span>
+            )}
+          </div>
+          <div className="cal-secondary">
+            {hours}
+            {other && <span> · {other}</span>}
+          </div>
+        </div>
+
+        {call && (
+          <a className={joinable ? "solid-btn" : "outline-btn"} href={call} target="_blank" rel="noreferrer">
+            <Icon name={Video01Icon} />
+            Join {callOf(call)}
+          </a>
+        )}
+
+        {e.link && (
+          <a className="outline-btn" href={e.link} target="_blank" rel="noreferrer">
+            <Icon name={LinkSquare02Icon} />
+            Open in Google Calendar
+          </a>
+        )}
+
+        {e.location && (
+          <div className="cal-location">
+            <Icon name={Location01Icon} />
+            <span>{showMarks(e.location)}</span>
+          </div>
+        )}
+
+        {people.length > 0 && (
+          <section>
+            <h3>
+              <Icon name={UserGroupIcon} />
+              {people.length} {people.length === 1 ? "guest" : "guests"}
+              <span>· {counts.map(([r, n]) => `${n} ${rsvpLabel(r).toLowerCase()}`).join(", ")}</span>
+            </h3>
+            <ul>
+              {people.map((a, i) => (
+                <li key={i}>
+                  <RsvpMark response={a.response} />
+                  <span className="cal-guest">{showMarks(a.name ?? a.email ?? "Somebody")}</span>
+                  {a.self && <span>you</span>}
+                  {a.organizer && <span>organizer</span>}
+                  {a.optional && <span>optional</span>}
+                  {a.name && a.email && <span className="cal-email">{showMarks(a.email)}</span>}
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
+
+        {e.description && <p className="cal-description">{showMarks(e.description)}</p>}
+
+        {e.organizer && (
+          <p className="cal-organizer">
+            {showMarks(e.organizer.name ?? e.organizer.email ?? "Someone else")} organizes this one.
+            {e.response && ` Your answer: ${rsvpLabel(e.response).toLowerCase()}.`}
+          </p>
+        )}
+      </div>
+    </>
+  );
+}

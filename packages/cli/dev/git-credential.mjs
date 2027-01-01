@@ -7,7 +7,7 @@ import { ReadStream, isatty } from "node:tty";
 import { unstoppable } from "../src/auth.ts";
 import { configDir } from "../src/config.ts";
 import { DEFAULT_SITE, OLD_SITE } from "../src/site.ts";
-import { printable } from "../src/remote.ts";
+import { causeMessage, printable } from "../src/printable.ts";
 import { shellWord } from "../src/shell.ts";
 import { LOOPBACK_HOSTS, canOpenBrowser, openInBrowser, sameSecret } from "./loopback.mjs";
 import { mkdirPrivate, readJson, writePrivate } from "./private-files.mjs";
@@ -219,7 +219,9 @@ function takeOver(lock, seen) {
 
 const gitFetch = (url, init = {}) =>
   fetch(url, { redirect: "error", signal: AbortSignal.timeout(15_000), ...init }).catch((e) => {
-    throw new GitError(`Could not reach ${new URL(url).origin}: ${e.cause?.message ?? e.message}`);
+    throw new GitError(
+      `Could not reach ${new URL(url).origin}: ${causeMessage(e.cause, e.message)}`,
+    );
   });
 
 /** Alto's OAuth metadata (RFC 8414). Its issuer is the origin git talks to, and every endpoint is on it. */

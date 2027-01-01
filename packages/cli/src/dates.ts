@@ -1,16 +1,16 @@
 /**
  * Named dates (AUI-565): a day its owner names once in their workspace ("Back from the trip" on 2027-02-16) that snoozes
- * and waits on their boards follow. A wait follows one by its name (a time.wait's `date`); when the date moves, the
- * CLI (or the page) tells each board (its `dates.move` command), which moves every open wait that follows it and asks
- * each task's agent to check it still holds. A board never reads the workspace: the CLI reads the date here. Where the
- * workspace has its own `dates.set` and `dates.remove` (a workspace in the Alto cloud, AUI-1140), it tells its boards
+ * and waits on their inboxes follow. A wait follows one by its name (a time.wait's `date`); when the date moves, the
+ * CLI (or the page) tells each inbox (its `dates.move` command), which moves every open wait that follows it and asks
+ * each task's agent to check it still holds. An inbox never reads the workspace: the CLI reads the date here. Where the
+ * workspace has its own `dates.set` and `dates.remove` (a workspace in the Alto cloud, AUI-1140), it tells its inboxes
  * in the cloud itself, and the CLI tells only the ones it couldn't reach.
  *
  *   board dates [list]                       the named dates
  *   board dates set <name> <YYYY-MM-DD> [--why <text>]
- *                                            a new one, or one moved: what follows it on your boards moves with it
+ *                                            a new one, or one moved: what follows it on your inboxes moves with it
  *   board dates remove <name>                gone: what followed it keeps its time as a plain date
- *   board snooze <KEY> --until <name>        (and step add|edit … --until <name>): the board's own command, sent with
+ *   board snooze <KEY> --until <name>        (and step add|edit … --until <name>): the inbox's own command, sent with
  *                                            the date's time and `--date <name>` (withNamedDates)
  */
 import { cmd } from "./edition.ts";
@@ -18,7 +18,7 @@ import { Usage } from "./args.ts";
 
 /** One named date as the workspace keeps it (apps/inbox/src/actor/workspace.ts NamedDate). */
 export type NamedDate = { name: string; date: string; why?: string; setAt: number };
-/** What a board answers to dates.move: each wait that moved, by task and step. */
+/** What an inbox answers to dates.move: each wait that moved, by task and step. */
 export type Moved = { key: string; step: string; from: string; until: string | null; day?: string; was?: string };
 
 /** The start of a named date's day where this machine is (its time zone): a snooze until then wakes as the day begins. */
@@ -46,18 +46,18 @@ export function datesText(dates: readonly NamedDate[]): string {
 const unknownDate = (name: string, dates: readonly NamedDate[]) =>
   new Usage(`No named date "${name.replace(/^@/, "")}". ${dates.length ? `Named dates: ${dates.map(dateLine).join("; ")}.` : "There are none yet."} Add one: ${cmd("dates")} set '<name>' <YYYY-MM-DD>`);
 
-/** The commands whose `--until` may name a date: the board's snooze, and a time step's add or edit. */
+/** The commands whose `--until` may name a date: the inbox's snooze, and a time step's add or edit. */
 const takesNamedDate = (argv: readonly string[]) => argv[0] === "snooze" || (argv[0] === "step" && (argv[1] === "add" || argv[1] === "edit"));
 
 /**
- * A time as the board reads one (apps/inbox cli-commands.ts ISO_TIME): `new Date` would take a name like "Sprint 12" for
+ * A time as the inbox reads one (apps/inbox cli-commands.ts ISO_TIME): `new Date` would take a name like "Sprint 12" for
  * one too.
  */
 const ISO_TIME = /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.(\d+))?)?(Z|[+-](\d{2}):?(\d{2}))?)?$/i;
 
 /**
- * The command as the board takes it: `--until <name>` (or `@<name>`) a named date's time, with `--date <name>`. A time
- * (an ISO one, as the board takes it), `none`, or a command that takes no date is left as it is: the plain path never reads
+ * The command as the inbox takes it: `--until <name>` (or `@<name>`) a named date's time, with `--date <name>`. A time
+ * (an ISO one, as the inbox takes it), `none`, or a command that takes no date is left as it is: the plain path never reads
  * the workspace. A name that is no named date is refused with the names there are.
  */
 export async function withNamedDates(argv: string[], load: () => Promise<NamedDate[]>): Promise<string[]> {

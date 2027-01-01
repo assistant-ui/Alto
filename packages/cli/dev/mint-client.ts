@@ -7,6 +7,7 @@
 // The sign-in is the Alto CLI's device login (deviceHeaders), or MINT_TOKEN, an accounts access
 // token (a CI job's).
 import { deviceHeaders } from "../src/auth.ts";
+import { fetchMessage } from "../src/printable.ts";
 import { ownSite } from "../src/site.ts";
 import { innerBundle, toAppBundle } from "../../app-bundle/src/swbn/integrity.ts";
 import { withSignatures } from "../../app-bundle/src/swbn/sections.ts";
@@ -60,7 +61,7 @@ async function send(host: string, path: string, init: RequestInit): Promise<Resp
   try {
     res = await fetch(url, { ...init, headers });
   } catch (e) {
-    throw new MintUnreachable(`Mint can't be reached (${e instanceof Error ? e.message : String(e)}).`);
+    throw new MintUnreachable(`Mint can't be reached (${fetchMessage(e)}).`);
   }
   if (!res.ok) {
     const body = (await res.json().catch(() => null)) as { error?: string; message?: string } | null;

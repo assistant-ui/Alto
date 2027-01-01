@@ -30,14 +30,14 @@ function rank(n: string, q: string, ending = ""): number | undefined {
   return 2;
 }
 
-/** The items whose name has `query` in it, best match first, one called just that before all; equal ones keep their order. All of them for an empty query. `ending`: what an item shows after its name (nameMatch). */
+/** The items whose name has `query` in it, best match first, one called just that before all (its name's first line: what else finds it is on others); equal ones keep their order. All of them for an empty query. `ending`: what an item shows after its name (nameMatch). */
 export function findByName<T>(items: readonly T[], query: string, name: (item: T) => string, ending?: (item: T) => string | undefined): T[] {
   const q = fold(query);
   if (!q) return [...items];
   const matches: T[][] = [[], [], [], [], []];
   for (const item of items) {
     const n = fold(name(item));
-    const at = n === q ? -1 : rank(n, q, ending?.(item));
+    const at = n.split("\n", 1)[0] === q ? -1 : rank(n, q, ending?.(item));
     if (at !== undefined) matches[at + 1]!.push(item);
   }
   return matches.flat();

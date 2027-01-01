@@ -4,7 +4,7 @@
 // about as that is then, so one that fails or is stopped leaves nothing but what it changed, and can be sent again.
 import { alto, CloudError, type LanguageModelMessage, type LanguageModelTool, type Linkable } from "@alto-os/sdk";
 import { useRef, useSyncExternalStore } from "react";
-import { assistantLook, setAssistantLook } from "./assistant-look";
+import { assistantLook, PERMISSIONS, setAssistantLook, type AssistantLook } from "./assistant-look";
 import type { Attached } from "./attach";
 import { todayIs } from "../text/by-day";
 import { ownKept, type Follow, type Own } from "../storage/own-kept";
@@ -26,11 +26,14 @@ export type Turn = {
   /** The answer, in the order it came. */
   parts: Part[];
   state: "working" | "done" | "stopped" | "cut" | "failed";
+  /** When a window last wrote in it (stamp): of two copies the later one counts, wherever it is from. None: from before there was one. */
+  at?: number;
   error?: { code: string; message: string };
 };
 /**
  * A change it is about to make, for the person to approve. `title`: what it does, as "Add a note". `lines`: the words that
- * go (`was`) and those that come (`now`). `loses`: something could be gone with it, so only full access lets it through unasked.
+ * go (`was`) and those that come (`now`), and where both are the same, that stay. The person reads them, and the words an
+ * answer takes away are counted from them (gone.ts), so each word that goes or comes is in them. `loses`: something could be gone with it, so only full access lets it through unasked.
  * `partial`: the lines don't say all of it, so a yes to it isn't "seen".
  */
 export type Change = { title: string; lines?: { was?: string; now?: string }[]; loses?: boolean; partial?: boolean };
@@ -56,7 +59,7 @@ type State = {
 };
 
 /** What a message is asked with. `input`: what goes with its words, the words in it. `pictures`: what the app shows with it as it is now, as data: addresses; they go along with this message alone. */
-export type Job = { system: string; input: string; pictures?: { name: string; data: string }[]; tools: LanguageModelTool[] };
+export type Job = { system: string; input: string; pictures?: { name: string; data: string }[]; tools: OwnTool[] };
 
 /** What the model writes at once at most, in tokens, and how many times in a row it may use its tools. */
 const TOKENS = 16_000;
@@ -95,6 +98,16 @@ const chatWith = (to: (was: Chat) => Partial<Chat>) => (was?: Partial<Chat>): Ch
   const next = { ...before, ...to(before) };
   return next.turns.length || next.words || next.files.length || next.open ? next : undefined;
 };
+/** How much a setting lets through unasked: they are listed from the strictest on. */
+const freedom = (permission: AssistantLook["permission"]): number => PERMISSIONS.findIndex((p) => p.value === permission);
+/** Now, for a message that is written in: always later than it was, also where the clock was set back. */
+const stamp = (was?: Turn): number => Math.max(Date.now(), (was?.at ?? 0) + 1);
+/** `turns`, each as the copy of it in `there` where that isn't older. */
+const latest = (turns: Turn[], there: Turn[]): Turn[] =>
+  turns.map((turn) => {
+    const other = there.find((one) => one.id === turn.id);
+    return other && (other.at ?? 0) >= (turn.at ?? 0) ? other : turn;
+  });
 /** The newest of the messages this window shows (`mine`), put by their ids among those that are kept, and the newest of the others: each of the two has room of its own. */
 function together(was: Turn[], mine: Turn[]): Turn[] {
   const own = newest(mine);
@@ -137,12 +150,10 @@ export abstract class Assistant {
   #word?: (yes: boolean) => void;
   /** The changes before this one are made or refused: they are asked about one at a time. */
   #before: Promise<unknown> = Promise.resolve();
-  /** The answer whose changes the person approved all at once. */
-  #approved?: AbortSignal;
-  /** The messages this window loaded and didn't change since: another one may still be answering them, so what is kept of them goes before what this one has. */
-  #asKept = new WeakSet<Turn>();
+  /** The answer whose changes the person approved all at once, and the setting then: a stricter one since ends that. */
+  #approved?: { signal: AbortSignal; under: AssistantLook["permission"] };
   // Its messages, its draft and how it is open, each put with what the others keep there (Own.change), as this window has it by then.
-  readonly #among = (kept: Turn[]) => together(kept, this.#state.turns.map((t) => (this.#asKept.has(t) && kept.find((one) => one.id === t.id)) || t));
+  readonly #among = (kept: Turn[]) => together(kept, latest(this.#state.turns, kept));
   readonly #keepTurns = chatWith(({ turns }) => ({ turns: this.#among(turns) }));
   /** The same where messages left this window: in one change with what comes in their place and how it is open, so what is kept is never empty in between. */
   readonly #keepWithout = (gone: ReadonlySet<string>) => chatWith(({ turns }) => ({ turns: this.#among(turns.filter((turn) => !gone.has(turn.id))), open: this.#state.open, slim: this.#state.slim }));
@@ -168,18 +179,12 @@ export abstract class Assistant {
       this.#own.change<Talk[]>(this.#talks, (was = [], there = []) => keptTalks([...was, ...there]));
       if (talks.length) this.set({ past: newestTalks([...past, ...talks]) }, new Set(talks.map((talk) => talk.id)));
       this.cameBack = !open && was?.open === true;
-      if (was) this.set({ turns: [...this.#back(was.turns), ...turns], words: [was.words, words].filter(Boolean).join("\n\n"), files: [...(was.files ?? []), ...files], open: open || was.open === true, slim: open ? slim : was.slim === true });
+      if (was) this.set({ turns: [...(was.turns ?? []).map(halted), ...turns], words: [was.words, words].filter(Boolean).join("\n\n"), files: [...(was.files ?? []), ...files], open: open || was.open === true, slim: open ? slim : was.slim === true });
     };
     this.#own = ownKept({ left, known });
     const was = this.#own.kept<Partial<State>>(this.#key);
     // What was being answered when the page closed was stopped by that.
-    this.#state = { turns: this.#back(was?.turns), past: this.#own.kept<Talk[]>(this.#talks) ?? [], words: was?.words ?? "", files: was?.files ?? [], open: was?.open === true, slim: was?.slim === true, news: false };
-  }
-  /** Messages that were kept, to show again. */
-  #back(turns: Turn[] = []): Turn[] {
-    const all = turns.map(halted);
-    for (const turn of all) this.#asKept.add(turn);
-    return all;
+    this.#state = { turns: (was?.turns ?? []).map(halted), past: this.#own.kept<Talk[]>(this.#talks) ?? [], words: was?.words ?? "", files: was?.files ?? [], open: was?.open === true, slim: was?.slim === true, news: false };
   }
   /** Its tools say what each did with `did`. */
   protected abstract job(turn: Turn, did: (part: Part) => void): Job | Promise<Job>;
@@ -242,13 +247,13 @@ export abstract class Assistant {
     const files = words === undefined ? this.#state.files : given;
     const said = (words ?? this.#state.words).trim();
     if ((!said && !files.length) || this.busy) return;
-    const turn: Turn = { id: crypto.randomUUID(), words: said, ...(files.length && { files }), parts: [], state: "working" };
+    const turn: Turn = { id: crypto.randomUUID(), words: said, ...(files.length && { files }), parts: [], state: "working", at: stamp() };
     this.set({ turns: [...this.#state.turns, turn], slim: false, ...(words === undefined && { words: "", files: [] }) });
     void this.#work(turn.id);
   }
   /** The person's word on the change that waits. `all`: on the rest of this answer's too. */
   approve(yes: boolean, all = false) {
-    if (all) this.#approved = this.#stop.signal;
+    if (all) this.#approved = { signal: this.#stop.signal, under: assistantLook().permission };
     this.#word?.(yes);
   }
   /** Whether a change may be made (tooling), and "seen" where the person read it first: at once where the person permits that (assistant-look's PERMISSIONS), else by their word. */
@@ -257,7 +262,8 @@ export abstract class Assistant {
     const said = this.#before.then(() => {
       signal.throwIfAborted();
       const { permission } = assistantLook();
-      if (this.#approved === signal || permission === "full" || (permission === "safe" && !change.loses)) return true;
+      if (this.#approved && freedom(permission) < freedom(this.#approved.under)) this.#approved = undefined;
+      if (this.#approved?.signal === signal || permission === "full" || (permission === "safe" && !change.loses)) return true;
       return new Promise<May>((done, stopped) => {
         const over = () => {
           this.#word = undefined;
@@ -292,15 +298,16 @@ export abstract class Assistant {
     this.stop();
     const { turns, past } = this.#state;
     const to = past.find((talk) => talk.id === id);
-    const here = turns.length ? [{ id: crypto.randomUUID(), at: Date.now(), turns: newest(turns.map(halted)) }] : [];
-    this.set({ turns: to?.turns ?? [], past: newestTalks([...here, ...past.filter((talk) => talk !== to)]), news: false });
+    const there = this.#own.every<Chat>(this.#key)[0]?.turns ?? [];
+    const here = turns.length ? [{ id: crypto.randomUUID(), at: Date.now(), turns: newest(latest(turns, there).map(halted)) }] : [];
+    this.set({ turns: latest(to?.turns ?? [], there).map(halted), past: newestTalks([...here, ...past.filter((talk) => talk !== to)]), news: false });
   }
 
   #find(id: string): Turn | undefined {
     return this.#state.turns.find((t) => t.id === id);
   }
   #change(id: string, patch: Partial<Turn>) {
-    this.set({ turns: this.#state.turns.map((t) => (t.id === id ? { ...t, ...patch } : t)) });
+    this.set({ turns: this.#state.turns.map((t) => (t.id === id ? { ...t, ...patch, at: stamp(t) } : t)) });
   }
   async #work(id: string) {
     const turn = this.#find(id);
@@ -316,7 +323,7 @@ export abstract class Assistant {
         said: saidIn(before),
         input: contentOf(input, [...pictures.map((one): Given => ({ type: "image", ...one })), ...(turn.files ?? [])]),
         signal,
-        tools,
+        tools: tools.map((tool) => ({ ...tool, execute: (input: unknown) => tool.execute(input, { turn: id }) })),
         onText: (delta) => {
           const last = parts().at(-1);
           if (last && "text" in last) this.#change(id, { parts: [...parts().slice(0, -1), { text: last.text + delta }] });
@@ -456,20 +463,20 @@ function saidIn(turns: readonly Turn[]): LanguageModelMessage[] {
   return messages.reverse().flat();
 }
 
-/** A tool of an app's own, with what it says of a change before it makes it. */
-export type OwnTool = LanguageModelTool & { change?: (input: any) => Change | undefined };
+/** A tool of an app's own, with what it says of a change before it makes it. `turn`: the answer that calls it. */
+export type OwnTool = Omit<LanguageModelTool, "execute"> & { execute(input: any, how?: { turn: string }): unknown; change?: (input: any) => Change | undefined };
 /**
- * Makes a tool of `act`, which says what it did and answers the model (`seen`: the person read this change before it, and approved it). Whatever that is, no more of it than WHOLE goes. `less`: how to ask for less.
+ * Makes a tool of `act`, which says what it did and answers the model (`seen`: the person read this change before it, and approved it; `turn`: the answer it is for). Whatever that is, no more of it than WHOLE goes. `less`: how to ask for less.
  * A call its schema refuses is stopped before anything else.
  * One that changes something says what with `change`, before it does: with the assistant's `may` it then waits for the
  * person where they want to be asked. With nothing said, `act` goes ahead, as where it will refuse the input itself.
  */
 export const tooling =
   (did: (part: Part) => void, less: string, may?: (change: Change) => Promise<May>) =>
-  ({ act, change, ...about }: Omit<LanguageModelTool, "execute"> & { act: (input: any, seen: boolean) => Did | Promise<Did>; change?: (input: any) => Change | undefined }): OwnTool => ({
+  ({ act, change, ...about }: Omit<LanguageModelTool, "execute"> & { act: (input: any, seen: boolean, turn: string) => Did | Promise<Did>; change?: (input: any) => Change | undefined }): OwnTool => ({
     ...about,
     ...(change && { change }),
-    execute: async (input: unknown) => {
+    execute: async (input: unknown, how) => {
       const wrong = misfit(about.inputSchema, input);
       if (wrong) throw new Error(wrong);
       const asked = may && change?.(input);
@@ -478,7 +485,7 @@ export const tooling =
         did({ did: `Not approved: ${asked.title[0]!.toLowerCase()}${asked.title.slice(1)}`, failed: true });
         throw new Error("The person didn't approve this change, so it wasn't made. Don't try it again, or another way: say so in a sentence, and ask what they want instead.");
       }
-      const { said, answer, changed = !!change } = await act(input, word === "seen");
+      const { said, answer, changed = !!change } = await act(input, word === "seen", how?.turn ?? "");
       const size = JSON.stringify(answer).length;
       if (size > WHOLE) throw new Error(`That is ${size.toLocaleString("en-US")} characters, and one answer has ${WHOLE.toLocaleString("en-US")} at most. ${less}`);
       did({ did: said, ...(changed && { changed: true }) });

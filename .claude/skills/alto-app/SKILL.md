@@ -138,14 +138,12 @@ Put it under the category Explore lists it in for the team, by what it is for: `
   before the person closes the tab: on `false`, or while the app is still saving after a moment (the timing is on
   `onRestart` in `packages/sdk/src/index.ts`), it asks them whether to close anyway. Whatever the app answers, Alto also
   asks when it finds something the page hasn't sent.
-  Alto calls `fn` before a background tab sleeps. The app has about a second to answer. If it returns `false` or is
-  still saving then, the tab stays awake without a prompt. Unsent changes also keep it awake. Alto may ask again
-  after about a minute.
+  Alto asks it before a background tab sleeps too (`apps/examples/gallery/api/03-app-sdk/01-app-sdk.md`, Updates and restarts).
 - A viewer: no controls that change the file, and the bar says "View only" (`useCanWrite`).
 - An empty file, the first thing New shows: one line on what goes here, beside the control that adds it. Opening it
   writes nothing (no seeded rows, no command sent), so Alto can hand a draft left blank out again.
 - Anything that is gone for good or for everyone: `Confirm` first.
-- Somebody else's change arriving while this person is typing: `useDraft`.
+- Somebody else's change arriving while this person is typing: `useDraft`. Where two may write in one text, `useSharedDraft` (`alto-ui/shared-draft`), never a `useState` draft sent on each key.
 - A change shows at once, before the server answers: `useStatewire`'s `optimistic` (`apps/docs/src/main.tsx`).
 
 **Code an app doesn't trust.** A sandboxed frame has an origin of its own but not a thread: a script in it that never ends
@@ -153,7 +151,8 @@ freezes the page around it. Run it only after a press, never in a list or a prev
 
 **Where an app runs.** It is a sandboxed frame: no full screen, print, `alert`, `confirm`, `prompt` or reading the
 clipboard, and a request is at most 1 MB. `env.alto.blobs` takes that much in one `put`, so an app whose files are at
-most 1 MB sends each in one request, with no parts. A model call is `alto.LanguageModel`, on the person's own key
+most 1 MB sends each in one request, with no parts. A file's SQLite holds 256 MB, and what a change
+copies inside it counts twice until it is over. A model call is `alto.LanguageModel`, on the person's own key
 (`apps/code/src/language-model.ts`). A plain link to another site opens in a new tab by itself, as
 `alto.openExternal` does, and a mail or phone link in the person's own program, so an app
 needs no link handler of its own; one it does need leaves those alone. `alto.openExternal` opens `https` links only; when

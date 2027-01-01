@@ -4,22 +4,22 @@ import { getApp } from "../../apps/records/store";
 import { LIVE_FILES, committed, done, req, store } from "../../platform/storage/db";
 import { movePin } from "../../shell/sidebar/pinned";
 import { getTabPath, openAnywhere, setTabPath } from "../../shell/tabs/tabs";
-import { alone, isBlank } from "./blank";
+import { alone, isBlank, untouched } from "./blank";
 import { getLiveFile, notifyLiveFilesChanged, type LiveFile } from "./records";
 
 /** Of one of Alto's own apps: none of those had files on this device before it had them on hosts. Another publisher's may have, and its file here then looks like a blank. */
 const ours = (g: LiveFile) => !!newApp(firstPartyDids(g.did)[0]!);
 
-/** File `to` took the place of `id`, if that was a blank: it goes from this device, and its pin is that file's. Another window may ask on it still: then it stays, and so does another publisher's. */
+/** File `to` took the place of `id`, if that was a blank, or untouched: it goes from this device, and its pin is that file's. Another window may ask on it still: then it stays, and so does another publisher's. */
 export async function dropBlank(id: string, to?: string): Promise<void> {
   const was = await getLiveFile(id);
   const app = was && (await getApp(was.app));
-  if (!app || !isBlank(app, was)) return;
+  if (!app || !(isBlank(app, was) || untouched(was))) return;
   const file = to === undefined ? undefined : await getLiveFile(to);
   if (await openAnywhere(id)) return;
   const files = await store("readwrite", LIVE_FILES);
   const now = (await req(files.get(id))) as LiveFile | undefined;
-  if (!now || !alone(now) || now.title || !ours(now)) return;
+  if (!now || !((alone(now) && !now.title) || untouched(now)) || !ours(now)) return;
   await committed(files.delete(id));
   if (file) movePin(id, file.actor ?? file.id);
   notifyLiveFilesChanged();

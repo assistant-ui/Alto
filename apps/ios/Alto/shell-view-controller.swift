@@ -150,14 +150,11 @@ final class ShellViewController: UIViewController {
 
   /// The one way a link gets into Alto's page, whoever made it: another app, or an app's frame that asks for a new window.
   /// Only a page a link may open, by its address alone (never the request, which a form can fill in), and asked again as
-  /// WebKit is about to load it (`linking`). False: it isn't one.
-  @discardableResult
-  private func enter(_ page: URL) -> Bool {
-    guard Origin.opens(page) else { return false }
+  /// WebKit is about to load it (`linking`).
+  private func enter(_ page: URL) {
     web.stopLoading()
     linking = true
     web.load(URLRequest(url: page))
-    return true
   }
 
   func openAppFile(_ url: URL) {
@@ -171,7 +168,11 @@ final class ShellViewController: UIViewController {
 
   /// A link that a page made, or a form, which is nothing but its address here: in Alto, or outside.
   private func follow(_ url: URL) {
-    if !Origin.owns(url) { openOutside(url) } else if !enter(url) { tell("Alto can't open this link", "It goes to a part of Alto that no link opens.") }
+    switch Origin.link(url) {
+    case .load: enter(url)
+    case .outside: openOutside(url)
+    case .refuse: tell("Alto can't open this link", "It goes to a part of Alto that no link opens.")
+    }
   }
 
   private func whenLoaded(_ work: @escaping (WKWebView) -> Void) {
@@ -187,7 +188,7 @@ final class ShellViewController: UIViewController {
   private func openOutside(_ url: URL) {
     if url.scheme == "https" || url.scheme == "http" {
       topmost.present(SFSafariViewController(url: url), animated: true)
-    } else if ["mailto", "tel", "sms", "facetime", "maps"].contains(url.scheme) {
+    } else if Origin.opensInAnotherApp(url) {
       UIApplication.shared.open(url)
     }
   }
@@ -197,16 +198,15 @@ final class ShellViewController: UIViewController {
 
 extension ShellViewController: WKNavigationDelegate {
   func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction) async -> WKNavigationActionPolicy {
-    if action.shouldPerformDownload { return .download }
     guard let url = action.request.url else { return .cancel }
-    // An app's frame, in the shell's own sandbox.
-    if let frame = action.targetFrame, !frame.isMainFrame { return .allow }
-    // A new window: createWebViewWith answers.
-    guard action.targetFrame != nil else { return .allow }
-    // An app's frame that would take Alto's own page along, by a link or a form. Its sandbox refuses that; here it is a link.
-    if !action.sourceFrame.isMainFrame {
+    let way = Origin.way(of: action, to: url)
+    switch way {
+    case .download: return .download
+    case .allow: return .allow
+    case .link:
       follow(url)
       return .cancel
+    case .load, .outside: break
     }
     // The address as WebKit reads it, which is the one it loads.
     if linking {
@@ -218,8 +218,8 @@ extension ShellViewController: WKNavigationDelegate {
       tell("Alto signs in with Safari here", "Tap Open Safari.")
       return .cancel
     }
-    if Origin.owns(url) || url.scheme == "about" || url.scheme == "blob" { return .allow }
-    if let page = SignIn.page(url) {
+    if way == .load { return .allow }
+    if let page = Origin.signIn(url) {
       signIn.open(page)
       return .cancel
     }
@@ -239,13 +239,11 @@ extension ShellViewController: WKNavigationDelegate {
   }
 
   func webView(_ webView: WKWebView, decidePolicyFor response: WKNavigationResponse) async -> WKNavigationResponsePolicy {
-    let http = response.response as? HTTPURLResponse
-    if response.isForMainFrame, let http, http.statusCode >= 500 {
+    if response.isForMainFrame, let http = response.response as? HTTPURLResponse, http.statusCode >= 500 {
       showFailure(of: http.url, offline: false)
       return .cancel
     }
-    let attached = http?.value(forHTTPHeaderField: "Content-Disposition")?.lowercased().hasPrefix("attachment") == true
-    return attached || !response.canShowMIMEType ? .download : .allow
+    return Origin.saves(response) ? .download : .allow
   }
 
   func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) { download.delegate = downloads }

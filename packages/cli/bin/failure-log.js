@@ -1,7 +1,7 @@
 // A CLI's failures, for whoever watches this machine (nomOS Server reads ~/.local/state/<tool>/cli-errors.log as error
 // cases), mint's from the repository (its own files are anywhere in it): one line each, its time, the command's name (its first words, never its arguments or values) and what
 // happened: the exit code, or a crash's error class and its first frame in the CLI's own code (the function's name,
-// the file, line and column). Never throws. The Board's packages/cli/bin/failure-log.js is a copy: change both.
+// the file, line and column). Never throws. Inbox's packages/cli/bin/failure-log.js is a copy: change both.
 //
 // Alto's CLIs share one exit-code rule: 0 done, 1 failed (logged), 2 the caller's mistake (a usage error, signed out,
 // a refusal of what was asked: not logged). An inconclusive status (exit.ts) is a failure (1). pnpm land writes its failed lands to land-failures.log the same way.

@@ -29,8 +29,13 @@ const DRAFTS = "drafts";
 const FILES_MAX = 2_000;
 /** More than Chat keeps conversations (apps/chat/shared/chat.ts MAX_CHATS). */
 const CHATS_MAX = 1_200;
-/** In the place of a record that made room for newer ones: its conversation has read files, and which isn't known any more. */
+/**
+ * In the place of a record that is gone: its conversation has read files, and which isn't known any more. True where it made room for
+ * newer ones, and the time where its conversation was deleted (forget).
+ */
 const DROPPED = "assistant-dropped:";
+/** For so long after a conversation was deleted nothing is written of it, as an answer in it may still be running: one turn takes ten minutes at most (offers.ts). */
+const ENDING_MS = 60 * 60_000;
 const READS_MAX = 100;
 /** In the place of files a conversation read and that aren't kept by name any more: others may be able to open them. */
 const MORE = "more";
@@ -95,9 +100,13 @@ export class AssistantFiles {
     // A count that begins again begins where no earlier one of this conversation can have been (merge). Written at once: a question names it, and so does the answer.
     talk.unnamed = Date.now();
     this.putChat(id, talk);
-    return kept()!;
+    // Of one deleted just now nothing is written: each look is a new count, so no yes covers it, and an answer still running there gets no further.
+    return kept() ?? talk;
   }
+  /** Its record goes with its conversation (forget), and else only to make room for newer ones. */
   putChat(id: string, chat: Chat) {
+    const dropped = this.#kv.get<true | number>(DROPPED + id);
+    if (typeof dropped === "number" && Date.now() - dropped < ENDING_MS) return;
     const fresh = chat.at === 0;
     this.#kv.put(`assistant-chat:${id}`, { ...chat, rev: (chat.rev ?? 0) + 1, at: Date.now() });
     if (!fresh) return;
@@ -105,6 +114,15 @@ export class AssistantFiles {
     for (const [key] of all.sort((a, b) => a[1].at - b[1].at).slice(0, Math.max(0, all.length - CHATS_MAX))) {
       this.#kv.put(DROPPED + key.slice("assistant-chat:".length), true);
       this.#kv.delete(key);
+    }
+  }
+  /** This conversation is deleted, or with `until` all of them that were last written by then: the names of the files they read go with them. */
+  forget(which: { chat: string } | { until: number }) {
+    const gone = "chat" in which ? [which.chat] : [...this.#kv.list<Chat>({ prefix: "assistant-chat:" })].flatMap(([key, { at }]) => (at <= which.until ? [key.slice("assistant-chat:".length)] : []));
+    for (const id of gone) {
+      this.#kv.delete(`assistant-chat:${id}`);
+      // With the whole file it may be one of another file of Chat's, which goes on.
+      this.#kv.put(DROPPED + id, "chat" in which ? Date.now() : true);
     }
   }
 }
@@ -296,7 +314,8 @@ export function decideDraft(kept: Pick<AssistantFiles, "talk" | "putChat">, chat
 /**
  * GET: what the person allowed. POST { do }: "may" a call go ({ chat, app, file, name, appName, code?, how?, named?, both?, coded? }), may a conversation make an app
  * ("draft" { chat, said?, named? }), or it was copied ("copied" { from, to }); each with `worked`, the assistant's word that the conversation
- * (the one copied from) has worked in files, and "copied" with `toWorked` for the one copied to. DELETE { file } or { app } takes a yes back.
+ * (the one copied from) has worked in files, and "copied" with `toWorked` for the one copied to. "deleted" { chat } takes its record
+ * away. DELETE { file } or { app } takes a yes back.
  * `on`: the assistant may work in this person's files (ALTO_ASSISTANT_FILES). Where it may not, or not any more, "draft" and "copied" answer
  * all the same: what a conversation read while it could stays in it, and in those that have its words.
  */
@@ -316,6 +335,10 @@ export async function assistantFilesRoute(request: Request, user: string, export
   if (request.method !== "POST") return fail("not-found", "Not found", 404);
   const chat = word(body.chat ?? body.from, CHAT);
   if (!chat) return fail("bad-request", "Name the conversation.", 400);
+  if (body.do === "deleted") {
+    await workspace.assistantDeleted({ chat });
+    return json({ ok: true });
+  }
   if (body.do === "copied") {
     const to = word(body.to, CHAT);
     if (!to) return fail("bad-request", "Name the copy.", 400);

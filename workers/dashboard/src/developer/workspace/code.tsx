@@ -400,7 +400,7 @@ export function DevCode({ app, flush, onApp, readOnly = false }: {
                   <FileIcon path={path} size={14} />
                   <span translate="no">{nameOf(path)}</span>
                 </button>
-                <button type="button" className="dev-file-tab-close [.dev_&]:w-5 [.dev_&]:h-5 [.dev_&]:grid [.dev_&]:place-items-center [.dev_&]:ml-1 [.dev_&]:rounded-[50%] [.dev_&]:text-muted-foreground [.dev_&]:opacity-0 [.dev-file-tab:is(:hover,_:focus-within,_[data-active])_&]:opacity-100 [.dev_&:hover]:bg-accent [.dev_&:hover]:text-foreground no-hover:[.dev_&]:opacity-100" aria-label={`Close ${nameOf(path)}`} onClick={() => closeFile(path)}>
+                <button type="button" className="dev-file-tab-close [.dev_&]:w-5 [.dev_&]:h-5 [.dev_&]:grid [.dev_&]:place-items-center [.dev_&]:ml-1 [.dev_&]:rounded-[50%] [.dev_&]:text-muted-foreground [.dev_&]:opacity-0 [.dev-file-tab:is(:hover,_:focus-within,_[data-active])_&]:opacity-100 [.dev_&:hover]:bg-accent [.dev_&:hover]:text-foreground no-hover:[.dev_&]:opacity-100" data-many aria-label={`Close ${nameOf(path)}`} onClick={() => closeFile(path)}>
                   <Icon name="cancel-01" size={12} />
                 </button>
               </div>

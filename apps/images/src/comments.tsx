@@ -10,7 +10,7 @@ type Talk = {
   resolve: (thread: string, resolved: boolean) => void;
   react: (thread: string, note: string, emoji: string, on: boolean) => void;
   edit: (thread: string, note: string, text: string) => void;
-  drop: (thread: string, note: string) => void;
+  drop: (thread: string, note: string, saw: string[]) => void;
 };
 export type Place = { x: number; y: number; w?: number; h?: number };
 
@@ -72,7 +72,7 @@ export function Pins({ picture, threads, onOpen, matrix, size, names, me, talk }
                 onResolve={talk && ((resolved) => (resolved && close(), talk.resolve(thread.id, resolved)))}
                 onReact={talk && ((note, emoji) => talk.react(thread.id, note, emoji, !comments.find((one) => one.id === note)?.reactions?.some((one) => one.emoji === emoji && one.mine)))}
                 onEdit={talk && ((note, text) => talk.edit(thread.id, note, text))}
-                onRemove={talk && ((note) => (note === first.id && close(), talk.drop(thread.id, note)))}
+                onRemove={talk && ((note, seen) => (note === first.id && close(), talk.drop(thread.id, note, seen)))}
               />
             )}
           </Pop>

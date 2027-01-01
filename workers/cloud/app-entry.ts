@@ -7,6 +7,7 @@ import { BUNDLE_HASH } from "../../packages/app-bundle/src/swbn/integrity";
 import { ipBucket } from "../dashboard/src/files/livefile/protocol";
 import { WorkerEntrypoint } from "cloudflare:workers";
 import { labelForId } from "../../packages/app-bundle/src/swbn/identity";
+import { SCREEN_HEADER, SCREEN_ONLY, screenRefusal, screenRoute, type ScreenFrame } from "../../packages/protocol/src/screen-calls";
 import { shellOnlyCall } from "../../packages/protocol/src/shell-calls";
 import { DBAT_TOKEN_TYPE, dbatVerifyingKey, verifyDbatToken } from "./identity/auth/dbat";
 import { type Deployed } from "./apps/deployment/deploy";
@@ -103,11 +104,13 @@ export class AppEntry extends WorkerEntrypoint<Env> {
     // Else the app token the shell adds to what an app sends through it, from the shell's origin (or a CLI's).
     const direct = peekTokenType(token) === DBAT_TOKEN_TYPE;
     let claims: { sub: string; aud: string; exp?: number; lbl: string; name?: string; img?: string; via?: "cli"; cnf?: { jkt: string }; cap?: "viewer" };
+    let screen: ScreenFrame | undefined;
     if (direct) {
       try {
         // Each is a trip to an object of its own, which may be far away: at once.
         const [key] = await Promise.all([dbatVerifyingKey(this.ctx.exports), movesRead(this.ctx.exports)]);
         const c = await verifyDbatToken(token, [key], shellOrigins(this.env));
+        screen = c.screen;
         claims = { sub: c.sub, aud: c.aud, exp: c.exp, lbl: await labelForId(c.aud), ...(c.cap ? { cap: c.cap } : {}) };
         if (c.own) {
           // It names the person by their id in the app: whose that is, only the app's store says.
@@ -150,6 +153,10 @@ export class AppEntry extends WorkerEntrypoint<Env> {
         return fail("wrong-origin", e instanceof OriginError ? e.message : "wrong origin", 403);
       }
     }
+    if (!direct && request.headers.has(SCREEN_HEADER)) {
+      try { screen = JSON.parse(request.headers.get(SCREEN_HEADER)!); } catch {}
+      if (!screen) return fail("screen-call", SCREEN_ONLY, 403);
+    }
     const target = parseTarget(url.pathname);
     if (!target) return fail("not-found", "No such cloud path.", 404);
     // The DID the app's data is kept under: its own, or for an app that moved here, the one it moved from (did-alias.ts).
@@ -162,7 +169,28 @@ export class AppEntry extends WorkerEntrypoint<Env> {
     // A file that is only shown (a picture of it, or one another app shows) runs as a viewer at most, and only reads. A
     // page's own token says so itself (DbatClaims.cap), as the broker heard it from the shell, so the page can't leave it
     // out; the request's own word (ROLE_CAP_HEADER) only lowers, so any caller may send it.
-    const cap = claims.cap ?? roleCapOf(request);
+    const cap = screen ? "viewer" : claims.cap ?? roleCapOf(request);
+    // The shell pins the screen to its file and build. Check the same bytes the runner will read, before calling it.
+    let screenBody: Uint8Array<ArrayBuffer> | undefined;
+    let screenBuild: Deployed | undefined;
+    let screenCall: Call["screen"];
+    if (screen) {
+      const route = screenRoute(screen.file, request.method, url.pathname.slice(API_PREFIX.length - 1));
+      if (target.kind !== "actor" || !route || url.search || request.headers.has("upgrade")) return fail("screen-call", SCREEN_ONLY, 403);
+      if (route === "rpc") {
+        screenBody = await readRequestCapped(request, LIMITS.requestBytes);
+        if (!screenBody) return fail("too-big", "Request bodies are capped at 1 MB.", 413);
+        let method: unknown;
+        try { method = JSON.parse(new TextDecoder().decode(screenBody))?.method; } catch {}
+        if (typeof method !== "string" || !BUNDLE_HASH.test(screen.hash)) return fail("screen-call", SCREEN_ONLY, 403);
+        const record: Deployed | null = await appStore(this.ctx.exports, app).get(screen.hash);
+        if (!record) return fail("bundle-unknown", "Upload this bundle to the cloud first.", 409, { hash: screen.hash });
+        screenCall = { type: screen.type, action: screen.action, method };
+        const refused = screenRefusal(record, screen.hash, screenCall);
+        if (refused) return fail(refused.error, refused.message, refused.status);
+        screenBuild = record;
+      }
+    }
     // Someone without an account (guest.ts): their own drafts of two apps, which their runners check are theirs.
     const guest = isGuest(claims.sub);
     if (guest) {
@@ -228,9 +256,9 @@ export class AppEntry extends WorkerEntrypoint<Env> {
     if (Number(request.headers.get("content-length")) > LIMITS.requestBytes) {
       return fail("too-big", "Request bodies are capped at 1 MB.", 413);
     }
-    const version = clientVersion(request.headers.get("x-alto-client-version") ?? url.searchParams.get("alto_v") ?? "");
-    const build = clientBuild(request.headers.get("x-alto-client-build") ?? url.searchParams.get("alto_b") ?? "");
-    const hash = request.headers.get("x-alto-client-hash") ?? url.searchParams.get("alto_h") ?? "";
+    const version = screenBuild?.version ?? clientVersion(request.headers.get("x-alto-client-version") ?? url.searchParams.get("alto_v") ?? "");
+    const build = screenBuild ? screenBuild.build : clientBuild(request.headers.get("x-alto-client-build") ?? url.searchParams.get("alto_b") ?? "");
+    const hash = screen?.hash ?? request.headers.get("x-alto-client-hash") ?? url.searchParams.get("alto_h") ?? "";
     const device = request.headers.get(DEVICE_HEADER) ?? "";
     // The platform's, as the x-alto-client-* headers are (forwardedHeaders): app code never sees them in its URL.
     url.search = withoutParams(url.search, CLIENT_PARAMS);
@@ -309,6 +337,7 @@ export class AppEntry extends WorkerEntrypoint<Env> {
       ...(direct ? { direct: { exp: claims.exp! } } : { exp: claims.exp }),
       ...(!direct && DEVICE.test(device) ? { device } : {}),
       ...(cap ? { cap, shown: true as const } : {}),
+      ...(screenCall && { screen: screenCall }),
     };
     // Nothing the frame sent about identity reaches the app.
     const headers = forwardedHeaders(request);
@@ -326,8 +355,8 @@ export class AppEntry extends WorkerEntrypoint<Env> {
     try {
       res = await toRunner(
         () => appRunner(this.ctx.exports, app, instance),
-        () => new Request(url, { method: request.method, headers, body: request.body, redirect: "manual" }),
-        { whole: request.body === null },
+        () => new Request(url, { method: request.method, headers, body: screenBody ?? request.body, redirect: "manual" }),
+        { whole: !!screenBody || request.body === null },
       );
     } catch (e) {
       await unmake();

@@ -1,15 +1,14 @@
 /**
  * A person's sessions, in their workspace (apps/inbox/src/actor/sessions.ts; AUI-142): a stretch of focused thinking
- * with one thread, and the tasks it holds from any board. Each open, then wrapping up, then ended. Several can be open
+ * with one thread, and the tasks it holds from any inbox. Each open, then ended. Several can be open
  * at once (AUI-417), a tab of the owner's page each: each command below takes
  * --session <id> for the one it is for, and naming none it is the one open (several open: refused, with them all).
  * One whose tab the owner closed (AUI-485: `closedAt`) is still open, so still one of them: a message you write there
  * opens its tab again (AUI-536), as his own reopening does.
  *
- *   board session                       the open one: title, time box, its tasks and its thread
- *   board session start|say|rename|doc|attach|detach|wrap|reopen|end   the workspace's own tools (mcp/board-app.ts)
+ *   board session                       the open one: title, its tasks and its thread
+ *   board session start|say|rename|doc|attach|detach|reopen|end   the workspace's own tools (mcp/board-app.ts)
  *   board session list                  the latest sessions
- *   board place <message id> --session  one of the owner's messages on a task into an open one (cli.ts placeInSession)
  *   board add '<title>' --message <id>  a task started from one of his session messages, citing it (cli.ts addFromSession);
  *                                       his messages in a session never move to a task (AUI-480)
  *
@@ -19,26 +18,26 @@ import { cmd } from "./edition.ts";
 import type { MessageMode } from "./protocol.ts";
 import { when } from "./when.ts";
 import { clipPasted } from "./pasted.ts";
-import { saidLine } from "./remote.ts";
+import { saidLine } from "./printable.ts";
 import { shellFlag } from "./shell.ts";
-import { DICTATED, UNVERIFIED_ASK, UNVERIFIED_LINE, fileLine, getFile, modeAsk, plainCommands, word, type Check } from "./text.ts";
+import { DICTATED, UNVERIFIED_ASK, UNVERIFIED_LINE, fileLine, getFile, modeAsk, word, type Check } from "./text.ts";
 
-export type SessionState = "open" | "wrapping" | "ended";
+export type SessionState = "open" | "ended";
 /** `agent`: the agent of the owner's that answers in it (AUI-439: he picks one beside Send when several are connected). */
 /** `closedAt`: when the owner closed its tab (AUI-485): open still; no tab of his until he opens it again, or a message there opens it (AUI-536). */
 /**
  * `launch`: a session agent's session (AUI-719): its owner asked for a coding agent of that kind (claude, codex, antigravity),
  * which answers there as `agent`; `heardAt`: when it first showed up.
  */
-export type Session = { id: string; title: string | null; state: SessionState; startedAt: number; endsAt?: number; endedAt?: number; digest?: string; by?: string; agent?: string; closedAt?: number; launch?: string; heardAt?: number };
+export type Session = { id: string; title: string | null; state: SessionState; startedAt: number; endedAt?: number; digest?: string; by?: string; agent?: string; closedAt?: number; launch?: string; heardAt?: number };
 export type SessionFile = { id: string; name: string; type: string; size: number };
-/** `decided`: the owner's answer to the start on its line in the page (AUI-151), made on the task's board too. */
+/** `decided`: the owner's answer to the start on its line in the page (AUI-151), made on the task's inbox too. */
 export type SessionMove = { board: string; task: string; copy: string; at: number; by?: string; decided?: { choice: "acknowledged" | "backlog" | "dropped"; at: number } };
 /** A note dictated elsewhere (a Pebble ring's, a phone's) that the owner's host routed into the session. */
 export type SessionNote = { via: "pebble" | "phone" | "voice"; recordedAt?: number; voice?: { verified?: boolean; status?: string; score?: number; transcribedBy?: string; confirmed?: boolean }; recording?: { board: string; message: string; file: string } };
 /** A task his agent started from one of the owner's messages (AUI-480): on the agent's reply under it (`of`). */
 export type SessionStarted = { board: string; task: string; title?: string; of: string };
-/** Where one of the owner's messages came in from (board place --session): a task's conversation (no task: the board's Triage). */
+/** Where one of the owner's messages came in from, moved into it: a task's conversation (no task: the inbox's Triage). */
 export type SessionFrom = { board: string; task?: string; title?: string; at: number; by?: string };
 /** `sig`: his device's signature as the workspace handed it over (trust.ts checks it); `editedAt`, `redactedAt`: ms. */
 export type SessionMessage = { id: string; session: string; at: number; text: string; by?: string; mode?: MessageMode; files?: SessionFile[]; moved?: SessionMove; from?: SessionFrom; note?: SessionNote; editedAt?: number; redactedAt?: number; sig?: unknown; replyTo?: string; started?: SessionStarted };
@@ -56,11 +55,10 @@ export type SessionCommandResult = { session: Session | null; changed: boolean; 
  * `session.unheard`: his words there wait and its agent can't hear them, told to another of his that is there.
  */
 export type SessionLaneEvent = (
-  | { seq: number; at: number; type: "session.started" | "session.wrapping" | "session.reopened" | "session.ended" | "session.renamed"; session: Session }
+  | { seq: number; at: number; type: "session.started" | "session.reopened" | "session.ended" | "session.renamed"; session: Session }
   | { seq: number; at: number; type: "session.message" | "session.moved" | "session.decided" | "session.taken"; session: string; message: SessionMessage }
   | { seq: number; at: number; type: "session.attached" | "session.detached"; session: string; keys: string[]; by?: string }
   | { seq: number; at: number; type: "session.doc"; session: string; doc: { rev: number; at: number; by?: string; sections?: string[]; cleared?: true } }
-  | { seq: number; at: number; type: "session.doc.asked"; session: string; rev: number }
   | { seq: number; at: number; type: "session.agent"; session: string; agent: string; from?: string }
   | { seq: number; at: number; type: "session.unheard"; session: string; waiting: string; since: number; agent: string; why: "away" | "signed-out" | "stuck" }
 ) & { to?: string };
@@ -77,7 +75,7 @@ export const sessionName = (s: Pick<Session, "title">) => (s.title ? `"${s.title
  * (prompts.ts GUIDE, AUI-715). `session`: the flag that names its session.
  */
 const SESSION_MESSAGE_RULE = (id: string, session: string) =>
-  `It stays in the session. Answer here: ${cmd("session")} say ${session} '<reply>' (${shellFlag("reply-to", id)} puts it under that message). If it asks for work, start a task from it: ${cmd("add")} '<title>' ${shellFlag("message", id)} ${session}; the session shows it started. Never move it (${cmd("session")} move and ${cmd("place")} refuse it).`;
+  `It stays in the session. Answer here: ${cmd("session")} say ${session} '<reply>' (${shellFlag("reply-to", id)} puts it under that message). If it asks for work, start a task from it: ${cmd("add")} '<title>' ${shellFlag("message", id)} ${session}; the session shows it started. Never move it (${cmd("place")} refuses it).`;
 
 /**
  * The one command that launches a session agent (AUI-719): harness-launcher (harness-sdk, packages/harnessd/
@@ -90,7 +88,7 @@ export const SESSION_AGENT_KINDS: Record<string, string> = { claude: "Claude Cod
 /** The command that answers in a session, under one of its messages when `id` names it: a session event's `next`. */
 const SESSION_SAY = (sid: string, id?: string) => `${cmd("session")} say --session ${sid}${id ? ` --reply-to ${id}` : ""} '<reply>'`;
 
-/** The refusal of a move of one of the owner's session messages (board session move, board place): nothing moved. */
+/** The refusal of a move of one of the owner's session messages (board place): nothing moved. */
 export const STAYS_IN_SESSION = (id: string, sid?: string) =>
   `${id} was sent in your owner's session ${sid ?? "<session id>"}, so it stays there: nothing was moved. ${SESSION_MESSAGE_RULE(id, sid === undefined ? "--session <session id>" : shellFlag("session", sid))}`;
 
@@ -99,8 +97,8 @@ const CITE_MAX = 4000;
 
 /**
  * Where a task started from one of the owner's session messages came from (AUI-480), as its description opens: his
- * words quoted, then which session and when, "your message" linking back to it. Never a message of his on the card. The
- * link is the Board page's own route (apps/inbox/src/ui/route.ts: that session's thread, at that message), written as
+ * words quoted, then which session and when, "your message" linking back to it. Never a message of his on the task. The
+ * link is Inbox page's own route (apps/inbox/src/ui/route.ts: that session's thread, at that message), written as
  * a path: the page opens it in place, on whatever host shows it (AUI-531: a host URL the CLI knows, its CLI route, is
  * no page).
  */
@@ -112,26 +110,18 @@ export function citeQuote(m: Pick<SessionMessage, "id" | "text" | "at">, s: Pick
   return `${quoted}\n\nFrom [your message](${at}) in the session ${sessionName(s)}, ${when(m.at)}.`;
 }
 
-/** The time box in words: "42 min left", "10 min over", or nothing without one. */
-export function timeLeft(s: Pick<Session, "endsAt">, now: number): string {
-  if (s.endsAt === undefined) return "";
-  const min = Math.round((s.endsAt - now) / 60_000);
-  return min >= 0 ? `${min} min left` : `${-min} min over its time box`;
-}
-
 /** The session as `board session` prints it. `checks`: each of the owner's messages' signature check (AUI-465). */
-export function sessionText(view: SessionView, now: number, last = 30, checks?: ReadonlyArray<Check | undefined>): string {
+export function sessionText(view: SessionView, last = 30, checks?: ReadonlyArray<Check | undefined>): string {
   const s = view.session;
-  if (!s) return `No session is open. ${cmd("session")} start ['title'] [--minutes N] opens one.`;
-  const left = timeLeft(s, now);
-  const head = `Session ${s.id} ${sessionName(s)}: ${stateText(s)}, since ${when(s.startedAt)}${left ? `, ${left}` : ""}${s.endedAt ? `, ended ${when(s.endedAt)}` : ""}${s.agent ? `; ${s.agent} answers in it` : ""}.`;
+  if (!s) return `No session is open. ${cmd("session")} start ['title'] opens one.`;
+  const head = `Session ${s.id} ${sessionName(s)}: ${stateText(s)}, since ${when(s.startedAt)}${s.endedAt ? `, ended ${when(s.endedAt)}` : ""}${s.agent ? `; ${s.agent} answers in it` : ""}.`;
   const tasks = view.tasks.length ? `Tasks (${view.tasks.length}): ${view.tasks.map((t) => t.key).join(", ")}` : "Tasks: none attached yet.";
   const notes = view.doc?.text ? `Notes: revision ${view.doc.rev} by ${view.doc.by ?? "the owner"}, ${lines(view.doc.text)} (${cmd("session")} doc prints them).` : `Notes: none yet (${cmd("session")} doc).`;
   const shown = view.messages.slice(-last);
   const skipped = view.messages.length - shown.length;
   const thread = shown.map((m, i) => {
     const mode = m.mode ? ` (${m.mode} mode)` : "";
-    // Each file on its own line, as board thread prints a message's: its id is for board attachment get.
+    // Each file on its own line, as board thread prints a message's: its id is for inbox attachment get.
     const files = (m.files ?? []).map((f) => `\n    ${fileLine(f)}`).join("");
     const moved = m.moved ? `  → moved to ${m.moved.task}${m.moved.decided ? ` (owner: ${m.moved.decided.choice})` : ""}` : "";
     const came = m.from ? ` (moved from ${m.from.task ?? `${m.from.board}'s Triage`})` : "";
@@ -151,14 +141,8 @@ const lines = (text: string) => {
   return n === 1 ? "1 line" : `${n} lines`;
 };
 
-/** What the notes are, for the agent: in the help, the line over them and the event that asks for them. */
-const NOTES_ARE = "one short page you write and your owner reads (## Goals, ## Current bets, ## Ruled out, ## Unverified; each line saying how it's known: tested, read or guessed). Rewrite it to stay current: fold what's settled, drop what's stale, never append a log";
-
-/** The command that writes the notes of a session (`session`: the flag that names it) whole over revision `rev`: on stdin, or in the command for an agent that has no stdin. */
-const WRITE_NOTES = (session: string, rev: string | number) => `${cmd("session")} doc ${session} ${plainCommands() ? "--text '<notes>'" : "--text-file -"} --base ${rev}`;
-
-/** Its state in words: wrapping up, open or ended, and whether the owner closed its tab (AUI-485: open still). */
-const stateText = (s: Pick<Session, "state" | "closedAt">) => `${s.state === "wrapping" ? "wrapping up" : s.state}${s.state !== "ended" && s.closedAt !== undefined ? " (tab closed)" : ""}`;
+/** Its state in words: open or ended, and whether the owner closed its tab (AUI-485: open still). */
+const stateText = (s: Pick<Session, "state" | "closedAt">) => `${s.state}${s.state !== "ended" && s.closedAt !== undefined ? " (tab closed)" : ""}`;
 
 /** The latest sessions, one line each. */
 export function sessionsText(sessions: Session[]): string {
@@ -174,7 +158,7 @@ export type OpenSession = Pick<Session, "id" | "title" | "state" | "closedAt">;
  * again with --session (`again`: it with `<id>` where the id goes).
  */
 export function severalOpen(open: readonly OpenSession[], again: string): { message: string; next: string } {
-  const lines = open.map((s) => `  ${saidLine(s.id, 80)}  ${saidLine(sessionName(s), 80)}  ${stateText({ ...s, state: s.state === "wrapping" ? "wrapping" : "open" })}`);
+  const lines = open.map((s) => `  ${saidLine(s.id, 80)}  ${saidLine(sessionName(s), 80)}  ${stateText({ ...s, state: "open" })}`);
   const closed = open.some((s) => s.closedAt !== undefined);
   return {
     message: `${open.length} sessions are open (a tab of your owner's each${closed ? "; one whose tab he closed is open still" : ""}), so this needs the one it is for:\n${lines.join("\n")}`,
@@ -185,7 +169,7 @@ export function severalOpen(open: readonly OpenSession[], again: string): { mess
 
 /**
  * A session's news as `board stream` hands it to the owner's agent: the owner's messages whole (where to answer), a
- * start, the start of the close (its rounds), his asks for the notes and the end. The agent's own doing is no news.
+ * start and the end. The agent's own doing is no news.
  * `me`: the agent reading (AUI-439): a row for another of his agents is none of its news; his pick of the agent that
  * answers is news to the one picked and to the one it left.
  */
@@ -222,13 +206,13 @@ export function sessionBrief(event: SessionLaneEvent, me?: string, check?: Check
       type: "session.unheard",
       session: event.session,
       message: event.waiting,
-      text: `Nobody has answered your owner in their session ${event.session} since ${when(event.since)}: its agent, ${event.agent}, ${why}. The Board page says so to them and offers another agent. Bring ${event.agent} back if you run it, or tell your owner where they read you; the session is ${event.agent}'s until your owner picks another agent, so don't answer its work there.`,
+      text: `Nobody has answered your owner in their session ${event.session} since ${when(event.since)}: its agent, ${event.agent}, ${why}. The Inbox page says so to them and offers another agent. Bring ${event.agent} back if you run it, or tell your owner where they read you; the session is ${event.agent}'s until your owner picks another agent, so don't answer its work there.`,
       next: `${cmd("session")} show --session ${sid}`,
     };
   }
-  // The owner's answer to a start (session.decided) is news already: the task's board sends its ack, move or drop.
+  // The owner's answer to a start (session.decided) is news already: the task's inbox sends its ack, move or drop.
   if (event.type === "session.moved" || event.type === "session.decided") return undefined;
-  // One of his messages on a task, moved into the session (board place --session): by his agent, its own doing; by him
+  // One of his messages on a task, moved into the session: by his agent, its own doing; by him
   // in person, his words there, as a message he wrote in it.
   if (event.type === "session.taken" && event.message.from?.by) return undefined;
   if (event.type === "session.message" || event.type === "session.taken") {
@@ -274,16 +258,7 @@ export function sessionBrief(event: SessionLaneEvent, me?: string, check?: Check
       ...base,
       type: "session.started",
       session: event.session.id,
-      text: `Your owner started a session ${sessionName(event.session)}${event.session.endsAt ? ` until ${when(event.session.endsAt)}` : ""}.`,
-      next: SESSION_SAY(sid),
-    };
-  }
-  if (event.type === "session.wrapping") {
-    return {
-      ...base,
-      type: "session.wrapping",
-      session: event.session.id,
-      text: `Your owner is wrapping up the session ${sessionName(event.session)}. Close it in rounds in its thread: first a digest (what was said, what got built, what's kept, what needs them), then each loose end one at a time (keep, park, kill or delegate) until none are left; when they say it's done, ${cmd("session")} end --session ${sid} --digest '<what it settled>'.`,
+      text: `Your owner started a session ${sessionName(event.session)}.`,
       next: SESSION_SAY(sid),
     };
   }
@@ -292,19 +267,8 @@ export function sessionBrief(event: SessionLaneEvent, me?: string, check?: Check
       ...base,
       type: "session.reopened",
       session: event.session.id,
-      text: `Your owner went back to the session ${sessionName(event.session)}: it is open again, not wrapping up. Stop the close's rounds.`,
+      text: `Your owner went back to the session ${sessionName(event.session)}: it is open again.`,
       next: SESSION_SAY(sid),
-    };
-  }
-  // The owner's Update on the notes (AUI-389): he reads them, his agent writes them. A write of them is no news.
-  if (event.type === "session.doc.asked") {
-    const none = event.rev === 0;
-    return {
-      ...base,
-      type: "session.doc.asked",
-      session: event.session,
-      text: `${none ? "Your owner asked you to write the session's notes (none yet)" : `Your owner asked you to update the session's notes (revision ${event.rev} now; ${cmd("session")} doc --session ${sid} reads them)`}: rewrite them from where its thread stands. ${NOTES_ARE[0]!.toUpperCase()}${NOTES_ARE.slice(1)}.`,
-      next: WRITE_NOTES(`--session ${sid}`, word(event.rev, "<rev>")),
     };
   }
   if (event.type === "session.ended") {

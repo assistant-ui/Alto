@@ -256,7 +256,6 @@ export function useReorder<T>(options: ReorderOptions<T>) {
       gridRef,
       /** Attach to each item's pointerdown. */
       onPointerDown: press.onPointerDown,
-      consumeClick: press.consumeClick,
       onTouchMove: press.onTouchMove,
       /** A touch is down on an icon, so the native long-press menu is ours. */
       touchActive() {

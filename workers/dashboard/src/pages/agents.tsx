@@ -13,13 +13,16 @@ import { shortDayTime } from "alto-ui/by-day";
 import { Checkbox } from "alto-ui/kit";
 import { firstLetter } from "alto-ui/first-letter";
 import { commitFirst, composing, escapes } from "alto-ui/keys";
+import { useSentWords } from "alto-ui/sent-words";
 import { useCopy } from "alto-ui/use-copy";
 import { goesForGood } from "alto-ui/files";
 import { AppIcon } from "../components/app-icon";
 import { BesideTicks, nameOf, namedFilesOn, rememberBeside, useBeside, type Beside } from "../agents/sessions/beside-files";
 import { SignInAgain } from "../account/sign-in/sign-in-again";
+import { useSignIn } from "../account/connections/use-sign-in";
 import { Button, IconButton, ghostButton, pillButton } from "../components/button";
 import { AddKey } from "../components/add-key";
+import { useHeld } from "../components/dialog";
 import { Icon } from "../components/icon";
 import { Menu, MenuItem, MenuWords } from "../components/menu";
 import { PinItem } from "../components/pin-button";
@@ -39,7 +42,7 @@ import { type HostFile } from "../runtime/live-workers/hosts";
 import type { HostLogin } from "../runtime/live-workers/host-client";
 import { hostLogins, signInAgain } from "../runtime/live-workers/saved-hosts";
 import { HOSTS_CLOSED, MAX_FILES, PROVIDER_NAMES, appOn, appsOn, cantStart, tooOld, sessionIdIn, toolFilter, type ToolAccess } from "../../../cloud/agents/sessions/protocol";
-import { type SessionConnection, addWithKey, addWithSignIn, hostConnections, loadCloudConnections, probeConnection } from "../account/connections/connections-account";
+import { type SessionConnection, addWithKey, hostConnections, loadCloudConnections, probeConnection } from "../account/connections/connections-account";
 import {
   SESSION_APP,
   aliasFrom,
@@ -1418,16 +1421,17 @@ function useWriter() {
 
 /**
  * What the person writes to a session's agent, kept in this browser until it is sent. `readOnly`: nobody is known yet,
- * or any more, so nothing typed could be kept. `sent`: those words went; what was typed since stays.
+ * or any more, so nothing typed could be kept. `field`, `sending`: as `useSentWords` says.
  */
 function useWords(session: string) {
   const key = draftKey(useWriter(), session);
   const [text, setText] = useKept(key, "");
-  const sent = (words: string) => {
-    if (key) forgetKept(key, words);
-    setText((was) => (was === words ? "" : was));
-  };
-  return { text, setText, sent, readOnly: key === undefined };
+  const { field, sending } = useSentWords<HTMLTextAreaElement>(text, setText, (left, was) => {
+    // Also where the page has gone elsewhere. What another window wrote since stays, and once signed out nothing is kept again.
+    if (key && forgetKept(key, was)) keepAgain(key, left);
+    setText(left, false);
+  });
+  return { text, field, sending, readOnly: key === undefined };
 }
 
 /** What became of a message, for the person. Alto passes the answer on, and could say so of one it kept. */
@@ -1492,7 +1496,7 @@ const HELLO_MS = 5 * 60_000;
  */
 function SignedComposer({ on, host, session }: { on: { id: string; host: string }; host: AgentbaseHostView; session: HostSessionView }) {
   const { id } = on;
-  const { text, setText, sent: wordsSent, readOnly } = useWords(id);
+  const { text, field, sending, readOnly } = useWords(id);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   const [sent, setSent] = useState<Sent[]>([]);
@@ -1523,7 +1527,9 @@ function SignedComposer({ on, host, session }: { on: { id: string; host: string 
   const say = async (words: string) => run(async () => sendCommand(id, on.host, { event: "message", text: words, ...(session.ofConversations && session.conversation && { conversation: session.conversation }), ...(await sawOf(id)) }));
   const send = (e?: FormEvent) => {
     e?.preventDefault();
-    if (text.trim() && canSend) void say(text.trim()).then((ok) => ok && wordsSent(text));
+    if (!text.trim() || !canSend || busy) return;
+    const taken = sending();
+    void say(text.trim()).then((ok) => (ok ? taken() : undefined));
   };
   useEffect(() => {
     if (!unlisted) return;
@@ -1585,12 +1591,11 @@ function SignedComposer({ on, host, session }: { on: { id: string; host: string 
         </p>
       )}
       <textarea
+        {...field}
         aria-label="Message to the agent"
         placeholder="Message the agent"
-        value={text}
         readOnly={readOnly}
         rows={2}
-        onChange={(e) => setText(e.target.value)}
         onKeyDown={(e) => {
           if (e.key === "Enter" && !e.shiftKey && !composing(e) && !commitFirst(e)) send(e);
         }}
@@ -2021,8 +2026,19 @@ function OpenConnection({ where, toolAccess, onOpen, onCancel }: { where: Where;
     if (where) void hostConnections(where).then((c) => setMine(c), (e: Error) => (setMine([]), setError(e.message)));
     else void loadCloudConnections(true).then((c) => (c || setError("Alto can't read your connections right now. Open this again to retry."), setMine((c?.custom ?? []).filter((x) => x.app === SESSION_APP))));
   }, [where]);
+  const signIn = useSignIn();
+  const signing = signIn.phase === "open" || signIn.phase === "closed";
+  /** Cancel couldn't end the sign-in, and the person knows: the next press leaves all the same. */
+  const [unsure, setUnsure] = useState(false);
+  /** The person pressed Cancel, or the form is gone: nothing opens to the session any more. */
+  const left = useRef<false | "pressed" | "gone">(false);
+  useEffect(() => ((left.current = false), () => void (left.current = "gone")), []);
+  const held = useHeld(busy && !signing);
+  const cancel = () => ((left.current = "pressed"), signing && !unsure ? void signIn.cancel().then(() => left.current === "gone" || onCancel(), (e: Error) => (setUnsure(true), setError(e.message))) : onCancel());
   const target = () => ({ app: SESSION_APP, url: url.trim(), ...(label.trim() ? { label: label.trim() } : {}) });
   const run = async (f: () => Promise<void>) => {
+    left.current = false;
+    setUnsure(false);
     setBusy(true);
     setError(undefined);
     try {
@@ -2033,7 +2049,7 @@ function OpenConnection({ where, toolAccess, onOpen, onCancel }: { where: Where;
       setBusy(false);
     }
   };
-  const added = (id: string) => onOpen(id, alias || undefined, label.trim() || hostOf(url), access);
+  const added = (id: string) => (left.current ? undefined : onOpen(id, alias || undefined, label.trim() || hostOf(url), access));
   if (adding) {
     return (
       <form
@@ -2056,11 +2072,7 @@ function OpenConnection({ where, toolAccess, onOpen, onCancel }: { where: Where;
         {probe?.oauth ? (
           <Button
             disabled={busy}
-            onClick={() => {
-              const popup = window.open("about:blank", "_blank", "popup,width=520,height=720");
-              if (!popup) return setError("Your browser blocked the sign-in window.");
-              void run(async () => added((await addWithSignIn(target(), popup, probe.signIn, where)).id));
-            }}
+            onClick={() => void run(async () => added((await signIn.add(target(), probe.signIn, where)).id))}
           >
             Sign in at {probe.signIn ?? hostOf(url)}
           </Button>
@@ -2069,14 +2081,15 @@ function OpenConnection({ where, toolAccess, onOpen, onCancel }: { where: Where;
             {probe ? "Connect" : "Next"}
           </Button>
         )}
-        <button type="button" className={ghostButton} onClick={onCancel}>
-          Cancel
+        <button type="button" className={ghostButton} disabled={held} onClick={cancel}>
+          {unsure ? "Close" : "Cancel"}
         </button>
         {probe && (
           <span className={agentsHint}>
             Its {probe.oauth ? "sign-in" : "key"} stays {where ? `on ${where}` : "in Alto"}: agents only call its tools through this session.
           </span>
         )}
+        {signIn.phase === "closed" && !error && <span className={agentsHint} role="status">The sign-in window seems closed. If it is still open, finish there. If not, cancel and try again.</span>}
         {error && <span className={agentsError} role="alert">{error}</span>}
       </form>
     );

@@ -1,23 +1,22 @@
 /**
  * Signed owner words (AUI-465, AUI-738): what a device signs and how a signature is read. Pure WebCrypto, no Node: the
- * board's page signs with it (apps/inbox/src/ui/device-key.ts) and this CLI checks with it (trust.ts), so both read the
- * same bytes the same way. The board in between only stores a signature and hands it back; it never checks one, and
+ * inbox's page signs with it (apps/inbox/src/ui/device-key.ts) and this CLI checks with it (trust.ts), so both read the
+ * same bytes the same way. The inbox in between only stores a signature and hands it back; it never checks one, and
  * nothing it says makes one good.
  *
  * A device is a browser the owner writes from: an ECDSA P-384 key pair it made itself, its private key not extractable.
  * Its pairing code is the first 60 bits of the SHA-256 of its public key (raw, uncompressed) in Crockford base32,
  * `XXXX-XXXX-XXXX`, what its owner pairs on the agent's machine (harness-launcher's `run pair <code>`, with sudo).
- * Sixty bits so a board that wanted its own key paired in place of the device's can't make one with the same code.
+ * Sixty bits so an inbox that wanted its own key paired in place of the device's can't make one with the same code.
  *
  * A signature is statewire's signed event (@statewire/signature): `{ data, signature }`, `data` the words as signed and
  * `signature` the device's over the JCS bytes of `{ alg, kid, aud, event, to, iat, nonce, data }`, ES384:
  *
  * - `aud`: the MCP server the words go out on, the file's own (wordsAudience): `<its URL>/api/board/mcp`, or
  *   `<its URL>/api/workspace/mcp` for a session's. Every file of an Alto host shares its origin, so a signature names
- *   the file (AUI-596): a host can't move the words to another board. `event`: `owner.words`. `to`: where the words
+ *   the file (AUI-596): a host can't move the words to another inbox. `event`: `owner.words`. `to`: where the words
  *   went: `{ board, task }` (a task's
- *   conversation), `{ board, task, step }` (an answer on a step), `{ board: "workspace", session }` (a session's thread),
- *   `{ board, task, forward, agent }` (a message of that task handed to the owner's agent).
+ *   conversation), `{ board, task, step }` (an answer on a step), `{ board: "workspace", session }` (a session's thread).
  * - `data`: the words as the agent reads them (`text`, signedText, what was pasted marked: pasted.ts), each file on them (`files`: id, size and, when the
  *   page hashed it, its SHA-256), and what changes what they mean, when they have it: `mode` (listen, suggest, build),
  *   `replyTo` (the message they answer), `quotes` (the step they quote), `asked` (what that step, or the step answered,
@@ -36,8 +35,8 @@ export type WordsFile = { id: string; size: number; sha256?: string };
 /** The owner's words as signed: the signed event's `data`. */
 export type Words = { text: string; files?: WordsFile[]; mode?: string; replyTo?: string; quotes?: string; asked?: string };
 /** Where words went: the signed event's `to`. */
-export type Place = { board: string; task?: string; step?: string; session?: string; forward?: string; agent?: string };
-/** A signature as the board keeps it and hands it back. */
+export type Place = { board: string; task?: string; step?: string; session?: string };
+/** A signature as the inbox keeps it and hands it back. */
 export type SignedWords = { data: Words; signature: StatewireSignature.Signature };
 /** A signature of the first format (AUI-465), which this CLI no longer checks. */
 type LegacySignature = { p: string; s: string };
@@ -46,7 +45,10 @@ export type Signature = SignedWords | LegacySignature;
 /**
  * What a step asks, as the page and the CLI both read it, for an answer's `asked`: an ask's question, a review's look, an
  * approval's summary and, when it has one, its detail on the lines after (a tool approval's input), a choice's prompt
- * with each option (`<id>: <label>`, a line each).
+ * with each option (`<id>: <label>`, a line each), for any other step on a person, a newer kind too, its title, and for a
+ * pull request its `owner/repo#n` alone: its title and state change by themselves. The CLI (text.ts
+ * stepText) shows an ask, a review, a card and any newer kind by this; an approval by its summary alone and a choice by its
+ * prompt and labels, shorter than what is signed.
  */
 export function askedOf(step: { type: string; data: Record<string, unknown> }): string {
   const d = step.data;
@@ -54,7 +56,8 @@ export function askedOf(step: { type: string; data: Record<string, unknown> }): 
   if (step.type === "user.approve") return s(d.detail) ? `${s(d.summary)}\n${s(d.detail)}` : s(d.summary);
   if (step.type === "user.review") return s(d.look);
   if (step.type === "user.choose") return [s(d.prompt), ...((Array.isArray(d.options) ? d.options : []) as { id?: unknown; label?: unknown }[]).map((o) => `${s(o.id)}: ${s(o.label)}`)].join("\n");
-  return s(d.question);
+  if (step.type === "pr") return /^[\w.-]+\/[\w.-]+#\d+$/.test(s(d.ref)) ? s(d.ref) : "";
+  return step.type.startsWith("user.") && step.type !== "user.ask" ? s(d.title) : s(d.question);
 }
 
 /** The key's algorithm, for generateKey and importKey: ES384, the one @statewire/signature accepts. */
@@ -82,10 +85,10 @@ export async function sha256(data: string | Uint8Array): Promise<string> {
   return b64url(new Uint8Array(await subtle().digest("SHA-256", bytes as Uint8Array<ArrayBuffer>)));
 }
 
-/** The words as the board keeps them (inbox-engine messageText): trailing whitespace and leading blank lines cut. */
+/** The words as the inbox keeps them (inbox-engine messageText): trailing whitespace and leading blank lines cut. */
 export const signedText = (text: string): string => (text ?? "").replace(/\s+$/, "").replace(/^\s*\n/, "");
 
-/** A device's id on a board (`device.register`): the SHA-256 of its raw public key, base64url. */
+/** A device's id on an inbox (`device.register`): the SHA-256 of its raw public key, base64url. */
 export const deviceId = (publicKey: Uint8Array): Promise<string> => sha256(publicKey);
 /** A device's pairing code, from its public key (raw, base64url): `XXXX-XXXX-XXXX`. */
 export const pairingCode = async (key: string): Promise<string> => formatCode(await codeOfKey(key));
@@ -95,12 +98,10 @@ export function normalCode(typed: string): string | undefined {
   return code && formatCode(code);
 }
 
-/** Where `target` is (a task's key, `<KEY>#<step>`, `SESSION:<id>`, `<KEY>#forward:<message>:<agent>`) on `board`. */
+/** Where `target` is (a task's key, `<KEY>#<step>`, `SESSION:<id>`) on `board`. */
 export function placeOf(board: string, target: string): Place | undefined {
   const session = /^SESSION:(.+)$/.exec(target);
   if (session) return board === "workspace" ? { board, session: session[1]! } : undefined;
-  const forward = /^([^#]+)#forward:([^:]+):(.+)$/.exec(target);
-  if (forward) return { board, task: forward[1]!, forward: forward[2]!, agent: forward[3]! };
   const step = /^([^#]+)#(.+)$/.exec(target);
   if (step) return { board, task: step[1]!, step: step[2]! };
   return target ? { board, task: target } : undefined;
@@ -113,7 +114,7 @@ export function samePlace(to: Readonly<Record<string, string>>, place: Place): b
 
 /**
  * What `board`'s words are signed for: the MCP server of its file at `file` (its CLI URL, what `board attach` keeps), the
- * board's or, for a session's (`workspace`), the workspace's.
+ * inbox's or, for a session's (`workspace`), the workspace's.
  */
 export const wordsAudience = (file: string, board: string): string => `${file.replace(/\/$/, "")}/api/${board === "workspace" ? "workspace" : "board"}/mcp`;
 
@@ -139,7 +140,7 @@ function isWords(v: unknown): v is Words {
   return v.asked === undefined || isText(v.asked, 40_000, 0);
 }
 
-/** A signature as the board kept it, in the format this CLI checks; undefined for anything else. */
+/** A signature as the inbox kept it, in the format this CLI checks; undefined for anything else. */
 export function signedWordsOf(value: unknown): SignedWords | undefined {
   if (!isPlain(value) || !only(value, ["data", "signature"]) || !isWords(value.data) || !isSignature(value.signature)) return undefined;
   return { data: value.data, signature: value.signature };

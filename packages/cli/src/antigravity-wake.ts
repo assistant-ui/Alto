@@ -1,5 +1,5 @@
 /**
- * The board's events in an Antigravity conversation (AUI-668), and Antigravity started on the board.
+ * The inbox's events in an Antigravity conversation (AUI-668), and Antigravity started on the inbox.
  *
  * `board antigravity listen`: the agent runs it once as a background daemon command (its start says so,
  * antigravity.ts antigravityHearing). It runs the agent's `board stream` in process (its position, beats and mark, as
@@ -8,20 +8,20 @@
  * and token in the environment). Checked with Antigravity CLI 1.5.24: a message wakes an idle conversation as a new
  * turn, and one sent while a turn runs reaches that turn (after its current tool call). No other process can send one.
  *
- * - A conversation not on the board yet (no plugin, or it hadn't joined) joins here: it is registered as the plugin's
+ * - A conversation not on the inbox yet (no plugin, or it hadn't joined) joins here: it is registered as the plugin's
  *   SessionStart registers it, and its start is the first message. With the plugin it registered already and has it.
  * - One listener per conversation: a second one says so and ends (the first one's stream mark, listening.ts).
  * - Antigravity leaves a daemon running when agy exits, and has no hook for a session's end. So the listener watches
  *   the Antigravity process it runs under; when that is gone, the conversation's agent says its goodbye (as SessionEnd)
  *   and the listener ends. Stopped any other way (the agent kills it), it only stops: the conversation goes on, and
- *   hears the board as its turns end (the plugin's Stop hook).
+ *   hears the inbox as its turns end (the plugin's Stop hook).
  *
  * `board antigravity [--headless] [<agy arguments>]` (and `board agent --antigravity`): agy in this terminal, its
  * first prompt telling the agent to start the listener (LAUNCH_PROMPT), joined by BOARD_LAUNCH as `board agent`'s Claude
  * Code is. `--headless`: agy's stream-json mode with no terminal, for a standing agent; it prints what the agent says
  * and runs until stopped. Each conversation it ran that didn't say its goodbye says it once agy exits.
  */
-import { alto, cmd } from "./edition.ts";
+import { cmd } from "./edition.ts";
 import { execFile, spawn, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { realpathSync } from "node:fs";
@@ -40,20 +40,20 @@ import { stream } from "./stream.ts";
 import { NOT_REGISTERED, aborted, ended, eventsInto, serial, stop as stopChild, withoutOtherSessions } from "./wake.ts";
 
 /** What each message the listener sends starts with (its lines are the stream's, one list of events each). */
-export const EVENTS_LEAD = `Board events (from ${LISTEN_COMMAND}). Act on each one (its "next" is the command to run):`;
+export const EVENTS_LEAD = `Inbox events (from ${LISTEN_COMMAND}). Act on each one (its "next" is the command to run):`;
 /** The board commands a task is worked with, each taking words and FLAGS. Reads and task writes alone. */
 const TASK_COMMANDS =
-  "help|skill|events|tasks|show|log|thread|boards|bosun|feedback|presence|add|start|note|reply|place|step|run|claim|release|takeover|finish|move|ending|snooze|rank|edit|ack|watch|unwatch|session (?:show|list|say)|agent (?:adopt|inbox|list|beat|idle)";
+  "help|skill|events|tasks|show|log|thread|boards|bosun|feedback|presence|add|start|note|reply|place|step|run|claim|finish|move|ending|snooze|rank|edit|ack|watch|unwatch|session (?:show|list|say)|agent (?:inbox|list|beat|idle)";
 /** The flags they take there: none names a file, a folder, a program or a sign-in. */
 const FLAGS =
-  "accept|after|agent|all|alone|at|back|backlog|before|board|burn|category|checklist|description|detail|due|end|event-id|everyone|expect|expires|follow-up|help|into|json|kind|link|merger|message|mine|multi|new|no-session|not-urgent|note|of|options|party|project|re|read|reason|recommended|ref|reply-to|required|result|review|reviewer|run|running|save|session|since|start|summary|target|text|title|top|type|until|urgent|user-text|wait|when-done|who|why|with";
+  "after|agent|all|at|backlog|before|board|burn|category|checklist|description|detail|due|end|event-id|everyone|expect|expires|follow-up|help|into|json|kind|link|merger|message|mine|multi|new|no-session|note|of|options|party|re|reason|recommended|ref|reply-to|result|review|reviewer|run|running|save|session|since|start|summary|target|text|title|top|type|until|user-text|wait|when-done|who|why|with";
 /** What a shell takes as plain text, inside a word: quoted text it changes nothing in, or plain characters. */
 const PLAIN = String.raw`(?:'[^']*'|"(?:[^"\\$\x60]|\\["\\$\x60])*"|[\w.,:/@%+=#-]|\\['"])`;
 /** The start of a word that is no flag and no `-` (stdin). */
 const FIRST = String.raw`(?:'(?:[^'-]|- )[^']*'|"(?:[^"\\$\x60-]|- |\\["\\$\x60])(?:[^"\\$\x60]|\\["\\$\x60])*"|[\w.,:/@%+]|\\['"])`;
 const TEXT = `${FIRST}${PLAIN}*`;
 const WORDS = `(?: --(?:${FLAGS})(?:=${PLAIN}*)?| ${TEXT})*`;
-/** The flags of a command whose words could name another one (`triage attach`): each with its own value alone. */
+/** The flags of a command whose words could name another one (`session end`): each with its own value alone. */
 const LISTING = String.raw`(?: --(?:all|json)| --(?:board|session)[ =]\w+)*`;
 
 /**
@@ -61,7 +61,7 @@ const LISTING = String.raw`(?: --(?:all|json)| --(?:board|session)[ =]\w+)*`;
  * task is worked with, as the guide and each event's `next` name them (`board …`; in the Alto CLI `alto board …` or `alto inbox …`, and
  * `alto …` for the ones it has at its top level). Everything else asks, so headless it is denied: a new command or flag
  * too, until it is added here. What a command takes only from stdin or a file has a form that takes it as text, which
- * BOARD_PLAIN_COMMANDS has the events name (text.ts plainCommands): a session's notes (`--text`). A file comes only with
+ * BOARD_PLAIN_COMMANDS has the events name (text.ts getFile): a file comes only with
  * --temp, never into the agent's folder under its sender's name.
  *
  * The rule is the whole command line, not its first words (agy matches a `regex:` rule against all of it): one of these
@@ -69,17 +69,18 @@ const LISTING = String.raw`(?: --(?:all|json)| --(?:board|session)[ =]\w+)*`;
  * the name and the shell has nothing to expand. Checked with Antigravity CLI 1.6.6.
  */
 const headlessSettings = () => {
-  const board = alto() ? "(?:(?:alto )?board|alto inbox)" : "board";
+  const board = "(?:(?:alto )?board|alto inbox)";
   const commands = [
     `${board} (?:${TASK_COMMANDS})${WORDS}`,
-    `${board} (?:--help|(?:triage|inbox|session)${LISTING})`,
-    // The categories, read alone: its other words (set, rename, assign, clear) change the board's settings.
+    `${board} (?:--help|(?:triage|session)${LISTING})`,
+    // The categories, read alone: its other words (set, rename, assign, clear) change the inbox's settings.
     `${board} lanes(?: show)?(?: --json| --board[ =]\\w+)*`,
     `${board} session doc(?: s_\\w+)?(?: --json| --(?:session|base|rev)[ =]\\w+| --text[ =]${TEXT})*`,
     `${board} session end --session \\w+ --digest ${TEXT}`,
     `${board} attachment get \\w+ --temp(?: --board \\w+)?`,
     `${board} antigravity listen`,
-    ...(alto() ? [`alto (?:help|skill|events|dismiss|agent (?:adopt|inbox|list|beat|idle))${WORDS}`, `alto (?:--help|inbox${LISTING})`] : []),
+    `alto (?:help|skill|events|dismiss|agent (?:inbox|list|beat|idle))${WORDS}`,
+    `alto (?:--help|inbox${LISTING})`,
   ];
   const one = `(?:${commands.join("|")})(?: 2>&1)?`;
   return { permissions: { allow: [`command(regex:^${one}(?: && ${one})*$)`] } };
@@ -142,7 +143,7 @@ export async function runListen(options: ListenOptions): Promise<number> {
   const session = env.ANTIGRAVITY_CONVERSATION_ID;
   const exe = env.ANTIGRAVITY_AGENTAPI_EXE;
   if (!session || !exe || !env.ANTIGRAVITY_LS_ADDRESS)
-    throw new Usage(`${LISTEN_COMMAND} runs inside an Antigravity conversation, as a background command its agent starts (run_command with IsDaemon: true): only there can it put messages into the conversation. Elsewhere: ${cmd("antigravity")} starts Antigravity on the board.`);
+    throw new Usage(`${LISTEN_COMMAND} runs inside an Antigravity conversation, as a background command its agent starts (run_command with IsDaemon: true): only there can it put messages into the conversation. Elsewhere: ${cmd("antigravity")} starts Antigravity in the inbox.`);
   if (!attached().length) throw new Usage(NONE);
   const cwd = options.cwd ?? process.cwd();
   const say = (line: string) => options.err(`${LISTEN_COMMAND}: ${line}`);
@@ -150,7 +151,7 @@ export async function runListen(options: ListenOptions): Promise<number> {
   const send = (text: string, what: string) => {
     queue.add(() =>
       sendMessage(exe, session, text, env).then(
-        () => options.out(`board → antigravity: ${what}`),
+        () => options.out(`inbox → antigravity: ${what}`),
         (error: Error) => say(`couldn't put ${what} into the conversation: ${error.message}`),
       ),
     );
@@ -158,20 +159,20 @@ export async function runListen(options: ListenOptions): Promise<number> {
 
   let state = sessionState(session);
   if (state && !state.leftAt && streamAlive([state.agent, session])) {
-    options.out(`${LISTEN_COMMAND}: one runs for this conversation already (${state.name}); it brings the board's events. Nothing to do.`);
+    options.out(`${LISTEN_COMMAND}: one runs for this conversation already (${state.name}); it brings the inbox's events. Nothing to do.`);
     return 0;
   }
-  // Not on the board yet (no plugin, or it hadn't joined): it joins here, and its start is the first message.
+  // Not on the inbox yet (no plugin, or it hadn't joined): it joins here, and its start is the first message.
   if (!state || state.leftAt) {
     const start = await hook("SessionStart", { session_id: session, cwd, source: "startup" }, { harness: "antigravity", wake: "mcp", env, start: (served) => connectStart(served, antigravityHearing(true)) });
     state = sessionState(session);
     if (!state) throw new Usage(`This conversation ${NOT_REGISTERED}`);
-    if (start.stdout) send(start.stdout, "the board's guide");
+    if (start.stdout) send(start.stdout, "the inbox's guide");
   }
-  // On the board by itself once, and its reason is gone (join.ts, AUI-767): as its hooks, it follows nothing.
+  // On the inbox by itself once, and its reason is gone (join.ts, AUI-767): as its hooks, it follows nothing.
   const joined = () => !!joinedOf(session, env, cwd);
   if (!joined()) {
-    options.out(`${LISTEN_COMMAND}: this conversation is off the board: its join has ended, so there is nothing to follow. Only its owner puts it back on (they can run ${cmd("connect")}).`);
+    options.out(`${LISTEN_COMMAND}: this conversation is out of the inbox: its join has ended, so there is nothing to follow. Only its owner puts it back in (they can run ${cmd("connect")}).`);
     return 0;
   }
 
@@ -194,7 +195,7 @@ export async function runListen(options: ListenOptions): Promise<number> {
   const triage = triageClient(identity);
   // What waits on the agent was in its start (wake "mcp" lists it), so the stream brings only what comes next.
   const running = stream(attached(identity), { signal: stop.signal, identity, joined, ...(triage && { triage }), write: eventsInto(EVENTS_LEAD, send) }).catch((error: unknown) => {
-    say(`the board's events stopped: ${error instanceof Error ? error.message : String(error)}`);
+    say(`the inbox's events stopped: ${error instanceof Error ? error.message : String(error)}`);
   });
   options.out(`${LISTEN_COMMAND}: ${state.name} (${state.agent}) hears ${attached(identity).map((b) => b.prefix).join(", ")}; its events go into conversation ${session}.`);
   const why = await Promise.race([ended, running.then(() => "stopped" as const)]);
@@ -209,7 +210,7 @@ export async function runListen(options: ListenOptions): Promise<number> {
 type AntigravityOptions = Out & { headless?: boolean; extra?: string[]; env?: NodeJS.ProcessEnv; cwd?: string; signal?: AbortSignal };
 
 /**
- * `board antigravity`: agy with the board's first prompt, in this terminal until it exits (its exit code), or headless
+ * `board antigravity`: agy with the inbox's first prompt, in this terminal until it exits (its exit code), or headless
  * until stopped. Ctrl-C is agy's in its terminal.
  */
 export async function runAntigravity(options: AntigravityOptions): Promise<number> {
@@ -226,7 +227,7 @@ export async function runAntigravity(options: AntigravityOptions): Promise<numbe
   const extra = options.extra ?? [];
   // Each conversation it starts joins by itself (join.ts autoJoin) and keeps this launch's id, for its goodbye.
   const launch = randomUUID();
-  const childEnv = { ...env, BOARD_LAUNCH: launch, ...(alto() && { ALTO_LAUNCH: "1" }), BOARD_CWD: cwd };
+  const childEnv = { ...env, BOARD_LAUNCH: launch, ALTO_LAUNCH: "1", BOARD_CWD: cwd };
   let child: ChildProcess;
   const ignoreSigint = () => {};
   if (options.headless) {
@@ -254,7 +255,7 @@ export async function runAntigravity(options: AntigravityOptions): Promise<numbe
     child.stdin!.write(`${JSON.stringify({ event: "user", message: { content: own ? LAUNCH_PROMPT : `${LAUNCH_PROMPT} ${QUOTE_TEXT}` } })}\n`);
   } else {
     process.on("SIGINT", ignoreSigint);
-    // The board's prompt first, unless the person gives agy one of their own.
+    // The inbox's prompt first, unless the person gives agy one of their own.
     const own = extra.some((a) => a === "-i" || a === "--prompt-interactive" || a === "-p" || a === "--print" || a === "--prompt");
     child = spawn(bin, [...(own ? [] : ["-i", LAUNCH_PROMPT]), ...extra], { env: childEnv, cwd, stdio: "inherit" });
   }

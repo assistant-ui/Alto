@@ -14,7 +14,7 @@ import { Sidebar, SidebarAccount, SidebarFold, SidebarFolder, SidebarGroup, Side
 import { Icon as KitIcon } from "alto-ui/kit/icons";
 import { usePeek } from "alto-ui/kit/peek";
 import { useAccounts, useCloudSignIn } from "../../account/identity/host-accounts";
-import { useAssistant } from "../../agents/assistant/assistant";
+import { useAssistantShown } from "../../agents/assistant/assistant";
 import { CHAT_ENTRY, isBrowseApp, isExploreApp } from "../../apps/catalog/public-apps";
 import { mine } from "../../apps/records/brought";
 import { useAddMenu } from "../../apps/new-app";
@@ -31,7 +31,7 @@ import { NEW_TAB_ID, startId } from "../tabs/tab-ids";
 import { isUnread } from "../../account/session";
 import { deleteDraftText, listDevApps, onDevAppsChanged, promotedApp, type DevAppSummary } from "../../developer/dev-store";
 import { openHomeFile } from "../../files/opening/open-file";
-import { MAC_PAGE, onMac, useMacApp } from "../../platform/desktop/mac-app";
+import { MAC_PAGE, onMac, useMacAppOut } from "../../platform/desktop/mac-app";
 import { altoDesktop, useTitleBar, windowDrag } from "../../platform/desktop/alto-desktop";
 import { useHomeView } from "../home/home-view";
 import { failed } from "../panels/say";
@@ -414,8 +414,8 @@ function Person({ onHome }: { onHome: boolean }) {
 /** Alto for Mac's page, on a Mac, once a build is out; not in the app itself. */
 function GetMac() {
   const navigate = useNavigate();
-  const mac = useMacApp();
-  if (!mac || !onMac() || altoDesktop()) return null;
+  const out = useMacAppOut();
+  if (!out || !onMac() || altoDesktop()) return null;
   return (
     <div className={flatBar}>
       <IconButton icon="download-01" label="Get Alto for Mac" tip="Get Alto for Mac" onClick={() => goAsLink(MAC_PAGE, navigate)} />
@@ -558,7 +558,7 @@ function SectionRows({ Section = SidebarSection }: { Section?: (props: { label: 
   const opened = useOpenedApps();
   const added = useAddedApps();
   // The apps the rows above are: the assistant's and the store's, and Library.
-  const holder = useAssistant();
+  const holder = useAssistantShown();
   // Until it is read who that is, it is Chat, which it is for most: its row doesn't come and go.
   const assistant = holder === undefined ? CHAT_ENTRY.id : holder?.did;
   const store = useStorePlace().did;

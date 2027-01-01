@@ -27,3 +27,7 @@ export interface Refused {
   message: string;
 }
 export const tellRefused = (file: string, why: Refused | undefined): void => void window.dispatchEvent(new CustomEvent(GUEST_REFUSED, { detail: { file, why } }));
+
+/** The page of a draft, by its live file, had no answer from it: it may be deleted, which the line over the page then says (GuestDraft). */
+export const DRAFT_LOST = "alto:draft-lost";
+export const tellLost = (file: string): void => void window.dispatchEvent(new CustomEvent(DRAFT_LOST, { detail: file }));

@@ -4,7 +4,7 @@ import "./styles.css";
 import { Add01Icon, ArrowDown01Icon, Cancel01Icon, Moon02Icon, Sun03Icon, Tick02Icon } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
 import { Select, SelectContent, SelectItem, SelectItemIndicator, SelectItemText, SelectTrigger, SelectValue } from "@ui-sdk/react/select";
-import { firstPress } from "alto-ui/first-press";
+import "alto-ui/first-press";
 import { memo, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 
@@ -114,7 +114,7 @@ const Cities = memo(function Cities({ minute, here }: { minute: number; here: nu
                   <p>{apart(there, here)}</p>
                 </div>
                 <span className="city-time">{time.format(at)}</span>
-                <button type="button" className="icon-button" aria-label={`Remove ${CITIES[z]}`} data-tip="Remove city" onClick={firstPress(() => change((kept) => kept.filter((x) => x !== z)))}>
+                <button type="button" className="icon-button" aria-label={`Remove ${CITIES[z]}`} data-tip="Remove city" onClick={() => change((kept) => kept.filter((x) => x !== z))}>
                   <HugeiconsIcon icon={Cancel01Icon} size={16} strokeWidth={1.5} />
                 </button>
               </li>

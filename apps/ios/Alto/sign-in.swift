@@ -13,15 +13,6 @@ final class SignIn: NSObject, ASWebAuthenticationPresentationContextProviding {
 
   init(window: @escaping () -> UIWindow?) { self.window = window }
 
-  /// The hand-off's page from the address the shell opens "in Safari" (x-safari-https://…), if it is one.
-  static func page(_ url: URL) -> URL? {
-    let prefix = "x-safari-"
-    guard url.absoluteString.hasPrefix(prefix), let page = URL(string: String(url.absoluteString.dropFirst(prefix.count))),
-      Origin.owns(page), page.path() == "/api/auth/handoff/open"
-    else { return nil }
-    return page
-  }
-
   /// Opens the sheet over the page that takes the code. The person closes it once they have copied the code.
   func open(_ page: URL) {
     session?.cancel()

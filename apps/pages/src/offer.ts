@@ -7,7 +7,7 @@ import type { Offer, OfferedTool } from "../../../packages/sdk/src/experimental-
 import { isAltoApp } from "../../../packages/app-bundle/src/app-roles";
 import { apply, appPage, gridRows, readEdit, same, sandboxFiles, type Block, type Edit, type Page } from "../shared/doc";
 import { GUIDE } from "../shared/tools";
-import { pageOf, tagOf, toolsOf, WRITING, type Desk } from "./assistant";
+import { isPart, pageOf, tagOf, toolsOf, WRITING, type Desk } from "./assistant";
 import { SUGGESTED } from "./suggested";
 
 /** What stands for something shown on the page, or loaded for it, and names it on another site: an address that isn't a link's (href), as HTML, CSS and JSX write one. */
@@ -64,12 +64,12 @@ function elsewhereIn(input: unknown, before: Page): string | undefined {
   return there && `Nothing of the edit was done: it shows ${there} from another site, and you can't put pictures or anything else from other sites on a page. Draw it as SVG in the page, or leave its place empty and tell the person they can add a file with "/". A link to it, in words, is fine.`;
 }
 
-/** Offers it what `desk` has, until the function it answers is called. Only once Alto said that the assistant works here (onReady): an edit can write code, and only an Alto that says so asks the person about that. */
-export function offerPage(desk: () => Desk, canEdit: boolean): () => void {
+/**
+ * What offers it what `desk` has: `tell` with what is so now, each time that changes, until `stop`. Its tools stay the same ones, as a call may be running. Only once Alto said that the assistant works here (onReady): an edit can write code, and only an Alto that says so asks the person about that.
+ */
+export function offerPage(desk: () => Desk, canEdit: boolean) {
   const offered = offering();
-  // Calls run one at a time. The edit reads its turn before it waits.
-  let turn = "";
-  const tools = toolsOf(desk, () => {}, undefined, () => turn).map((tool): OfferedTool => {
+  const tools = toolsOf(desk, () => {}).map((tool): OfferedTool => {
     const { name, description = "" } = tool;
     const own = offered(tool);
     if (name === "read")
@@ -77,11 +77,13 @@ export function offerPage(desk: () => Desk, canEdit: boolean): () => void {
         name: "read_page",
         writes: "nothing",
         ...own,
-        description: `${GUIDE}\n${description} selected: the ids of the blocks the person has selected, or parts of them, which "this" is; caret: the block they are writing in. Pictures come by name alone: you can't see them.${canEdit ? "" : " The person can look at this page and not change it: only its owner and editors can."}`,
+        description: `${GUIDE}\n${description} selected: the ids of the blocks the person has selected, or parts of them, which "this" is; caret: the block they are writing in; undone: the person took back changes of yours since you last read it, or made them again. Pictures come by name alone: you can't see them.${canEdit ? "" : " The person can look at this page and not change it: only its owner and editors can."}`,
         execute: async (input, how) => {
           const answer = (await own.execute(input, how)) as object;
-          const { at, caret } = desk();
-          return { ...answer, ...(at.length > 0 && (caret ? { caret: at[0] } : { selected: at })) };
+          const { at, caret, editor } = desk();
+          // Of a part it is told again with the whole.
+          const undone = !isPart(input) && editor?.told();
+          return { ...answer, ...(undone && { undone }), ...(at.length > 0 && (caret ? { caret: at[0] } : { selected: at })) };
         },
       };
     const whyNot = (input: unknown) => {
@@ -99,7 +101,6 @@ export function offerPage(desk: () => Desk, canEdit: boolean): () => void {
       // One that brings something in from elsewhere is refused, and not asked about.
       loses: (input, how) => (whyNot(input) ? undefined : own.loses?.(input, how)),
       execute: (input, how) => {
-        turn = how.turn;
         const why = whyNot(input);
         if (why) throw new Error(why);
         return own.execute(input, how);
@@ -114,5 +115,10 @@ export function offerPage(desk: () => Desk, canEdit: boolean): () => void {
       inputSchema: { type: "object", properties: {} },
       execute: () => ({ people: (desk().members ?? []).flatMap(({ name, id }) => (name ? [{ name, tag: tagOf({ id, name }) }] : [])) }),
     });
-  return alto.experimental.assistant.offer({ starters: SUGGESTED[canEdit ? "written" : "read"].slice(0, 4).map(({ label }) => label), tools } satisfies Offer);
+  const starters = SUGGESTED[canEdit ? "written" : "read"].slice(0, 4).map(({ label }) => label);
+  let stop = () => {};
+  return {
+    tell: (now: Pick<Offer, "selected" | "undone">) => void (stop = alto.experimental.assistant.offer({ starters, tools, ...now })),
+    stop: () => stop(),
+  };
 }

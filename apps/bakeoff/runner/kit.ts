@@ -29,7 +29,7 @@ const KIT_FILES = import.meta.glob(
     "!./packages/sdk/dist/types/packages/sdk/src/{vite,pack}.d.ts",
     // Baseline imports these two helpers directly from the SDK source.
     "./packages/sdk/src/statewire/{keep-unsent,statewire-socket}.ts",
-    "./apps/shared/{statewire-app,open-file}.ts",
+    "./apps/shared/{statewire-app,open-file,use-keep-unsent}.ts",
     "./apps/baseline/**/*",
     "./apps/draw/**/*",
     "!**/node_modules/**",

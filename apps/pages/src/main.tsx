@@ -92,9 +92,8 @@ import { copyText } from "alto-ui/clipboard";
 import { carriedOut, errorText } from "alto-ui/error-text";
 import { textOf } from "alto-ui/file-text";
 import { findByName, nameMatch } from "alto-ui/find";
-import { firstPress } from "alto-ui/first-press";
 import { shownInside } from "alto-ui/here";
-import { Avatar, commenting, Confirm, Dialog, Fold, Icon, IconButton, Item, keep, kept, keys, LikeButton, Line, Menu, Notice, Panel, Pop, SidebarItem, SidebarSection, Skeleton, SkeletonReveal, Sub, Switch, Tip, Toasts, useBack, useNarrow, Waiting, type AnyIcon, type Toast } from "alto-ui/kit";
+import { Avatar, commenting, Confirm, Dialog, Fold, Icon, IconButton, Item, keep, kept, keys, LikeButton, Line, Menu, Notice, Panel, Pop, SidebarItem, SidebarSection, Skeleton, SkeletonReveal, Sub, Switch, Tags, Tip, Toasts, useBack, useNarrow, Waiting, type AnyIcon, type Toast } from "alto-ui/kit";
 import { Bg } from "alto-ui/kit/bg";
 import "alto-ui/kit/mark-space";
 import { BgChoice } from "alto-ui/kit/bg-choice";
@@ -113,10 +112,11 @@ import { oneLine } from "alto-ui/one-line";
 import { useTemplateAsked } from "alto-ui/templates";
 import { useMinute } from "alto-ui/use-minute";
 import { Fragment, lazy, Suspense, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useReducer, useRef, useState, type CSSProperties, type FormEvent, type PointerEvent as ReactPointerEvent, type ReactNode, useSyncExternalStore } from "react";
-import { useStatewire, type Statewire } from "statewire";
+import { useStatewire, type Statewire, type StatewireClient } from "statewire";
+import { isFromBefore, joinTyping, notKept, useKeepUnsent } from "../../shared/use-keep-unsent";
 import { useFirstContent } from "../../shared/first-content";
 import type { SandboxFile } from "../../shared/sandbox/files";
-import { addComment, apply, CODES, COMMENTS, diff, editComment, emptyPage, filesFrom, gridText, MAX, mediaText, numbered, skillName, reactComment, readComment, readEdit, removeComment, resolveComment, sandboxText, PROJECT, SOLIDS, tableText, type Block, type CommentInput, type Edit, type Kind, type Media, type Where, type PageLook } from "../shared/doc";
+import { addComment, answeredSince, apply, CODES, COMMENTS, diff, editComment, emptyPage, filesFrom, fromPage, gridText, MAX, mediaText, numbered, skillName, reactComment, readComment, readEdit, removeComment, resolveComment, sandboxText, PROJECT, SOLIDS, tableText, type Block, type CommentInput, type Edit, type Kind, type Media, type Where, type PageLook } from "../shared/doc";
 import type { Commands, State } from "../backend/src/host";
 import { isSeen, type Named, type Seen } from "../shared/named";
 import { GLYPHS } from "../shared/glyphs";
@@ -159,7 +159,8 @@ import { drawnAs, paper, shapeKey, type Shape } from "./wait";
 /** Who this page is open as, once the file has said (the page's root keeps it in step): a comment not yet answered is theirs. */
 const me = { user: "" };
 /** This page's edits and comments the file hasn't answered yet, made in the page as the file has it. */
-function optimistic(draft: State, command: Statewire.Command<Commands>) {
+function optimistic(draft: State, command: Statewire.Command<Commands>, sent: StatewireClient.OptimisticContext) {
+  if (isFromBefore(sent)) return;
   if (command.method === "edit") applyWithComments(draft, command.params[0]);
   else if (command.method === "named") {
     const [now, seen] = command.params;
@@ -174,7 +175,7 @@ function optimistic(draft: State, command: Statewire.Command<Commands>) {
       // One the file will refuse: it says why when it does.
     }
   } else if (command.method === "resolve") resolveComment(draft.comments, command.params[0].id, command.params[0].resolved);
-  else if (command.method === "uncomment") removeComment(draft.comments, command.params[0].id);
+  else if (command.method === "uncomment") answeredSince(draft.comments, command.params[0].id, command.params[0].saw) || removeComment(draft.comments, command.params[0].id);
   else if (command.method === "react") reactComment(draft.comments, command.params[0].id, command.params[0].reaction, me.user);
   else if (command.method === "recomment") {
     try {
@@ -521,73 +522,13 @@ const iconSaid = (icon: string) => (icon.startsWith(GLYPH) ? (GLYPHS.find((g) =>
 const WHEN = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
 
 /**
- * A page's tags, each a pill after Base's Badge, and for who can change them a field after them that adds one: Enter
- * or a comma adds what is typed (a comma however it comes, a paste of several too), and Backspace in the empty field
- * takes the last one off. A tag's own cross, which takes it off, shows under the pointer (styles.css); the second press
- * of two may be on the next tag's, which has moved there.
- */
-function Tags({ tags, canEdit, onChange, onProblem }: { tags: string[]; canEdit: boolean; onChange: (tags: string[]) => void; onProblem: (text: string) => void }) {
-  const [text, setText] = useState("");
-  const add = (typed = text) => {
-    const next = [...tags];
-    const left: string[] = [];
-    for (const tag of oneLine(typed).split(",").map((t) => t.trim())) if (tag && !next.includes(tag)) (tag.length <= MAX.tag && next.length < MAX.tags ? next : left).push(tag);
-    if (next.length > tags.length) onChange(next);
-    if (left.length) onProblem(`A page holds ${MAX.tags} tags of up to ${MAX.tag} characters. ${left.length} left out: ${cut(left.join(", "), 100)}`);
-    setText("");
-  };
-  return (
-    <div className="tags" role="group" aria-label="Tags">
-      {tags.map((tag) => (
-        <span key={tag} className="tag">
-          <span>{tag}</span>
-          {canEdit && (
-            <button type="button" aria-label={`Remove ${tag}`} onClick={firstPress(() => onChange(tags.filter((t) => t !== tag)))}>
-              <Icon name={Cancel01Icon} size={10} />
-            </button>
-          )}
-        </span>
-      ))}
-      {canEdit && (tags.length < MAX.tags || text) && (
-        <label className="tag-add">
-          <Icon name={Add01Icon} size={12} />
-          <input
-            aria-label="Add a tag"
-            placeholder="Add tag"
-            value={text}
-            // Off while a pasted piece over it is in the field: nothing could be typed there, not even over a selection.
-            maxLength={text.length > MAX.tag ? undefined : MAX.tag}
-            onPaste={(e) => {
-              // maxLength is one tag's, and would cut a paste of several: it is off until that is in (onChange).
-              if (e.clipboardData.getData("text/plain").includes(",")) e.currentTarget.removeAttribute("maxlength");
-            }}
-            onChange={(e) => {
-              if (text.length <= MAX.tag) e.target.maxLength = MAX.tag;
-              // What comes after the last comma is still being typed: it stays in the field.
-              const at = e.target.value.lastIndexOf(",");
-              if (at < 0) return setText(e.target.value);
-              add(e.target.value.slice(0, at));
-              setText(e.target.value.slice(at + 1).trimStart());
-            }}
-            onBlur={() => add()}
-            onKeyDown={(e) => {
-              if (composing(e) || (e.key === "Enter" && commitFirst(e))) return;
-              if (e.key === "Enter") (e.preventDefault(), add());
-              else if (e.key === "Backspace" && !text && tags.length) onChange(tags.slice(0, -1));
-            }}
-          />
-        </label>
-      )}
-    </div>
-  );
-}
-
-/**
  * What says a page is a skill, under its title: the mark, the name agents call it by, and what it does and when to use
  * it, which is written here.
  */
-function Skill({ name, about, canEdit, onChange }: { name: string; about: string; canEdit: boolean; onChange: (skill: string | null) => void }) {
-  const [draft, setDraft] = useState<string>();
+function Skill({ name, about, canEdit, onChange }: { name: string; about: string; canEdit: boolean; onChange: (skill: string | null, from?: string) => Promise<boolean> }) {
+  const taken = useRef(false);
+  // The field saves as it goes, too: made an ordinary page, only words that somebody else took away before the file had them make it a skill again.
+  const { value, ...field } = useSharedDraft(about, async (skill, from) => taken.current || skill === from || onChange(skill, from), { line: true });
   return (
     <div className="skill" role="group" aria-label="Skill">
       <p>
@@ -604,17 +545,12 @@ function Skill({ name, about, canEdit, onChange }: { name: string; about: string
           rows={1}
           maxLength={MAX.skill}
           readOnly={!canEdit}
-          value={draft ?? about}
-          onChange={(e) => {
-            const text = oneLine(e.target.value);
-            setDraft(text);
-            onChange(text);
-          }}
-          onBlur={() => setDraft(undefined)}
+          value={value}
+          {...field}
           onKeyDown={(e) => !composing(e) && e.key === "Enter" && !commitFirst(e) && e.preventDefault()}
         />
       )}
-      {canEdit && <IconButton icon={Cancel01Icon} label="Make it an ordinary page" className="details-hide" onClick={() => onChange(null)} />}
+      {canEdit && <IconButton icon={Cancel01Icon} label="Make it an ordinary page" className="details-hide" onClick={() => ((taken.current = true), void onChange(null))} />}
     </div>
   );
 }
@@ -1135,6 +1071,8 @@ function Drawn({ editor, root, blocks, at, canEdit, made, ran, onRun, onAnnotate
     const base = layer.current?.getBoundingClientRect();
     // Behind a sandbox page's Code tab nothing has a size: the blocks keep the ones they had.
     if (!base?.width) return;
+    // Shrunk on paper (styles.css), a box is measured shrunk, and a length set here is shrunk again.
+    const zoom = layer.current!.currentCSSZoom ?? 1;
     const over = [...(layer.current!.children as HTMLCollectionOf<HTMLElement>)].map((el) => ({ el, row: editor?.el(el.dataset.for!) }));
     for (const { el, row } of over) {
       el.hidden = !row;
@@ -1152,7 +1090,7 @@ function Drawn({ editor, root, blocks, at, canEdit, made, ran, onRun, onAnnotate
     for (const { el, row } of over) {
       if (!row) continue;
       const box = row.getBoundingClientRect();
-      Object.assign(el.style, { top: `${box.top - base.top}px`, left: `${box.left - base.left}px` });
+      Object.assign(el.style, { top: `${(box.top - base.top) / zoom}px`, left: `${(box.left - base.left) / zoom}px` });
     }
   };
   useLayoutEffect(place);
@@ -1335,9 +1273,17 @@ type Sent = { ok: boolean; missed: string[] };
  * `onChange`: an edit to one of the person's pages, this one or another (its pin, the page it is under). `people`: who
  * has the page open now, this person first. `away`: the others it is shared with.
  */
-function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, cursors, onWhere, author, who, self, send, onNamed, onComment, onResolve, onUncomment, onRecomment, onReact, say, onDuplicate, onDelete, onMake, onChange, onShare, editor: held }: { file: string; state: State; canEdit: boolean; owned: boolean; people: Person[]; away: Person[]; members?: LiveWorkerProfile[]; onMembers: () => void; cursors: Cursor[]; onWhere: (where: Where | undefined) => void; author?: { name?: string; image?: string; me: boolean }; who: (author: string) => Writer; self: Writer; send: (edit: Edit) => Promise<Sent>; onNamed: (now: Named, seen: Seen) => Promise<boolean>; onComment: (comment: CommentInput) => void; onResolve: (id: string, resolved: boolean) => void; onUncomment: (id: string) => void; onRecomment: (id: string, text: string) => void; onReact: (id: string, reaction: string) => void; say: (text: string, problem?: boolean) => void; onDuplicate: () => void; onDelete: () => void; onMake: (edit: Edit) => void; onChange: (actor: string, edit: Edit) => Promise<unknown>; onShare: () => void; editor: { current: Editor | undefined } }) {
+function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, cursors, onWhere, author, who, self, send, onNamed, onComment, onResolve, onUncomment, onRecomment, onReact, say, onDuplicate, onDelete, onMake, onChange, onShare, editor: held }: { file: string; state: State; canEdit: boolean; owned: boolean; people: Person[]; away: Person[]; members?: LiveWorkerProfile[]; onMembers: () => void; cursors: Cursor[]; onWhere: (where: Where | undefined) => void; author?: { name?: string; image?: string; me: boolean }; who: (author: string) => Writer; self: Writer; send: (edit: Edit, assistant?: boolean) => Promise<Sent>; onNamed: (now: Named, seen: Seen) => Promise<boolean>; onComment: (comment: CommentInput) => void; onResolve: (id: string, resolved: boolean) => void; onUncomment: (id: string, saw: string[]) => void; onRecomment: (id: string, text: string) => void; onReact: (id: string, reaction: string) => void; say: (text: string, problem?: boolean) => void; onDuplicate: () => void; onDelete: () => void; onMake: (edit: Edit) => void; onChange: (actor: string, edit: Edit) => Promise<unknown>; onShare: () => void; editor: { current: Editor | undefined } }) {
   const root = useRef<HTMLDivElement>(null);
   const title = useRef<HTMLTextAreaElement>(null);
+  // For paper (styles.css): the column's width on the screen.
+  useEffect(() => {
+    const keep = () => root.current?.clientWidth && root.current.parentElement!.style.setProperty("--on-screen", `${root.current.clientWidth}px`);
+    addEventListener("beforeprint", keep);
+    return () => removeEventListener("beforeprint", keep);
+  }, []);
+  /** The key that took the caret up to the title may still be held: it deletes nothing there, that takes a new press. */
+  const heldUp = useRef(false);
   const [, redraw] = useReducer((n: number) => n + 1, 0);
   /** The title was typed in, and its field isn't left yet. */
   const [retitling, setRetitling] = useState(false);
@@ -1659,7 +1605,7 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
     const was = { ...state.files, ...typed };
     typeLast();
     handed.current = undefined;
-    editor?.edit(edit, { ...state, files: was });
+    editor?.edit(edit, { ...state, files: was }, "person");
     if (handed.current) runs.change(changed, was, handed.current);
     return true;
   };
@@ -1730,8 +1676,8 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
     const made = new Editor(root.current!, {
       id: newId,
       page: () => latest.current.state,
-      onChange(edit, undone) {
-        const missed = latest.current.send(edit).then((sent) => sent.missed);
+      onChange(edit, undone, assistant) {
+        const missed = latest.current.send(edit, assistant).then((sent) => sent.missed);
         if (undone && edit.files) runs.undo(edit.files, undone.files, missed);
         else handed.current = missed;
       },
@@ -1756,6 +1702,7 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
       offered: () => latest.current.offering || latest.current.tags.waiting,
       onTop() {
         const field = title.current!;
+        heldUp.current = true;
         field.focus();
         field.setSelectionRange(field.value.length, field.value.length);
       },
@@ -1967,7 +1914,15 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
   // The page's assistant works on the page as it is now, with what this person has selected in it.
   assistant.desk = { page: state, editor, canEdit, at: chosen?.ids ?? [], caret: !!chosen?.collapsed && !chosen.whole, members };
   // Alto's works on the same.
-  useEffect(() => (ready ? offerPage(() => assistant.desk, canEdit) : undefined), [ready, canEdit, assistant]);
+  const offer = useRef<ReturnType<typeof offerPage>>(undefined);
+  useEffect(() => {
+    if (!ready) return;
+    const one = (offer.current = offerPage(() => assistant.desk, canEdit));
+    return () => ((offer.current = undefined), one.stop());
+  }, [ready, canEdit, assistant]);
+  const selected = !!chosen && !chosen.collapsed;
+  const undone = !!editor?.undone;
+  useEffect(() => offer.current?.tell({ selected, undone }), [ready, canEdit, assistant, selected, undone]);
   /**
    * A file of Markdown or plain text from the person's computer, as a page's writing: this page's while it is empty, or
    * a new page's (`fresh`, as the menu's New page asks). Its first heading, or its name, is the title of a page with none.
@@ -2272,13 +2227,15 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
             }}
             onKeyDown={(e) => {
               if (composing(e) || (e.key === "Enter" && commitFirst(e))) return;
+              if (!e.repeat) heldUp.current = false;
+              else if (heldUp.current && e.key === "Backspace") e.preventDefault();
               const end = e.currentTarget.selectionStart === shown.length && e.currentTarget.selectionEnd === shown.length;
               if (e.key === "Enter" || (e.key === "ArrowDown" && end)) e.preventDefault();
               if (e.key === "Enter" && canEdit) editor?.open();
               else if (e.key === "Enter" || (e.key === "ArrowDown" && end)) editor?.focus();
             }}
           />
-          <Fold open={state.skill !== null}>{state.skill !== null && <Skill name={skillName(state.title)} about={state.skill} canEdit={canEdit} onChange={(skill) => (skill === null ? editor?.edit({ skill }, state) : send({ skill }))} />}</Fold>
+          <Fold open={state.skill !== null}>{state.skill !== null && <Skill name={skillName(state.title)} about={state.skill} canEdit={canEdit} onChange={async (skill, from) => (skill === null ? (editor?.edit({ skill }, state, "person"), true) : (await send({ skill, pageFrom: { skill: from } })).ok)} />}</Fold>
           {/* The page's details, where it shows them: who made it and when on one quiet line, and under it its tags, which are given here. */}
           <Fold open={state.details}>
             {state.details && (
@@ -2291,7 +2248,13 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
                     {state.created > 0 && <time dateTime={new Date(state.created).toISOString()}>{WHEN.format(state.created)}</time>}
                   </p>
                 )}
-                <Tags tags={state.tags} canEdit={canEdit} onChange={(tags) => send({ tags })} onProblem={say} />
+                <Tags
+                  tags={state.tags}
+                  most={MAX.tags}
+                  long={MAX.tag}
+                  onChange={canEdit ? (tags) => send({ tags }) : undefined}
+                  onLeft={(left) => say(`A page holds ${MAX.tags} tags of up to ${MAX.tag} characters. ${left.length} left out: ${cut(left.join(", "), 100)}`)}
+                />
                 {canEdit && <IconButton icon={Cancel01Icon} label="Hide details" className="details-hide" onClick={() => send({ details: false })} />}
               </div>
             )}
@@ -2635,7 +2598,7 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
             const at = [...flagged.runs.flat(), ...flagged.gaps.flatMap((id) => id ?? [])];
             return at.length ? at.map((id) => editor?.el(id)) : [title.current];
           }}
-          last={flagged.answers > 1}
+          last={flagged.earlier}
           onUndo={() => editor!.refuse()}
           onAccept={() => editor!.accept()}
           onAsk={altos ? undefined : (words) => ask(words, changed())}
@@ -2812,9 +2775,16 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
 
 /** `onSettled`: the page has the file's state, or its word on why it can't come. */
 export function Page({ worker, keeps, onSettled }: { worker: LiveWorker; keeps?: string; onSettled: () => void }) {
+  const unsent = useKeepUnsent<Commands>(worker, ({ method, params }, answer) => {
+    if (answer || method === "named") return undefined;
+    if (method === "comment" || method === "recomment") return { [params[0].id]: params[0].text };
+    if (method !== "edit") return {};
+    const { title, skill, put = [], files = {} } = params[0];
+    return { title, skill: skill ?? undefined, ...Object.fromEntries([...put.map(({ id, text }) => [id, text]), ...Object.entries(files).map(([path, text]) => [path, text ?? undefined])]) };
+  }, joinTyping);
   const [transport] = useState(() => cloudTransport<State, Commands>(worker));
   const [files] = useState(() => new PageFiles(worker));
-  const { state: served, getState, commands, connection, setContext } = useStatewire<State | undefined, Commands>({ transport, optimistic });
+  const { state: served, getState, commands, invoke, connection, setContext } = useStatewire<State | undefined, Commands>({ transport, optimistic, ...unsent.keeps });
   // A file still served by a build from before pages had files, or could be skills, says none.
   const state = useMemo(() => served && { ...served, files: served.files ?? {}, skill: served.skill ?? null, look: served.look ?? {} }, [served]);
   // The copy kept of the page (kept-copy.ts), where one may be: written as the file says what is on it. It shows when the
@@ -2912,12 +2882,7 @@ export function Page({ worker, keeps, onSettled }: { worker: LiveWorker; keeps?:
     }
   }, [connection.degraded]);
   // A comment being written is only on this page, and its field may be gone: Alto's own look lets go of such words after a while.
-  // So are the title's last letters, until its field saves them (useSharedDraft).
-  const titling = () => {
-    const field = document.querySelector<HTMLTextAreaElement>("textarea.title");
-    return !!field && !!page.current && field.value.trim() !== page.current.title.trim();
-  };
-  useEffect(() => onRestart(() => (sending.size || titling() || unsaved.size || busy.current || uploading() || commenting() ? false : true), () => sending.settled()), []);
+  useEffect(() => onRestart(() => (sending.size || busy.current || uploading() || commenting() ? false : true), () => sending.settled()), []);
 
   // What was written to a thread or a comment that was deleted goes with it, and a new comment with its block.
   useEffect(() => {
@@ -2935,13 +2900,13 @@ export function Page({ worker, keeps, onSettled }: { worker: LiveWorker; keeps?:
    * file's blocks again. Undo doesn't know of it: what takes away something written goes through the editor's edit.
    * Answers whether the file has it, and which of its files don't hold what it made of them.
    */
-  async function send(raw: Edit): Promise<Sent> {
+  async function send(raw: Edit, assistant = false): Promise<Sent> {
     const now = page.current;
     const none = { ok: false, missed: Object.keys(raw.files ?? {}) };
     if (!now) return none;
     let edit: Edit;
     try {
-      edit = readEdit(raw, now);
+      edit = readEdit(assistant ? raw : fromPage(raw, now), now);
     } catch (e) {
       editor.current?.set(now.order.flatMap((id) => now.blocks[id] ?? []), true);
       said(errorText(e));
@@ -2950,7 +2915,7 @@ export function Page({ worker, keeps, onSettled }: { worker: LiveWorker; keeps?:
     if (!Object.keys(edit).length) return { ok: true, missed: [] };
     for (const [path, text] of Object.entries(edit.files ?? {})) text === null ? leaving.current.add(path) : leaving.current.delete(path);
     return sending
-      .add(commands.edit(edit))
+      .add((assistant ? notKept<typeof commands>(invoke) : commands).edit(edit))
       .then(
         () => {
           const stays = Object.keys(edit.files ?? {}).filter((path) => edit.files![path] === null && leaving.current.has(path) && getState()?.files?.[path] !== undefined);
@@ -2986,7 +2951,7 @@ export function Page({ worker, keeps, onSettled }: { worker: LiveWorker; keeps?:
   };
   /** An edit to one of the person's pages by its file: this one through its own connection, another through one opened for it. */
   const change = async (actor: string, edit: Edit) => {
-    if (actor === worker.id) return commands.edit(edit);
+    if (actor === worker.id) return commands.edit(page.current ? fromPage(edit, page.current) : edit);
     return reach(actor, (_, theirs) => theirs.edit(edit));
   };
   /** Another file of the person's that starts as `edit`, opened in its own tab. None is made for an edit it would refuse. */
@@ -3018,8 +2983,8 @@ export function Page({ worker, keeps, onSettled }: { worker: LiveWorker; keeps?:
   return (
     <>
       {/* Until its state comes there is the skeleton (open.tsx); Waiting says why it can't come. */}
-      {state ? <Files value={files}><Sheet file={worker.id} state={state} canEdit={canEdit} owned={worker.roles.includes("owner")} people={people} away={away} members={members} onMembers={readMembers} cursors={cursors} onWhere={tellWhere} author={state.author ? who(state.author) : undefined} who={who} self={who(self ?? "")} send={send} onNamed={(now, seen) => commands.named({ ...now, name: oneLine(now.name), title: oneLine(now.title) }, seen)} onComment={(comment) => commented(commands.comment(comment))} onResolve={(id, resolved) => commented(commands.resolve({ id, resolved }))} onUncomment={(id) => commented(commands.uncomment({ id }))} onRecomment={(id, text) => commented(commands.recomment({ id, text }))} onReact={(id, reaction) => commented(commands.react({ id, reaction }))} say={said} onDuplicate={duplicate} onDelete={remove} onMake={(edit) => make(edit)} onChange={change} onShare={share} editor={editor} /></Files> : connection.degraded && <Waiting connection={connection} worker={worker} what="page" />}
-      <Toasts connection={connection} canEdit={canEdit} toasts={toasts} onClose={(id) => setToasts((all) => all.filter((t) => t.id !== id))} />
+      {state ? <Files value={files}><Sheet file={worker.id} state={state} canEdit={canEdit} owned={worker.roles.includes("owner")} people={people} away={away} members={members} onMembers={readMembers} cursors={cursors} onWhere={tellWhere} author={state.author ? who(state.author) : undefined} who={who} self={who(self ?? "")} send={send} onNamed={(now, seen) => commands.named({ ...now, name: oneLine(now.name), title: oneLine(now.title) }, seen)} onComment={(comment) => commented(commands.comment(comment))} onResolve={(id, resolved) => commented(commands.resolve({ id, resolved }))} onUncomment={(id, saw) => commented(commands.uncomment({ id, saw }))} onRecomment={(id, text) => commented(commands.recomment({ id, text }))} onReact={(id, reaction) => commented(commands.react({ id, reaction }))} say={said} onDuplicate={duplicate} onDelete={remove} onMake={(edit) => make(edit)} onChange={change} onShare={share} editor={editor} /></Files> : connection.degraded && <Waiting connection={connection} worker={worker} what="page" />}
+      <Toasts connection={connection} canEdit={canEdit} toasts={[...unsent.toasts, ...toasts]} onClose={(id) => (unsent.close(id), setToasts((all) => all.filter((t) => t.id !== id)))} />
     </>
   );
 }

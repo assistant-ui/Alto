@@ -5,6 +5,21 @@ The Alto site serves the newest build, and an installed CLI updates itself to it
 
 ## 0.1.6, built from Dec 27, 2026
 
+- `alto inbox place` takes a message and a task, and nothing else. For new work, run `alto inbox add '<title>'` first and
+  place the message on that task. `--new`, `--with`, `--alone`, `--text`, `--session` and `--back` are gone.
+- Your own private Triage list is gone from the CLI: `alto inbox triage` lists what waits in your inboxes, and
+  `triage add`, `attach`, `detach` and `remove` and the name `alto board inbox` are gone. To send a file, use
+  `alto inbox reply <KEY> '<text>' --attach <path>`. `alto inbox workspace attach` and `detach` connect your workspace.
+- `alto inbox agent adopt` is gone: `alto inbox agent assign <KEY> <agent>` gives a task to another agent. `agent name`
+  and `session move` are gone too; a message in a session stays there.
+- `alto inbox routing set '<text>' --board <PREFIX>` sets an inbox's rule. The prefix no longer goes before the text.
+- `alto board install` and `alto board dev-server` are gone: `alto setup --codex` and `alto setup --antigravity` install
+  the plugins.
+- Messages can't be forwarded to an agent any more, as in Inbox.
+- `alto inbox attachment get` saves the files on your owner's signed messages again: it refused each as changed. It also
+  saves files over 1 MB again, and says when no signed message vouches for one.
+- `alto inbox attachment get <id>` finds files in inboxes linked by your workspace even when they aren't attached
+  on this machine, with or without `--board <PREFIX>`.
 - A write whose answer was lost, because an inbox restarted or the line broke, is sent again and done once.
 - `alto inbox reply` is the inboxes' own command now. A message's id is found in every inbox, however old it is, and the
   reply goes to that one alone. `--reply-to` names the message a reply on a task answers.
@@ -19,18 +34,25 @@ The Alto site serves the newest build, and an installed CLI updates itself to it
   settings allow `alto@alto` as a channel starts it without a confirmation. `INBOX_CHANNEL=on` turns it on for a run
   (it was `BOARD_CHANNEL`).
 - A named agent whose environment has its name in `ALTO_AGENT` and `BOARD_AGENT` follows the boards through this CLI.
-- `alto inbox session start`, `say`, `rename`, `doc`, `attach`, `detach`, `wrap`, `reopen` and `end` are tools of your
+- `alto inbox project`, and `alto inbox workspace export`, `import`, `compare` and `moved`, are gone, as projects and a
+  workspace's move to another host are gone from Inbox. A task moved to another inbox keeps its category.
+- If an inbox replies with `claimed_by_other`, the CLI says to work on something else.
+- The retired top-level commands `takeover`, `release`, `assign` and `review` no longer select an inbox by task key.
+  `alto agent assign` still does.
+- A session is open or ended: `alto inbox session wrap` and the time box (`--minutes`) are gone.
+- `alto inbox session start`, `say`, `rename`, `doc`, `attach`, `detach`, `reopen` and `end` are tools of your
   workspace, as the board's commands are: `--help` on each says what it takes. The notes are written with
   `--text-file <path|->` or `--text` (they were `--set-file` and `--set`), and `rename` names a session with
   `--session` alone. They no longer ask any board, so one that is down doesn't stop them.
-- Your workspace's tool that places a Triage entry on a task is called `triage.place` (it was `inbox.place`). If you
-  switched `inbox.place` off for an agent session, switch `triage.place` off there.
 - A command line that a tool doesn't take is answered with that tool's help, for every attached app.
 - A file whose host restarts is asked again for a few seconds, and a write whose answer was lost says that it may have
   happened.
 - `alto inbox <command>` runs what `alto board <command>` does. `alto inbox` alone still lists what waits on the agent.
 - What came in and is on no task yet is called Triage: `alto board triage` lists it, and `alto board thread TRIAGE` shows
-  the board's, and `--board TRIAGE` names your workspace. It was called Inbox; `alto board inbox` and `INBOX` go on working.
+  the board's, and `--board TRIAGE` names your workspace. It was called Inbox; `INBOX` goes on working.
+- `alto push`, `alto secrets` (including its request to Mint without `--key`) and the Git credential helper show why
+  a connection failed. So do checks of update feeds and DID documents. When Node gives no message for the cause,
+  the CLI shows its error code, such as `ECONNREFUSED`.
 - `alto pack`, `sign`, `push`, `publish` and `dev` stop for a site built for a sub-path, such as `/repo/` on GitHub
   Pages: they name the path that `index.html` loads, and say to build the site with `/` as its base path. `alto dev`
   keeps the last good build and goes on watching. Any other script or stylesheet that a page loads and the bundle

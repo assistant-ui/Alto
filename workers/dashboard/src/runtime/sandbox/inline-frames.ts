@@ -21,7 +21,7 @@ import { newTryFile, triedInCloud } from "../../files/trying/try-files";
 import { alreadyOffered } from "../../apps/install/offered";
 import { PRODUCT_NAME } from "../../name";
 import { frameAllowFor } from "../permissions/permissions";
-import type { EmbedOf, EmbedShell } from "./embeds";
+import type { EmbedOf, EmbedShell } from "../../../../../packages/shell/src/embeds";
 import { opensScreens } from "./app-screen-hosts";
 import { placeGoneIn } from "../../apps/updates/place-gone";
 import { fileToEmbed } from "./embed-file";
@@ -56,7 +56,7 @@ function frameIn(
 ) {
   const { picture } = opts;
   const screen = import.meta.env.VITE_APP_SCREENS === "1" ? embed?.screen : undefined;
-  const current = screen && ((a: InstalledApp) => !a.brought && !a.remote && screen.current({ ...a, screens: appManifest(a).screens }));
+  const current = screen && ((a: InstalledApp) => (!!screen.file || !!screen.handled || !a.brought) && !a.remote && screen.current({ ...a, screens: appManifest(a).screens }));
   const onAccess = picture || opts.front ? (_: AccessProblem | null, unread: boolean) => unread && on.fail("Alto can't open this file here.") : undefined;
   const handlers: LaunchHandlers = {
     onError: on.fail,
@@ -152,6 +152,12 @@ const PICTURES_STARTING = 8;
 /** And before an app's key, for a copy of the app to try, on a file that is nobody's (sandboxFile). `sandbox` on an app in alto.files.all() says this shell has it. */
 const TRY = "try:";
 
+/** `actor` as a frame shows it: this device's record of it, else one kept nowhere, so it isn't in Recent. */
+async function shownFile(app: InstalledApp, actor: string): Promise<LiveFile> {
+  const kept = (await liveFilesOf(app.id)).find((g) => g.actor === actor);
+  return kept ?? { id: crypto.randomUUID(), app: app.id, did: app.bundleId, kind: "cloud", actor, from: "file", createdAt: Date.now() };
+}
+
 /**
  * How Alto shows another app's page in `app`'s frame: an app installed here, launched in a frame of its
  * own with its grants, on the app's file the person opened last here (none: the page runs without one; never a new
@@ -182,7 +188,8 @@ export async function embedShell(app: InstalledApp, hold?: Hold): Promise<EmbedS
     async mount(box, target, path, embed, on) {
       const screen = import.meta.env.VITE_APP_SCREENS === "1" && embed.screen;
       if (!screen) void noteShown(app.id, target.bundleId).catch(() => {});
-      const [liveFile] = await liveFilesOf(target.id);
+      // An answered card runs on no file. Without one the cloud refuses a screen every call.
+      const [liveFile] = screen && screen.handled ? [] : screen && screen.file ? [await shownFile(target, screen.file)] : await liveFilesOf(target.id);
       if (screen && !screen.current()) return () => {};
       return shownIn(box, (on) => frameIn(box, target, embed, on, { startPath: path, liveFile, hold }), on);
     },
@@ -226,8 +233,7 @@ export async function embedShell(app: InstalledApp, hold?: Hold): Promise<EmbedS
       }
       const target = file.app;
       void noteShown(app.id, target.bundleId).catch(() => {});
-      const kept = (await liveFilesOf(target.id)).find((g) => g.actor === file.actor);
-      const liveFile: LiveFile = kept ?? { id: crypto.randomUUID(), app: target.id, did: target.bundleId, kind: "cloud", actor: file.actor, from: "file", createdAt: Date.now() };
+      const liveFile = await shownFile(target, file.actor);
       const tab = {
         open: () => openPage(liveWorkerLink(target.bundleId, file.actor)),
         whenStarted: (signal: AbortSignal) => firstPress(undefined, target, signal),
@@ -240,7 +246,6 @@ export async function embedShell(app: InstalledApp, hold?: Hold): Promise<EmbedS
       const viewer = { ...embed, onNeedsStart: (why: string) => on.needsStart(why, tab) };
       return shownIn(box, (on) => frameIn(box, target, viewer, on, { liveFile, hold }), { ...on, loaded: (show) => on.loaded(show, tab) });
     },
-    cleanText,
     report: (text) => pushLog(app.id, { level: "error", text, time: Date.now() }),
   };
   if (import.meta.env.VITE_APP_SCREENS === "1" && opensScreens(app)) shell.slot = (await import("./app-screens")).dataSlot(shell);

@@ -22,6 +22,8 @@ export const UNSENT_MS = 24 * 3600_000;
 export const UNSENT_COMMANDS = "unsent-commands:";
 /** The same, of `file` alone. */
 export const unsentKey = (file: string): string => `${UNSENT}${file}:`;
+/** In the tab alone: all that was on `file`, a draft made without an account (`useBegun`). */
+export const allKey = (file: string): string => `left:${file}`;
 /** When somebody last signed out here (signed-out.ts), and after a colon and a draft's id when what its pages kept was cleared. Not a name of the shell's own storage: its page runs this too. */
 export const SIGNED_OUT = "alto-cleared";
 /** Where the pages of an app say that one is over. */

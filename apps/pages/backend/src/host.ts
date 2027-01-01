@@ -7,7 +7,7 @@
 //   Tools   below: each says itself what it does and takes
 //   Events  changed   the page or its comments changed, in a browser or by an agent
 //
-// The page has three more commands. uncomment { id }, for a comment's author and the file's owner, takes the comment
+// The page has three more commands. uncomment { id, saw }, for a comment's author and the file's owner, takes the comment
 // away, and with a thread's first its answers. recomment { id, text }, for its author, changes its words. react
 // { id, reaction }, for the owner and editors, gives it one of the kit's REACTIONS (alto-ui/file-rules), or takes the caller's back.
 //
@@ -22,7 +22,7 @@ import { readFilter, StatewireReject, useStatewireCommands, useStatewireState, t
 import { useEffect, useState } from "react";
 import { tool, useMcpEvent, useMcpServer } from "statewire/mcp";
 import { elsewhere } from "../../../shared/mcp";
-import { addComment, editComment, keptBlock, MAX, metadataOf, PEER_COLORS, readWhere, reactComment, readComment, readEdit, removeComment, resolveComment, fileRevs, mediaOf, revOf, revsOf, unreadIn, type Block, type Comment, type CommentInput, type Edit, type Page, type PageLook, type Where } from "../../shared/doc";
+import { addComment, answeredSince, editComment, keptBlock, MAX, metadataOf, PEER_COLORS, readWhere, reactComment, readComment, readEdit, removeComment, resolveComment, fileRevs, mediaOf, revOf, revsOf, unreadIn, type Block, type Comment, type CommentInput, type Edit, type Page, type PageLook, type Where } from "../../shared/doc";
 import { applyWithComments } from "../../shared/comments";
 import { COMMENT, EDIT, GUIDE, READ, RESOLVE } from "../../shared/tools";
 import { missingIn, strayField } from "alto-ui/agent-blocks";
@@ -46,7 +46,8 @@ export type Commands = {
   edit(edit: Edit): { blocks: number };
   comment(comment: CommentInput): { comments: number };
   resolve(thread: { id: string; resolved: boolean }): { open: number };
-  uncomment(comment: { id: string }): { comments: number };
+  /** `saw`: the comments that were in its thread as the person was asked. */
+  uncomment(comment: { id: string; saw?: string[] }): { comments: number };
   recomment(comment: { id: string; text: string }): { comments: number };
   react(reaction: { id: string; reaction: string }): { comments: number };
   /** How the title and the file's name are now, from a page that had `seen` before. False, with nothing done, where that isn't how they are. */
@@ -250,12 +251,13 @@ const PagesHost = resource((file: PagesFile) => {
       }
       return { open: state.comments.filter((c) => !c.parent && !c.resolved).length };
     },
-    uncomment(input: { id: string }) {
+    uncomment(input: { id: string; saw?: string[] }) {
       const comment = state.comments.find((c) => c.id === input?.id);
       // Gone already: the same command sent twice.
       if (!comment) return { comments: state.comments.length };
       const mine = !!this.caller.auth && comment.author === this.caller.auth;
       if (!canWrite(this) || !(mine || (this.caller.claims as AltoClaims).roles.includes("owner"))) throw new StatewireReject("A comment is deleted by whoever wrote it, or by the file's owner.", { code: "forbidden" });
+      if (answeredSince(state.comments, comment.id, input.saw)) throw new StatewireReject("Someone answered since, so it stays.", { code: "changed" });
       file.page.forget(removeComment(state.comments, comment.id));
       file.changed(state, this.caller);
       return { comments: state.comments.length };

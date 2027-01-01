@@ -34,7 +34,7 @@ The `default` export is the same `alto` object. Run page code in a browser. For 
 
 - `alto.onUpgrade((from, to) => …)` runs on a change of local label. Use this to update a cache. Keep the schema version of durable data with the data itself. Storage can be empty even for someone upgrading.
 - `alto.onRestart(fn)` returns an unsubscribe function. The callback can save, then return `true` when everything is safe or `false` to defer an automatic restart. It can run more than once. For an automatic restart, Alto decides based on page activity if the callback gives no answer, throws or times out. If the person chooses **Update**, Alto gives `fn` a moment to save, then updates the app regardless of the answer.
-  - Before a background tab sleeps, Alto calls `fn`. If `fn` returns `false` or is still saving after about a second, the tab stays awake without a prompt. Unsent changes keep it awake even if `fn` returns `true`. Alto checks again after about a minute if the tab is still eligible for sleep.
+  - Before a background tab sleeps, Alto calls `fn`. If `fn` returns `false` or is still saving after about a second, the tab stays awake without a prompt. Unsent changes keep it awake even if `fn` returns `true`. So do an `<audio>` or `<video>` playing with sound (not Web Audio, nor a player in an iframe), a recording, and, for up to ten minutes, a running `fetch` or `XMLHttpRequest` other than GET or HEAD. Text typed in a field, other than a search field, keeps it awake until Alto sees your app send or store it, or `fn` returns `true`. Alto can’t recognize text that an editor saves in a format of its own, so return `true` there once everything is saved. Alto checks again after about a minute if the tab is still eligible for sleep.
   - When a person closes the tab, Alto runs the same check. For unsent changes, `false` or a save still in progress, it asks whether to close anyway.
 - `await alto.checkForUpdate()` checks the feed and can replace the frame. When there’s no update, expect `status: "none"`. A build that reaches more hosts waits for the person’s OK: `status: "held"` with those `hosts`. On a failed check, handle `status: "failed"` and `error`. The call can also reject.
 - `await alto.restart()` starts the current page afresh. It skips `onRestart` and never resolves on success. Save first.
@@ -78,7 +78,7 @@ import { alto } from "@alto-os/sdk/vite";
 export default {
   plugins: [alto({ screens: [
     { html: "list/index.html", type: "candidate" },
-    { html: "review.html", type: "candidate", action: "respond" },
+    { html: "review.html", type: "candidate", action: "respond", calls: ["candidate"] },
     { html: "compose.html", type: "mail", action: "edit" },
   ] })],
 };
@@ -106,6 +106,10 @@ Check incoming values before using them. Alto leaves validation to the receiver.
 
 The file’s URL identifies the screen. For example, `list/index.html` opens at `/list/` with title “List” and `compose.html` at `/compose.html` with title “Compose”. Set `title` to choose another name. Give the file relative to the Vite root. The plugin builds it alongside `index.html` and your other entries, or uses the copy in `public/`. Only the root `index.html` needs a manifest link. An app can have up to 16 screens and one per type and action. Listing a screen grants no `alto.embed` access.
 
+List the LiveWorker methods the screen needs while viewing or locked in `calls`. For example, `calls: ["candidate"]` lets the screen read a candidate with `worker.call("candidate", id)`. Opening the current file with `alto.liveWorkers.open` reads its info automatically. Omit `calls` or use `[]` if the screen needs no methods.
+
+Use up to 16 method names, each starting with a letter and containing up to 64 ASCII letters, digits or underscores. Lifecycle and platform methods are reserved. The plugin checks names against the LiveWorker when it can read the class. In the local app stub, open a respond or edit page with `?role=viewer` to try it locked.
+
 For your own data shape, use `{ html: "compose.html", input: message, output: draft }`. The optional `output` describes the answer. Use any Standard Schema that provides JSON Schema for draft 2020-12, such as Zod 4. The plugin reads the schemas from the config and bundles the JSON under `_alto/screens/`. It never runs your page. In the page, import just the type.
 
 ```ts
@@ -116,7 +120,7 @@ import type { message } from "./schemas.ts";
 alto.onData<z.infer<typeof message>>(data => showDraft(data));
 ```
 
-Apps without the plugin can write `alto.screens` by hand as an array of `{ path, title, type, action }` or `{ path, title, input, output? }` entries, with a URL path for the page and bundled JSON file paths for the schemas.
+Apps without the plugin can write `alto.screens` by hand as an array of `{ path, title, type, action, calls? }` or `{ path, title, input, output?, calls? }` entries, with a URL path for the page and bundled JSON file paths for the schemas. Alto ignores screens at the reserved path `/__alto` or anywhere under it.
 
 <!-- app-screens -->
 
@@ -124,7 +128,9 @@ Apps without the plugin can write `alto.screens` by hand as an array of `{ path,
 
 **Experimental, not available yet.** An entry in Inbox can open in one of your app’s [screens](#list-your-apps-screens).
 
-A `view` screen keeps the viewer role in Alto. An app can still contact its own server. It takes presses and scrolls and can’t answer. An `edit` screen returns the changed data as a JSON object of at most 64 KB. The host must validate an edit against the type’s data schema before using it. A `respond` screen returns the type’s answer. For either, the first press on the cover restarts the page with the person’s rights. New data locks it again. Call `alto.answer` right after a press in the unlocked page.
+A `view` screen keeps the viewer role in Alto. It takes presses and scrolls and can’t answer. While viewing or locked, the screen can read its file’s info and call only the methods in its `calls` list. Other routes, including streams, WebSockets and the app’s server, become available on unlock. So do a file on the person’s own host and `alto.files.list()`.
+
+An `edit` screen returns the changed data as a JSON object of at most 64 KB. The host must validate an edit against the type’s data schema before using it. A `respond` screen returns the type’s answer. For either, the first press on the cover restarts the page with the person’s rights. New data locks it again. The SDK sends `alto.answer` only right after a press in the unlocked page. For an edit Alto checks the press again. For a response it tells the showing app whether there was one.
 
 For example, call `alto.answer({ step: "interview" })`. Alto forwards only the fields listed above and ignores others, such as an `id`. Alto drops an invite’s answer for another time than the entry’s. Inbox uses `readAnswer` to get the ID and the sentence “Interview: Iris Bell” from the original entry and the response. The name comes from the entry even when the screen knows the candidate by a different name.
 
@@ -151,7 +157,67 @@ screen.update(candidate); // replaces the whole value, up to 64 KB of JSON
 // Call screen.remove() when the slot goes away.
 ```
 
-`app` is an optional suggestion. Alto asks even for a single match. If no installed app offers the requested action, Alto offers viewers. It remembers the choice on this device for this account, showing app, type and action actually opened. A viewer choice leaves the person free to choose an editor later. The chosen app gets the data and may keep it. Only an answer reveals its `{ did, name }` to the showing app.
+`app` is an optional suggestion. Alto asks even for a single match. If no installed app offers the requested action, Alto offers viewers and `onUnavailable` runs. No answer comes until the person adds an app that can give one, so offer your own way to answer. `onAnswer` may still run after that: remove the slot, or take only the first answer. It remembers the choice on this device for this account, showing app, type and action actually opened. A viewer choice leaves the person free to choose an editor later. The chosen app gets the data and may keep it. Only an answer reveals its `{ did, name }` to the showing app.
+
+### Open a screen on a file
+
+**Experimental, not available yet.** Without a file, a screen opens on its app’s home file (`alto.home`). An app that keeps many files opens only when the entry names one:
+
+```ts
+alto.embedData(slot, { type: "candidate", action: "respond", data: candidate, file: "https://alto-os.com/ada/hiring/engineers.hiring" }, {
+  onUnavailable() { title.hidden = false; }
+});
+```
+
+`file` is the file’s address or its link, `https://alto-os.com/a/<DID>/<id>`. A link stays the same when the file is renamed or moved, and it’s the only one for a file on the person’s own host. Alto ignores a page after `/-` and anything after `?` or `#`.
+
+The screen runs on exactly that file, in the app the file is of, with the person’s own access to it. Alto doesn’t ask which app to use, and the file isn’t in the person’s recent files afterwards. For a file they don’t own, the line above the screen says “Someone else’s file”. If it can’t be opened, the slot says “This can’t be opened here.” and `onUnavailable` runs. The reason stays with Alto: not found, not shared with them, signed out and no screen for this type all look the same.
+
+In the screen, `alto.liveFile()` is that file. A screen can be opened on any of the app’s files the person can open, by whoever wrote the entry. So don’t trust `data` to fit the file: let the file check what it’s asked for. Until it’s unlocked, a screen can’t read a file on the person’s own host.
+
+### Show a card
+
+**Experimental, not available yet.** `alto.card` makes a screen a card: open, it follows what it’s about. Once the person answered, it stays as it was at that moment. Write two functions.
+
+```ts
+alto.card({
+  live(entry, show) {
+    const read = async () => show(await worker.call("candidate", entry.id));
+    const timer = setInterval(read, 3000);
+    void read();
+    return () => clearInterval(timer);
+  },
+  draw({ shown, answer, frozen, card }) {
+    title.textContent = shown.name + " · " + (answer?.step ?? shown.step);
+    button.hidden = frozen;
+    button.onclick = async () => alto.card.answer(await worker.call("interview", shown.id, card?.id));
+  },
+});
+```
+
+`live` runs only while the card is open. Call `show` with JSON at each change and return a function that stops. The same JSON again draws nothing, so give errors an element of their own. `draw` draws from `shown` alone. `alto.card.answer(value)` works like [`alto.answer`](#send-an-answer) and sends what was shown at the press along with it. Above 64 KB of JSON that part is dropped and the answer still goes. Like `alto.answer` it returns `false` when nothing was sent. Only `frozen` says that the answer was taken.
+
+**Put nothing of the person’s own in `shown` for now**: no events, no file contents. It leaves your app. [Who gets it](../frame-protocol.md#session-and-lifecycle). The people in this example are made up.
+
+For an answered card `draw` runs once with `frozen: true`, the `shown` from then and the `answer`. If no `shown` was kept, it gets the entry’s data as it is now, which may have changed since the answer. Frozen: draw what was decided, no controls. The screen has no file then, and every backend call is refused.
+
+`card.id` is the card’s own on every device. Pass it to your backend with the change and return the first result when it comes again. If an answer got lost, the person can press once more: nothing changes twice and the answer goes out again.
+
+The showing app gives the ID as `card` and gets what was shown as the third argument of `onAnswer`. It keeps both the answer and `shown`, then passes them back:
+
+```ts
+const entry = { type: "candidate", action: "respond", data: candidate, card: "entry-7" } as const;
+const open = alto.embedData(slot, entry, {
+  onAnswer(answer, from, shown) {
+    open.remove();
+    alto.embedData(slot, { ...entry, app: from.app.did, handled: { answer, shown } });
+  }
+});
+```
+
+`card` has up to 128 letters, digits and `.` `_` `:` `-`. An answered card opens only in the app named in `app`. Alto doesn’t ask which app to use. If that app isn’t installed or can’t open it, `onUnavailable` beside `onAnswer` runs: draw your own view. A screen that draws with `alto.onData` alone doesn’t know it was answered.
+
+An answer is what the app says, not the person’s word. `from.pressed` is Alto’s: `true` for a press in the screen that no earlier answer used, `false` for none and `"unknown"` where the browser can’t tell (Safari, Firefox). It doesn’t say what was pressed. For an app you didn’t build, or without `true`, show the answer in your own words and take a press of your own before you act on it.
 
 <!-- /app-screens -->
 
@@ -177,7 +243,7 @@ Whoever embeds the app chooses the content. Never take it as an instruction. The
 button.onclick = () => alto.answer({ week: 2 });
 ```
 
-There’s no reply. Without a recent press or a listener, the answer is dropped. As with `data`, `undefined` sends nothing. The call throws a `TypeError` if any other value can’t be written as JSON and a `RangeError` above 64 KB in UTF-8. Use `null` to clear an answer.
+There’s no reply. The call returns `false` when it sent nothing, because the last press is too long ago or nothing shows the page. That can happen when you write to your backend first. Ask for another press. `true` doesn’t say that anybody took the answer. As with `data`, `undefined` sends nothing. The call throws a `TypeError` if any other value can’t be written as JSON and a `RangeError` above 64 KB in UTF-8. Use `null` to clear an answer.
 
 ## Selection and context
 

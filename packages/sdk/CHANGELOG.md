@@ -8,15 +8,39 @@ Versions below 0.0.1 (0.0.50 and down) were published as `@assistant-ui/appos`, 
 
 ## Unreleased
 
+- In Firefox, a save that an app sends with `alto.backend.fetch` or `liveWorker.fetch` as its page is hidden (`visibilitychange`)
+  arrives when that is because the tab closes. Firefox says so before `pagehide`, and such a save was lost. Your app needs
+  a new build for this.
+- A file that an app reaches only through `alto.backend.connect` counts as opened in Alto once the socket opens, as it
+  does after a successful `alto.backend.fetch`. Before, Alto could cover the page of such a file when the file was gone;
+  now your app's own words for a lost connection are what show. Your app needs a new build for this.
+- In Firefox 148 and later, an app that a site serves itself and frames with `referrerpolicy="no-referrer"` reaches that page
+  again. Before, its messages failed with a `SyntaxError`.
+- Experimental. `alto.card({ live, draw })` makes a page a card: open, it follows what it is about, and once answered with
+  `alto.card.answer(value)` it stays as it was at the press. `alto.embedData` takes `card`, the entry's own ID, and `handled`,
+  the answer and what was shown then, and its `onAnswer` gets what was shown as a third argument.
+  `from.pressed` says whether Alto knows of a press in the screen.
+  With `file`, the screen runs on that file. `onUnavailable` runs when that file can't be opened, when the
+  app that answered can't show an answered entry, and when no installed app can edit or answer one.
+- Experimental. `alto.answer(value)` returns whether the answer was sent: `false` when the last press is too long ago.
 - Experimental. `alto.canEmbedData()` resolves to `true` if the shell opens screens for this page and `false` otherwise,
   including on older shells.
+- Experimental. `liveWorker.oauth(client)` signed out can have the `error` `"refused"`: the provider doesn't accept the
+  app's OAuth client. If the file still has a sign-in that couldn't be renewed for that reason, `signOut()` removes it.
+  Before, such a file went on saying `signed-in`.
+- Experimental. A file can sign in to several accounts of one provider: give each client passed to `liveWorker.oauth(client)`
+  and `env.alto.oauth(client)` an `account`, a name of your own. On a host from before this, `liveWorker.oauth(client)` rejects
+  with `"unsupported"`, but `token()` in the backend ignores the name and answers the token of the client without one. Use a
+  name in the backend only once the page found it signed in, and check whose account a token is before you act on it.
 - `alto.embed`, `alto.embedFile` and `alto.embedData` now follow their slots when content above them grows or shrinks.
 - With `statewire` 0.38.13, a command over 8 MB is refused on its own ("Too large to save (over 8 MB).") and the
   commands after it are saved. Commands that waited while the connection was silent are saved even when together
   they come to more than 8 MB.
 - `alto.experimental.assistant` (experimental: it may change or go at any time): a tool may say with `loses(input, { turn })`
   what a call takes away of what people wrote. Alto shows the person that and asks before the call runs. `turn` is the same
-  for all calls of one answer, to add up many small losses.
+  for all calls of one answer, to add up many small losses. `execute` gets it too.
+- `alto.experimental.assistant.offer` (experimental) takes `selected` and `undone`: that something is selected on the page, and
+  that the person took back something the assistant changed. The assistant then reads again before it answers.
 - When a file opens or closes beside an app, the step the app is on keeps the app's `history.state`. Before, that step
   lost it, and Back to it reached the app as a `popstate` with `null`: a Next.js app changed its address and went on
   showing the page it came from, and so did an app of several HTML pages. This holds for every app, whatever version it
@@ -26,6 +50,93 @@ Versions below 0.0.1 (0.0.50 and down) were published as `@assistant-ui/appos`, 
   step's scroll, and undo the next link to another page. Such a link could also be undone after quick Backs, and after a
   tapped notice had opened a page of the app that was showing. An app that starts while the person goes on to another no
   longer gets that one's address. This holds for every app, whatever version it is built with, and needs no new build.
+- In Alto, a link to one of an app's own pages that opens in a new tab (`target="_blank"`, ⌘-, Ctrl- or Shift-click, the
+  middle button) opens the same file on that page there. Before, the tab said "No app is loaded in this sandbox." A link
+  with `target="_top"` or `_parent` opens in the app's frame; in Chrome it did nothing. `alto.openExternal` takes such a
+  page's address too. On another site that shows the app all of this is as before. This holds for every app, whatever
+  version it is built with, and needs no new build.
+- What `alto.embed`, `alto.embedFile` and `alto.embedData` show also stays over its slot when the slot moves and nothing
+  changes size, all the way through a slide: a drawer, a dialog, a carousel, a box with a new `transform`, margin, `top`
+  or `left`. Your app needs a new build for this. An animation without an end isn't followed. `element.animate()` and a
+  `:hover` or `:checked` without a transition are noticed only when something else in the page changes.
+- In Safari, and in every browser on an iPhone or iPad, an app's requests to other servers carry the app's origin as their
+  referrer, as in Chrome and Firefox. Before, they carried none: a YouTube video in an app said "Error 153" instead of
+  playing, and a form sent to another server came with `Origin: null`. A `<meta name="referrer">` in the app's page still
+  decides. This holds for every app, whatever version it is built with, and needs no new build.
+- An app that routes by the browser's Navigation API (`window.navigation`) follows Back and Forward in Alto as on its own
+  site: with Vue Router's `createNavigationHistory()`, preact-iso's `router/navigation-api` or a router of your own.
+  Before, the address changed and the app went on showing the page it was on, a `replace` never reached the address bar,
+  and `navigation.back()` failed. A step also keeps the state the app gave it there, except in Safari, which drops it in
+  a frame. `navigation.entries()`, `canGoBack` and `canGoForward` know the steps the page has seen since it loaded. A site
+  that embeds such an app hears of its steps in `onLocation` too. This holds for every app, whatever version it is built
+  with, and needs no new build.
+- When Alto loads its window again for a new version of itself, it asks your app first, as for a new build of the app:
+  unsaved text, sound, a recording, a running call or a `false` from `alto.onRestart` keeps the window, and on Update your
+  listener gets a moment to save. Before, all of that was lost as soon as the person looked at another tab. This holds for
+  every app, whatever version it is built with, and needs no new build.
+- In Firefox, an app that clears its `sessionStorage`, as many do when somebody signs out, and then loads another of its
+  pages or reloads gets that page, as on its own site and in other browsers. Before, it ended on its start page. The same
+  goes for an app that sets `window.name`. It takes Firefox 162 or newer, and an app that clears only in a `pagehide`
+  listener still ends on its start page. This holds for every app, whatever version it is built with, and needs no new
+  build.
+- A background tab now stays awake while its app plays an `<audio>` or `<video>` with sound, records, or has a `fetch`
+  other than GET or HEAD running, which sleep used to cut off. Sound outside the document (`new Audio()`) counts too, and
+  an update of the app or of Alto waits for it as well; no app needs a new build for this.
+- What an app sends with `XMLHttpRequest`, as axios, jQuery and most uploads that show their progress do, now counts like
+  a `fetch`. While one other than GET or HEAD runs, an update of the app or of Alto and the sleep of a background tab wait
+  for it, for up to ten minutes. Before, they cut it off. Once it is answered with a 2xx, the text it carried counts as
+  saved. Before, a page that went on showing that text looked unsaved, and each update waited for the person. With
+  either, text sent as `FormData`, `URLSearchParams`, form-encoded or in a `Blob` now counts as saved too; in a `Request`
+  object it isn't seen. This holds for every app, whatever version it is built with, and needs no new build.
+- An app that replaces its page while the person is elsewhere (`history.replaceState()`, a router's `replace`,
+  `location.replace()`), such as a new document that gets its address once it is saved, is on that page after Back and
+  Forward, and hears no `popstate` when it is there already. Before, Back put it on the page it had replaced: from Home
+  or another app, also when its tab had gone to sleep, and over a step of the app beside it. A state taken away with
+  `history.replaceState(null, "")` no longer comes back either. The page is kept when Alto itself loads again, too, but
+  its newest state only if that is plain JSON of up to 5,000 characters: else the page comes back without it. This holds for
+  every app, whatever version it is built with, and needs no new build.
+- A background tab now stays awake while a field in your app holds typed text that Alto hasn't seen saved. Before, the tab
+  went to sleep and the text was gone, with no question. Text counts as saved once Alto sees your app send it (`fetch`,
+  `XMLHttpRequest`, a WebSocket) or store it (`localStorage`, IndexedDB), or once `alto.onRestart` returns `true`. Return
+  that if your app saves in a way Alto can't read, such as an editor with a format of its own: its tab stays awake
+  otherwise. Search fields (`type="search"`, `role="searchbox"`) don't count. A page that is busy when Alto asks now has a
+  minute to answer before its tab sleeps, not a second. This holds for every app, whatever version it is built with, and
+  needs no new build.
+- An app that loads its own page again (`location.reload()`, `navigation.reload()`, "Reload frame") with something in
+  `history.state`, where most routers keep a key, stays where it was scrolled and hears no `popstate`, as on its own site.
+  Before, it came back at the top, or at the `#` of its address, with a `popstate` that nobody caused. A link, a GET form
+  or `location.replace()` to the address the app is on opens that page at its top, without a `popstate` either. An app
+  that sets `history.scrollRestoration = "manual"` is no longer scrolled as it loads again. This holds for every app,
+  whatever version it is built with, and needs no new build.
+- In Chrome, what an app sends to another server as its page goes arrives as it does from the app's own site: a `fetch`
+  with `keepalive`, and `navigator.sendBeacon()`. Before, most of it was lost when the app was reloaded or closed or went
+  to its own next page, and nearly all of it when the app had asked for nothing in the last half minute. So were the last
+  saves by `alto.backend.fetch` and `liveWorker.fetch`, with what somebody typed right before a reload. This holds for
+  every app, whatever version it is built with, and needs no new build.
+- In Chrome, an app in Alto, or on a site that embeds it, no longer finds `showSaveFilePicker()`, `showOpenFilePicker()`
+  and `showDirectoryPicker()`, as in Firefox and Safari. Chrome refuses these dialogs in a frame of another site. Before,
+  an app that looked for them got a `SecurityError` at each press and could neither save nor open a file. Now it takes
+  the way it has for browsers without them, such as a link with `download` or an `<input type="file">`. In a tab of its
+  own, an app keeps them. This holds for every app, whatever version it is built with, and needs no new build.
+- The `rootMargin` of an `IntersectionObserver` without a `root` counts in Alto as on your app's own site. Before, browsers
+  left it out, as they do in any frame of another site: a list of contents marked the wrong section, a feed loaded more
+  only once its very end was in view, and a header never heard that it was stuck. It counts where Alto shows your app
+  itself, as in a tab or the side window. In a widget on Home, in another app and on a site (`embedApp`) it is still left
+  out, so that what waits to be seen waits there too. So it is with `root: null`, for an app that wants the browser's own
+  viewport, and beside `scrollMargin`, `trackVisibility` or `delay`. This holds for every app, whatever version it is built
+  with, and needs no new build.
+- An app that puts the caret in a field as it opens (`autofocus`, `input.focus()`, React's `autoFocus`) has it there in
+  Alto, as on its own site, and what the person types first goes in that field. Before, it went nowhere until they
+  clicked. In Safari the caret comes with the first key, whose letter goes in as well. `autofocus` works on the app's other
+  pages too. In a `<dialog>` that is open from the start, give the field `autofocus`. On a site that embeds the app, the
+  field has the caret once the site gives the app the keyboard. In Firefox, `focus()` as the app opens no longer takes the
+  keyboard from a field of the site's. This holds for every app, whatever version it is built with, and needs no new build.
+- An `EventSource` to your app's own server connects again after its stream broke, as on the app's own site. Before,
+  Chrome and Firefox closed it for good when the network changed, the laptop slept or the server restarted. In Chrome
+  your server now also hears `Last-Event-ID` when one connects again, and can go on from there. Offline, one keeps
+  trying in Chrome and Safari and is closed in Firefox, as on any site. It is still closed if your server can't be
+  reached at that moment while the browser is online. A `fetch` whose answer breaks is told so, as before. This holds
+  for every app, whatever version it is built with, and needs no new build.
 
 ## 0.0.19
 

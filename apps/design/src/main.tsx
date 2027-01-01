@@ -19,6 +19,7 @@ import { useStatewire, type Statewire } from "statewire";
 import type { Commands, State, Wire } from "../backend/src/host";
 import { unpack, type Snapshot } from "../shared/snapshot";
 import type { Change, PageEdit } from "../backend/src/store";
+import { notKept, useKeepUnsent } from "../../shared/use-keep-unsent";
 import type { Viewport } from "../../shared/viewport";
 import { download } from "./project";
 import { DesignAssistant } from "./assistant";
@@ -50,11 +51,15 @@ function optimistic(state: Wire, command: Statewire.Command<Commands>, current?:
   }
 }
 
+/** The words `changes` write, by layer. */
+const writtenIn = (changes: Op[]): Record<string, string> => Object.fromEntries(changes.flatMap((c) => (c.type === "set" && c.fields.text ? [[c.id, c.fields.text]] : [])));
+
 function File({ worker }: { worker: LiveWorker }) {
+  const kept = useKeepUnsent<Commands>(worker, ({ method, params }, answer) => (answer || method !== "edit" ? undefined : Array.isArray(params[1]) ? writtenIn(params[1]) : {}));
   const [transport] = useState(() => cloudTransport<Wire, Commands>(worker));
   const current = useRef<Detail>(undefined);
-  const { state: wire, documents, getState, commands, connection, setContext } = useStatewire<Wire | undefined, Commands>({
-    transport, optimistic: (draft, command) => optimistic(draft, command, current.current),
+  const { state: wire, documents, getState, commands, invoke, connection, setContext } = useStatewire<Wire | undefined, Commands>({
+    transport, optimistic: (draft, command) => optimistic(draft, command, current.current), ...kept.keeps,
   });
   const [requested, setRequested] = useState<string>();
   const item = wire?.pages.find((p) => p.id === requested) ?? wire?.pages[0];
@@ -105,6 +110,7 @@ function File({ worker }: { worker: LiveWorker }) {
   const working = useAssistant(assistant, (a) => a.turns.some(isBusy));
   const [toasts, say] = useState<Toast[]>([]);
   const words = useRefusedWords();
+  const offer = useRef<ReturnType<typeof offerDesign>>(undefined);
   const [sending] = useState(() => new Sending());
   /** How many Undos, Redos and changes to the pages aren't answered. They show here only once they are. */
   const [waiting, wait] = useState(0);
@@ -113,6 +119,11 @@ function File({ worker }: { worker: LiveWorker }) {
   function choose(id: string | undefined) {
     sent.choices++;
     setRequested(id);
+  }
+  /** Opens the page an answer names, unless the person picks one before it comes, even the same page again. */
+  function follow() {
+    const { choices } = sent;
+    return (id: string | undefined) => { if (choices === sent.choices) setRequested(id); };
   }
   useEffect(() => onRestart(() => sending.size || words.refused ? false : undefined, () => sending.settled()), [words.refused]);
   const shown = selected && shownText(state.doc, selected);
@@ -144,7 +155,7 @@ function File({ worker }: { worker: LiveWorker }) {
   async function send(revision: number, changes: Change, request: string, generated = false, target = page) {
     if (Array.isArray(changes)) checkSize(changes);
     const now = revision === getState()!.revision;
-    const answer = sending.add(commands.edit(now && sent.counted ? null : revision, changes, request, generated, target, now ? sent.last : undefined));
+    const answer = sending.add((generated ? notKept<typeof commands>(invoke) : commands).edit(now && sent.counted ? null : revision, changes, request, generated, target, now ? sent.last : undefined));
     sent.last = request;
     if (Array.isArray(changes)) {
       sent.counted++;
@@ -155,24 +166,26 @@ function File({ worker }: { worker: LiveWorker }) {
   }
   const edit = (changes: Op[] | "undo" | "redo", revision = getState()!.revision) => run(async () => {
     try {
-      const choices = sent.choices;
+      const open = follow();
       const receipt = await send(revision, changes, uid());
-      // Follow successive Undos and Redos until the person picks a page, even the same page again.
-      if (!Array.isArray(changes) && choices === sent.choices) setRequested(receipt.page);
+      if (!Array.isArray(changes)) {
+        open(receipt.page);
+        offer.current?.undid();
+      }
     } catch (e) {
       if (Array.isArray(changes)) {
-        const written: Record<string, string> = {};
-        for (const c of changes) if (c.type === "set" && c.fields.text) written[c.id] = c.fields.text;
-        words.add(e, written);
+        words.add(e, writtenIn(changes));
       }
       throw e;
     }
   });
-  const manage = (target: string, op: PageEdit) => run(async () => {
-    const receipt = await send(state!.revision, op, uid(), false, target);
-    if (op.type === "create" || (op.type === "delete" && target === page)) choose(receipt.page);
+  const manage = (target: string, op: PageEdit, revision = state!.revision) => run(async () => {
+    const open = follow();
+    const receipt = await send(revision, op, uid(), false, target);
+    if (op.type === "create" || (op.type === "delete" && target === page)) open(receipt.page);
   });
   const importPages = (file: File) => run(async () => {
+    const open = follow();
     if (file.size > 64000000) throw new Error("Choose a design file up to 64 MB.");
     const text = await textOf(file);
     const data = JSON.parse(text);
@@ -205,7 +218,7 @@ function File({ worker }: { worker: LiveWorker }) {
         throw new Error("Imported " + (validated.length - left) + " of " + validated.length + " pages. " + errorText(error));
       }
     }
-    choose(target);
+    open(target);
   });
   const backup = () => void run(async () => {
     if (!state) return;
@@ -222,12 +235,19 @@ function File({ worker }: { worker: LiveWorker }) {
   /** Alto's own assistant works in this file, and Design's has no answer to end. */
   const ready = useAltoReady();
   const altos = ready && !working;
-  const known = !!state;
+  // From the first page shown on: a page that loads later is no reason to make the offer anew, which would forget what the assistant changed.
+  const shownOnce = useRef(false);
+  shownOnce.current ||= !!state;
+  const known = shownOnce.current;
   // Alto's works on the same, on whichever page is open.
-  useEffect(() => known && ready ? offerDesign(() => {
-    if (!assistant.desk) throw new Error("The page is still loading. Try again in a moment.");
-    return assistant.desk;
-  }, canEdit) : undefined, [known, ready, canEdit, assistant]);
+  useEffect(() => {
+    if (!known || !ready) return;
+    const one = offer.current = offerDesign(() => {
+      if (!assistant.desk) throw new Error("The page is still loading. Try again in a moment.");
+      return assistant.desk;
+    }, canEdit);
+    return () => (offer.current = undefined, one.stop());
+  }, [known, ready, canEdit, assistant]);
   return <>
     {working && canEdit && <div className="pill is-words design-working" role="status"><ShimmerText>Working on the design…</ShimmerText></div>}
     {waiting > 0 && live && !working && <div className="pill is-words design-working is-late" role="status"><ShimmerText>Saving…</ShimmerText></div>}
@@ -242,7 +262,7 @@ function File({ worker }: { worker: LiveWorker }) {
         </Editor></main>}
       </SkeletonReveal>}
     <RefusedWords words={words} name="Design text.txt" />
-    <Toasts connection={connection} canEdit={canEdit} toasts={toasts} onClose={(id) => say((all) => all.filter((t) => t.id !== id))} />
+    <Toasts connection={connection} canEdit={canEdit} toasts={[...kept.toasts, ...toasts]} onClose={(id) => (kept.close(id), say((all) => all.filter((t) => t.id !== id)))} />
   </>;
 }
 

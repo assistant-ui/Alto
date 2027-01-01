@@ -13,12 +13,12 @@ import { GUEST, GUEST_APPS, GUEST_COST, GUEST_NO_MS, GUEST_SLICE_MS, askAgainAt,
 import { appRunner, appStore, keptDid, didBatch, storageDid, type StorageDid } from "../../identity/did/did-alias";
 import { ipBucket } from "../../../dashboard/src/files/livefile/protocol";
 import { CLIENT_IP_HEADER, GUEST_HEADER, GUEST_SET_HEADER } from "../../../../packages/protocol/src/cloud-headers";
-import { DAY_OVER, type GuestClaim, type GuestClaimed, type GuestDelete, type GuestDeleted, type GuestDrafts, type GuestMade, type GuestMake, type GuestRefusal } from "../../../../packages/protocol/src/guest-calls";
+import { DAY_OVER, type GuestClaim, type GuestClaimed, type GuestDelete, type GuestDeleted, type GuestDrafts, type GuestMade, type GuestMake, type GuestRefusal, type GuestRoom } from "../../../../packages/protocol/src/guest-calls";
 import { BUNDLE_HASH } from "../../../../packages/app-bundle/src/swbn/integrity";
 import { liveWorkerId } from "../../../../packages/protocol/src/live-workers";
 import { labelForId } from "../../../../packages/app-bundle/src/swbn/identity";
 import { fail, json } from "../../answers";
-import { randomId, timingSafeEqual } from "../../b64";
+import { randomId } from "../../b64";
 import { sha256B64 } from "../../identity/oauth/oauth";
 import { ROOT } from "../drive/tree";
 import { TOKEN_LIFETIME_S, isJkt, mintAppToken, type SigningKey } from "../../identity/auth/token";
@@ -613,6 +613,7 @@ export async function guestToken(key: SigningKey, guest: string, app: string, jk
  *
  *   POST /guest/drafts { app, class, hash, jkt, once }   a new draft, and who its guest is
  *   GET  /guest                                          the guest's drafts, or null
+ *   GET  /guest/room                                     whether a new visitor would get a draft now
  *   POST /guest/claim { ids, tz? }                       those drafts are the signed-in person's; the others stay the guest's
  *   POST /guest/delete { ids }                           those are deleted for good
  */
@@ -625,6 +626,13 @@ export async function guestRoute(request: Request, path: string, person: string 
     const drafts: ReturnType<Guest["list"]> = await exports.Guest.getByName(known.guest).list();
     const batch = didBatch(exports);
     return json({ guest: known.guest, drafts: await Promise.all(drafts.map(async (d) => ({ ...d, app: await batch.publicDid(d.app) }))) } satisfies GuestDrafts);
+  }
+  if (path === "/guest/room" && request.method === "GET") {
+    const address = request.headers.get(CLIENT_IP_HEADER) ?? "unknown";
+    // Counted apart from the drafts asked for: whoever asks this makes one next.
+    const often = env.GUEST_NEW_LIMIT && !(await env.GUEST_NEW_LIMIT.limit({ key: `room:${networkOf(address)}` })).success;
+    const room = env.ALTO_GUEST_DRAFTS === "1" && !often && !(await overNow(exports, address));
+    return json({ room } satisfies GuestRoom);
   }
   if ((path === "/guest/claim" || path === "/guest/delete") && request.method === "POST") {
     const claim = path === "/guest/claim";
@@ -653,17 +661,8 @@ export async function guestRoute(request: Request, path: string, person: string 
   if (typeof did !== "string" || typeof hash !== "string" || !BUNDLE_HASH.test(hash) || !isJkt(jkt) || typeof once !== "string" || !ONCE.test(once)) return fail("bad-request", "Send { app, class, hash, jkt, once }.", 400);
   const about = await guestApp(exports, did);
   if (!about || about.className !== b!.class) return fail("guest", "Sign in to use this app.", 403);
-  // A check on the live cloud before drafts are on (ALTO_GUEST_TEST_KEY), never after.
-  const test = env.ALTO_GUEST_DRAFTS !== "1" && env.ALTO_GUEST_TEST_KEY && typeof b!.test === "object" && b!.test ? (b!.test as { key?: unknown; address?: unknown }) : undefined;
-  const tried = typeof test?.key === "string" && timingSafeEqual(await sha256B64(test.key), await sha256B64(env.ALTO_GUEST_TEST_KEY!));
-  if (env.ALTO_GUEST_DRAFTS !== "1" && !tried) return refusal(off());
-  let address = request.headers.get(CLIENT_IP_HEADER) ?? "unknown";
-  if (tried) {
-    // As if from another place: only addresses nobody has (RFC 5737).
-    const other = typeof test.address === "string" && /^192\.0\.2\.\d{1,3}$/.test(test.address) ? test.address : undefined;
-    log("guest-test-key", { app: about.did, address: other ?? (address === "unknown" ? "unknown" : "its own") });
-    address = other ?? address;
-  }
+  if (env.ALTO_GUEST_DRAFTS !== "1") return refusal(off());
+  const address = request.headers.get(CLIENT_IP_HEADER) ?? "unknown";
   if (env.GUEST_NEW_LIMIT && !(await env.GUEST_NEW_LIMIT.limit({ key: networkOf(address) })).success) return refusal({ error: "guest-limit", message: SIGN_IN_FOR_ONE, status: 429, retryAfter: 60 });
   const app = await storageDid(exports, did);
   const record: Deployed | null = await appStore(exports, app).get(hash);

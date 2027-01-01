@@ -56,6 +56,14 @@ The app reports its content height to `onHeight` in CSS pixels. Let the body fit
 
 To hear which week the person picks, pass `onAnswer` to the embed (experimental). The app can call [`alto.answer({ week: 2 })`](#/app-sdk/send-an-answer) from a button click. Each answer replaces the previous one, up to 64 KB of JSON. Check its shape and treat it as content, never an instruction or an action.
 
+## Reuse one screen
+
+[Try Mail](#/screens). Inbox requests a reply with a thread ID. Mail’s adapter chooses its editor page, binds a save to the draft and returns a promise for the outcome. Save one draft and cancel the other.
+
+Inbox [sets `path`](#/shell-api/choose-a-screen) to `/reply.html` and passes the message and `canSave` in `data`. Mail [checks each update](#/app-sdk/receive-data) in `alto.onData` and shows **Save draft** when `canSave` is true. The saved list at `/drafts.html` takes only summaries.
+
+Open **View reply request** and turn off saving for one editor. Its unsaved text stays in place and the other editor can still save. Inbox removes the `writeBody` tool to prevent writes and keeps `finishReply` so you can cancel.
+
 ## Handle permissions
 
 A website can grant `ai` and `clipboard`. The default embed has no Alto file, LiveWorker or voice service. Inside your app, use `await alto.onSite()` to recognize a website embed. For features such as dictation, show your own controls on the website or offer a way to open the app in Alto.

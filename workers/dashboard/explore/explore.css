@@ -252,6 +252,10 @@ main {
 .ex-row .hs-iconbtn {
   pointer-events: auto;
 }
+/* Words that say what somebody needs aren't cut off. */
+.ex-row .hs-row-desc:has(.ex-whole) {
+  white-space: normal;
+}
 /* An app that isn't in everyone's list: a dot after its name, that says so under the pointer. */
 .ex-row .hs-row-title:has(.ex-dev) {
   overflow: visible;

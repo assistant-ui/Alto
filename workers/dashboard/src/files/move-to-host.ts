@@ -6,7 +6,7 @@ import { newLiveWorker } from "../runtime/live-workers/files";
 import { CloudError } from "../platform/cloud/request";
 import { dropCloudTreeCache } from "./listing/cloud-cache";
 import { loadAccount } from "../account/session";
-import { getLiveFile, type LiveFile } from "./livefile/records";
+import { getLiveFile, updateLiveFile, type LiveFile } from "./livefile/records";
 import { moveLiveFileTo } from "./livefile/hosts";
 import { canMakeOnHosts, firstClass, classMovedTo } from "./picker/picker";
 import { noteDraft, noteUnsaved, startsAsDraft } from "./drafts/drafts";
@@ -29,6 +29,8 @@ export async function makeBegun(app: InstalledApp, id: string): Promise<string> 
     const g = await getLiveFile(id);
     if (!g || g.app !== app.id) throw new CloudError("no-file", "This file is no longer here.");
     if (g.actor) return g.actor;
+    // First, as it may not be made for long: until then only its page has what is on it.
+    if (g.unmade === "untouched") await updateLiveFile(id, { unmade: true });
     const cls = firstClass(app)!;
     const account = await loadAccount();
     if (account.status !== "signed-in" && account.status !== "signed-out") throw new CloudError("unreachable", "Alto can't reach the cloud right now.");

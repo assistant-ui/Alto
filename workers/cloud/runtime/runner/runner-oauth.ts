@@ -50,7 +50,7 @@ export class RunnerOAuth {
     const store = this.#file.store(meta.app);
     const state = async () => {
       const r = await (await this.#file.signIns()).state(def);
-      return json(r.status === "needs-client" ? { status: r.status, redirectUri } : r);
+      return json(r.status === "needs-client" ? { ...r, redirectUri } : r);
     };
     switch (op) {
       case "state":
@@ -65,7 +65,7 @@ export class RunnerOAuth {
       }
       case "forget-client":
         await store.setOauthConfig(meta.owner, def.clientId, null);
-        await (await this.#file.signIns()).signOut(def);
+        await (await this.#file.signIns()).signOutClient(def);
         log("oauth-client", { app: meta.app, set: false });
         return state();
       case "sign-out":

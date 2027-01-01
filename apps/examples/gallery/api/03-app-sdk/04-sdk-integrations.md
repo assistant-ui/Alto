@@ -43,6 +43,14 @@ export const client = {
 
 This example needs `login.example.com` in `alto.network`. Include the API hostname too if it’s different. For the redirect URL use the host’s address followed by `/dbcr/<app DID>/callback`. The host can also provide the exact address at setup.
 
+### Several accounts
+
+To keep more than one account of a provider in a file, give each client an `account`, a name of your own in small letters, digits and dashes: `{ ...client, account: "work" }`. Each name has a sign-in of its own, and so has a client without one. Pass the same client in the LiveWorker. Keep the list of names in your file’s storage.
+
+A host from before this feature keeps one account. There `worker.oauth(client)` rejects with `unsupported`, but `token()` in the LiveWorker ignores the name and returns the token of the client without one. Use a name in the LiveWorker only once the page has found it `signed-in`. Keep who the account is, such as the address the service returns, and check it before you act with a token.
+
+If someone picks the same account twice, both sign-ins can share one grant at the provider. Signing one of them out may then end the other. `forgetClient()` signs the file out of every account with that client.
+
 ### Sign in on the page
 
 Read `OAuthState` when the file opens and again after a redirect. Show actions only to the owner. In an owner’s view, put a hidden `<button id="sign-in" hidden>Sign in</button>` and a `<p id="message" role="status"></p>` on the page. Wire up the button for the signed-out state.
@@ -66,7 +74,7 @@ if (auth.status === "signed-out") {
 | `status` | Next step |
 | --- | --- |
 | `needs-client` | If the owner is providing their own client, show `redirectUri` for registration. Call `setClient({ id })`, adding `secret` for a confidential client. |
-| `signed-out` | Offer `signIn()` from a press. On return, check `error` for `denied`, `scope` or `failed`. Owner-provided clients may support `forgetClient()`. |
+| `signed-out` | Offer `signIn()` from a press. Check `error` for `denied`, `scope`, `refused` or `failed`. `refused` means that the provider doesn’t accept the app’s OAuth client, for a new sign-in or to renew the file’s. If signing in again doesn’t help, the client needs a repair. If the state has `signOut()`, offer it to remove the sign-in that couldn’t be renewed. Owner-provided clients may support `forgetClient()`. |
 | `signed-in` | The backend can obtain the token through `env.alto.oauth(client).token()`. Offer `signOut()`. |
 
 `setClient()`, `signOut()` and `forgetClient()` return the next state. Offer `signIn()` directly from the owner’s button. If they decline, it can reject with `declined`.

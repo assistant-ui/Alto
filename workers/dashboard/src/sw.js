@@ -17,9 +17,10 @@
 // Updates: a new build installs in the background and waits until every
 // open page agrees (src/shell/pwa.ts, a shared Web Lock): at once where no app is
 // open or opening and nothing was just clicked, else once the page is hidden
-// and its work done, with its toast meanwhile. Then one posts
-// SKIP_WAITING and each reloads into it, so activate deletes caches no tab
-// still runs on. Otherwise it takes over once every Alto window has closed.
+// and neither its work nor what the open apps hold would be lost, with its toast
+// meanwhile. Then one posts SKIP_WAITING and each reloads into it, so activate
+// deletes caches no tab still runs on. Otherwise it takes over once every Alto
+// window has closed.
 
 const VERSION = self.__ALTO_VERSION__;
 const PRECACHE = self.__ALTO_PRECACHE__;
@@ -33,6 +34,14 @@ const INDEX = "/";
 const GIVEN = "alto-own-pages";
 const ownPage = (path) => /^\/app\/[a-z0-9-]+\//.exec(path)?.[0];
 
+// The navigation preload's answer; undefined without a preload. When the server can't be reached, Firefox resolves it with a
+// Response of type "error", where others reject: handed on, that is Firefox's own error page, never the page kept here.
+async function preloaded(event) {
+  const res = await event.preloadResponse;
+  if (res?.type === "error") throw new TypeError("The server can't be reached");
+  return res;
+}
+
 /** The page of an app by itself: kept, with the server asked meanwhile, or undefined. */
 async function keptOwnPage(event, page) {
   if (event.request.cache === "reload" || event.request.cache === "no-cache" || !LAZY.includes(page)) return undefined;
@@ -42,7 +51,7 @@ async function keptOwnPage(event, page) {
   if (!(await filled())) return undefined;
   const kept = await caches.match(page, { cacheName: CACHE, ignoreVary: true });
   if (!kept) return undefined;
-  event.waitUntil(Promise.resolve(event.preloadResponse).then((asked) => asked && noteOwnPage(page, asked), () => {}));
+  event.waitUntil(preloaded(event).then((asked) => asked && noteOwnPage(page, asked), () => {}));
   return kept;
 }
 async function noteOwnPage(page, res) {
@@ -107,6 +116,9 @@ async function fill(cache, previous) {
 // which reloads nothing, gives the Store's first click its head start.
 self.addEventListener("install", (event) => {
   if (!self.registration.active) defer(2500);
+  // A POST goes straight to the network. Without this route Chrome asks this worker first and then has the page send it,
+  // which a page that goes no longer does: its last errors and timings would be lost (src/platform/telemetry/error-filing.ts).
+  event.addRoutes?.({ condition: { requestMethod: "POST" }, source: "network" });
   event.waitUntil((async () => {
     const cache = await caches.open(CACHE);
     const key = (await caches.keys()).findLast((name) => SHELL_CACHE.test(name) && name !== CACHE);
@@ -178,7 +190,7 @@ self.addEventListener("fetch", (event) => {
         const kept = own && (await keptOwnPage(event, own));
         if (kept) return kept;
         try {
-          const res = (await event.preloadResponse) ?? (await fetch(request));
+          const res = (await preloaded(event)) ?? (await fetch(request));
           if (own) event.waitUntil(noteOwnPage(own, res));
           return res;
         } catch (error) {

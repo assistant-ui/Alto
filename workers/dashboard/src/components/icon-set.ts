@@ -39,6 +39,8 @@ async function load() {
   }
 }
 let loaded = load();
+/** Once the set is here, or failed to come. */
+export const iconsIn = (): Promise<void> => loaded;
 /** Color is picked: a set that did not load is asked for again. Until it is here, what stood in for it stays. */
 const retry = () => {
   if (now.failed && now.icons === "color") loaded = load();

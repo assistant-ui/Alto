@@ -7,6 +7,7 @@ import { useStoreAccess } from "../apps/catalog/catalog";
 import { useAdding } from "../apps/catalog/use-adding";
 import { useOthers } from "../apps/catalog/use-others";
 import type { AppSummary } from "../apps/records/model";
+import { useAccount } from "../account/session";
 import { AppIcon } from "../components/app-icon";
 import { Tile, appThing, useApps } from "../components/app-tiles";
 import { alone, pageGrows } from "../components/looks";
@@ -28,6 +29,7 @@ export function Apps() {
   const listed = useApps();
   const apps = useMemo(() => listed && mine(listed), [listed]);
   const { others, coming } = useOthers(apps);
+  const guest = useAccount().status === "signed-out";
   const store = useStorePlace().name;
   const storeShown = useStoreAccess();
   const { goFromHere } = useOpenApp(failed);
@@ -75,7 +77,7 @@ export function Apps() {
               return app
                 ? [
                     <li key={id} data-id={id} className="min-w-0">
-                      <Tile thing={appThing(app)} onPick={(e) => !drag.consumeClick(e.detail) && openMine(app)} onPointerDown={(e) => drag.onPointerDown(id, e)} onContextMenu={at(id)} />
+                      <Tile thing={appThing(app)} onPick={() => openMine(app)} onPointerDown={(e) => drag.onPointerDown(id, e)} onContextMenu={at(id)} />
                     </li>,
                   ]
                 : [];
@@ -83,7 +85,7 @@ export function Apps() {
           </ul>
           {others.length > 0 && (
             <section aria-labelledby="apps-others">
-              <h2 id="apps-others" className={heading}>Not added yet</h2>
+              <h2 id="apps-others" className={heading}>{guest ? "Not added yet. No account needed." : "Not added yet"}</h2>
               <ul className={grid}>
                 {others.map((o) => (
                   <li key={o.did} className="min-w-0">

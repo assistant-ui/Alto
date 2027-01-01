@@ -3,10 +3,37 @@
   "version": "0.0.0",
   "private": true,
   "description": "An Alto host for your own machine, macOS or Linux: each LiveWorker file runs in its own walled box.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/assistant-ui/alto.git",
+    "directory": "packages/altod"
+  },
   "type": "module",
   "bin": {
     "altod": "./src/cli.ts"
   },
+  "files": [
+    "dist"
+  ],
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "publishConfig": {
+    "bin": {
+      "altod": "./dist/cli.js"
+    },
+    "exports": {
+      ".": {
+        "types": "./dist/types/packages/altod/src/index.d.ts",
+        "default": "./dist/index.js"
+      }
+    }
+  },
+  "os": [
+    "darwin",
+    "linux"
+  ],
   "engines": {
     "node": ">=24"
   },

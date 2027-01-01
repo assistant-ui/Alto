@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { AltoFace } from "../../components/alto-face";
 import { AddKey, KeyWait } from "../../components/add-key";
-import { Dialog, dialogActions } from "../../components/dialog";
+import { Dialog, dialogActions, useHeld } from "../../components/dialog";
 import { errorLine, noticeLine } from "../../components/looks";
 import { useArmed } from "../../components/use-armed";
 import type { KeyAsked } from "../../account/key-ask";
@@ -14,6 +14,7 @@ const first = (button: HTMLButtonElement | null) => button?.setAttribute("autofo
 export function KeyDialog({ question: { id, asked: opened, who } }: { question: KeyQuestion }) {
   const [asked, setAsked] = useState<KeyAsked | undefined>(opened);
   const [saving, setSaving] = useState(false);
+  const held = useHeld(saving);
   const [error, setError] = useState<string>();
   const armed = useArmed();
   const over = () => answerKeyQuestion(id);
@@ -30,15 +31,15 @@ export function KeyDialog({ question: { id, asked: opened, who } }: { question: 
   return (
     <>
       {wait}
-      <Dialog onClose={over} heading="Alto's assistant needs an AI key" icon={<AltoFace size={20} />}>
+      <Dialog busy={held} running={saving} onClose={over} heading="Alto's assistant needs an AI key" icon={<AltoFace size={20} />}>
         <p className={noticeLine}>It answers with a key of your own, so you pay the AI company and nobody else.{!opened && " Your message is kept until then."}</p>
         <p className={`${noticeLine} [&_a]:text-inherit`}>
           <a href="https://platform.claude.com/settings/keys" target="_blank" rel="noopener">Where do I get one?</a>
         </p>
         {error && <p className={errorLine} role="alert">{error}</p>}
         <div className={dialogActions}>
-          <button ref={first} type="button" className="ghost" onClick={over}>
-            Not now
+          <button ref={first} type="button" className="ghost" disabled={held} onClick={over}>
+            {saving && !held ? "Close" : "Not now"}
           </button>
           <AddKey label={AI_KEY.label} then={AI_KEY.then} disabled={!armed || saving} onKey={save} />
         </div>

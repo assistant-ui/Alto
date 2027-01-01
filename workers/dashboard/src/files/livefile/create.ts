@@ -56,7 +56,11 @@ export async function findOrCreateLiveFile(
   // From here to the write nothing is waited for.
   mustBeHere(opts.who);
   if (found) {
-    if (!unowned(found) || !inCloud(found)) return found;
+    if (!unowned(found) || !inCloud(found)) {
+      // Another window may have made it just now, and this one not have heard yet: its tab would close (shell/tabs/app-host.tsx).
+      if (!(await allLiveFiles()).some((g) => g.id === found.id)) invalidateLiveFilesCache();
+      return found;
+    }
     const own = owned(found);
     await committed(files.put(own));
     notifyLiveFilesChanged();
@@ -74,7 +78,7 @@ export async function findOrCreateLiveFile(
     ...(opts.guest ? { guest: true as const } : {}),
     ...(kind === "cloud" ? (opts.actors ? { actors: [...opts.actors] } : { actor: opts.actor }) : {}),
     ...(kind === "local" && opts.live ? { live: { id: opts.live.id, key: opts.live.key } } : {}),
-    ...(kind === "local" && opts.unmade ? { unmade: true as const, ...(person && { of: person }), ...(opts.once && { once: opts.once }), ...(opts.folder && { folder: opts.folder }) } : {}),
+    ...(kind === "local" && opts.unmade ? { unmade: person ? (true as const) : ("untouched" as const), ...(person && { of: person }), ...(opts.once && { once: opts.once }), ...(opts.folder && { folder: opts.folder }) } : {}),
     ...(opts.title ? { title: opts.title } : !first && opts.from === "new" ? { title: nextName(app.name, existing) } : {}),
     ...(opts.title && opts.named ? { named: true as const } : {}),
     from: opts.from,

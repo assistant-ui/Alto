@@ -1,29 +1,29 @@
 /**
- * `board stream`: the events lane of every attached board as lines an agent follows. The board plugin's monitor runs it
+ * `board stream`: the events lane of every attached inbox as lines an agent follows. The inbox plugin's monitor runs it
  * for the whole of a Claude Code session (`board codex` for a Codex one); an agent starts one itself only as `board connect` says (its Monitor on `board stream --for 29m`, connect.ts).
  * One JSON array of events per line, batched for 200 ms, each line under 500 characters, and nothing else (no start
- * line). The client owns its position (positions/, per board and agent: a named agent's outlives its sessions): it
- * resumes from where this agent last read, and reconnects silently, whatever the board answered: a lane down for
+ * line). The client owns its position (positions/, per inbox and agent: a named agent's outlives its sessions): it
+ * resumes from where this agent last read, and reconnects silently, whatever the inbox answered: a lane down for
  * DOWN_MS gets one `down` line and, once it is back, a `back` line. While it runs it also beats for its agent once a
  * minute, so an idle session that listens stays present, and marks itself on this machine as its agent's and its
  * session's stream (listening.ts), so the Codex plugin's Stop hook doesn't hand that session the same news again.
  *
  * `attached`: the agent's own stream (the plugin's monitor, started with the session) follows what is attached here as
- * it changes, read again every WATCH_MS: a board or the workspace attached after it started is followed from then on,
+ * it changes, read again every WATCH_MS: an inbox or the workspace attached after it started is followed from then on,
  * one detached is let go, and with nothing attached yet it waits (AUI-436: a session started before `board attach`
  * heard nothing, and the stream its agent then ran in a background shell read its owner's next message for no one).
  * Its connection is its agent's presence (AUI-447, presence.ts): open, the agent is connected; closed 20 s with none
- * open again, the board and the workspace count it gone. After `board leave` it lets every lane go, and so it does while
- * its session is off the board (`joined`: a join by itself whose reason is gone, AUI-767).
+ * open again, the inbox and the workspace count it gone. After `board leave` it lets every lane go, and so it does while
+ * its session is off the inbox (`joined`: a join by itself whose reason is gone, AUI-767).
  *
  * `open`: the agent's own stream starts with what already waits on it (AUI-451; Simon: "that shouldn't be a thing that
- * the agents have to do manually"). Each lane's first read asks the board for it, and the board says it as the rows the
+ * the agents have to do manually"). Each lane's first read asks the inbox for it, and the inbox says it as the rows the
  * agent would have heard (an outcome nobody handled, its owner's words with no reply, a task that is its turn), but those
  * the read replays; they come as events before the live ones, at most OPEN_MAX in all, then one line counting the rest.
  * Once a session (opened.json): a stream that starts again in the same session goes on from its place with none.
  *
- * `json`: for a program that keeps its own position (a host writing the board's events into its own log). A start line
- * per board (`{ kind: "start", board, seq, head }`), then one line per event, `{ kind: "event", board, seq, event, brief }`: the lane's row whole (a message with all its text) and the
+ * `json`: for a program that keeps its own position (a host writing the inbox's events into its own log). A start line
+ * per inbox (`{ kind: "start", board, seq, head }`), then one line per event, `{ kind: "event", board, seq, event, brief }`: the lane's row whole (a message with all its text) and the
  * line an agent would read. It starts where it is told (`from`, else the head), never reads or saves this agent's
  * position (the agent's own stream keeps its place), and never beats (it is not the agent's session).
  */
@@ -33,15 +33,16 @@ import { SignedOut } from "./auth.ts";
 import { Refused, type BoardClient, type Identity } from "./client.ts";
 import { openedIn, position, saveOpenedIn, savePosition, sessionState } from "./config.ts";
 import type { BoardEvent, By, Message, Task } from "./protocol.ts";
-import { brief, clip, namesOf, repeated, stepText, type Brief, type Check, type MessageContext, type Names } from "./text.ts";
-import { answerOf, approvalReason, byAgent, checkAgentMessage, checkAnswer, checkEcho, checkForward, checkMessage, checkOf, checkSessionMessage, checking, delivered, inPerson, isYes, signedAnswers } from "./trust.ts";
+import { brief, clip, namesOf, quotedText, repeated, stepText, type Brief, type MessageContext, type Names } from "./text.ts";
+import { answerOf, approvalReason, byAgent, checkAgentMessage, checkAnswer, checkEcho, checkMessage, checkOf, checkSessionMessage, checking, delivered, inPerson, isYes, signedAnswers } from "./trust.ts";
 import { isUpdateRequired, updateLine, type UpdateRequiredData } from "./update.ts";
-import { TRIAGE_LANE, TriageClient, triageBrief, type TriageLaneEvent, type TriagePlacement } from "./triage.ts";
+import { isSessionEvent, sessionBrief } from "./session.ts";
+import { TRIAGE_LANE, TriageClient, type TriageLaneEvent } from "./triage.ts";
 import { lostPluginClaim, markStream, pluginKey, unmarkStream } from "./listening.ts";
 import { ALIVE_MS, MISSED_MAX, alive, logLine, recapLine, startLog, writeRecap } from "./replay.ts";
 import { inboxOf, itemLine, unreadWhy } from "./agent-inbox.ts";
 import { showPaired } from "./pairing.ts";
-import { printable } from "./remote.ts";
+import { printable } from "./printable.ts";
 import { shellWord } from "./shell.ts";
 
 const DEBOUNCE_MS = 200;
@@ -55,7 +56,7 @@ export const STREAM_MAX_MS = 60_000;
 const MAX_LINE = 500;
 /**
  * A lane with no connection this long is said to be down, once (`{ kind: "down" }`, an agent's stream only), and its
- * coming back is said too (`back`). It keeps trying all the while: nothing a board answers ends a lane but an update.
+ * coming back is said too (`back`). It keeps trying all the while: nothing an inbox answers ends a lane but an update.
  */
 const DOWN_MS = 5 * 60_000;
 /** The longest wait between two tries on a lane that doesn't answer. */
@@ -67,10 +68,10 @@ export const WATCH_MS = 1000;
 /** The most of what already waits on the agent a stream's start brings, across its lanes (`open`); the rest are counted. */
 export const OPEN_MAX = 20;
 
-/** What is attached here: the boards, and the person's own workspace (its Triage and sessions) when it is. */
+/** What is attached here: the inboxes, and the person's own workspace (its sessions) when it is. */
 export type Lanes = { boards: Attached[]; triage?: TriageClient };
 
-/** One lane as it is followed: a board (or the workspace) at its address, read as one agent. */
+/** One lane as it is followed: an inbox (or the workspace) at its address, read as one agent. */
 const laneKey = (lane: Attached) => JSON.stringify([lane.prefix, lane.entry.url, lane.entry.dev ?? null, lane.client.identity.agent ?? null]);
 
 /**
@@ -84,7 +85,7 @@ export function lines(events: Brief[]): string[] {
   for (let event of events) {
     // An unverified answer keeps its whole text too: clipped, its mark and the rule after it would go, and the answer
     // would read as any other (AUI-1071: an approval's long title cut its "unverified" off).
-    if (!fits([event]) && (event.type === "message" || event.type === "inbox.entry" || event.type.startsWith("session.") || event.unverified)) {
+    if (!fits([event]) && (event.type === "message" || event.type.startsWith("session.") || event.unverified)) {
       if (batch.length) out.push(JSON.stringify(batch));
       batch = [];
       out.push(JSON.stringify([event]));
@@ -107,8 +108,8 @@ const READS_AT_ONCE = 8;
 type Reads = Pick<BoardClient, "task" | "conversation">;
 
 /**
- * A board's tasks and conversations, READS_AT_ONCE at a time: a lane can bring thousands of events at once (`board
- * events --since 0`, a stream that was down), and a read for each stopped a board (LIFE-4163).
+ * An inbox's tasks and conversations, READS_AT_ONCE at a time: a lane can bring thousands of events at once (`board
+ * events --since 0`, a stream that was down), and a read for each stopped an inbox (LIFE-4163).
  *
  * `once`: for events that are all here already: each is read once. Else, for a lane that goes on, an event shares a
  * read only until it starts: one under way may have the task as it was before the event.
@@ -144,7 +145,7 @@ function readsOf(client: BoardClient, once: boolean): Reads {
 }
 
 /**
- * The messages that replies answer, for one board: those the lane brought, else read from the reply's conversation
+ * The messages that replies answer, for one inbox: those the lane brought, else read from the reply's conversation
  * (an agent's own messages never come back on its lane, and the owner's reply is most often to one of them).
  * `reads`: how a task or a conversation is read (readsOf).
  */
@@ -167,10 +168,9 @@ function repliesOf(board: Attached, reads: Reads) {
       // The owner's words, checked against the devices paired here (AUI-465), once anything was ever paired here.
       const checks = checking();
       const now = checks ? Date.now() : undefined;
-      const agent = board.client.identity.agent;
       const messages = (key: string) => () => reads.conversation(key).then((c) => c.messages, () => undefined);
       const again = (what: string) => (now !== undefined ? delivered(`${board.prefix}|${what}`) : undefined);
-      const data = (event.data ?? {}) as { step?: string; outcome?: { by?: By }; message?: Message; teammate?: unknown; forwarded?: { at?: unknown; text?: unknown; sig?: unknown } };
+      const data = (event.data ?? {}) as { step?: string; outcome?: { by?: By }; message?: Message; teammate?: unknown };
       // An outcome (an answer, a reply, a merge): which step it came in on, by number, and what that step asked.
       if (event.type === "step.outcome" && event.task) {
         const id = data.step;
@@ -180,8 +180,8 @@ function repliesOf(board: Attached, reads: Reads) {
         const answer = (s?.data as { answer?: { text?: unknown } } | undefined)?.answer?.text;
         // One no step of the task has: nothing to tie it to (its brief says only to look at the task).
         if (!s) return checks ? { checking: true } : undefined;
-        // A person's answer is checked whatever the board calls its step: a person's step (but an ask its host keeps), or
-        // any outcome the board says a person gave in person, on the event or on the step.
+        // A person's answer is checked whatever the inbox calls its step: a person's step (but an ask its host keeps), or
+        // any outcome the inbox says a person gave in person, on the event or on the step.
         const hostKept = s.type === "user.ask" && typeof (s.data as { ref?: unknown }).ref === "string";
         const person = (s.type.startsWith("user.") && !hostKept) || inPerson(data.outcome?.by) || inPerson(s.outcome?.by);
         const checked = checks && person ? await checkAnswer(s, task!.key, board.prefix, messages(task!.key), now) : undefined;
@@ -200,7 +200,7 @@ function repliesOf(board: Attached, reads: Reads) {
       // The step it quotes (its number on the task now, its type, whether it is still open), and the task, read once.
       let read: Promise<Task | undefined> | undefined;
       const taskOf = () => (read ??= reads.task(key).then((t) => t.task, () => undefined));
-      // A teammate's words are information already; the board's lines and an agent's are nobody's to sign. Whatever its kind.
+      // A teammate's words are information already; the inbox's lines and an agent's are nobody's to sign. Whatever its kind.
       const own = checks && !data.teammate && inPerson(m.by);
       // The step it quotes, as the task has it: its question is what the signature covers.
       const quoted = own && m.step ? (await taskOf())?.steps.find((s) => s.id === m.step!.id) : undefined;
@@ -213,23 +213,20 @@ function repliesOf(board: Attached, reads: Reads) {
               return s && checkEcho(m, s, key, board.prefix, messages(key));
             },
           })
-        : // One of the owner's agents (nom, to its builders): posted by a board CLI on this machine, else the board's word.
+        : // One of the owner's agents (nom, to its builders): posted by a board CLI on this machine, else the inbox's word.
           checks && !data.teammate && byAgent(m.by)
           ? checkAgentMessage({ ...m, task: key }, board.prefix)
           : undefined;
       const check = verdict && checkOf(verdict);
-      // A forward: the owner's act and words, signed for this message and this agent.
-      const fwd = data.forwarded;
-      const forward = checks && fwd ? checkOf(await checkForward(fwd, key, m.id, agent ?? "", board.prefix, now)) : undefined;
-      const repeat = verdict?.ok ? again(`message|${m.id}`) : forward?.signed ? again(`forward|${m.id}|${String(fwd?.at)}`) : undefined;
-      const extra = { ...(check && { check }), ...(forward && { forward }), ...(repeat && { repeat }) };
+      const repeat = verdict?.ok ? again(`message|${m.id}`) : undefined;
+      const extra = { ...(check && { check }), ...(repeat && { repeat }) };
       if (!m.replyTo && !m.step) return Object.keys(extra).length ? extra : undefined;
       let step: MessageContext["step"];
       if (m.step) {
         const task = await taskOf();
         const i = task?.steps.findIndex((s) => s.id === m.step!.id) ?? -1;
         const s = i >= 0 ? task!.steps[i]! : undefined;
-        if (s) step = { n: i + 1, type: s.type, title: stepText(s), open: s.state === "open" || s.state === "doing" };
+        if (s) step = { n: i + 1, type: s.type, title: quotedText(s), open: s.state === "open" || s.state === "doing" };
       }
       if (m.replyTo && !known.has(m.replyTo)) {
         const conversation = await reads.conversation(key).catch(() => undefined);
@@ -254,7 +251,7 @@ const NAMES_MS = 10 * 60_000;
 /** How long a read of the people's names may take before the briefs go out with ids. */
 const NAMES_READ_MS = 10_000;
 /**
- * The board's names for its people and agents, or undefined when the document can't be read (ids are printed). Never
+ * The inbox's names for its people and agents, or undefined when the document can't be read (ids are printed). Never
  * waits past NAMES_READ_MS or `signal` (the connection's attempt): a read that hangs never holds a brief up.
  */
 const peopleOf = (board: Attached, signal?: AbortSignal): Promise<Names | undefined> => {
@@ -266,7 +263,7 @@ const peopleOf = (board: Attached, signal?: AbortSignal): Promise<Names | undefi
 
 const positionKey = (board: Attached) => board.client.identity.agent ?? "member";
 
-/** What a lane row is about, as the board's open names its items (apps/inbox/src/engine/open.ts idOf). */
+/** What a lane row is about, as the inbox's open names its items (apps/inbox/src/engine/open.ts idOf). */
 const rowId = (e: Pick<BoardEvent, "type" | "task" | "data">): string | undefined => {
   const data = (e.data ?? {}) as { step?: string; message?: { id?: string } };
   if (e.type === "step.outcome") return `${e.task}:${data.step}`;
@@ -276,8 +273,8 @@ const rowId = (e: Pick<BoardEvent, "type" | "task" | "data">): string | undefine
 };
 
 /**
- * `updated`: on a board's 426 update-required, waits for this CLI on disk to speak the board's contract (update.ts waitForUpdate);
- * true ends the stream with "restart" (the caller starts it again as the new CLI). Without it the board stops.
+ * `updated`: on an inbox's 426 update-required, waits for this CLI on disk to speak the inbox's contract (update.ts waitForUpdate);
+ * true ends the stream with "restart" (the caller starts it again as the new CLI). Without it the inbox stops.
  */
 export async function stream(
   boards: Attached[],
@@ -287,7 +284,7 @@ export async function stream(
     write?: (line: string) => void;
     retryMs?: number;
     /**
-     * A start line per board as its lane is first followed (`{ kind: "start", board, seq, head }`): a program's stream
+     * A start line per inbox as its lane is first followed (`{ kind: "start", board, seq, head }`): a program's stream
      * (`json`) has them unless told otherwise, an agent's never (the plugin's monitor would hand each to the agent as news).
      */
     starts?: boolean;
@@ -308,16 +305,16 @@ export async function stream(
     /** With open: hand over what waits even when this session was handed it before (its channel dropped what it pushed). */
     reopen?: boolean;
     /**
-     * Whether the session whose stream this is is on the board still (join.ts joinedOf), asked every WATCH_MS: a session
+     * Whether the session whose stream this is is on the inbox still (join.ts joinedOf), asked every WATCH_MS: a session
      * that joined by itself is on it only while its reason holds (AUI-767). Once off, the stream lets every lane go: the
      * agent's own (`attached`) waits quietly until the session joins again, one of given lanes ends.
      */
     joined?: () => boolean;
-    /** The board plugin's monitor runs it: marked under the session's plugin key too (listening.ts pluginKey). */
+    /** The inbox plugin's monitor runs it: marked under the session's plugin key too (listening.ts pluginKey). */
     plugin?: boolean;
     /**
      * A copy (`hears=0`, BOARD_HEARS=off): a program that keeps a record of the lane while something else hands it to the
-     * agent (nomOS's feed while nom hears the board through its own channel). The board never counts it as the agent hearing.
+     * agent (nomOS's feed while nom hears the inbox through its own channel). The inbox never counts it as the agent hearing.
      */
     copy?: boolean;
     /**
@@ -329,7 +326,7 @@ export async function stream(
     replay?: string;
   },
 ): Promise<void | "restart"> {
-  // The person's own Triage (triage.ts) is one more lane, under its own name: its new entries, whole, for their agent.
+  // The person's own workspace (triage.ts) is one more lane, under its own name: its sessions' news.
   const lanesOf = ({ boards, triage }: Lanes): Attached[] => [...boards, ...(triage ? [{ prefix: TRIAGE_LANE, entry: triage.entry, client: triage }] : [])];
   const given = lanesOf({ boards, ...(options.triage && { triage: options.triage }) });
   const print = options.write ?? ((line: string) => void process.stdout.write(`${process.stdout.isTTY ? printable(line) : line}\n`));
@@ -342,7 +339,6 @@ export async function stream(
   living?.unref?.();
   // Briefs in lane order; one may wait for the message it replies to. Lines go out in order, one flush after another.
   let pending: Promise<Brief | undefined>[] = [];
-  const placements = triagePlacements();
   let out: Promise<void> = Promise.resolve();
   // The output, in order. A step that fails is said on stderr and the next one still runs: one brief that throws never
   // stops every later line (its positions aren't saved, so its events come again at the next start).
@@ -356,7 +352,7 @@ export async function stream(
   // first read brought theirs, marked for this session once their lines are out.
   let budget = OPEN_MAX;
   let opened: (() => void)[] = [];
-  // Ends every board's follow: the caller's signal, or a restart as the updated CLI.
+  // Ends every inbox's follow: the caller's signal, or a restart as the updated CLI.
   const stop = new AbortController();
   options.signal?.addEventListener("abort", () => stop.abort(), { once: true });
   let restart = false;
@@ -380,7 +376,7 @@ export async function stream(
     let wait = options.retryMs ?? 1000;
     const replies = repliesOf(board, readsOf(board.client, false));
     const triage = board.client instanceof TriageClient;
-    // People's names, for message events only (a Triage has only its owner): read at the first message, kept NAMES_MS.
+    // People's names, for message events only (a workspace has only its owner): read at the first message, kept NAMES_MS.
     // A connection lasts about a minute, so reading them per connection was a whole document every minute.
     let people: { at: number; names: Promise<Names | undefined> } | undefined;
     // A read that failed, timed out or was cut off with its attempt is dropped, so the next message reads again.
@@ -400,7 +396,7 @@ export async function stream(
     let ask = !!options.open && !options.json && !!agent && (!!options.reopen || !!replaying || !(session && openedIn(board.prefix, key, session)));
     // A restart: what came after the position while the stream was down is read first, before anything else.
     let catchUp = !!restarted && typeof from === "number" && !triage;
-    // What it said as missed that still waits isn't handed over again below it (the board's open leaves out only
+    // What it said as missed that still waits isn't handed over again below it (the inbox's open leaves out only
     // what its own read replays).
     const saidMissed = new Set<string>();
     // Down: when the lane last had a connection, the last thing that kept it from one, and whether that was said.
@@ -415,7 +411,7 @@ export async function stream(
       if (connected || saidDown || options.json || Date.now() - upAt < downMs) return;
       saidDown = true;
       const minutes = Math.round((Date.now() - upAt) / 60_000);
-      write(JSON.stringify({ kind: "down", board: board.prefix, since: new Date(upAt).toISOString(), text: `${board.prefix}: no connection to this board's events for ${minutes} min${lastError ? ` (${lastError})` : ""}; still trying.` }));
+      write(JSON.stringify({ kind: "down", board: board.prefix, since: new Date(upAt).toISOString(), text: `${board.prefix}: no connection to this inbox's events for ${minutes} min${lastError ? ` (${lastError})` : ""}; still trying.` }));
     };
     const down = options.json ? undefined : setInterval(sayDown, Math.min(downMs, 30_000));
     try {
@@ -468,7 +464,7 @@ export async function stream(
                 lastError = "";
                 if (saidDown) {
                   saidDown = false;
-                  write(JSON.stringify({ kind: "back", board: board.prefix, text: `${board.prefix}: connected to this board's events again.` }));
+                  write(JSON.stringify({ kind: "back", board: board.prefix, text: `${board.prefix}: connected to this inbox's events again.` }));
                 }
                 // A first watch starts at the head: kept as its position at once, so the next one resumes there even
                 // when nothing came in this one (a quiet lane saved nothing, and the next began at its own head).
@@ -479,7 +475,7 @@ export async function stream(
                     timer ??= setTimeout(flush, DEBOUNCE_MS);
                   }
                 }
-                // Each board's page shows whether its device is paired here (pairing.ts showPaired; throttled per machine).
+                // Each inbox's page shows whether its device is paired here (pairing.ts showPaired; throttled per machine).
                 if (!triage) void showPaired(board);
                 if (!announced && (options.starts ?? options.json)) write(JSON.stringify({ kind: "start", board: board.prefix, seq: start.seq, head: start.head }));
                 announced = true;
@@ -492,7 +488,7 @@ export async function stream(
                   const rows = waiting.slice(0, budget);
                   budget -= rows.length;
                   for (const given of rows) {
-                    if (triage) pending.push(placements.briefOf(given as TriageLaneEvent, board.client as TriageClient) as Promise<Brief | undefined>);
+                    if (triage) pending.push(laneBrief(given as TriageLaneEvent, board.client as TriageClient));
                     else {
                       const row = given as BoardEvent;
                       replies.seen(row);
@@ -523,9 +519,7 @@ export async function stream(
                 }
                 if (triage) {
                   const lane = row as TriageLaneEvent;
-                  placements.saw(lane);
-                  // A follow-up of an entry placed before this stream started: where that one went is read once.
-                  const said = placements.briefOf(lane, board.client as TriageClient);
+                  const said = laneBrief(lane, board.client as TriageClient);
                   if (options.json) {
                     queue(async () => {
                       const brief = await said;
@@ -533,7 +527,7 @@ export async function stream(
                     });
                     return;
                   }
-                  pending.push(said as Promise<Brief | undefined>);
+                  pending.push(said);
                   reached.set(board.prefix, { seq, key });
                   timer ??= setTimeout(flush, DEBOUNCE_MS);
                   return;
@@ -557,8 +551,8 @@ export async function stream(
           following.catch(() => {}); // Given up on (it hung): what it does later is no one's concern.
           await Promise.race([following, given]);
         } catch (error) {
-          // This CLI speaks an older contract than the board: say so once (one line, with the command that updates it), then wait for the
-          // CLI on disk to be updated and start again as it; with no way to wait, stop following this board.
+          // This CLI speaks an older contract than the inbox: say so once (one line, with the command that updates it), then wait for the
+          // CLI on disk to be updated and start again as it; with no way to wait, stop following this inbox.
           if (isUpdateRequired(error)) {
             write(JSON.stringify({ kind: "update-required", board: board.prefix, text: updateLine(error) }));
             if (options.updated && (await options.updated(((error.data ?? {}) as UpdateRequiredData).board?.contract, signal))) {
@@ -567,8 +561,8 @@ export async function stream(
             }
             return;
           }
-          // Anything else, a refusal too (signed out, not allowed, the board's file full, its host restarting): try
-          // again later, with the other boards' lanes still followed; after DOWN_MS without a connection, say so.
+          // Anything else, a refusal too (signed out, not allowed, the inbox's file full, its host restarting): try
+          // again later, with the other inboxes' lanes still followed; after DOWN_MS without a connection, say so.
           if (!signal.aborted) lastError = failureText(error);
         } finally {
           if (connected) upAt = Date.now();
@@ -601,7 +595,7 @@ export async function stream(
   // The lanes followed now, by laneKey; each ends with its own signal (let go) or the stream's stop.
   const following = new Map<string, { lane: Attached; stop: AbortController }>();
   const ended: Promise<void>[] = [];
-  // A lane's follow catches every board and network failure and tries again, so this holds only an unexpected throw
+  // A lane's follow catches every inbox and network failure and tries again, so this holds only an unexpected throw
   // (a write that failed, a bug), which ends the stream with its error.
   let failed: { error: unknown } | undefined;
   const beatBoard = (board: Attached) => {
@@ -614,7 +608,7 @@ export async function stream(
     void board.client.command("agent.beat", { agent, ...(waiting && { waiting }) }).catch(() => {});
   };
   const beat = () => {
-    // The plugin's monitor whose claim another took (it slept past the claim's age): it stops, so one follows the board.
+    // The plugin's monitor whose claim another took (it slept past the claim's age): it stops, so one follows the inbox.
     if (options.plugin && mine && lostPluginClaim(mine)) return stop.abort();
     markStream(marks);
     for (const { lane } of following.values()) beatBoard(lane);
@@ -649,7 +643,7 @@ export async function stream(
           stop.abort();
         }),
       );
-      // A board attached while it runs: its agent is there from now on, not at the next minute's beat.
+      // An inbox attached while it runs: its agent is there from now on, not at the next minute's beat.
       if (started && !options.json) beatBoard(lane);
     }
     started = true;
@@ -678,9 +672,9 @@ export async function stream(
 }
 
 /**
- * What is new for this agent on the given boards, waiting up to `waitMs` for the first event. Moves the stored position.
- * `triage`: its owner's workspace lane too (their Triage's entries, their session's messages), read from its own position
- * as `board stream` reads it (`since` is a seq of a board's lane, never of this one). `later`: the position moves are
+ * What is new for this agent on the given inboxes, waiting up to `waitMs` for the first event. Moves the stored position.
+ * `triage`: its owner's workspace lane too (their session's messages), read from its own position
+ * as `board stream` reads it (`since` is a seq of an inbox's lane, never of this one). `later`: the position moves are
  * put there instead, for a caller that hands the events on first (the Stop hook) and then moves them.
  * `failed`: each lane that couldn't be read (refused, signed out, unreachable), with why; the others' events still come.
  */
@@ -704,7 +698,7 @@ export async function newEvents(boards: Attached[], options: { since?: number; w
       const from = options.since ?? position(board.prefix, positionKey(board)) ?? "now";
       try {
         const got = await board.client.events(from, options.waitMs, found?.signal);
-        // Never started, and not because another lane's news ended the wait: the board didn't answer in time.
+        // Never started, and not because another lane's news ended the wait: the inbox didn't answer in time.
         if (!got.started && !found?.signal.aborted) return fail(board.prefix, new Error("no answer"));
         const shown = (got.events as BoardEvent[]).filter((e) => e.type !== PING);
         if (shown.length) found?.abort();
@@ -721,13 +715,13 @@ export async function newEvents(boards: Attached[], options: { since?: number; w
   return { events: results.flat(), failed };
 }
 
-/** A lane newEvents couldn't read: its board's prefix (or the workspace lane's), and why. */
+/** A lane newEvents couldn't read: its inbox's prefix (or the workspace lane's), and why. */
 type LaneFailure = { board: string; error: string };
 
-/** Why a lane couldn't be read, in one line: the board's refusal with its status, a sign-out, or the error. */
+/** Why a lane couldn't be read, in one line: the inbox's refusal with its status, a sign-out, or the error. */
 const failureText = (error: unknown): string => (error instanceof Refused ? `${error.status}: ${error.message}` : error instanceof SignedOut ? error.message : error instanceof Error ? error.message : String(error));
 
-/** The workspace lane's news for newEvents: each new Triage entry and session event, as `board stream` briefs it. */
+/** The workspace lane's news for newEvents: each new session event, as `board stream` briefs it. */
 async function triageNews(
   triage: TriageClient,
   waitMs: number,
@@ -739,61 +733,26 @@ async function triageNews(
   const got = await triage.events(from, waitMs, found?.signal);
   if (!got.started && !found?.signal.aborted) throw new Error("no answer");
   move(lane, got, from);
-  const placements = triagePlacements();
   const out: Brief[] = [];
   for (const event of got.events as TriageLaneEvent[]) {
-    placements.saw(event);
-    const said = await placements.briefOf(event, triage);
-    if (said) out.push(said as Brief);
+    const said = await laneBrief(event, triage);
+    if (said) out.push(said);
   }
   if (out.length) found?.abort();
   return out;
 }
 
 /**
- * Where Triage's entries went, as its lane says (placed, unplaced, removed), so a follow-up's brief names the task its
- * message went to. One placed before the stream started is read from Triage once, when a follow-up first asks.
+ * A row of the workspace's lane as its agent reads it (none: no news of its). The owner's words in a session are checked
+ * as heard now against the devices paired here (AUI-465), once anything was ever paired here.
  */
-function triagePlacements() {
-  const placed = new Map<string, Pick<TriagePlacement, "board" | "task">>();
-  let read: Promise<void> | undefined;
-  const saw = (e: TriageLaneEvent) => {
-    if (!("entry" in e) || !e.entry) return;
-    if (e.type === "inbox.placed" && "placement" in e.entry && e.entry.placement) placed.set(e.entry.id, e.entry.placement);
-    else if (e.type === "inbox.unplaced" || e.type === "inbox.removed") placed.delete(e.entry.id);
-  };
-  /**
-   * The owner's words on this lane, checked (AUI-465) once anything was ever paired here: a session message of his
-   * against the devices paired here; a Triage entry, which nothing signs yet, unverified.
-   */
-  const laneCheck = (e: TriageLaneEvent): Promise<{ check: Check; repeat?: string }> | undefined => {
-    if (!checking()) return undefined;
-    if ((e.type === "session.message" || e.type === "session.taken") && !e.message.by)
-      return checkSessionMessage({ ...e.message, session: e.session }, Date.now()).then((v) => {
-        // Heard as it comes a second time: said, so it isn't acted on twice.
-        const repeat = v.ok ? delivered(`workspace|session|${e.message.id}`) : undefined;
-        return { check: checkOf(v), ...(repeat && { repeat }) };
-      });
-    if (e.type === "inbox.posted") return Promise.resolve({ check: checkOf({ ok: false, why: "unsigned" }) });
-    return undefined;
-  };
-  const briefWith = (e: TriageLaneEvent, client: TriageClient, c?: { check: Check; repeat?: string }) => {
-    const b = triageBrief(e, (id) => placed.get(id), client.identity.agent, c?.check);
-    return b && c?.repeat ? (repeated(b as Brief, c.repeat) as typeof b) : b;
-  };
-  /** The brief (possibly none), checked as heard now. */
-  const briefOf = (e: TriageLaneEvent, client: TriageClient): Promise<ReturnType<typeof triageBrief>> => {
-    const replyTo = e.type === "inbox.posted" ? e.entry.replyTo : undefined;
-    const check = laneCheck(e);
-    if (!replyTo || placed.has(replyTo)) {
-      if (check) return check.then((c) => briefWith(e, client, c));
-      return Promise.resolve(triageBrief(e, (id) => placed.get(id), client.identity.agent));
-    }
-    read ??= client
-      .entries(true)
-      .then((all) => all.forEach((x) => x.placement && !placed.has(x.id) && placed.set(x.id, x.placement)))
-      .catch(() => {});
-    return read.then(async () => briefWith(e, client, await check));
-  };
-  return { saw, briefOf };
+async function laneBrief(e: TriageLaneEvent, client: TriageClient): Promise<Brief | undefined> {
+  if (!isSessionEvent(e)) return undefined;
+  const me = client.identity.agent;
+  if (!checking() || (e.type !== "session.message" && e.type !== "session.taken") || e.message.by) return sessionBrief(e, me);
+  const verdict = await checkSessionMessage({ ...e.message, session: e.session }, Date.now());
+  // Heard as it comes a second time: said, so it isn't acted on twice.
+  const repeat = verdict.ok ? delivered(`workspace|session|${e.message.id}`) : undefined;
+  const b = sessionBrief(e, me, checkOf(verdict));
+  return b && repeat ? repeated(b, repeat) : b;
 }

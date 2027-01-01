@@ -7,7 +7,7 @@ import { ComposerFiles, Icon, IconButton, Item, keep, Menu, pastedFiles, StripeM
 import { Float, menuKey, useAt, type SignRow } from "../kit/sign-menu";
 import type { Offers } from "./ask-alto";
 import { isBusy, useAssistant, type Assistant, type Given } from "./assistant";
-import { MAKERS, MODELS, PERMISSIONS, setAssistantLook, THINKING, useAssistantLook } from "./assistant-look";
+import { MAKERS, mayApprove, MODELS, PERMISSIONS, setAssistantLook, THINKING, useAssistantLook } from "./assistant-look";
 import { ACCEPT, attach } from "./attach";
 import { canDictate, dictate, type MayRestart } from "./dictate";
 import { chipOf } from "./messages";
@@ -61,7 +61,7 @@ function Options({ changes }: { changes?: boolean }) {
             How should its changes be approved?
           </p>
           {PERMISSIONS.map((p) => (
-            <Item key={p.value} danger={p.value === "full"} checked={p.value === look.permission} onSelect={() => setAssistantLook({ permission: p.value })}>
+            <Item key={p.value} danger={p.value === "full"} disabled={!mayApprove()} checked={p.value === look.permission} onSelect={() => setAssistantLook({ permission: p.value })}>
               {p.name}
               <small>{p.about}</small>
             </Item>

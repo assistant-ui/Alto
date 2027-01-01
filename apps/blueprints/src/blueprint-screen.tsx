@@ -280,9 +280,11 @@ function ReviewBar({ s, lines, nextHunk }: { s: BlueprintShown; lines: readonly 
                 Next change
               </Button>
             )}
-            <Button asChild variant="ghost" size="lg" className="text-muted-foreground">
-              <Link to={`/b/${data.id}`}>Read it whole</Link>
-            </Button>
+            {data.blueprint && (
+              <Button asChild variant="ghost" size="lg" className="text-muted-foreground">
+                <Link to={`/b/${data.id}`}>Read it whole</Link>
+              </Button>
+            )}
           </div>
         )}
       </div>
@@ -331,7 +333,7 @@ export function BlueprintScreen({ s }: { s: BlueprintShown }) {
           {ruled && <Constraints s={s} />}
           {data.removed ? <Quiet>Removed. Its versions stay in its history.</Quiet> : render(data.text ?? "")}
           <Colophon>
-            {data.removed ? "Removed " : `${kindLine(data.blueprint?.kind)} Version ${data.blueprint?.version ?? 0}, `}
+            {data.removed ? "Removed " : data.blueprint ? `${kindLine(data.blueprint.kind)} Version ${data.blueprint.version}, ` : "A new philosophy, not yet acknowledged"}
             {data.blueprint && <Time at={data.blueprint.updated} />}
             {returned.length > 0 && ` · ${returned.length === 1 ? "1 change went" : `${returned.length} changes went`} back with a comment`}
             {!!data.reviews && " · "}

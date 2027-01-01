@@ -108,8 +108,18 @@ export function onTrashChanged(changed: () => void): () => void {
   return () => trashWords?.removeEventListener("message", changed);
 }
 
+/** The restores on their way, by key. */
+const restoring = new Map<string, Promise<string>>();
+
 /** Restore: back in Files, with its title, or the next free one where another file has that by now. Resolves to the one it has. */
-export async function restoreFile(t: TrashFile): Promise<string> {
+export function restoreFile(t: TrashFile): Promise<string> {
+  // Asked again while on its way, it is the same restore: a second one would keep another record of a file in this browser (createLiveFile).
+  let going = restoring.get(t.key);
+  if (!going) restoring.set(t.key, (going = restore(t).finally(() => restoring.delete(t.key))));
+  return going;
+}
+
+async function restore(t: TrashFile): Promise<string> {
   if (t.session) {
     await restoreSession(t.key);
     dropCloudTreeCache();

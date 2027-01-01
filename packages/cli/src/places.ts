@@ -1,16 +1,23 @@
 /**
- * The places a command that finds one thing by its id asks (`board attachment get`, `board redact`): `--board TRIAGE`
- * the workspace alone, `--board <PREFIX>` that board alone, nothing the workspace first and then every attached board.
+ * The places a command that takes one thing by its id asks: `--board TRIAGE` the workspace alone, `--board <PREFIX>`
+ * that inbox alone (attached here, else linked in the workspace). With neither, `board attachment get` looks in the
+ * workspace, then the inboxes attached here, then the others the workspace links; `board redact` refuses.
  */
 import { cmd } from "./edition.ts";
 import { Usage } from "./args.ts";
-import { NONE, type Attached } from "./boards.ts";
+import { SignedOut } from "./auth.ts";
+import { NONE, attached, sameBoardUrl, type Attached } from "./boards.ts";
+import { Refused, refusedByCaller } from "./client.ts";
+import { identityOf } from "./identity.ts";
+import { causeMessage } from "./printable.ts";
 import { isTriage } from "./text.ts";
+import { TRIAGE_LANE } from "./triage.ts";
+import { isUpdateRequired } from "./update.ts";
 
-export const NO_WORKSPACE = `No workspace of yours is attached here. Run: ${cmd("workspace")} attach <url>   (its URL, from the Board page's Your workspace)`;
+export const NO_WORKSPACE = `No workspace of yours is attached here. Run: ${cmd("workspace")} attach <url>   (its URL, from the Inbox page's Your workspace)`;
 
-/** The places to ask, in order, for `--board` (or none): the workspace as `own`, each board as `asBoard` makes it. */
-export function placesFor<P>(wanted: string | undefined, boards: Attached[], own: P | undefined, asBoard: (board: Attached) => P): P[] {
+/** The places to ask, in order, for `--board` (or none): the workspace as `own`, each inbox as `asBoard` makes it. */
+function placesFor<P>(wanted: string | undefined, boards: Attached[], own: P | undefined, asBoard: (board: Attached) => P): P[] {
   const upper = wanted?.toUpperCase();
   if (upper && isTriage(upper, boards.map((b) => b.prefix))) {
     if (!own) throw new Usage(NO_WORKSPACE);
@@ -18,7 +25,7 @@ export function placesFor<P>(wanted: string | undefined, boards: Attached[], own
   }
   if (upper) {
     const found = boards.find((b) => b.prefix === upper);
-    if (!found) throw new Usage(`No attached board has the prefix ${upper}. Attached: ${[...boards.map((b) => b.prefix), ...(own ? ["TRIAGE (your workspace)"] : [])].join(", ") || "none"}.`);
+    if (!found) throw new Usage(`No attached inbox has the prefix ${upper}. Attached: ${[...boards.map((b) => b.prefix), ...(own ? ["TRIAGE (your workspace)"] : [])].join(", ") || "none"}.`);
     return [asBoard(found)];
   }
   if (!own && !boards.length) throw new Usage(NONE);
@@ -30,7 +37,7 @@ export function placesFor<P>(wanted: string | undefined, boards: Attached[], own
  * named in `missing`; one that couldn't be asked goes in `failed`. Named alone (one place), a refusal that isn't
  * `alone`'s "not there" is that place's own and is thrown.
  */
-export async function firstPlace<P, T>(
+async function firstPlace<P, T>(
   places: P[],
   ask: (place: P) => Promise<T>,
   notThere: (error: unknown) => boolean,
@@ -48,4 +55,86 @@ export async function firstPlace<P, T>(
     }
   }
   return { missing, failed };
+}
+
+/** The inboxes the workspace links, as clients (mcp/board-app.ts linkedInboxes); the one of `prefix` alone, when given. */
+export type Linked = (prefix?: string) => Promise<Attached[]>;
+type Asked<P, T> = Awaited<ReturnType<typeof firstPlace<P, T>>>;
+
+/** The places to ask before the workspace's links: the one `wanted` names, else the workspace and every inbox attached here. */
+export async function placesNamed<P>(wanted: string | undefined, own: P | undefined, asBoard: (board: Attached) => P, linked: Linked, boards = attached(identityOf())): Promise<P[]> {
+  const prefix = wanted?.toUpperCase();
+  if (prefix === "TRIAGE") return placesFor(prefix, [], own, asBoard);
+  // A prefix attached here already names one destination, even when the workspace is down.
+  const more = prefix && own && !isTriage(prefix) && !boards.some((b) => b.prefix === prefix) ? await linked(prefix) : [];
+  return placesFor(prefix, [...boards, ...more], own, asBoard);
+}
+
+/**
+ * The first place that has it, or where it isn't (`missing`) and who couldn't be asked (`failed`).
+ * If every lookup failed, throw the original error for one place or combine the failures.
+ */
+export async function findPlace<P extends { prefix: string }, T>(
+  wanted: string | undefined,
+  own: P | undefined,
+  asBoard: (board: Attached) => P,
+  linked: Linked,
+  ask: (place: P) => Promise<T>,
+  notThere: (error: unknown) => boolean,
+  alone: (error: unknown) => boolean = notThere,
+): Promise<Asked<P, T>> {
+  const boards = attached(identityOf());
+  const places = await placesNamed(wanted, own, asBoard, linked, boards);
+  // Discovery can fail. What is found in the workspace or here does not depend on it.
+  const searchLinks = !wanted && !!own;
+  const r = await firstPlace(places, ask, notThere, searchLinks ? () => true : alone);
+  if (r.found) return r;
+  if (searchLinks) {
+    const links = await linked().catch((error: unknown) => {
+      if (!r.failed.length) throw error;
+      // A sign-in or update request from discovery comes after those from the lookups.
+      if (needsAction(error)) throw combinedFailure([...r.failed, { place: own, error }]);
+      if (!r.failed.some((f) => f.place === own)) r.failed.push({ place: own, error: new Error(`it couldn't list its inboxes: ${said(error)}`) });
+      return [];
+    });
+    const others = links.filter((b) => !boards.some((here) => sameBoardUrl(here.entry.url, b.entry.url)));
+    const more = await firstPlace(others.map(asBoard), ask, notThere, () => true);
+    if (more.found) return more;
+    r.missing.push(...more.missing);
+    r.failed.push(...more.failed);
+  }
+  if (!r.missing.length) {
+    if (r.failed.length === 1) throw r.failed[0]!.error;
+    throw combinedFailure(r.failed);
+  }
+  return r;
+}
+
+type Failure = { place: { prefix: string }; error: unknown };
+
+export function said(error: unknown): string {
+  if (!(error instanceof Error)) return String(error);
+  const { cause, message } = error;
+  const why = cause instanceof Error && causeMessage(cause);
+  return why ? `${message}: ${why}` : message;
+}
+
+export const placeName = ({ prefix }: { prefix: string }) => (prefix === TRIAGE_LANE ? "your workspace" : prefix);
+/** The places that couldn't be asked, each with why. */
+export const failures = (failed: Failure[]) => failed.map(({ place, error }) => `${placeName(place)} couldn't be asked (${said(error)})`).join("; ");
+
+const needsAction = (error: unknown) => error instanceof SignedOut || isUpdateRequired(error);
+
+/** Keep the first sign-in or update request intact, even when another place reported the file missing. */
+export function combinedFailure(failed: Failure[], message = failures(failed)) {
+  const refusal = failed.find(({ error }) => needsAction(error));
+  if (refusal) return refusal.error;
+  const first = failed[0]?.error;
+  const allRefused = failed.every(
+    ({ error }) => error instanceof Refused && refusedByCaller(error),
+  );
+  if (allRefused && first instanceof Refused) {
+    return new Refused({ code: first.code, status: first.status, message });
+  }
+  return new Error(message);
 }

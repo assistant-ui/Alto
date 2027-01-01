@@ -1,0 +1,27 @@
+{
+  "name": "alto-example-screens-host",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "npm run build:app && vite",
+    "build": "npm run typecheck && npm run build:app && vite build",
+    "build:app": "npm --prefix ../app run build && mkdir -p public/apps && cp ../app/dist/app.wbn public/apps/screens.wbn",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@alto-os/shell": "workspace:*",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.12",
+    "@types/react": "19.3.4",
+    "@types/react-dom": "19.3.0",
+    "@vitejs/plugin-react": "6.3.1",
+    "typescript": "7.1.2",
+    "vite": "8.4.5"
+  }
+}
