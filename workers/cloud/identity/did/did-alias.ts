@@ -81,6 +81,11 @@ export function appRunner(exports: CloudExports, did: StorageDid, file: { classN
   return exports.AppRunner.getByName(instanceName(did, file));
 }
 
+/** What keeps the webhook deliveries that file couldn't take (runtime/hook-queue.ts). */
+export function hookQueue(exports: CloudExports, did: StorageDid, file: { className: string; name: string }) {
+  return exports.HookQueue.getByName(instanceName(did, file));
+}
+
 /** How long an isolate trusts its read of the committed moves. */
 export const FRESH_MS = 30_000;
 /** How old a read may be for a call that only reads public builds, while the next one runs. Well under did-moves.ts SETTLE_MS, when devices hear of a move. */

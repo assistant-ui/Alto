@@ -1,13 +1,14 @@
 import type { Meta } from "./app-runner";
-import { NO_STORE, fail } from "../../answers";
+import { NO_STORE, fail, json } from "../../answers";
 import type { Deployed } from "../../apps/deployment/deploy";
 import { timingSafeEqual } from "../../b64";
 import { type cappedStream, readRequestCapped, readTextStart } from "../../platform/bodies";
+import { HOOK_ID } from "../../names";
 import { LIMITS } from "../../platform/config";
 import { log } from "../../platform/log";
 import { appAnswer, appHeaders, signedOut, type Call } from "../requests";
 import { FileGone, Unreached } from "./runner-errors";
-import { DELIVERY_BACK, RUNNER_RESET, isRestart, resetAnswer } from "./runner-reset";
+import { isRestart, isTaken, resetAnswer } from "./runner-reset";
 
 type BodyStream = ReturnType<typeof cappedStream>;
 
@@ -15,6 +16,8 @@ interface WebFile {
   meta(): Pick<Meta, "app" | "className" | "deleted"> | undefined;
   running(): Pick<Deployed, "backend" | "openWeb"> | undefined;
   webhookKey(): string | undefined;
+  /** The ids of the deliveries the app took last (HOOK_ID). */
+  hooksTaken: { has(id: string): boolean; add(id: string): void };
   openWebGrant(): Promise<{ at: number } | undefined>;
   over(key: "signed-rate" | "hook-rate" | "open-web-rate", ms: number, limit: number): boolean;
   deliverAccess(): Promise<void>;
@@ -33,6 +36,8 @@ interface WebFile {
 
 export class RunnerNoSignIn {
   readonly #file: WebFile;
+  /** The deliveries the app has now: one that comes again meanwhile waits (hook-queue.ts). */
+  readonly #hooks = new Set<string>();
 
   constructor(file: WebFile) {
     this.#file = file;
@@ -69,7 +74,8 @@ export class RunnerNoSignIn {
   /**
    * A delivery to the LiveWorker's webhook URL (ShellEntry, POST /hook/…). Only a
    * LiveWorker open to the web that asked for its URL has one; a wrong key, a LiveWorker that never asked or was
-   * closed, a deleted one and an unknown one all answer the same 404. The app's onWebhook runs with no caller.
+   * closed, a deleted one and an unknown one all answer the same 404. The app's onWebhook runs with no caller. One it
+   * took already, whose answer got lost on the way, isn't given to it again (hook-queue.ts).
    */
   async webhook(request: Request, key: string): Promise<Response> {
     const none = () => fail("not-found", "No such webhook.", 404);
@@ -77,12 +83,24 @@ export class RunnerNoSignIn {
     const want = this.#file.webhookKey();
     if (!meta || meta.deleted !== undefined || !want || !timingSafeEqual(key, want) || !this.#file.running()) return none();
     if (!(await this.#file.openWebGrant())) return none();
+    const id = request.headers.get(HOOK_ID);
+    if (id === null) return this.#deliver(request, meta.app, meta.className, id);
+    if (this.#file.hooksTaken.has(id)) return json({ ok: true });
+    if (this.#hooks.has(id)) return resetAnswer(request.method);
+    // Nothing waits between that look and this: two tries of one can come at once.
+    this.#hooks.add(id);
+    return this.#deliver(request, meta.app, meta.className, id).finally(() => this.#hooks.delete(id));
+  }
+
+  async #deliver(request: Request, app: string, className: string, id: string | null): Promise<Response> {
+    const none = () => fail("not-found", "No such webhook.", 404);
     if (this.#file.over("hook-rate", 60_000, LIMITS.webhooksPerMinute)) return fail("rate-limited", "Too many webhook deliveries; try again in a minute.", 429, {});
     const body = await readRequestCapped(request, LIMITS.requestBytes);
     if (!body) return fail("too-big", "Webhook bodies are capped at 1 MB.", 413);
     const headers = appHeaders(request.headers);
     headers.delete("content-length");
     headers.set("x-alto-webhook", "1");
+    if (id !== null) headers.set("x-alto-delivery", id);
     const started = Date.now();
     let res: Response;
     try {
@@ -92,22 +110,18 @@ export class RunnerNoSignIn {
     } catch (thrown) {
       const e = thrown instanceof Unreached ? thrown.why : thrown;
       if (e instanceof FileGone) return none();
-      // An update, a deploy's reset or a dropped connection. One the app never got goes back to the edge, which sends it
-      // once more (toWebhook). One it may have begun is answered 503 and not run twice; whether it comes again is up to
-      // its sender.
       const cut = isRestart(e);
-      const unrun = cut && thrown instanceof Unreached;
-      log(cut ? "webhook-cut" : "webhook-error", { app: meta.app, message: e instanceof Error ? e.message.slice(0, cut ? 200 : undefined) : String(e) });
-      if (unrun && request.headers.get(DELIVERY_BACK) === "1") return new Response(body, { status: 503, headers: { [DELIVERY_BACK]: String(body.byteLength), ...NO_STORE } });
-      res = cut ? resetAnswer(request.method, unrun) : fail("backend-error", "The LiveWorker's webhook handler failed.", 500);
+      log(cut ? "webhook-cut" : "webhook-error", { app, message: e instanceof Error ? e.message.slice(0, cut ? 200 : undefined) : String(e) });
+      // An update, a deploy's reset or a dropped connection: the edge keeps it, and it comes again (toWebhook).
+      if (cut) return resetAnswer(request.method);
+      res = fail("backend-error", "The LiveWorker's webhook handler failed.", 500);
     }
-    log("request", { app: meta.app, kind: "webhook", class: meta.className, status: res.status, ms: Date.now() - started });
+    if (id !== null && isTaken(res.status)) this.#file.hooksTaken.add(id);
+    log("request", { app, kind: "webhook", class: className, status: res.status, ms: Date.now() - started });
     // The sender learns the status and a short body; nothing the app set in headers goes out. Only that much of the
     // app's answer is read: one that is big or never ends is cancelled past it, not held in this runner's memory.
     const text = await readTextStart(res.body, 2000).catch(() => "");
-    const out = new Response(text, { status: res.status, headers: { "Content-Type": res.headers.get("content-type") ?? "text/plain", ...NO_STORE } });
-    if (res.headers.has(RUNNER_RESET)) out.headers.set("Retry-After", "1");
-    return out;
+    return new Response(text, { status: res.status, headers: { "Content-Type": res.headers.get("content-type") ?? "text/plain", ...NO_STORE } });
   }
 
   /**

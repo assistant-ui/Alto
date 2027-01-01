@@ -15,6 +15,7 @@ export { OAuthClients } from "./identity/oauth/clients";
 export { FileQuota, LiveFile } from "./files/live/livefile";
 // One queue per webhook relay for deliveries waiting for a personal host.
 export { HookRelay } from "./agents/relay/relay";
+export { HookQueue } from "./runtime/hook-queue";
 export { SignInRenewals } from "./integrations/renewals";
 export { AiAccount } from "./ai/account";
 export { MintStore } from "./apps/publishing/mint-store";

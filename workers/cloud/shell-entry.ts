@@ -2,7 +2,7 @@
 // Moved out of worker.ts as it was.
 import type { CloudExports } from "./platform/rpc";
 import { WorkerEntrypoint } from "cloudflare:workers";
-import { appRunner, appStore, didBatch, keptDid, movedTo, publicDid, storageDid, storeOf } from "./identity/did/did-alias";
+import { appRunner, appStore, didBatch, hookQueue, keptDid, movedTo, publicDid, storageDid, storeOf } from "./identity/did/did-alias";
 import { BUNDLE_HASH } from "../../packages/app-bundle/src/swbn/integrity";
 import { MEMBERS_ONLY, NotAMember, SignInUnavailable, UNCONFIRMED, Unconfirmed, accountsAuth, sharedVerify, membershipOf } from "./identity/auth/auth";
 import { labelForId, parseDid } from "../../packages/app-bundle/src/swbn/identity";
@@ -17,7 +17,9 @@ import { DISCORD_GATE, DISCORD_GATE_LISTED, discordAccess, discordBegin, discord
 import { liveFileRoute } from "./files/live/livefile";
 import { relayRoute } from "./agents/relay/relay";
 import { RESTORING } from "./identity/recovery/restore";
-import { cutAnswer, isOldObject, isRestart, toRunner, toWebhook } from "./runtime/runner/runner-reset";
+import { randomId } from "./b64";
+import { KEEP_AFTER_MS, hookRequest } from "./runtime/hook-queue";
+import { cutAnswer, isOldObject, isRestart, toWebhook } from "./runtime/runner/runner-reset";
 import { leaving, objectBody, readJson, readRequestCapped } from "./platform/bodies";
 import { aiRoute } from "./ai/routes";
 import { pickHolder } from "./roles";
@@ -44,10 +46,10 @@ import { agentsRoute } from "./agents/sessions/routes";
 import { assistantFilesRoute } from "./agents/assistant-files";
 import { agentbaseHostRoute, linesOn, named, registerHost } from "./agents/sessions/agentbase";
 import { pushRoute } from "./push-routes";
-import { STORE_CATALOG } from "./names";
+import { HOOK_ID, STORE_CATALOG } from "./names";
 import { NOT_OFFERED, isOffered } from "./apps/store/offers";
 import type { DriveOp } from "./files/drive/owner";
-import { type Env, shellOrigins } from "./platform/config";
+import { type Env, LIMITS, shellOrigins } from "./platform/config";
 import type { Profile } from "./files/sharing/inbox";
 import { bundleKey, getPublicWith } from "./apps/store/bundles";
 import { jsonBody, safeDecode } from "./runtime/requests";
@@ -767,17 +769,36 @@ export class ShellEntry extends WorkerEntrypoint<Env> {
       }
       const target = parseTarget(`${API_PREFIX}actor/${hook[2]}`);
       if (!parseDid(did) || !target || target.kind !== "actor") return fail("not-found", "No such webhook.", 404);
+      const body = await readRequestCapped(request, LIMITS.requestBytes);
+      if (!body) return fail("too-big", "Webhook bodies are capped at 1 MB.", 413);
       const headers = new Headers(request.headers);
-      headers.delete("x-alto-call");
+      for (const k of ["x-alto-call", "content-length", "transfer-encoding"]) headers.delete(k);
       headers.set("x-alto-hook", hook[3]);
-      const kept = await storageDid(this.ctx.exports, did);
-      const send = (headers: Headers, body: BodyInit | null) =>
-        toRunner(
-          () => appRunner(this.ctx.exports, kept, target),
-          () => new Request(`https://runner.invalid/_hook${url.search}`, { method: "POST", headers, body }),
-          { whole: false },
-        );
-      return toWebhook(send, request, headers);
+      const id = randomId(16);
+      headers.set(HOOK_ID, id);
+      const file = { app: await storageDid(this.ctx.exports, did), className: target.className, name: target.name };
+      // A deploy can cut off a call to the queue, too: each is asked anew, and one that failed kept nothing we count on.
+      const queue = () => hookQueue(this.ctx.exports, file.app, file);
+      const keep = () =>
+        queue()
+          .keep(file, id, [...headers], body.slice().buffer, url.search)
+          .catch((e: unknown) => (log("webhook-keep-failed", { message: e instanceof Error ? e.message.slice(0, 200) : String(e) }), false));
+      let early: Promise<boolean> | undefined;
+      const late = setTimeout(() => (early = keep()), KEEP_AFTER_MS);
+      const answer = (async () => {
+        const res = await toWebhook(appRunner(this.ctx.exports, file.app, file), hookRequest(headers, body, url.search)).finally(() => clearTimeout(late));
+        if (res) {
+          // Left there, it is given to the runner again, which knows that the app took it.
+          if (early) await early.then(() => queue().drop(id)).catch((e: unknown) => log("webhook-drop-failed", { message: e instanceof Error ? e.message.slice(0, 200) : String(e) }));
+          return res;
+        }
+        // The app may not have it: it is kept and comes again by itself, as its sender may not send it twice.
+        const kept = (await early) || (await keep());
+        log("webhook-kept", { app: did, kept });
+        return kept ? json({ ok: true, waiting: true }, 202) : cutAnswer("POST");
+      })();
+      this.ctx.waitUntil(answer.catch(() => {}));
+      return answer;
     }
     // Alto as the OAuth server for agents (workers/cloud/identity/oauth/routes.ts): the public endpoints need no
     // sign-in; the consent page's calls check it themselves.

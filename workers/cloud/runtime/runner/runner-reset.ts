@@ -17,11 +17,6 @@ export const RUNNER_RESET = "x-alto-runner-reset";
 /** RUNNER_RESET's value when none of the app's code ran for the request (Unreached, CallUnrun). */
 const UNRUN = "unrun";
 /**
- * On a webhook delivery to a runner: its body is wanted back, should the app never get it (toWebhook). On the answer: this
- * is that body, of so many bytes.
- */
-export const DELIVERY_BACK = "x-alto-delivery-back";
-/**
  * How long such a call waits before it goes again: the object it found starts anew (AppRunner #startAnew), or a load of
  * the app's code was cut off, which isn't asked for again before loads.ts AGAIN_MS.
  */
@@ -109,23 +104,25 @@ export function resetAnswer(method: string, unrun = false): Response {
   return res;
 }
 
+/** Whether a webhook delivery answered so is done with: taken, or refused for good. An app that failed or says "later" gets it again. */
+export const isTaken = (status: number): boolean => status < 500 && status !== 429;
+
 /**
- * A webhook delivery to an AppRunner, by `send`. Its sender may not send it twice (GitHub doesn't by itself), so one the
- * app never got goes once more. The edge keeps no body for that, which anyone could make it do for any address: the
- * runner, which reads it only once it knows the address and its rate, gives it back.
+ * A webhook delivery to an AppRunner: its answer, or undefined when the app may not have taken it: its object was
+ * overloaded or ended, or the runner says that a restart cut it off or that it is still at it. It is kept then, and
+ * comes again (hook-queue.ts).
  */
-export async function toWebhook(send: (headers: Headers, body: BodyInit | null) => Promise<Response>, request: Request, headers: Headers): Promise<Response> {
-  headers.set(DELIVERY_BACK, "1");
-  const res = await send(headers, request.body);
-  const bytes = res.headers.get(DELIVERY_BACK);
-  if (bytes === null) return res;
-  const body = await res.arrayBuffer().catch(() => undefined);
-  // The object ended before all of it was back.
-  if (body?.byteLength !== Number(bytes)) return cutAnswer(request.method, true);
-  await new Promise((go) => setTimeout(go, UNRUN_WAIT_MS));
-  const again = new Headers(headers);
-  for (const k of [DELIVERY_BACK, "content-length", "transfer-encoding"]) again.delete(k);
-  return send(again, body);
+export async function toWebhook(runner: { fetch(request: Request): Promise<Response> }, request: Request): Promise<Response | undefined> {
+  let res: Response;
+  try {
+    res = await runner.fetch(request);
+  } catch (e) {
+    if (isRestart(e) || (e as { overloaded?: unknown } | null)?.overloaded === true) return undefined;
+    throw e;
+  }
+  if (!res.headers.has(RUNNER_RESET)) return res;
+  await res.body?.cancel().catch(() => {});
+  return undefined;
 }
 
 /**

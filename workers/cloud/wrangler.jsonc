@@ -33,7 +33,9 @@
     // The Alto Recovery Log (recovery-log.ts, AUI-1063).
     { "tag": "v17", "new_sqlite_classes": ["RecoveryLog"] },
     // Drafts of people without an account (guest.ts, AUI-1369).
-    { "tag": "v18", "new_sqlite_classes": ["Guest", "GuestCount"] }
+    { "tag": "v18", "new_sqlite_classes": ["Guest", "GuestCount"] },
+    // Webhook deliveries a file couldn't take as they came (hook-queue.ts).
+    { "tag": "v19", "new_sqlite_classes": ["HookQueue"] }
   ],
   "worker_loaders": [{ "binding": "LOADER" }],
   // Which deploy runs: a restart by one costs a guest's draft nothing (files/guests/account.ts guestExit).

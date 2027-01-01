@@ -162,6 +162,8 @@ class FacetUnattached extends Error {}
 const RESET_EVERY_MS = 60_000;
 /** How long an object that starts anew waits for its answers to go out. */
 const LEAVE_MS = 100;
+/** The webhook deliveries a file remembers that its app took: one whose answer was lost comes again within seconds (hook-queue.ts). */
+const HOOKS_TAKEN = 200;
 /** How long an update of the app waits for the webhook deliveries its old build has. GitHub gives one up after 10 s. */
 const DELIVERIES_MS = 5_000;
 
@@ -5316,6 +5318,10 @@ export class AppRunner extends DurableObject<Env> {
     meta: () => this.#meta(),
     running: () => this.#running(),
     webhookKey: () => this.#kv.get<string>("hook"),
+    hooksTaken: {
+      has: (id) => !!this.#kv.get<string[]>("hooks-taken")?.includes(id),
+      add: (id) => this.#kv.put("hooks-taken", [...(this.#kv.get<string[]>("hooks-taken") ?? []), id].slice(-HOOKS_TAKEN)),
+    },
     openWebGrant: () => this.#openWebGrant(),
     over: (key, ms, limit) => this.#over(key, ms, limit),
     deliverAccess: () => this.#deliverAccess(),

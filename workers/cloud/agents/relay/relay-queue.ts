@@ -19,10 +19,17 @@ const LAST_MS = 60_000;
 
 const log = (event: string, count: number) => console.log(JSON.stringify({ src: "alto-cloud", event, count }));
 
+type Limits = Record<"waiting" | "aside" | "keepMs" | "retryMaxMs", number>;
+
 export class RelayQueue {
   private readonly sql: RelaySql;
-  constructor(sql: RelaySql) {
+  private readonly limits: Limits;
+  private readonly name: string;
+  /** `name`: what its log lines begin with. Another keeper has limits of its own (hook-queue.ts). */
+  constructor(sql: RelaySql, limits: Limits = RELAY_LIMITS, name = "relay") {
     this.sql = sql;
+    this.limits = limits;
+    this.name = name;
     // `due`: put aside by the host (later), not given again before it.
     sql.exec(`CREATE TABLE IF NOT EXISTS deliveries (seq INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, headers TEXT NOT NULL, body BLOB NOT NULL, due INTEGER)`);
     if (!sql.exec(`SELECT name FROM pragma_table_info('deliveries') WHERE name = 'due'`).toArray().length) sql.exec(`ALTER TABLE deliveries ADD COLUMN due INTEGER`);
@@ -30,18 +37,18 @@ export class RelayQueue {
     if (!sql.exec(`SELECT name FROM pragma_table_info('deliveries') WHERE name = 'search'`).toArray().length) sql.exec(`ALTER TABLE deliveries ADD COLUMN search TEXT NOT NULL DEFAULT ''`);
   }
 
-  /** A sender's delivery, or false when RELAY_LIMITS.waiting wait already (put-aside ones not counted). */
+  /** A sender's delivery, or false when limits.waiting wait already (put-aside ones not counted). */
   add(headers: [string, string][], body: ArrayBuffer | Uint8Array, search = "", now = Date.now()): boolean {
     this.expire(now);
-    if ((this.sql.exec(`SELECT count(*) AS n FROM deliveries WHERE due IS NULL`).toArray()[0]!.n as number) >= RELAY_LIMITS.waiting) return false;
+    if ((this.sql.exec(`SELECT count(*) AS n FROM deliveries WHERE due IS NULL`).toArray()[0]!.n as number) >= this.limits.waiting) return false;
     this.sql.exec(`INSERT INTO deliveries (at, headers, body, search) VALUES (?, ?, ?, ?)`, now, JSON.stringify(headers), body, search);
     return true;
   }
 
   /** Drops deliveries older than keepMs, and logs how many (webhooks lost: the host never took them). */
   expire(now = Date.now()) {
-    const n = this.sql.exec(`DELETE FROM deliveries WHERE at < ?`, now - RELAY_LIMITS.keepMs).rowsWritten;
-    if (n) log("relay-expired", n);
+    const n = this.sql.exec(`DELETE FROM deliveries WHERE at < ?`, now - this.limits.keepMs).rowsWritten;
+    if (n) log(`${this.name}-expired`, n);
   }
 
   /**
@@ -55,7 +62,7 @@ export class RelayQueue {
       .map((r) => {
         const at = r.at as number;
         const d = { seq: r.seq as number, at, headers: JSON.parse(r.headers as string) as [string, string][], body: b64(new Uint8Array(r.body as ArrayBuffer)), search: r.search as string };
-        return now >= at + RELAY_LIMITS.keepMs - LAST_MS ? { ...d, last: true as const } : d;
+        return now >= at + this.limits.keepMs - LAST_MS ? { ...d, last: true as const } : d;
       });
     for (const d of found) this.sql.exec(`UPDATE deliveries SET due = NULL WHERE seq = ? AND due IS NOT NULL`, d.seq);
     return found;
@@ -84,12 +91,12 @@ export class RelayQueue {
   later(seq: number, now = Date.now()) {
     const at = this.sql.exec(`SELECT at FROM deliveries WHERE seq = ?`, seq).toArray()[0]?.at as number | undefined;
     if (at === undefined) return;
-    const due = Math.min(now + Math.min(Math.max(now - at, 1000), RELAY_LIMITS.retryMaxMs), at + RELAY_LIMITS.keepMs - LAST_MS);
+    const due = Math.min(now + Math.min(Math.max(now - at, 1000), this.limits.retryMaxMs), at + this.limits.keepMs - LAST_MS);
     this.sql.exec(`UPDATE deliveries SET due = ? WHERE seq = ?`, due, seq);
-    const over = (this.sql.exec(`SELECT count(*) AS n FROM deliveries WHERE due IS NOT NULL`).toArray()[0]!.n as number) - RELAY_LIMITS.aside;
+    const over = (this.sql.exec(`SELECT count(*) AS n FROM deliveries WHERE due IS NOT NULL`).toArray()[0]!.n as number) - this.limits.aside;
     if (over > 0) {
       this.sql.exec(`DELETE FROM deliveries WHERE seq IN (SELECT seq FROM deliveries WHERE due IS NOT NULL ORDER BY seq LIMIT ?)`, over);
-      log("relay-aside-dropped", over);
+      log(`${this.name}-aside-dropped`, over);
     }
   }
 }
