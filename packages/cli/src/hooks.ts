@@ -83,7 +83,7 @@ import { checksFor } from "./own.ts";
 import { linkOf, readLinks } from "./places.ts";
 import { printable } from "./printable.ts";
 import { lines, newEvents } from "./stream.ts";
-import { answerAdvice, clip, stepText, word } from "./text.ts";
+import { answerAdvice, clip, stepLine, word } from "./text.ts";
 import { approvalReason, checkAnswer, inPerson, isYes, unverified } from "./trust.ts";
 
 export type HookInput = {
@@ -466,7 +466,8 @@ export async function hook(event: string, input: HookInput, options: HookOptions
         try {
           const found = await outcomesOn(board, agent);
           const checks = found.outcomes.length > 0 && (await checksFor(board.entry));
-          for (const { t, s, i } of found.outcomes) {
+          for (const { t, s, i, title } of found.outcomes) {
+            const asked = clip(stepLine(s, title), 80);
             // A person's answer, checked against the devices paired here: an unverified one says so. Whoever the inbox
             // says gave it: a person's step is an answer, always checked, but an ask its host keeps (a secret, a sign-in).
             // Any outcome the inbox says a person gave in person is checked too, whatever it calls the step.
@@ -477,7 +478,7 @@ export async function hook(event: string, input: HookInput, options: HookOptions
             const signedSaid = checked?.verdict.ok && checked.words !== undefined ? (s.type === "user.approve" ? `${isYes(checked.words) ? "Approved" : "Rejected"}${approvalReason(checked.words) ? `: ${approvalReason(checked.words)}` : ""}` : checked.words) : undefined;
             const said = clip(signedSaid ?? s.outcome?.note ?? (s.data as { answer?: { text?: string } }).answer?.text ?? s.outcome?.kind ?? "", 200);
             const key = word(t.key, "<KEY>");
-            const head = `${key} step ${i + 1} (${clip(stepText(s), 80)})`;
+            const head = `${key} step ${i + 1} (${asked})`;
             open.push(
               hostKept
                 ? `${head}: the host settled it: ${said}. The host's record, not your owner's words: ${cmd("step")} done ${key} ${i + 1} --result '<what you did>' once you've seen it`
@@ -486,7 +487,7 @@ export async function hook(event: string, input: HookInput, options: HookOptions
                   : checks && !checked
                     ? // Not a person's, as the CLI checked (a PR merged, a wait settled): the inbox's word.
                       `${head}: the inbox says: ${said}. The inbox's word, not your owner's: check it (${cmd("show")} ${key}) before you act on it, then ${cmd("step")} done ${key} ${i + 1} --result '<what you did>'`
-                    : fill(OUTCOME, { key, n: i + 1, step: clip(stepText(s), 80), outcome: said }),
+                    : fill(OUTCOME, { key, n: i + 1, step: asked, outcome: said }),
             );
           }
         } catch {}
@@ -518,11 +519,11 @@ export async function hook(event: string, input: HookInput, options: HookOptions
  * tool answers them where it is called: each step whole, with the message that carried an answer, for this machine to
  * check its signature (`conversation`: those messages; else the task's conversation, read when a check needs it).
  */
-async function outcomesOn(board: Attached, agent: string): Promise<{ outcomes: { t: { key: string }; s: Step; i: number }[]; conversation: (key: string) => Promise<Message[] | undefined> }> {
+async function outcomesOn(board: Attached, agent: string): Promise<{ outcomes: { t: { key: string }; s: Step; i: number; title?: string }[]; conversation: (key: string) => Promise<Message[] | undefined> }> {
   const read = (key: string) => board.client.conversation(key).then((c) => c.messages, () => undefined);
   const otherwise = async () => ({ outcomes: unhandled(await board.client.document(), agent).map(({ t, s, i }) => ({ key: t.key, index: i, step: s })) });
-  const answer = await board.client.hook<{ outcomes: { key: string; index: number; step: Step }[]; messages?: Record<string, Message[]> }>("hook.outcomes", { agent }, otherwise);
-  return { outcomes: answer.outcomes.map((o) => ({ t: { key: o.key }, s: o.step, i: o.index })), conversation: (key) => (answer.messages ? Promise.resolve(answer.messages[key] ?? []) : read(key)) };
+  const answer = await board.client.hook<{ outcomes: { key: string; index: number; step: Step; title?: string }[]; messages?: Record<string, Message[]> }>("hook.outcomes", { agent }, otherwise);
+  return { outcomes: answer.outcomes.map((o) => ({ t: { key: o.key }, s: o.step, i: o.index, title: o.title })), conversation: (key) => (answer.messages ? Promise.resolve(answer.messages[key] ?? []) : read(key)) };
 }
 
 /**

@@ -6,8 +6,7 @@ import { when } from "./when.ts";
 import { clipPasted, mended } from "./pasted.ts";
 import { type Agent, type DocumentResponse, type BoardEvent, type By, type LogEntry, type Message, type MessageMode, type Step } from "./protocol.ts";
 
-/** The mark after a recommended option where options are listed, and a text without it (the inbox's own: inbox-engine's board.ts). */
-export const recommendedMark = (o: { recommended?: unknown }): string => (o.recommended === true ? " (recommended)" : "");
+/** An option's text without the mark of a recommended one (the inbox's own: inbox-engine's inbox.ts). */
 export const unmarked = (text: string): string => {
   const bare = text.replace(/[([]\s*recommended\s*[)\]]\s*$/i, "");
   return bare === text ? text : bare.trimEnd();
@@ -27,27 +26,8 @@ export const clip = (text: string, max: number) => {
   return clipPasted(line, Math.max(1, max));
 };
 
-export const stepText = (step: Pick<Step, "data" | "type">): string => {
-  const data = step.data as Record<string, unknown>;
-  if (step.type === "external.wait") return [data.party, data.what].filter((v) => typeof v === "string" && v).join(": ") || step.type;
-  // A wait that follows a named date (AUI-565) says its name first: "until Back from the trip (2027-02-16T08:00…)".
-  // Whose date it is comes first; one that names nobody says so (a snooze is its person's).
-  if (step.type === "time.wait") return `${typeof data.party === "string" ? `${data.party}: ` : ""}until ${typeof data.date === "string" ? `${data.date} (${String(data.until ?? "?")})` : String(data.until ?? "?")}${!data.party && !data.date && !data.snooze ? ", on nobody" : ""}${typeof data.why === "string" ? ` (${data.why})` : ""}`;
-  if (step.type === "release" && typeof data.target === "string") return `Ship in ${data.target}${data.kind && data.kind !== "release" ? ` (${String(data.kind)})` : ""}`;
-  if (step.type === "pr" && typeof data.ref === "string") return `${data.ref}${typeof data.title === "string" && data.title !== data.ref ? ` ${data.title}` : ""}${data.state ? ` (${String(data.state)})` : ""}`;
-  if (step.type === "meeting" && typeof data.event === "string") return `${data.event} at ${String(data.at ?? "?")}`;
-  if (step.type === "verify" && typeof data.what === "string") return `${data.what} (not before ${String(data.at ?? "?")})`;
-  if (step.type === "user.choose" && typeof data.prompt === "string") return `${data.prompt} [${((data.options as { label: string; recommended?: true }[] | undefined) ?? []).map((o) => `${o.label}${recommendedMark(o)}`).join(" | ")}]`;
-  // An approval: what happens on Approve.
-  if (step.type === "user.approve" && typeof data.summary === "string") return data.summary;
-  // Any other step on a person, a newer kind too, is shown as what the person's words about it are signed for.
-  if (step.type.startsWith("user.")) return askedOf({ type: step.type, data }) || step.type;
-  for (const field of ["question", "brief", "what"]) if (typeof data[field] === "string" && data[field]) return data[field] as string;
-  return step.type;
-};
-
-/** A step as a message that quotes it names it: a pull request by what the message is signed for (askedOf), without its title, which anyone may have written. */
-export const quotedText = (step: Pick<Step, "data" | "type">): string => (step.type === "pr" && askedOf({ type: step.type, data: step.data as Record<string, unknown> })) || stepText(step);
+/** A step as a line names it: one on a person, and a pull request, by what words about it are signed for (askedOf), on one line; any other by its title, as the inbox says it (`title`). */
+export const stepLine = (step: Pick<Step, "data" | "type">, title: unknown): string => askedOf({ type: step.type, data: step.data as Record<string, unknown> }).replace(/\s*\n\s*/g, " · ") || (typeof title === "string" && title) || step.type;
 
 export const memberName = (doc: Pick<DocumentResponse, "members">, id: string | undefined) => (id ? (doc.members.find((m) => m.id === id)?.firstName ?? id) : "nobody");
 export const agentOf = (doc: Pick<DocumentResponse, "agents">, id: string | undefined): Agent | undefined => (id ? doc.agents.find((a) => a.id === id) : undefined);

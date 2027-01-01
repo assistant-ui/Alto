@@ -33,7 +33,7 @@ import { SignedOut } from "./auth.ts";
 import { Refused, type BoardClient, type Identity } from "./client.ts";
 import { openedIn, position, saveOpenedIn, savePosition, sessionState } from "./config.ts";
 import type { BoardEvent, By, Message, Task } from "./protocol.ts";
-import { brief, clip, namesOf, quotedText, repeated, stepText, type Brief, type MessageContext, type Names } from "./text.ts";
+import { brief, clip, namesOf, repeated, stepLine, type Brief, type MessageContext, type Names } from "./text.ts";
 import { checksFor } from "./own.ts";
 import { answerOf, approvalReason, byAgent, checkAgentMessage, checkAnswer, checkEcho, checkMessage, checkOf, checkSessionMessage, delivered, inPerson, isYes, signedAnswers } from "./trust.ts";
 import { isUpdateRequired, updateLine, type UpdateRequiredData } from "./update.ts";
@@ -171,7 +171,7 @@ function repliesOf(board: Attached, reads: Reads) {
       const now = checks ? Date.now() : undefined;
       const messages = (key: string) => () => reads.conversation(key).then((c) => c.messages, () => undefined);
       const again = (what: string) => (now !== undefined ? delivered(`${board.prefix}|${what}`) : undefined);
-      const data = (event.data ?? {}) as { step?: string; outcome?: { by?: By }; message?: Message; teammate?: unknown };
+      const data = (event.data ?? {}) as { step?: string; title?: string; outcome?: { by?: By }; message?: Message; teammate?: unknown };
       // An outcome (an answer, a reply, a merge): which step it came in on, by number, and what that step asked.
       if (event.type === "step.outcome" && event.task) {
         const id = data.step;
@@ -189,7 +189,7 @@ function repliesOf(board: Attached, reads: Reads) {
         const said = checked?.verdict.ok && checked.words !== undefined ? answerSaid(s, checked.words) : undefined;
         const repeat = said ? again(`answer|${task!.key}#${s.id}|${signedAnswers(s.data).length}`) : undefined;
         return {
-          step: { n: i + 1, type: s.type, title: stepText(s), ...(typeof answer === "string" && answer && { answer }), ...(hostKept && { hostKept }) },
+          step: { n: i + 1, type: s.type, title: stepLine(s, data.title), ...(typeof answer === "string" && answer && { answer }), ...(hostKept && { hostKept }) },
           ...(checks && { checking: true }),
           ...(checked && { check: checkOf(checked.verdict), ...(s.outcome && { outcome: s.outcome }), ...(said && { answer: said }) }),
           ...(repeat && { repeat }),
@@ -227,7 +227,7 @@ function repliesOf(board: Attached, reads: Reads) {
         const task = await taskOf();
         const i = task?.steps.findIndex((s) => s.id === m.step!.id) ?? -1;
         const s = i >= 0 ? task!.steps[i]! : undefined;
-        if (s) step = { n: i + 1, type: s.type, title: quotedText(s), open: s.state === "open" || s.state === "doing" };
+        if (s) step = { n: i + 1, type: s.type, title: stepLine(s, m.step.title), open: s.state === "open" || s.state === "doing" };
       }
       if (m.replyTo && !known.has(m.replyTo)) {
         const conversation = await reads.conversation(key).catch(() => undefined);

@@ -47,8 +47,7 @@ export type Signature = SignedWords | LegacySignature;
  * approval's summary and, when it has one, its detail on the lines after (a tool approval's input), a choice's prompt
  * with each option (`<id>: <label>`, a line each), for any other step on a person, a newer kind too, its title, and for a
  * pull request its `owner/repo#n` alone: its title and state change by themselves. The CLI (text.ts
- * stepText) shows an ask, a review, a card and any newer kind by this; an approval by its summary alone and a choice by its
- * prompt and labels, shorter than what is signed.
+ * stepLine) names such a step by this too, on one line.
  */
 export function askedOf(step: { type: string; data: Record<string, unknown> }): string {
   const d = step.data;
