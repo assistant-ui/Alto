@@ -17,6 +17,7 @@ import { Sending } from "alto-ui/on-page-away";
 import { oneLine } from "alto-ui/one-line";
 import { pageStep, type Take } from "alto-ui/own-undo";
 import { keepScroll } from "alto-ui/places";
+import { stretch } from "alto-ui/rebase";
 import { RefusedWords } from "alto-ui/unsaved";
 import { useRefusedWords } from "alto-ui/use-refused-words";
 import { cloudTransport } from "@alto-os/sdk/statewire";
@@ -136,22 +137,34 @@ function Doc({ worker }: { worker: LiveWorker }) {
     // Not where an edit made here in the same draw has already put it in another block.
     if (to && to.id !== caret.id && (at ?? caret).id === caret.id) putCaret(to);
   });
-  /** Makes an edit that takes one of this page's back, or does it again, and answers what does the opposite. None: somebody else's change since stays. */
-  const takeBack = useEffectEvent((made: Step | Edit): ReturnType<Take> => {
+  /** Makes an edit that takes one of this page's back, or does it again, and answers what does the opposite. None: somebody else's change since stays. `to`: where the caret goes. */
+  const takeBack = useEffectEvent((made: Step | Edit, text?: string, to?: { id: string; at: number }): ReturnType<Take> => {
     if (!state || !canEdit) return false;
-    const edit = "from" in made ? fits(made, state) && made : undoEdit(made as Step, state);
+    const edit = "from" in made ? fits(made, state) && made : undoEdit(made as Step, state, text);
     if (!edit) return;
+    const at = caretNow();
+    const gone = at && edit.remove?.includes(at.id) ? at : undefined;
     flushSync(() => send(edit));
     const now = shown.current!;
-    const back = diff(now.order.flatMap((id) => now.blocks[id] ?? []), blocks);
+    // A block split again is joined by the same rule as the first time.
+    const split = text !== undefined && !edit.remove?.length && stepOf(blocks, edit);
+    const back = split || diff(now.order.flatMap((id) => now.blocks[id] ?? []), blocks);
     // A divider or a table came or went: what is typed next goes in the line that was it, or in the one after it.
     const [put] = edit.put ?? [];
     if (put && state.blocks[put.id] && (state.blocks[put.id]!.text === undefined) !== (now.blocks[put.id]?.text === undefined)) {
       const next = now.order.slice(now.order.indexOf(put.id)).find((id) => now.blocks[id]?.text !== undefined);
       gap.current = undefined;
       if (next) putCaret({ id: next, at: 0 });
+    } else if (gone) {
+      // Its line went: on in the one above, where its words came back to it, or at the end.
+      const above = state.blocks[state.order[state.order.indexOf(gone.id) - 1]!];
+      to = above?.text === undefined ? undefined : { id: above.id, at: stretch(above.text, now.blocks[above.id]?.text ?? "").from };
     }
-    return () => takeBack(back);
+    if (to) {
+      gap.current = undefined;
+      putCaret(to);
+    }
+    return (text) => takeBack(back, text, gone);
   });
   // A document with nothing in it yet starts with the name its file was given, in New say.
   const shown = useRef(state);
@@ -185,7 +198,8 @@ function Doc({ worker }: { worker: LiveWorker }) {
       return setProblem(errorText(e));
     }
     if (!Object.keys(edit).length) return;
-    if (step) pageStep(() => takeBack(step));
+    const split = step && "split" in step ? step.split : undefined;
+    if (step) pageStep((text) => takeBack(step, text), split && document.querySelector<HTMLElement>(`[data-doc-block="${split.id}"]`), split?.text);
     sending
       .add(commands.edit(edit))
       .then(
@@ -238,7 +252,7 @@ function Doc({ worker }: { worker: LiveWorker }) {
       onChange={(next) => {
         const edit = diff(blocks, next);
         // START has the same id for everyone: two who begin an empty document at once write in one block, each from nothing.
-        send({ ...edit, ...(!blocks.length && { from: START }) }, stepOf(blocks, edit));
+        send({ ...edit, ...(!blocks.length && { from: START }) }, stepOf(visible, edit));
       }}
       title={state.title}
       onTitleChange={(title) => send({ title: oneLine(title), titleFrom: state.title })}

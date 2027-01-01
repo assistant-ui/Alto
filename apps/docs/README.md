@@ -49,13 +49,13 @@ unchecked to-do. The first keeps its checked state, and the caret goes to the st
 In a code block, press Enter to start a new line or replace selected text with a line break.
 Blank lines stay in the file, including those at the end of the block.
 
-Cmd+Z or Ctrl+Z takes back what you did last, one step at a time until you reload: typing in any field, and deleting,
-moving, ticking or restyling a block, changing its kind, pasting a list, or deleting a table row or column.
-Press Shift too to do it again. Undo passes over a line split or added with Enter, a block added or duplicated from the
-menu, and a row or column added or moved.
+Cmd+Z or Ctrl+Z takes back what you did last, one step at a time until you reload: typing in any field, and adding,
+duplicating, deleting, moving, ticking or restyling a block, splitting one with Enter, changing its kind, pasting a
+list, or deleting a table row or column. Press Shift too to do it again. Undo passes over a row or column added or moved.
 
 Edits by others stay. If somebody changed the same kind, tick, style or place since, or Docs can no longer tell which
-cells go where, Undo leaves the document alone.
+cells go where, Undo leaves the document alone. An added block, or the lower half of a split one, stays once
+somebody else has written in it.
 
 Limits: the editor is Base's
 light stand-in, so marks are on a whole block, and there are no links or nested lists yet. A document
