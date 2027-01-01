@@ -15,7 +15,8 @@ export function byTags<T extends { name: string }>(text: string, tags: T[]): (st
   const names = [...new Map(tags.filter((t) => t.name).map((t) => [t.name, t])).values()].sort((a, b) => b.name.length - a.name.length);
   if (!names.length) return [text];
   const any = names.map((t) => t.name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|");
-  return text.split(new RegExp(`(?<![\\p{L}\\p{N}])(${any})(?![\\p{L}\\p{N}])`, "u")).map((part, i) => (i % 2 ? names.find((t) => t.name === part)! : part)).filter((part) => part !== "");
+  // A name ends before a letter of Korean, Japanese or Chinese, which is written right onto a word ("회의록을", "Planを").
+  return text.split(new RegExp(`(?<![\\p{L}\\p{N}])(${any})(?=$|[^\\p{L}\\p{N}]|[\\p{sc=Hang}\\p{sc=Hira}\\p{sc=Kana}\\p{sc=Han}])`, "u")).map((part, i) => (i % 2 ? names.find((t) => t.name === part)! : part)).filter((part) => part !== "");
 }
 
 const nameOf = (node: Node) => (node instanceof HTMLElement ? node.dataset.tag : undefined);
