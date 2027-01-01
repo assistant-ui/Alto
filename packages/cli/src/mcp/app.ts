@@ -821,11 +821,14 @@ async function runTools(command: string, span: Span, given: readonly string[], i
               sent = true;
               args.uploaded = await o.upload(places[0]!, uploads);
             }
+            // Whether it reads, and remembers a call's key, is the word of the file the call goes to, not of the first listed.
+            const itsOwn = async (file: McpFile): Promise<Tool> => (await toolsOf(file, o)).tools.find((x) => x.name === t.name) ?? { ...t, annotations: undefined, _meta: undefined };
             const once = async (file: McpFile & { name?: string }): Promise<Result> => {
-              const key = t._meta?.["alto/once"] === true ? onceKey() : undefined;
+              const its = await itsOwn(file);
+              const key = its._meta?.["alto/once"] === true ? onceKey() : undefined;
               if (key) o.before?.(file, { tool: t.name, args, once: key });
               // One of several files that is away holds the others' answers up for a while only.
-              const call = (given: Record<string, unknown>, first?: "ask" | "asked") => callOn(file, t, given, first ? { ...ctx.meta, "alto/first": first } : ctx.meta, across ? { ...o, wait: { ...o.wait, ms: LOOK_WAIT_MS } } : o, key);
+              const call = (given: Record<string, unknown>, first?: "ask" | "asked") => callOn(file, its, given, first ? { ...ctx.meta, "alto/first": first } : ctx.meta, across ? { ...o, wait: { ...o.wait, ms: LOOK_WAIT_MS } } : o, key);
               const answer = await (async () => {
                 if (!span.root || across || file.url === span.root.url) return call(args);
                 const asks = await call(args, "ask");
@@ -853,7 +856,7 @@ async function runTools(command: string, span: Span, given: readonly string[], i
               let result = await once(to.one);
               if (result.isError) refused ??= toolRefusal(result);
               else if (span.root && to.one !== span.root) {
-                if (t.annotations?.readOnlyHint !== true) await relayUp(result._meta?.["alto/relay"], { from: to.one.name ?? command, tool: t.name, args }, span.root, ctx.meta, io, o);
+                if ((await itsOwn(to.one)).annotations?.readOnlyHint !== true) await relayUp(result._meta?.["alto/relay"], { from: to.one.name ?? command, tool: t.name, args }, span.root, ctx.meta, io, o);
               } else if (span.root) {
                 const told = await relay(result._meta?.["alto/relay"], span.root!, tools, ctx.meta, o);
                 if (told.length) {
