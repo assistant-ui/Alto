@@ -137,7 +137,7 @@ import { keepCopy, type Copy } from "./kept-copy";
 import { usePrefs } from "./prefs";
 import { Settings } from "./settings";
 import { lists } from "./page-list";
-import { ancestors, laid, moveParents, type Listed, type Row } from "./page-tree";
+import { ancestors, keptOrder, laid, moveParents, type Listed, type Row } from "./page-tree";
 import { reach } from "./reach";
 import { unsaved } from "../../shared/sandbox/code-field";
 import { Example, type Ran } from "./example";
@@ -509,10 +509,17 @@ function LinkForm({ href, pages, onSet }: { href?: string; pages: Listed[]; onSe
 /**
  * The person's pages for a list of them: what was listed last on this device at once, and read again whenever `reload`
  * is called (as the list is shown). `rows`: as a list draws them. `failed`: why they couldn't be read, while there are none to show.
+ * `hold`: while a list to press is open, its pages stay in the order it showed them first, so no row moves under a press.
  */
-function usePages() {
+function usePages(hold: boolean) {
   const now = useSyncExternalStore(lists.on, lists.now);
-  return useMemo(() => ({ ...now, rows: laid(now), reload: lists.reload }), [now]);
+  const [held, setHeld] = useState<Listed[]>();
+  const first = now.order ?? now.pages;
+  if (hold ? !held && first?.length : held) setHeld(hold ? first : undefined);
+  return useMemo(() => {
+    const order = hold && held ? keptOrder(now.pages, held) : now.order;
+    return { ...now, order, rows: laid({ pages: now.pages, order }), reload: lists.reload };
+  }, [now, hold, held]);
 }
 
 /** A page's icon as it is said: its emoji, or its glyph's name. */
@@ -580,30 +587,17 @@ function MoveParents({ rows, page, move }: { rows: Row[]; page: Listed; move: (p
  * its own title, icon and menu as its page answers; pins and the tree wait for all of them.
  */
 function PageList({ here, onMake, onChange, say }: { here: string; onMake: (edit: Edit) => void; onChange: (actor: string, edit: Edit) => Promise<unknown>; say: (text: string, problem?: boolean) => void }) {
-  const { pages, rows, order, failed, reload } = usePages();
+  // Moving a row in the DOM takes its open menu out of the browser's top layer. Sort after it closes, but keep the actions current.
+  const [atMenu, setAtMenu] = useState<string>();
+  const { pages, rows, failed, reload } = usePages(!!atMenu);
   useEffect(reload, [reload]);
   useEffect(() => onPageBack(lists.refresh), []);
   // Even adding at the end moves every row up on a phone, where the sheet grows from the bottom.
   const [pressed, setPressed] = useState<Row[]>();
   const release = () => setPressed(undefined);
   if (pressed && !pages) release();
-  // Moving a row in the DOM takes its open menu out of the browser's top layer. Sort after it closes, but keep the actions current.
-  const [atMenu, setAtMenu] = useState<{ actor: string; order: Listed[] }>();
-  let shown = pressed ?? rows;
-  if (atMenu && !pressed) {
-    const current = new Map(pages?.map((p) => [p.file.actor ?? p.file.address, p]));
-    if (!current.has(atMenu.actor)) setAtMenu(undefined);
-    else {
-      const held: Listed[] = [];
-      for (const p of atMenu.order) {
-        const key = p.file.actor ?? p.file.address;
-        const latest = current.get(key);
-        if (latest) held.push({ ...p, file: latest.file });
-        current.delete(key);
-      }
-      shown = laid({ pages, order: [...held, ...current.values()] });
-    }
-  }
+  if (atMenu && !pages?.some((p) => p.file.actor === atMenu)) setAtMenu(undefined);
+  const shown = pressed ?? rows;
   if (!pages && failed)
     return (
       <div className="alone page-list-none" role="alert">
@@ -619,9 +613,7 @@ function PageList({ here, onMake, onChange, say }: { here: string; onMake: (edit
       align="end"
       width={200}
       trigger={<IconButton icon={MoreHorizontalIcon} label="More" />}
-      onOpenChange={(open) =>
-        setAtMenu(open ? { actor: p.file.actor!, order: order ?? pages! } : undefined)
-      }
+      onOpenChange={(open) => setAtMenu(open ? p.file.actor : undefined)}
     >
       <Item icon={PinIcon} onSelect={() => change(p, { pinned: !p.pinned })}>
         {p.pinned ? "Unpin" : "Pin"}
@@ -1535,7 +1527,8 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
     if (made && state.blocks[made]) setMade(undefined);
   }, [made, state.blocks]);
   /** The person's pages, for the menu's Pages: read again each time the menu opens. */
-  const listed = usePages();
+  const [paging, setPaging] = useState(false);
+  const listed = usePages(paging || linking);
   // A page inside another names the pages it is inside: they are read again as it opens, so the names are as they are now.
   useEffect(() => {
     if (state.parent) listed.reload();
@@ -2388,6 +2381,7 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
             refocus={() => next.current ?? back.refocus()}
             onOpenChange={(open) => {
               back.onOpenChange(open);
+              setPaging(open);
               if (open) (next.current = null), listed.reload();
             }}
             trigger={
