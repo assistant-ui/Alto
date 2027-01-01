@@ -759,12 +759,13 @@ function partsOf(address: string): { handle: string; names: string[] } | undefin
 }
 
 /**
- * The files an address may lead a person to, the one that is there now, else those that had it before they were renamed,
- * moved or handed over, the last first. `under`: what follows a file's address may be a page of its app, as a program finds
- * it there ("…/TraceHub/t/ada/plans/1f", atAddress), which each says as `page` ("/t/ada/plans/1f"). Of the starts of the
- * address that a file has or had, the longest counts alone: "…/plan/notes" is where notes was, not a page of the file
- * that took the name of its folder. Only for a person who opens it, in Alto or with its command line, once their role in
- * that very file is checked: an agent's token and git name an address for the file that is there now.
+ * Every file an address may lead a person to: the one that is there now, and those that had it before they were renamed,
+ * moved or handed over, the last first. It is the first of them that they have a role in, which the caller looks up for
+ * each: none is left out for another here, where nobody knows yet which they may hear of. `under`: what follows a file's
+ * address may be a page of its app, as a program finds it there ("…/TraceHub/t/ada/plans/1f", atAddress), which each says
+ * as `page` ("/t/ada/plans/1f"). A longer start of the address that a file had goes first: "…/plan/notes" is where notes
+ * was, before it is a page of the file that took the name of its folder. Only for a person who opens it, in Alto or with
+ * its command line: an agent's token and git name an address for the file that is there now.
  */
 export async function filesToOpenAt(exports: CloudExports, address: string, under: boolean): Promise<{ app: string; id: string; ref: LiveWorkerRef; page?: string }[]> {
   const at = partsOf(address);
@@ -779,7 +780,5 @@ export async function filesToOpenAt(exports: CloudExports, address: string, unde
   // The starts longer than the one of the file there now, the longest first.
   const ends = Array.from({ length: Math.min(now?.rest.length ?? at.names.length, under ? 1 + MOVED.under : 1) }, (_, i) => at.names.length - i);
   const were: { app: string; id: string }[][] = await Promise.all(ends.map((end) => drive.movedFrom(at.names.slice(0, end))));
-  const longest = were.findIndex((files) => files.length);
-  if (longest >= 0) return were[longest]!.flatMap((file) => opening(file, at.names.slice(ends[longest])));
-  return now && (under || !now.rest.length) ? opening(now, now.rest) : [];
+  return [...were.flatMap((files, i) => files.flatMap((file) => opening(file, at.names.slice(ends[i])))), ...(now && (under || !now.rest.length) ? opening(now, now.rest) : [])];
 }
