@@ -266,10 +266,10 @@ export const peopleComing = (read: PeopleRead): boolean => read.ended === undefi
 /**
  * The file a path names (/<handle>/<folders>/<name>), for someone who may open it. Throws CloudError "not-found".
  * `hash`: the newest build of its app the cloud holds, as latestCloudBundle says it: so it needn't be asked whether it
- * holds that one (ensureUploaded).
+ * holds that one (ensureUploaded). `under`: the path may go on past the file, and `page` is that rest: the app's page.
  */
-export async function resolvePath(path: string): Promise<{ app: string; id: string; role: string; hash?: string }> {
-  const at = await cloudJson<{ app: string; id: string; role: string; hash?: string }>(`/path?p=${encodeURIComponent(path)}`);
+export async function resolvePath(path: string, under = false): Promise<{ app: string; id: string; role: string; hash?: string; page?: string }> {
+  const at = await cloudJson<{ app: string; id: string; role: string; hash?: string; page?: string }>(`/path?p=${encodeURIComponent(path)}${under ? "&under=1" : ""}`);
   if (at.hash) noteUploaded(at.app, at.hash);
   return at;
 }

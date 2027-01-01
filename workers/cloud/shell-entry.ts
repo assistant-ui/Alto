@@ -29,7 +29,7 @@ import { mintRoute, publishRoute } from "./apps/publishing/routes";
 import { connectionsRoute } from "./integrations/connections/routes";
 import { MAX_UPLOAD_BYTES, SECRETS_TOO_BIG } from "./apps/deployment/secrets";
 import { fromBase64 } from "../../packages/app-bundle/src/swbn/keys";
-import { ROOT, fileAtAddress, filesOnceAt } from "./files/drive/tree";
+import { ROOT, filesToOpenAt } from "./files/drive/tree";
 import { filePeople } from "./files/drive/people";
 import { filesAsTheyCome, listFiles } from "./files/drive/list";
 import { homeWrites } from "./files/drive/home-layout";
@@ -498,12 +498,12 @@ export class ShellEntry extends WorkerEntrypoint<Env> {
 
   /**
    * A file's address, /<owner's handle>/<folders>/<name>[.<extension>]: the file
-   * it names, for someone who may open it. Anyone else gets the same 404 as for a path that names nothing.
+   * it names, for someone who may open it. Anyone else gets the same 404 as for a path that names nothing. `under`: also with
+   * a page of its app after it, which the answer says as `page`.
    */
-  async #resolvePath(p: string, user: string): Promise<Response> {
+  async #resolvePath(p: string, user: string, under = false): Promise<Response> {
     const none = () => fail("not-found", "Nothing at that address, or it isn't shared with you.", 404);
-    const now = await fileAtAddress(this.ctx.exports, p);
-    const hits = now ? [{ ...now.hit, ref: now.ref }] : await filesOnceAt(this.ctx.exports, p);
+    const hits = await filesToOpenAt(this.ctx.exports, p, under);
     // All at once: how long it takes doesn't say how many there were.
     const found = await Promise.all(
       hits.map(async (hit) => {
@@ -515,7 +515,7 @@ export class ShellEntry extends WorkerEntrypoint<Env> {
     const at = found.find((f) => f !== undefined);
     if (!at) return none();
     // Drive keeps the DID the file was made under; devices know its app by its newest (did-alias.ts).
-    return json({ app: await publicDid(this.ctx.exports, at.hit.app), id: at.hit.id, role: at.role, ...(at.latest ? { hash: at.latest.bundleHash } : {}) });
+    return json({ app: await publicDid(this.ctx.exports, at.hit.app), id: at.hit.id, role: at.role, ...(at.latest ? { hash: at.latest.bundleHash } : {}), ...(at.hit.page && { page: at.hit.page }) });
   }
 
   /**
@@ -931,7 +931,7 @@ export class ShellEntry extends WorkerEntrypoint<Env> {
     // /cli/mint/sign-parts: the same for a build over the cap, in parts. /cli/mint/sign-secrets: a secrets upload's payload.
     if (path === "/cli/mint/call" || path === "/cli/mint/deploy" || path === "/cli/mint/sign" || path === "/cli/mint/sign-parts" || path === "/cli/mint/sign-secrets") return mintRoute(request, path, user, this);
     // A file's address: the page's, or a CLI's on its device login (the Board CLI's board attach).
-    if ((path === "/path" || path === "/cli/path") && request.method === "GET") return this.#resolvePath(new URL(request.url).searchParams.get("p") ?? "", user);
+    if ((path === "/path" || path === "/cli/path") && request.method === "GET") return this.#resolvePath(url.searchParams.get("p") ?? "", user, url.searchParams.get("under") === "1");
     // The person's file tree (workers/cloud/files/drive/tree.ts): the page's, or a CLI's on their device login.
     const drive = path === "/drive" || path.startsWith("/drive/") ? path : path === "/cli/drive" || path.startsWith("/cli/drive/") ? path.slice(4) : undefined;
     if (drive) return this.#drive(request, drive, user);

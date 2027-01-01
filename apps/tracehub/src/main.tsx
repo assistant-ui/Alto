@@ -2,6 +2,7 @@
 // a trajectory and drawn with its transcript (@assistant-ui/trajectory), as Tracelake draws one. The host is the file's LiveWorker (backend/index.ts); the tracehub CLI uploads to the file's address.
 // The app serves that CLI (manifest alto.cli, cli/vite.config.ts), and the page shows the line that installs it.
 // Drawn with alto-ui, as nomOS and the Board are. Addresses: #/<owner>/<repo> and #/<owner>/<repo>/<trace id>.
+// The CLI writes a trace's into commits as the host answers it, /t/<owner>/<repo>/<trace id>, and that opens the same page.
 import { AppName } from "alto-ui/app-name";
 import "./styles.css";
 import { alto, type LiveWorker } from "@alto-os/sdk";
@@ -41,6 +42,14 @@ const place = (): Place => {
   const [owner, repo, trace] = location.hash.replace(/^#\/?/, "").split("/").map(decodeURIComponent);
   return { ...(owner && repo ? { owner, repo } : {}), ...(owner && repo && trace ? { trace } : {}) };
 };
+/** Goes from a trace's link in a commit to its page here. */
+const fromLink = () => {
+  const [, trace] = /^\/t(\/[^/]+\/[^/]+\/[^/]+?)(?:\.json)?\/?$/.exec(location.pathname) ?? [];
+  if (trace) history.replaceState(history.state, "", `/#${trace}`);
+};
+// Before the page looks where it is (usePlace).
+addEventListener("popstate", fromLink);
+fromLink();
 // Alto's shell moves the page with pushState and a popstate, a link with a hashchange: either is a new place.
 const usePlace = () =>
   useSyncExternalStore(

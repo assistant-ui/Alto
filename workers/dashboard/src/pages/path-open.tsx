@@ -31,7 +31,9 @@ function decodedOnce(path: string): string | undefined {
 // The host resolves it for the signed-in person: only someone the file is shared with (or its owner) gets an
 // answer; anyone else gets the same "nothing here" as for a path that names nothing. The file then opens like
 // a share link without a key (/a/<DID>/<id>?h=<build>): ShareOpen gets the app if this device lacks it, makes
-// the live file and opens it in a tab. The path is only an address: rename or move the file and it changes.
+// the live file and opens it in a tab. What follows a file's address there is the app's page too, without the "/-" the
+// address bar has before one: a program finds it there, and writes such links (TraceHub's in commits). The path is
+// only an address: rename or move the file and it changes.
 // A handle alone is the person's page.
 export function PathOpen() {
   const { pathname, search, hash } = useLocation();
@@ -64,16 +66,17 @@ export function PathOpen() {
     let dead = false;
     // An address encoded twice (the shell's own URLs were, for a while): the address it was meant to be.
     const once = /%25[0-9a-f]{2}/i.test(at) ? decodedOnce(at) : undefined;
-    resolvePath(at)
-      .catch((e: unknown) => (once && e instanceof CloudError && e.code === "not-found" ? resolvePath(once) : Promise.reject(e)))
+    resolvePath(at, !page)
+      .catch((e: unknown) => (once && e instanceof CloudError && e.code === "not-found" ? resolvePath(once, !page) : Promise.reject(e)))
       .then(
         (f) => {
           if (dead) return;
-          noteOpened(at, { did: f.app, actor: f.id });
+          // Started again at once, the file would be on another page than this one.
+          if (!f.page) noteOpened(at, { did: f.app, actor: f.id });
           again.current?.opens(f.id);
           // The file is theirs to open, and every call to it goes with the app's token: asked for while the app is got.
           void appToken(f.app).catch(() => {});
-          navigate(`/a/${encodeURIComponent(f.app)}/${encodeURIComponent(f.id)}${f.hash ? `?h=${f.hash}` : ""}`, { replace: true, state: { address: true, page: startPage, asked: { app: f.app, id: f.id, at: Date.now() } } });
+          navigate(`/a/${encodeURIComponent(f.app)}/${encodeURIComponent(f.id)}${f.hash ? `?h=${f.hash}` : ""}`, { replace: true, state: { address: true, page: f.page ? cleanAppPath(`${f.page}${rest}${hash}`) : startPage, asked: { app: f.app, id: f.id, at: Date.now() } } });
         },
         async (e: unknown) => {
           const lost = e instanceof CloudError && e.code === "not-found" ? await lostAt(at) : undefined;
@@ -87,7 +90,7 @@ export function PathOpen() {
     return () => {
       dead = true;
     };
-  }, [address, account.status, at, startPage, navigate, attempt]);
+  }, [address, account.status, at, page, rest, hash, startPage, navigate, attempt]);
 
   if (tab) return <AppRoute tab={tab} />;
   const person = handleAt(pathname);

@@ -35,7 +35,7 @@ const DRIVE_LIMITS = {
 
 /**
  * Whoever is on a file still gets there by an address it had before, while no other file has it (ShellEntry #resolvePath);
- * nobody and nothing else does, git at a file open to the web and agents among them (filesOnceAt). Of files that had the
+ * nobody and nothing else does, git at a file open to the web and agents among them (filesToOpenAt). Of files that had the
  * same one, by the last that person may open. What is remembered is each time a file left its address
  * (`was_file`), and each time a folder's path became another, once for all that is in it (`was_folder`). Through such a step
  * a file is found only when it was in that folder at that place as the step was made: so both keep since when a file, and
@@ -49,7 +49,7 @@ const DRIVE_LIMITS = {
  * other file or folder of theirs comes to be there, or git and agents set up for that file would bring theirs what is meant
  * for it. One that was there before under its own name, "plan.md" beside "plan", keeps that.
  */
-const MOVED = { perFile: 5, files: 500, folders: 500, perPath: 10, steps: 200, byApp: { perFile: 3, files: 500, stoodMs: 10 * 60_000, sharedMs: 60_000 } };
+const MOVED = { perFile: 5, files: 500, folders: 500, perPath: 10, steps: 200, under: 8, byApp: { perFile: 3, files: 500, stoodMs: 10 * 60_000, sharedMs: 60_000 } };
 /** That a file left its address (`was_file`): `path` lowercased. */
 export type Departure = { path: string; since: string; at: number; app: string; id: string };
 
@@ -759,16 +759,26 @@ function partsOf(address: string): { handle: string; names: string[] } | undefin
 }
 
 /**
- * The files that had this address before they were renamed, moved or handed over, the last first, where fileAtAddress finds
- * none. Only for a person who opens it, in Alto or with its command line, once their role in that very file is checked: an
- * agent's token and git name an address for the file that is there now.
+ * The files an address may lead a person to, the one that is there now, else those that had it before they were renamed,
+ * moved or handed over, the last first. `under`: what follows a file's address may be a page of its app, as a program finds
+ * it there ("…/TraceHub/t/ada/plans/1f", atAddress), which each says as `page` ("/t/ada/plans/1f"). Only for a person who
+ * opens it, in Alto or with its command line, once their role in that very file is checked: an agent's token and git name an
+ * address for the file that is there now.
  */
-export async function filesOnceAt(exports: CloudExports, address: string): Promise<{ app: string; id: string; ref: LiveWorkerRef }[]> {
+export async function filesToOpenAt(exports: CloudExports, address: string, under: boolean): Promise<{ app: string; id: string; ref: LiveWorkerRef; page?: string }[]> {
   const at = partsOf(address);
   const owner = at ? await exports.Directory.getByName("all").userOf(at.handle, true) : null;
-  const were = owner ? await exports.Drive.getByName(owner).movedFrom(at!.names) : [];
-  return were.flatMap((was) => {
-    const ref = parseLiveWorkerId(was.id);
-    return ref ? [{ ...was, ref }] : [];
-  });
+  if (!at || !owner) return [];
+  const drive = exports.Drive.getByName(owner);
+  const opening = (file: { app: string; id: string }, rest: string[]) => {
+    const ref = parseLiveWorkerId(file.id);
+    return ref ? [{ app: file.app, id: file.id, ref, ...(rest.length && { page: `/${rest.map(encodeURIComponent).join("/")}` }) }] : [];
+  };
+  const now = await drive.locate(at.names);
+  if (now && (under || !now.rest.length)) return opening(now, now.rest);
+  // The longest start of it that a file had.
+  const ends = Array.from({ length: under ? Math.min(at.names.length, 1 + MOVED.under) : 1 }, (_, i) => at.names.length - i);
+  const were: { app: string; id: string }[][] = await Promise.all(ends.map((end) => drive.movedFrom(at.names.slice(0, end))));
+  const longest = were.findIndex((files) => files.length);
+  return (were[longest] ?? []).flatMap((file) => opening(file, at.names.slice(ends[longest])));
 }
