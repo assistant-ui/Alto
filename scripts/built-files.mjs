@@ -18,7 +18,7 @@ import { createHash, createHmac } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
 import { extname, join } from "node:path";
 import { HASHED_FILE } from "../workers/dashboard/built-files.ts";
-import { readJsonc } from "./deploy/jsonc.mjs";
+import dashboard from "../workers/dashboard/cloudflare.config.ts";
 
 const BUCKET = "alto-built-files";
 const INDEX = "index.json";
@@ -120,8 +120,7 @@ if (import.meta.main) {
     if (command !== "remove" || more.length) throw new Error("built-files: node scripts/built-files.mjs remove <file>, one at a time.");
     const token = process.env.ALTO_BUILT_FILES_R2_TOKEN;
     if (!token) throw new Error("built-files: set ALTO_BUILT_FILES_R2_TOKEN.");
-    const config = join(import.meta.dirname, "../workers/dashboard/wrangler.jsonc");
-    await removeBuiltFile(await builtFilesBucket(token, process.env.CLOUDFLARE_ACCOUNT_ID ?? readJsonc(readFileSync(config, "utf8"), config).account_id), key);
+    await removeBuiltFile(await builtFilesBucket(token, dashboard.accountId), key);
   } catch (e) {
     console.error(e.message);
     process.exitCode = 1;

@@ -131,7 +131,7 @@ export const NO_ASK = no("no-ask", "Nobody is asking you to take this file over 
 export const NOT_ASKED = no("not-asked", "They aren't being asked any more.", 404);
 export const NOT_LEFT = no("no-ask", "This file isn't waiting for your answer any more.", 404);
 export const STILL = no("busy", "Something is still being done in this file. Try again in a moment.", 503);
-/** Whether files can be handed over in this cloud (wrangler.jsonc). Off, none changes hands, one that was accepted before neither (AppRunner #takeOver). */
+/** Whether files can be handed over in this cloud (cloudflare.config.ts). Off, none changes hands, one that was accepted before neither (AppRunner #takeOver). */
 export const handOverOn = (env: Pick<Env, "ALTO_HAND_OVER">): boolean => env.ALTO_HAND_OVER === "1";
 export const OFF = no("off", "Files can't be handed over right now.", 404);
 

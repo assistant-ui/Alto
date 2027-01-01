@@ -1487,7 +1487,7 @@ async function sessionToken(exports: CloudExports, owner: string, host: string, 
 }
 
 /**
- * Whether `user` may connect a computer: ALTO_HOST_OWNERS (wrangler.jsonc), accounts' ids with spaces between, or "*" for
+ * Whether `user` may connect a computer: ALTO_HOST_OWNERS (cloudflare.config.ts), accounts' ids with spaces between, or "*" for
  * everyone; nobody without it. A host checks who signed each start and each word to an agent (UPDATE), but an agent there
  * can do all that its user on that computer can, so each account is let in by name (Simon). One connected before stays.
  */
@@ -1496,7 +1496,7 @@ export const mayAddHost = (env: { ALTO_HOST_OWNERS?: string }, user: string): bo
   return owners.includes("*") || owners.includes(user);
 };
 
-/** Whether a switch in wrangler.jsonc is on for `user`: `list` has accounts' ids with spaces between, or "*" for everyone; nobody without it. */
+/** Whether a switch in cloudflare.config.ts is on for `user`: `list` has accounts' ids with spaces between, or "*" for everyone; nobody without it. */
 export const named = (list: string | undefined, user: string): boolean => {
   const on = (list ?? "").split(/\s+/);
   return user !== "" && (on.includes("*") || on.includes(user));

@@ -22,16 +22,14 @@
 // below). When main moved on, or a newer commit is live (a deploy by hand beside the runner, or a late one, say), it stops: exit 0 ("superseded"), as the newer commit's deploy follows; but 3 when that's found after this
 // one's cloud or sandbox deployed: whoever ran this deploys main again.
 //
-// Each step has one deadline, 4 minutes (a hung wrangler or build fails it, its parts' process groups killed, as they
+// Each step has one deadline, 4 minutes (a hung cf command or build fails it, its parts' process groups killed, as they
 // are when this is stopped), each part's
 // output prints whole as it ends (grouped when GITHUB_ACTIONS is set), and the last line is a JSON summary:
 //   deploy.mjs: {"step":"deploy","ms":…,"parts":{"cloud":{"ms":…,"skipped":true},…},"superseded":false}
 import { spawn, execFileSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { readJsonc } from "./deploy/jsonc.mjs";
 import { NETWORK_EXIT } from "./deploy/network.mjs";
-import { promoteDashboard } from "./deploy/promote.mjs";
 
 const [step, dirArg] = process.argv.slice(2);
 if (!["build", "pack", "sign", "deploy"].includes(step) || !dirArg) {
@@ -48,7 +46,6 @@ const gh = process.env.GITHUB_ACTIONS === "true";
 const started = Date.now();
 /** The commit's time: the CLI's release build and the dashboard version's tag. */
 const time = execFileSync("git", ["log", "-1", "--format=%ct"], { encoding: "utf8" }).trim();
-// node_modules/.bin first, as a pnpm script has it: deploy-worker.mjs runs wrangler, and is run by node itself.
 // The live site's CLI release: a CLI that packs the same keeps it (site.mjs), so the dashboard's files stay as they were.
 const ALTO_CLI_LIVE_URL = "https://alto-os.com/alto-cli.json?names=alto-cli";
 const env = { ...process.env, PATH: `${resolve("node_modules/.bin")}:${process.env.PATH}`, ALTO_CLI_BUILD: time, ALTO_DEPLOY_TIME: time, ALTO_CLI_LIVE_URL };
@@ -85,7 +82,7 @@ function part(label, cmd, args) {
       running.delete(child.pid);
       const ms = Date.now() - start;
       const ok = code === 0 && !timedOut;
-      // What a failed part started may still run (a wrangler, uploading): ended, so it writes nothing under the next try.
+      // What a failed part started may still run (a cf upload): ended, so it writes nothing under the next try.
       if (!ok) {
         try {
           process.kill(-child.pid, "SIGKILL");
@@ -108,10 +105,9 @@ async function parts(list) {
   return { ok: results.every((r) => r.ok), parts: Object.fromEntries(results.map((r) => [r.label, { ms: r.ms, skipped: r.skipped }])), errors: results.filter((r) => !r.ok).map((r) => r.error), failed: results.filter((r) => !r.ok) };
 }
 
-/** Cloudflare's API for the Worker a wrangler config names: GET `path` under its script. */
-function scriptApi(configPath) {
-  const config = readJsonc(readFileSync(configPath, "utf8"), configPath);
-  const account = process.env.CLOUDFLARE_ACCOUNT_ID ?? config.account_id;
+/** Cloudflare's API for the Worker a config names: GET `path` under its script. */
+function scriptApi(config) {
+  const account = config.account_id;
   return async (path) => {
     const res = await fetch(`https://api.cloudflare.com/client/v4/accounts/${account}/workers/scripts/${config.name}/${path}`, { headers: { authorization: `Bearer ${process.env.CLOUDFLARE_API_TOKEN}` }, signal: AbortSignal.timeout(15_000) });
     const body = await res.json();
@@ -120,8 +116,8 @@ function scriptApi(configPath) {
   };
 }
 /** The Worker's one live version's id; undefined when its deployment splits traffic. */
-async function liveVersionId(configPath) {
-  const [deployment] = (await scriptApi(configPath)("deployments")).deployments;
+async function liveVersionId(config) {
+  const [deployment] = (await scriptApi(config)("deployments")).deployments;
   return deployment?.versions.length === 1 ? deployment.versions[0].version_id : undefined;
 }
 /** Each dashboard version read so far, by id: a version's tag and message never change. */
@@ -131,11 +127,11 @@ const read = new Map();
  * is live, then that version, unless it was read before (the second look, right before the promote, is one call then).
  */
 async function live() {
-  const configPath = "workers/dashboard/wrangler.jsonc";
-  const id = await liveVersionId(configPath);
+  const [config] = DASHBOARD_CONFIGS;
+  const id = await liveVersionId(config);
   if (!id) return {};
   if (!read.has(id)) {
-    const annotations = (await scriptApi(configPath)(`versions/${id}`)).annotations ?? {};
+    const annotations = (await scriptApi(config)(`versions/${id}`)).annotations ?? {};
     read.set(id, { time: Number(annotations["workers/tag"]) || 0, sha: annotations["workers/message"] });
   }
   return read.get(id);
@@ -219,9 +215,13 @@ if (step === "sign") {
   finish({ parts: r.parts, errors: r.errors }, r.ok ? 0 : 1);
 }
 
+// Signing runs without installed dependencies.
+const { dashboardConfigs, promoteDashboard } = await import("./deploy/promote.mjs");
+
+const DASHBOARD_CONFIGS = await dashboardConfigs();
 const uploads = () => [
-  ["cloud upload", "node", ["scripts/deploy-worker.mjs", "workers/cloud/wrangler.jsonc", "upload", plan("cloud")]],
-  ["sandbox upload", "node", ["scripts/deploy-worker.mjs", "workers/sandbox/wrangler.jsonc", "upload", plan("sandbox")]],
+  ["cloud upload", "node", ["scripts/deploy-worker.mjs", "workers/cloud", "upload", plan("cloud")]],
+  ["sandbox upload", "node", ["scripts/deploy-worker.mjs", "workers/sandbox", "upload", plan("sandbox")]],
   ["dashboard upload", "node", ["scripts/deploy-dashboard.mjs", "upload", versions, "--cli", cli]],
 ];
 
@@ -277,8 +277,8 @@ if (step === "deploy") {
 /** Cloud and sandbox live, then (main and the live dashboard checked again) the dashboard. */
 async function promoteAll(uploaded) {
   const w = await parts([
-    ["cloud", "node", ["scripts/deploy-worker.mjs", "workers/cloud/wrangler.jsonc", "promote", plan("cloud")]],
-    ["sandbox", "node", ["scripts/deploy-worker.mjs", "workers/sandbox/wrangler.jsonc", "promote", plan("sandbox")]],
+    ["cloud", "node", ["scripts/deploy-worker.mjs", "workers/cloud", "promote", plan("cloud")]],
+    ["sandbox", "node", ["scripts/deploy-worker.mjs", "workers/sandbox", "promote", plan("sandbox")]],
   ]);
   const all = { ...uploaded, ...w.parts };
   if (!w.ok) {
@@ -297,7 +297,7 @@ async function promoteAll(uploaded) {
   }
   // Here, not as a part of its own: a process more, and a connection to Cloudflare's API more, are ~0.3 s.
   const start = Date.now();
-  const error = await promoteDashboard(versions).then(() => undefined, (e) => e.message);
+  const error = await promoteDashboard(DASHBOARD_CONFIGS, versions).then(() => undefined, (e) => e.message);
   const ms = Date.now() - start;
   const head = `dashboard promote: ${error ? `failed (${error})` : "done"} in ${(ms / 1000).toFixed(1)}s`;
   console.log(gh && error ? `::error::${head}` : `--- ${head}`);

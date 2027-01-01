@@ -4,9 +4,7 @@
 // version further back. The next push deploys main again, so take the bad commit back there (git revert) before that.
 //   nomos secret run ALTO_DEPLOY_CLOUDFLARE_TOKEN:CLOUDFLARE_API_TOKEN -- node scripts/back.mjs        says what it would do
 //   nomos secret run ALTO_DEPLOY_CLOUDFLARE_TOKEN:CLOUDFLARE_API_TOKEN -- node scripts/back.mjs --go   does it
-import { readFileSync } from "node:fs";
-import { readJsonc } from "./deploy/jsonc.mjs";
-import { DASHBOARD_CONFIGS as CONFIGS, promote } from "./deploy/promote.mjs";
+import { dashboardConfigs, promote } from "./deploy/promote.mjs";
 
 const go = process.argv[2] === "--go";
 const token = process.env.CLOUDFLARE_API_TOKEN;
@@ -21,9 +19,9 @@ if (runner?.running) stop(`${runner.running.sha.slice(0, 8)} is being deployed a
 
 /** The dashboards Worker `config` had live, by commit, the live one first: { id, sha, time } each. */
 async function history(config) {
-  const { name, account_id } = readJsonc(readFileSync(config, "utf8"), config);
+  const { name, account_id } = config;
   const api = async (path) => {
-    const res = await fetch(`https://api.cloudflare.com/client/v4/accounts/${process.env.CLOUDFLARE_ACCOUNT_ID ?? account_id}/workers/scripts/${name}/${path}`, { headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(15_000) });
+    const res = await fetch(`https://api.cloudflare.com/client/v4/accounts/${account_id}/workers/scripts/${name}/${path}`, { headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(15_000) });
     const body = await res.json();
     if (!body.success) throw new Error(`${name} ${path}: ${res.status} ${JSON.stringify(body.errors)}`);
     return body.result;
@@ -38,6 +36,7 @@ async function history(config) {
   return all.filter((v) => v.sha && v.time);
 }
 
+const CONFIGS = await dashboardConfigs();
 const each = await Promise.all(CONFIGS.map(history)).catch((e) => stop(e.message));
 // One commit for both, older than the newer of the two that are live: run again after only one Worker went back, it
 // takes the other there too.

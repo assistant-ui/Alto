@@ -3,7 +3,8 @@ dist
 *.log
 .DS_Store
 .wrangler
-# wrangler dev's secrets (scripts/vapid-key.mjs --dev writes the cloud's).
+.cloudflare
+# cf dev's secrets (scripts/vapid-key.mjs --dev writes the cloud's).
 .dev.vars
 .alto-token
 .appos-token
@@ -14,7 +15,6 @@ apps/code/public/vscode/
 apps/code/linux-source/
 # The terminal's distro image, built by `node apps/code/linux/image.ts apps/code/linux.json`.
 apps/code/public/linux/
-# A wrangler deploy --dry-run bundle (--outdir resolves beside the Worker's wrangler.jsonc, so at any depth).
 cloud-out/
 # An app's server secrets for `alto secrets`: never committed.
 apps/*/.env

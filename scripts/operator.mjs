@@ -4,12 +4,12 @@
 // object the cloud has. `local`: to the cloud `pnpm dev` runs here instead.
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
-import { readJsonc } from "./deploy/jsonc.mjs";
+import { dirname, join, resolve } from "node:path";
+import cloudConfig from "../workers/cloud/cloudflare.config.ts";
 
 export async function operator({ local }) {
   const token = process.env.CLOUDFLARE_API_TOKEN;
@@ -18,7 +18,7 @@ export async function operator({ local }) {
     process.exit(2);
   }
   const root = join(import.meta.dirname, "..");
-  const cloud = readJsonc(readFileSync(join(root, "workers/cloud/wrangler.jsonc"), "utf8"));
+  const { accountId, worker: cloud } = cloudConfig;
   const port = await new Promise((resolve) => {
     const s = createServer().listen(0, "127.0.0.1", () => {
       const { port } = s.address();
@@ -33,8 +33,8 @@ export async function operator({ local }) {
     JSON.stringify({
       name: "alto-operator-bridge",
       main: "bridge.js",
-      compatibility_date: cloud.compatibility_date,
-      account_id: cloud.account_id,
+      compatibility_date: cloud.compatibilityDate,
+      account_id: accountId,
       vars: { KEY: key },
       services: [{ binding: "OPERATOR", service: cloud.name, entrypoint: "Operator", ...(local ? {} : { remote: true }) }],
     }),
@@ -75,13 +75,13 @@ export async function operator({ local }) {
     const all = Object.fromEntries(names.map((of) => [of, []]));
     if (local) {
       for (const of of Object.keys(all)) {
-        const at = join(root, "workers/cloud/.wrangler/state/v3/do", `${cloud.name}-${of}`);
+        const at = resolve(root, process.env.ALTO_DEV_STATE || "workers/cloud/.wrangler/state", "v3/do", `${cloud.name}-${of}`);
         if (existsSync(at)) all[of] = readdirSync(at).flatMap((f) => /^([0-9a-f]{64})\.sqlite$/.exec(f)?.[1] ?? []);
       }
       return all;
     }
     const get = async (path) => {
-      const res = await fetch(`https://api.cloudflare.com/client/v4/accounts/${cloud.account_id}/workers/durable_objects/namespaces${path}`, { headers: { authorization: `Bearer ${token}` } });
+      const res = await fetch(`https://api.cloudflare.com/client/v4/accounts/${accountId}/workers/durable_objects/namespaces${path}`, { headers: { authorization: `Bearer ${token}` } });
       const answer = await res.json().catch(() => null);
       if (!answer?.success) throw new Error(`Cloudflare didn't list the cloud's objects (${res.status}): see what CLOUDFLARE_API_TOKEN may do.`);
       return answer;

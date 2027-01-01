@@ -1,6 +1,6 @@
 // Cloudflare Worker for Alto. Signed out, it is a guest's, on the device. With ALTO_DISCORD_GATE, signing in is for people
 // in Alto's Discord, which anyone may join; with ALTO_MEMBERS_ONLY, for members, and a guest gets Home
-// alone. Both are in the Worker's wrangler.jsonc.
+// alone. Both are in the Worker's cloudflare.config.ts.
 // Serves the built dashboard (dist/) from Workers static assets, with SPA
 // fallback, and adds security headers. The dev-only endpoints under
 // /__alto/ (relay, MCP, push, token) don't exist here: they answer 404
@@ -8,8 +8,8 @@
 //
 // Sign-in: /api/auth/* is aui-auth (an installed Safari app's through the browser), as the origin client
 // https://appos.assistant-ui.workers.dev (aui.json; the Worker appos), or https://alto-os.com on that host (the Worker
-// alto, wrangler.alto.jsonc; assistant-internal docs/first-party-auth.md, section 9): no registration, each Worker proves
-// its origin with a fresh Cloudflare OIDC token from its ACCOUNTS_OIDC binding (oidc_tokens), which names the Worker;
+// alto, alto/cloudflare.config.ts; assistant-internal docs/first-party-auth.md, section 9): no registration, each Worker proves
+// its origin with a fresh Cloudflare OIDC token from its ACCOUNTS_OIDC binding (oidcToken), which names the Worker;
 // accounts ties it to the origin by its rule and Cloudflare's routing. Tokens live in host-only
 // cookies page scripts never see. /api/cloud/* goes to the cloud worker's ShellEntry with the
 // person's access token as a bearer, so the cloud verifies who they are
@@ -73,7 +73,7 @@ const ROUTES = [
 ];
 
 /**
- * A request this Worker failed, as one line of its own (Cloudflare writes none per request here: wrangler.jsonc): it
+ * A request this Worker failed, as one line of its own (Cloudflare writes none per request here: cloudflare.config.ts): it
  * threw, or answered 5xx. Its method, its route (ROUTES) and the status or the error's name: nothing else of the
  * request. Not an answer the cloud made (CLOUD_MADE), which the cloud's own log has.
  */

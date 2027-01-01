@@ -1,5 +1,5 @@
 // The dev server's backend: the dashboard Worker (workers/dashboard/worker.ts) and Alto's cloud
-// (workers/cloud/worker.ts), each in its own `wrangler dev` (workerd, local Durable Objects and R2 under .wrangler/),
+// (workers/cloud/worker.ts), each in its own `cf dev` (workerd, local Durable Objects and R2 under .wrangler/),
 // started with `pnpm dev`. Vite passes them what the deployed worker answers itself: /api/* (sign-in and the cloud),
 // DBAT (/dbat/*) and host-owned sign-in (/dbcr/*).
 //
@@ -14,12 +14,12 @@
 // takes that issuer's tokens for http://localhost:10031; the deployed cloud refuses them (its issuer is production
 // accounts), and the dev server never talks to it.
 //
-// Two processes, not one `wrangler dev -c … -c …`: --var reaches only the first config's Worker. The dashboard reaches
+// Each Worker has its own variables and local state. The dashboard reaches
 // the cloud's entrypoints through wrangler's dev registry, as two deployed Workers through service bindings.
 import { spawn, type ChildProcess } from "node:child_process";
 import { mkdirSync } from "node:fs";
 import { createRequire } from "node:module";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { stripVTControlCharacters } from "node:util";
 import type { Plugin, ProxyOptions } from "vite";
@@ -42,15 +42,16 @@ export const devBackendProxy: Record<string, ProxyOptions> = {
   "/static/video/": { target: "https://alto-os.com", changeOrigin: true, headers: { cookie: "" } },
 };
 
-const WRANGLER = join(dirname(createRequire(import.meta.url).resolve("wrangler/package.json")), "bin/wrangler.js");
+const CF = join(dirname(createRequire(import.meta.url).resolve("cf/package.json")), "bin/cf");
 
 /** A line of the table wrangler prints as it starts and each time a Worker it is bound to connects, or of what it says under it. */
 const BINDINGS = /^(Your Worker has access to the following bindings:|Binding\s+Resource\s+Mode|env\.\w+ .*|Service bindings, Durable Object bindings, and Tail consumers connect to .*)\s*$/;
 
-function wrangler(config: string, port: number, vars: Record<string, string>, more: string[] = []): ChildProcess {
-  const args = [WRANGLER, "dev", "-c", config, "--port", String(port), "--inspector-port", "0", "--show-interactive-dev-session=false", ...(process.env.ALTO_DEV_STATE ? ["--persist-to", process.env.ALTO_DEV_STATE] : []), ...more];
+function dev(dir: string, port: number, vars: Record<string, string>, more: string[] = []): ChildProcess {
+  const persist = process.env.ALTO_DEV_STATE ? resolve(ROOT, process.env.ALTO_DEV_STATE) : ".wrangler/state";
+  const args = [CF, "dev", "--", "--port", String(port), "--inspector-port", "0", "--show-interactive-dev-session=false", "--persist-to", persist, ...more];
   for (const [k, v] of Object.entries(vars)) args.push("--var", `${k}:${v}`);
-  const child = spawn(process.execPath, args, { cwd: ROOT, stdio: ["ignore", "pipe", "inherit"], env: { ...process.env, ...(process.stdout.isTTY && !process.env.NO_COLOR && { FORCE_COLOR: "1" }) } });
+  const child = spawn(process.execPath, args, { cwd: join(ROOT, dir), stdio: ["ignore", "pipe", "inherit"], env: { ...process.env, ...(process.stdout.isTTY && !process.env.NO_COLOR && { FORCE_COLOR: "1" }) } });
   // Without its table of bindings: their names are Cloudflare's to know (many from before Alto had its name).
   createInterface({ input: child.stdout! }).on("line", (line) => BINDINGS.test(stripVTControlCharacters(line)) || console.log(line));
   return child;
@@ -65,7 +66,7 @@ export function devBackend(): Plugin {
       // The dashboard Worker's static assets: the dev server serves the page, but wrangler wants the folder.
       mkdirSync(join(ROOT, "workers/dashboard/dist"), { recursive: true });
       const children = [
-        wrangler("workers/cloud/wrangler.jsonc", CLOUD_PORT, {
+        dev("workers/cloud", CLOUD_PORT, {
           AUI_ISSUER: issuer,
           AUI_AUDIENCE: ORIGIN,
           ALTO_SHELL_ORIGINS: ORIGIN,
@@ -73,7 +74,7 @@ export function devBackend(): Plugin {
           // Alto's admins are production's accounts: name your own here to try what they do.
           ALTO_ADMINS: process.env.ALTO_ADMINS ?? "",
         }),
-        wrangler("workers/dashboard/wrangler.jsonc", DASHBOARD_PORT, {
+        dev("workers/dashboard", DASHBOARD_PORT, {
           AUI_ENV: "dev",
           // Accounts of one's own have nobody in Alto's Discord.
           ...(process.env.AUI_ISSUER ? { AUI_ISSUER: process.env.AUI_ISSUER, ALTO_DISCORD_GATE: "0" } : {}),

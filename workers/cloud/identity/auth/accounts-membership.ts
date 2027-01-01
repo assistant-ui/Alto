@@ -2,8 +2,8 @@
 // service-only admin RPC operations behind people:membership.read): an agent's refresh, which has no sign-in, sees a
 // person who left, and a token in another site's shell, whose request carries no sign-in, sees one that ended.
 // The cloud authenticates as its own client (ACCOUNTS_CLIENT_ID) with a fresh Cloudflare OIDC token from its
-// ACCOUNTS_OIDC binding (wrangler.jsonc's oidc_tokens), which names this Worker; accounts trusts that Worker for this
-// client (assistant-internal apps/accounts/core/admin/seed.ts). Without the binding (wrangler dev) there is nothing to
+// ACCOUNTS_OIDC binding (cloudflare.config.ts's oidcToken), which names this Worker; accounts trusts that Worker for this
+// client (assistant-internal apps/accounts/core/admin/seed.ts). Without the binding (cf dev) there is nothing to
 // ask, and refreshes read the kept sign-in.
 import { getServiceToken } from "aui-auth/service";
 import type { Membership } from "./auth";

@@ -1,4 +1,4 @@
-// Alto for members only (the Worker's wrangler.jsonc ALTO_MEMBERS_ONLY, "1" for on; AUI-602): signing
+// Alto for members only (the Worker's cloudflare.config.ts ALTO_MEMBERS_ONLY, "1" for on; AUI-602): signing
 // in and the signed-in cloud routes are for App Store members. Someone signed out is a
 // guest: Home (/), Explore (/explore), the docs (/docs), the privacy policy, the terms and the pages of what is on the device
 // (GUEST_PAGES) are the shell as it is with no account, with the code it runs on (the Worker's shellFile). Any other page of the shell offers a guest sign-in, and someone signed in who is

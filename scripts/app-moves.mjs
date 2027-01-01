@@ -10,7 +10,7 @@
 //                                        for the old DID (once the new document is live), into
 //                                        workers/dashboard/app-moves.json, checked against the old document's keys; the
 //                                        proofs there already stay as they are. ALTO_APPS_MOVED is "1" in
-//                                        workers/dashboard/wrangler.jsonc, so LANDING A PROOF STARTS THAT APP'S MOVE: its
+//                                        workers/dashboard/cloudflare.config.ts, so LANDING A PROOF STARTS THAT APP'S MOVE: its
 //                                        old document says AltoMovedTo once deployed. Simon's to approve. An app with
 //                                        a set time (workers/cloud/identity/did/move-times.ts) then MOVES FOR GOOD at the host's first
 //                                        check: taking its proof out again cancels nothing. Any other is held 72 hours,
@@ -20,6 +20,7 @@
 //                                        feed no older than the old DID's newest), and whether it commits at once or after 72 hours. Exits 1 when an app with
 //                                        a proof here isn't ready, one the host committed would lose its proof, or a live
 //                                        alto-os.com document would go or list fewer keys
+import dashboard from "../workers/dashboard/cloudflare.config.ts";
 import { execFileSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -36,7 +37,6 @@ const repo = resolve(import.meta.dirname, "..");
 const dir = join(repo, "workers/dashboard/public/apps");
 const proofsFile = join(repo, "workers/dashboard/app-moves.json");
 const keysFile = join(repo, "workers/dashboard/app-new-keys.json");
-const wrangler = join(repo, "workers/dashboard/wrangler.jsonc");
 
 /** Every first-party app with a DID document here, by folder, with its document. */
 const apps = readdirSync(dir)
@@ -85,7 +85,7 @@ if (command === "keys") {
   console.log(`Signed ${signed} new moves into ${proofsFile} (${Object.keys(proofs).length} of ${apps.length} have one).`);
   if (missing.length) console.log(`No proof from Mint for: ${missing.join(", ")}.`);
 } else if (command === "dry-run") {
-  const live = /"ALTO_APPS_MOVED":\s*"1"/.test(readFileSync(wrangler, "utf8"));
+  const live = dashboard.worker.env.ALTO_APPS_MOVED.value === "1";
   console.log(`ALTO_APPS_MOVED is ${live ? "set: a proof landed here starts its app's move" : "unset: no old document says it moved"}.\n`);
   // Moved for good: their new DIDs are live, so their documents must stay, and their proofs with them (each install that
   // comes back later checks its move by it).

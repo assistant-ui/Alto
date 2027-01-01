@@ -42,7 +42,7 @@ export function Welcome() {
           <a href="/api/auth/login?return=%2F" data-sign-in className={`${pillButton} no-underline aria-busy:opacity-50 ${wide}`}>
             Sign in with Alto Cloud
           </a>
-          {/* Under both, on a phone too, whose rows go up from the last. Every way to sign in leads there while the gate is on (wrangler.alto.jsonc ALTO_DISCORD_GATE): this goes with it. */}
+          {/* Under both, on a phone too, whose rows go up from the last. Every way to sign in leads there while the gate is on (alto/cloudflare.config.ts ALTO_DISCORD_GATE): this goes with it. */}
           <p className="basis-full max-xs:order-first mt-1 mx-0 mb-0 text-center text-caption leading-caption text-muted-foreground">Signing in includes joining Alto's Discord.</p>
         </>
       }

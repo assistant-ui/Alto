@@ -20,7 +20,7 @@ export { SignInRenewals } from "./integrations/renewals";
 export { AiAccount } from "./ai/account";
 export { MintStore } from "./apps/publishing/mint-store";
 // The person's connections. Bound under the name it began with: renaming a Durable Object class is a migration of
-// every person's account (wrangler's renamed_classes), which is Simon's to run.
+// every person's account (a Durable Object rename), which is Simon's to run.
 export { ConnectionsAccount as GithubAccount } from "./integrations/connections/account";
 import { settleAdminChanges } from "./identity/accounts/admin-changes";
 import { keepAccountsKeys } from "./identity/auth/accounts-keys";
@@ -74,7 +74,7 @@ export default {
   },
   /**
    * Every three minutes, accounts' keys (accounts-keys.ts), and nothing else.
-   * Once an hour the cloud's cleanup (wrangler.jsonc triggers): OAuth client registrations no consent page has used for 90 days
+   * Once an hour the cloud's cleanup (cloudflare.config.ts triggers): OAuth client registrations no consent page has used for 90 days
    * go, what the Discord gate no longer needs, and the records of accounts deleted 6 months ago. And what an admin's change
    * still needs, when it was cut off.
    */

@@ -8,12 +8,13 @@
 // <file id>: cloud-<Class>-<key>. <time>: with its zone, 2026-12-20T17:30:00Z.
 //
 // It calls RestoreEntry through a remote service binding, with CLOUDFLARE_API_TOKEN, a token that may deploy
-// Alto's Workers. --local reaches a `wrangler dev` of the cloud Worker instead, where Cloudflare has no history to restore from.
+// Alto's Workers. --local reaches a `cf dev` of the cloud Worker instead, where Cloudflare has no history to restore from.
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { getPlatformProxy } from "wrangler";
+import cloud from "../workers/cloud/cloudflare.config.ts";
 
 const local = process.argv.includes("--local");
 const [what, ...args] = process.argv.slice(2).filter((a) => a !== "--local");
@@ -48,8 +49,8 @@ const print = (o) => console.log(JSON.stringify(o, null, 2));
 
 const dir = mkdtempSync(join(tmpdir(), "alto-restore-"));
 const configPath = join(dir, "wrangler.json");
-const service = { binding: "RESTORE", service: "appos-cloud", entrypoint: "RestoreEntry", ...(local ? {} : { remote: true }) };
-writeFileSync(configPath, JSON.stringify({ name: "alto-restore", compatibility_date: "2026-12-01", account_id: "5c52327048f352f85fb041947c406ab4", services: [service] }));
+const service = { binding: "RESTORE", service: cloud.worker.name, entrypoint: "RestoreEntry", ...(local ? {} : { remote: true }) };
+writeFileSync(configPath, JSON.stringify({ name: "alto-restore", compatibility_date: cloud.worker.compatibilityDate, account_id: cloud.accountId, services: [service] }));
 let proxy;
 try {
   proxy = await getPlatformProxy({ configPath, persist: false, remoteBindings: !local });

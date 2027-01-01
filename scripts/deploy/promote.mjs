@@ -1,21 +1,26 @@
-/**
- * Puts an uploaded Worker version live at 100% over Cloudflare's API, and syncs the config's non-versioned settings, as
- * `wrangler versions deploy` does: the deployment is one call, and the settings are read alongside it and written only
- * when the config's differ from the live ones (a second call in a row else, ~0.2 s, 1 s at worst). A setting the
- * config stops naming stays as it is, as before. deploy.mjs (the dashboard) and deploy-worker.mjs
- * promote with it, and back.mjs, by hand. CLOUDFLARE_API_TOKEN; the deployment's message is `message`, else
- * ALTO_DEPLOY_SHA when set.
- */
+/** A version deployment changes traffic. Its script settings are separate and need a write only when they differ. */
 import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { readJsonc } from "./jsonc.mjs";
+import { fileURLToPath } from "node:url";
+import { convertToWranglerConfig, loadAndParseConfig } from "@cloudflare/config";
+
+export const cf = fileURLToPath(new URL("./bin/cf", import.meta.resolve("cf/package.json")));
+
+/** Use the same conversion as cf for Cloudflare's upload metadata and script settings. */
+export async function workerConfig(dir) {
+  const { config } = await loadAndParseConfig(resolve(dir, "cloudflare.config.ts"), { isPreview: false, mode: undefined });
+  return { dir, ...convertToWranglerConfig(config) };
+}
 
 /** The dashboard's two Workers, the same build: appos (workers.dev) and alto (alto-os.com). The dashboard's deploy says more. */
-export const DASHBOARD_CONFIGS = ["workers/dashboard/wrangler.jsonc", "workers/dashboard/wrangler.alto.jsonc"];
-/** Where `wrangler versions upload` writes the version id of `config`'s Worker, in `dir`, by the Worker's name. */
-export const versionFile = (dir, config) => join(resolve(dir), `${readJsonc(readFileSync(config, "utf8"), config).name}.version.json`);
+export const dashboardConfigs = () => Promise.all(["workers/dashboard", "workers/dashboard/alto"].map(workerConfig));
+/** Where `cf workers versions create` writes the version id of `config`'s Worker, in `dir`, by the Worker's name. */
+export const versionFile = (dir, config) => join(resolve(dir), `${config.name}.version.json`);
 /** Puts the dashboard versions an upload wrote in `dir` live, both Workers at once. */
-export const promoteDashboard = (dir, options) => Promise.all(DASHBOARD_CONFIGS.map((config) => promote(config, uploadedVersion(versionFile(dir, config)), options)));
+export async function promoteDashboard(configs, dir) {
+  const versions = configs.map((config) => uploadedVersion(versionFile(dir, config), config.name));
+  return Promise.all(configs.map((config, i) => promote(config, versions[i])));
+}
 
 /** Whether everything `wanted` says is so in `live`, which may say more (Cloudflare fills in what a config leaves out). */
 const has = (live, wanted) =>
@@ -23,20 +28,19 @@ const has = (live, wanted) =>
     ? live !== null && typeof live === "object" && Array.isArray(live) === Array.isArray(wanted) && (!Array.isArray(wanted) || live.length === wanted.length) && Object.keys(wanted).every((k) => has(live[k], wanted[k]))
     : live === wanted;
 
-/** The version id `wrangler versions upload` wrote to its WRANGLER_OUTPUT_FILE_PATH. */
-export function uploadedVersion(file) {
+/** The version id `cf workers versions create` wrote to its WRANGLER_OUTPUT_FILE_PATH. */
+export function uploadedVersion(file, name) {
   for (const line of readFileSync(file, "utf8").split("\n")) {
     if (!line.trim()) continue;
     const entry = JSON.parse(line);
-    if (entry.type === "version-upload" && entry.version_id) return entry.version_id;
+    if (entry.type === "version-upload" && entry.worker_name === name && entry.version_id) return entry.version_id;
   }
   throw new Error(`No version id in ${file}`);
 }
 
 /** `settings` false skips the settings' call, for a version whose config is the live one's. */
-export async function promote(configPath, versionId, { token = process.env.CLOUDFLARE_API_TOKEN, settings: sync = true, message = process.env.ALTO_DEPLOY_SHA } = {}) {
-  const config = readJsonc(readFileSync(configPath, "utf8"), configPath);
-  const account = process.env.CLOUDFLARE_ACCOUNT_ID ?? config.account_id;
+export async function promote(config, versionId, { token = process.env.CLOUDFLARE_API_TOKEN, settings: sync = true, message = process.env.ALTO_DEPLOY_SHA } = {}) {
+  const account = config.account_id;
   const api = async (path, method, body) => {
     const res = await fetch(`https://api.cloudflare.com/client/v4/accounts/${account}/workers/scripts/${config.name}/${path}`, {
       method,

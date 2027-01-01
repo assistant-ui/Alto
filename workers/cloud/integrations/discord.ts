@@ -1,6 +1,6 @@
 // Alto's Discord gate: while it's on, anyone may sign up, and using Alto signed in takes being in Alto's Discord server.
 // Signed out, Alto works on the device without it. One
-// switch, the dashboard's ALTO_DISCORD_GATE (workers/dashboard/wrangler*.jsonc), turns it all on or off: the dashboard
+// switch, the dashboard's ALTO_DISCORD_GATE (workers/dashboard/cloudflare.config.ts), turns it all on or off: the dashboard
 // gates pages and the shell's API calls itself (workers/dashboard/worker/sign-in/discord-gate.ts), and sends DISCORD_GATE on the
 // requests whose sign-in only the cloud sees (CLIs, agents' refreshes, Agentbase hosts), as it does members-only's.
 //
@@ -79,7 +79,7 @@ export type DiscordAccess = "member" | "unlinked" | "left";
 /** What a refused CLI, agent or host is told. */
 export const DISCORD_REQUIRED = "Alto is a developer preview, and joining its Discord is the way in. Open https://alto-os.com, join there, then try again.";
 /**
- * Alto's own Discord application, which people connect and whose bot adds them: its id (a var in wrangler.jsonc), its OAuth
+ * Alto's own Discord application, which people connect and whose bot adds them: its id (a var in cloudflare.config.ts), its OAuth
  * client secret and its bot's token (Worker secrets). The bot may do one thing in the server, Create Invite, which adding
  * someone takes. Never another application's: a token here with more rights would be the server's keys.
  */

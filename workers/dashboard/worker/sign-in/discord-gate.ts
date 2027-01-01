@@ -1,4 +1,4 @@
-// Alto's Discord gate: while ALTO_DISCORD_GATE is "1" (wrangler.jsonc and wrangler.alto.jsonc), anyone may sign up, and
+// Alto's Discord gate: while ALTO_DISCORD_GATE is "1" (cloudflare.config.ts on both Workers), anyone may sign up, and
 // someone signed in uses Alto only once their account is linked to a Discord account that is in Alto's Discord server.
 // Signed out is a guest's Alto, on the device, with no gate. The cloud keeps the links and asks Discord
 // (its own part of the gate says how); this file is the browser's side: the gate page, Join with Discord and

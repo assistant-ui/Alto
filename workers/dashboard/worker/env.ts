@@ -29,7 +29,7 @@ export interface Env {
   AUI_ISSUER?: string;
   /** accounts' public keys as the cloud keeps them (accounts-keys.ts): a KV namespace, only read here. */
   ACCOUNTS_KEYS?: AccountsKeys;
-  /** The oidc_tokens binding for accounts (wrangler.jsonc): each token proves this Worker's origin. Has no signer under wrangler dev. */
+  /** The oidcToken binding for accounts (cloudflare.config.ts): each token proves this Worker's origin. Has no signer under cf dev. */
   ACCOUNTS_OIDC?: { getToken(): Promise<string> };
   /** Set (https://alto-os.com): the shell moved there, and its page loads on any other origin redirect (movedTo). */
   ALTO_MOVED_TO?: string;

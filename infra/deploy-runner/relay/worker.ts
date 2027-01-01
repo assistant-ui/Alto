@@ -5,7 +5,7 @@
 //                  checks it, with the secret the runner hands it on each connect (kept in the Durable Object's
 //                  storage; never in its config or code), and the runner checks it again. Before any runner has
 //                  connected, nothing is accepted (503).
-//   GET  /runner   a runner's WebSocket, with ?key=<its key>: one whose SHA-256 is RUNNER_KEY_SHA256 (wrangler.jsonc),
+//   GET  /runner   a runner's WebSocket, with ?key=<its key>: one whose SHA-256 is RUNNER_KEY_SHA256 (cloudflare.config.ts),
 //                  so only the runner hears what's pushed (a private repo's commits). Its first message is the
 //                  webhook's secret, {"secret": "…"}.
 //   GET  /         how many runners are connected.

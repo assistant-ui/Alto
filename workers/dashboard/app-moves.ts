@@ -5,7 +5,7 @@
 //     #release, aren't listed there), the same build floor, its feed at feed.json beside it, and the old DID named as
 //     the one it moved from. An app has none there until Mint made its new key (app-new-keys.json);
 //   - on the old host, the old DID's as it is, with AltoMovedTo and the old key's proof once app-moves.json has one for
-//     it (ALTO_APPS_MOVED is "1" in wrangler.jsonc). Landing a proof starts that app's move at the host,
+//     it (ALTO_APPS_MOVED is "1" in cloudflare.config.ts). Landing a proof starts that app's move at the host,
 //     and is Simon's to approve. An app with a set time
 //     moves for good at the host's first check: taking its proof out cancels nothing. Any other is held 72 hours, and
 //     taking it out while it is pending cancels it. scripts/app-moves.mjs makes the proofs, and its dry-run shows what

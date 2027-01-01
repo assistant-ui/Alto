@@ -84,7 +84,7 @@ export default defineConfig(() => ({
     tailwindcss(),
     reactRuntime(),
     altoRelay(),
-    // Sign-in and the cloud: the dashboard Worker and the cloud under wrangler dev.
+    // Sign-in and the cloud: the dashboard Worker and the cloud under cf dev.
     devBackend(),
     // Before firstHome, which takes a while: the files are compressed meanwhile.
     brotli(),

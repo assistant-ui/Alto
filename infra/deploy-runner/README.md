@@ -32,7 +32,7 @@ from elsewhere while the Mac is down: `node scripts/deploy.mjs build|sign|deploy
   webhook path.
 - `relay/`: `alto-deploy-hook`, the Worker GitHub's push webhook calls, which hands each delivery to the runner over
   the WebSocket the runner keeps open to it, so the runner needs no public address. It refuses a delivery that isn't
-  signed with the webhook's secret, which the runner hands it on each connect; the runner checks it again. Deployed by hand (`relay/wrangler.jsonc` says how).
+  signed with the webhook's secret, which the runner hands it on each connect; the runner checks it again. Deployed by hand with `pnpm relay:deploy`.
 - `Dockerfile`, `compose.yaml`: the container. Its volumes: `alto-deploy-runner-data` (the checkout, node_modules,
   pnpm's store), `alto-deploy-runner-secrets` and `alto-deploy-runner-logs`; the Mac's Alto clone's `.git` (`~/code/alto/.git`, or
   `ALTO_GIT`), read-only at `/host/alto.git`. A second container, `alto-deploy-logs`, copies the logs to a folder on the host.

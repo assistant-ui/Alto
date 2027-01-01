@@ -27,7 +27,7 @@ export interface Env extends SealingEnv {
   AUI_AUDIENCE: string;
   /** The cloud's own client at accounts, which asks it about people again (accounts-membership.ts). */
   ACCOUNTS_CLIENT_ID?: string;
-  /** The oidc_tokens binding for accounts (wrangler.jsonc): each token proves this Worker as that client. None under wrangler dev. */
+  /** The oidcToken binding for accounts (cloudflare.config.ts): each token proves this Worker as that client. None under cf dev. */
   ACCOUNTS_OIDC?: { getToken(): Promise<string> };
   /** The shell origins (space-separated) whose page may use app backends. */
   ALTO_SHELL_ORIGINS: string;

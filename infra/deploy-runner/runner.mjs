@@ -165,7 +165,7 @@ const log = (line) => {
 
 /**
  * Runs a command, its output appended to `out` (a run's log, as writeLog names it); resolves with its exit code. Past `limit` (2 minutes
- * unless said) its whole process group is stopped (SIGTERM, then SIGKILL 5 s on) and it fails, so a hung git or wrangler fails the deploy, is logged
+ * unless said) its whole process group is stopped (SIGTERM, then SIGKILL 5 s on) and it fails, so a hung git or cf command fails the deploy, is logged
  * as one, and the next push runs.
  */
 function run(cmd, args, { cwd = DATA, env = {}, as = "deployer", asRoot = as === "root", out, quiet = false, limit = 120_000 } = {}) {
@@ -176,6 +176,7 @@ function run(cmd, args, { cwd = DATA, env = {}, as = "deployer", asRoot = as ===
       env: {
         PATH: process.env.PATH,
         LANG: "C.UTF-8",
+        CF_SEND_TELEMETRY: "false",
         WRANGLER_SEND_METRICS: "false",
         CI: "1",
         ...(asRoot ? { HOME: "/root" } : { HOME: user.home, XDG_CACHE_HOME: user.cache, TMPDIR: user.tmp }),
@@ -862,7 +863,7 @@ let relayDown = 0; // failed connects in a row: the next waits longer, up to a m
 function connectRelay() {
   if (!RELAY || !webhookSecret) return;
   // The relay lets in a runner whose key hashes to the SHA-256 in its config: this HMAC of the webhook's secret, so
-  // there's no second secret to keep (relay/wrangler.jsonc says how to get the hash).
+  // there's no second secret to keep (relay/cloudflare.config.ts says how to get the hash).
   // "appos-deploy-runner", not Alto: the relay holds this key's hash (RUNNER_KEY_SHA256), so the string stays.
   const key = createHmac("sha256", webhookSecret).update("appos-deploy-runner").digest("hex");
   let alive = Date.now();
