@@ -232,7 +232,7 @@ function App() {
           drop.onFilesPicked(files);
         }}
       />
-      <Asking ask={ask} onClose={closeAsk} />
+      <Asking ask={ask} onClose={closeAsk} say={say} />
     </BrowseContext>
   );
 }

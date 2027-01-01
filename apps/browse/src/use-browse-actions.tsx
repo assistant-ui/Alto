@@ -164,6 +164,7 @@ export function useBrowseActions({
         value: was,
         field: had ? { kind: "folder", look: had } : { kind: "plain" },
         action: had ? "Save" : "Rename",
+        failing: `Couldn't ${had ? "save" : "rename"} ${was}.`,
         done: async (name, look = {}) => {
           const change = folderChange({ name: was, ...had }, { name, ...look });
           if (!Object.keys(change).length) return undefined;
@@ -338,6 +339,7 @@ export function useBrowseActions({
           value: "Untitled folder",
           field: keepsLooks(index!, keeps.id) ? { kind: "folder", look: {} } : { kind: "plain" },
           action: "Create",
+          failing: "Couldn't make the folder.",
           done: async (name, look) => {
             try {
               const { id } = await alto.files.folders.create(keeps.id, name, there.folder, look);
@@ -369,6 +371,7 @@ export function useBrowseActions({
           placeholder: "https://example.com/app/updates.json",
         },
         action: "Use feed",
+        failing: `Couldn't use that feed for ${app.name}.`,
         done: (url) => done(url).then(() => undefined, errorText),
       })) satisfies Browse["askFeed"],
     askLimit: ((app, value, done) =>
@@ -378,6 +381,7 @@ export function useBrowseActions({
         value,
         field: { kind: "dollars", about: customLimitText(app.name), placeholder: "10" },
         action: "Set limit",
+        failing: `Couldn't set a spend limit for ${app.name}.`,
         done: (dollars) => done(typedDollars(dollars)).then(() => undefined, errorText),
       })) satisfies Browse["askLimit"],
     newApp: () => void alto.files.openInApp("app:new").catch((e: unknown) => say(`Couldn't start a new app. ${errorText(e)}`, true)),
@@ -391,6 +395,7 @@ export function useBrowseActions({
               value: "",
               field: { kind: "location", about: "Connect a server that runs Alto. You'll sign in there, then its files show up in Library." },
               action: "Continue",
+              failing: "Couldn't add the location.",
               done: async (address) => {
                 try {
                   await alto.files.openInApp(`location:${address}`);
