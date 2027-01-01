@@ -172,9 +172,7 @@ block's words are inline Markdown (`shared/doc.ts` says how).
   A tap on a page opens it by its latest name. If the page was
   deleted during the tap, nothing opens.
 - **Subpages and links.** A page can be inside another (its `parent`), and a
-  link can go to another of the person's pages (`page:<file id>`). If an older
-  list saved only a file name like `Plan (2)`, **@**, **Link** and
-  **Link to a page** wait for the page to confirm its title.
+  link can go to another of the person's pages (`page:<file id>`).
   If new pages arrive while **Link to a page** or the title menu's
   **Pages** submenu is open, the rows stay in place. So do
   **Add subpage** and **New page**. Scroll to the end to reach the new pages.
