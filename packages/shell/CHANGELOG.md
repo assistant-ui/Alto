@@ -12,6 +12,8 @@ Versions up to 0.0.10 were published as `@alto-os/host`. Those below 0.0.1 (0.0.
 - Experimental: when a tool your site offers an app (`unstable_tools`) listens to its `signal`, what the listener reaches is
   let go as the call ends. Before, it stayed in memory until the app's page went, for every call. So the `signal` of a call
   that has ended no longer aborts when the app's page goes.
+- App screens (experimental): an entry to view that no app here has a screen for, or any entry while your host can't list its
+  apps, now tells the app that shows it, which can draw its own view. Before, "Nothing here opens this yet." stayed in its place.
 
 ## 0.0.20
 

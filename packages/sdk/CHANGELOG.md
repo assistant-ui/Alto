@@ -21,7 +21,7 @@ Versions below 0.0.1 (0.0.50 and down) were published as `@assistant-ui/appos`, 
   the answer and what was shown then, and its `onAnswer` gets what was shown as a third argument.
   `from.pressed` says whether Alto knows of a press in the screen.
   With `file`, the screen runs on that file. `onUnavailable` runs when that file can't be opened, when the
-  app that answered can't show an answered entry, and when no installed app can edit or answer one.
+  app that answered can't show an answered entry, and when no installed app can show, edit or answer one.
 - Experimental. `alto.answer(value)` returns whether the answer was sent: `false` when the last press is too long ago.
 - Experimental. `alto.canEmbedData()` resolves to `true` if the shell opens screens for this page and `false` otherwise,
   including on older shells.

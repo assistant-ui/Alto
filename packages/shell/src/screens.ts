@@ -657,6 +657,8 @@ export function unstable_dataSlot<App extends ScreenApp, Loaded extends App = Ap
           panel.textContent = nothing;
           const offer = wish && host.offer?.(wish);
           if (offer) panel.append(button("Get " + offer.name, offer.get));
+          // Nothing to do here: the page around it may have its own view.
+          else if (requested === "view") post({ type: "alto:embed-unavailable", revision });
           return;
         }
         const what = screenTypes[name].name.toLowerCase();
@@ -670,7 +672,13 @@ export function unstable_dataSlot<App extends ScreenApp, Loaded extends App = Ap
           panel.append(pick, part("div", "as-note", name + " gets what these entries hold, from now on, and may send it to its own server."));
         }
         if (picked) panel.append(button("Forget choice", () => { chooseScreen(key); refresh(); }));
-      }).catch(() => { if (turn === generation) failed(); });
+      }).catch(() => {
+        if (turn !== generation) return;
+        // A named file's or an answered card's own line says it already.
+        const said = fixed();
+        failed();
+        if (!said) post({ type: "alto:embed-unavailable", revision });
+      });
     };
     const offApps = host.onAppsChanged(() => {
       const was = viewing;
