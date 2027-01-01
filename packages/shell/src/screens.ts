@@ -561,7 +561,7 @@ export function unstable_dataSlot<App extends ScreenApp, Loaded extends App = Ap
       asking = menu && !fixed();
       reset(asking ? undefined : viewing);
       if (!type) {
-        box.style.visibility = "visible";
+        box.style.visibility = "";
         panelInBox().textContent = nothing;
         return;
       }
@@ -576,7 +576,7 @@ export function unstable_dataSlot<App extends ScreenApp, Loaded extends App = Ap
         key = accountKey();
         const fresh = () => turn === generation && key === accountKey() && !signOutUnderWay();
         soonest = new Promise((done) => setTimeout(done, NO_FILE_MS));
-        box.style.visibility = "visible";
+        box.style.visibility = "";
         panelInBox().textContent = opening;
         void (personNow() ? Promise.resolve(host.fileAt?.(address)) : Promise.resolve(undefined)).catch(() => undefined).then((found) => {
           if (!fresh()) return;
@@ -595,7 +595,7 @@ export function unstable_dataSlot<App extends ScreenApp, Loaded extends App = Ap
           key = accountKey();
           const app = all.find(a => mayOpen(a) && screenFor(a, name, requested));
           if (!app) return unavailable();
-          box.style.visibility = "visible";
+          box.style.visibility = "";
           return open(app, false);
         }
         let action = requested;
@@ -612,7 +612,7 @@ export function unstable_dataSlot<App extends ScreenApp, Loaded extends App = Ap
         key = accountKey();
         const kept = chosen(key);
         const picked = apps.find((a) => installKey(a) === kept);
-        box.style.visibility = "visible";
+        box.style.visibility = "";
         if (viewing && (!picked || !sameScreen(picked))) asking = true;
         if (picked && !asking) return open(picked, false);
         viewing = undefined;

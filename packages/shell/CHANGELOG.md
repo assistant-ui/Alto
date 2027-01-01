@@ -7,6 +7,8 @@ Versions up to 0.0.10 were published as `@alto-os/host`. Those below 0.0.1 (0.0.
 
 ## Unreleased
 
+- Embedded pages, file errors and app screens now hide with the panel that contains them, even if they finish loading
+  after it closes. Reopening the panel shows the same content.
 - With `unstable_network: "none"`, an app opens each time someone comes back to your site, and `erase()` works then too.
   In Chrome, each visit after a minute away, or after the browser was started again, ended in `no-sandbox` after 15
   seconds, until the site's data was cleared. A later visit that can't check the browser, offline for example, now gets

@@ -340,7 +340,7 @@ export function unstable_serveEmbeds<App extends { embeddable?: string[] }>(host
     card.append(text);
     if (tab) card.append(openButton(tab, true));
     s.box.replaceChildren(card);
-    s.box.style.visibility = "visible";
+    s.box.style.visibility = "";
   };
   const failed = (id: string, s: Shown, why: string) => {
     if (s.address !== undefined) {
@@ -365,7 +365,7 @@ export function unstable_serveEmbeds<App extends { embeddable?: string[] }>(host
     };
     const shows = (on: boolean) => {
       if (shown.get(id) !== s) return;
-      s.box.style.visibility = on ? "visible" : "hidden";
+      s.box.style.visibility = on ? "" : "hidden";
       s.box.classList.toggle("loaded", on);
     };
     const loaded = (on: boolean, tab?: FileTab) => {
