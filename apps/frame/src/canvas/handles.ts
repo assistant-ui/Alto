@@ -1,4 +1,5 @@
 import { translate, worldBounds, worldMatrix, worldRotation, type Matrix } from "../../shared/model/geometry";
+import { topLevelIds } from "../../shared/model/tree";
 import type { Doc, Rect, SceneNode, Vec } from "../../shared/model/types";
 
 export type HandleId = "nw" | "n" | "ne" | "e" | "se" | "s" | "sw" | "w";
@@ -33,8 +34,14 @@ export interface SelectionFrame {
   aligned: boolean;
 }
 
+export function unlockedIds(doc: Doc, ids: readonly string[]): string[] {
+  return topLevelIds(doc, ids).filter((id) => !doc.nodes[id]?.locked);
+}
+
 export function selectionFrame(doc: Doc, ids: readonly string[]): SelectionFrame | undefined {
-  const nodes = ids.flatMap((id) => (doc.nodes[id] ? [doc.nodes[id] as SceneNode] : []));
+  // A locked layer stays as it is, so the box and its handles are of the rest.
+  const held = ids.some((id) => doc.nodes[id]?.locked);
+  const nodes = (held ? unlockedIds(doc, ids) : ids).flatMap((id) => (doc.nodes[id] ? [doc.nodes[id] as SceneNode] : []));
   const [only] = nodes;
   if (nodes.length === 1 && only) {
     const turn = Math.abs(worldRotation(doc, only)) % 360;

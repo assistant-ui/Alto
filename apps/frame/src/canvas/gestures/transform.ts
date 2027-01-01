@@ -1,7 +1,7 @@
 import { apply, changesOnly } from "../../../shared/model/apply";
 import { constrainAngle, invert, lineBetween, parentMatrix, rectCenter, snapAngle, transformPoint, worldBounds, worldMatrix } from "../../../shared/model/geometry";
 import { transact } from "../../../shared/model/transact";
-import { ancestorsOf, childrenOf, topLevelIds } from "../../../shared/model/tree";
+import { ancestorsOf, childrenOf } from "../../../shared/model/tree";
 import type { Doc, SceneNode, Vec } from "../../../shared/model/types";
 import { reparentOps } from "../../model/hierarchy-ops";
 import { frameAt, hitTest, marqueeSelect, selectionTarget } from "../../model/hit";
@@ -10,7 +10,7 @@ import { snapRect, snapTargets, type Anchor, type Guide } from "../../model/snap
 import { resizeOps, rotateOps, scaleOps } from "../../model/transform-ops";
 import { selectionBounds } from "../../state/actions";
 import type { Editor } from "../../state/editor";
-import { HANDLES, normalizeRect, resizeBox, selectionFrame, type HandleId } from "../handles";
+import { HANDLES, normalizeRect, resizeBox, selectionFrame, unlockedIds, type HandleId } from "../handles";
 import { ANGLE_STEP, degrees, distance, DRAG_THRESHOLD_PX, HIT_TOLERANCE_PX, ROTATE_STEP, snapThreshold, toWorld, type Gesture } from "./types";
 
 /** The frame a node belongs to for drag-and-drop: its nearest frame ancestor, looking through groups. */
@@ -32,7 +32,7 @@ function startHandleGesture(editor: Editor, handleEl: SVGElement, world: Vec): G
   const { doc, selection } = editor.getState();
   const frame = selectionFrame(doc, selection);
   if (!frame) return null;
-  const ids = topLevelIds(doc, selection);
+  const ids = unlockedIds(doc, selection);
   const kind = handleEl.dataset.kind;
   if (kind === "rotate") {
     const pivot = transformPoint(frame.matrix, { x: frame.width / 2, y: frame.height / 2 });
@@ -69,7 +69,7 @@ export function pointerDownMove(editor: Editor, e: PointerEvent, screen: Vec, is
     next = [picked.id];
     editor.select(next);
   }
-  const ids = topLevelIds(doc, next).filter((id) => !doc.nodes[id]?.locked);
+  const ids = unlockedIds(doc, next);
   const bounds = selectionBounds(doc, ids);
   if (!bounds) return still();
   return { kind: "move", selectionBefore: selection, startScreen: screen, startWorld: world, startDoc: doc, ids, clickedId: picked.id, bounds, targets: snapTargets(doc, ids), moved: false, ops: [], drop: null };
