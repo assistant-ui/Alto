@@ -117,9 +117,14 @@ export function NumberField({
     if (disabled || value === "mixed") return;
     e.preventDefault();
     const startX = e.clientX;
-    const start = value;
-    let latest = start;
     const target = e.currentTarget;
+    // A focused input shows what it had on focus, not the drag: it is left first, and the click that ends the drag focuses it anew.
+    const input = target.nextElementSibling as HTMLInputElement;
+    const typed = document.activeElement === input && draft !== shown.current ? clamp(Number.parseFloat(typedNumber(draft ?? ""))) : NaN;
+    input.blur();
+    // What was typed there has gone in by that: the drag goes on from it.
+    const start = Number.isFinite(typed) ? typed : value;
+    let latest = start;
     target.setPointerCapture(e.pointerId);
     const onMove = (ev: PointerEvent) => {
       latest = clamp(Math.round(start + (ev.clientX - startX) * (ev.shiftKey ? 10 : 1)));
