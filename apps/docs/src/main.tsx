@@ -15,6 +15,7 @@ import { useCanWrite } from "alto-ui/live";
 import { MovedCaret } from "alto-ui/moved-caret";
 import { Sending } from "alto-ui/on-page-away";
 import { oneLine } from "alto-ui/one-line";
+import { carried } from "alto-ui/lay";
 import { pageStep, type Take } from "alto-ui/own-undo";
 import { keepScroll } from "alto-ui/places";
 import { stretch } from "alto-ui/rebase";
@@ -45,19 +46,20 @@ function optimistic(draft: State, command: Statewire.Command<Commands>, sent: St
 /** What a document with no blocks shows, so there is a line to type in. It is kept with the first edit. */
 const START: Block[] = [{ id: "b0", type: "paragraph", text: "" }];
 
-/** Where the caret is: a block, by its id, how many of its characters come before it, and the words it shows, which these are counted in. */
-function caretNow() {
+/** Where a caret is: a block, by its id, how many of its characters come before it, and the words these are counted in. */
+type Caret = { id: string; at: number; words: string };
+function caretNow(): Caret | undefined {
   const block = document.activeElement?.closest<HTMLElement>("[data-doc-block]");
   const at = block && caretIn(block)?.[1];
   return block?.dataset.docBlock && typeof at === "number" ? { id: block.dataset.docBlock, at, words: wordsIn(block) } : undefined;
 }
-/** Puts it there, or at the end where somebody has made the words shorter since. */
-function putCaret({ id, at }: { id: string; at: number }) {
+/** Puts it there: between the same words, where somebody has changed others since. */
+function putCaret({ id, at, words }: Caret) {
   const block = document.querySelector<HTMLElement>(`[data-doc-block="${id}"]`);
   if (!block) return;
   block.focus({ preventScroll: true });
   const node = block.firstChild ?? block;
-  window.getSelection()?.collapse(node, Math.min(at, node.textContent!.length));
+  window.getSelection()?.collapse(node, Math.min(carried(words, wordsIn(block), at), node.textContent!.length));
 }
 
 const LEVELS = { h1: 1, h2: 2, h3: 3 } as const;
@@ -130,17 +132,17 @@ function Doc({ worker }: { worker: LiveWorker }) {
       const i = gapIndex(place, now);
       const next = visible.slice(i).find((b) => b.text !== undefined);
       const near = next ?? visible.slice(0, i).findLast((b) => b.text !== undefined);
-      if (near) putCaret({ id: near.id, at: next ? 0 : (near.text ?? "").length });
+      if (near) putCaret({ id: near.id, at: next ? 0 : (near.text ?? "").length, words: near.text ?? "" });
       else page.current?.focus({ preventScroll: true });
       const { id, at } = caretNow() ?? {};
       gap.current = { ...place, id, at };
       return;
     }
     // Not where an edit made here in the same draw has already put it in another block.
-    if (to && to.id !== caret.id && (at ?? caret).id === caret.id) putCaret(to);
+    if (to && to.id !== caret.id && (at ?? caret).id === caret.id) putCaret({ ...to, words: blocks.find((b) => b.id === to.id)?.text ?? "" });
   });
   /** Makes an edit that takes one of this page's back, or does it again, and answers what does the opposite. None: somebody else's change since stays. `to`: where the caret goes. `before`: the order that an edit made here goes back to. */
-  const takeBack = useEffectEvent((made: Step | Edit, text?: string, to?: { id: string; at: number }, before: string[] = []): ReturnType<Take> => {
+  const takeBack = useEffectEvent((made: Step | Edit, text?: string, to?: Caret, before: string[] = []): ReturnType<Take> => {
     if (!state || !canEdit) return false;
     const edit = "from" in made ? fits(made, state) && placeRestored(made, before, state) : undoEdit(made as Step, state, text);
     if (!edit) return;
@@ -156,11 +158,12 @@ function Doc({ worker }: { worker: LiveWorker }) {
     if (put && state.blocks[put.id] && (state.blocks[put.id]!.text === undefined) !== (now.blocks[put.id]?.text === undefined)) {
       const next = now.order.slice(now.order.indexOf(put.id)).find((id) => now.blocks[id]?.text !== undefined);
       gap.current = undefined;
-      if (next) putCaret({ id: next, at: 0 });
+      if (next) putCaret({ id: next, at: 0, words: "" });
     } else if (gone) {
       // The words go back to the original line even if another line now stands between the halves.
       const line = state.blocks["split" in made ? made.split.id : state.order[state.order.indexOf(gone.id) - 1]!];
-      to = line?.text === undefined ? undefined : { id: line.id, at: stretch(line.text, now.blocks[line.id]?.text ?? "").from };
+      const words = (line && now.blocks[line.id]?.text) ?? "";
+      to = line?.text === undefined ? undefined : { id: line.id, at: stretch(line.text, words).from, words };
     }
     if (to) {
       gap.current = undefined;
@@ -244,7 +247,7 @@ function Doc({ worker }: { worker: LiveWorker }) {
     gap.current = undefined;
     const own: Block = { id: crypto.randomUUID(), type: "paragraph", text: "" };
     flushSync(() => send(diff(blocks, [...blocks.slice(0, i), own, ...blocks.slice(i)])));
-    putCaret({ id: own.id, at: 0 });
+    putCaret({ id: own.id, at: 0, words: "" });
   }
 
   const editor = (
