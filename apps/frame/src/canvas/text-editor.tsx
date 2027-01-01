@@ -7,7 +7,7 @@ import { useEditor, useEditorState } from "../state/editor";
 import { measureText } from "./measure";
 import { commitTextEdit, newLayer, saveTextEdit } from "./tools";
 
-/** In a shared file, how long after the last key what is written is saved, with the text still open. In one on this device at once: as the page goes there is no time for it. */
+/** How long after the last key what is written is saved, with the text still open. */
 const PAUSE_MS = 600;
 
 /** A textarea laid exactly over the text node being edited. */
