@@ -238,6 +238,8 @@ import { actedRows, carriedIds, freshIds, type TableIds } from '../table-ids';
   const run = (action: DocTableAction, index: number) => {
     setRows(actedRows(ids, index, (grid) => applyDocTableAction(grid, action, index)));
   };
+  /* A menu is its row's or column's, whatever its number is now. It closes with the one somebody else took out. */
+  if (menu !== null && !ids.now.rows.includes(menu) && !ids.now.columns.includes(menu)) setMenu(null);
 
   /* Someone else put in, took out or moved a row or a column: the keyboard goes along with the cell it is in. Looked at before this draw. */
   const root = useRef<HTMLDivElement>(null);
@@ -258,6 +260,9 @@ import { actedRows, carriedIds, freshIds, type TableIds } from '../table-ids';
   });
 `,
     ],
+    // A menu is kept by its row's or column's id: by number, Delete would take out whichever has that number by then.
+    ["const [menu, setMenu] = useState<string | null>(null);", "const [menu, setMenu] = useState<number | null>(null);"],
+    ["const id = `${axis}-${index}`;", "const id = (axis === 'row' ? ids.now.rows : ids.now.columns)[index]!;"],
     ['<tr key={r} className="os-doc-table-row">', '<tr key={ids.now.rows[r]} className="os-doc-table-row">'],
     // Changing td to th when the first row goes would unmount the surviving cells and lose their typing history.
     ["const Cell = header && r === 0 ? 'th' : 'td';", "const heading = header && r === 0;"],

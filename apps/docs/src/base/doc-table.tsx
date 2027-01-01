@@ -109,7 +109,7 @@ export function DocTable({ value, defaultValue = EMPTY, onChange, header = true,
   const rows = normalizeDocRows(raw);
   const width = rows[0].length;
   const [at, setAt] = useState<{ r: number; c: number } | null>(null);
-  const [menu, setMenu] = useState<string | null>(null);
+  const [menu, setMenu] = useState<number | null>(null);
 
   const setCell = (r: number, c: number, text: string) => setRows(rows.map((row, i) => (i === r ? row.map((cell, j) => (j === c ? text : cell)) : row)));
   /* Each row and column has an id for as long as it is there, so a cell keeps its element, and with it its Undo, wherever it goes. */
@@ -124,6 +124,8 @@ export function DocTable({ value, defaultValue = EMPTY, onChange, header = true,
   const run = (action: DocTableAction, index: number) => {
     setRows(actedRows(ids, index, (grid) => applyDocTableAction(grid, action, index)));
   };
+  /* A menu is its row's or column's, whatever its number is now. It closes with the one somebody else took out. */
+  if (menu !== null && !ids.now.rows.includes(menu) && !ids.now.columns.includes(menu)) setMenu(null);
 
   /* Someone else put in, took out or moved a row or a column: the keyboard goes along with the cell it is in. Looked at before this draw. */
   const root = useRef<HTMLDivElement>(null);
@@ -144,7 +146,7 @@ export function DocTable({ value, defaultValue = EMPTY, onChange, header = true,
   });
 
   const handle = (axis: 'row' | 'column', index: number) => {
-    const id = `${axis}-${index}`;
+    const id = (axis === 'row' ? ids.now.rows : ids.now.columns)[index]!;
     const items = axis === 'row' ? ROW_MENU : COLUMN_MENU;
     const count = axis === 'row' ? rows.length : width;
     const shown = menu === id || (menu == null && at != null && (axis === 'row' ? at.r : at.c) === index);
