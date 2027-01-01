@@ -24,7 +24,9 @@ export async function readBar() {
   const paths = [...changes.keys()].sort().slice(0, 50);
   // Whatever can't be read, the bar is there: to commit them, or to drop them.
   const items = await Promise.all(paths.map(async (p) => ({ path: p, status: (await statusOf(p).catch(() => "modified" as const))! })));
-  setBar({ n: (bar?.n ?? 0) + 1, items });
+  // A new n remounts the bar, dropping the caret and a typed name: only for a message its box doesn't show.
+  const shows = document.querySelector<HTMLInputElement>("[data-commit-message]")?.value === oneLine(message);
+  setBar({ n: (bar?.n ?? 0) + (shows ? 0 : 1), items });
 }
 
 /** What the bar says of where they are. Nothing while they are on the server too. */
@@ -65,7 +67,7 @@ export function CommitBar({ items }: { items: { path: string; status: Status }[]
             {`${changes.size} ${changes.size === 1 ? "change" : "changes"} not committed`}
             {where && <span role="status" className="font-normal">{`· ${where}`}</span>}
           </summary>
-          <Boundary>
+          <Boundary of={items}>
             <ul className="mt-1.5 max-h-48 overflow-y-auto">
               {items.map((c) => (
                 <li key={c.path} className="flex min-h-item items-center gap-2">
