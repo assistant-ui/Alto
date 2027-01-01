@@ -1889,8 +1889,13 @@ code.blk {
 }
 .link-pages.is-all {
   max-height: min(360px, 50dvh);
+  align-content: start;
   padding: 0;
-  overflow-y: auto;
+}
+/* Reserve the scroll bar's space before more pages arrive, so the rows keep their width too. */
+.link-pages.is-all,
+.menu-pages {
+  overflow-y: scroll;
 }
 .link-page {
   display: flex;

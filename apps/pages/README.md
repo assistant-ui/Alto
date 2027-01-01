@@ -175,6 +175,9 @@ block's words are inline Markdown (`shared/doc.ts` says how).
   link can go to another of the person's pages (`page:<file id>`). If an older
   list saved only a file name like `Plan (2)`, **@**, **Link** and
   **Link to a page** wait for the page to confirm its title.
+  If new pages arrive while **Link to a page** or the title menu's
+  **Pages** submenu is open, the rows stay in place. So do
+  **Add subpage** and **New page**. Scroll to the end to reach the new pages.
   Markdown links can have balanced parentheses in the address, as in
   `[About](https://example.org/wiki/Foo_(bar))`. Pages writes them as `%28` and
   `%29`, which every version of it reads.

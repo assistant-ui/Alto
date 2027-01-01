@@ -558,7 +558,7 @@ function Skill({ name, about, canEdit, onChange }: { name: string; about: string
   );
 }
 
-/** Even appending a row can move a choice between pointerup and click. The sheet grows upward and the submenu can flip. */
+/** Appending a row can move a choice under a press when a sheet grows upward, a submenu flips or a dialog recenters. */
 function holdHeight(list: HTMLDivElement | null) {
   if (!list) return;
   list.style.height = `${list.offsetHeight}px`;
@@ -1557,6 +1557,7 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
   /** The person's pages, for the menu's Pages: read again each time the menu opens. */
   const [paging, setPaging] = useState(false);
   const listed = usePages(paging || linking);
+  const linkPages = laid(listed, file);
   // A page inside another names the pages it is inside: they are read again as it opens, so the names are as they are now.
   useEffect(() => {
     if (state.parent) listed.reload();
@@ -2434,19 +2435,23 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
                 Import
               </Item>
             </Sub>
-            {/* Every page of the person's, a page's subpages under it, with the ways to add to them at the foot. */}
+            {/* Measure the rows inside the scroller. The menu can shrink the scroller while it finds room to open. */}
             <Sub icon={File01Icon} label="Pages" width={248}>
-              {listed.rows.map((p) => (
-                <Item
-                  key={p.file.address}
-                  media={<PageMark icon={p.icon} />}
-                  checked={p.file.actor === file}
-                  style={{ paddingLeft: 8 + p.depth * 20 }}
-                  onSelect={() => void (p.file.actor !== file && alto.files.open(p.file.address).catch((e: unknown) => say(errorText(e), true)))}
-                >
-                  {p.title || "Untitled"}
-                </Item>
-              ))}
+              <div className="menu-pages">
+                <div ref={listed.rows.length ? holdHeight : undefined}>
+                  {listed.rows.map((p) => (
+                    <Item
+                      key={p.file.address}
+                      media={<PageMark icon={p.icon} />}
+                      checked={p.file.actor === file}
+                      style={{ paddingLeft: 8 + p.depth * 20 }}
+                      onSelect={() => void (p.file.actor !== file && alto.files.open(p.file.address).catch((e: unknown) => say(errorText(e), true)))}
+                    >
+                      {p.title || "Untitled"}
+                    </Item>
+                  ))}
+                </div>
+              </div>
               {listed.rows.length > 0 && <Line />}
               <Item icon={FileAddIcon} onSelect={() => onMake({ parent: file })}>
                 Add subpage
@@ -2789,8 +2794,13 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
       )}
       {/* The person's pages, to link to one where the caret is: the link is that page's name. */}
       <Dialog open={linking} onOpenChange={setLinking} title="Link to a page" about="Pick one of your pages. A link to it goes where you were typing." width={400}>
-        <div className="link-pages is-all" role="group" aria-label="Your pages">
-          {laid(listed, file).map((p) => (
+        <div
+          className="link-pages is-all"
+          ref={linkPages.length ? holdHeight : undefined}
+          role="group"
+          aria-label="Your pages"
+        >
+          {linkPages.map((p) => (
             <button
               key={p.file.actor}
               type="button"
@@ -2806,7 +2816,7 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
               <span>{p.title || "Untitled"}</span>
             </button>
           ))}
-          {!listed.pages?.some((p) => p.file.actor !== file) && <p className="link-none">You have no other pages yet.</p>}
+          {!linkPages.length && <p className="link-none">You have no other pages yet.</p>}
         </div>
       </Dialog>
       <Confirm open={clearing} onOpenChange={setClearing} title="Clear this page?" action="Clear" about={blocks} onAction={(there) => editor?.remove(there.map((b) => b.id))}>
