@@ -334,7 +334,9 @@ export function settle<T extends { change?: Patch[]; remove?: string[]; saw?: Re
     const item = after.get(patch.id);
     if (item) after.set(patch.id, { ...item, ...patch } as Item);
   }
-  const moved = new Set((op.change ?? []).filter((p) => ["x", "y", "w", "h", "rot"].some((key) => key in p)).map((p) => p.id));
+  // One put where it is has not moved: its lines are left as they are kept, which need not be where they are drawn.
+  const moves = (p: Patch) => (["x", "y", "w", "h", "rot"] as const).some((key) => key in p && p[key] !== byId.get(p.id)?.[key]);
+  const moved = new Set((op.change ?? []).filter(moves).map((p) => p.id));
   const more: Patch[] = [];
   for (const item of items) {
     if (item.kind !== "line" || removed.has(item.id)) continue;

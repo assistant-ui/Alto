@@ -112,7 +112,7 @@ export function Board({ state, send, canEdit, connection, pictures, keepPicture,
   const flash = (text: string) => setToasts([{ id: Date.now(), text, problem: true }]);
   const real = useMemo(() => new Map(items.map((item) => [item.id, item])), [items]);
 
-  const history = useBoardHistory({ real, send, flash, onRefused: () => gestures.clear() });
+  const history = useBoardHistory({ real, send, flash, clearGesture: () => gestures.clear() });
   const { run } = history;
   const change = act(run);
   const top = () => items.at(-1)?.z ?? 0;
