@@ -86,6 +86,15 @@ function OneArtifact({ worker }: { worker: LiveWorker }) {
     }
   };
 
+  const detail = page.busy ? "Trying again…" : page.failed;
+  const olderToast: Toast = {
+    id: OLDER,
+    text: "Couldn't read the newest version: this is an earlier one.",
+    detail,
+    // A busy toast with an action can't be dismissed if the read never answers.
+    ...(page.busy ? { busy: true } : { problem: true, action: { label: "Try again", run: page.retry, stays: true } }),
+  };
+
   return (
     <>
       <Panels
@@ -122,11 +131,14 @@ function OneArtifact({ worker }: { worker: LiveWorker }) {
             {canEdit && <CreateMenu onKind={(kind) => setMaking({ kind })} onFile={(file) => void fromFile(file).then(make, say)} />}
           </div>
         ) : page.html === undefined && page.failed ? (
-          <div className="alone" role="alert">
-            <p>{page.failed}</p>
-            <button type="button" className="outline-btn" onClick={page.retry}>
-              Try again
-            </button>
+          <div className="alone" role={page.busy ? "status" : "alert"}>
+            {page.busy && <span className="spin" />}
+            <p>{detail}</p>
+            {!page.busy && (
+              <button type="button" className="outline-btn" onClick={page.retry}>
+                Try again
+              </button>
+            )}
           </div>
         ) : (
           <SkeletonReveal loading={page.html === undefined} skeleton={<Skeleton width="100%" height="100%" radius={0} />}>
@@ -135,12 +147,7 @@ function OneArtifact({ worker }: { worker: LiveWorker }) {
         )}
       </Panels>
       <NewArtifact making={making} onClose={() => setMaking(undefined)} onMake={make} />
-      <Toasts
-        connection={connection}
-        canEdit={canEdit}
-        toasts={older && older !== dismissed ? [...toasts, { id: OLDER, text: "Couldn't read the newest version: this is an earlier one.", detail: page.failed, problem: true, action: { label: "Try again", run: page.retry, stays: true } }] : toasts}
-        onClose={(id) => (id === OLDER ? setDismissed(older) : setToasts((all) => all.filter((t) => t.id !== id)))}
-      />
+      <Toasts connection={connection} canEdit={canEdit} toasts={older && older !== dismissed ? [...toasts, olderToast] : toasts} onClose={(id) => (id === OLDER ? setDismissed(older) : setToasts((all) => all.filter((t) => t.id !== id)))} />
     </>
   );
 }
