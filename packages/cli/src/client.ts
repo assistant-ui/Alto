@@ -6,7 +6,7 @@ import { hostname } from "node:os";
 import { cmd } from "./edition.ts";
 import { join } from "node:path";
 import { bearer, forgetToken, SignedOut } from "./auth.ts";
-import { configDir, readJson, writeJson, type BoardEntry } from "./config.ts";
+import { configDir, keepJson, readJson, type BoardEntry } from "./config.ts";
 import { callersMistake } from "./exit.ts";
 import type { TriageLaneEvent } from "./triage.ts";
 import type { HookTexts, Part, Served } from "./prompts.ts";
@@ -291,11 +291,8 @@ export class BoardClient {
   protected learnSignIn(refused: Refused): boolean {
     const over = signInIn(refused, this.identity);
     if (!over) return false;
-    try {
-      writeJson(signInAgentsFile(), { ...readJson<Record<string, string>>(signInAgentsFile(), {}), [keyOf(this.entry.url)]: over });
-    } catch {
-      // Not kept: this process names it all the same.
-    }
+    // Not kept: this process names it all the same.
+    keepJson(signInAgentsFile(), { ...readJson<Record<string, string>>(signInAgentsFile(), {}), [keyOf(this.entry.url)]: over });
     this.identity = underSignIn(this.identity, over);
     return true;
   }

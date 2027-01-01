@@ -156,7 +156,7 @@ export async function alto(given: string[], io: Out = std): Promise<number> {
   const local = command === "inbox" && rest[0] && !rest[0].startsWith("-") ? undefined : COMMANDS.get(command);
   if (asks && local && command === "inbox") {
     io.out(`${helpFor(command)}\n`);
-    return boardCommand(["--help"], io);
+    return boardCommand(["--help"], io).catch((error: unknown) => failed(error, io));
   }
   if (asks && ((local && !("hidden" in local)) || command === "setup" || OWN.has(command))) {
     io.out(helpFor(local && "alias" in local ? local.alias : command));
@@ -223,18 +223,23 @@ export async function alto(given: string[], io: Out = std): Promise<number> {
       return 1;
     }
   } catch (error) {
-    if (error instanceof Usage || error instanceof SignedOut || error instanceof Refused) {
-      io.err(error.message);
-      return error instanceof Refused && !refusedByCaller(error) ? 1 : 2;
-    }
-    io.err(`alto: ${error instanceof Error ? error.message : String(error)}`);
-    return 1;
+    return failed(error, io);
   }
   if (!OWN.has(command)) {
     io.err(`alto: unknown command ${JSON.stringify(command).slice(0, 80)}. An app's commands go by its name (alto inbox <command>). alto help lists the rest.`);
     return 2;
   }
   return afterAttach(await board(argv, io), io, command);
+}
+
+/** What a command that failed says, and its exit code. */
+function failed(error: unknown, io: Out): number {
+  if (error instanceof Usage || error instanceof SignedOut || error instanceof Refused) {
+    io.err(error.message);
+    return error instanceof Refused && !refusedByCaller(error) ? 1 : 2;
+  }
+  io.err(`alto: ${error instanceof Error ? error.message : String(error)}`);
+  return 1;
 }
 
 /** After an attach that worked, the first one here offers the Claude Code plugin. */

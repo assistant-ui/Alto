@@ -9,7 +9,7 @@ import { Usage } from "./args.ts";
 import { SignedOut } from "./auth.ts";
 import { NONE, attached, sameBoardUrl, type Attached } from "./boards.ts";
 import { Refused, refusedByCaller, type Identity, type OnWait } from "./client.ts";
-import { readJson, writeJson, type BoardEntry } from "./config.ts";
+import { keepJson, readJson, type BoardEntry } from "./config.ts";
 import { identityOf } from "./identity.ts";
 import { causeMessage } from "./printable.ts";
 import { cacheFile, keptNames, namesRoot, type Files } from "./mcp/app.ts";
@@ -32,13 +32,26 @@ type KeptLinks = { at?: number; files?: NonNullable<Files["list"]>; whole?: bool
 const linksFile = (workspace: BoardEntry) => cacheFile(`${endpointOf(workspace)}#files`);
 /** Why the workspace gave no links when it was last asked in this process. */
 let refused: unknown;
+/** Links that couldn't be kept (`file`: where), as this process heard them: they count until newer ones are there. */
+let unkept: (KeptLinks & { file: string; heard: number }) | undefined;
+/** How long those are gone by: no other command of this machine brings them up to date. */
+const UNKEPT_MS = 60_000;
 /** The links as last kept, however old, and why there are none newer; nothing is asked. */
 function links(): Files & { at: number } {
   const workspace = personalTriage();
-  const { at, files, whole }: KeptLinks = workspace ? readJson(linksFile(workspace), {}) : {};
+  const file = workspace && linksFile(workspace);
+  const kept: KeptLinks = file ? readJson(file, {}) : {};
+  // Written while this machine's clock was ahead: old.
+  if ((kept.at ?? 0) > Date.now()) kept.at = 0;
+  if (unkept && (unkept.file !== file || (kept.at ?? 0) > unkept.heard)) unkept = undefined;
+  const { at, files, whole } = unkept ?? kept;
   return { ...((files?.length || whole) && { list: files }), at: at ?? 0, ...(refused !== undefined && { why: refused }) };
 }
-const saveLinks = (workspace: BoardEntry, files: KeptLinks["files"], at: number) => writeJson(linksFile(workspace), { at, files, whole: true } satisfies KeptLinks);
+function saveLinks(workspace: BoardEntry, files: KeptLinks["files"], at: number): void {
+  const file = linksFile(workspace);
+  const said: KeptLinks = { at, files, whole: true };
+  unkept = keepJson(file, said) ? undefined : { ...said, file, heard: Date.now() };
+}
 
 /** Keeps the links of a workspace's info, or says why they are none to go by: while it moves to another host, its list may be half there. */
 export function keepLinks(workspace: BoardEntry, { boards, moved, importing }: WorkspaceInfo): string | undefined {
@@ -53,15 +66,18 @@ export function forgetLink(prefix: string): void {
   if (workspace && list) saveLinks(workspace, list.filter((f) => f.name.toUpperCase() !== prefix), 0);
 }
 
+/** How long the workspace is given to say its links where nothing waits for it longer. */
+export const LINKS_MS = 5000;
 /**
  * The workspace's links, asked for where they aren't known, or were last heard `within` ms ago or longer. Within a time,
  * none counts as not heard: the first may be linked any moment. Never throws: `why` says what it answered instead.
  */
-export async function readLinks({ within = Infinity, waitMs = 5000, onWait = "quiet", identity = identityOf() }: { within?: number; waitMs?: number; onWait?: OnWait; identity?: Identity } = {}): Promise<Files> {
+export async function readLinks({ within = Infinity, waitMs = LINKS_MS, onWait = "quiet", identity = identityOf() }: { within?: number; waitMs?: number; onWait?: OnWait; identity?: Identity } = {}): Promise<Files> {
   refused = undefined;
   const workspace = personalTriage();
   const { list, at } = links();
-  if (!workspace || (list && (within === Infinity || (list.length && Date.now() - at < within)))) return { list };
+  const age = Date.now() - at;
+  if (!workspace || (list && (within === Infinity ? !unkept || age < UNKEPT_MS : list.length && age < within))) return { list };
   // Its timer never keeps a command from ending.
   const signal = AbortSignal.timeout(waitMs);
   const late = new Promise<never>((_, no) => signal.addEventListener("abort", () => no(new Error("it didn't answer in time")), { once: true }));

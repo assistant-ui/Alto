@@ -36,7 +36,7 @@ import { ToolError, tool, toolResult, type McpToolResult } from "toolport";
 import { Usage } from "../args.ts";
 import { SignedOut, bearer, forgetToken, isLoopback } from "../auth.ts";
 import { LOOK_WAIT_MS, RESTARTING, SAY_WAIT_MS, Refused, WRITE_RETRY_MS, causes, dropped } from "../client.ts";
-import { configDir, readJson, writeJson, type BoardEntry } from "../config.ts";
+import { configDir, keepJson, readJson, type BoardEntry } from "../config.ts";
 import { savedName, sentAs } from "../file-name.ts";
 import { causeMessage } from "../printable.ts";
 import { callersMistake, inconclusive } from "../exit.ts";
@@ -78,28 +78,39 @@ const toolRefusal = (result: Result): Refusal | undefined => {
   return r && typeof r.code === "string" && typeof r.message === "string" && typeof r.status === "number" ? (r as Refusal) : undefined;
 };
 
-async function connectOnce(file: McpFile, caller: McpCaller, headers: Record<string, string>, send?: typeof fetch): Promise<Client> {
+/** One that takes the connection and never answers holds a try up until the deadline, and this long where that is over. */
+const TRY_MS = 5_000;
+const tryMs = (wait: Wait) => Math.max(wait.until - Date.now(), TRY_MS);
+
+async function connectOnce(file: McpFile, caller: McpCaller, wait: Wait, headers: Record<string, string>, send?: typeof fetch): Promise<Client> {
   const client = new Client(caller, { versionNegotiation: { mode: "auto" } });
-  if (send) {
-    await client.connect(new StreamableHTTPClientTransport(new URL(file.endpoint), { fetch: send }));
+  const requestInit = send ? {} : { headers: { ...headers, authorization: `Bearer ${await bearer(entryOf(file))}` } };
+  // Only while it connects: a call may take longer.
+  const late = new AbortController();
+  const timer = setTimeout(() => late.abort(new Error("it didn't answer in time")), tryMs(wait));
+  const fetcher: typeof fetch = (url, init) => (send ?? fetch)(url, { ...init, signal: init?.signal ? AbortSignal.any([init.signal, late.signal]) : late.signal });
+  try {
+    await client.connect(new StreamableHTTPClientTransport(new URL(file.endpoint), { fetch: fetcher, requestInit }));
     return client;
+  } finally {
+    clearTimeout(timer);
   }
-  const token = await bearer(entryOf(file));
-  await client.connect(new StreamableHTTPClientTransport(new URL(file.endpoint), { requestInit: { headers: { ...headers, authorization: `Bearer ${token}` } } }));
-  return client;
 }
 
 /** Whether a failed connect was the server refusing the token (401, 403), not the server or the network failing. */
 const tokenRefused = (error: unknown) => /\b(401|403)\b|unauthori[sz]ed|forbidden/i.test(error instanceof Error ? `${error.message} ${String((error as { code?: unknown }).code ?? "")}` : String(error));
 
-export type Wait = { ms: number; say: (line: string) => void };
+/** Until when a file that is away is asked again (each is asked once in any case), for all steps that share it, and where a long wait is said. */
+export type Wait = { until: number; say: (line: string) => void };
+export const waitFor = (ms: number, say: Wait["say"]): Wait => ({ until: Date.now() + ms, say });
+const waits = (start: number, { until }: Wait) => `for up to ${Math.round((until - start) / 1000)} s`;
 /** What a file is called in what is said of it: its name in a span (an inbox's prefix), else its command. */
 const called = (file: McpFile & { name?: string }) => file.name || file.command;
 
 /**
  * A connected client of the file's MCP server, signed in as this CLI is; the harvest CLI's too.
  * A token the server refused (expired, revoked): once more with a new one. A host that is away (it restarts: a 502, 503
- * or 504, or nothing listens there) is asked again for `wait.ms`: nothing was sent to it yet. Any other failure
+ * or 504, or nothing listens there) is asked again until `wait.until`: nothing was sent to it yet. Any other failure
  * (offline, an error of the server's) keeps the token and fails at once. Signed out: SignedOut, as the CLI's sign-in
  * says it. `headers`: who calls, beside the sign-in (an agent and its session). `send`: the app's own way to send a
  * request, which signs it in, says who calls and answers a refused token itself.
@@ -109,15 +120,15 @@ export async function connect(file: McpFile, caller: McpCaller, wait: Wait, head
   let said = false;
   for (let pause = 500; ; pause = Math.min(pause * 2, 8_000)) {
     try {
-      return await connecting(file, caller, headers, send);
+      return await connecting(file, caller, wait, headers, send);
     } catch (error) {
-      const waited = Date.now() - start;
-      if (!away(error) || waited >= wait.ms) throw error;
-      if (!said && waited > SAY_WAIT_MS) {
+      const now = Date.now();
+      if (!away(error) || now >= wait.until) throw error;
+      if (!said && now - start > SAY_WAIT_MS) {
         said = true;
-        wait.say(`${(error as Error).message} Asking again, for up to ${Math.round(wait.ms / 1000)} s.`);
+        wait.say(`${(error as Error).message} Asking again, ${waits(start, wait)}.`);
       }
-      await new Promise((r) => setTimeout(r, Math.min(pause, wait.ms - waited)));
+      await new Promise((r) => setTimeout(r, Math.min(pause, wait.until - now)));
     }
   }
 }
@@ -127,9 +138,9 @@ class NotReached extends Error {}
 /** The failure of a command before anything went out (`sent`: something did), which then says so. */
 const unsent = (error: unknown, sent = false) => (error instanceof NotReached && !sent ? new Error(`${error.message} Nothing was sent.`, { cause: error }) : error);
 
-async function connecting(file: McpFile, caller: McpCaller, headers: Record<string, string>, send?: typeof fetch): Promise<Client> {
+async function connecting(file: McpFile, caller: McpCaller, wait: Wait, headers: Record<string, string>, send?: typeof fetch): Promise<Client> {
   try {
-    return await connectOnce(file, caller, headers, send);
+    return await connectOnce(file, caller, wait, headers, send);
   } catch (error) {
     // The MCP client wraps what `send` threw: a refusal or a sign-in says itself.
     const own = [error, (error as { cause?: unknown } | undefined)?.cause].find((e) => e instanceof SignedOut || refusalIn(e));
@@ -137,7 +148,7 @@ async function connecting(file: McpFile, caller: McpCaller, headers: Record<stri
     if (!send && !restarting(error) && tokenRefused(error)) {
       forgetToken(entryOf(file));
       try {
-        return await connectOnce(file, caller, headers);
+        return await connectOnce(file, caller, wait, headers);
       } catch (again) {
         if (again instanceof SignedOut) throw again;
         error = again;
@@ -159,7 +170,7 @@ export type Span = { root?: McpFile; parts: (McpFile & { name: string; clash?: s
 export type SpanOptions = {
   caller: McpCaller;
   headers?: (file: McpFile) => Record<string, string>;
-  /** How long a file that is away is asked again before the call is sent, and where a long wait is said (connect). */
+  /** For reading the span; a call has its own, from when it is made (runTools). */
   wait: Wait;
   /** The caller has another way than this span: one that failed within the last minute is asked without a wait. */
   fallback?: true;
@@ -168,7 +179,7 @@ export type SpanOptions = {
   /** No answer's file is saved: the caller has a command of its own for that. */
   noFiles?: true;
   /** What the root says of its files, asked anew where it was last heard longer ago than `maxAgeMs`. Never throws. */
-  files?: (maxAgeMs: number, waitMs: number) => Promise<Files>;
+  files?: (maxAgeMs: number, wait: Wait) => Promise<Files>;
   /** The file a name of the root's list means, where the caller knows it by another address. */
   part?: (part: Span["parts"][number]) => Span["parts"][number];
   /** The one file a call goes to that is never asked of several (`named`: the one it names): its name, or it throws, before anything is sent. Undefined for any other call. */
@@ -202,17 +213,13 @@ async function toolsOf(file: McpFile, o: SpanOptions, fresh = false): Promise<Li
     const tools: Tool[] = [];
     let cursor: string | undefined;
     do {
-      const page = (await client.listTools(cursor ? { cursor } : {})) as { tools: Tool[]; nextCursor?: string };
+      const page = (await client.listTools(cursor ? { cursor } : {}, { timeout: tryMs(o.wait) })) as { tools: Tool[]; nextCursor?: string };
       tools.push(...page.tools);
       cursor = page.nextCursor;
     } while (cursor);
     const instructions = client.getInstructions();
     const listed: Listed = { tools, ...(instructions !== undefined && { instructions }) };
-    try {
-      writeJson(cacheFile(file.endpoint), { at: Date.now(), ...listed });
-    } catch {
-      // Not kept: read again next time.
-    }
+    keepJson(cacheFile(file.endpoint), { at: Date.now(), ...listed });
     return listed;
   } finally {
     await client.close().catch(() => {});
@@ -225,9 +232,8 @@ const onceKey = () => crypto.randomUUID().replaceAll("-", "").slice(0, 24);
 async function callOn(file: McpFile, { name, annotations, _meta }: Pick<Tool, "name" | "annotations" | "_meta">, args: Record<string, unknown>, meta: Record<string, unknown> | undefined, o: SpanOptions, once?: string): Promise<Result> {
   const marked = _meta?.["alto/once"] === true;
   if (marked) meta = { ...meta, "alto/once": once ?? onceKey() };
-  const end = Date.now() + WRITE_RETRY_MS;
-  // A read can be asked again as long as its file is waited for.
-  const readEnd = Date.now() + o.wait.ms;
+  const start = Date.now();
+  const end = start + WRITE_RETRY_MS;
   let lost: Error | undefined;
   let said = false;
   for (let wait = 500; ; wait = Math.min(wait * 2, 8_000)) {
@@ -235,7 +241,7 @@ async function callOn(file: McpFile, { name, annotations, _meta }: Pick<Tool, "n
     let answered = false;
     try {
       // Before anything was sent, connect waits for a file that is away; after, this loop does.
-      client = await (lost ? connecting(file, o.caller, o.headers?.(file) ?? {}, o.send?.(file)) : connect(file, o.caller, o.wait, o.headers?.(file) ?? {}, o.send?.(file)));
+      client = await (lost ? connecting(file, o.caller, o.wait, o.headers?.(file) ?? {}, o.send?.(file)) : connect(file, o.caller, o.wait, o.headers?.(file) ?? {}, o.send?.(file)));
       return (await client.callTool({ name, arguments: args, ...(meta && { _meta: meta }) })) as Result;
     } catch (error) {
       if (!client && !lost) throw error;
@@ -243,11 +249,12 @@ async function callOn(file: McpFile, { name, annotations, _meta }: Pick<Tool, "n
       if (annotations?.readOnlyHint === true) {
         // Once the call went out, a file that takes no connection any more isn't one that was never reached (NotReached).
         const failed = restart ? new Error(`${file.command}'s server answered HTTP ${restart.status}.`, { cause: error }) : error instanceof NotReached ? new Error(error.message, { cause: error }) : (error as Error);
-        if (!away(error) || Date.now() + wait > readEnd) throw failed;
+        // A read can be asked again as long as its file is waited for.
+        if (!away(error) || Date.now() + wait > o.wait.until) throw failed;
         lost = failed;
-        if (!said && Date.now() - (readEnd - o.wait.ms) > SAY_WAIT_MS) {
+        if (!said && Date.now() - start > SAY_WAIT_MS) {
           said = true;
-          o.wait.say(`${called(file)} doesn't answer. Asking again, for up to ${Math.round(o.wait.ms / 1000)} s.`);
+          o.wait.say(`${called(file)} doesn't answer. Asking again, ${waits(start, o.wait)}.`);
         }
         await new Promise((r) => setTimeout(r, wait));
         continue;
@@ -267,7 +274,7 @@ async function callOn(file: McpFile, { name, annotations, _meta }: Pick<Tool, "n
       await client?.close().catch(() => {});
     }
     if (!marked || answered || Date.now() + wait > end) break;
-    if (!said && Date.now() - (end - WRITE_RETRY_MS) > SAY_WAIT_MS) {
+    if (!said && Date.now() - start > SAY_WAIT_MS) {
       said = true;
       o.wait.say(`${called(file)} doesn't answer. Sending it again, for up to ${WRITE_RETRY_MS / 1000} s: it is done once.`);
     }
@@ -300,7 +307,7 @@ type Told = { name: string; text?: string; error?: string; value?: unknown };
 async function relay(asked: unknown, root: McpFile, meta: Record<string, unknown> | undefined, o: SpanOptions): Promise<Told[]> {
   if (!Array.isArray(asked) || !asked.length) return [];
   // What was asked of the root is done: a list that can't be read only leaves each of these untold.
-  const files = await o.files?.(0, o.wait.ms);
+  const files = await o.files?.(0, o.wait);
   const parts = partsOf(root, files?.list ?? [], { ...o, part: undefined });
   return Promise.all(
     (asked as { name?: unknown; url?: unknown; tool?: unknown; args?: unknown }[]).map(async (to): Promise<Told> => {
@@ -554,12 +561,10 @@ export async function readSpan(span: Span, o: SpanOptions, given?: readonly stri
   const failed = cacheFile(`${span.root?.endpoint ?? span.parts.map((p) => p.endpoint).join(" ")}#failed`);
   const at = o.fallback && readJson<{ at?: number }>(failed, {}).at;
   const keepFailed = (error: unknown) => {
-    try {
-      if (o.fallback && error !== undefined && !answered(error)) writeJson(failed, { at: Date.now() });
-    } catch {}
+    if (o.fallback && error !== undefined && !answered(error)) keepJson(failed, { at: Date.now() });
   };
   try {
-    const read = await readTools(span, typeof at === "number" && Date.now() - at < FAILED_KEPT_MS ? { ...o, wait: { ...o.wait, ms: 0 } } : o, given);
+    const read = await readTools(span, typeof at === "number" && Date.now() - at < FAILED_KEPT_MS ? { ...o, wait: { ...o.wait, until: 0 } } : o, given);
     keepFailed(read.unread ?? read.files?.why);
     return read;
   } catch (error) {
@@ -582,7 +587,7 @@ async function readTools(span: Span, o: SpanOptions, given?: readonly string[]):
   const t = toolNamed(argv, rootTools.filter(isCommand));
   // The root's alone: its files may be down or signed out.
   let alone = !!t && named === undefined && t._meta?.["alto/across"] === undefined;
-  const files = root && !alone ? await o.files?.(listing ? 0 : TOOLS_KEPT_MS, o.wait.ms) : undefined;
+  const files = root && !alone ? await o.files?.(listing ? 0 : TOOLS_KEPT_MS, o.wait) : undefined;
   const parts = root ? partsOf(root, files?.list ?? [], o) : span.parts;
   const own = !!t && (named === undefined || namesRoot(named, rootNames, parts.map((p) => p.name)));
   alone ||= own && named !== undefined;
@@ -599,7 +604,7 @@ async function readTools(span: Span, o: SpanOptions, given?: readonly string[]):
   for (const part of clear) {
     try {
       // One of several answers for them all: only the last is waited for.
-      const listed = await toolsOf(part, part === clear.at(-1) ? o : { ...o, wait: { ...o.wait, ms: 0 } });
+      const listed = await toolsOf(part, part === clear.at(-1) ? o : { ...o, wait: { ...o.wait, until: 0 } });
       partTools = listed.tools;
       instructions ??= listed.instructions;
       break;
@@ -634,7 +639,7 @@ async function goesAcross(parts: Span["parts"], name: string, how: unknown, word
     parts.map(async (part): Promise<{ part: Span["parts"][number]; tools?: Tool[]; error?: unknown }> => {
       if (part.clash) return { part, error: new Usage(part.clash) };
       try {
-        return { part, tools: (await toolsOf(part, { ...o, wait: { ...o.wait, ms: 0 } })).tools };
+        return { part, tools: (await toolsOf(part, { ...o, wait: { ...o.wait, until: 0 } })).tools };
       } catch (error) {
         return { part, tools: readJson<{ tools?: Tool[] }>(cacheFile(part.endpoint), {}).tools, error };
       }
@@ -734,7 +739,7 @@ async function runTools(command: string, span: Span, given: readonly string[], i
   const byName = async (n: string) => {
     const find = () => parts.find((p) => p.name.toUpperCase() === n.toUpperCase());
     if (!find() && span.root && !files?.now) {
-      files = await o.files?.(0, o.wait.ms);
+      files = await o.files?.(0, waitFor(LOOK_WAIT_MS, o.wait.say));
       parts = partsOf(span.root, files?.list ?? [], o);
     }
     return find();
@@ -825,21 +830,22 @@ async function runTools(command: string, span: Span, given: readonly string[], i
               sent = true;
               args.uploaded = await o.upload(places[0]!, uploads);
             }
+            // One of several files that is away holds the others' answers up for a while only.
+            const go: SpanOptions = { ...o, wait: waitFor(across ? LOOK_WAIT_MS : WRITE_RETRY_MS, o.wait.say) };
             // Whether it reads, and remembers a call's key, is the word of the file the call goes to, not of the first listed.
-            const itsOwn = async (file: McpFile): Promise<Tool> => (await toolsOf(file, o)).tools.find((x) => x.name === t.name) ?? { ...t, annotations: undefined, _meta: undefined };
+            const itsOwn = async (file: McpFile): Promise<Tool> => (await toolsOf(file, go)).tools.find((x) => x.name === t.name) ?? { ...t, annotations: undefined, _meta: undefined };
             const once = async (file: McpFile & { name?: string }): Promise<Result> => {
               const its = await itsOwn(file);
               const key = its._meta?.["alto/once"] === true ? onceKey() : undefined;
               if (key) o.before?.(file, { tool: t.name, args, once: key });
-              // One of several files that is away holds the others' answers up for a while only.
-              const call = (given: Record<string, unknown>, first?: "ask" | "asked") => callOn(file, its, given, first ? { ...ctx.meta, "alto/first": first } : ctx.meta, across ? { ...o, wait: { ...o.wait, ms: LOOK_WAIT_MS } } : o, key);
+              const call = (given: Record<string, unknown>, first?: "ask" | "asked") => callOn(file, its, given, first ? { ...ctx.meta, "alto/first": first } : ctx.meta, go, key);
               const answer = await (async () => {
                 if (!span.root || across || file.url === span.root.url) return call(args);
                 const asks = await call(args, "ask");
                 const tool = asks.isError ? asks._meta?.["alto/first"] : undefined;
                 if (typeof tool !== "string") return asks;
                 // The file did nothing yet: the root looks at the call as it was typed, and changes it or refuses it.
-                const looked = await relayed(span.root, tool, { from: file.name ?? command, tool: t.name, args }, ctx.meta, o).catch((error: unknown): never => {
+                const looked = await relayed(span.root, tool, { from: file.name ?? command, tool: t.name, args }, ctx.meta, go).catch((error: unknown): never => {
                   throw refusalIn(error) ?? new Error(`${rootNames[0] ?? command} has to look at this first, and it couldn't be asked (${(error instanceof Error ? error.message : String(error)).replace(/^Error POSTing to endpoint: ?|\.$/g, "")}). Nothing was done.`, { cause: error });
                 });
                 if (looked.isError) return looked;
@@ -860,9 +866,9 @@ async function runTools(command: string, span: Span, given: readonly string[], i
               let result = await once(to.one);
               if (result.isError) refused ??= toolRefusal(result);
               else if (span.root && to.one !== span.root) {
-                if ((await itsOwn(to.one)).annotations?.readOnlyHint !== true) await relayUp(result._meta?.["alto/relay"], { from: to.one.name ?? command, tool: t.name, args }, span.root, ctx.meta, io, o);
+                if ((await itsOwn(to.one)).annotations?.readOnlyHint !== true) await relayUp(result._meta?.["alto/relay"], { from: to.one.name ?? command, tool: t.name, args }, span.root, ctx.meta, io, go);
               } else if (span.root) {
-                const told = await relay(result._meta?.["alto/relay"], span.root, ctx.meta, o);
+                const told = await relay(result._meta?.["alto/relay"], span.root, ctx.meta, go);
                 if (told.length) {
                   const missed = told.filter((x) => x.error !== undefined);
                   untold = missed.length > 0;
@@ -929,5 +935,5 @@ async function runTools(command: string, span: Span, given: readonly string[], i
 
 /** Runs `alto <command> …` on one attached file's MCP server; its exit code. */
 export function runMcp(file: FileEntry, argv: readonly string[], io: Out, caller: McpCaller): Promise<number> {
-  return runSpan(file.command, { parts: [{ ...file, name: file.command }] }, argv, io, { caller, wait: { ms: WRITE_RETRY_MS, say: io.err } });
+  return runSpan(file.command, { parts: [{ ...file, name: file.command }] }, argv, io, { caller, wait: waitFor(WRITE_RETRY_MS, io.err) });
 }

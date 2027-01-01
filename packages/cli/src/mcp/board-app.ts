@@ -16,12 +16,12 @@ import { BoardClient, LOOK_WAIT_MS, WRITE_RETRY_MS } from "../client.ts";
 import { main as boardModule, LOCAL } from "../cli.ts";
 import { envSession, identityOf } from "../identity.ts";
 import { personalTriage } from "../triage.ts";
-import { answered, asOf, ask, fileThatHas, partsOf, readSpan, runSpan, spelled, toolNamed, whyFailed, type McpFile, type Reading, type Span, type SpanOptions } from "./app.ts";
+import { answered, asOf, ask, fileThatHas, partsOf, readSpan, runSpan, spelled, toolNamed, waitFor, whyFailed, type McpFile, type Reading, type Span, type SpanOptions } from "./app.ts";
 import { cmd } from "../edition.ts";
 import { SESSION_ID } from "../session.ts";
 import { viewArgs } from "../view.ts";
 import { textFromStdin } from "../stdin-text.ts";
-import { NO_WORKSPACE, clashOf, notKnown, readLinks, twoInboxes } from "../places.ts";
+import { LINKS_MS, NO_WORKSPACE, clashOf, notKnown, readLinks, twoInboxes } from "../places.ts";
 import { INBOX, isTriage, NEXT } from "../text.ts";
 import { shellFlag } from "../shell.ts";
 import { notePosted } from "../trust.ts";
@@ -131,13 +131,16 @@ function onlyInbox(): string {
  */
 const optionsFor = (io: Out, waitMs = WRITE_RETRY_MS): SpanOptions => ({
   caller: { name: "alto-cli", version: CLI_VERSION },
-  wait: { ms: waitMs, say: io.err },
+  wait: waitFor(waitMs, io.err),
   send: (file) => sendTo(io, file),
   upload: (file, files) => clientFor(io, file).withUploads(files, async (ids) => ids),
   noFiles: true,
   // Every tool of an inbox that has a `key` means a task's.
   routeBy: "key",
-  files: (within, ms) => readLinks({ within, ...(ms && { waitMs: LOOK_WAIT_MS, onWait: io.err }) }),
+  files: (within, { until }) => {
+    const left = Math.min(until - Date.now(), LOOK_WAIT_MS);
+    return readLinks({ within, ...(left > 0 && { waitMs: Math.max(left, LINKS_MS), onWait: io.err }) });
+  },
   part: attachedFirst,
   hint: (code) => (Object.hasOwn(NEXT, code) && !NEXT[code]!.includes("KEY") ? NEXT[code] : undefined),
 });
@@ -188,10 +191,13 @@ async function reachable(io: Out, given?: readonly string[]): Promise<Reading> {
   const span = boardSpan();
   const direct = span.root && anyAttached();
   const look = !given?.some((a) => !a.startsWith("-"));
+  // One wait for all of it: those attached here are asked for as long as the workspace and its inboxes left of it.
+  const wait = waitFor(look ? LOOK_WAIT_MS : WRITE_RETRY_MS, io.err);
+  const first = direct ? { ...wait, until: Math.min(wait.until, Date.now() + LOOK_WAIT_MS) } : wait;
   let settled = !direct;
   let why: unknown;
   try {
-    const read = await readSpan(span, { ...optionsFor(io, direct || look ? LOOK_WAIT_MS : WRITE_RETRY_MS), ...(direct && { fallback: true }) }, given);
+    const read = await readSpan(span, { ...optionsFor(io), wait: first, ...(direct && { fallback: true }) }, given);
     if (read.own || read.listing || read.unread === undefined) return read;
     why = read.files?.list ? read.unread : notKnown(read.unread);
     settled ||= answered(why);
@@ -201,7 +207,7 @@ async function reachable(io: Out, given?: readonly string[]): Promise<Reading> {
   if (!settled) {
     await readLinks();
     try {
-      return await readSpan(boardSpan(true), optionsFor(io, look ? LOOK_WAIT_MS : WRITE_RETRY_MS - LOOK_WAIT_MS), given);
+      return await readSpan(boardSpan(true), { ...optionsFor(io), wait }, given);
     } catch (error) {
       if (answered(error) || !answered(why)) why = error;
     }

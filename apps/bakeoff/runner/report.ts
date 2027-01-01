@@ -2,7 +2,7 @@ import { createHmac, randomBytes, randomUUID } from "node:crypto";
 import type { Client } from "@modelcontextprotocol/client";
 import { SignedOut } from "../../../packages/cli/src/auth.ts";
 import { LOOK_WAIT_MS } from "../../../packages/cli/src/client.ts";
-import { connect } from "../../../packages/cli/src/mcp/app.ts";
+import { connect, waitFor } from "../../../packages/cli/src/mcp/app.ts";
 import { LIMITS, type Commit, type Detail, type Entry, type File, type Run, type TracePart } from "../shared/runs.ts";
 import { BATCH_BYTES, KIT_MOUNT, live, runDir, say, script, sleep, type TraceRead, type Traced } from "./docker.ts";
 import { ensureKit } from "./kit.ts";
@@ -402,4 +402,4 @@ export async function uploadApp(file: Pick<Bakeoff, "call">, id: number, signed:
 }
 
 /** A Bakeoff file by its CLI URL, signed in as the Alto CLI is on this machine. */
-export const fileAt = (link: string) => new Bakeoff(() => connect({ url: link, command: "bakeoff", endpoint: `${link}/mcp` }, { name: "bakeoff-runner", version: pkg.version }, { ms: LOOK_WAIT_MS, say: (line) => console.error(line) }));
+export const fileAt = (link: string) => new Bakeoff(() => connect({ url: link, command: "bakeoff", endpoint: `${link}/mcp` }, { name: "bakeoff-runner", version: pkg.version }, waitFor(LOOK_WAIT_MS, (line) => console.error(line))));

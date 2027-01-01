@@ -54,6 +54,16 @@ export function writeJson(file: string, value: unknown, mode = 0o600): void {
   renameSync(temporary, file);
 }
 
+/** Written where it can be: a cache, which a command goes on without. An agent's sandbox may keep this folder from it. */
+export function keepJson(file: string, value: unknown): boolean {
+  try {
+    writeJson(file, value);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export type BoardEntry = {
   /** The actor's base URL; the inbox's routes are under `<url>/api/board/`. */
   url: string;
