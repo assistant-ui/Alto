@@ -35,6 +35,8 @@ export function useLibraryDrafts({
   const [pending, setPending] = useState(0);
   const [unsaved, setUnsaved] = useState<{ shortcut: Shortcut; reason: string }>();
   const [drafts, setDrafts] = useState<Draft[]>([]);
+  /** How often the shown note's typed words were given up for the saved ones. */
+  const [taken, setTaken] = useState(0);
   const draft = drafts.find(({ base }) => base.id === saved?.id);
   // Someone turned on Ask each run while the note was typed: it is kept apart from the shortcut (below).
   const { input: note, ...rest } = draft?.values ?? {};
@@ -60,6 +62,7 @@ export function useLibraryDrafts({
   };
 
   function discardDraft(id: string) {
+    if (id === saved?.id && draft?.values.input !== undefined) setTaken((n) => n + 1);
     setDrafts((all) => all.filter(({ base }) => base.id !== id));
   }
 
@@ -108,6 +111,7 @@ export function useLibraryDrafts({
     clearUnsaved: () => setUnsaved(undefined),
     drafts,
     draft,
+    taken,
     oversize,
     current,
     send,

@@ -4,7 +4,8 @@ import { actions } from "./actions";
 
 export type Change = (values: Partial<Shortcut>) => void;
 /** What is being typed: `type` shows it at once, for Run and Export too, and `save`, which the kit's useDraft times, sends it. */
-export type Typing = { type: Change; save: (leaving?: boolean) => Promise<boolean> };
+/** `taken`: how often the note's typed words were given up for the saved ones. */
+export type Typing = { type: Change; save: (leaving?: boolean) => Promise<boolean>; taken: number };
 export type Editor = { shortcut: Shortcut; editable: boolean; change: Change; typing: Typing };
 
 export function Choice<T extends string>({

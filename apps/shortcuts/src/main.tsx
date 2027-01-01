@@ -39,7 +39,7 @@ function App({ state, worker, connection, edit, problem, moved }: FileProps) {
   const full = shortcuts.length >= MAX_SHORTCUTS;
   const report = (toast?: Toast) => setToasts(toast ? [toast] : []);
   const dialogs = useShortcutDialogs();
-  const { pending, unsaved, clearUnsaved, drafts, draft, oversize, current, send, discardDraft, type, saveTyped, update } = useLibraryDrafts({
+  const { pending, unsaved, clearUnsaved, drafts, draft, taken, oversize, current, send, discardDraft, type, saveTyped, update } = useLibraryDrafts({
     state,
     saved,
     editable,
@@ -139,7 +139,7 @@ function App({ state, worker, connection, edit, problem, moved }: FileProps) {
         <Studio
           key={current.id}
           shortcut={current}
-          typing={{ type, save: saveTyped }}
+          typing={{ type, save: saveTyped, taken }}
           editable={editable}
           change={update}
           {...{ sidebar, addShortcut, header, notice, report }}
