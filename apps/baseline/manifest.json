@@ -6,7 +6,7 @@
   "display": "standalone",
   "icons": [{ "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml" }],
   "alto": {
-    "apis": ["files", "ai", "microphone"],
+    "apis": ["files", "microphone"],
     "did": "did:web:alto-os.com:apps:baseline",
     "extension": "baseline",
     "update": "https://alto-os.com/apps/baseline/feed.json",

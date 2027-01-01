@@ -91,7 +91,7 @@ export { useBack, Menu, Item, Sub, Line, Pop } from "./menu";
 export { IconButton } from "./icon-button";
 export { Segments, Switch, Checkbox } from "./selection";
 export { selectAll, NumberField, ChoiceField } from "./fields";
-export { Panel, PanelSize, useNarrow } from "./panel";
+export { Panel, useNarrow } from "./panel";
 export { MODAL, Dialog, Confirm } from "./dialog";
 export { useDraft } from "./use-draft";
 export { Waiting } from "./waiting";

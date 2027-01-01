@@ -1,6 +1,5 @@
 // What the assistant changed on the page and the person hasn't seen to yet: the app marks it where it stands (`--flag`),
-// and under it is a pill to undo or accept it. Nothing waits for that: the change is
-// made already, and one the person approved before it was made isn't marked.
+// and under it is a pill to undo or accept it. Nothing waits for that: the change is made already.
 import { Tick02Icon, UndoIcon } from "@hugeicons/core-free-icons";
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { Icon, keep } from "../kit";

@@ -6,7 +6,7 @@
   "display": "standalone",
   "icons": [{ "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml" }],
   "alto": {
-    "apis": ["files", "ai", "microphone"],
+    "apis": ["files"],
     "did": "did:web:alto-os.com:apps:pages",
     "extension": "pages",
     "templates": [

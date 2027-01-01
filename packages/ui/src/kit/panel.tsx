@@ -94,8 +94,8 @@ export function Panel({ ref, name, about, cover, of, foot, sheet, left, width, o
   );
 }
 
-/** The inner edge of a panel, to make it wider or narrower: in the Panel, or in what stands where one does. */
-export function PanelSize({ name, left, width, usually = USUAL, most = WIDEST, onWidth }: { name: string; left?: boolean; width: number; usually?: number; most?: number; onWidth: (width: number) => void }) {
+/** The inner edge of a panel, to make it wider or narrower. */
+function PanelSize({ name, left, width, usually = USUAL, most = WIDEST, onWidth }: { name: string; left?: boolean; width: number; usually?: number; most?: number; onWidth: (width: number) => void }) {
   const size = (to: number) => onWidth(Math.round(Math.max(NARROWEST, Math.min(most, to))));
   return (
     <div

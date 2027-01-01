@@ -12,7 +12,7 @@
     }
   ],
   "alto": {
-    "apis": ["files", "ai", "microphone"],
+    "apis": ["files"],
     "did": "did:web:alto-os.com:apps:registry",
     "extension": "registry",
     "update": "https://alto-os.com/apps/registry/feed.json",
