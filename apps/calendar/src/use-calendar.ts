@@ -23,9 +23,11 @@ const keyIn = (address: string, id: string) => `${address}|${id}`;
 
 /**
  * One calendar's events of one week. `stale`: to be fetched again. `problem`: why the last read of it failed, or
- * "signed-out", the file having no Google sign-in any more. What is there is then from before.
+ * "signed-out", the account's Google sign-in having ended. What is there is then from before.
  */
 type Week = { events: CalendarEvent[]; more: boolean; stale: boolean; problem?: Problem | "signed-out" };
+/** An account's calendars, as last read, with `problem` as a week has it. */
+type Listed = { calendars?: CalendarName[]; problem?: Problem | "signed-out" };
 
 type Shown = Record<string, boolean>;
 
@@ -36,10 +38,8 @@ export function useCalendar({ worker, accounts, days, zone }: { worker: LiveWork
   const [inflight] = useState(() => new Set<string>());
   /** How often all of it went out of date: what was asked for before the last time lands stale, and is asked for again. */
   const turns = useRef(0);
-  /** Each account's calendars, by its name for the backend. */
-  const [names, setNames] = useState<Record<string, CalendarName[]>>({});
-  /** Why an account's couldn't be read, by the same name. */
-  const [unnamed, setUnnamed] = useState<Record<string, Problem | undefined>>({});
+  /** By the account's name for the backend. */
+  const [lists, setLists] = useState<Record<string, Listed>>({});
 
   const shownKey = `shown:${worker.id}`;
   const [own] = useState(() => ownKept({ left: () => setShown({}), known: () => setShown(read()) }));
@@ -56,10 +56,10 @@ export function useCalendar({ worker, accounts, days, zone }: { worker: LiveWork
     () =>
       accounts
         .flatMap(({ names: [read = ""], address }) =>
-          (names[read] ?? [{ id: MAIN, name: address }]).map(({ id, name }) => ({ key: keyIn(address, id), id, account: address, read, main: id === MAIN, label: id === MAIN ? address : name })),
+          (lists[read]?.calendars ?? [{ id: MAIN, name: address }]).map(({ id, name }) => ({ key: keyIn(address, id), id, account: address, read, main: id === MAIN, label: id === MAIN ? address : name })),
         )
         .map((c, i) => ({ ...c, hue: hueFor(i) })),
-    [accounts, names],
+    [accounts, lists],
   );
   const picked = calendars.filter(isShown);
 
@@ -67,9 +67,11 @@ export function useCalendar({ worker, accounts, days, zone }: { worker: LiveWork
     turns.current++;
     for (const w of weeks.values()) w.stale = true;
     for (const { names: [read = ""] } of accounts) {
-      callDirect<{ calendars: CalendarName[] }>(worker, "calendars", read).then(
-        ({ calendars }) => (setNames((was) => ({ ...was, [read]: calendars })), setUnnamed((was) => ({ ...was, [read]: undefined }))),
-        (e) => setUnnamed((was) => ({ ...was, [read]: problemOf(e) })),
+      // Its last list stays where it can't be read.
+      const problem = (problem: Listed["problem"]) => setLists((was) => ({ ...was, [read]: { ...was[read], problem } }));
+      callDirect<{ calendars: CalendarName[] } | null>(worker, "calendars", read).then(
+        (list) => (list ? setLists((was) => ({ ...was, [read]: list })) : problem("signed-out")),
+        (e) => problem(problemOf(e)),
       );
     }
     changed();
@@ -117,15 +119,15 @@ export function useCalendar({ worker, accounts, days, zone }: { worker: LiveWork
   const keys = visible.flatMap((week) => picked.map((c) => keyOf(c, week)));
   const on = keys.map((key) => weeks.get(key));
   const loading = on.some((w) => !w);
-  /** What couldn't be read, each with why: the calendars on screen, and the list of an account's others where its own could be. */
-  const unread = picked.flatMap((c) => {
-    const why = visible.map((week) => weeks.get(keyOf(c, week))?.problem).find((p) => p !== undefined);
-    return why && why !== "signed-out" ? [{ account: c.account, label: c.label, why }] : [];
+  /** How reading each account went: its sign-in has ended, or what of it couldn't be read, each with why. */
+  const outcomes = accounts.map(({ names: [read = ""], address }) => {
+    const list = lists[read]?.problem;
+    const its = picked.filter((c) => c.read === read).map((c) => ({ label: c.label, why: visible.map((week) => weeks.get(keyOf(c, week))?.problem).find((p) => p !== undefined) }));
+    if (list === "signed-out" || its.some((c) => c.why === "signed-out")) return { account: address, signedOut: true, unread: [] };
+    const unread = its.flatMap(({ label, why }) => (why && why !== "signed-out" ? [{ label, why }] : []));
+    return { account: address, signedOut: false, unread: list && !unread.length ? [{ label: `the other calendars of ${address}`, why: list }] : unread };
   });
-  for (const { names: [read = ""], address } of accounts) {
-    const why = unnamed[read];
-    if (why && !unread.some((u) => u.account === address)) unread.push({ account: address, label: `the other calendars of ${address}`, why });
-  }
+  const unread = outcomes.flatMap((o) => o.unread);
   const problem = unread[0] && { ...unread[0].why, text: `Couldn’t read ${unread.map((u) => u.label).join(", ")}. ${unread[0].why.text}` };
   return {
     calendars,
@@ -139,7 +141,7 @@ export function useCalendar({ worker, accounts, days, zone }: { worker: LiveWork
     more: on.some((w) => w?.more),
     problem,
     /** The accounts whose Google sign-in has ended. */
-    signedOut: [...new Set(picked.filter((c) => visible.some((week) => weeks.get(keyOf(c, week))?.problem === "signed-out")).map((c) => c.account))],
+    signedOut: outcomes.filter((o) => o.signedOut).map((o) => o.account),
     refresh,
   };
 }

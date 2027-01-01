@@ -11,7 +11,7 @@
 // forgetAccount(names), calendars(account), events(from, to, calendar, account). Only invite() also takes that owner in a locked screen.
 import { DurableObject } from "cloudflare:workers";
 import { realTime } from "../../../../packages/protocol/src/screen-types";
-import { GoogleError, type OAuthHost } from "../../../shared/google/account";
+import { GoogleError, type GoogleAccount, type OAuthHost } from "../../../shared/google/account";
 import { Accounts, type SignedIn } from "./accounts";
 import { findInvite, listCalendars, listDay, listEvents, type CalendarEvent, type CalendarName, type InviteDay } from "./google";
 import { ownerInApp, ownerMayLook, type Caller } from "../../../shared/owner-in-app";
@@ -53,21 +53,26 @@ export class Calendar extends DurableObject {
     this.#accounts.forget(names);
   }
 
-  /** An account's calendars, as Google Calendar lists them, the primary one first. */
-  async calendars(account: unknown): Promise<{ calendars: CalendarName[] }> {
+  /** An account's calendars, as Google Calendar lists them, the primary one first. Null: the account is signed out. */
+  async calendars(account: unknown): Promise<{ calendars: CalendarName[] } | null> {
     this.#person();
-    return { calendars: await listCalendars(await this.#accounts.open(account)) };
+    return this.#read(account, async (google) => ({ calendars: await listCalendars(google) }));
+  }
+
+  /** What `read` reads of an account, or null where it is signed out. */
+  async #read<T>(account: unknown, read: (google: GoogleAccount) => Promise<T>): Promise<T | null> {
+    try {
+      return await read(await this.#accounts.open(account));
+    } catch (e) {
+      if (e instanceof GoogleError && e.code === "signed-out") return null;
+      throw e;
+    }
   }
 
   /** The events of one of an account's calendars from `from` to `to` (RFC 3339), at most 250; `more` when Google has more. Null: the account is signed out. */
   async events(from: unknown, to: unknown, calendar: unknown, account: unknown): Promise<{ events: CalendarEvent[]; more: boolean } | null> {
     this.#person();
-    try {
-      return await listEvents(await this.#accounts.open(account), from, to, calendar);
-    } catch (e) {
-      if (e instanceof GoogleError && e.code === "signed-out") return null;
-      throw e;
-    }
+    return this.#read(account, (google) => listEvents(google, from, to, calendar));
   }
 
   /** The browser supplies the local day boundaries as instants. Null means Google needs a sign-in. */
