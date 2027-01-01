@@ -330,13 +330,15 @@ export function settle<T extends { change?: Patch[]; remove?: string[]; saw?: Re
   // One somebody has written in since `saw` stays, with the lines joined to it.
   const removed = new Set(op.remove?.filter((id) => op.saw?.[id] === undefined || op.saw[id] === (byId.get(id) as { text?: string } | undefined)?.text));
   const after = new Map(byId);
+  const moved = new Set<string>();
+  const geometry = ["x", "y", "w", "h", "rot"] as const;
   for (const patch of op.change ?? []) {
     const item = after.get(patch.id);
-    if (item) after.set(patch.id, { ...item, ...patch } as Item);
+    if (!item) continue;
+    after.set(patch.id, { ...item, ...patch } as Item);
+    // Leave a stationary item's lines as stored, which need not be where they are drawn.
+    if (geometry.some((key) => key in patch && patch[key] !== item[key])) moved.add(patch.id);
   }
-  // One put where it is has not moved: its lines are left as they are kept, which need not be where they are drawn.
-  const moves = (p: Patch) => (["x", "y", "w", "h", "rot"] as const).some((key) => key in p && p[key] !== byId.get(p.id)?.[key]);
-  const moved = new Set((op.change ?? []).filter(moves).map((p) => p.id));
   const more: Patch[] = [];
   for (const item of items) {
     if (item.kind !== "line" || removed.has(item.id)) continue;

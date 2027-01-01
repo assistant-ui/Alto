@@ -71,6 +71,14 @@ export function useBoardHistory({
   /** Does `op`, as one step of undo unless `record` is off, back to the items as they are in `before`. `onChanged`: the items the file says it changed. `say`: gets the error it ended with, in place of the notice. Answers whether the board took it. */
   async function run(op: Op, record = true, before: ById = real, onChanged?: Changed, say?: (e: unknown) => void): Promise<boolean> {
     if (!op.add?.length && !op.change?.length && !op.remove?.length) return true;
+    // Someone can delete part of the selection during a drag. Keep changes to items still on their way to the board.
+    if (record && op.change) {
+      const change = op.change.filter(
+        ({ id }) =>
+          real.has(id) || adding.current.has(id) || op.add?.some((item) => item.id === id),
+      );
+      op = { ...op, change };
+    }
     if (op.remove?.length) op = settle(op, [...real.values()], real);
     // Let go where it was, or the same color picked again: nothing to send, and no step that would end Redo.
     if (record && changesNothing(op, real)) {
