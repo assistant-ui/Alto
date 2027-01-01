@@ -5,14 +5,18 @@
 export const EVENT_SOURCE_MARK = "#alto:event-source=";
 
 /**
- * Lets an `EventSource` to the app's own server connect again after its stream broke, as on the app's own site. Here
- * the service worker gives the server's answers (relayToPage in sw/answers.ts), and browsers take those differently:
- *   - Chrome (159) and Firefox (162) close an `EventSource` for good when such an answer breaks, and connect it again
- *     when it ends. So the worker ends one that broke. A fetch must still hear of the break, and its request can look
- *     the same, so the page marks the address (`url` leaves the mark out).
- *   - Chrome doesn't show the worker the `Last-Event-ID` it connects again with. So the worker reads the ids
- *     (eventIds), and the page keeps each source's last one and adds it to that source's next request: by then the
- *     worker may have been stopped and started again.
+ * Lets an `EventSource` to the app's own server reconnect after its stream breaks, as on the app's own site. In
+ * sw/answers.ts, the service worker answers a bundled app through `relayToPage`. For an app opened from a URL,
+ * `serveRemote` passes the stream to `passOn`.
+ *
+ *   - Chrome (159) and Firefox (162) close an `EventSource` for good if the worker reports a stream error. On both
+ *     paths the worker ends a broken stream cleanly so the browser reconnects. An ordinary `fetch` still needs the
+ *     error, so the page marks the `EventSource` address to tell the requests apart (`url` hides the mark).
+ *   - For bundled apps in Chrome, `relayToPage` reads the IDs with `eventIds` because Chrome hides `Last-Event-ID`
+ *     from the worker on reconnect. The page keeps each source's last ID and adds it to that source's next request
+ *     because the worker may have restarted by then.
+ *   - For an app opened from a URL, Alto omits `Last-Event-ID`. Chrome and Firefox would require the app's server
+ *     to allow that header through CORS.
  *
  * Runs in every page of the app, its own frames too, and before the agent (inject.ts). That one stops a page in the
  * wrong frame, so this one never throws. Kept free of imports, as the agent is: it is stringified.
