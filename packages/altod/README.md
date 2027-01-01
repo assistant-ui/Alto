@@ -431,6 +431,10 @@ const response = await altod.unstable_asOwner(new Request(url), { app });
   (a build that reaches more hosts is taken too), or `"none"`, which leaves them where a call puts them.
   While an update starts a file, every other call to it waits. So if its `onUpgrade` makes a host call that has your program
   call that same file, both wait until the start's time limit.
+  **`keepsUpdateCopy(app)`** says whether the copy of a file from before its last update stays for 14 days, as it does
+  unless this is given. Return `false` for an app whose people must be able to take something out for good: the copy then
+  goes once the new build has started on the file, and one that is there already within about 10 minutes. While an update
+  runs there always is one, as a build that fails is undone with it. Your own backups of the data folder are yours to clear.
   **`onUpdateProblem({ app, id, message })`** hears what the log says about updates, with `id` when it is about one file.
 - **`altod.unstable_takeFile({ app, id, build, home, created, updated })`** takes over a file from another host. Put its
   folders in place first, `boxes/<id>/` and `host/<id>/` with their databases, and send its build (`PUT /bundles/<hash>`).

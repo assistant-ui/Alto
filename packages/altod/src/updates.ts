@@ -22,7 +22,10 @@ import { releaseLabel, sameRelease } from "../../app-bundle/src/swbn/release.ts"
 const FOLLOW_MS = 10 * 60_000;
 const FEED_MS = 10_000;
 const BUNDLE_MS = 60_000;
-/** How long the copy from before an update that went well stays: what people deleted since is still in it. */
+/**
+ * How long the copy from before an update that went well stays: a build that starts can still have spoiled data, and an
+ * owner has no other way back. What people deleted since is still in it, so a program can have it gone at once (keepsCopy).
+ */
 const COPY_MS = 14 * 24 * 60 * 60_000;
 /** How long a build no file needs stays after a shell last asked for it. */
 const BUILD_IDLE_MS = 60 * 60_000;
@@ -62,6 +65,7 @@ export function createUpdates(o: {
   /** The file's data or build was changed from outside: its schedules are read again. */
   changed: (id: string) => Promise<unknown>;
   mode: UnstableOwner["updates"];
+  keepsCopy: UnstableOwner["keepsUpdateCopy"];
   onProblem: UnstableOwner["onUpdateProblem"];
   log: (line: string) => void;
   everyMs?: number | undefined;
@@ -197,8 +201,14 @@ export function createUpdates(o: {
     }
     if (!on || !store.file(id)) return;
     // Its move may have been taken while the folders were copied.
-    if (movedSince(to.record, store.didsOf(file.did))) return;
-    store.beginUpdate(file, to.hash, o.now());
+    if (movedSince(to.record, store.didsOf(file.did))) return removeFolder(copyDir(dataDir, id));
+    try {
+      store.beginUpdate(file, to.hash, o.now());
+    } catch (e) {
+      // No update names the copy, so nothing else would remove it.
+      await removeFolder(copyDir(dataDir, id));
+      throw e;
+    }
     let failed = await o.start(id);
     // Deleted meanwhile: its deletion waits for this to end.
     if (!store.file(id)) return;
@@ -207,7 +217,9 @@ export function createUpdates(o: {
       store.endUpdate(id);
       held.delete(id);
       problem(file.did, id, undefined);
-      return o.log(`${id}: updated to ${labelOf(to)}`);
+      o.log(`${id}: updated to ${labelOf(to)}`);
+      if (!keepsCopy(id)) await dropCopy(id);
+      return;
     }
     // altod is stopping, which ends a box too: the copy is put back at the next start.
     if (!on) return;
@@ -244,7 +256,8 @@ export function createUpdates(o: {
 
   async function follow(): Promise<void> {
     for (const id of store.updatesUnderWay()) if (on) await alone.run(id, () => putBack(id)).catch((e: unknown) => o.log(`${id}: could not undo its update: ${messageOf(e)}`));
-    for (const id of store.updatesDone(o.now() - COPY_MS)) if (on) await alone.run(id, () => dropCopy(id)).catch((e: unknown) => o.log(`${id}: could not remove the copy from before its last update: ${messageOf(e)}`));
+    const old = new Set(store.updatesDone(o.now() - COPY_MS));
+    for (const id of store.updatesDone()) if (on && (old.has(id) || !keepsCopy(id))) await alone.run(id, () => dropCopy(id));
     const apps = Map.groupBy(store.files(), (f) => f.did);
     for (const app of store.buildApps()) if (!apps.has(app)) await prune(app, undefined);
     for (const [app, files] of apps) {
@@ -286,10 +299,26 @@ export function createUpdates(o: {
     }
   }
 
+  /** Whether the copy from before an update that went well stays for its time. */
+  function keepsCopy(id: string): boolean {
+    const file = store.file(id);
+    try {
+      return !file || (o.keepsCopy?.(file.did) ?? true);
+    } catch (e) {
+      o.log(`keepsUpdateCopy failed: ${messageOf(e)}`);
+      return true;
+    }
+  }
+
+  /** What fails is tried again in the next round, as the note of the update stays. */
   async function dropCopy(id: string) {
     if (store.updateUnderWay(id)) return;
-    await removeFolder(copyDir(dataDir, id));
-    store.dropUpdate(id);
+    try {
+      await removeFolder(copyDir(dataDir, id));
+      store.dropUpdate(id);
+    } catch (e) {
+      o.log(`${id}: could not remove the copy from before its last update: ${messageOf(e)}`);
+    }
   }
 
   const prune = (app: string, listed: string | undefined) =>

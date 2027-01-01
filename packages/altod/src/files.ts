@@ -844,10 +844,17 @@ function openFile(o: FilesOptions) {
       // Setting a wake would also cancel the retry of a failed startup read.
       if (delivering && !stopped && !o.unarmed.has(id)) await pending.arm();
     };
-    // An update's own start (updates.ts): the box and onUpgrade, and nothing of the app's that answers calls.
-    app.post("/control/start", async () => {
+    // An update's own start (updates.ts): the box, onUpgrade, and then the class's constructor on the data as that left it.
+    // Only a call has the constructor run, so this makes one, for a method no app has by accident.
+    app.post("/control/start", async (c) => {
       try {
-        await withWorker(async () => {});
+        let threw: unknown;
+        await withWorker((worker) =>
+          worker.rpc("alto.opens", [], callerOf(c.req.raw)).catch((e: unknown) => {
+            if (!(e instanceof NoMethodError)) threw = e;
+          }),
+        );
+        if (threw !== undefined) throw blamed(threw, forCaller(threw));
         return new Response(null, { status: 204 });
       } catch (e) {
         return Response.json({ message: messageOf(e), bad: e instanceof Error && buildsFault.has(e) }, { status: 503 });

@@ -213,6 +213,7 @@ async function startAltod(options: StartOptions, startup: AsyncDisposableStack) 
     start: startUpdated,
     changed: reread,
     mode: program?.updates,
+    keepsCopy: program?.keepsUpdateCopy,
     onProblem: program?.onUpdateProblem,
     log,
     everyMs: options.followMs,

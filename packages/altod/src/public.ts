@@ -94,6 +94,11 @@ export interface UnstableOwner {
    * leaves the files where a call put them.
    */
   updates?: (app: string) => "all" | "same-hosts" | "none";
+  /**
+   * Whether the copy of a file from before its last update stays for 14 days (unless given), by the app's DID. False: it
+   * goes once the new build has started on the file, for an app whose people must be able to take something out for good.
+   */
+  keepsUpdateCopy?: (app: string) => boolean;
   /** Hears why an app's files, or one of them (`id`), aren't on its feed's newest build. Once for each reason, as the log does. */
   onUpdateProblem?: (problem: { app: string; id?: string; message: string }) => void;
 }
