@@ -10,7 +10,7 @@ import { Usage, flag, has, parseArgs } from "./args.ts";
 import { OWN } from "./edition.ts";
 import { SignedOut } from "./auth.ts";
 import { sameBoardUrl } from "./boards.ts";
-import { callToolsWith, followLanesWith } from "./client.ts";
+import { callToolsWith, followLanesWith, Refused as InboxRefused, refusedByCaller as inboxRefusedByCaller } from "./client.ts";
 import { main as board } from "./cli.ts";
 import { printable } from "./printable.ts";
 import { boardCommand } from "./mcp/board-app.ts";
@@ -234,6 +234,10 @@ export async function alto(given: string[], io: Out = std): Promise<number> {
 
 /** What a command that failed says, and its exit code. */
 function failed(error: unknown, io: Out): number {
+  if (error instanceof InboxRefused) {
+    io.err(error.message);
+    return inboxRefusedByCaller(error) ? 2 : 1;
+  }
   if (error instanceof Usage || error instanceof SignedOut || error instanceof Refused) {
     io.err(error.message);
     return error instanceof Refused && !refusedByCaller(error) ? 1 : 2;
