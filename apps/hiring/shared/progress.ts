@@ -234,6 +234,9 @@ export function timeWords(iso: string, now: number, timeZone?: string) {
   return days === 0 ? time : days === 1 ? `tomorrow, ${time}` : days > 1 && days < 7 ? `${said(iso, { weekday: "long" }, timeZone)}, ${time}` : `${dayWords(iso, timeZone)}, ${time}`;
 }
 
+/** Their invite, while it waits to go out. */
+export const inviteWaits = (c: Pick<Candidate, "interview">) => (c.interview && !c.interview.sentAt ? c.interview : undefined);
+
 const DEFAULTS = [{ name: "First call" }, { name: "Second call" }];
 /** The two calls as this file names them. */
 export const callsOf = ({ calls }: Pick<HiringSettings, "calls">): { name: string; minutes?: number }[] => DEFAULTS.map((d, i) => calls?.[i] ?? d);
@@ -282,7 +285,7 @@ function stands(c: Who, settings: Pick<HiringSettings, "agent" | "calls" | "offe
     return { place: "decided", turn: "none", line: Date.parse(no.goesAt) <= now ? "the no goes out now" : `no goes out ${/^\d/.test(when(no.goesAt)) ? "at " : ""}${when(no.goesAt)}`, since, press: "no" };
   }
 
-  const invite = c.interview && !c.interview.sentAt ? c.interview : undefined;
+  const invite = inviteWaits(c);
   const asked = c.inviteAskedAt ?? c.inviteAsked?.at;
   const inviting = (place: Place): Omit<Standing, "at"> | undefined =>
     (invite || asked) && c.stopAt ? { place, turn: "agent", line: `${agent} stops the invite`, since: c.stopAt } : invite?.goesAt ? { place, turn: "none", line: "the invite goes out now", since: invite.at } : invite ? { place, turn: "you", line: "the invite waits for your OK in the Outbox", since: invite.at } : asked ? { place, turn: "agent", line: `${agent} gets the invite ready`, since: asked } : undefined;

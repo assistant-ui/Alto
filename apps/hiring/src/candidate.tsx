@@ -10,7 +10,7 @@ import { useEffect, useMemo, useState, type ReactNode } from "react";
 import type { Statewire } from "statewire";
 import type { Commands, State } from "../backend/src/host";
 import { candidateLabel, HIRING_ASKS, interviewDraft, OPEN_STAGES, ownHosts, roleTitle, SOURCE_LABELS, type Candidate, type HiringAsk, type HiringFile, type HiringLink, type HiringMessage, type HiringSettings, type HiringSource, type Listed } from "../shared/hiring";
-import { placeName, spotName, spotOf, SPOTS, type Spot } from "../shared/progress";
+import { inviteWaits, placeName, spotName, spotOf, SPOTS, type Spot } from "../shared/progress";
 import { Calls, DecideButtons, Line, Proof, Stands, type Decide } from "./decide";
 import { GithubSection } from "./github";
 import { agentOf, ago, day, first, LoadingRows, Minute, NameMissing, SourceIcon } from "./parts";
@@ -205,8 +205,8 @@ export function CandidatePage({ c, state, worker, commands, undo, say, onBack, o
                           {c.summary ? "Screen again" : `Ask ${agent} to screen`}
                         </DropdownMenuItem>
                       )}
-                      {!settings.approve && s.place === "screening" && !s.press && !c.interview && !c.inviteAskedAt && (
-                        <DropdownMenuItem onSelect={() => void decide(c, "next")} data-hiring-invite-anyway>
+                      {s.place === "screening" && !s.press && !inviteWaits(c) && !c.inviteAskedAt && (!settings.approve || whole) && (
+                        <DropdownMenuItem onSelect={() => (settings.approve ? setInviting(true) : void decide(c, "next"))} data-hiring-invite-anyway>
                           <Send />
                           Invite
                         </DropdownMenuItem>
@@ -264,7 +264,7 @@ export function CandidatePage({ c, state, worker, commands, undo, say, onBack, o
             );
           })}
 
-          {inviting && whole && !(c.interview && !c.interview.sentAt) && !c.inviteAskedAt && <InviteEditor c={whole} settings={settings} onClose={() => setInviting(false)} onSend={invite} />}
+          {inviting && whole && !inviteWaits(c) && !c.inviteAskedAt && <InviteEditor c={whole} settings={settings} onClose={() => setInviting(false)} onSend={invite} />}
 
           <Section title="Screening">
             {c.summary ? (

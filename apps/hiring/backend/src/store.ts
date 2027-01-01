@@ -25,7 +25,7 @@ import {
   type HiringStage,
 } from "../../shared/hiring";
 import type { HiringGithub } from "../../shared/github";
-import { afterIt, afterMove, atFirst, movedBack, notAhead, spotOf, withHappened, type Happened, type Spot } from "../../shared/progress";
+import { afterIt, afterMove, atFirst, inviteWaits, movedBack, notAhead, spotOf, withHappened, type Happened, type Spot } from "../../shared/progress";
 
 type Query = (query: string, ...bindings: unknown[]) => Record<string, unknown>[];
 
@@ -98,7 +98,7 @@ function noted(c: Candidate, text: string, by: HiringActor, at: string, proof?: 
 /** A stop stands while something is left that it was for: what waits in the Outbox, or was asked for before it. Not for what a person asks after it. */
 const stopFor = ({ rejection, interview, inviteAsked }: Pick<Candidate, "rejection" | "interview" | "inviteAsked">, stopAt: string | undefined): { stopAt?: string } => {
   const before = (at: string | undefined) => !!at && !!stopAt && at < stopAt;
-  const waits = (rejection && !rejection.sentAt && (!!rejection.outbox || before(rejection.requestedAt))) || (interview && !interview.sentAt) || before(inviteAsked?.at);
+  const waits = (rejection && !rejection.sentAt && (!!rejection.outbox || before(rejection.requestedAt))) || !!inviteWaits({ interview }) || before(inviteAsked?.at);
   return { stopAt: waits ? stopAt : undefined };
 };
 
@@ -443,8 +443,8 @@ export class Store {
   /** The person's newest word counts, here and in askReject: what they asked for before, and isn't in the Outbox yet, is off. An invite's words stay. */
   /** `standard`: the file's own words, which the person said yes to by asking for them. */
   #inviting(c: Candidate, { text, subject, standard }: { text: string; subject?: string; standard?: true }, at: string): Candidate {
-    const waits = c.interview && !c.interview.sentAt;
-    if (waits || c.inviteAsked) throw no(`${candidateLabel(c)} was invited already${waits && c.interview ? ` (${c.interview.outbox} in the Outbox)` : ""}.`, "already");
+    const waits = inviteWaits(c);
+    if (waits || c.inviteAsked) throw no(`${candidateLabel(c)} was invited already${waits ? ` (${waits.outbox} in the Outbox)` : ""}.`, "already");
     const { to } = interviewDraft(c, {});
     if (!to) throw no(`${candidateLabel(c)} has no mail, chat or address to reply to.`, "no-address");
     const { rejection, stopAt, inviteWords: _, ...rest } = c;
@@ -465,7 +465,7 @@ export class Store {
   /** What waits to go out to them, a no or an invite, is off. Whoever has it in the Outbox takes it back, and says so (withdrawn). */
   askStop(key: string): Candidate {
     const c = this.get(key);
-    const waits = (c.rejection && !c.rejection.sentAt) || (c.interview && !c.interview.sentAt) || c.inviteAsked;
+    const waits = (c.rejection && !c.rejection.sentAt) || inviteWaits(c) || c.inviteAsked;
     if (!waits) throw no("Nothing waits to go out to them: it may have gone already.", "already");
     return this.#save({ ...c, refused: without(c.refused, "stop"), stopAt: new Date().toISOString() });
   }
