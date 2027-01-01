@@ -93,7 +93,11 @@ function part(label, cmd, args) {
       else console.log(`--- ${head}`);
       process.stdout.write(out.endsWith("\n") || !out ? out : `${out}\n`);
       if (gh && ok) console.log("::endgroup::");
-      done({ label, ok, ms, skipped: /is unchanged \(/.test(out), network: code === NETWORK_EXIT && !timedOut, error: ok ? undefined : head });
+      const detail = {};
+      if (label === "dashboard upload") {
+        for (const [, name, time] of out.matchAll(/^dashboard time: ([\w-]+) (\d+)$/gm)) detail[`dashboard ${name}`] = { ms: Number(time) };
+      }
+      done({ label, ok, ms, detail, skipped: /is unchanged \(/.test(out), network: code === NETWORK_EXIT && !timedOut, error: ok ? undefined : head });
     };
     child.on("error", (e) => ((out += e.message), end(127)));
     child.on("close", end);
@@ -102,7 +106,9 @@ function part(label, cmd, args) {
 
 async function parts(list) {
   const results = await Promise.all(list.map((p) => part(...p)));
-  return { ok: results.every((r) => r.ok), parts: Object.fromEntries(results.map((r) => [r.label, { ms: r.ms, skipped: r.skipped }])), errors: results.filter((r) => !r.ok).map((r) => r.error), failed: results.filter((r) => !r.ok) };
+  const parts = Object.assign({}, ...results.map((r) => ({ [r.label]: { ms: r.ms, skipped: r.skipped }, ...r.detail })));
+  const failed = results.filter((r) => !r.ok);
+  return { ok: !failed.length, parts, errors: failed.map((r) => r.error), failed };
 }
 
 /** Cloudflare's API for the Worker a config names: GET `path` under its script. */

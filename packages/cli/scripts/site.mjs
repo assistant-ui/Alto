@@ -149,13 +149,16 @@ async function pack() {
     // One stamp for both: alto-cli's live one when its package packs the same at it, else this commit's. Each package
     // keeps its live release only when it packs the same at that stamp; otherwise it is a new release at that stamp. So
     // appos-cli is never stamped newer than alto-cli (an install under it would then refuse the move to alto-cli).
-    const same = (file, name, live) => live && live.name === name && live.version === version && Number.isInteger(live.stamp) && sha256Of(packed(name, live.stamp)) === live.sha256;
-    const stamp = same("alto-cli", "alto-cli", lives["alto-cli"]) ? lives["alto-cli"].stamp : cliStamp();
+    const same = (live, name, bytes) => live?.name === name && live.version === version && Number.isInteger(live.stamp) && sha256Of(bytes) === live.sha256;
+    const previous = lives["alto-cli"];
+    const candidate = Number.isInteger(previous?.stamp) && packed("alto-cli", previous.stamp);
+    const keep = candidate && same(previous, "alto-cli", candidate);
+    const stamp = keep ? previous.stamp : cliStamp();
     const out = {};
     for (const [file, name] of files) {
       const live = lives[file];
-      const bytes = packed(name, stamp);
-      out[file] = live?.stamp === stamp && same(file, name, live) ? { bytes, release: live, same: true } : { bytes, release: { name, version, ...(stamp !== undefined && { stamp }) } };
+      const bytes = keep && name === "alto-cli" ? candidate : packed(name, stamp);
+      out[file] = live?.stamp === stamp && same(live, name, bytes) ? { bytes, release: live, same: true } : { bytes, release: { name, version, ...(stamp !== undefined && { stamp }) } };
     }
     return out;
   } finally {
@@ -202,12 +205,28 @@ async function packHost(out) {
   const live = process.env.ALTO_CLI_LIVE_URL;
   let bytes;
   const tried = [];
+  const cache = process.env.ALTO_BUILD_CACHE && join(process.env.ALTO_BUILD_CACHE, `${HOST}.tgz`);
+  if (cache) {
+    try {
+      if (statSync(cache).size <= MAX_HOST_BYTES) {
+        const kept = readFileSync(cache);
+        if (sha256Of(kept) === pin.sha256) bytes = kept;
+      }
+    } catch {}
+  }
   for (const from of [url, ...(live ? [new URL(`${HOST}.tgz`, live)] : [])]) {
+    if (bytes) break;
     try {
       const res = await fetch(from, { signal: AbortSignal.timeout(120_000) });
       const got = res.ok ? new Uint8Array(await res.arrayBuffer()) : undefined;
       if (got && got.byteLength <= MAX_HOST_BYTES && sha256Of(got) === pin.sha256) {
         bytes = got;
+        if (cache) {
+          try {
+            mkdirSync(dirname(cache), { recursive: true });
+            writeFileSync(cache, bytes);
+          } catch {}
+        }
         break;
       }
       tried.push(`${from.href}: ${got ? `another file (SHA-256 ${sha256Of(got)})` : res.status}`);
@@ -344,7 +363,8 @@ if (mode === "--unsigned") {
   if (key && !RELEASE_KEYS.includes(key)) console.log(`::warning::The release key ${key} isn't pinned in packages/cli/src/release.ts: installed CLIs won't update to this release.`);
 } else {
   mkdirSync(out, { recursive: true });
-  for (const [file, { bytes, release, same }] of Object.entries(await pack())) {
+  const [, packages] = await Promise.all([packHost(out), pack()]);
+  for (const [file, { bytes, release, same }] of Object.entries(packages)) {
     writeFileSync(join(out, `${file}.tgz`), bytes);
     if (same) {
       writeFileSync(join(out, `${file}.json`), `${JSON.stringify(release, null, 2)}\n`);
@@ -355,5 +375,4 @@ if (mode === "--unsigned") {
       console.log(`Packed ${release.name} ${release.version}${release.stamp ? ` (stamp ${release.stamp})` : ""}${build ? `, release build ${build}` : ""} into ${out}.`);
     }
   }
-  await packHost(out);
 }

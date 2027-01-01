@@ -60,7 +60,7 @@ export async function builtFilesBucket(token, account) {
 }
 
 /** Up to `n` of `items` at a time; the first failure is thrown once those running have ended. */
-async function each(items, n, work) {
+export async function each(items, n, work) {
   const queue = [...items];
   const results = await Promise.allSettled(Array.from({ length: n }, async () => { for (let item; (item = queue.shift()) !== undefined; ) await work(item); }));
   const failed = results.find((r) => r.status === "rejected");
@@ -83,6 +83,8 @@ export async function keepBuiltFiles(bucket, dist, files, now = Date.now()) {
   const found = await bucket("GET", INDEX);
   const index = found.status === 404 ? { current: [], seen: {} } : await found.json();
   const fresh = files.filter((key) => !index.seen[key]);
+  // The next different build refreshes the whole current list before expiring anything.
+  if (!fresh.length && files.length === index.current.length && files.every((key, i) => key === index.current[i]) && !Object.values(index.seen).some((at) => now - at > KEEP_MS)) return;
   await each(fresh, 16, (key) => bucket("PUT", key, readFileSync(join(dist, key)), TYPES[extname(key)]));
   // The build before was the newest until now.
   for (const key of [...index.current, ...files]) index.seen[key] = now;

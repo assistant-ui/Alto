@@ -23,7 +23,7 @@ import { pathToFileURL } from "node:url";
 import { NETWORK_EXIT, NETWORK_SAID, networkFailed } from "./deploy/network.mjs";
 import { cf, dashboardConfigs, uploadedVersion, versionFile as versionFileIn } from "./deploy/promote.mjs";
 import { newestBuild } from "./release/app-store.mjs";
-import { builtFiles, builtFilesBucket, keepBuiltFiles } from "./built-files.mjs";
+import { builtFiles, builtFilesBucket, each, keepBuiltFiles } from "./built-files.mjs";
 import { buildFloorFromDidDocument } from "../packages/app-bundle/src/swbn/identity.ts";
 import { newDocument } from "../workers/dashboard/app-moves.ts";
 
@@ -66,7 +66,7 @@ async function deployEach(args, env = () => ({}), again) {
       child.stderr?.on("data", (d) => (process.stderr.write(d), (said += d)));
       child.on("error", (e) => (console.error(e.message), done({ code: 1, said }))).on("close", (code) => done({ code: code ?? 1, said }));
     });
-  const each = async (config) => {
+  const upload = async (config) => {
     const first = await one(config);
     if (first.code === 0 || !again || !AGAIN.test(first.said)) return first.code;
     console.log(`deploy-dashboard: ${config.name}'s upload failed for the network or a used token; once more.`);
@@ -74,16 +74,25 @@ async function deployEach(args, env = () => ({}), again) {
     const second = await one(config);
     return second.code !== 0 && NETWORK_SAID.test(second.said) ? NETWORK_EXIT : second.code;
   };
-  const codes = again ? await Promise.all(CONFIGS.map(each)) : [];
-  if (!again) for (const config of CONFIGS) if (codes.push(await each(config)) && codes.at(-1) !== 0) break;
+  const codes = again ? await Promise.all(CONFIGS.map((config) => timed(config.name, () => upload(config)))) : [];
+  if (!again) for (const config of CONFIGS) if (codes.push(await upload(config)) && codes.at(-1) !== 0) break;
   const failed = codes.find((c) => c !== 0 && c !== NETWORK_EXIT) ?? codes.find((c) => c !== 0);
   if (failed !== undefined) process.exit(failed);
+}
+
+async function timed(name, work) {
+  const start = Date.now();
+  try {
+    return await work();
+  } finally {
+    console.log(`dashboard time: ${name} ${Date.now() - start}`);
+  }
 }
 
 const CONFIGS = await dashboardConfigs();
 await checkConfigsMatch();
 // An upload puts nothing live, so it goes on meanwhile, and fails with it: what it uploaded is never promoted.
-const floors = checkDidFloors();
+const floors = timed("floors", checkDidFloors);
 if (mode === "deploy") await floors;
 if (cliDir) for (const f of [...CLI_FILES, ...HOST_FILES]) copyFileSync(join(cliDir, f), join("workers/dashboard/dist", f));
 else {
@@ -110,7 +119,7 @@ else {
   }
 }
 // Before anything of this build is live: the versions that don't have its files serve them from there.
-const kept = keepInBucket();
+const kept = timed("R2", keepInBucket);
 if (mode === "deploy") {
   await kept;
   await deployEach(["deploy", ...message, ...tag]);
@@ -155,19 +164,20 @@ async function checkConfigsMatch() {
  */
 async function checkDidFloors() {
   const apps = "workers/dashboard/public/apps";
-  for (const app of readdirSync(apps)) {
+  await each(readdirSync(apps), 4, async (app) => {
     const file = join(apps, app, "did.json");
-    if (!existsSync(file)) continue;
+    if (!existsSync(file)) return;
     const doc = JSON.parse(readFileSync(file, "utf8"));
     const floor = buildFloorFromDidDocument(doc, doc.id);
-    if (floor === undefined) continue;
-    const newest = (await newestBuild(doc.id))?.build ?? 0;
+    if (floor === undefined) return;
+    const moved = newDocument(doc)?.id;
+    const [original, next] = await Promise.all([newestBuild(doc.id), moved ? newestBuild(moved) : undefined]);
+    const newest = original?.build ?? 0;
     if (floor > newest) throw new Error(`deploy-dashboard: ${file} sets minimumBuild ${floor}, above ${app}'s newest published build (${newest}). Publish build ${floor} first.`);
     // The same floor on the app's alto-os.com DID, once it has builds: none, and nothing runs it yet.
-    const moved = newDocument(doc)?.id;
-    const newestMoved = moved && (await newestBuild(moved))?.build;
+    const newestMoved = next?.build;
     if (newestMoved !== undefined && floor > newestMoved) {
       throw new Error(`deploy-dashboard: ${file} sets minimumBuild ${floor}, above ${moved}'s newest published build (${newestMoved}). Publish build ${floor} of it first (pnpm app publish ${app} --did ${moved}).`);
     }
-  }
+  });
 }
