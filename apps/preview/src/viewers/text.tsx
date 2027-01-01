@@ -1,5 +1,6 @@
 // Text and code, in color where its language is known, and Markdown as the document it makes. A long one shows its start: the rest is a download away.
 import "./text.css";
+import "alto-ui/print.css";
 import { BookOpen01Icon, SourceCodeIcon, TextWrapIcon } from "@hugeicons/core-free-icons";
 import { errorText } from "alto-ui/error-text";
 import { IconButton, Segments } from "alto-ui/kit";
@@ -46,15 +47,15 @@ export default function Text({ reader, name, onReady, onFail }: ViewerProps) {
     );
     return () => void (here = false);
   }, [reader, size, markdown]);
-  const scroller = useRef<HTMLDivElement>(null);
+  const scroller = useRef<HTMLElement>(null);
   useLayoutEffect(() => (text === undefined ? undefined : keepScroll(reader.original.id, scroller.current!)), [reader, text === undefined]);
   const reading = !!Document && view === "read";
   return (
     <div className="text">
-      <div ref={scroller} className="text-scroll" data-wrap={wrap || reading || undefined}>
+      <main ref={scroller} className="text-scroll" data-wrap={wrap || reading || undefined}>
         {text !== undefined && (Document && reading ? <Document text={text} /> : <Code bare code={text} language={size <= COLORED ? language : ""} title={name} />)}
         {size > MOST && <p className="quiet">This is its first 2 MB. Download it for the rest.</p>}
-      </div>
+      </main>
       {text !== undefined && (
         <Tools label="Text">
           {Document && (

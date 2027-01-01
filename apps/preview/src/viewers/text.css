@@ -25,6 +25,13 @@
 .text-scroll > .quiet {
   padding: 8px 16px;
 }
+/* On paper a long line wraps, which it can't in a block as wide as the line. */
+@media print {
+  .text-scroll:not([data-wrap]) > .code-block {
+    width: auto;
+    min-width: 0;
+  }
+}
 
 /* Markdown, read: a column of text, its headings a step larger each. */
 .document {
