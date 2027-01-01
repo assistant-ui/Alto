@@ -177,25 +177,29 @@ export function Editor({ importPages, views, pageScroll, layersOpen, showLayers,
     if (owner && owner.id !== current?.board.id) center({ id: owner.id });
     pick(id, !multi, multi);
   }
-  /** An edit as a person means it: a Free layer that moves into another box stays where it is drawn. */
-  const moving = (ops: Op[], revision?: number) => {
+  /** An edit as a person means it: a Free layer that moves into another box stays where it is drawn. Where somebody changed the design while it was read, it isn't done: it would undo what they did. */
+  const moving = async (ops: Op[], revision = state.revision) => {
     const kept = keepPlaces(doc, ops);
-    return kept ? kept.then((all) => edit(all, revision)) : edit(ops, revision);
+    if (!kept) return edit(ops, revision);
+    let done = false;
+    await run(async () => (done = await edit(await kept, revision)));
+    return done;
   };
   /** Groups or ungroups, which reads the layout first. Pressed again meanwhile, it is the same press. */
   async function regroup(work: () => Promise<void>) {
     if (grouping.current) return;
     grouping.current = true;
-    await work().finally(() => (grouping.current = false));
+    await run(work).finally(() => (grouping.current = false));
   }
   async function group() {
     if (!current?.parent || lock) return;
     const { siblings, parent } = current;
     const ordered = siblings.filter((n) => ids.includes(n.id));
-    const box = make("box", "Group", { style: { display: "flex", flexDirection: parent.style.flexDirection ?? "row", gap: parent.style.gap ?? 0, ...await boxAround(doc, ordered) } });
+    const around = await boxAround(doc, ordered);
+    const box = make("box", "Group", { style: { display: "flex", flexDirection: parent.style.flexDirection ?? "row", gap: parent.style.gap ?? 0, ...around?.style } });
     const start: Op = { type: "insert", node: box, parent: parent.id, index: siblings.indexOf(ordered[0]!) };
-    const ops = [start, ...ordered.map((n) => ({ type: "move" as const, id: n.id, parent: box.id }))];
-    await editTo(await keepPlaces(doc, ops) ?? ops, [box.id]);
+    const ops: Op[] = [...around?.ops ?? [], start, ...ordered.map((n) => ({ type: "move" as const, id: n.id, parent: box.id }))];
+    await editTo(await keepPlaces(doc, ops) ?? ops, [box.id], true, state.revision);
   }
   async function ungroup() {
     if (!current?.parent || current.node.kind !== "box" || !current.node.children.length || lock) return;
@@ -204,11 +208,11 @@ export function Editor({ importPages, views, pageScroll, layersOpen, showLayers,
     // What was in a Free box never stood in the flow around it, and doesn't come into it now.
     if (isFree(doc, node)) for (const n of node.children) if (!isFree(doc, n)) ops.push({ type: "style", id: n.id, style: { position: "absolute" } });
     ops.push({ type: "remove", id: node.id });
-    await editTo(await keepPlaces(doc, ops) ?? ops, [node.children[0]!.id]);
+    await editTo(await keepPlaces(doc, ops) ?? ops, [node.children[0]!.id], true, state.revision);
   }
   /** Selects `to`, which `ops` leaves, while the edit is pending. If the edit can't be done here, the selection stays. */
-  async function editTo(ops: Op[], to: string[], look = true) {
-    const saved = edit(ops);
+  async function editTo(ops: Op[], to: string[], look = true, revision?: number) {
+    const saved = edit(ops, revision);
     try {
       apply(doc, ops);
     } catch {

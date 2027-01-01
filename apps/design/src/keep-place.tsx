@@ -113,15 +113,26 @@ async function keep(doc: Design, ops: Op[], ids: string[]): Promise<Op[]> {
   return all();
 }
 
-/** The box that Free layers of one container come into together: Free too, as big as they are. Undefined where one of them isn't Free. */
-export async function boxAround(doc: Design, nodes: Layer[]): Promise<Style | undefined> {
+/**
+ * The box that Free layers of one container come into together: Free too, as big as they are. `ops` come first: a layer as
+ * wide as the room it has would break its lines once it is dragged in a box with no room to spare, so its width becomes
+ * that of what is in it, or the one it has. Undefined where one of them isn't Free.
+ */
+export async function boxAround(doc: Design, nodes: Layer[]): Promise<{ style: Style; ops: Op[] } | undefined> {
   if (!nodes.every((n) => isFree(doc, n))) return undefined;
-  const places = [...(await measure(doc, nodes.map((n) => n.id))).values()];
+  const ids = nodes.map((n) => n.id);
+  const were = await measure(doc, ids);
+  const places = [...were.values()];
   if (!places.length) return undefined;
+  const wide = (width: (id: string) => string | number) => nodes.flatMap((n): Op[] => (styleOf(doc, n).width === undefined ? [{ type: "style", id: n.id, style: { width: width(n.id) } }] : []));
+  const own = wide(() => "max-content");
+  const fits = own.length ? await measure(apply(doc, own), ids) : were;
+  const ops = wide((id) => (near(fits.get(id)?.width ?? NaN, were.get(id)?.width ?? NaN) ? "max-content" : Math.ceil(were.get(id)?.width ?? 0) || "max-content"));
   const left = Math.floor(Math.min(...places.map((p) => p.left))), top = Math.floor(Math.min(...places.map((p) => p.top)));
-  return {
+  const style = {
     position: "absolute", left, top,
     width: Math.ceil(Math.max(...places.map((p) => p.left + p.width))) - left,
     height: Math.ceil(Math.max(...places.map((p) => p.top + p.height))) - top,
   };
+  return { style, ops };
 }
