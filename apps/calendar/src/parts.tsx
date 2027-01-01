@@ -1,7 +1,7 @@
 // Small pieces the calendar's views share: times and days in words, an event's colors, a guest's answer.
-import { cn } from "alto-ui/cn";
+import { Cancel01Icon, CheckmarkCircle02Icon, Clock01Icon, HelpCircleIcon } from "@hugeicons/core-free-icons";
 import { showMarks } from "alto-ui/hidden-marks";
-import { Check, CircleHelp, Clock, X } from "lucide-react";
+import { Icon, Tip, type AnyIcon } from "alto-ui/kit";
 import type { CSSProperties } from "react";
 import type { Attendee, CalendarEvent } from "../backend/src/index";
 import { daySpan, dayStart, endMs, isZone, startMs, zoneKey, type DayKey } from "./calendar";
@@ -68,42 +68,28 @@ export function otherZone(e: CalendarEvent, zone: string) {
 /** An event's title, as shown. Other people write it. */
 export const titleOf = (e: CalendarEvent) => showMarks(e.summary);
 
-/** An event's color: its calendar's hue, as a custom property the classes below read. */
+/** The calendar's hue stays the same on a block, in the legend and in the calendars menu. */
 export const hueStyle = (hue: number | undefined): CSSProperties => ({ ["--h" as string]: hue ?? 262 });
 
-/**
- * The event block's look: a soft fill in its calendar's color with a darker edge. One the person hasn't said yes to is an
- * outline only, and one they declined is faded and struck through.
- */
-export function eventTone(e: CalendarEvent) {
-  const pending = e.response === "none" || e.response === "tentative";
-  return cn(
-    "border-l-[3px] border-[oklch(0.62_0.16_var(--h))] text-[oklch(0.32_0.08_var(--h))] dark:border-[oklch(0.7_0.14_var(--h))] dark:text-[oklch(0.94_0.03_var(--h))]",
-    pending
-      ? "bg-background ring-1 ring-inset ring-[oklch(0.62_0.16_var(--h)/0.55)] dark:bg-card dark:ring-[oklch(0.7_0.14_var(--h)/0.5)]"
-      : "bg-[oklch(0.94_0.04_var(--h))] dark:bg-[oklch(0.33_0.06_var(--h))]",
-    e.response === "declined" && "opacity-55 line-through",
-  );
+export function Dot({ hue }: { hue: number | undefined }) {
+  return <span style={hueStyle(hue)} className="cal-dot" />;
 }
 
-/** A dot in a calendar's color (the legend, the agenda). */
-export function Dot({ hue, className }: { hue: number | undefined; className?: string }) {
-  return <span style={hueStyle(hue)} className={cn("inline-block size-2.5 shrink-0 rounded-full bg-[oklch(0.62_0.16_var(--h))] dark:bg-[oklch(0.7_0.14_var(--h))]", className)} />;
-}
-
-const RSVP: Record<Attendee["response"], { icon: typeof Check; label: string; tone: string }> = {
-  accepted: { icon: Check, label: "Going", tone: "text-emerald-600 dark:text-emerald-400" },
-  declined: { icon: X, label: "Not going", tone: "text-rose-600 dark:text-rose-400" },
-  tentative: { icon: CircleHelp, label: "Maybe", tone: "text-amber-600 dark:text-amber-400" },
-  none: { icon: Clock, label: "No answer yet", tone: "text-muted-foreground" },
+const RSVP: Record<Attendee["response"], { icon: AnyIcon; label: string }> = {
+  accepted: { icon: CheckmarkCircle02Icon, label: "Going" },
+  declined: { icon: Cancel01Icon, label: "Not going" },
+  tentative: { icon: HelpCircleIcon, label: "Maybe" },
+  none: { icon: Clock01Icon, label: "No answer yet" },
 };
 
 export function RsvpMark({ response }: { response: Attendee["response"] }) {
   const r = RSVP[response];
   return (
-    <span role="img" title={r.label} aria-label={r.label} className={cn("inline-flex", r.tone)}>
-      <r.icon className="size-3.5" />
-    </span>
+    <Tip label={r.label}>
+      <span role="img" aria-label={r.label} data-response={response}>
+        <Icon name={r.icon} />
+      </span>
+    </Tip>
   );
 }
 export const rsvpLabel = (r: Attendee["response"]) => RSVP[r].label;

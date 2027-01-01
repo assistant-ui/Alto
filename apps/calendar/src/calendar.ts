@@ -93,7 +93,7 @@ export const wallMinutes = (ms: number) => {
 
 export type CalendarView = "week" | "day" | "agenda";
 /** Weeks start on Monday. */
-const WEEK_STARTS_ON = 1;
+export const WEEK_STARTS_ON = 1;
 /** How many days the agenda lists. */
 const AGENDA_DAYS = 14;
 
@@ -105,20 +105,6 @@ export function visibleDays(view: CalendarView, anchor: DayKey): DayKey[] {
   const n = view === "week" ? 7 : view === "day" ? 1 : AGENDA_DAYS;
   return Array.from({ length: n }, (_, i) => addDays(first, i));
 }
-
-/** The month a day is in ("2026-11"). */
-export const monthOf = (key: DayKey) => key.slice(0, 7);
-/** The month `n` months from `month`. */
-export function addMonths(month: string, n: number): string {
-  const [y, m] = month.split("-").map(Number);
-  const t = new Date(Date.UTC(y!, m! - 1 + n, 1));
-  return `${t.getUTCFullYear()}-${pad2(t.getUTCMonth() + 1)}`;
-}
-/** The date picker's grid for a month: six whole weeks (Monday first) from the week its 1st is in. */
-export const monthGrid = (month: string): DayKey[] => {
-  const first = weekOf(`${month}-01`);
-  return Array.from({ length: 42 }, (_, i) => addDays(first, i));
-};
 
 /**
  * Where a horizontal swipe across the grid goes, once the finger lifts: 1 on (it went left), -1 back, 0 nowhere (it

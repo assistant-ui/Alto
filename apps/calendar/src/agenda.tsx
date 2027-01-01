@@ -1,7 +1,7 @@
 // The agenda: the next two weeks as a list, a heading for each day that has events.
-import { cn } from "alto-ui/cn";
+import { LinkSquare02Icon, Location01Icon, Video01Icon } from "@hugeicons/core-free-icons";
 import { showMarks } from "alto-ui/hidden-marks";
-import { ExternalLink, MapPin, Video } from "lucide-react";
+import { Badge, cx, Icon, Tip } from "alto-ui/kit";
 import type { CalendarEvent } from "../backend/src/index";
 import { agendaDays, daySpan, dayStart, endMs, eventKey, joinLink, startMs, type DayKey } from "./calendar";
 import { dayLabel, Dot, hoursOn, otherZone, titleOf } from "./parts";
@@ -26,20 +26,19 @@ export function Agenda({
   selected: string | null;
   /** What to say where there is nothing. */
   empty: string;
-  onSelect: (e: CalendarEvent) => void;
+  onSelect: (e: CalendarEvent, button: HTMLButtonElement) => void;
 }) {
   const list = agendaDays(events, days);
-  if (!list.length)
-    return <div className="flex h-full items-center justify-center px-6 text-center text-sm text-muted-foreground">{empty}</div>;
+  if (!list.length) return <div className="alone">{empty}</div>;
   return (
-    <div className="h-full min-h-0 overflow-y-auto overscroll-contain border-t border-border pb-6">
+    <div className="cal-agenda">
       {list.map(({ day, events: dayEvents }) => {
         const noon = dayStart(day) + 43_200_000;
         return (
           <section key={day} aria-label={dayLabel(noon, zone, { weekday: "long", month: "long", day: "numeric" })}>
-            <h3 className="sticky top-0 z-10 flex items-baseline gap-2 border-b border-border bg-background/95 px-4 py-2 text-13 font-semibold backdrop-blur max-md:bg-background max-md:backdrop-blur-none">
-              <span className={cn(day === today && "text-primary")}>{day === today ? "Today" : dayLabel(noon, zone, { weekday: "long" })}</span>
-              <span className="font-normal text-muted-foreground">{dayLabel(noon, zone, { month: "short", day: "numeric" })}</span>
+            <h3>
+              <span aria-current={day === today ? "date" : undefined}>{day === today ? "Today" : dayLabel(noon, zone, { weekday: "long" })}</span>
+              {dayLabel(noon, zone, { month: "short", day: "numeric" })}
             </h3>
             <ul>
               {dayEvents.map((e) => {
@@ -50,51 +49,51 @@ export function Agenda({
                 const span = e.allDay ? daySpan(e) : null;
                 const other = otherZone(e, zone);
                 return (
-                  <li key={eventKey(e)} className="flex items-stretch border-b border-border/60">
+                  <li key={eventKey(e)}>
                     <button
                       data-event={e.id}
-                      onClick={() => onSelect(e)}
-                      className={cn(
-                        "flex min-w-0 flex-1 items-start gap-3 px-4 py-2.5 text-left text-sm transition-colors outline-none hover:bg-foreground/[0.03] focus-visible:bg-foreground/[0.05]",
-                        e.link && "pr-1",
-                        selected === eventKey(e) && "bg-foreground/[0.05]",
-                        past && "text-muted-foreground",
-                      )}
+                      aria-pressed={selected === eventKey(e)}
+                      data-response={e.response}
+                      onClick={(ev) => onSelect(e, ev.currentTarget)}
+                      className={cx("cal-entry", past && "is-past")}
                     >
-                      <div className="w-[7.5rem] shrink-0 pt-px text-13 text-muted-foreground tabular-nums">
-                        {span ? (span.first === span.last ? "All day" : `All day · ${dayLabel(dayStart(span.last) + 43_200_000, zone, { month: "short", day: "numeric" })}`) : <WrapAtDash text={hoursOn(e, day, zone)} />}
+                      <div className="cal-time">
+                        {span ? (
+                          span.first === span.last ? (
+                            "All day"
+                          ) : (
+                            `All day · ${dayLabel(dayStart(span.last) + 43_200_000, zone, { month: "short", day: "numeric" })}`
+                          )
+                        ) : (
+                          <WrapAtDash text={hoursOn(e, day, zone)} />
+                        )}
                       </div>
-                      <Dot hue={hues.get(e.calendar)} className="mt-1.5" />
-                      <div className="min-w-0 flex-1">
-                        <div className={cn("flex items-center gap-1.5 font-medium", e.response === "declined" && "line-through opacity-60")}>
-                          <span className="truncate">{titleOf(e)}</span>
-                          {live && <span className="shrink-0 rounded-full bg-rose-500/15 px-1.5 text-11 font-semibold text-rose-600 dark:text-rose-400">Now</span>}
+                      <Dot hue={hues.get(e.calendar)} />
+                      <div className="cal-summary">
+                        <div className="cal-title">
+                          <span>{titleOf(e)}</span>
+                          {live && <Badge tone="danger">Now</Badge>}
                         </div>
                         {(e.location || joinLink(e) || other) && (
-                          <div className="mt-0.5 flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
-                            {joinLink(e) && <Video className="size-3 shrink-0" />}
+                          <div className="cal-place">
+                            {joinLink(e) && <Icon name={Video01Icon} size={14} />}
                             {e.location && (
-                              <span className="flex min-w-0 items-center gap-1">
-                                <MapPin className="size-3 shrink-0" />
-                                <span className="truncate">{showMarks(e.location)}</span>
+                              <span>
+                                <Icon name={Location01Icon} size={14} />
+                                <span>{showMarks(e.location)}</span>
                               </span>
                             )}
-                            {other && <span className="shrink-0">{other}</span>}
+                            {other && <span>{other}</span>}
                           </div>
                         )}
                       </div>
                     </button>
                     {e.link && (
-                      <a
-                        href={e.link}
-                        target="_blank"
-                        rel="noreferrer"
-                        title="Open in Google Calendar"
-                        aria-label={`Open ${titleOf(e)} in Google Calendar`}
-                        className="flex w-11 shrink-0 items-start justify-center pt-3 text-muted-foreground/70 transition-colors outline-none hover:bg-foreground/[0.03] hover:text-foreground focus-visible:text-foreground"
-                      >
-                        <ExternalLink className="size-3.5" />
-                      </a>
+                      <Tip label="Open in Google Calendar">
+                        <a href={e.link} target="_blank" rel="noreferrer" className="ib" aria-label={`Open ${titleOf(e)} in Google Calendar`}>
+                          <Icon name={LinkSquare02Icon} />
+                        </a>
+                      </Tip>
                     )}
                   </li>
                 );
@@ -113,7 +112,7 @@ function WrapAtDash({ text }: { text: string }) {
   if (to === undefined) return <>{text}</>;
   return (
     <>
-      <span className="whitespace-nowrap">{from} –</span> <span className="whitespace-nowrap">{to}</span>
+      <span>{from} –</span> <span>{to}</span>
     </>
   );
 }

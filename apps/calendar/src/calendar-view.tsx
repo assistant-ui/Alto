@@ -4,25 +4,10 @@
 // Swipe the grid sideways, or scroll sideways on a trackpad, for the day or week before or after. Press the date for a
 // month to jump to. Keys: T today, J/K or ←/→ next and previous, W/D/A the views, Esc closes the event that is open.
 import type { LiveWorker } from "@alto-os/sdk";
-import {
-  Button,
-  DropdownMenu,
-  DropdownMenuCheckboxItem,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuLabel,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-  Tooltip,
-  TooltipContent,
-  TooltipProvider,
-  TooltipTrigger,
-} from "alto-ui";
-import { cn } from "alto-ui/cn";
+import { ArrowLeft01Icon, ArrowRight01Icon, Layers01Icon } from "@hugeicons/core-free-icons";
 import { keep, kept } from "alto-ui/kept";
-import "alto-ui/kit/mark-space";
-import { ChevronLeft, ChevronRight, Layers, Loader2 } from "lucide-react";
-import { Fragment, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Badge, Bar, IconButton, Item, Line, Menu, Notice, ScrollFade, Segments, Tip } from "alto-ui/kit";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ProblemButton } from "../../shared/problem-button";
 import type { CalendarEvent, SignedIn } from "../backend/src/index";
 import { Agenda } from "./agenda";
@@ -34,10 +19,10 @@ import { useSwipe } from "./swipe";
 import { TimeGrid } from "./time-grid";
 import { useCalendar } from "./use-calendar";
 
-const VIEWS: { id: View; label: string; key: string }[] = [
-  { id: "week", label: "Week", key: "W" },
-  { id: "day", label: "Day", key: "D" },
-  { id: "agenda", label: "Agenda", key: "A" },
+const VIEWS: { value: View; label: string; key: string }[] = [
+  { value: "week", label: "Week", key: "W" },
+  { value: "day", label: "Day", key: "D" },
+  { value: "agenda", label: "Agenda", key: "A" },
 ];
 
 /** The page's width, as it changes (narrow: no week view). */
@@ -88,7 +73,7 @@ export function CalendarView({ worker, accounts, onAccount }: { worker: LiveWork
   const today = dayOf(now);
   const [rootRef, width] = useWidth();
   const narrow = width < 640;
-  const [picked, setPicked] = useState<View>(() => VIEWS.find((v) => v.id === kept("view"))?.id ?? "week");
+  const [picked, setPicked] = useState<View>(() => VIEWS.find((v) => v.value === kept("view"))?.value ?? "week");
   // Narrow: the week becomes the day.
   const view: View = narrow && picked === "week" ? "day" : picked;
   const setView = (v: View) => {
@@ -112,7 +97,17 @@ export function CalendarView({ worker, accounts, onAccount }: { worker: LiveWork
   const hues = new Map(cal.calendars.map((c) => [c.key, c.hue]));
   const [open, setOpen] = useState<string | null>(null);
   const selected = open === null ? undefined : cal.events.find((e) => eventKey(e) === open);
-  const select = (e: CalendarEvent) => setOpen(eventKey(e));
+  const opener = useRef<HTMLButtonElement>(null);
+  const select = (e: CalendarEvent, button: HTMLButtonElement) => {
+    opener.current = button;
+    setOpen(eventKey(e));
+  };
+  useLayoutEffect(() => {
+    if (!selected) {
+      opener.current?.focus({ preventScroll: true });
+      opener.current = null;
+    }
+  }, [selected]);
   const close = () => setOpen(null);
 
   const onKey = useRef<(e: KeyboardEvent) => void>(undefined);
@@ -145,158 +140,119 @@ export function CalendarView({ worker, accounts, onAccount }: { worker: LiveWork
   const gridRef = useRef<HTMLDivElement>(null);
   useSwipe(gridRef, step, view !== "agenda");
 
-  // The view switch and the calendars menu: in the header, or on a phone under it, over the legend.
-  const switcher = (
-    <>
-      <div className="ml-1 flex gap-0.5 rounded-lg bg-muted p-0.5" role="tablist" aria-label="View">
-        {VIEWS.filter((v) => !narrow || v.id !== "week").map((v) => (
-          <Tooltip key={v.id}>
-            <TooltipTrigger asChild>
-              <button
-                role="tab"
-                aria-selected={view === v.id}
-                onClick={() => setView(v.id)}
-                className={cn("h-6 rounded-md px-2 text-xs font-medium transition-colors", view === v.id ? "bg-background text-foreground shadow-xs" : "text-muted-foreground hover:text-foreground")}
-              >
-                {v.label}
-              </button>
-            </TooltipTrigger>
-            <TooltipContent>{v.key}</TooltipContent>
-          </Tooltip>
-        ))}
-      </div>
-      <DropdownMenu>
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <DropdownMenuTrigger asChild>
-              <Button variant="ghost" size="icon-sm" aria-label="Calendars" className="text-muted-foreground">
-                <Layers />
-              </Button>
-            </DropdownMenuTrigger>
-          </TooltipTrigger>
-          <TooltipContent>Calendars</TooltipContent>
-        </Tooltip>
-        <DropdownMenuContent align="end" className="w-72">
-          {accounts.map(({ address }) => (
-            <Fragment key={address}>
-              <DropdownMenuLabel className="truncate text-xs font-medium text-muted-foreground">{address}</DropdownMenuLabel>
-              {cal.calendars
-                .filter((c) => c.account === address)
-                .map((c) => (
-                  <DropdownMenuCheckboxItem key={c.key} checked={cal.isShown(c)} onCheckedChange={(on) => cal.toggle(c.key, on)} onSelect={(e) => e.preventDefault()}>
-                    <Dot hue={c.hue} />
-                    <span className="truncate">{c.main ? "Main calendar" : c.label}</span>
-                  </DropdownMenuCheckboxItem>
-                ))}
-              <DropdownMenuSeparator />
-            </Fragment>
-          ))}
-          <DropdownMenuItem onSelect={onAccount}>Google accounts…</DropdownMenuItem>
-        </DropdownMenuContent>
-      </DropdownMenu>
-    </>
-  );
-
+  const views = narrow ? VIEWS.filter((v) => v.value !== "week") : VIEWS;
+  const zoneLabel = zone ? `Times in ${zone.replace(/_/g, " ")} (this device's zone)` : "Times in this device's time zone";
   return (
-    <TooltipProvider>
-      <div ref={rootRef} data-range={`${first}/${last}`} className="@container flex h-full min-h-0 bg-background text-base text-foreground">
-        <div className={cn("flex min-w-0 flex-1 flex-col overflow-hidden", selected && "@max-3xl:hidden")}>
-          <header className="flex h-12 shrink-0 items-center gap-1.5 px-3 ps-[calc(0.75rem+var(--mark-space,0px))]">
-            <h1 className="mr-1 flex min-w-0 items-center text-15 font-semibold tracking-tight">
-              <DatePicker title={title} zone={zone} today={today} days={days} onPick={setAnchor} />
-            </h1>
-            <span
-              title={
-                zone
-                  ? `Times in ${zone.replace(/_/g, " ")} (this device's zone)`
-                  : "Times in this device's time zone"
-              }
-              className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-11 font-medium text-muted-foreground tabular-nums"
-            >
-              {zoneName(dayStart(first) + 43_200_000, zone) || "Local"}
-            </span>
-            {cal.loading && <Loader2 className="size-3.5 animate-spin text-muted-foreground" aria-label="Loading" />}
-            {cal.refreshing && (
-              <span className="flex shrink-0 items-center gap-1.5 text-xs whitespace-nowrap text-muted-foreground" role="status">
-                <span className="size-1.5 animate-pulse rounded-full bg-muted-foreground/50" aria-hidden />
-                <span className="@max-xl:sr-only">Updating…</span>
-              </span>
-            )}
-            <div className="ml-auto flex items-center gap-1">
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <Button variant="outline" size="sm" onClick={() => setAnchor(today)}>
-                    Today
-                  </Button>
-                </TooltipTrigger>
-                <TooltipContent>
-                  Today <span className="ml-1 text-muted-foreground">T</span>
-                </TooltipContent>
-              </Tooltip>
-              <Button variant="ghost" size="icon-sm" aria-label="Previous" title="Previous (K or ←)" onClick={() => step(-1)}>
-                <ChevronLeft />
-              </Button>
-              <Button variant="ghost" size="icon-sm" aria-label="Next" title="Next (J or →)" onClick={() => step(1)}>
-                <ChevronRight />
-              </Button>
-              {!narrow && switcher}
-            </div>
-          </header>
-          {/* The legend, when there's more than one calendar: which color is which, on one line that scrolls if it must. */}
-          {(narrow || shown.length > 1) && (
-            <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 px-4 pb-2 text-xs text-muted-foreground">
-              {narrow && <div className="-ml-1 flex w-full items-center gap-1 [&>[role=tablist]]:ml-0">{switcher}</div>}
-              {shown.length > 1 && (
-                <div data-legend className="flex min-w-0 flex-1 flex-nowrap items-center gap-x-2.5 overflow-x-auto whitespace-nowrap [scrollbar-width:none]">
-                  {shown.map((c) => (
-                    <button key={c.key} onClick={() => cal.toggle(c.key, false)} title={`Hide ${c.label}${c.main ? "" : ` (${c.account})`}`} className="flex shrink-0 items-center gap-1 hover:text-foreground">
-                      <Dot hue={c.hue} className="size-2" />
-                      <span className="max-w-32 truncate">{c.label}</span>
-                    </button>
-                  ))}
-                </div>
+    <div ref={rootRef} data-range={`${first}/${last}`} className="cal">
+      <div className="cal-main">
+        <Bar
+          left={
+            <>
+              <h1 className="is-words">
+                <DatePicker title={title} zone={zone} today={today} days={days} onPick={setAnchor} />
+              </h1>
+              <Tip label={zoneLabel}>
+                <span className="cal-zone" aria-label={zoneLabel} tabIndex={0}>
+                  <Badge>{zoneName(dayStart(first) + 43_200_000, zone) || "Local"}</Badge>
+                </span>
+              </Tip>
+              {cal.loading && <span className="spin" role="status" aria-label="Loading" />}
+              {cal.refreshing && (
+                <span className="cal-refresh" role="status">
+                  <span className="spin" aria-hidden />
+                  <span>Updating…</span>
+                </span>
               )}
-            </div>
-          )}
-          {cal.signedOut.length > 0 && (
-            <div role="alert" className="mx-3 mb-2 flex items-center gap-2 rounded-lg bg-muted px-3 py-2 text-sm">
-              <span className="min-w-0 flex-1 break-words">Google’s sign-in for {cal.signedOut.join(", ")} has ended.</span>
-              <Button variant="outline" size="sm" onClick={onAccount}>
-                Sign in to Google
-              </Button>
-            </div>
-          )}
-          {cal.problem && (
-            <div role="alert" className="mx-3 mb-2 flex items-center gap-2 rounded-lg bg-destructive/10 px-3 py-2 text-sm text-destructive">
-              <span className="min-w-0 flex-1 break-words">{cal.problem.text}</span>
+            </>
+          }
+          right={
+            <>
+              <div className="pill">
+                <Tip label="Today" shortcut="T">
+                  <button className="tb" onClick={() => setAnchor(today)}>
+                    Today
+                  </button>
+                </Tip>
+                <IconButton icon={ArrowLeft01Icon} label="Previous" shortcut="K or ←" onClick={() => step(-1)} />
+                <IconButton icon={ArrowRight01Icon} label="Next" shortcut="J or →" onClick={() => step(1)} />
+              </div>
+              <div className="cal-switch">
+                <Tip label={views.map((v) => `${v.label} (${v.key})`).join(" · ")}>
+                  <div>
+                    <Segments label="View" value={view} options={views} onChange={setView} />
+                  </div>
+                </Tip>
+                <div className="pill">
+                  <Menu label="Calendars" align="end" width={288} trigger={<IconButton icon={Layers01Icon} label="Calendars" />}>
+                    {accounts.map(({ address }) => (
+                      <div key={address} role="group" aria-label={address}>
+                        <div className="menu-label cal-account">{address}</div>
+                        {cal.calendars
+                          .filter((c) => c.account === address)
+                          .map((c) => (
+                            <Item key={c.key} checked={cal.isShown(c)} keepOpen media={<Dot hue={c.hue} />} onSelect={() => cal.toggle(c.key, !cal.isShown(c))}>
+                              {c.main ? "Main calendar" : c.label}
+                            </Item>
+                          ))}
+                        <Line />
+                      </div>
+                    ))}
+                    <Item onSelect={onAccount}>Google accounts…</Item>
+                  </Menu>
+                </div>
+              </div>
+            </>
+          }
+        />
+        {shown.length > 1 && (
+          <ScrollFade x data-legend className="cal-legend">
+            {shown.map((c) => (
+              <Tip key={c.key} label={`Hide ${c.label}${c.main ? "" : ` (${c.account})`}`}>
+                <button className="tb" onClick={() => cal.toggle(c.key, false)}>
+                  <Dot hue={c.hue} />
+                  <span>{c.label}</span>
+                </button>
+              </Tip>
+            ))}
+          </ScrollFade>
+        )}
+        {cal.signedOut.length > 0 && (
+          <div className="cal-message">
+            <Notice tone="problem" title={`Google’s sign-in for ${cal.signedOut.join(", ")} has ended.`} action={{ label: "Sign in to Google", run: onAccount }} />
+          </div>
+        )}
+        {cal.problem && (
+          <div className="cal-message">
+            <div className="notice is-problem" role="alert">
+              <div className="notice-words">{cal.problem.text}</div>
               <ProblemButton problem={cal.problem} onRetry={cal.refresh} />
             </div>
-          )}
-          {cal.more && <div className="mx-3 mb-2 text-xs text-muted-foreground">Some events aren't shown: there are more than Google hands out at once.</div>}
-          <div ref={gridRef} className="min-h-0 flex-1 touch-pan-y overscroll-x-none">
-            {view === "agenda" ? (
-              <Agenda
-                days={days}
-                zone={zone}
-                today={today}
-                now={now}
-                events={cal.events}
-                hues={hues}
-                selected={open}
-                empty={cal.loading ? "Loading…" : cal.problem || cal.signedOut.length ? "A calendar couldn’t be read." : "Nothing on the calendar for these two weeks."}
-                onSelect={select}
-              />
-            ) : (
-              <TimeGrid days={days} zone={zone} today={today} events={cal.events} hues={hues} selected={open} onSelect={select} onBackground={close} />
-            )}
           </div>
-        </div>
-        {selected && (
-          <aside aria-label={selected.summary} className="min-w-0 flex-1 border-border bg-background @3xl:w-[380px] @3xl:flex-none @3xl:shrink-0 @3xl:border-l @5xl:w-[420px]">
-            <EventPanel key={open} event={selected} zone={zone} now={now} calendar={cal.calendars.find((c) => c.key === selected.calendar)} onClose={close} />
-          </aside>
         )}
+        {cal.more && <div className="cal-message">Some events aren't shown: there are more than Google hands out at once.</div>}
+        <div ref={gridRef} className="cal-content">
+          {view === "agenda" ? (
+            <Agenda
+              days={days}
+              zone={zone}
+              today={today}
+              now={now}
+              events={cal.events}
+              hues={hues}
+              selected={open}
+              empty={cal.loading ? "Loading…" : cal.problem || cal.signedOut.length ? "A calendar couldn’t be read." : "Nothing on the calendar for these two weeks."}
+              onSelect={select}
+            />
+          ) : (
+            <TimeGrid days={days} zone={zone} today={today} events={cal.events} hues={hues} selected={open} onSelect={select} onBackground={close} />
+          )}
+        </div>
       </div>
-    </TooltipProvider>
+      {selected && (
+        <aside aria-label={selected.summary}>
+          <EventPanel key={open} event={selected} zone={zone} now={now} calendar={cal.calendars.find((c) => c.key === selected.calendar)} onClose={close} />
+        </aside>
+      )}
+    </div>
   );
 }

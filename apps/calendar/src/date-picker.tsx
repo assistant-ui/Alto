@@ -1,84 +1,61 @@
-// The header's date: pressed, it opens a month to jump to a date. The days on screen are marked, and today is filled.
-import { useState } from "react";
-import { Popover, PopoverContent, PopoverTrigger } from "alto-ui";
-import { ChevronDown, ChevronLeft, ChevronRight } from "lucide-react";
-import { addMonths, dayStart, monthGrid, monthOf, type DayKey } from "./calendar";
+// CalendarPop picks one day. Use the same kit month in a Pop to mark the whole view and keep Today within reach.
+import { ArrowDown01Icon } from "@hugeicons/core-free-icons";
+import { Calendar } from "@ui-sdk/react/calendar";
+import { Icon, Pop } from "alto-ui/kit";
+import { MONTH, Month } from "alto-ui/kit/calendar";
+import { useRef } from "react";
+import { dayStart, WEEK_STARTS_ON, type DayKey } from "./calendar";
 import { dayLabel } from "./parts";
-import { cn } from "alto-ui/cn";
 
 export function DatePicker({ title, zone, today, days, onPick }: { title: string; zone: string; today: DayKey; days: DayKey[]; onPick: (day: DayKey) => void }) {
-  const [open, setOpen] = useState(false);
-  const [month, setMonth] = useState(() => monthOf(days[0]!));
-  const shown = new Set(days);
-  const label = (d: DayKey, o: Intl.DateTimeFormatOptions) => dayLabel(dayStart(d) + 43_200_000, zone, o);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const month = useRef<HTMLDivElement>(null);
+  const first = days[0]!;
   return (
-    <Popover
-      open={open}
-      onOpenChange={(o) => {
-        if (o) setMonth(monthOf(days.includes(today) ? today : days[0]!));
-        setOpen(o);
-      }}
+    <Pop
+      label="Pick a date"
+      align="start"
+      className="calendar-pop cal-picker"
+      focus={() => month.current?.querySelector<HTMLElement>("td[tabindex='0']") ?? null}
+      refocus={() => trigger.current}
+      trigger={
+        <button ref={trigger} className="pill is-words pill-name" aria-label={`${title}, pick a date`}>
+          <span>{title}</span>
+          <Icon name={ArrowDown01Icon} />
+        </button>
+      }
     >
-      <PopoverTrigger asChild>
-        <button className="-mx-1 flex min-w-0 items-center gap-1 rounded-md px-1 py-0.5 outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring" aria-label={`${title}, pick a date`}>
-          <span className="truncate">{title}</span>
-          <ChevronDown className={cn("size-3.5 shrink-0 text-muted-foreground transition-transform motion-reduce:transition-none", open && "rotate-180")} />
-        </button>
-      </PopoverTrigger>
-      <PopoverContent aria-label="Pick a date" sideOffset={6} className="w-[272px] p-3">
-        <div className="mb-2 flex items-center justify-between">
-          <span className="pl-1 text-sm font-semibold">{label(`${month}-15`, { month: "long", year: "numeric" })}</span>
-          <div className="flex">
-            <button aria-label="Previous month" onClick={() => setMonth((m) => addMonths(m, -1))} className="flex size-8 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground">
-              <ChevronLeft className="size-4" />
+      {(close) => {
+        const pick = (day: DayKey) => {
+          onPick(day);
+          close();
+        };
+        return (
+          <>
+            <Calendar
+              {...MONTH}
+              ref={month}
+              className="calendar"
+              aria-label="Date"
+              today={today}
+              weekStartsOn={WEEK_STARTS_ON}
+              defaultMonth={(days.includes(today) ? today : first).slice(0, 7)}
+              mode="range"
+              value={[first, days[days.length - 1]!]}
+              onAnchorChange={(day, details) => {
+                // A single press moves the view. Its length always comes from the view switch.
+                details.cancel();
+                if (day) pick(day);
+              }}
+            >
+              <Month />
+            </Calendar>
+            <button className="tb cal-today" onClick={() => pick(today)}>
+              Today, {dayLabel(dayStart(today) + 43_200_000, zone, { weekday: "short", month: "short", day: "numeric" })}
             </button>
-            <button aria-label="Next month" onClick={() => setMonth((m) => addMonths(m, 1))} className="flex size-8 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground">
-              <ChevronRight className="size-4" />
-            </button>
-          </div>
-        </div>
-        <div className="grid grid-cols-7 text-center text-11 font-medium text-muted-foreground">
-          {monthGrid(month).slice(0, 7).map((d) => (
-            <div key={d} className="pb-1">
-              {label(d, { weekday: "narrow" })}
-            </div>
-          ))}
-        </div>
-        <div className="grid grid-cols-7 gap-y-0.5">
-          {monthGrid(month).map((d) => {
-            const inMonth = monthOf(d) === month;
-            return (
-              <button
-                key={d}
-                data-day={d}
-                aria-label={label(d, { weekday: "long", month: "long", day: "numeric", year: "numeric" })}
-                aria-current={d === today ? "date" : undefined}
-                onClick={() => {
-                  onPick(d);
-                  setOpen(false);
-                }}
-                className={cn(
-                  "mx-auto flex size-9 items-center justify-center rounded-full text-sm tabular-nums outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring",
-                  !inMonth && "text-muted-foreground/60",
-                  shown.has(d) && d !== today && "bg-primary/10 font-medium text-foreground",
-                  d === today && "bg-primary font-semibold text-primary-foreground hover:bg-primary/90",
-                )}
-              >
-                {Number(d.slice(8))}
-              </button>
-            );
-          })}
-        </div>
-        <button
-          onClick={() => {
-            onPick(today);
-            setOpen(false);
-          }}
-          className="mt-2 w-full rounded-md py-1.5 text-xs font-medium text-muted-foreground hover:bg-muted hover:text-foreground"
-        >
-          Today, {label(today, { weekday: "short", month: "short", day: "numeric" })}
-        </button>
-      </PopoverContent>
-    </Popover>
+          </>
+        );
+      }}
+    </Pop>
   );
 }
