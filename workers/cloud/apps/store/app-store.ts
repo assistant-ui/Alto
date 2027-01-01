@@ -13,6 +13,7 @@ import { openKey, sealKey, tallySealed, type Sealed, type SealedPlace, type Seal
 import { SecretsError, verifySecrets } from "../deployment/secrets";
 import { feedFailure, listedKey, logFeedFailure, readFeeds } from "./bundles";
 import { type Env, LIMITS } from "../../platform/config";
+import type { KeptClient } from "../../identity/oauth/sign-in";
 import { didFetcher } from "../../identity/did/documents";
 import { log } from "../../platform/log";
 import { AppBuilds } from "./app-builds";
@@ -644,19 +645,19 @@ export class AppStore extends DurableObject<Env> {
 
   /**
    * The OAuth client `owner` gave this app on this host for host-owned sign-in (oauth/sign-in.ts), under the config name
-   * its definition gives the client id (`name`, "GOOGLE_CLIENT_ID"): { id, secret? }, sealed as the secrets are, bound to
+   * its definition gives the client id (`name`, "GOOGLE_CLIENT_ID"): sealed as the secrets are, bound to
    * this store, the person and the name, with the token URL and authorize origin it was given for. Undefined when none
    * was given.
    */
-  async oauthConfig(owner: string, name: string): Promise<{ id: string; secret?: string; token: string; authorize: string } | undefined> {
+  async oauthConfig(owner: string, name: string): Promise<KeptClient | undefined> {
     const key = this.#oauthKey(owner, name);
     const row = this.ctx.storage.kv.get<Sealed>(key);
     if (!row) return undefined;
-    return JSON.parse(await openKey(this.env, key, row, this.#oauthPlace(key))) as { id: string; secret?: string; token: string; authorize: string };
+    return JSON.parse(await openKey(this.env, key, row, this.#oauthPlace(key))) as KeptClient;
   }
 
   /** Keeps (or, with null, forgets) the OAuth client `owner` gives this app under `name`. */
-  async setOauthConfig(owner: string, name: string, client: { id: string; secret?: string; token: string; authorize: string } | null): Promise<void> {
+  async setOauthConfig(owner: string, name: string, client: KeptClient | null): Promise<void> {
     const key = this.#oauthKey(owner, name);
     if (!client) {
       this.ctx.storage.kv.delete(key);

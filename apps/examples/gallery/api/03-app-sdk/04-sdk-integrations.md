@@ -49,7 +49,7 @@ To keep more than one account of a provider in a file, give each client an `acco
 
 A host from before this feature keeps one account. There `worker.oauth(client)` rejects with `unsupported`, but `token()` in the LiveWorker ignores the name and returns the token of the client without one. Use a name in the LiveWorker only once the page has found it `signed-in`. Keep who the account is, such as the address the service returns, and check it before you act with a token.
 
-If someone picks the same account twice, both sign-ins can share one grant at the provider. Signing one of them out may then end the other. `forgetClient()` signs the file out of every account with that client.
+If someone picks the same account twice, both sign-ins can share one grant at the provider. Signing one of them out may then end the other. `forgetClient()` signs out every account using that client across the owner’s files of this app on this host. Only this file’s are ended at the provider: for the others, remove the app in the account there.
 
 ### Sign in on the page
 

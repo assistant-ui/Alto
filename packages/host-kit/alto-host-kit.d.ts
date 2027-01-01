@@ -1011,6 +1011,8 @@ export interface OAuthDefinition {
 }
 /** A client the owner gave, bound to the token URL and authorize origin it was given for. */
 export interface KeptClient {
+  /** Kit 102: new each time a client is given where none was. Kept with the client; a sign-in counts only with the one it was made with. */
+  generation?: string;
   id: string;
   secret?: string;
   token: string;
@@ -1033,7 +1035,8 @@ export interface FlowStore {
 export declare function oauthDefinition(raw: unknown): OAuthDefinition | string;
 /** Why the app may not use this definition (its token and revoke hosts are https and in alto.network), or undefined. */
 export declare function networkRefusal(def: OAuthDefinition, network: "public" | readonly string[] | undefined): string | undefined;
-export declare const keptClient: (def: OAuthDefinition, client: { id: string; secret?: string }) => KeptClient;
+/** Kit 102: `was`, the client kept until now: the same one with another secret keeps its sign-ins. */
+export declare const keptClient: (def: OAuthDefinition, client: { id: string; secret?: string }, was?: KeptClient) => KeptClient;
 export declare function clientInput(def: OAuthDefinition, raw: unknown): { id: string; secret?: string } | string;
 /** The host's redirect URI for an app: `${host}/dbcr/${did}/callback`. */
 export declare const redirectUriFor: (host: string, did: string) => string;

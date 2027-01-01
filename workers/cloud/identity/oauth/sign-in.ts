@@ -18,7 +18,7 @@
 // The file's calls (AppRunner `_oauth`, from the app's own origin with its DBAT token): POST { op, client, input? }
 //   op "state"          anyone who may call the file: { status: "needs-client", redirectUri } | { status: "signed-out", error?, own, kept? } | { status: "signed-in" }
 //   op "set-client"     the owner in person: input { id, secret? }, kept by the host, never handed back
-//   op "forget-client"  the owner in person: forgets their client, and signs out every account of this file with it
+//   op "forget-client"  the owner in person: forgets their client across the app and requests revocation for this file’s accounts
 //   op "sign-out"       the owner in person: revokes (when the client names a revoke URL) and forgets the tokens
 //   op "start"          the owner in person: { startUrl }, a flow for 10 minutes, once
 // A client may name an `account`, one of several sign-ins with it, each kept apart. "state" says the name back: a host from
@@ -134,14 +134,16 @@ export function networkRefusal(def: OAuthDefinition, network: "public" | readonl
 
 /** A client the owner gave, as the host keeps it: bound to the token URL and the authorize origin it was given for. */
 export interface KeptClient {
+  /** Kit 102: new each time a client is given where none was. Kept with the client; a sign-in counts only with the one it was made with. */
+  generation?: string;
   id: string;
   secret?: string;
   token: string;
   authorize: string;
 }
 
-/** The client the owner gives for `def`, bound to its token URL and authorize origin. */
-export const keptClient = (def: OAuthDefinition, client: { id: string; secret?: string }): KeptClient => ({ ...client, token: def.token, authorize: new URL(def.authorize).origin });
+/** The client the owner gives for `def`, bound to its token URL and authorize origin. In the place of `was`, the same client with another secret, its sign-ins stay. */
+export const keptClient = (def: OAuthDefinition, client: { id: string; secret?: string }, was?: KeptClient): KeptClient => ({ ...client, generation: was?.id === client.id ? was.generation : newNonce(), token: def.token, authorize: new URL(def.authorize).origin });
 
 /** A client the owner gives: shape only (no provider's format), and a secret exactly when the definition names one. */
 export function clientInput(def: OAuthDefinition, raw: unknown): { id: string; secret?: string } | string {

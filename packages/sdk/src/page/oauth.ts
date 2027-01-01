@@ -41,7 +41,8 @@ export interface OAuthClient {
  *     stays). `error` is how the last try ended, told once. "refused": the provider doesn't take the app's client. Of a
  *     new sign-in that is told once too; of the file's own, which it won't renew, as long as the file keeps it, and
  *     signOut() then forgets it. forgetClient() when the client is the owner's own: it
- *     signs the file out of every account with that client.
+ *     signs out every account using that client across the owner's files of this app on this host. Only
+ *     this file's are ended at the provider.
  *   - signed-in: the backend's env.alto.oauth(client).token() answers a token.
  */
 export type OAuthState<C extends OAuthClient = OAuthClient> =

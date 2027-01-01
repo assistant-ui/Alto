@@ -59,7 +59,7 @@ export class RunnerOAuth {
         const client = clientInput(def, body?.input);
         if (typeof client === "string") return fail("bad-request", client, 400);
         // Bound to this token URL and authorize origin: the runtime gives it to no other.
-        await store.setOauthConfig(meta.owner, def.clientId, keptClient(def, client));
+        await store.setOauthConfig(meta.owner, def.clientId, keptClient(def, client, await store.oauthConfig(meta.owner, def.clientId)));
         log("oauth-client", { app: meta.app, set: true });
         return state();
       }

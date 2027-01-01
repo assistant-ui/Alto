@@ -41,6 +41,7 @@ interface Tokens {
   refresh?: string;
   expires?: number;
   client: string;
+  generation?: string;
   token: string;
   revoke?: string;
   scopes: string[];
@@ -50,11 +51,12 @@ interface Tokens {
 interface FlowRow {
   verifier: string;
   client: string;
+  generation?: string;
   redirect: string;
   def: OAuthDefinition;
   at: number;
 }
-type Client = { id: string; secret?: string; own: boolean };
+type Client = { id: string; secret?: string; own: boolean; generation?: string };
 
 /**
  * What is taken over of old rows, which the app could write: the longest name and value (a sign-in's row is a few
@@ -141,7 +143,12 @@ export function keptSignIns(host: SignInHost) {
     if (!mine || typeof mine.id !== "string" || (def.clientSecret && typeof mine.secret !== "string")) return undefined;
     // Only for the token URL and authorize origin the owner gave it for: its secret goes to no other.
     if (mine.token !== def.token || mine.authorize !== new URL(def.authorize).origin) return undefined;
-    return { id: mine.id, ...(def.clientSecret ? { secret: mine.secret } : {}), own: true };
+    return { id: mine.id, generation: mine.generation, ...(def.clientSecret ? { secret: mine.secret } : {}), own: true };
+  };
+  // Check the owner's client again after waiting for the provider.
+  const stillKept = async (def: OAuthDefinition, client: Client) => {
+    const mine = await host.ownClient(def.clientId);
+    return mine?.id === client.id && mine.generation === client.generation;
   };
   // Over a minute is left of its access token, or the provider named no end.
   const fresh = (t: Tokens) => typeof t.expires !== "number" || t.expires - 60_000 > Date.now();
@@ -151,7 +158,7 @@ export function keptSignIns(host: SignInHost) {
   // state() says signed-out (see REFUSED).
   const tokensOf = async (def: OAuthDefinition, client: Client | undefined): Promise<Tokens | undefined> => {
     const t = await get<Tokens>(`tokens:${keyOf(def)}`);
-    if (!t || !client || t.client !== client.id || t.token !== def.token) return undefined;
+    if (!t || !client || t.client !== client.id || t.generation !== client.generation || t.token !== def.token) return undefined;
     if (!Array.isArray(t.scopes) || !def.scopes.every((s) => t.scopes.includes(s))) return undefined;
     return fresh(t) || t.refresh ? t : undefined;
   };
@@ -238,14 +245,20 @@ export function keptSignIns(host: SignInHost) {
     if (error) drop(`error:${keyOf(def)}`);
     return { status: "signed-out", ...account, own: client.own, ...(typeof error === "string" ? { error } : t ? { error: "refused" } : {}), ...(t ? { kept: true } : {}) };
   };
-  const expiry = (answer: Record<string, unknown>) => (typeof answer.expires_in === "number" ? { expires: Date.now() + answer.expires_in * 1000 } : {});
+  /** What an answer with an access token gives. */
+  const given = (answer: Record<string, unknown>) => ({
+    access: answer.access_token as string,
+    ...(typeof answer.refresh_token === "string" ? { refresh: answer.refresh_token } : {}),
+    ...(typeof answer.expires_in === "number" ? { expires: Date.now() + answer.expires_in * 1000 } : {}),
+  });
   const tokenOf = async (def: OAuthDefinition): Promise<string | undefined> => {
     const client = await clientOf(def);
     const t = await tokensOf(def, client);
     if (!t || !client) return undefined;
     if (!t.refresh || fresh(t)) return t.access;
     const k = keyOf(def);
-    let running = refreshing.get(k);
+    const refreshKey = JSON.stringify([k, client.id, client.generation]);
+    let running = refreshing.get(refreshKey);
     if (!running) {
       running = (async () => {
         // Read again: a call that read the tokens before another refresh ended would refresh once more with the
@@ -259,7 +272,12 @@ export function keptSignIns(host: SignInHost) {
         // A sign-out, or another sign-in, while the provider answered: this refresh is of a sign-in that is no more.
         const name = `tokens:${k}`;
         const row = host.rows.get(name);
-        if ((await get<Tokens>(name))?.refresh !== now.refresh) return undefined;
+        const current = await get<Tokens>(name);
+        if (!current || current.refresh !== now.refresh || current.generation !== now.generation) return undefined;
+        if (client.own && !(await stillKept(def, client))) {
+          if (def.revoke && typeof answer.access_token === "string") await revoke(def.revoke, { ...now, ...given(answer) });
+          return undefined;
+        }
         // Reading and sealing wait too: only the row just read is written over or dropped.
         const keep = async (t: Tokens) => {
           const value = await seal(name, t);
@@ -280,11 +298,11 @@ export function keptSignIns(host: SignInHost) {
           throw new Refused(`oauth: the provider's token endpoint refused a refresh (${typeof answer.error === "string" ? answer.error.slice(0, 64) : "error"}).`);
         }
         const { refused: _, ...rest } = now;
-        const renewed = await keep({ ...rest, ...(def.revoke ? { revoke: def.revoke } : {}), access: answer.access_token, ...(typeof answer.refresh_token === "string" ? { refresh: answer.refresh_token } : {}), ...expiry(answer) });
+        const renewed = await keep({ ...rest, ...(def.revoke ? { revoke: def.revoke } : {}), ...given(answer) });
         return renewed ? answer.access_token : undefined;
       })();
-      refreshing.set(k, running);
-      const done = () => refreshing.delete(k);
+      refreshing.set(refreshKey, running);
+      const done = () => refreshing.delete(refreshKey);
       running.then(done, done);
     }
     return running;
@@ -309,7 +327,7 @@ export function keptSignIns(host: SignInHost) {
       url.searchParams.set("state", input.state);
       url.searchParams.set("code_challenge", challenge);
       url.searchParams.set("code_challenge_method", "S256");
-      await put(`flow:${input.state}`, { verifier, client: client.id, redirect: input.redirectUri, def, at: Date.now() } satisfies FlowRow);
+      await put(`flow:${input.state}`, { verifier, client: client.id, generation: client.generation, redirect: input.redirectUri, def, at: Date.now() } satisfies FlowRow);
       return { url: url.href };
     },
     /** The flow's end: its code redeemed and the tokens kept, or why not. The flow kept the definition it started with. */
@@ -323,7 +341,7 @@ export function keptSignIns(host: SignInHost) {
       const fail = async (error: string) => (await put(`error:${keyOf(def)}`, error), { error });
       if (typeof input.error === "string") return fail(input.error === "access_denied" ? "denied" : "failed");
       const client = await clientOf(def);
-      if (!client || client.id !== flow.client || typeof input.code !== "string") return fail("failed");
+      if (!client || client.id !== flow.client || client.generation !== flow.generation || typeof input.code !== "string") return fail("failed");
       const { ok, answer } = await exchange(def, client, { grant_type: "authorization_code", code: input.code, redirect_uri: flow.redirect, code_verifier: flow.verifier }).catch(() => ({ ok: false, answer: {} as Record<string, unknown> }));
       if (!ok || typeof answer.access_token !== "string") return fail(REFUSED.has(answer.error) ? "refused" : "failed");
       // Not compared as written, because each provider writes what it gave in its own way: GitHub with commas between,
@@ -335,15 +353,19 @@ export function keptSignIns(host: SignInHost) {
         if (def.token === "https://github.com/login/oauth/access_token") includeGitHubScopes(got);
         if (!scopesIn(def.scopes.join(" ")).every((s) => !s || got.has(s) || got.has(`https://www.googleapis.com/auth/userinfo.${s}`))) return fail("scope");
       }
-      await put(`tokens:${keyOf(def)}`, {
-        access: answer.access_token,
-        ...(typeof answer.refresh_token === "string" ? { refresh: answer.refresh_token } : {}),
-        ...expiry(answer),
+      const tokens = {
+        ...given(answer),
         client: client.id,
+        generation: client.generation,
         token: def.token,
         ...(def.revoke ? { revoke: def.revoke } : {}),
         scopes: def.scopes,
-      } satisfies Tokens);
+      } satisfies Tokens;
+      if (client.own && !(await stillKept(def, client))) {
+        if (def.revoke) await revoke(def.revoke, tokens);
+        return { error: "failed" };
+      }
+      await put(`tokens:${keyOf(def)}`, tokens);
       drop(`error:${keyOf(def)}`);
       return { ok: true };
     },
@@ -358,8 +380,7 @@ export function keptSignIns(host: SignInHost) {
       if (t && def.revoke) await revoke(def.revoke, t);
     },
     /**
-     * The client is forgotten: every sign-in with it goes, whatever its account, and is ended where its row says
-     * (revokeOf). One that stayed would be signed in again as the same client is given another time.
+     * Ends this file's sign-ins with the forgotten client at their providers (revokeOf), whatever the account.
      */
     async signOutClient(raw: unknown): Promise<void> {
       const { account: _, ...def } = checked(raw);
