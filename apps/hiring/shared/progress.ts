@@ -54,7 +54,7 @@ export type Turn = "you" | "agent" | "them" | "none";
 export type Press = "screened" | "called" | "no";
 export type Standing = { place: Place; turn: Turn; line: string; /** Since when it is as the line says. */ since: string; /** Since when they are at this place. */ at: string; press?: Press; /** They put it off: it waits for them, but not on top. */ later?: true };
 
-type Call = { n: 1 | 2; /** Since when they are at it. */ at?: string; invited?: string; requested?: Happened; booked?: Happened; cancelled?: string; over?: string; missed?: string; later?: string; /** They were asked for another time, and haven't answered. */ asked?: string };
+type Call = { n: 1 | 2; /** Since when they are at it. */ at?: string; invited?: string; requested?: Happened; booked?: Happened; cancelled?: string; /** It took place. A later time or cancellation is of another one: this is gone then. */ over?: string; missed?: string; later?: string; /** They were asked for another time, and haven't answered. */ asked?: string };
 type Booking = Happened | undefined;
 /** Whether a cancellation is of this booking. One that was moved leaves its old booking behind, whose cancellation is no news. */
 const callsOff = (cancelled: Happened, booking: Booking) => !cancelled.ref || !booking?.ref || cancelled.ref === booking.ref;
@@ -84,8 +84,10 @@ export function callOf(happened: readonly Happened[] | undefined): Call {
 /** The move to the second call, where nothing of that call stands since: no invite, no time and no call. It can be taken back then. */
 export function bareSecond(happened: readonly Happened[] | undefined): Happened | undefined {
   const moves = (happened ?? []).findLastIndex((h) => h.what === "first" || h.what === "second");
-  const call = callOf(happened?.slice(moves));
-  return moves < 0 || call.n === 1 || call.invited || call.requested || call.booked || call.over ? undefined : happened![moves];
+  const since = happened?.slice(Math.max(moves, 0)) ?? [];
+  const call = callOf(since);
+  const had = since.some((h) => h.what === "over" && !h.unsure);
+  return moves < 0 || call.n === 1 || call.invited || call.requested || call.booked || had ? undefined : happened![moves];
 }
 /** The round they came to last, when that was the second: an invite from before it was to the first. */
 const secondSince = (happened: readonly Happened[] | undefined) => {
