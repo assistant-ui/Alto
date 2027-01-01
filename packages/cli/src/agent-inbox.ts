@@ -18,6 +18,8 @@ import { isUpdateRequired, updateLine } from "./update.ts";
 export const ITEM_ID = /^(outcome|words|turn):[A-Za-z0-9._:-]{1,200}$/;
 /** How many holds in a row, with nothing handled, the Stop hook makes before it lets go. */
 export const HOLDS = 3;
+/** How many in a row at most, whatever was handled between them: an inbox that always has a new item holds no session for good. */
+export const HOLDS_IN_ALL = 8;
 
 export type Found = { board: Attached; item: InboxItem };
 
@@ -78,10 +80,10 @@ export function inboxText(found: readonly Found[], more: number, unread: readonl
   ].join("\n");
 }
 
-/** The Stop hook's hold, n of HOLDS: why the stop waits, and what lets it go. */
-export function holdText(found: readonly Found[], more: number, n: number): string {
+/** The Stop hook's hold, n of HOLDS (`last`: none comes after it): why the stop waits, and what lets it go. */
+export function holdText(found: readonly Found[], more: number, n: number, last: boolean): string {
   return [
-    `Before you stop: ${found.length + more === 1 ? "1 item waits" : `${found.length + more} items wait`} on you in your inboxes. Handle each with its command (--re <id> ties the write to it), or dismiss one that needs nothing: alto dismiss <id> '<why>'. Hold ${n} of ${HOLDS}: after the ${HOLDS === 3 ? "third" : `${HOLDS}th`}, the stop goes ahead and each item tells its owner you stopped with it.`,
+    `Before you stop: ${found.length + more === 1 ? "1 item waits" : `${found.length + more} items wait`} on you in your inboxes. Handle each with its command (--re <id> ties the write to it), or dismiss one that needs nothing: alto dismiss <id> '<why>'. ${last ? "This is the last hold: after it" : `Hold ${n} of ${HOLDS}: after the ${HOLDS === 3 ? "third" : `${HOLDS}th`}`}, the stop goes ahead and each item tells its owner you stopped with it.`,
     ...found.map(itemLine),
     ...(more ? [`And ${more} more: alto inbox lists them.`] : []),
   ].join("\n");

@@ -61,7 +61,7 @@
  */
 import { readFileSync } from "node:fs";
 import { basename } from "node:path";
-import { HOLDS, holdText, inboxOf, stoppedWith } from "./agent-inbox.ts";
+import { HOLDS, HOLDS_IN_ALL, holdText, inboxOf, stoppedWith } from "./agent-inbox.ts";
 import { flag, type Args } from "./args.ts";
 import { anyAttached, attached, type Attached } from "./boards.ts";
 import { BoardClient, Refused, retryWritesUntil, servedOf } from "./client.ts";
@@ -126,8 +126,8 @@ export type HookFields = {
   boards?: string[];
   /** What the hooks say, as its inboxes served it (at its start, or when a hook first needed it): kept for the session. */
   prompts?: HookTexts;
-  /** The Stop hook's holds in a row with nothing handled (the Alto CLI's, agent-inbox.ts), and the items they held for. */
-  holds?: { n: number; ids: string[] };
+  /** The Stop hook's holds in a row with nothing handled (the Alto CLI's, agent-inbox.ts), the items they held for, and all in a row. */
+  holds?: { n: number; ids: string[]; all?: number };
 };
 
 /** How many sub-agent ids a session remembers having started (a resumed one is never taken for a new launch). */
@@ -429,21 +429,23 @@ export async function hook(event: string, input: HookInput, options: HookOptions
       if (!state) return { code: 0 };
       await Promise.allSettled(boards.map((b) => b.client.command("agent.idle", { agent })));
       // The Alto CLI's agent inbox (agent-inbox.ts): the stop waits while items do, up to HOLDS times in a row with
-      // nothing handled (a stop after a hold is one in a row; one with something handled since starts again at 1). Past
-      // that it lets go, and each inbox hears the agent stopped with what waits. Items it stopped with before don't hold
-      // it. Claude Code's sessions only, since only Claude Code has the plugin's hook; a Codex one's Stop hands it news. Not a
-      // named agent's: whoever runs it says when it stops.
+      // nothing handled (a stop after a hold is one in a row; one with something handled since starts again at 1), and up
+      // to HOLDS_IN_ALL in a row whatever was handled: that an item is gone is only its inbox's word. Past that it lets
+      // go, and each inbox hears the agent stopped with what waits. Items it stopped with before don't hold it. Claude
+      // Code's sessions only, since only Claude Code has the plugin's hook; a Codex one's Stop hands it news. Not a named
+      // agent's: whoever runs it says when it stops.
       const inbox = state.harness === "claude-code" && state.kind !== "named" ? await inboxOf(boards).catch(() => undefined) : undefined;
       const holding = (inbox?.found ?? []).filter((f) => !f.item.stopped);
       const ids = holding.map((f) => f.item.id);
       const before = input.stop_hook_active ? state.holds : undefined;
       const handled = !!before && before.ids.some((id) => !ids.includes(id));
       const n = holding.length ? (before && !handled ? before.n + 1 : 1) : 0;
-      const hold = n > 0 && n <= HOLDS ? holdText(holding, inbox?.more ?? 0, n) : undefined;
-      if (n > HOLDS) await stoppedWith(holding);
+      const all = (before?.all ?? before?.n ?? 0) + 1;
+      const hold = n > 0 && n <= HOLDS && all <= HOLDS_IN_ALL ? holdText(holding, inbox?.more ?? 0, n, n === HOLDS || all === HOLDS_IN_ALL) : undefined;
+      if (n > 0 && !hold) await stoppedWith(holding);
       // Onto the state as it is now: the hooks that ran during the calls above wrote theirs.
       const was = state;
-      updateSessionState(session, (now) => ({ ...(now ?? was), lastBeatAt: Date.now(), waiting: false, holds: hold ? { n, ids } : undefined }));
+      updateSessionState(session, (now) => ({ ...(now ?? was), lastBeatAt: Date.now(), waiting: false, holds: hold ? { n, ids, all } : undefined }));
       if (input.stop_hook_active) return hold ? { code: 0, stdout: JSON.stringify({ decision: "block", reason: [hold, OWNER_WORDS_LINE].join("\n\n") }) } : { code: 0 };
       // A session that hears the inbox only as its turns end (the Codex plugin) is handed its news here, read as this
       // session's own agent; its positions move once the news is on its way (moves).
