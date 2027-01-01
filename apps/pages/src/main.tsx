@@ -630,7 +630,7 @@ function PageList({ here, onMake, onChange, say }: { here: string; onMake: (edit
         Add subpage
       </Item>
       <Sub icon={ArrowMoveDownRightIcon} label="Move under" width={224}>
-        <MoveParents rows={rows} page={p} move={(parent) => change(p, { parent })} />
+        <MoveParents rows={shown} page={p} move={(parent) => change(p, { parent })} />
       </Sub>
       <Line />
       {/* Alto asks the person first, saying what Delete does to that file. */}
