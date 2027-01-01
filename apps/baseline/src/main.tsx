@@ -1,7 +1,7 @@
 // Baseline's page: the file's notes, live for everyone on the file. The state and the commands are the file's
 // Statewire host's (backend/src/host.ts), over cloudTransport; an agent's note shows the moment it is added. Nothing
 // is kept here but what the file hasn't answered: a change made without a connection stays in this browser for a day and is
-// sent when the same person opens the file again (unstable_keepUnsent), and the next note as it is typed (draft.ts). Drawn with the kit (alto-ui/kit, .claude/skills/alto-app/design.md): a wall of cards to write in, and
+// sent when the same person opens the file again (unstable_keepUnsent), the next note as it is typed, and what a note is too short for (draft.ts). Drawn with the kit (alto-ui/kit, .claude/skills/alto-app/design.md): a wall of cards to write in, and
 // one place to add another, floating over them, with Alto's eyes in the corner where available.
 import "./styles.css";
 import { CloudError, type LiveWorker } from "@alto-os/sdk";
@@ -28,7 +28,7 @@ import { sameNote, type Saw } from "../shared/saw";
 import { place } from "../shared/order";
 import { takenBack, type Desk, type Wrote } from "./assistant";
 import { Bar } from "./bar";
-import { useDraft } from "./draft";
+import { useDraft, useUnsaved } from "./draft";
 import { useMoves } from "./moves";
 import { offerNotes } from "./offer";
 import { filesOf, NoteCard, PictureButton, small, type Note, type Pick } from "./note";
@@ -81,6 +81,15 @@ function Notes({ worker }: { worker: LiveWorker }) {
     },
   });
   const canEdit = useCanWrite(worker);
+  const unsaved = useUnsaved(worker.id);
+  // Words for a note that somebody removed meanwhile have no place on the wall: they are there to copy until their person closes that.
+  useEffect(() => {
+    if (!state || !canEdit) return;
+    for (const id of unsaved.ids()) {
+      const words = state.notes.some((note) => note.id === id) ? undefined : unsaved.of(id).read();
+      if (words) removed.say({ problem: true, text: "Someone removed a note you wrote in, and your words weren't saved." }, words.text, -id);
+    }
+  }, [!state, canEdit, unsaved]);
   const people = useHere(worker, state?.here, setContext);
   const names = useProfiles(worker, (state?.notes ?? []).flatMap((note) => note.by?.user ?? []));
   const me = people.find((person) => person.me)?.id;
@@ -134,7 +143,15 @@ function Notes({ worker }: { worker: LiveWorker }) {
     run(async () => {
       const saw = { text, picture: await picture };
       await removed.take(id, () => commands.remove(id, saw));
+      unsaved.of(id).keep(undefined);
     });
+  const close = (id: number) => {
+    kept.close(id);
+    removed.close(id);
+    setToasts((all) => all.filter((t) => t.id !== id));
+    // A note's own, which is gone: nothing shows its words any more.
+    if (id < 0 && !state?.notes.some((note) => note.id === -id)) unsaved.of(-id).keep(undefined);
+  };
   /** Writes in a note. */
   const write = async (note: Note, text: string, from: string): Promise<Kept> => {
     // Written here, it is still as it was seen. A field may be left only as the question opens.
@@ -240,7 +257,7 @@ function Notes({ worker }: { worker: LiveWorker }) {
               <ul className="wall" ref={moves.wall}>
                 {[...state.notes].reverse().map((note) => (
                   <NoteCard
-                    key={note.id}
+                    key={`${note.id} ${unsaved.left}`}
                     note={note}
                     flagged={flagged.includes(note)}
                     by={note.by && { ...names[note.by.user], agent: note.by.agent, me: note.by.user === me }}
@@ -253,6 +270,7 @@ function Notes({ worker }: { worker: LiveWorker }) {
                     onLook={async () => (await commands.look(note.id)).data}
                     onRemove={() => askRemove(note)}
                     moves={moves}
+                    unsaved={unsaved}
                   />
                 ))}
               </ul>
@@ -286,7 +304,7 @@ function Notes({ worker }: { worker: LiveWorker }) {
       <Confirm open={!!removing} onOpenChange={(open) => !open && setRemoving(undefined)} title="Remove this note?" action="Remove" onAction={() => void remove(removing!)}>
         It's gone for everyone on the file.
       </Confirm>
-      <Toasts connection={connection} canEdit={canEdit} toasts={[...kept.toasts, ...removed.toasts, ...toasts]} onClose={(id) => (kept.close(id), removed.close(id), setToasts((all) => all.filter((t) => t.id !== id)))} />
+      <Toasts connection={connection} canEdit={canEdit} toasts={[...kept.toasts, ...removed.toasts, ...toasts]} onClose={close} />
     </>
   );
 }

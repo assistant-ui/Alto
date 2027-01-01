@@ -5,7 +5,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type ChangeEvent, type Co
 import { BOX, ownUndo } from "../input/own-undo";
 import { Base, carried, lay, layInto, layLine, layOn, type Kept, type Save } from "../text/lay";
 import { oneLine } from "../text/one-line";
-import { kept, stretch } from "../text/rebase";
+import { holds, kept, stretch } from "../text/rebase";
 import { onPageAway } from "./on-page-away";
 
 type Field = HTMLInputElement | HTMLTextAreaElement;
@@ -16,6 +16,11 @@ export type { Kept };
 const fields = new Set<() => boolean>();
 /** Whether any field of useSharedDraft has words that its file doesn't, typed a moment ago or refused: they are only on the page (onRestart). */
 export const hasUnsavedWords = (): boolean => [...fields].some((unsaved) => unsaved());
+
+/** A field's words that its file doesn't have, and the file's they were changed from. */
+export type Unsaved = { text: string; from: string };
+/** Where a field's words are kept until the file has them (alto-ui/own-kept): `keep` with none drops them. Another one is read anew. */
+export type KeepsUnsaved = { read(): Unsaved | undefined; keep(words: Unsaved | undefined): void };
 
 /** How long a pause in typing is, before what was typed is saved. */
 const PAUSE_MS = 600;
@@ -29,14 +34,15 @@ const PAUSE_MS = 600;
  * what is typed while one is on its way goes with the next, over what the file answered. Two at once would each be laid
  * over somebody else's words on their own, and one word typed in between could end up in two places.
  * `line`: it is one line, a title: a line break pasted in it is a space, and the file lays it with layLine too.
+ * `unsaved`: keeps the words that were sent, for a page that starts again: until the file has them, they are in the field there.
  * `over`: is given a function that answers what the field's words are changed from, whenever it is asked.
  */
-export function useSharedDraft(value: string, save: (text: string, from: string) => Promise<Kept>, { required = false, code = false, line = false, over }: { required?: boolean; code?: boolean; line?: boolean; over?: { current?: () => string } } = {}) {
+export function useSharedDraft(value: string, save: (text: string, from: string) => Promise<Kept>, { required = false, code = false, line = false, over, unsaved }: { required?: boolean; code?: boolean; line?: boolean; over?: { current?: () => string }; unsaved?: KeepsUnsaved } = {}) {
   /** What the field shows while somebody is in it, or while it has words the file hasn't; the file's own else. */
   const [draft, setDraft] = useState<string>();
   const [, drawAgain] = useState(0);
   // Read and set by events, which may come between two draws: the field's words and the file's they were changed from never part.
-  const [at] = useState(() => ({ file: value, text: value, base: new Base(value), failed: [] as Save[], waits: false, sending: 0, answered: 0, last: undefined as Save | undefined, held: false, typed: false, composing: false, field: null as Field | null, undo: undefined as ReturnType<typeof ownUndo<Field>> | undefined, pause: undefined as ReturnType<typeof setTimeout> | undefined }));
+  const [at] = useState(() => ({ file: value, text: value, base: new Base(value), failed: [] as Save[], waits: false, sending: 0, answered: 0, last: undefined as Save | undefined, newest: undefined as Save | undefined, held: false, typed: false, composing: false, field: null as Field | null, undo: undefined as ReturnType<typeof ownUndo<Field>> | undefined, pause: undefined as ReturnType<typeof setTimeout> | undefined }));
   at.file = value;
   if (over) over.current = () => at.base.from;
   const put = (text: string) => setDraft((at.text = text));
@@ -69,13 +75,20 @@ export function useSharedDraft(value: string, save: (text: string, from: string)
     // Until the next draw nobody knows what the last save's words are changed from now (settle).
     if ((at.failed.length || at.base.begins || (code && at.sending)) && !now) return (at.waits = true), false;
     const [text, base] = [same(at.text), at.base];
-    if (!at.held || (required && !text.trim()) || (text === same(base.from) && !going)) return true;
-    const sent = base.sent(text);
+    if (!at.held) return true;
+    if ((required && !text.trim()) || (text === same(base.from) && !going)) {
+      // Taken out again, they aren't kept. Ones on their way still are.
+      if (!at.sending) unsaved?.keep(undefined);
+      return true;
+    }
+    unsaved?.keep({ text, from: base.from });
+    const sent = (at.newest = base.sent(text));
     const { begins } = base;
     if (code) at.last = sent;
     at.sending++;
     const kept = await save(text, sent.from);
     at.answered++;
+    if (kept && at.newest === sent) unsaved?.keep(undefined);
     if (kept) base.kept(sent, kept);
     else at.failed.push(sent);
     if (!kept || begins || code) drawAgain((n) => n + 1);
@@ -83,6 +96,7 @@ export function useSharedDraft(value: string, save: (text: string, from: string)
   };
   /** Saves that failed, once the page is drawn without them: until then `value` still has their words, as if the file did. */
   const settle = () => {
+    const refused = at.failed.length > 0;
     for (const sent of at.failed.splice(0)) {
       if (!at.base.failed(sent, at.file)) continue;
       // The file's words were heard without them, and so the field's are too by now.
@@ -104,6 +118,8 @@ export function useSharedDraft(value: string, save: (text: string, from: string)
     at.sending -= at.answered;
     at.answered = 0;
     if (at.base.begins) return;
+    // They were kept as changed from words that the file may not have taken either.
+    if (refused && !at.sending && same(at.text) !== same(at.base.from)) unsaved?.keep({ text: same(at.text), from: at.base.from });
     // What came from the file, before the next save goes: heard after it, the file's words would be without that save's.
     hear();
     if (!at.waits || (code && at.sending)) return;
@@ -125,6 +141,16 @@ export function useSharedDraft(value: string, save: (text: string, from: string)
   // The field may have the file's newer words by this draw.
   useLayoutEffect(() => at.undo?.heard());
   useEffect(() => latest.current.settle());
+  // What a page before this one couldn't save is in the field again, over what the file says by now, and is tried once more.
+  useEffect(() => {
+    const words = unsaved?.read();
+    if (!words || at.sending || (at.held && same(at.text) !== same(at.file))) return;
+    if (holds(words.from, words.text, at.file)) return unsaved!.keep(undefined);
+    at.held = true;
+    at.base = new Base(at.file);
+    put((line ? layLine : lay)(words.from, words.text, at.file).text);
+    void commit();
+  }, [unsaved]);
   useEffect(() => {
     // Neither a pause nor the caret leaving comes when the tab is closed, reloaded or follows a link, or a phone puts it away.
     const away = () => (latest.current.settle(), void latest.current.commit(false, true));

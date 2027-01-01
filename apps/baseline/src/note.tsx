@@ -9,9 +9,10 @@ import { AltoLogo } from "alto-ui/kit/logos";
 import { useDark } from "alto-ui/kit/theme";
 import { useSharedDraft, type Kept } from "alto-ui/shared-draft";
 import { useMinute } from "alto-ui/use-minute";
-import { useEffect, useRef, useState, type ClipboardEvent, type DragEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type ClipboardEvent, type DragEvent } from "react";
 import type { State } from "../backend/src/host";
 import { MAX_CHARS } from "../shared/limits";
+import type { useUnsaved } from "./draft";
 import type { useMoves } from "./moves";
 
 export type Note = State["notes"][number];
@@ -88,11 +89,13 @@ type Does = {
   onLook: () => Promise<string>;
   onRemove: () => void;
   moves: ReturnType<typeof useMoves>;
+  unsaved: ReturnType<typeof useUnsaved>;
 };
 
-export function NoteCard({ note, by, flagged, canEdit, onChange, onPicture, onLook, onRemove, moves }: { note: Note } & Does) {
+export function NoteCard({ note, by, flagged, canEdit, onChange, onPicture, onLook, onRemove, moves, unsaved }: { note: Note } & Does) {
   useMinute();
-  const draft = useSharedDraft(note.text, onChange, { required: !note.picture });
+  const keeps = useMemo(() => (canEdit ? unsaved.of(note.id) : undefined), [canEdit, unsaved, note.id]);
+  const draft = useSharedDraft(note.text, onChange, { required: !note.picture, unsaved: keeps });
   const give = (e: ClipboardEvent | DragEvent) => {
     if (!canEdit) return;
     const [file, ...others] = filesOf(e);
