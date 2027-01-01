@@ -135,9 +135,13 @@ export function Present({ slides, start, onExit }: { slides: string[]; start: nu
     return () => document.removeEventListener("keydown", listen);
   }, []);
 
+  const press = useRef({ x: 0, y: 0 });
   function onClick(e: MouseEvent<HTMLDivElement>) {
     // A link or a control on the slide does its own thing; a click on the slide itself moves on.
     if ((e.target as Element).closest("a, button, input, select, textarea, summary, label")) return;
+    // The click that ends a drag over the words keeps what it selected, to copy it.
+    const dragged = Math.hypot(e.clientX - press.current.x, e.clientY - press.current.y) > 3;
+    if (dragged && !getSelection()!.isCollapsed) return;
     const box = e.currentTarget.getBoundingClientRect();
     go(e.clientX - box.left < box.width / 3 ? now - 1 : now + 1);
   }
@@ -145,7 +149,7 @@ export function Present({ slides, start, onExit }: { slides: string[]; start: nu
   const title = titleOf(text);
   return (
     <div ref={stage} tabIndex={-1} className="fixed inset-0 z-50 flex items-center justify-center bg-black outline-none" role="dialog" aria-label="Presenting">
-      <div className="present-box" onClick={onClick}>
+      <div className="present-box" onMouseDown={(e) => (press.current = { x: e.clientX, y: e.clientY })} onClick={onClick}>
         <Slide key={now} text={text} />
       </div>
       <p className="sr-only" aria-live="polite">
