@@ -1245,8 +1245,8 @@ async function agentCommand(io: Out, args: Args): Promise<number | void> {
       if (session) markJoined(session, "choice");
       io.out(has(args, "json") ? JSON.stringify({ ok: true, board: board.prefix, agent }) : `Registered on ${board.prefix} as ${agent.name} (${agent.kind} agent ${agent.id}${agent.bosun ? ", gets Bosun events" : ""}).`);
     }
-    if (named) saveNamed(process.cwd(), { id: named, name: flag(args, "name") ?? named, ...(has(args, "bosun") && { bosun: true as const }) });
-    if (named) io.out(`Sessions started in ${process.cwd()} attach as ${named} from now on.`);
+    if (named) saveNamed({ id: named, name: flag(args, "name") ?? named, ...(has(args, "bosun") && { bosun: true as const }) });
+    if (named) io.out(`To start another session as ${named}, set BOARD_AGENT=${named} and ALTO_AGENT=${named} in its environment.`);
     if (named && !session) io.out(`No session id here: set BOARD_AGENT=${named} for the commands of this agent.`);
     return;
   }

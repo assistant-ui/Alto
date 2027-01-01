@@ -50,11 +50,10 @@ The CLI looks up a file by name at the address you give it and reads an attached
 machine. Each address has its own sign-in.
 
 The plugin (`plugin/`) is hooks plus one monitor, `command -v alto >/dev/null && exec alto stream || exit 0`, on for
-every session: a session follows the attached inboxes from its start, with no join step. One that starts in a folder a
-standing agent registered in (`alto agent register --named <id>`) follows them as that agent. One that acts under a
-named agent's name (`BOARD_AGENT`, as that agent's own helpers do) is left alone, so the agent doesn't hear through its
-helpers' streams too (`src/join.ts` leftAlone). A named agent whose environment has its name in `ALTO_AGENT` too follows
-the inboxes like any other session.
+every session: a session follows the attached inboxes from its start, with no join step. Its environment alone says that it
+is a named agent's, never its folder: with the agent's name in both `BOARD_AGENT` and `ALTO_AGENT` it follows the inboxes
+as that agent. One that only acts under the name (`BOARD_AGENT` alone, as that agent's own helpers do) is left alone, so
+the agent doesn't hear through its helpers' streams too (`src/join.ts` leftAlone).
 
 Codex and Antigravity get the same plugin: `alto setup --codex [--codex-home <dir>]` adds this package as Codex's
 marketplace (`.agents/plugins/marketplace.json`), turns alto@alto on and trusts its hooks

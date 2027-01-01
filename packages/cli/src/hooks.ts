@@ -5,7 +5,7 @@
  *
  * The plugins call it through pluginHook: a session that hasn't joined (join.ts, AUI-489) is dormant, and every hook
  * does nothing for it (its SessionStart only notes, on this machine, that the plugin runs there). Everything below is a
- * joined session's: `alto inbox connect`, `alto inbox agent`, a named agent, a standing agent's folder.
+ * joined session's: `alto inbox connect`, `alto inbox agent`, a named agent.
  *
  * - SessionStart: registers the session as an agent on every attached inbox; prints the guide and any adoption offers
  *   as context (again after a compact). The agent's open tasks come as its stream's first events (stream.ts `open`);
@@ -67,7 +67,7 @@ import { antigravityHearing, antigravityOutput, boardHookOf, type AgyHookInput }
 import { agentMeta, agentTranscript, waitingOn } from "./background.ts";
 import { dropSessionState, position, sessionState, updateSessionState, type SessionState } from "./config.ts";
 import { connectStart } from "./connect.ts";
-import { autoJoin, dropPlugin, joinedOf, markJoined, namedByEnv, namedFor, pluginMonitor, pruneMarks, savePlugin, startedIn } from "./join.ts";
+import { autoJoin, dropPlugin, joinedOf, markJoined, namedByEnv, pluginMonitor, pruneMarks, savePlugin } from "./join.ts";
 import { cmd } from "./edition.ts";
 import { envHarness, envSession } from "./identity.ts";
 import { TRIAGE_LANE, triageClient } from "./triage.ts";
@@ -556,9 +556,7 @@ export async function registerWith(board: Attached, id: string, session: string 
  * (startOf, unless `alto inbox connect` says it its own way).
  */
 export async function register(session: string, state: SessionState | undefined, boards: Attached[], cwd: string, harness: Harness, options: { wake?: Wake; env?: NodeJS.ProcessEnv; start?: (served: (Served | undefined)[]) => string }, late = false): Promise<string | undefined> {
-  // A standing agent's folder is the one the session started in (join.ts startedIn), wherever it is now. A session that
-  // was an agent of its own before the folder had one stays that.
-  const named = state?.kind === "named" ? { id: state.agent, name: state.name, bosun: state.bosun } : namedByEnv(options.env) ?? (state ? undefined : namedFor(startedIn(session, cwd)));
+  const named = state?.kind === "named" ? { id: state.agent, name: state.name, bosun: state.bosun } : namedByEnv(options.env);
   const id = named?.id ?? session;
   // A new session agent's name and look (AUI-447): picked once, apart from its owner's other agents, and kept in its
   // state so every inbox has the same. A named agent keeps its name, and each inbox gives it the look its id gives.
@@ -792,7 +790,7 @@ export async function pluginHook(event: string, input: HookInput, options: HookO
   // A compaction keeps what the session's start noted (the session still runs what it loaded then), or notes nothing.
   if (event === "SessionStart" && input.source !== "compact") {
     try {
-      savePlugin(session, { harness, ...(root && pluginMonitor(root) && { monitor: true as const }), cwd: input.cwd ?? process.cwd() });
+      savePlugin(session, { harness, ...(root && pluginMonitor(root) && { monitor: true as const }) });
     } catch {}
   }
   const joined = joinedOf(session, env);

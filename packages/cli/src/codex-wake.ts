@@ -8,8 +8,7 @@
  * 2. Codex's TUI runs on that server (`codex --remote <url> --remote-auth-token-env …`), in this terminal. With
  *    `--headless` there is no TUI: inbox starts the thread itself (HEADLESS_THREAD), and prints what the agent says.
  * 3. When the thread starts (`thread/started`), the session is registered on the attached inboxes as the plugin's
- *    SessionStart hook registers it (the same code: a named agent for its folder or BOARD_AGENT, else the thread's own
- *    session agent), and the guide is its first turn.
+ *    SessionStart hook registers it (the same code: a named agent by BOARD_AGENT, else the thread's own session agent), and the guide is its first turn.
  * 4. The agent's `alto inbox stream` runs in this process (stream.ts: its position, its beats, its mark, and first what
  *    already waits on the agent), and each line it prints goes into the thread (codex-app-server.ts deliver): a new turn when the thread is idle, into the running turn
  *    when it works. A new top-level thread in the TUI (/new, a resume) takes over: it is registered, and the stream

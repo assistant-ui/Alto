@@ -108,8 +108,7 @@ export async function goodbyeLaunch(launch: string): Promise<string[]> {
 
 /**
  * `alto inbox rename '<name>'`: the identity's agent is called `name` on every attached inbox (`agent.update`), and its
- * sessions from now on: a session agent's state, a named agent's entry in named.json (every one of its id, or one of
- * its own). Answers the inboxes that took it.
+ * sessions from now on: a session agent's state, a named agent's entry in named.json. Answers the inboxes that took it.
  */
 export async function rename(onWait: OnWait, session: string | undefined, identity: Identity, name: string): Promise<{ agent: string; boards: string[]; refused: string[] }> {
   const agent = identity.agent;

@@ -11,32 +11,32 @@
  */
 import { readFileSync, readdirSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { configDir, readJson, writeJson } from "./config.ts";
+import { configDir, keepJson, readJson, writeJson } from "./config.ts";
 
-/** Named agents by working directory: a new session started there attaches as that agent. */
-type NamedFile = Record<string, { id: string; name: string; bosun?: true }>;
+type Named = { id: string; name: string; bosun?: true };
 const namedFile = () => join(configDir(), "named.json");
-export const namedFor = (cwd: string) => readJson<NamedFile>(namedFile(), {})[cwd];
+/**
+ * The named agents registered here, each under `agent:<id>`: the name its sessions keep. Which session is one of them is
+ * said by its environment alone (namedByEnv), never by its folder. Entries used to be kept by folder; those are kept by
+ * the agent's id from the first read on.
+ */
+function namedAgents(): Record<string, Named> {
+  const all = readJson<Record<string, Named>>(namedFile(), {});
+  if (Object.keys(all).every((key) => key.startsWith("agent:"))) return all;
+  const byId: Record<string, Named> = {};
+  for (const named of Object.values(all)) byId[`agent:${named.id}`] = { ...byId[`agent:${named.id}`], ...named };
+  keepJson(namedFile(), byId);
+  return byId;
+}
 /** BOARD_AGENT in the session's environment: that named agent, wherever the session starts (as registered, if it was). */
-export function namedByEnv(env: NodeJS.ProcessEnv = process.env): { id: string; name: string; bosun?: true } | undefined {
+export function namedByEnv(env: NodeJS.ProcessEnv = process.env): Named | undefined {
   const id = env.BOARD_AGENT;
-  if (!id) return undefined;
-  return Object.values(readJson<NamedFile>(namedFile(), {})).find((named) => named.id === id) ?? { id, name: id };
+  return id ? namedAgents()[`agent:${id}`] ?? { id, name: id } : undefined;
 }
-export function saveNamed(cwd: string, named: { id: string; name: string; bosun?: true } | undefined) {
-  const all = readJson<NamedFile>(namedFile(), {});
-  if (named) all[cwd] = named;
-  else delete all[cwd];
-  writeJson(namedFile(), all);
-}
-/** `alto inbox rename`: every entry of the named agent `id` is called `name` now; with none, one of its own. */
-export function renameNamed(id: string, name: string) {
-  const all = readJson<NamedFile>(namedFile(), {});
-  const mine = Object.keys(all).filter((k) => all[k]!.id === id);
-  for (const k of mine) all[k] = { ...all[k]!, name };
-  if (!mine.length) all[`agent:${id}`] = { id, name };
-  writeJson(namedFile(), all);
-}
+/** `alto inbox agent register --named <id>`: the agent as registered. */
+export const saveNamed = (named: Named) => writeJson(namedFile(), { ...namedAgents(), [`agent:${named.id}`]: named });
+/** `alto inbox rename`: the named agent `id` is called `name` now. */
+export const renameNamed = (id: string, name: string) => saveNamed({ ...namedAgents()[`agent:${id}`], id, name });
 
 const safe = (session: string) => session.replace(/[^A-Za-z0-9._-]/g, "_").slice(0, 120);
 const joinedFile = (session: string) => join(configDir(), "joined", `${safe(session)}.json`);
@@ -51,7 +51,7 @@ const altosNamed = (env: NodeJS.ProcessEnv) => !!env.BOARD_AGENT && env.ALTO_AGE
 /**
  * A named agent's session that wasn't given to this CLI (altosNamed): one of an agent's own helpers, which acts under its
  * name (BOARD_AGENT) and must not take its events. It is left alone, so the agent doesn't hear through its helpers'
- * streams too. A session in a folder a standing agent registered in isn't: it is that agent (hooks.ts register).
+ * streams too.
  */
 export const leftAlone = (env: NodeJS.ProcessEnv) => !altosNamed(env) && !!env.BOARD_AGENT;
 
@@ -80,20 +80,11 @@ export function joinedOf(session: string, env: NodeJS.ProcessEnv): "joined" | "a
 
 /**
  * The inbox plugin in a session, as its SessionStart hook found it. `monitor`: it has one, which starts with the session.
- * `cwd`: the folder the session started in.
  */
-export type PluginHere = { at: number; harness: string; monitor?: true; cwd?: string };
+export type PluginHere = { at: number; harness: string; monitor?: true };
 export const savePlugin = (session: string, here: Omit<PluginHere, "at">) => writeJson(pluginFile(session), { at: Date.now(), ...here });
 export const pluginOf = (session: string): PluginHere | undefined => readJson<PluginHere | undefined>(pluginFile(session), undefined);
 export const dropPlugin = (session: string) => rmSync(pluginFile(session), { force: true });
-
-/**
- * The folder a session is asked about for a standing agent's (namedFor): the one it started in, as its
- * SessionStart noted it, else where it is now (a session the plugin's hooks never started: `alto inbox codex`, `alto inbox
- * antigravity listen`). A cd moves no join (AUI-767): a standing agent's session in a subfolder is still that agent, and
- * one that moves into a standing agent's folder doesn't become it.
- */
-export const startedIn = (session: string, here: string): string => pluginOf(session)?.cwd ?? here;
 
 /** The monitor that brings a session the inbox's events, by its names in the plugin's monitors.json: `alto-events`, or `appos-events` in a copy installed before the Alto rename. */
 export const monitorNames = (): readonly string[] => ["alto-events", "appos-events"];
