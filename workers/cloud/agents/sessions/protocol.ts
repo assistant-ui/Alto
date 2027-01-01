@@ -78,6 +78,10 @@ export const WORDS_ID = /^[A-Za-z0-9_-]{8,64}$/;
 export const PROVIDER_NAMES: Readonly<Record<string, string>> = { claude: "Claude Code", codex: "Codex" };
 export const isProvider = (name: unknown): name is string => typeof name === "string" && Object.hasOwn(PROVIDER_NAMES, name);
 
+/** A session by its agent and the day it started, or just "Session, Dec 15" without a known agent. */
+export const sessionLabel = (at: number, agent?: string, timeZone = "America/Los_Angeles") =>
+  `${agent || "Session"}, ${new Date(at).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone })}`;
+
 /** What a host said of itself in its last hello, as far as it decides what it starts (agentbase.ts Hello). */
 type HostSays = { platform?: string; providers?: { kind: string; installed: boolean }[]; confirms?: true; asksNew?: true; asks?: "terminal"; choices?: true; runs?: string[] };
 /** The program on a host that runs its agents, by the name its person knows. Alto Agent Host: a server's, or a Mac's without Alto's window. */

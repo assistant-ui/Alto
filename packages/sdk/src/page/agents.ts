@@ -7,7 +7,7 @@ import { fromShell, PERSON_MS, ask } from "./shell-ask.ts";
 /** One of the person's agent sessions that has this frame's file open. */
 export interface AgentSession {
   id: string;
-  /** Its name, as Agents shows it. */
+  /** Its name when started here. Otherwise the agent and start day, e.g. "Codex, Dec 15" or "Session, Dec 15". */
   name: string;
   /** The host its agent runs on and the agent, as people call them ("Mac mini", "Claude Code", "Codex"); "" for neither. */
   host: string;

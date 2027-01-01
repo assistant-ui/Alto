@@ -329,14 +329,14 @@ export async function cloudRequest(
     case "alto:agents-show": {
       // alto.agents: the person's agent sessions with this frame's file open (src/agents/sessions/agent-start.ts), once they
       // allowed the app (asked at its first call). A frame that runs no file (alto dev's) names the one its page
-      // opened (`file`): only this app's own counts (agent-start.ts AgentsFile).
+      // opened (`file`). Only this app's own file counts (agent-start.ts AgentsFile).
       const named = !liveFile && typeof msg.file === "string" ? msg.file : undefined;
       const actor = liveFile ? liveFile.actor : named;
       if (!actor || parseLiveWorkerId(actor)?.host !== "cloud") throw new CloudError("no-file", "Agent sessions open files in the Alto cloud, and this page runs none.");
       // Whether a start has anything to offer: never worth a question, and nothing is said before they allowed the app.
       if (msg.type === "alto:agents-can-start" && (await grantsOf(current.bundleId)).agents !== "granted") return {} satisfies Reply<"alto:agents-can-start">;
       if (!(await requestPermission(current, "agents"))) throw new CloudError("denied", `${current.name} isn't allowed to use your agent sessions. Allow it in Settings or App info.`);
-      return agentsCall(current, { lw: actor, ...(named ? { app: appDids(current) } : {}) }, msg, agents, gate);
+      return agentsCall(current, { lw: actor, app: appDids(current) }, msg, agents, gate);
     }
     case "alto:drafts-create":
     case "alto:drafts-read":

@@ -44,7 +44,7 @@ import { noticeText } from "../../push";
 import { AGENT_CALL_MS, noAnswer, type ConnectionAnswer } from "../../integrations/connections/connections";
 import { AGENT_REFUSED } from "../../names";
 import { textUpTo } from "../../../../packages/protocol/src/text-up-to";
-import { MCP_VERSIONS, POSITIONALS, SESSION_EVENTS, STATIC_SUFFIX, aliasFrom, aliasRefusal, fileId, MAX_FILES, PAIR_MARK, closesWith, listerOf, logDetail, occurrenceFor, passedOn, plainNames, rpcAnswerOf, heldAnswer, seqOf, splitTool, sseStream, toolFilter, everyPage, ListOver, readableTool, type EndedWhy, type LaneRow } from "./protocol";
+import { MCP_VERSIONS, POSITIONALS, SESSION_EVENTS, STATIC_SUFFIX, aliasFrom, aliasRefusal, fileId, MAX_FILES, PAIR_MARK, closesWith, listerOf, logDetail, occurrenceFor, passedOn, plainNames, rpcAnswerOf, heldAnswer, seqOf, sessionLabel, splitTool, sseStream, toolFilter, everyPage, ListOver, readableTool, type EndedWhy, type LaneRow } from "./protocol";
 
 /** A Durable Object's SQLite as the session uses it (ctx.storage.sql; on Node, the host kit's durable-sql.ts). */
 export interface SessionSql {
@@ -1823,13 +1823,14 @@ export class SessionCore {
     const plain = fixed ? undefined : await this.#plainNames(cc, request);
     switch (msg.method) {
       case "initialize": {
+        const name = sessionLabel(this.#meta()!.at);
         const asked = typeof p.protocolVersion === "string" ? p.protocolVersion : "";
         return {
           protocolVersion: MCP_VERSIONS.includes(asked) ? asked : MCP_VERSIONS[1],
           capabilities: { tools: { listChanged: !fixed }, extensions: { [EVENTS_EXTENSION]: {} } },
-          serverInfo: { name: "alto-session", title: `Alto agent session ${this.#meta()!.name}`, version: "1.0.0" },
+          serverInfo: { name: "alto-session", title: `Alto agent session ${name}`, version: "1.0.0" },
           instructions:
-            `This is an Alto agent session, "${this.#meta()!.name}". Files are open in it; each open file's tools are named <alias>.<tool>. You hear only the events this session is subscribed to, often none of a file as it opens: events.list says what there is to hear, and events.subscribe starts an event, which then arrives under its name, <alias>.<event>. ` +
+            `This is an Alto agent session, "${name}". Files are open in it; each open file's tools are named <alias>.<tool>. You hear only the events this session is subscribed to, often none of a file as it opens: events.list says what there is to hear, and events.subscribe starts an event, which then arrives under its name, <alias>.<event>. ` +
             (this.#place.files ? "files.list lists what is open and what you may open; files.open and files.close open and close files. " : "files.list lists what is open. ") +
             (fixed ? "Here the session's tools are reached through two: list gives them with their schemas, call calls one by name. " : "") +
             (plain ? "Your client takes no dot in a tool's name, so here each has _ instead: <alias>_<tool>, files_list. files_list gives each one's name as you call it. " : "") +

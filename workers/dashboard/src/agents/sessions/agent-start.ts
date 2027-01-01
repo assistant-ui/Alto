@@ -1,6 +1,7 @@
 // alto.agents, as the shell answers it for an app's frame (runtime/sandbox/messages/sdk-handler.ts cloudRequest, the "agents" entry of alto.apis):
 // the person's agent sessions that have the frame's file open, and new ones started from it. The app never sees a
-// host's id, a folder, a token or what the agent did: only each session's id, name, where it runs and how it is doing.
+// host's id, a folder, a token or what the agent did: only each session's id, where it runs, how it is doing, and its name
+// if this file started it (any other is named by its agent and start day: asApp).
 //
 //   start   Alto's own sheet (PermissionPrompts' AgentStartDialog): the person picks the agent (the app's `provider`
 //           first, Claude Code when none), one of their online hosts, a folder there, and the model and effort (the app's
@@ -27,8 +28,8 @@
 // folder picked, on this device, to offer them first.
 //
 // The file is the one the frame runs, or in a frame that runs none (alto dev's), the one the page names (`file`: the
-// LiveWorker it opened): then only a file of this app counts, and the cloud opens one only where the person has a
-// role on it in this app's store (workers/cloud/agents/sessions/open-file.ts fileToOpen).
+// LiveWorker it opened). Only a file of this app counts, and the cloud opens one only where the person has a role on it
+// in this app's store (workers/cloud/agents/sessions/open-file.ts fileToOpen).
 import { movedFromOf, type InstalledApp } from "../../apps/records/model";
 import { authorLine } from "../../apps/catalog/publisher";
 import { CloudError } from "../../platform/cloud/request";
@@ -39,10 +40,10 @@ import { promptQueue } from "../../runtime/permissions/prompt-queue";
 import { firstPartyDids } from "../../../app-moves";
 import { shownName } from "../../../../../packages/protocol/src/shown-name";
 import type { Asker } from "../../files/trash/delete-question";
-import { isChoice, PROVIDER_NAMES, sessionIdIn } from "../../../../cloud/agents/sessions/protocol";
+import { isChoice, PROVIDER_NAMES, sessionIdIn, sessionLabel } from "../../../../cloud/agents/sessions/protocol";
 import { OPEN_AGENT_SESSION, type SheetGate } from "../../shell/shell-actions";
 
-/** A session as an app sees it (@alto-os/sdk's AgentSession). */
+/** The session fields shared by Alto's menus and app replies (@alto-os/sdk's AgentSession). */
 export interface AppAgentSession {
   id: string;
   name: string;
@@ -141,7 +142,7 @@ const STARTING_MS = 60_000;
 /** The state of a session none of the person's hosts lists: nothing is known of its agent, which a new one is about to say. Never "idle": that is an agent's own word. */
 const unlisted = (s: SessionBrief): AppAgentSession["state"] => (Date.now() - s.at < STARTING_MS ? "starting" : "offline");
 
-/** A session as the app sees it: where it runs and its agent's state from the person's hosts. */
+/** A session as the person sees it in Alto, with its agent's state from their hosts. */
 export function seen(s: SessionBrief, hosts: AgentbaseHostView[], file: AgentsFile): AppAgentSession {
   const on = hosts.flatMap((h) => h.sessions.map((hs) => ({ h, hs }))).find((p) => p.hs.id === s.id);
   return {
@@ -156,8 +157,8 @@ export function seen(s: SessionBrief, hosts: AgentbaseHostView[], file: AgentsFi
 }
 
 /**
- * The file an alto.agents call is for: its LiveWorker, and `app` when the page named it (a frame that runs no file),
- * the app's DIDs (appDids), one of which a session's file must have to count as it.
+ * The file an alto.agents call is for: its LiveWorker and the app's DIDs (appDids).
+ * Alto's own menus can look up a file by its LiveWorker alone.
  */
 export interface AgentsFile {
   lw: string;
@@ -183,10 +184,11 @@ async function asOpened(app: InstalledApp, file: AgentsFile) {
 /** Whether a session's file is `file`. */
 export const isFile = (f: SessionBrief["files"][number], file: AgentsFile) => !f.kind && f.lw === file.lw && (!file.app || file.app.includes(f.app));
 
-/** `s`, session `view` as the app of `file` sees it: by the id that app knows it by. */
+/** The app's id for the session, and its name only for the file that started it. */
 async function asApp(view: SessionBrief, s: AppAgentSession, file: AgentsFile): Promise<AppAgentSession> {
   const f = view.files.find((x) => isFile(x, file));
-  return f?.own ? { ...s, id: await sessionIdIn(f.app, view.id) } : s;
+  const name = s.startedHere ? s.name : sessionLabel(view.at, s.provider, Intl.DateTimeFormat().resolvedOptions().timeZone);
+  return { ...s, name, id: f?.own ? await sessionIdIn(f.app, view.id) : s.id };
 }
 
 /**
