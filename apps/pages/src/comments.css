@@ -80,7 +80,7 @@
     translate: 0 4px;
   }
 }
-/* A new one is its field alone, as the line that asks the assistant is (styles.css, .ask-field): the card is the field's own ground. */
+/* A new one is its field alone: the card is the field's own ground. */
 .comment-card.is-new {
   padding: 0;
   border-radius: 16px;

@@ -5,7 +5,7 @@
   --flag-line: var(--select);
 }
 .flag {
-  --w: min(312px, 100vw - 16px);
+  --w: min(164px, 100vw - 16px);
   left: clamp(8px + var(--w) / 2, var(--x), 100vw - 8px - var(--w) / 2);
   translate: -50% 0;
 }

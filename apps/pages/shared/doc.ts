@@ -131,7 +131,7 @@ type Beside = Omit<Page, "title" | "created" | "author" | "blocks" | "order" | "
 /** A page with nothing on it yet, as a new file is. */
 export const emptyPage = (): Page => ({ title: "", icon: "", cover: "", coverMotion: false, pinned: false, parent: "", details: false, look: {}, tags: [], skill: null, created: 0, author: "", blocks: {}, order: [], files: {} });
 
-/** The assistant's page header and both read tools share these fields. The live state also carries comments and peers. */
+/** Both read tools share these fields. The live state also carries comments and peers. */
 export function metadataOf(page: Page): Omit<Page, "blocks" | "order" | "files"> {
   const { title, icon, cover, coverMotion, pinned, parent, details, look, tags, skill, created, author } = page;
   return { title, icon, cover, coverMotion, pinned, parent, details, look, tags, skill, created, author };

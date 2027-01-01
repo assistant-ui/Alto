@@ -1,18 +1,14 @@
-// The "@" menu: who, which day, and what of the person's there is to name, in tabs. The page has it where the caret is
-// (main.tsx), and Ask Alto over its field (useOffers), where a pick also goes with the message. How it is drawn, and its
-// keys, are the kit's (alto-ui/kit/sign-menu), as the page's "/" menu's are.
+// The "@" menu at the caret, with the same keys as the "/" menu.
 import type { Linkable, LiveWorkerProfile } from "@alto-os/sdk";
 import { FolderLibraryIcon, UserAdd01Icon } from "@hugeicons/core-free-icons";
-import type { Offers } from "alto-ui/ask-alto";
 import { findByName } from "alto-ui/find";
 import { Avatar, type AnyIcon } from "alto-ui/kit";
-import { linkIcon, SignMenu, type SignRow } from "alto-ui/kit/sign-menu";
-import { useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { linkIcon, SignMenu } from "alto-ui/kit/sign-menu";
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { PageMark } from "./glyphs";
 import { linkOf } from "../shared/inline";
 import { asShown, useHeldOrder } from "./page-list";
 import type { Listed } from "./page-tree";
-import { readPage } from "./reach";
 
 /** The tabs of the "@" menu, and the days it offers, by how far off they are. */
 const TABS = ["All", "People", "Files", "Pages", "Apps", "Chats"] as const;
@@ -33,25 +29,24 @@ const dayFrom = (off: number) => {
  * Where what the menu offers comes from. `file`: this page's own. `self`: this person. `listed`: their pages.
  * `linkable`: what is outside Pages, by name; `ask` in it, Alto hasn't asked the person yet, and `onLinkable(true)` does.
  */
-export type TagSources = {
+type TagSources = {
   file: string;
   self: string;
   members?: LiveWorkerProfile[];
   onMembers: () => void;
-  onShare: () => void;
   listed: { pages?: Listed[]; order?: Listed[]; failed?: string; reload: () => void };
   linkable?: { all?: Linkable[]; ask?: boolean; problem?: string };
   onLinkable: (ask: boolean) => void;
 };
-/** A row. "tag": `text`, which links to `href`, and the page or the link it is. The others do something. One with no `group` stands first, under no name. */
-export type Tag = { kind: "tag" | "share" | "names" | "upload"; label: string; icon?: ReactNode | AnyIcon; about?: string; group: string; text?: string; href?: string; page?: Listed; link?: Linkable };
+/** A row. "tag": `text`, which links to `href`. The others do something. */
+export type Tag = { kind: "tag" | "share" | "names"; label: string; icon?: ReactNode | AnyIcon; about?: string; group: string; text?: string; href?: string };
 
 /**
- * What the menu offers for what was `typed` after the "@" (undefined: it is closed), by the tab it is on: `first`, those
+ * What the menu offers for what was `typed` after the "@" (undefined: it is closed), by the tab it is on: those
  * on the page by name, the person last (with nobody else to tag, a way to have them here), a few days, then their other
  * apps' files, their apps, their conversations in Chat, and their pages. All has the first few of each.
  */
-export function useTags(typed: string | undefined, { file, self, members, onMembers, listed, linkable, onLinkable }: TagSources, first: Tag[] = []) {
+export function useTags(typed: string | undefined, { file, self, members, onMembers, listed, linkable, onLinkable }: TagSources) {
   const [tab, setTab] = useState<Tab>("All");
   /** The tab it opens on next. */
   const opens = useRef<Tab>("All");
@@ -60,7 +55,6 @@ export function useTags(typed: string | undefined, { file, self, members, onMemb
   // Held while it is open, so the row the keys are on stays the same page as the list is read again.
   const order = useHeldOrder(listed, typed !== undefined);
   const offers: Tag[] = typed === undefined ? [] : [
-    ...named(first, (k) => k.label),
     ...named((members ?? []).filter((m) => m.name), (m) => m.name!).sort((a, b) => Number(a.id === self) - Number(b.id === self)).map((m): Tag => ({ kind: "tag", label: m.name!, icon: <Avatar name={m.name} image={m.image} size={20} />, about: m.id === self ? "You" : m.role === "viewer" ? "View only" : "Can edit", group: "People", text: `@${m.name}`, href: `person:${m.id}` })),
     ...(members && !typed && !members.some((m) => m.name && m.id !== self) ? [{ kind: "share", label: "Share this page", icon: UserAdd01Icon, about: "To tag other people", group: "People" } satisfies Tag] : []),
     ...named(DAYS, ([name]) => name).map(([name, days]): Tag => {
@@ -74,14 +68,13 @@ export function useTags(typed: string | undefined, { file, self, members, onMemb
       group: x.kind === "file" ? "Files" : x.kind === "app" ? "Apps" : "Chats",
       text: x.name,
       href: linkOf(x.url),
-      link: x,
     })),
     // Until the person was asked, what opening one of their tabs does.
     ...(linkable?.ask && (!typed || outside) ? [{ kind: "names", label: "Show your files, apps and chats", icon: FolderLibraryIcon, about: "Alto asks once", group: outside ? tab : "Files" } satisfies Tag] : []),
-    ...named((asShown({ pages: listed.pages, order }) ?? []).filter((p) => !p.byName && p.file.actor !== file), (p) => p.title || "Untitled").map((p): Tag => ({ kind: "tag", label: p.title || "Untitled", icon: <PageMark icon={p.icon} />, group: "Pages", text: p.title || "Untitled", href: `page:${p.file.actor}`, page: p })),
+    ...named((asShown({ pages: listed.pages, order }) ?? []).filter((p) => !p.byName && p.file.actor !== file), (p) => p.title || "Untitled").map((p): Tag => ({ kind: "tag", label: p.title || "Untitled", icon: <PageMark icon={p.icon} />, group: "Pages", text: p.title || "Untitled", href: `page:${p.file.actor}` })),
   ];
   const few = typed ? 6 : 3;
-  const found = tab === "All" ? offers.filter((o, i) => o.group === "People" || i - offers.findIndex((x) => x.group === o.group) < few) : offers.filter((o) => o.group === tab || (tab === "Files" && !o.group));
+  const found = tab === "All" ? offers.filter((o, i) => o.group === "People" || i - offers.findIndex((x) => x.group === o.group) < few) : offers.filter((o) => o.group === tab);
   /** Another tab. Opening one of what is outside Pages is what Alto's question is asked for. */
   const openTab = (to: Tab) => {
     setTab(to);
@@ -117,31 +110,3 @@ export function useTags(typed: string | undefined, { file, self, members, onMemb
 export const TagMenu = ({ tags, ...rest }: { tags: ReturnType<typeof useTags>; at: number; onAt: (row: number) => void; onPick: (row: Tag) => void; style: CSSProperties }) => (
   <SignMenu label="Tag a person, a day, a file, an app or a chat" tabs={TABS} tab={tags.tab} onTab={tags.openTab} note={tags.note} rows={tags.found} named={tags.tab === "All"} {...rest} />
 );
-
-/** The same menu for Ask Alto. A person or a day is words, and anything else goes with the message, by its name in the words too where an "@" was typed for it. */
-export const useOffers = (sources: TagSources) =>
-  useCallback(
-    (typed: string | undefined, first: SignRow[]): Offers => {
-      const tags = useTags(typed, sources, first as Tag[]);
-      return {
-        rows: tags.found,
-        tab: tags.tab,
-        next: tags.next,
-        any: tags.any,
-        waiting: tags.waiting,
-        menu: (at) => <TagMenu tags={tags} {...at} />,
-        pick: (row, byButton) => {
-          const { kind, page, link, text = "" } = row as Tag;
-          if (kind === "names") return void tags.names();
-          return {
-            words: kind !== "tag" || (byButton && (page || link)) ? "" : `${text} `,
-            then: kind === "share" ? sources.onShare : undefined,
-            give: page
-              ? { name: text, read: async () => ({ type: "text", name: text, about: { page: text, address: `page:${page.file.actor!}` }, data: await readPage(page.file.actor!) }) }
-              : link && { name: text, read: () => ({ ...link, type: "link" }) },
-          };
-        },
-      };
-    },
-    [sources],
-  );

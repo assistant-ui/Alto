@@ -55,17 +55,14 @@ To change which app opens with the keyboard shortcut or the face in Alto’s top
 
 ## Which assistant am I using?
 
-In **Pages**, **Design** and **Registry**, the eyes say **Ask Alto** when Chat is ready to [work in the open file](#work-in-the-open-file). Otherwise they open the app’s own assistant, such as **Ask Pages**. If it’s already answering when Chat becomes ready, it finishes first.
+The eyes at the bottom right of Pages, Design, Baseline, Registry and Images open your assistant: Chat, or the app you picked in **Settings → Roles → Assistant**. Only Chat can [work in the open file](#work-in-the-open-file), once you’re signed in. Signed out, they open the way to sign in.
 
-Baseline has an assistant of its own beside Chat. There, use **Options → Permissions** to choose when it asks before a change. **Full access** chosen while signed out applies only to that page. It won’t carry over to someone who signs in later.
+In **Images**, Chat looks at the picture when you ask about it. It asks you each time before it has a picture model make or change one. The conversation doesn’t keep the picture it looked at.
 
-In **Images** the eyes open Alto’s assistant. Chat looks at the picture when you ask about it, and asks you each time before it has a picture model make or change one. The picture it looked at isn’t kept in the conversation.
-
-Each app’s own assistant keeps its chats for that file in this browser. [Signing out](../04-help/02-your-data.md#leave-a-shared-computer) clears the chats it kept for your account. Conversations with Chat stay in your account.
+These apps used to have assistants of their own. If this browser still has chats with one, the app shows **Download earlier chats** at the top of that file. Conversations with Chat stay in your account.
 
 | Where you started | Who bills you | How to stop it |
 | --- | --- | --- |
 | Chat in Alto | Your API provider. [Alto’s limits](03-ai-and-voice.md#control-spending) apply only with the built-in service. | In [App permissions](02-app-permissions.md#change-your-answer), turn off AI for Chat. |
-| The app’s own assistant in Pages, Design, Registry or Baseline | Your AI provider | In **Settings → App permissions**, find that app and choose **Turn off** beside **AI**. Chat has its own permission. |
 | [Your own assistant on one file](06-connect-an-agent.md) | Your assistant’s plan, outside Alto’s limits | In **Share → Connected agents**, [revoke access](06-connect-an-agent.md#revoke-access). |
 | [A coding agent on your Mac](05-agents.md) | Your coding agent’s plan, outside Alto’s limits | In the session, use [More → End session…](05-agents.md#stop-work). |

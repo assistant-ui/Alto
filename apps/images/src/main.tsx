@@ -5,7 +5,7 @@
 import "./styles.css";
 import { alto, CloudError, type LiveWorker } from "@alto-os/sdk";
 import { cloudTransport } from "@alto-os/sdk/statewire";
-import { AltoEyes, chatsOf, EarlierChats, useAltoReady } from "alto-ui/alto-eyes";
+import { AltoEyes, EarlierChats, useAltoReady } from "alto-ui/alto-eyes";
 import { onRestart } from "alto-ui/restart";
 import { errorText } from "alto-ui/error-text";
 import { FileBar } from "alto-ui/file-bar";
@@ -345,7 +345,7 @@ function Images({ worker }: { worker: LiveWorker }) {
         onForget={(saw) => void run(async () => (await commands.forget(saw), history.clear()))}
         run={run}
         say={say}
-        earlier={<EarlierChats assistant={chatsOf(worker.id)} app="Images" />}
+        earlier={<EarlierChats file={worker.id} app="Images" />}
       />
       {state && !cropping && <AltoEyes />}
       <input

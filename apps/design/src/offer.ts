@@ -1,6 +1,4 @@
-// What Alto's assistant may use in Design (alto.experimental.assistant): the page that is open read, and for who can change it changed, by the
-// same tools as the app's own assistant has (assistant.ts). Undo takes a change back, for 30 steps and until somebody else changes something. So before
-// it replaces most of a layer's words, or many bit by bit, Alto shows the person those and asks (`loses`), as in Pages. Before it removes a layer too. It can't unlock one.
+// Alto's assistant can read the open page and, for editors, change it. Alto asks before a layer or much of its text goes.
 import { alto } from "@alto-os/sdk";
 import { offering } from "alto-ui/gone";
 import { offerUndone } from "alto-ui/undone";
@@ -12,7 +10,7 @@ const STARTERS = { edit: ["Make a sign-in screen", "Tidy up the spacing", "Make 
 /** Offers it what `desk` has, until `stop`. Only once Alto said that the assistant works here (onReady): what it draws counts as code, and only an Alto that says so asks the person about that. */
 export const offerDesign = (desk: () => Desk, canEdit: boolean) => offerUndone((what) => alto.experimental.assistant.offer(what), ({ wrote, read }) => {
   const offered = offering();
-  const tools = toolsOf(desk, canEdit, () => {}, () => {
+  const tools = toolsOf(desk, canEdit, () => {
     throw new Error("Nothing was done: you can't put pictures from other sites in a design. Leave the picture out, or draw it as an SVG. The person can bring in Paper's JSX with its pictures themselves, or insert a picture.");
   }).map((tool): OfferedTool => {
     const { name, description = "" } = tool;

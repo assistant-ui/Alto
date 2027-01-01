@@ -1,6 +1,4 @@
-// What Alto's assistant may use in Pages (alto.experimental.assistant): the page read, and for who can change it changed, by the same tools as
-// the page's own assistant has (assistant.ts). What it writes is marked on the page until the person accepts it (flagged.tsx), and theirs to
-// undo. Before an edit takes away a block, or most of what is written in one, in a file or in the title, or once an answer has taken away many words bit by bit, Alto shows them that and asks (`loses`).
+// Alto's assistant can read the page and, for editors, change it. Alto asks before a block or much of the writing goes.
 import { alto } from "@alto-os/sdk";
 import { offering } from "alto-ui/gone";
 import type { Offer, OfferedTool } from "../../../packages/sdk/src/experimental-assistant";
@@ -8,7 +6,6 @@ import { isAltoApp } from "../../../packages/app-bundle/src/app-roles";
 import { apply, appPage, gridRows, readEdit, same, sandboxFiles, type Block, type Edit, type Page } from "../shared/doc";
 import { GUIDE } from "../shared/tools";
 import { isPart, pageOf, tagOf, toolsOf, WRITING, type Desk } from "./assistant";
-import { SUGGESTED } from "./suggested";
 
 /** What stands for something shown on the page, or loaded for it, and names it on another site: an address that isn't a link's (href), as HTML, CSS and JSX write one. */
 const SHOWN = [
@@ -69,7 +66,7 @@ function elsewhereIn(input: unknown, before: Page): string | undefined {
  */
 export function offerPage(desk: () => Desk, canEdit: boolean) {
   const offered = offering();
-  const tools = toolsOf(desk, () => {}).map((tool): OfferedTool => {
+  const tools = toolsOf(desk).map((tool): OfferedTool => {
     const { name, description = "" } = tool;
     const own = offered(tool);
     if (name === "read")
@@ -115,7 +112,7 @@ export function offerPage(desk: () => Desk, canEdit: boolean) {
       inputSchema: { type: "object", properties: {} },
       execute: () => ({ people: (desk().members ?? []).flatMap(({ name, id }) => (name ? [{ name, tag: tagOf({ id, name }) }] : [])) }),
     });
-  const starters = SUGGESTED[canEdit ? "written" : "read"].slice(0, 4).map(({ label }) => label);
+  const starters = canEdit ? ["Summarize this page", "Continue writing", "Fix the spelling and grammar", "Make it shorter"] : ["Summarize this page", "List the main points", "Find questions it leaves open"];
   let stop = () => {};
   return {
     tell: (now: Pick<Offer, "selected" | "undone">) => void (stop = alto.experimental.assistant.offer({ starters, tools, ...now })),

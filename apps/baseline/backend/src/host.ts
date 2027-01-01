@@ -34,7 +34,7 @@ import { wholeCommands } from "../../../shared/whole-commands";
 type Note = { id: number; text: string; at: number; by?: { user: string; agent: boolean }; picture?: number };
 export type State = { notes: Note[]; here: OpenIn[] };
 export type Commands = {
-  /** `once`: the page's id for this note, the same when it is sent again (alto-ui/once). `agent`: an agent adds it for the person: the page's own assistant, or one with the tools below. */
+  /** `once`: the page's id for this note, the same when it is sent again (alto-ui/once). `agent`: an agent adds it for the person: Alto's assistant, or one with the tools below. */
   add(text: string, once?: string | null, picture?: string | null, agent?: boolean): { id: number };
   /** `from`: the words this change began with. What somebody else changed in the note since then stays. */
   /** `below`: the first words of whoever wrote them, with somebody else's above them by now (alto-ui/shared-draft). `was`, `now`: what the note said right before this change and says right after it, somebody else's words in both. */

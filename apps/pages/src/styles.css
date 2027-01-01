@@ -10,7 +10,7 @@
   --glass: color-mix(in srgb, var(--surface) 62%, transparent);
   --glass-blur: blur(24px) saturate(1.6);
 }
-[data-glass] :is(.pill, .ask-field, .agent-dots.is-pill, .panel, .dialog, .confirm, .pop, .toast:not(.is-problem)) {
+[data-glass] :is(.pill, .agent-dots.is-pill, .panel, .dialog, .confirm, .pop, .toast:not(.is-problem)) {
   background: var(--glass);
   -webkit-backdrop-filter: var(--glass-blur);
   backdrop-filter: var(--glass-blur);
@@ -75,19 +75,19 @@
   padding: 0;
 }
 
-/* Ask Alto (alto-ui/ask-alto.css) steps aside for the panel at the page's right. How wide each side's is, is on the document (main.tsx). */
+/* Ask Alto (alto-ui/alto-eyes.css) steps aside for the panel at the page's right. How wide each side's is, is on the document (main.tsx). */
 @media (min-width: 721px) {
-  .page[data-panel] ~ :is(.chat, .chat-bubble, .alto-eyes) {
+  .page[data-panel] ~ .alto-eyes {
     --chat-aside: calc(var(--side-width) + 8px);
   }
   /* While a panel's edge is dragged, what makes room for it keeps up, with no easing between. */
-  :root:has(.panel-size:active) :is(.page, .app-btn, .chat, .chat-bubble, .alto-eyes) {
+  :root:has(.panel-size:active) :is(.page, .app-btn, .alto-eyes) {
     transition: none;
   }
 }
 
 /* The app's icon, a button of its own in the window's lower left corner, as the assistant's is in the right one
-   (alto-ui/ask-alto.css). It steps aside for the panel at the page's left. */
+   (alto-ui/alto-eyes.css). It steps aside for the panel at the page's left. */
 .app-btn {
   position: absolute;
   bottom: 16px;

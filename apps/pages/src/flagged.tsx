@@ -1,6 +1,6 @@
 // What the assistant changed on the page and the person hasn't seen to yet (editor.ts's Flagged), marked where it stands:
 // a pale card around each run of blocks, a line where blocks were taken out, and under the last of it the pill to undo
-// the last answer, ask for another change or accept all (alto-ui/flag). The words' own color is the blocks' (`is-flagged`, styles.css).
+// the last answer or accept all (alto-ui/flag). The words' own color is the blocks' (`is-flagged`, styles.css).
 import { useRef, useState } from "react";
 import { usePlaced } from "./placed";
 

@@ -17,8 +17,10 @@ same commands. A file is private and shadcn's command can't sign in, so Copy com
 that works for an hour (`env.alto.signUrl`), once the file's owner has allowed it. A component somebody added runs in Pages'
 sandboxed frame, after a press. One that is a single SVG is an icon: it shows as a picture at once, in smaller boxes.
 
-Ask Registry, in the corner (`alto-ui/ask-alto`, `src/assistant.ts`), reads the team's components and Alto's, and adds or
-changes the team's for who can. Where Alto's own assistant works in this file, its eyes are there instead, and it has the same
-tools (`src/offer.ts`). The kit's code comes to it in `/kit-code.json` (`kit-code.ts`), its styles from the page.
+Where Alto's assistant works in the file, the eyes in the corner open it. Otherwise they open the assistant the person picked, or the way to sign in.
+It can read the team's components and Alto's. For editors it can add or change the team's components.
+While the editor is open it writes in the unsaved draft (`src/offer.ts`). The kit's code comes from
+`/kit-code.json` (`kit-code.ts`), its styles from the page. Viewers and editors can download earlier chats
+with Registry and unsent words from the bar while this browser still has them.
 
 See it with `pnpm app:stub registry`. Release: `pnpm app publish registry` (Mint signs it).

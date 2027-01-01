@@ -54,7 +54,7 @@ function goneIn(lines: Lines = []): number {
  * An app's own tools (tooling) as Alto's assistant is offered them: `offered(tool)` has what a tool takes and does, and `loses` from what it
  * says of its changes. All of one offer by the same `offered`, as an answer's small losses add up over them.
  */
-export function offering(): (tool: OwnTool) => Pick<OfferedTool, "inputSchema" | "execute" | "loses"> {
+export function offering(): (tool: Pick<OwnTool, "inputSchema" | "execute" | "change">) => Pick<OfferedTool, "inputSchema" | "execute" | "loses"> {
   /** The words an answer took away since the person was asked. */
   let gone = { turn: "", words: 0 };
   /** What it is once a call was made, by the call's input: one that fails, or that the person says no to, leaves nothing. */

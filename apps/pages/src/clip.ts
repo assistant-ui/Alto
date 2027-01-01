@@ -660,7 +660,7 @@ export function toHtml(blocks: Loose[]): string {
   return out;
 }
 
-/** The words Settings counts and Ask AI reads when whole blocks are selected. */
+/** The words Settings counts. */
 export const blockWords = (blocks: Loose[]) => plainBlocks(blocks, (rows) => rows.map((row) => row.join("\t")).join("\n"));
 
 /** A .txt download uses the same tab-separated format as the Sheets clipboard. */

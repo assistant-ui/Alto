@@ -34,9 +34,9 @@ Choose **Undo** under a marked change to take back the last answer's edits. If s
 
 Your provider bills you. A conversation with Chat stays in your account, with what Chat read, until you [delete it](../03-ai-and-agents/01-ask-alto.md#stop-a-reply-or-delete-a-conversation). Sharing a page doesn’t include the conversation.
 
-**Ask Pages** opens Pages’ own assistant when Chat isn’t ready to work in this file. Its chats for this page stay [in this browser](../04-help/02-your-data.md#leave-a-shared-computer). To stop its AI calls, open [Settings → App permissions](../03-ai-and-agents/02-app-permissions.md#change-your-answer), find **Pages** and choose **Turn off** beside **AI**. Chat has its own permission.
+Signed out, the eyes open the way to sign in. If you picked another assistant in **Settings → Roles**, they open that one.
 
-When Chat is ready, look for **Download earlier chats** at the top of the page. It appears if this browser still has chats or unsent text from **Ask Pages**. Choose it to save them as a text file.
+Pages used to have an assistant of its own. If this browser still has chats or unsent text from it, **Download earlier chats** at the top of the page saves them as a text file. A browser keeps them for 30 days at most, and Safari until you quit it.
 
 ## Save a copy of the writing
 

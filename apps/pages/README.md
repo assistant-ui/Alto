@@ -149,8 +149,7 @@ block's words are inline Markdown (`shared/doc.ts` says how).
   stay as written. Pages quotes cells that contain a tab, line break or double
   quote. For example, `"Yes"` becomes `"""Yes"""`. Pages writes a row with
   just one empty cell as `""` so Sheets keeps it even at the end of the table.
-  Settings counts five characters in `"Yes"`. When you select a whole table,
-  Ask AI reads the cells without the extra quotes.
+  Settings counts five characters in `"Yes"`.
 - **HTML grids.** In Markdown, adjacent `html grid` fences form columns in one
   row. One blank line starts a new row. Two or more start a new grid.
   If the name after `html grid` exceeds 80 UTF-16 code units,
@@ -232,23 +231,13 @@ block's words are inline Markdown (`shared/doc.ts` says how).
   edits the page can write one. The Make an Alto app template is one.
   Import reads a `SKILL.md` back as a skill if its top has just a one-line name
   and description. With more there, all of it stays in the page's words.
-- **Ask Pages**, the assistant in the corner (`alto-ui/ask-alto`), answers, writes
-  and edits through `alto.LanguageModel`, with the page's own read and edit
-  tools (`src/assistant.ts`). Pictures, text files and the person's other pages
-  can go with a message (`src/tagging.tsx`); of other apps' files, apps and chats
-  only the name and address do (`alto.files.links()`). What is said can be
-  dictated, and the Suggestions button has things to ask, by what is on the page
-  or selected in it (`src/suggested.ts`).
-  The chats about a page are in its card's menu, only on the device they were
-  had on for now, and Safari drops them when it quits. Its options pick the
-  model, how long it thinks, and which of its changes wait for the person's
-  approval: all, those that could lose something, or none. What it
-  changes is marked on the page (`src/flagged.tsx`, `alto-ui/flag`). Undo takes back
-  one answer at a time, newest first. Accept keeps all marked changes. Its card is
-  dragged anywhere, by its edges to another size, or is a panel at the right.
-- **Alto's own assistant** stands in its place where Alto says that it works in
-  the file (`alto-ui/alto-eyes`), with the same tools (`src/offer.ts`). Alto asks
-  before it first works there, and before an edit takes away what somebody wrote.
+- **Ask Alto.** Where Alto's assistant works in the file, the eyes in the corner,
+  "Ask AI" over a selection and "Ask Alto" in the "/" menu open it beside the page.
+  Elsewhere they open the assistant the person picked, or the way to sign in. Anyone can download earlier chats with Pages
+  from the bar while this browser still has them, including unsent words.
+  Alto can read the page and, for editors, change it (`src/offer.ts`).
+  It asks before removing a block or much of the writing. Undo takes back one
+  answer at a time, newest first. Accept keeps all marked changes (`src/flagged.tsx`).
   An edit that plainly shows a picture or anything else from another site is
   refused. Nothing on a page reaches one by itself before a person presses Run.
   After that, code it wrote can do what any code there can, other sites too. What is

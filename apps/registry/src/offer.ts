@@ -1,6 +1,4 @@
-// What Alto's assistant may use in Registry (alto.experimental.assistant): the components read, the team's and Alto's, and for
-// who can change the file added and changed, by the same tools as the app's own assistant has (assistant.ts). While the person writes a component it
-// works on that instead, in what they haven't saved. Alto asks before it takes away what is there. It can't remove one: that is gone for everyone, so it stays the person's.
+// Alto's assistant can read components and, for editors, add or change them. In the editor it changes only the draft.
 import { alto } from "@alto-os/sdk";
 import { offering } from "alto-ui/gone";
 import type { Offer, OfferedTool } from "../../../packages/sdk/src/experimental-assistant";
@@ -25,8 +23,8 @@ const NOTHING = { type: "object", properties: {} };
 export function offerComponents(desk: () => Desk, mode: Mode): () => void {
   const offered = offering();
   const guide = mode === "read" ? "" : codeGuide();
-  const own = toolsOf(desk, () => {}).map(({ name, description = "", ...tool }): OfferedTool => ({
-    ...offered({ name, ...tool }),
+  const own = toolsOf(desk).map(({ name, description = "", ...tool }): OfferedTool => ({
+    ...offered(tool),
     name: NAMES[name]!,
     ...(name.startsWith("read") && { writes: "nothing" as const }),
     description: name === "add" ? `A component or an icon they ask you to make goes in this registry by this. ${description} They all have it at once, and there is no undo. ${AFTER_ADD} You can't see or run one.\n${guide}` : name === "save" ? `${description} They all have it at once, and there is no undo. Alto's own can't be changed: for one like that, add a new one. A component can't be removed here: the person does that, with Edit on it and then Remove.` : name === "write" ? `${description} Read it with read_draft first.\n${guide}` : description,

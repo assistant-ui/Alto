@@ -1,5 +1,6 @@
 // The bar over the notes (alto-ui/file-bar), whose menu also takes along what is in them.
 import { Copy01Icon, Download01Icon } from "@hugeicons/core-free-icons";
+import { EarlierChats } from "alto-ui/alto-eyes";
 import { copyText } from "alto-ui/clipboard";
 import { FileBar } from "alto-ui/file-bar";
 import type { HerePerson } from "alto-ui/here";
@@ -14,6 +15,7 @@ export function Bar({ open }: { open?: Open }) {
   const { text, onCopied, ...file } = open;
   return (
     <FileBar
+      right={<EarlierChats file={file.file} app="Baseline" />}
       open={{
         ...file,
         items: (name) => (

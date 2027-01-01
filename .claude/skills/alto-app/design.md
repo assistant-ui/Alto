@@ -132,7 +132,7 @@ written under it.
 | ask an assistant | `AskBar`, at the foot of the page |
 | offer what an assistant could do next | `Suggestions` |
 | keep a spoken conversation at hand over the page | `VoiceBar`, around an `Orb` |
-| show an assistant as somebody | `AgentDots`, `looking` while it writes, `speaking` while it speaks; `pill` where it floats over the page, as an app's own assistant does, and `glass` for one of glass |
+| show an assistant as somebody | `AgentDots`, `looking` while it writes, `speaking` while it speaks; `pill` where it floats over the page, as Alto's eyes in an app do, and `glass` for one of glass |
 | find words in a conversation | `ConversationSearch` |
 | show a picture an assistant is making | `ImageGeneration` |
 | go between what is open in a side panel | `TabStrip` in one of `Panels`' `headers`, its `add` the plus: an `IconButton`, or a `Menu` with one |

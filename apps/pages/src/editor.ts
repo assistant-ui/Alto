@@ -658,9 +658,9 @@ const had = (shown: Shown, edit: Edit): Shown => {
   const blocks = edited(shown.blocks, edit);
   return { blocks, sel: carrySel(shown, blocks) };
 };
-type Step = { before: Shown; after: Shown; words?: Edit["words"]; group?: string; at: number; /** The assistant made it, also once it is accepted: one object for each such step, which its copies keep. */ made?: object; /** The assistant's, and not accepted yet: the blocks it put or moved, and those it took out, each with the ones over it, the nearest first. `read`: the edits the person approved since, having read them. */ flag?: { turn: string; put: string[]; gone: string[][]; read: Edit[] }; /** What it changed beside the blocks: the page's title, icon, tags and so on, as they were and as they became. */ page?: { before: Edit; after: Edit; /** Its files as the page's file had them, where `before` has what was typed in them last too. */ over?: Edit["filesFrom"] } };
+type Step = { before: Shown; after: Shown; words?: Edit["words"]; group?: string; at: number; /** The assistant made it, also once it is accepted: one object for each such step, which its copies keep. */ made?: object; /** The assistant's, and not accepted yet: the blocks it put or moved, and those it took out, each with the ones over it, the nearest first. */ flag?: { turn: string; put: string[]; gone: string[][] }; /** What it changed beside the blocks: the page's title, icon, tags and so on, as they were and as they became. */ page?: { before: Edit; after: Edit; /** Its files as the page's file had them, where `before` has what was typed in them last too. */ over?: Edit["filesFrom"] } };
 
-/** A step without what it did to that which `read`, an edit after it, changed too: the person has read what that says now, so it stays. */
+/** A step without what it did to that which an edit after it changed too: that stays. */
 function unread(step: Step, { put = [], remove = [], place: _, from: __, filesFrom: ___, ...page }: Edit): Step {
   const ids = new Set([...put.map((b) => b.id), ...remove]);
   const { before, after } = step;
@@ -1400,7 +1400,7 @@ export class Editor {
     if (!this.#editable) return;
     const { last } = lastAnswer(this.#undo.filter((step) => step.flag), (step) => step.flag!.turn);
     if (!last.length) return;
-    const steps = last.map((step) => step.flag!.read.reduce(unread, step)).reverse();
+    const steps = [...last].reverse();
     this.#undo = this.#undo.filter((step) => !last.includes(step));
     // Each is taken back from what the one before it left, which the page's file doesn't have yet.
     let page = this.#opts.page();
@@ -1647,9 +1647,9 @@ export class Editor {
    * An edit from beside the words, by the person or by their assistant in an answer (`by`): drawn and handed on as a change of their own is, and theirs to
    * undo in one step, with what it changes beside the blocks (`was`: the page before). While they write in the page,
    * their caret stays in its words, and the blocks they picked whole stay picked; else what is selected is let go. The
-   * assistant's is marked (flagged) until the person sees to it, unless they have `seen` it already.
+   * assistant's is marked (flagged) until the person sees to it.
    */
-  edit({ put, place, remove, from, filesFrom: over, ...page }: Edit, was: Page, by: "person" | { turn: string; seen: boolean }) {
+  edit({ put, place, remove, from, filesFrom: over, ...page }: Edit, was: Page, by: "person" | { turn: string }) {
     if (!this.#editable) return;
     const [held, last] = [this.held.map((b) => b.id), this.#undo.at(-1)];
     const next = edited(this.held, { ...(put && { put }), ...(place && { place }), ...(remove && { remove }), ...(from && { from }) });
@@ -1667,22 +1667,9 @@ export class Editor {
     step.group = undefined;
     if (by === "person") return this.#opts.onSelect();
     step.made = {};
-    if (by.seen) this.#approved({ put, remove, ...page });
-    else step.flag = { turn: by.turn, read: [], put: [...(put ?? []), ...(place ?? [])].map((b) => b.id), gone: (remove ?? []).filter((id) => held.includes(id)).map((id) => held.slice(0, held.indexOf(id)).reverse()) };
+    step.flag = { turn: by.turn, put: [...(put ?? []), ...(place ?? [])].map((b) => b.id), gone: (remove ?? []).filter((id) => held.includes(id)).map((id) => held.slice(0, held.indexOf(id)).reverse()) };
     this.#dress();
     this.#opts.onSelect();
-  }
-
-  /** The person read what this edit says before they approved it: what the assistant had changed there before is marked no more, and stays. */
-  #approved(edit: Edit) {
-    const ids = new Set(edit.put?.map((b) => b.id));
-    for (const step of this.#undo) {
-      const { flag } = step;
-      if (!flag) continue;
-      flag.put = flag.put.filter((id) => !ids.has(id) && !edit.remove?.includes(id));
-      flag.read.push(edit);
-      if (!flag.put.length && !flag.gone.length && !flag.read.reduce(unread, step).page) step.flag = undefined;
-    }
   }
 
   /** A change to the blocks (`draw`) and to what is beside them (`page`; `was`: the page before), as one step to undo. `over`: its files as the page's file has them, where `was` has what was typed in them last too. */

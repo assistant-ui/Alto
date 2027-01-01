@@ -3,7 +3,6 @@ import { alto } from "@alto-os/sdk";
 import { cloudTransport } from "@alto-os/sdk/statewire";
 import { StatewireClient } from "statewire";
 import type { Commands, State } from "../backend/src/host";
-import { toText } from "./clip";
 
 export async function reach<T>(actor: string, act: (state: State, commands: StatewireClient<State | undefined, Commands>["commands"]) => T | Promise<T>): Promise<T> {
   const worker = await alto.liveWorkers.open(actor);
@@ -18,9 +17,3 @@ export async function reach<T>(actor: string, act: (state: State, commands: Stat
     client.dispose();
   }
 }
-
-/** A page as Markdown: its title, its blocks, and a sandbox page's files. */
-export const readPage = (actor: string): Promise<string> =>
-  reach(actor, ({ title, order, blocks, files }) =>
-    [`# ${title || "Untitled"}`, toText(order.map((id) => blocks[id]!)), ...Object.entries(files ?? {}).map(([path, text]) => `File ${path}:\n${text}`)].filter(Boolean).join("\n\n"),
-  );

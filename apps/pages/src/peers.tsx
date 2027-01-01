@@ -32,8 +32,8 @@ export function whereNow(root: HTMLElement | null, picks: string[]): Where | und
 }
 
 /** Words on the page as a place in its blocks, which `rangeIn` finds again on a page that was drawn anew. */
-export type Stretch = Exclude<Where, { picks: string[] }>;
-export function stretch(...ends: [from: [Node, number], to: [Node, number]]): Stretch | undefined {
+type Stretch = Exclude<Where, { picks: string[] }>;
+function stretch(...ends: [from: [Node, number], to: [Node, number]]): Stretch | undefined {
   const [at, to] = ends.map(([node, offset]): [string, number] | undefined => {
     const row = (node instanceof Element ? node : node.parentElement)?.closest<HTMLElement>(".blk[data-id]");
     return row ? [row.dataset.id!, offsetOf(row, node, offset)] : undefined;
@@ -41,7 +41,7 @@ export function stretch(...ends: [from: [Node, number], to: [Node, number]]): St
   return at && to ? { at, to } : undefined;
 }
 /** `el`: a block's element. Undefined where a block is gone. */
-export function rangeIn(el: (block: string) => HTMLElement | null | undefined, { at, to }: Stretch): Range | undefined {
+function rangeIn(el: (block: string) => HTMLElement | null | undefined, { at, to }: Stretch): Range | undefined {
   const [from, upto] = [el(at[0]), el(to[0])];
   if (!from || !upto) return undefined;
   const range = document.createRange();

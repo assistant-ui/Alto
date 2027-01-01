@@ -64,7 +64,7 @@ const IDS = of({ properties: { ids: { type: "array", items: { type: "string" } }
 export const offerPicture = (desk: () => Desk, canEdit: boolean) =>
   offerUndone((what) => alto.experimental.assistant.offer(what), ({ wrote, read }) => {
     const offered = offering();
-    const own = tooling(() => {}, "Send less.");
+    const own = tooling("Send less.");
     const NONE = `There is no picture here yet.${canEdit ? " The person can put one here, or make makes one." : ""}`;
     const picture = () => desk().picture ?? fail(NONE);
     /** What changes the picture a call is for: of none, where there is none yet. */
@@ -86,7 +86,7 @@ export const offerPicture = (desk: () => Desk, canEdit: boolean) =>
       const { execute, ...rest } = offered(made);
       return {
         name: made.name,
-        description: made.description ?? "",
+        description: made.description,
         ...about,
         ...rest,
         execute: async (input, how) => {
@@ -104,7 +104,7 @@ export const offerPicture = (desk: () => Desk, canEdit: boolean) =>
         for (const end = Date.now() + PAINT_MS; desk().picture && !desk().still && Date.now() < end; ) await new Promise((done) => setTimeout(done, 100));
         const { look, still, does } = desk();
         const models = does && { models: { new: does.maker(false), change: does.maker(true) } };
-        if (!desk().picture) return { said: "", answer: { note: NONE, ...models } };
+        if (!desk().picture) return { note: NONE, ...models };
         const { id, name, threads, ...one } = picture();
         if (!look) return fail("The picture is still opening, or can't be opened. Try again in a moment.");
         const by = writers(desk().me);
@@ -120,7 +120,7 @@ export const offerPicture = (desk: () => Desk, canEdit: boolean) =>
         }
         if (!seen) return fail("There is too much here to look at all at once.");
         const undone = read();
-        return { said: "", answer: { ...says, ...(undone && { undone }), picture: seen } };
+        return { ...says, ...(undone && { undone }), picture: seen };
       },
     }));
     if (!canEdit) return { starters: STARTERS.read, tools: [look] };
@@ -138,7 +138,7 @@ export const offerPicture = (desk: () => Desk, canEdit: boolean) =>
             const change = editOf(ask, picture);
             if (Object.keys(change).length) await does.edit(change);
             const { width, height, edits } = tell(desk().picture ?? picture, desk().picture ?? picture);
-            return { said: "", answer: { width, height, edits } };
+            return { width, height, edits };
           },
         })),
         tool(words, own({
@@ -149,7 +149,7 @@ export const offerPicture = (desk: () => Desk, canEdit: boolean) =>
             const { picture, does } = now(id);
             const stroke = touchOf(ask, picture, crypto.randomUUID());
             await does.paint(stroke);
-            return { said: "", answer: { id: stroke.id } };
+            return { id: stroke.id };
           },
         })),
         tool(words, own({
@@ -160,7 +160,7 @@ export const offerPicture = (desk: () => Desk, canEdit: boolean) =>
             const { picture, does } = now(id);
             const drawn = marks.map((mark) => drawnOf(mark, picture, crypto.randomUUID()));
             await does.mark(drawn);
-            return { said: "", answer: { ids: drawn.map(({ id }) => id) } };
+            return { ids: drawn.map(({ id }) => id) };
           },
         })),
         tool(words, own({
@@ -179,7 +179,7 @@ export const offerPicture = (desk: () => Desk, canEdit: boolean) =>
             const [marks, strokes] = [picture.marks, picture.strokes].map((list) => list.flatMap(({ id }) => (ids.includes(id) ? id : []))) as [string[], string[]];
             if (marks.length) await does.unmark(marks);
             if (strokes.length) await does.unpaint(strokes);
-            return { said: "", answer: { removed: [...marks, ...strokes] } };
+            return { removed: [...marks, ...strokes] };
           },
         })),
         // It goes to the model's maker, and may cost the person money.
@@ -194,7 +194,7 @@ export const offerPicture = (desk: () => Desk, canEdit: boolean) =>
               shape: { type: "string", enum: SHAPES.map((one) => one.name.toLowerCase()), description: "Of a new one" },
             },
           }, ["words", "to", "model"]),
-          act: async ({ picture: id, words, to, model, shape }: { picture?: string; words: string; to: string; model: string; shape?: string }, _seen, _turn, signal) => {
+          act: async ({ picture: id, words, to, model, shape }: { picture?: string; words: string; to: string; model: string; shape?: string }, _turn, signal) => {
             const does = doing(id ?? undefined);
             const change = to !== "words only";
             if (model !== does.maker(change)) return fail(`Nothing was done: ${does.maker(change)} is the model for that here.`);
@@ -202,13 +202,13 @@ export const offerPicture = (desk: () => Desk, canEdit: boolean) =>
             const late = new Promise<"late">((done) => {
               setTimeout(done, MAKE_MS, "late");
               // The person's Stop in the chat ends the picture too. Where they only look at something else it is made to its end: it may be paid for already.
-              signal!.addEventListener("abort", () => (signal!.reason.code === "gone" ? done("late") : desk().does?.stop?.()), { once: true });
+              signal.addEventListener("abort", () => (signal.reason.code === "gone" ? done("late") : desk().does?.stop?.()), { once: true });
             });
             const made = await Promise.race([making, late]);
             // The page says then what comes of it.
             if (made === "late") making.catch(unmade);
             if (!made) return fail("The person stopped it, or the picture is made and the file didn't confirm it. In that case the page offers Try again. Don't make another unless they ask.");
-            return { said: "", answer: made === "late" ? { note: "It is still being made. The page shows it once it is there, or why not. Say so, and don't make another." } : { done: true } };
+            return made === "late" ? { note: "It is still being made. The page shows it once it is there, or why not. Say so, and don't make another." } : { done: true };
           },
         })),
         tool(words, own({
@@ -218,7 +218,7 @@ export const offerPicture = (desk: () => Desk, canEdit: boolean) =>
           act: async ({ picture: id, text, ...where }: { picture: string; text: string; x: number; y: number; width?: number; height?: number }) => {
             const { picture, does } = now(id);
             await does.comment(placeIn(where, picture), text);
-            return { said: "", answer: { done: true } };
+            return { done: true };
           },
         })),
       ],

@@ -18,7 +18,6 @@ const ALLOWED = {
   // Files of other repos: Base's, TraceHub's, aiellie.apps'.
   "apps/docs/base.mjs": ["Icon.tsx"],
   "apps/tracehub/cli/vite.config.ts": ["src/bundle.ts"],
-  "packages/ui/src/assistant/ask-alto.tsx": ["chat.tsx"],
   // An app's own file, in an example.
   "packages/sdk/src/": ["src/chat.ts", "app/manifest.ts"],
 };

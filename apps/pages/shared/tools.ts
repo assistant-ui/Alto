@@ -1,5 +1,5 @@
 // What a page's tools say of themselves and take, for both who use them: the file's MCP server, for agents (host.ts),
-// and the assistant in the page, which changes the page as the person it works for (src/assistant.ts). One wording, so
+// and Alto's assistant, which changes the page as the person it works for (src/assistant.ts). One wording, so
 // an agent and the assistant are told the same thing about the same page.
 import { BACKGROUNDS } from "alto-ui/kit/bg-colors";
 import { COLORS, COMMENTS, FONTS, GRID, KINDS, MAX, PROJECT, SPACINGS } from "./doc";
@@ -35,7 +35,7 @@ export const READ = {
   parameters: { type: "object", properties: {} },
 };
 
-/** What adding a comment takes, and what settling a thread does: the same for the file's MCP server and the page's assistant. */
+/** What adding a comment takes, and what settling a thread does. */
 export const COMMENT = {
   description: `Adds a comment beside the page, for the people on it: a new thread, about the page or about some words of it, or an answer in a thread. It changes nothing on the page itself. The same comment sent twice is added once. Answers how many comments the page has.`,
   parameters: {

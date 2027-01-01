@@ -2,7 +2,7 @@
 import { Add01Icon, Copy01Icon, Note01Icon, PencilEdit02Icon, PlayIcon, Tick02Icon } from "@hugeicons/core-free-icons";
 import { alto, type LiveWorker } from "@alto-os/sdk";
 import { cloudTransport } from "@alto-os/sdk/statewire";
-import { EarlierChats, useAltoReady } from "alto-ui/alto-eyes";
+import { AltoEyes, EarlierChats, useAltoReady } from "alto-ui/alto-eyes";
 import { copyText } from "alto-ui/clipboard";
 import { errorText } from "alto-ui/error-text";
 import { findByName } from "alto-ui/find";
@@ -15,8 +15,7 @@ import { useEffect, useRef, useState } from "react";
 import { useStatewire } from "statewire";
 import type { Commands, State } from "../backend/src/host";
 import { EXAMPLE, svgOf, type Component } from "../shared/item";
-import { Ask } from "./ask";
-import { assistantOf } from "./assistant";
+import type { Desk } from "./assistant";
 import { AppBar } from "./bar";
 import { ADD, Command } from "./command";
 import { Editor } from "./editor";
@@ -168,14 +167,13 @@ export function Team({ worker }: { worker: LiveWorker }) {
   };
 
   // The assistant works on the file as it is now, and in the editor while that is open.
-  const assistant = assistantOf(worker.id);
+  const desk = useRef<Desk>({ components: [] });
   const [added, setAdded] = useState<string>();
-  assistant.desk = { ...assistant.desk, components: state?.components ?? [], commands: canEdit ? commands : undefined, onAdded: setAdded };
-  // Alto's works on the same.
+  desk.current = { ...desk.current, components: state?.components ?? [], commands: canEdit ? commands : undefined, onAdded: setAdded };
   const mode: Mode = editing ? "write" : canEdit ? "add" : "read";
   const known = !!state;
-  const altos = useAltoReady();
-  useEffect(() => (known && altos ? offerComponents(() => assistant.desk, mode) : undefined), [known, mode, altos, assistant]);
+  const ready = useAltoReady();
+  useEffect(() => (known && ready ? offerComponents(() => desk.current, mode) : undefined), [known, mode, ready]);
   // What it added comes into view: it stands last, and the page may be anywhere.
   const here = !editing && !!added && !!state?.components.some((c) => c.id === added);
   useEffect(() => {
@@ -200,11 +198,11 @@ export function Team({ worker }: { worker: LiveWorker }) {
           connection={connection}
           runs={!editing.component || runs(editing.component.id)}
           onTyped={(id, version) => setRan((was) => was && new Map([...was, [id, version]]))}
-          onDraw={(open) => void (assistant.desk = { ...assistant.desk, open })}
+          onDraw={(open) => void (desk.current.open = open)}
           // A save or a remove may be answered once another one is open: that one stays.
           onClose={() => setEditing((now) => (now === editing ? undefined : now))}
         />
-        <Ask assistant={assistant} mode="write" components={state.components} />
+        <AltoEyes />
       </>
     );
   if (!state && connection.degraded)
@@ -251,9 +249,9 @@ export function Team({ worker }: { worker: LiveWorker }) {
           )}
         </SkeletonReveal>
       </main>
-      {state && <Ask assistant={assistant} mode={canEdit ? "add" : "read"} components={state.components} />}
+      <AltoEyes />
       <AppBar file={worker.id} query={query} onQuery={setQuery} viewOnly={!!state && !canEdit} onShare={share}>
-        {altos && <EarlierChats assistant={assistant} app="Registry" />}
+        <EarlierChats file={worker.id} app="Registry" />
         {state && canEdit && (
           <button type="button" className="pill is-words is-add" onClick={() => setEditing({ icon: onlyIcons })}>
             <Icon name={Add01Icon} />

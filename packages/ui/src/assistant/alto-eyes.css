@@ -1,4 +1,4 @@
-/* Where Ask Alto's bubble is (ask-alto.css). */
+/* In the page's corner, beside what an app says stands at its edge (--chat-aside). */
 .alto-eyes {
   position: absolute;
   right: calc(var(--chat-aside, 0px) + 16px);

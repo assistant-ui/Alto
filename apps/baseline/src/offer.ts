@@ -4,7 +4,7 @@
 import { alto } from "@alto-os/sdk";
 import { offering } from "alto-ui/gone";
 import { offerUndone } from "alto-ui/undone";
-import { Readings, toolsOf, type Desk, type NotesAssistant } from "./assistant";
+import { Readings, toolsOf, type Desk, type OnChanged } from "./assistant";
 
 /** The most of the notes that one answer has, in characters: from the top of the wall. */
 const ROOM = 200_000;
@@ -14,8 +14,8 @@ const WRITES: Readonly<Record<string, { name: string; description: string }>> = 
   change: { name: "change_note", description: "Changes what a note says, by the id and rev list_notes gave. Everyone on the file has it at once. The person sees it marked, and can undo what your last answer did. Alto asks them before most of a note goes, or when many words go bit by bit. A note can't be removed here: the person does that, with the button on it." },
 };
 
-/** Offers it what `desk` has, until `stop`. `onChanged`: as in NotesAssistant. */
-export function offerNotes(desk: () => Desk, canEdit: boolean, onChanged: NonNullable<NotesAssistant["onChanged"]>) {
+/** Offers it what `desk` has, until `stop`. */
+export function offerNotes(desk: () => Desk, canEdit: boolean, onChanged: OnChanged) {
   const readings = new Readings();
   const offered = offering();
   return offerUndone((what) => alto.experimental.assistant.offer(what), ({ wrote, read }) => ({
@@ -33,7 +33,7 @@ export function offerNotes(desk: () => Desk, canEdit: boolean, onChanged: NonNul
           return { notes: shown.map(({ id, text, picture }) => ({ id, text, rev: readings.give(id, text), ...(picture !== undefined && { picture: true }) })), ...(shown.length < notes.length && { left: `${notes.length - shown.length} more didn't fit here.` }), ...(read() && { undone: true }), ...(!canEdit && { note: "The person can read these and not change them." }) };
         },
       },
-      ...(canEdit ? toolsOf(desk, readings, () => {}, undefined, (...made) => (wrote(), onChanged(...made))).map((tool) => ({ ...WRITES[tool.name]!, writes: "words" as const, ...offered(tool) })) : []),
+      ...(canEdit ? toolsOf(desk, readings, (...made) => (wrote(), onChanged(...made))).map((tool) => ({ ...WRITES[tool.name]!, writes: "words" as const, ...offered(tool) })) : []),
     ],
   }));
 }

@@ -185,24 +185,6 @@
   text-align: center;
 }
 
-/* Ask Alto (alto-ui/ask-alto.css): level with what adds a note. The notes make room for its panel, and for its card in the
-   corner where the window is wide; else what adds a note goes up over the line it is written in. */
-body .chat-bubble {
-  bottom: 24px;
-}
-body:has(.chat.is-panel) .page {
-  width: calc(100% - var(--beside));
-}
-@media (min-width: 1100px) {
-  body:has(.chat:not(.is-panel, .is-moved)) .page {
-    width: calc(100% - 496px);
-  }
-}
-@media (max-width: 1099px) {
-  body:has(.chat:not(.is-panel, .is-moved)) .add:not([data-empty]) {
-    bottom: 72px;
-  }
-}
 @media (max-width: 720px) {
   .add:not([data-empty]) {
     left: 16px;

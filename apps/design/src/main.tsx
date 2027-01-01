@@ -2,9 +2,7 @@ import "./styles.css";
 import { alto, CloudError, type LiveWorker } from "@alto-os/sdk";
 import { cloudTransport } from "@alto-os/sdk/statewire";
 import { AltoEyes, EarlierChats, useAltoReady } from "alto-ui/alto-eyes";
-import { AskAlto } from "alto-ui/ask-alto";
-import { mayRestart, onRestart } from "alto-ui/restart";
-import { isBusy, useAssistant } from "alto-ui/assistant";
+import { onRestart } from "alto-ui/restart";
 import "alto-ui/caret-in-sight";
 import { errorText } from "alto-ui/error-text";
 import { useHere } from "alto-ui/here";
@@ -21,7 +19,7 @@ import type { Change, PageEdit } from "../backend/src/store";
 import { notKept, useKeepUnsent } from "../../shared/use-keep-unsent";
 import type { Viewport } from "../../shared/viewport";
 import { download } from "./project";
-import { DesignAssistant } from "./assistant";
+import type { Desk } from "./assistant";
 import { offerDesign } from "./offer";
 import { FileBar } from "alto-ui/file-bar";
 import { textOf } from "alto-ui/file-text";
@@ -110,8 +108,7 @@ function File({ worker }: { worker: LiveWorker }) {
   const people = useHere(worker, wire?.here, context);
   const me = people.find((p) => p.me)?.id;
   const canEdit = useCanWrite(worker);
-  const [assistant] = useState(() => new DesignAssistant(worker.id));
-  const working = useAssistant(assistant, (a) => a.turns.some(isBusy));
+  const desk = useRef<Desk>(undefined);
   const [toasts, say] = useState<Toast[]>([]);
   const words = useRefusedWords();
   const offer = useRef<ReturnType<typeof offerDesign>>(undefined);
@@ -230,39 +227,34 @@ function File({ worker }: { worker: LiveWorker }) {
     for (const { id, name } of state.pages) pages.push({ id, name, design: await commands.readPage(id, state.revision) });
     download("Design", ".json", new Blob([JSON.stringify({ pages })], { type: "application/json" }));
   });
-  if (state) assistant.desk = {
+  desk.current = state ? {
     page: state.page,
     doc: state.doc, revision: state.revision, selected: active,
     write: canEdit ? (changes, revision, request) => send(revision, changes, request, true) : undefined,
-  };
-  else assistant.desk = undefined;
-  /** Alto's own assistant works in this file, and Design's has no answer to end. */
+  } : undefined;
   const ready = useAltoReady();
-  const altos = ready && !working;
   // From the first page shown on: a page that loads later is no reason to make the offer anew, which would forget what the assistant changed.
   const shownOnce = useRef(false);
   shownOnce.current ||= !!state;
   const known = shownOnce.current;
-  // Alto's works on the same, on whichever page is open.
   useEffect(() => {
     if (!known || !ready) return;
     const one = offer.current = offerDesign(() => {
-      if (!assistant.desk) throw new Error("The page is still loading. Try again in a moment.");
-      return assistant.desk;
+      if (!desk.current) throw new Error("The page is still loading. Try again in a moment.");
+      return desk.current;
     }, canEdit);
     return () => (offer.current = undefined, one.stop());
-  }, [known, ready, canEdit, assistant]);
+  }, [known, ready, canEdit]);
   return <>
-    {working && canEdit && <div className="pill is-words design-working" role="status"><ShimmerText>Working on the design…</ShimmerText></div>}
-    {waiting > 0 && live && !working && <div className="pill is-words design-working is-late" role="status"><ShimmerText>Saving…</ShimmerText></div>}
+    {waiting > 0 && live && <div className="pill is-words design-working" role="status"><ShimmerText>Saving…</ShimmerText></div>}
     {fonts && <style>{fonts}</style>}
     {!state && <FileBar />}
     {!state && problem ? <div className="alone" role="alert">{problem}
         <button className="outline-btn" onClick={() => reload(retry + 1)}>Try again</button></div> :
       !state && connection.degraded ? <Waiting worker={worker} connection={connection} what="design" /> :
       <SkeletonReveal loading={!state} skeleton={<div className="alone"><Skeleton width={240} height={160} /></div>}>
-        {state && <main className="design-editor"><Editor key={state.page} writing={sent.counted > 0} waiting={waiting > 0} {...{ views, pageScroll, layersOpen, showLayers, choose, manage, importPages, backup, worker, state, canEdit, me, selectedIds, select, people, edit, run }} earlier={altos && <EarlierChats assistant={assistant} app="Design" />}>
-          {altos ? <AltoEyes /> : <AskAlto assistant={assistant} placeholder={canEdit ? "Work with this design" : "Ask about this design"} mayRestart={mayRestart} />}
+        {state && <main className="design-editor"><Editor key={state.page} writing={sent.counted > 0} waiting={waiting > 0} {...{ views, pageScroll, layersOpen, showLayers, choose, manage, importPages, backup, worker, state, canEdit, me, selectedIds, select, people, edit, run }} earlier={<EarlierChats file={worker.id} app="Design" />}>
+          <AltoEyes />
         </Editor></main>}
       </SkeletonReveal>}
     <RefusedWords words={words} name="Design text.txt" />
