@@ -41,15 +41,15 @@ const DRIVE_LIMITS = {
  * a file is found only when it was in that folder at that place as the step was made: so both keep since when a file, and
  * each folder above it, had been where it was (`since`, one for each name of the path).
  *
- * Kept are a file's last departures (`perFile`), and the last of all a person's files (`files`) and folders (`folders`). A
- * name an app gives (alto.setTitle) changes as somebody types: what it leaves is remembered only where the file had stood
+ * A later move mustn't evict an earlier address, even a folder's: a file below it may still need that step.
+ * A name an app gives (alto.setTitle) changes as somebody types: what it leaves is remembered only where the file had stood
  * there for `byApp.stoodMs`, or for `byApp.sharedMs` if somebody else is on it (AppStore hasPeople) and may have the
- * address. Those are counted apart (`auto`), so they put no other one out. The address of a file they handed over
+ * address. Those (`auto`) are tried after names a person gave. The address of a file they handed over
  * (`kept`) stays its own for good, and past these, with any ending too (a link names a file with or without its app's): no
  * other file or folder of theirs comes to be there, or git and agents set up for that file would bring theirs what is meant
  * for it. One that was there before under its own name, "plan.md" beside "plan", keeps that.
  */
-const MOVED = { perFile: 5, files: 500, folders: 500, perPath: 10, steps: 200, under: 8, byApp: { perFile: 3, files: 500, stoodMs: 10 * 60_000, sharedMs: 60_000 } };
+const MOVED = { perPath: 10, steps: 200, under: 8, byApp: { stoodMs: 10 * 60_000, sharedMs: 60_000 } };
 /** That a file left its address (`was_file`): `path` lowercased. */
 export type Departure = { path: string; since: string; at: number; app: string; id: string };
 
@@ -186,6 +186,8 @@ export class Tree {
         sql.exec(`UPDATE ${table} SET path_key = ? WHERE path = ? AND path_key IS NULL`, key(path), path);
       }
     }
+    sql.exec(`CREATE INDEX IF NOT EXISTS was_file_id ON was_file (app, id)`);
+    sql.exec(`CREATE INDEX IF NOT EXISTS was_file_kept ON was_file (path_key) WHERE kept = 1`);
     sql.exec(`CREATE TABLE IF NOT EXISTS gone_folders (id TEXT PRIMARY KEY, parent TEXT NOT NULL, name TEXT NOT NULL, created INTEGER NOT NULL, color TEXT, icon TEXT, went INTEGER NOT NULL)`);
   }
 
@@ -496,18 +498,11 @@ export class Tree {
     const left = this.#departure(app, id);
     if (!left) return;
     this.sql.exec(`INSERT INTO was_file (path, path_key, since, at, app, id, kept) VALUES (?, ?, ?, ?, ?, ?, ?)`, left.path, key(left.path), left.since, left.at, app, id, kept ? 1 : null);
-    this.#keepLast("kept IS NULL AND auto IS NULL", app, id, MOVED);
   }
   /** Remembers an address the app's own naming left (MOVED), while the file is here. */
   leftByApp({ path, since, at, app, id }: Departure) {
     if (!this.get(app, id)) return;
     this.sql.exec(`INSERT INTO was_file (path, path_key, since, at, app, id, auto) VALUES (?, ?, ?, ?, ?, ?, 1)`, path, key(path), since, at, app, id);
-    this.#keepLast("auto = 1", app, id, MOVED.byApp);
-  }
-  /** Of the departures `which` names, a file's last ones and the last of all stay. */
-  #keepLast(which: string, app: string, id: string, { perFile, files }: { perFile: number; files: number }) {
-    this.sql.exec(`DELETE FROM was_file WHERE ${which} AND app = ?1 AND id = ?2 AND rowid NOT IN (SELECT rowid FROM was_file WHERE ${which} AND app = ?1 AND id = ?2 ORDER BY at DESC LIMIT ?3)`, app, id, perFile);
-    this.sql.exec(`DELETE FROM was_file WHERE ${which} AND rowid NOT IN (SELECT rowid FROM was_file WHERE ${which} ORDER BY at DESC LIMIT ?)`, files);
   }
 
   /** Remembers that a folder's path became another (MOVED), which it is by now. `since`: as it was before. */
@@ -517,7 +512,6 @@ export class Tree {
     const at = this.#step();
     this.sql.exec(`UPDATE folders SET since = ? WHERE id = ?`, at, id);
     this.sql.exec(`INSERT INTO was_folder (path, path_key, since, at, became) VALUES (?, ?, ?, ?, ?)`, path, key(path), JSON.stringify(since), at, became);
-    this.sql.exec(`DELETE FROM was_folder WHERE rowid NOT IN (SELECT rowid FROM was_folder ORDER BY at DESC LIMIT ?)`, MOVED.folders);
   }
 
   /**
