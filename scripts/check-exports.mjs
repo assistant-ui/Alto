@@ -1,10 +1,11 @@
 #!/usr/bin/env node
-// Each published package exports the names Simon approved, no more and no fewer. A published package is one under
+// Each published package exports the names its public-exports.json approves, no more and no fewer. A published package is one under
 // packages/ that isn't private and has an `exports` map (@alto-os/sdk and @alto-os/shell); its publishConfig.exports,
 // when it has them, are what npm gets.
 // Its public-exports.json holds, per entry of `exports`, the `approved` names: the names npm has (seeded from
-// @assistant-ui/appos 0.0.2's tarball) and the changes Simon approved since. A name added to or removed from an entry
-// fails the check until the export is undone or Simon approves the change to that file: changing `approved` is the
+// @assistant-ui/appos 0.0.2's tarball) and the changes since. A name added to or removed from an entry fails the check
+// until the export is undone or that file says it. A new experimental name (an `unstable_` one, and the types it needs)
+// goes straight into `approved` (Simon, Dec 31); any other change waits for Simon, and changing `approved` is his
 // approval. A name waiting on a decision of his is listed under `pending`, by entry, with where he decides it: the
 // check passes on it and lists it, and `--publish=<package dir>` (npm-publish.yml, one per package) refuses while
 // that package has a pending name, and fails for a dir that is no published package. A pending name nothing exports
@@ -90,10 +91,11 @@ function check(commit, { publish } = {}) {
     }
     if (diff.length) {
       failed = true;
-      lines.push(`check-exports: ${name}'s exported names at ${commit} differ from ${file}, the names Simon approved:`);
+      lines.push(`check-exports: ${name}'s exported names at ${commit} differ from the approved names in ${file}:`);
       lines.push(...diff.map((d) => `  ${d}`));
       lines.push(
-        `Undo the change, or put it to Simon: a name changes only with his approval, recorded in ${file}'s approved names. ` +
+        `A new experimental name (unstable_…, and the types it needs) goes straight into ${file}'s approved names. ` +
+          `Any other change: undo it, or put it to Simon, whose approval is recorded there. ` +
           `A name only this repo uses goes in a module no exports entry re-exports.`,
       );
     }

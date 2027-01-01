@@ -143,6 +143,8 @@ const embeds = unstable_serveEmbeds(iframe, { did, name }, message => frame.post
 
 `unstable_dataSlot(host)` from `@alto-os/shell/screens` makes the shell’s `slot`, which shows an entry in the screen another app declares for it. `ScreenHost` lists what it needs from your page. Your page enforces the rest:
 
+- Drop an `alto:answer` from an edit screen unless your page itself knows that the person pressed in that frame. `unstable_dataSlot` doesn’t drop it for you. A view screen never answers.
+- Pass `pressed` to `embed.screen.message(data, post, pressed)` only from what your page knows, never from the message. Use `true` once for each press in that frame, `false` for none and `"unknown"` where the browser can’t tell.
 - Set `slot` only for showing apps you trust, by exact DID. They place the screen and receive its answers.
 - If `embed.screen.file` names a file, run the frame on exactly that file or call `fail`.
 - Limit a screen with `role: "viewer"` to the methods its manifest lists, on its own file. Don’t give it a list of the app’s other files or a token for another host.
