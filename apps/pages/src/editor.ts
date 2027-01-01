@@ -150,14 +150,33 @@ function markTodos(list: HTMLElement) {
   return null;
 }
 
+/** A paste of that. Firefox takes no data as it makes one. */
+const pasteOf = (clipboardData: DataTransfer) => Object.defineProperty(new ClipboardEvent("paste", { cancelable: true }), "clipboardData", { value: clipboardData });
+
 /**
- * A row of a list as Word and Outlook copy it: a paragraph whose style says how deep it is, with its dot or its number written
- * before its words. One with any other mark ("Step 1:") stays a paragraph, and keeps it.
+ * The HTML of a paste or a drop with the rows of a list marked that Word and Outlook copy as paragraphs: their style says how deep
+ * one is. Lexical puts the copy's stylesheet on each element before it reads any, and with that the browser drops what only Word
+ * knows. Undefined where there are none, or they are marked.
+ */
+function markRows(html: string): string | undefined {
+  if (!html.includes("mso-list") || html.includes("data-row-depth")) return undefined;
+  const page = new DOMParser().parseFromString(html, "text/html");
+  for (const el of page.querySelectorAll('p[style*="mso-list"], span[style*="mso-list"]')) {
+    const style = el.getAttribute("style")!;
+    const depth = /mso-list:[^;]*\blevel(\d)/.exec(style)?.[1];
+    if (el.localName === "span") el.toggleAttribute("data-row-mark", /mso-list:\s*ignore/i.test(style));
+    else if (depth) el.setAttribute("data-row-depth", depth);
+  }
+  return page.querySelector("[data-row-depth]") ? page.documentElement.outerHTML : undefined;
+}
+
+/**
+ * A row of a list as Word and Outlook copy it (markRows): a paragraph with its dot or its number written before its words. One
+ * with any other mark ("Step 1:") stays a paragraph, and keeps it.
  */
 function wordRow(p: HTMLElement) {
-  const style = (el: Element) => el.getAttribute("style") ?? "";
-  const depth = Number(/mso-list:[^;]*\blevel(\d)/.exec(style(p))?.[1] ?? 0);
-  const mark = depth ? [...p.querySelectorAll("span")].find((span) => /mso-list:\s*ignore/i.test(style(span))) : undefined;
+  const depth = Number(p.dataset.rowDepth ?? 0);
+  const mark = depth ? p.querySelector("[data-row-mark]") : undefined;
   if (!mark) return null;
   const said = mark.textContent.trim();
   const counts = /^\(?(?:[\da-z]+\.)*(?:\d+|[a-z]+[.)])[.)]?$/i.test(said);
@@ -861,10 +880,10 @@ export class Editor {
         const start = this.#starts.get(this.#ids.get(first?.getKey() ?? "") ?? "") ?? 1;
         if (list.getStart() !== start) list.setStart(start);
       }),
-      editor.registerCommand(PASTE_COMMAND, (e) => (this.#hold(e instanceof ClipboardEvent ? e.clipboardData : null), this.#paste(e) || this.#sayLost()), COMMAND_PRIORITY_HIGH),
+      editor.registerCommand(PASTE_COMMAND, (e) => (this.#hold(e instanceof ClipboardEvent ? e.clipboardData : null), this.#paste(e) || (e instanceof ClipboardEvent && this.#fromWord(e, e.clipboardData)) || this.#sayLost()), COMMAND_PRIORITY_HIGH),
       editor.registerCommand(DROP_COMMAND, (e) => (this.#hold(e.dataTransfer), this.#sayLost()), COMMAND_PRIORITY_HIGH),
       // A drop from another window comes as input, after DROP_COMMAND.
-      editor.registerCommand(CONTROLLED_TEXT_INSERTION_COMMAND, (e) => typeof e !== "string" && !!e.dataTransfer && this.#intoCode(e, e.dataTransfer), COMMAND_PRIORITY_HIGH),
+      editor.registerCommand(CONTROLLED_TEXT_INSERTION_COMMAND, (e) => typeof e !== "string" && !!e.dataTransfer && (this.#intoCode(e, e.dataTransfer) || this.#fromWord(e, e.dataTransfer)), COMMAND_PRIORITY_HIGH),
       // What Lexical read from a paste or a drop, before it places it, with the place it would put it.
       editor.registerCommand(SELECTION_INSERT_CLIPBOARD_NODES_COMMAND, ({ nodes, selection }) => this.#pasted(nodes, selection), COMMAND_PRIORITY_HIGH),
       editor.registerCommand(INSERT_PARAGRAPH_COMMAND, () => this.#paragraph(), COMMAND_PRIORITY_HIGH),
@@ -2187,7 +2206,7 @@ export class Editor {
       if (pictures) this.#opts.onProblem(leftOut(this.#lost + pictures));
       const clipboardData = new DataTransfer();
       clipboardData.setData("text/plain", words);
-      const e = new ClipboardEvent("paste", { clipboardData, cancelable: true });
+      const e = pasteOf(clipboardData);
       return this.#paste(e, true) || this.#editor.dispatchCommand(PASTE_COMMAND, e);
     }
     const code = CODES.includes(spot.blocks[spot.i]!.kind);
@@ -2237,6 +2256,16 @@ export class Editor {
   }
   /** How many pictures of the rich text pasted or dropped last Lexical leaves out. */
   #lost = 0;
+  /** Pastes a copy with a list of Word's in it, or a drop of one, with the rows marked. */
+  #fromWord(e: Event, data: DataTransfer | null): boolean {
+    const html = data && markRows(data.getData("text/html"));
+    if (!html) return false;
+    e.preventDefault();
+    const clipboardData = new DataTransfer();
+    clipboardData.setData("text/html", html);
+    clipboardData.setData("text/plain", data.getData("text/plain"));
+    return this.#editor.dispatchCommand(PASTE_COMMAND, pasteOf(clipboardData));
+  }
   /** Counts and says them. Answers false: the rest is Lexical's to read. */
   #sayLost(): false {
     this.#lost = picturesIn(this.#held.html);
