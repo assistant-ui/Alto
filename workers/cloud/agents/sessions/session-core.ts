@@ -1250,6 +1250,9 @@ export class SessionCore {
     return rest;
   }
 
+  #gaveOut(f: OpenFile, event: string, cursor: string): boolean {
+    return this.#sql.exec(`SELECT 1 FROM places WHERE alias = ? AND event = ? AND cursor = ?`, f.alias, event, cursor).toArray().length > 0;
+  }
   /** Notes a place given out for this opening of a file: only from one of these is it read again (#readAgain). */
   #given(f: OpenFile, event: string, cursor: string) {
     this.#sql.exec(`INSERT OR IGNORE INTO places (alias, event, cursor) VALUES (?, ?, ?)`, f.alias, event, cursor);
@@ -1261,12 +1264,10 @@ export class SessionCore {
    * session and finds one missing. They come as the lane has them, with the eventId they have there. Only from a place
    * the session gave out since it opened the file: what came before that, or while it was closed, was never its to give.
    */
-  async #readAgain(args: Record<string, unknown>, cursor: unknown, max: number) {
-    const f = this.#files().find((x) => fileId(x) === args.id);
-    const event = String(args.event ?? "");
+  async #readAgain(f: OpenFile | undefined, event: string, cursor: unknown, max: number, wrapped = false) {
     if (!f?.subscriptions.some((s) => s.event === event)) throw new RpcError(-32602, "This session isn't subscribed to such an event of an open file.");
     if (typeof cursor !== "string") throw new RpcError(-32602, "Send cursor: the last one you have of this event.");
-    if (!this.#sql.exec(`SELECT 1 FROM places WHERE alias = ? AND event = ? AND cursor = ?`, f.alias, event, cursor).toArray().length) return { events: [], cursor, truncated: true, hasMore: false };
+    if (!this.#gaveOut(f, event, cursor)) return { events: [], cursor, truncated: true, hasMore: false };
     const params = { name: event, cursor, maxEvents: max };
     const r = (await (f.kind ? this.#connRpc(f, "events/poll", params) : this.#rpc(f, "events/poll", params))) as Polled;
     if (this.#file(f.alias)?.at !== f.at) throw new RpcError(-32602, "That file was closed.");
@@ -1278,7 +1279,7 @@ export class SessionCore {
         const { data, _meta } = passedOn(f, event, e.data, this.#checkedNext(f, event, ownMeta(e)), { ...(at !== undefined && { cursor: at }), after });
         if (at !== undefined) this.#given(f, event, (after = at));
         const row = this.#sql.exec(`SELECT seq, at FROM lane WHERE alias = ? AND event = ? AND json_extract(meta, '$."alto/source".cursor') = ?`, f.alias, event, at ?? null).toArray()[0] as { seq: number; at: string } | undefined;
-        return { eventId: row ? `${this.#meta()!.id}.${row.seq}` : `${this.#meta()!.id}/${fileId(f)}/${event}/${after}`, name: "file.event", timestamp: row?.at ?? e.timestamp ?? new Date().toISOString(), data, _meta };
+        return { eventId: row ? `${this.#meta()!.id}.${row.seq}` : `${this.#meta()!.id}/${fileId(f)}/${event}/${after}`, name: wrapped ? "file.event" : `${f.alias}.${event}`, timestamp: row?.at ?? e.timestamp ?? new Date().toISOString(), data: wrapped ? data : data.data, _meta };
       }),
       cursor: after,
       truncated: r.truncated === true,
@@ -1829,8 +1830,14 @@ export class SessionCore {
       case "events/poll": {
         const name = String(p.name ?? "");
         const args = p.arguments as Record<string, unknown> | undefined;
-        if (name === "file.event" && typeof args?.id === "string") return this.#readAgain(args, p.cursor, Math.min(100, Math.max(1, Number(p.maxEvents) || 100)));
+        const again = Math.min(100, Math.max(1, Number(p.maxEvents) || 100));
+        // harness-launcher's way until its next version.
+        if (name === "file.event" && typeof args?.id === "string") return this.#readAgain(this.#files().find((x) => fileId(x) === args.id), String(args.event ?? ""), p.cursor, again, true);
         this.#named(name);
+        const its = splitTool(name);
+        const from = its && this.#file(its.alias);
+        // A cursor the file's event itself named (alto/source), not one of the session's.
+        if (from?.subscriptions.some((s) => s.event === its!.tool) && typeof p.cursor === "string" && seqOf(p.cursor, this.#meta()!.id) === null && this.#gaveOut(from, its!.tool, p.cursor)) return this.#readAgain(from, its!.tool, p.cursor, again);
         const start = this.#start(p.cursor, g.id, name);
         const max = Math.min(100, Math.max(1, Number(p.maxEvents) || 100));
         const epoch = this.#meta()!.id;
