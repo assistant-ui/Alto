@@ -6,7 +6,8 @@ import type { Candidate, HiringSettings } from "./hiring";
 export const HAPPENED = ["asked", "answered", "ready", "first", "second", "invited", "requested", "booked", "cancelled", "over", "missed", "later"] as const;
 /**
  * Something that happened with a candidate, at a time.
- *   asked      they were asked a question, to screen them; also after an invite, while no time is picked
+ *   asked      they were asked a question, to screen them; also after an invite, while no time is picked. Where one is, for
+ *              another time
  *   answered   they answered it
  *   ready      the agent has no more to ask: a person decides, whether they answered or not
  *   first      they are at the first call, from its beginning, and
@@ -48,11 +49,11 @@ export type Turn = "you" | "agent" | "them" | "none";
 export type Press = "screened" | "called" | "no";
 export type Standing = { place: Place; turn: Turn; line: string; /** Since when it is as the line says. */ since: string; /** Since when they are at this place. */ at: string; press?: Press; /** They put it off: it waits for them, but not on top. */ later?: true };
 
-type Call = { n: 1 | 2; /** Since when they are at it. */ at?: string; invited?: string; requested?: Happened; booked?: Happened; cancelled?: string; over?: string; missed?: string; later?: string };
+type Call = { n: 1 | 2; /** Since when they are at it. */ at?: string; invited?: string; requested?: Happened; booked?: Happened; cancelled?: string; over?: string; missed?: string; later?: string; /** They were asked for another time, and haven't answered. */ asked?: string };
 /** The call they are at, as what happened left it. Brought back to the first, they have there what they had. */
 export function callOf(happened: readonly Happened[] | undefined): Call {
   const calls: Record<1 | 2, Call> = { 1: { n: 1 }, 2: { n: 2 } };
-  const time = { requested: undefined, booked: undefined, cancelled: undefined, over: undefined, missed: undefined, later: undefined };
+  const time = { requested: undefined, booked: undefined, cancelled: undefined, over: undefined, missed: undefined, later: undefined, asked: undefined };
   let n: 1 | 2 = 1;
   for (const h of happened ?? []) {
     if (h.what === "first" || h.what === "second") n = h.what === "first" ? 1 : 2;
@@ -65,6 +66,8 @@ export function callOf(happened: readonly Happened[] | undefined): Call {
     else if (h.what === "cancelled" && (!h.ref || !is?.ref || h.ref === is.ref)) calls[n] = { ...c, ...time, cancelled: h.at };
     else if (h.what === "missed") calls[n] = { ...c, ...time, missed: h.at };
     else if (h.what === "over" || h.what === "later") calls[n] = { ...c, [h.what]: h.at };
+    else if (h.what === "asked" && is) calls[n] = { ...c, asked: h.at };
+    else if (h.what === "answered") calls[n] = { ...c, asked: undefined };
   }
   return calls[n];
 }
@@ -181,6 +184,8 @@ function stands(c: Who, settings: Pick<HiringSettings, "agent" | "calls" | "offe
   const question = call.n === 1 ? "next round?" : `${offerWord(settings).toLowerCase()} or no?`;
   const at = call.at ?? c.stageAt;
   const later = call.later && now - Date.parse(call.later) < LATER_MS ? call.later : undefined;
+  const another = call.asked && { place, turn: "them" as const, line: `asked for another time ${ago(call.asked)}`, since: call.asked };
+  if (another && !call.over && !past((call.booked ?? call.requested)!)) return another;
   if (call.booked && !past(call.booked) && !call.over) return { place, turn: "none", line: when(call.booked.start ?? call.booked.at), since: call.booked.at };
   if (call.over || call.booked) {
     const since = call.over ?? call.booked!.end ?? call.booked!.start ?? call.booked!.at;
