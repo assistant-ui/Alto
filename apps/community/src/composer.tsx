@@ -95,7 +95,8 @@ export function Composer({ place, closed, returned, mentionable, replying, reply
   const uploading = uploads.some((u) => u.status !== "done");
   const { length } = [...text];
   const long = length > LIMITS.chars;
-  const ready = !closed && !uploading && !long && !wait && (!!text.trim() || uploads.length > 0);
+  const tooMany = uploads.length > LIMITS.files;
+  const ready = !closed && !uploading && !tooMany && !long && !wait && (!!text.trim() || uploads.length > 0);
   /** What the draft answers. With neither words nor files there is no draft, and another window's stays as it is. */
   const to = text || uploads.length ? replying : undefined;
   /** The draft as the box last read or kept it: only a change is kept. The box is there before it is known whose the kept ones are. */
@@ -161,6 +162,7 @@ export function Composer({ place, closed, returned, mentionable, replying, reply
         <textarea ref={box} aria-label="Message" rows={1} placeholder={dropping ? "Drop to attach" : hint} value={text} onChange={(e) => setText(e.target.value)} onKeyDown={onKey} onPaste={onPaste} {...mention.props} />
         <IconButton type="submit" icon={ArrowUp02Icon} label={uploading ? "Send, once the files are uploaded" : wait ? `Send in ${wait} s` : "Send"} className="send" disabled={!ready} />
         <TooLong length={length} most={LIMITS.chars} />
+        {tooMany && <p className="too-long" role="status">A message takes at most {LIMITS.files} files.</p>}
       </div>
       {closed && <p className="composer-note">{closed}</p>}
     </form>

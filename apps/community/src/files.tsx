@@ -78,7 +78,7 @@ export function useUploads(worker: LiveWorker, discard: (id: string) => Promise<
     retry: run,
     /** They wait in the tray at once, so a message sent right after has to wait for them. */
     add(stream: string, files: File[]) {
-      const room = LIMITS.files - now.current.filter((u) => u.stream === stream).length;
+      const room = Math.max(0, LIMITS.files - now.current.filter((u) => u.stream === stream).length);
       const wrong = files.find((f) => f.size > LIMITS.fileBytes || f.size === 0);
       if (wrong) problem(new Error(wrong.size ? `${fileName(wrong.name)} is over ${LIMITS.fileBytes >> 20} MB, the most a file here may be.` : `${fileName(wrong.name)} is empty.`));
       const fit = files.filter((f) => f.size > 0 && f.size <= LIMITS.fileBytes);

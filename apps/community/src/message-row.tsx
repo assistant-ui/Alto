@@ -72,8 +72,9 @@ export function MessageRow({ m, run, apart, name, image, me, canWrite, canReply,
   acts.current = { onReact: (emoji) => toggle(emoji, true), onReply, onThread, onEdit, onCopy, onPin, onDelete };
   // Kept from the row's first render: the page lets the welcome come in only once.
   const [revealing] = useState(reveal);
-  // The same as long as the mentions are: with another step the words are read from their Markdown again.
-  const marks = useMemo(() => m.mentions && [markMentions(m.mentions)], [m.mentions]);
+  // When the stream slides, fresh arrays with the same names should reuse the Markdown step.
+  const mentionNames = JSON.stringify(m.mentions?.map((x) => x.as));
+  const marks = useMemo(() => m.mentions && [markMentions(m.mentions)], [mentionNames]);
   const body = m.deleted ? <p className="message-gone">Message deleted</p> : <Markdown text={m.text} rehype={marks} />;
   const mentionsMe = !mine && m.mentions?.some((x) => x.id === me || x.id === EVERYONE);
   return (

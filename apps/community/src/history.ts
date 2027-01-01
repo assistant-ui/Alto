@@ -172,6 +172,6 @@ export function useStream(id: string, documents: Documents | undefined, send: Se
 /** A message whose reply quotes message `id`, with that one as it is now. */
 function requoted(m: Message, id: string, now: Message | null): Message {
   if (m.reply?.id !== id) return m;
-  const { text: _, files: __, deleted: ___, ...quote } = m.reply;
-  return { ...m, reply: !now || now.deleted ? { ...quote, text: "", deleted: true } : { ...quote, text: now.text, ...(now.files ? { files: now.files.length } : {}) } };
+  const { author, authorKind } = m.reply;
+  return { ...m, reply: !now || now.deleted ? { id, author, authorKind, text: "", deleted: true } : { id, author, authorKind, text: now.text, ...(now.files ? { files: now.files.length } : {}) } };
 }
