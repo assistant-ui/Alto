@@ -4,7 +4,8 @@ export class CloudError extends Error {
   readonly details: Record<string, unknown>;
   /**
    * Asking again may work: nobody answered in time, or the host couldn't tell for a moment or is still loading. Decided
-   * where it is thrown, and so far only for what the SDK reads itself (unstable_keepUnsent's token): no app's to rely on.
+   * where it is thrown, and read only by Alto's own code (unstable_keepUnsent's token, alto-ui's isRetryable): no other
+   * app's to rely on.
    * @internal
    */
   readonly temporary: boolean;
