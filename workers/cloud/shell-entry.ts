@@ -918,8 +918,6 @@ export class ShellEntry extends WorkerEntrypoint<Env> {
     // for each request (routing.ts checkShell). /cli/token: the same for a CLI signed in by
     // device login (the dashboard worker sends it here only without an Origin);
     // its token says via: "cli", which AppEntry refuses from any browser.
-    // A shell page loaded before Dec 18, 2026 names no key and gets a bearer. Remove that on Jan 14, 2027: refuse
-    // /token without a key, and a shell's token without one in checkShell.
     if ((path === "/token" || path === "/cli/token") && request.method === "POST") {
       const body = (await jsonBody(request)) as { app?: unknown; url?: unknown; jkt?: unknown } | null;
       const cli = path === "/cli/token";
@@ -927,6 +925,7 @@ export class ShellEntry extends WorkerEntrypoint<Env> {
       // A CLI may name the app by a LiveWorker's CLI URL (…/api/cloud/cli/app/<DID>/actor/<id>), which carries the DID.
       const app = typeof body?.app === "string" ? body.app : cli && typeof body?.url === "string" ? (cliUrlApp(body.url) ?? "") : "";
       if (!parseDid(app)) return fail("bad-did", cli ? "Name the app by its DID ({ app }) or a live file's CLI URL ({ url })." : "Name the app by its DID.", 400);
+      if (!cli && !isJkt(jkt)) return fail("bad-key", "Reload this page: it is older than Alto's cloud.", 400);
       const { signing } = await platformKeys(this.ctx.exports);
       const { token, claims } = await mintAppToken(signing, {
         sub: user,
@@ -934,7 +933,7 @@ export class ShellEntry extends WorkerEntrypoint<Env> {
         lbl: await labelForId(app),
         name: person!.name,
         img: person!.image,
-        ...(cli ? { via: "cli" as const } : isJkt(jkt) ? { jkt } : {}),
+        ...(cli ? { via: "cli" as const } : { jkt: jkt as string }),
       });
       // What Alto last saw of this person, for LiveWorkers they are a member of but never opened.
       if (person!.name || person!.image) {

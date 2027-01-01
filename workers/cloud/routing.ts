@@ -136,6 +136,7 @@ export async function checkShell(
     if (origin !== null || request.headers.get("sec-fetch-site") !== null) throw new OriginError("A CLI token can't be used from a browser.");
     return claims.lbl;
   }
+  if (!claims.cnf) throw new OriginError("A page's token must be bound to its key.");
   if (origin !== null && !shellOrigins.includes(origin)) throw new OriginError(`Requests from ${origin} are refused.`);
   const site = request.headers.get("sec-fetch-site");
   if (site !== null && site !== "same-origin") throw new OriginError("Only the Alto shell reaches app backends.");
