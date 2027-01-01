@@ -13,6 +13,7 @@ import { AppName } from "alto-ui/app-name";
 import { byDay } from "alto-ui/by-day";
 import { commitFirst, composing } from "alto-ui/keys";
 import { carriedOut, errorText, refusedAs } from "alto-ui/error-text";
+import { isRetryable } from "alto-ui/retry";
 import { change, keep, kept } from "alto-ui/kept";
 import { onPageBack } from "alto-ui/on-page-away";
 import { ownKept, type Follow } from "alto-ui/own-kept";
@@ -37,6 +38,7 @@ import { useGateway } from "./gateway";
 import { addKey, askForKey, KEYS_PAGE, useKeyNeeded } from "./key";
 import { askable, chatModel, CLAUDE_MODELS, DEFAULT_CHAT_MODEL, GPT_MODELS } from "./models";
 import type { OldMessage } from "../../../workers/dashboard/src/lib/chats.ts";
+import { tryAgain, type Opened } from "../../shared/open-file";
 import { beganBy, marked, MAX_TITLE, sawTurn, type Attached, type Head, type Linked, type Listed, type Made, type Message, type Part, type State, type Stop, sameFavorite } from "../shared/chat";
 import type { Commands } from "../backend/src/host";
 import type { Place } from "./pick";
@@ -2019,12 +2021,13 @@ const NO_TAGS: ReturnType<typeof tagOf>[] = [];
 const ONLY_HERE = [BROWSER];
 
 /** The person's conversations, their home file; signed out there is none. */
-async function start(): Promise<{ worker?: LiveWorker; first?: First; problem?: string }> {
+async function start(had?: string): Promise<Started> {
+  let id = had;
   try {
     // Without a file, signed out say, Alto says over the page what it takes, with Sign in.
-    const id = (await alto.liveFile())?.actor ?? (await alto.files.open({ kind: "Chat" }))?.ids[0];
+    id ??= (await alto.liveFile())?.actor ?? (await alto.files.open({ kind: "Chat" }))?.ids[0];
     if (!id) return { problem: "Open Chat from Alto's Home." };
-    mineIs(ownKept({ left: () => (leaves(), following.left()), known: (...had) => (look(), following.known(...had)) }));
+    if (!had) mineIs(ownKept({ left: () => (leaves(), following.left()), known: (...had) => (look(), following.known(...had)) }));
     const opens = alto.liveWorkers.open(id);
     const chat = named() ?? justMade();
     const first = chat ? { chat, got: readChat(new LiveWorker(id), chat) } : undefined;
@@ -2032,8 +2035,24 @@ async function start(): Promise<{ worker?: LiveWorker; first?: First; problem?: 
     first?.got.catch(() => {});
     return { worker: await opens, first };
   } catch (e) {
-    return { problem: e instanceof CloudError && e.code === "signed-out" ? "Sign in to chat: your conversations are kept in your account." : errorText(e) };
+    // Try again opens the same file: asking Alto for it again could show a picker, or make a second file.
+    return { problem: e instanceof CloudError && e.code === "signed-out" ? "Sign in to chat: your conversations are kept in your account." : errorText(e), retry: id && isRetryable(e) ? () => start(id) : undefined };
   }
 }
 
-void start().then(({ worker, first, problem }) => createRoot(document.getElementById("root")!).render(worker ? <Live worker={worker} first={first} /> : <div className="alone" role="alert"><p>{problem}</p></div>));
+type Started = Opened & { first?: First };
+
+const root = createRoot(document.getElementById("root")!);
+const show = ({ worker, first, problem, retry }: Started) =>
+  root.render(
+    worker ? (
+      <Live worker={worker} first={first} />
+    ) : (
+      <div className="alone" role="alert">
+        <p>{problem}</p>
+        {retry && <button type="button" className="outline-btn" onClick={tryAgain(retry, show)}>Try again</button>}
+      </div>
+    ),
+  );
+
+void start().then(show);
