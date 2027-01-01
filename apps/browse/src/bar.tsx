@@ -41,8 +41,9 @@ function Search({ box }: { box: RefObject<HTMLInputElement | null> }) {
             e.preventDefault();
             if (typed) type("");
             else e.currentTarget.blur();
-          } else if (e.key === "ArrowDown" || (e.key === "Enter" && !commitFirst(e))) {
+          } else if (e.key === "ArrowDown" || e.key === "Enter") {
             // Down to what it found.
+            if (commitFirst(e)) return;
             e.preventDefault();
             settle();
             focusSoon();

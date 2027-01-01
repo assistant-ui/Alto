@@ -54,7 +54,7 @@ export function WebPreview({ tabs, tab, address, onTab, onCloseTab, onNewTab, on
     <div
       className={cx("web", className)}
       onKeyDown={(e) => {
-        if (e.key !== "Escape" || e.defaultPrevented || !(picking || all)) return;
+        if (!escapes(e) || e.defaultPrevented || !(picking || all)) return;
         e.stopPropagation();
         setPicking(false);
         leave();

@@ -118,7 +118,7 @@ export function Picker({ places: given, providers, value, onChange, fixed, still
   const keys = (e: KeyboardEvent<HTMLDivElement>) => {
     const at = e.target as HTMLElement;
     const col = at.closest<HTMLElement>("[data-col]");
-    if (!col) return;
+    if (!col || composing(e)) return;
     const typing = at instanceof HTMLInputElement;
     // A row's star is reached by Tab, not by the arrows.
     const rows = [...col.querySelectorAll<HTMLElement>(":is(button.mi, button.ib):not([aria-disabled=true]), input")];
