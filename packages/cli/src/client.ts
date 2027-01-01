@@ -8,10 +8,9 @@ import { join } from "node:path";
 import { bearer, forgetToken, SignedOut } from "./auth.ts";
 import { configDir, readJson, writeJson, type BoardEntry } from "./config.ts";
 import { callersMistake } from "./exit.ts";
-import { givenPaths } from "./text.ts";
 import type { TriageLaneEvent } from "./triage.ts";
 import type { HookTexts, Part, Served } from "./prompts.ts";
-import { BOARD_PROTOCOL, CLI_CONTRACT, type BoardDevice, type BoardEvent, type Conversation, type DocumentResponse, type CommandResult, type LogEntry, type Message, type Refusal, type Task } from "./protocol.ts";
+import { BOARD_PROTOCOL, CLI_CONTRACT, type BoardDevice, type BoardEvent, type Conversation, type DocumentResponse, type CommandResult, type LogEntry, type Refusal, type Task } from "./protocol.ts";
 
 /** A task by its key, with its log. `category`: the name of the one it shows in, as the inbox works it out (none: it has no categories). */
 export type TaskRead = { task: Task; log: LogEntry[]; category?: string };
@@ -214,12 +213,8 @@ function toolOf(command: string, args: Record<string, unknown>): [string, Record
   if (command === "session.redact" && args.check === undefined) return ["session.redact", { id: args.id, text: args.text }];
   // The agent's own: its registration, look, beats, turn's end and goodbye, each the inbox's tool of the same name.
   if (AGENT_TOOLS.has(command)) return [command, args];
-  // The workspace's calls to its inboxes (AUI-1140), each its tool of the same name.
-  if (WORKSPACE_TOOLS.has(command)) return [command, args];
   return undefined;
 }
-/** The workspace's tools that tell its inboxes themselves (apps/inbox/src/statewire/workspace-mcp.ts): no protocol command's. */
-const WORKSPACE_TOOLS = new Set(["dates.set", "dates.remove"]);
 /** The inbox's hook tools that write (apps/inbox/src/statewire/mcp.ts hookTools): each takes its `once` key. */
 const HOOK_WRITES = new Set(["hook.register", "hook.run", "hook.run.end", "hook.run.beat", "agent.inbox.handle"]);
 /** The protocol commands of an agent's own that are the inbox's tools as they are (its MCP server's agentTools). */
@@ -544,14 +539,6 @@ export class BoardClient {
   info = () => this.request<{ maxAttachmentBytes?: number }>("GET", "info");
   task = (key: string) => this.request<TaskRead>("GET", `tasks/${encodeURIComponent(key)}`);
   conversation = (key: string) => this.request<Conversation>("GET", `conversations/${encodeURIComponent(key)}`);
-  /**
-   * These messages of a task were printed whole for this agent: the inbox counts them as given to it (contract.md), so its
-   * next message there answers them. Call it last, once they are printed: one that wasn't seen would be lost. Not told
-   * (the inbox can't be reached), they still wait, which only says them again.
-   */
-  markGiven = async (key: string, messages: readonly Message[]): Promise<void> => {
-    for (const path of givenPaths(key, messages)) await this.request("GET", path).catch(() => {});
-  };
   /** The caller's own devices as their pages registered them (AUI-465): what `alto inbox pair` looks a code up in (and tells, once harness-launcher paired one). */
   devices = () => this.request<{ devices: BoardDevice[] }>("GET", "devices");
   command = <T = unknown>(command: string, args: Record<string, unknown>): Promise<CommandResult<T>> =>

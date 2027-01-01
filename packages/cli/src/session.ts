@@ -7,8 +7,7 @@
  * opens its tab again (AUI-536), as his own reopening does.
  *
  *   alto inbox session                       the open one: title, its tasks and its thread
- *   alto inbox session start|say|rename|doc|attach|detach|reopen|end   the workspace's own tools (mcp/board-app.ts)
- *   alto inbox session list                  the latest sessions
+ *   alto inbox session start|say|rename|doc|attach|detach|reopen|end|list   the workspace's own tools (mcp/board-app.ts)
  *   alto inbox add '<title>' --message <id>  a task started from one of his session messages, citing it (cli.ts addFromSession);
  *                                       his messages in a session never move to a task (AUI-480)
  *
@@ -65,6 +64,9 @@ export type SessionLaneEvent = (
 
 /** Whether a lane row is for another agent than `me` (its `to`): never one to answer. Read as no agent: none is. */
 export const forAnother = (event: { to?: unknown }, me: string | undefined) => !!me && typeof event.to === "string" && event.to !== me;
+
+/** A session's id as the workspace makes them. */
+export const SESSION_ID = /^s_[A-Za-z0-9_]+$/;
 
 export const sessionName = (s: Pick<Session, "title">) => (s.title ? `"${s.title}"` : "(untitled)");
 
@@ -143,12 +145,6 @@ const lines = (text: string) => {
 
 /** Its state in words: open or ended, and whether the owner closed its tab (AUI-485: open still). */
 const stateText = (s: Pick<Session, "state" | "closedAt">) => `${s.state}${s.state !== "ended" && s.closedAt !== undefined ? " (tab closed)" : ""}`;
-
-/** The latest sessions, one line each. */
-export function sessionsText(sessions: Session[]): string {
-  if (!sessions.length) return "No sessions yet.";
-  return sessions.map((s) => `  ${s.id}  ${when(s.startedAt)}  ${stateText(s)}  ${sessionName(s)}`).join("\n");
-}
 
 /** An open session as a several-open refusal lists it (AUI-417): `closedAt`, its tab closed (AUI-485). */
 export type OpenSession = Pick<Session, "id" | "title" | "state" | "closedAt">;

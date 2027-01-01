@@ -7,13 +7,13 @@ import { BOOLEANS, Usage, flag, has, parseArgs, refuseUnknownFlags, usageIn, typ
 import { textFromStdin } from "./stdin-text.ts";
 import { SignedOut, auth, bearer, hostOf, isLoopback, loginCommand, saveToken, signIn, signIns, signInAt, userName } from "./auth.ts";
 import { NONE, attached, boardFor, boardLine, boardsFor, fullKey, sameBoardUrl, type Attached } from "./boards.ts";
-import { BoardClient, Refused, agentAt, sayWaits, agentSays, refusedByCaller, type TaskRead } from "./client.ts";
+import { BoardClient, LOOK_WAIT_MS, Refused, agentAt, sayWaits, agentSays, refusedByCaller, type TaskRead } from "./client.ts";
 import { boards, configDir, dropSessionState, forgetPositions, position, readJson, saveBoards, sessionState, updateSessionState, type BoardEntry } from "./config.ts";
 import { register, registerWith, runHook } from "./hooks.ts";
 import { shellFlag, shellWord } from "./shell.ts";
 import { envHarness, envSession, identityOf } from "./identity.ts";
 import { NotFound } from "./mcp/app.ts";
-import { inboxCommands, inboxTool, linkedInboxes, messageAt } from "./mcp/board-app.ts";
+import { askTool, inboxCommands, inboxTool, linkedInboxes, messageAt } from "./mcp/board-app.ts";
 import { serveChannel } from "./channel.ts";
 import { channelWatch } from "./channel-check.ts";
 import { AGENT_SUBCOMMANDS, launches, mistaken, runAgent, type Setup } from "./agent.ts";
@@ -27,12 +27,11 @@ import { runCodexWake } from "./codex-wake.ts";
 import { settledSteps } from "./settled.ts";
 import { TRIAGE_LANE, triageClient, personalTriage, savePersonalTriage } from "./triage.ts";
 import { WorkspaceClient, actorOfUrl, findWorkspace, workspaceText, type WorkspaceInfo } from "./workspace.ts";
-import { datesText, startOf as dayStart, type Moved } from "./dates.ts";
-import { STAYS_IN_SESSION, citeQuote, sessionName, sessionText, sessionsText, severalOpen, type OpenSession, type Session, type SessionMessage, type SessionView } from "./session.ts";
+import { SESSION_ID, STAYS_IN_SESSION, citeQuote, sessionName, sessionText, severalOpen, type OpenSession, type Session, type SessionMessage, type SessionView } from "./session.ts";
 import { findAttachment } from "./attachment.ts";
 import { NO_WORKSPACE, said } from "./places.ts";
 import { readSecret, redact, redactedText } from "./redact.ts";
-import { TASK_KEY_PATTERN, type Agent, type DocumentResponse, type LogEntry, type Message, type Step, type Task } from "./protocol.ts";
+import { TASK_KEY_PATTERN, type Agent, type Conversation, type DocumentResponse, type LogEntry, type Message, type Step, type Task } from "./protocol.ts";
 import { DEFAULT_ROUTING, ROUTING_TEMPLATES } from "./routing.ts";
 import { startOf } from "./prompts.ts";
 import { newEvents, stream } from "./stream.ts";
@@ -44,7 +43,7 @@ import { joinedOf, markJoined, pluginOf, saveNamed } from "./join.ts";
 import { printable, saidLine } from "./printable.ts";
 import { CLI_VERSION, isUpdateRequired, updateLine, waitForUpdate } from "./update.ts";
 import { cliName, selfUpdate, startUpdate } from "./self-update.ts";
-import { INBOX, NEXT, UNVERIFIED_ASK, clip, inTriage, triageText, isTriage, memberName, quotedText, threadText, type Check } from "./text.ts";
+import { INBOX, NEXT, UNVERIFIED_ASK, clip, givenIds, inTriage, triageText, isTriage, memberName, quotedText, threadText, type Check } from "./text.ts";
 import { CODE_USAGE, commandText, devicesText, findDevice, pairCommand, pairText, tellPaired, unpairCommand } from "./pairing.ts";
 import { answerOf, byAgent, checkAgentMessage, checkEcho, checkMessage, checkOf, checkSessionMessage, checking, inPerson, pairedKeys, signedFileHash, unverified } from "./trust.ts";
 import { normalCode, sha256 } from "./signing.ts";
@@ -103,13 +102,6 @@ Read (and the inbox's own commands below: its tasks, a task, its log, presence, 
                                    alto inbox attach does; without a URL, the workspace attached here). link: an attached
                                    inbox into it; unlink: out of it (its tasks stay where they are). Alone: its inboxes,
                                    and which are attached here.
-  alto inbox dates [list] [--json] | set <name> <YYYY-MM-DD> [--why <text>] | remove <name>
-                                   Named dates (in your workspace): a day named once ("Back from the trip") that snoozes and
-                                   time waits follow: alto inbox snooze <KEY> --until '<name>' (or @<name>; step add|edit
-                                   --until too). set: a new one, or one moved: every open snooze or wait that follows it
-                                   in your inboxes moves with it, and each task's agent is asked to check it still holds.
-                                   --why: what it is ("an estimate: not booked yet"). remove: what followed it
-                                   keeps its time as a plain date.
   alto inbox session [show [<id> | --session <id>] | list] [--json]
                                    Your sessions (in your workspace): each a stretch of focused thinking with its own
                                    thread and the tasks it holds from any inbox. Several can be open at once, a tab of
@@ -207,10 +199,6 @@ Events
                                    others' events still print.
                                    What moves it otherwise: alto inbox stream as it goes, the Codex plugin's Stop hook when
                                    it hands the agent news, and an agent's first registration.
-  alto inbox ping [<id>] [--board <PREFIX>]
-                                   Prove this agent hears an inbox: a ping (lane.ping) on its own events lane, for
-                                   nobody else; prints its seq. Its reader (alto inbox stream --json) sees it come back; an
-                                   agent's stream, alto inbox events and the hooks leave it out.
   alto inbox mcp-headers [--board <PREFIX>]
                                    The headers that sign in to your workspace's MCP server (<its URL>/api/workspace/mcp),
                                    or with --board to that inbox's (<its URL>/api/board/mcp): your sign-in's bearer,
@@ -334,11 +322,7 @@ const FLAGS: Record<string, readonly string[]> = {
   detach: [],
   triage: ["board"],
   workspace: ["dev-user"],
-  "dates list": [],
-  "dates set": ["why"],
-  "dates remove": [],
   "session show": ["id", "session"],
-  "session list": [],
   "attachment get": ["out", "force", "temp", "board"],
   // alto inbox move <KEY> --to <PREFIX>: to another inbox (into a phase, alto inbox move <KEY> <phase>, is the inbox's).
   move: ["board", "to"],
@@ -358,7 +342,6 @@ const FLAGS: Record<string, readonly string[]> = {
   // alto inbox stream by another name: its flags too.
   monitor: ["from", "board", "quiet", "for"],
   events: ["wait", "since", "board", "save"],
-  ping: ["board"],
   "mcp-headers": ["board"],
   channel: [],
   codex: ["headless", "codex-home"],
@@ -368,7 +351,7 @@ const FLAGS: Record<string, readonly string[]> = {
   update: ["background"],
 };
 const ALIASES: Record<string, string> = { "--help": "help", "-h": "help", "--version": "version" };
-const WITH_SUBCOMMANDS = new Set(["agent", "attachment", "session", "dates"]);
+const WITH_SUBCOMMANDS = new Set(["agent", "attachment", "session"]);
 /** The commands this CLI has (run's cases), whose --help is HELP. Any other is an inbox's tool (mcp/board-app.ts). */
 export const LOCAL = new Set([...Object.keys(FLAGS).map((name) => name.split(" ")[0]!), ...WITH_SUBCOMMANDS, ...Object.keys(ALIASES), "hook"]);
 
@@ -376,7 +359,7 @@ export const LOCAL = new Set([...Object.keys(FLAGS).map((name) => name.split(" "
 const usageOf = (name: string): string => usageIn(HELP, name);
 
 /** The subcommand a command with subcommands runs when none is named. */
-const DEFAULT_SUB: Record<string, string> = { session: "show", dates: "list" };
+const DEFAULT_SUB: Record<string, string> = { session: "show" };
 
 /** Refuses a flag the command doesn't take, with the command's usage. A command or subcommand it doesn't know is run()'s to refuse. */
 function checkFlags(command: string, given: Args): void {
@@ -634,82 +617,6 @@ async function workspaceCommand(io: Out, args: Args): Promise<number> {
   return 0;
 }
 
-/**
- * `alto inbox dates [list] | set <name> <YYYY-MM-DD> [--why] | remove <name>` (AUI-565): named dates, kept in the workspace
- * (dates.ts). A set or a remove then goes to each inbox of the workspace attached here (its `dates.move`): what
- * follows the date there moves with it (or, removed, keeps its time), and the inbox asks each task's agent to check it.
- */
-async function datesCommand(io: Out, args: Args): Promise<number> {
-  const [sub = DEFAULT_SUB.dates!, ...rest] = args._;
-  const usage = `Usage: ${cmd("dates")} [list] | set <name> <YYYY-MM-DD> [--why <text>] | remove <name>`;
-  const client = sessionClient();
-  if (sub === "list") {
-    if (rest.length) throw new Usage(usage);
-    const dates = await client.dates();
-    print(io, args, { dates }, () => datesText(dates));
-    return 0;
-  }
-  if (sub !== "set" && sub !== "remove") throw new Usage(usage);
-  const words = sub === "set" ? rest.slice(0, -1) : rest;
-  const name = words.join(" ").replace(/^@/, "").trim();
-  if (!name) throw new Usage(usage);
-  const day = sub === "set" ? rest.at(-1) : undefined;
-  if (sub === "set" && !/^\d{4}-\d{2}-\d{2}$/.test(day ?? "")) throw new Usage(`The day is YYYY-MM-DD (2027-02-16), last.\n${usage}`);
-  const why = flag(args, "why");
-  const asked = { name, ...(day && { date: day }), ...(why !== undefined && { why }) };
-  // Where the workspace tells its inboxes in the Alto cloud itself (its dates.set and dates.remove, AUI-1140): this
-  // tells only the ones it couldn't reach. Else it writes the date, and this tells every inbox.
-  const told = await client.dateTool(sub === "set" ? "dates.set" : "dates.remove", { ...asked, ...(day && { until: dayStart(day).toISOString() }) });
-  const r = told ?? (await client.dateCommand(sub === "set" ? "workspace.date_set" : "workspace.date_remove", asked));
-  const date = r.date ?? r.removed;
-  // Gone already (a remove run again after an inbox missed it): each inbox is told again, which moves nothing twice.
-  const dateName = date?.name ?? name;
-  // Each inbox of the workspace attached here (its prefix at its URL; another inbox here with that prefix is not it), or
-  // every attached inbox while it links none: what follows the date there moves with it, or keeps its time.
-  const until = sub === "set" && date ? dayStart(date.date).toISOString() : null;
-  // The days as named, for what the inboxes and their agents say: a time's day depends on where it is read.
-  const days = sub === "set" ? { ...(date && { day: date.date }), ...(r.was && { was: r.was.date }) } : date ? { was: date.date } : {};
-  const info = await client.workspaceInfo().catch(() => undefined);
-  const here = attached();
-  // The workspace's inboxes it told itself are none of this one's; those it couldn't reach are.
-  const unreached = told && new Set(told.unreached.map((u) => u.board));
-  const ours = (prefix: string) => !unreached || unreached.has(prefix);
-  const links = (info?.boards ?? []).filter((l) => ours(l.prefix));
-  // A workspace that links no inbox told none itself: every inbox attached here, as before.
-  const boards = !info ? [] : info.boards.length ? here.filter((b) => links.some((l) => l.prefix === b.prefix && sameBoardUrl(b.entry.url, l.url))) : here;
-  const results: ({ board: string; moved: Moved[] } | { board: string; error: string })[] = await Promise.all(
-    boards.map((b) =>
-      b.client.command<{ moved: Moved[] }>("dates.move", { name: dateName, until, ...days }).then(
-        (x) => ({ board: b.prefix, moved: x.value.moved }),
-        (e: unknown) => ({ board: b.prefix, error: e instanceof Error ? e.message : String(e) }),
-      ),
-    ),
-  );
-  if (!info) results.push({ board: "Your workspace", error: "its inboxes couldn't be read" });
-  for (const d of told?.done ?? []) results.push({ board: d.board, moved: d.moved });
-  const pending = told?.pending ?? [];
-  for (const l of links) if (here.some((b) => b.prefix === l.prefix && !sameBoardUrl(b.entry.url, l.url))) results.push({ board: l.prefix, error: "the inbox attached here with that prefix is another one" });
-  const moved = results.flatMap((x) => ("moved" in x ? x.moved : []));
-  const failed = results.filter((x): x is { board: string; error: string } => "error" in x);
-  if (!date && !moved.length && !failed.length && !pending.length) {
-    print(io, args, { ok: true, changed: false, dates: r.dates }, () => `No named date "${name}": nothing to remove.`);
-    return 0;
-  }
-  print(io, args, { ok: true, changed: r.changed, ...(date && { date }), ...(r.was && { was: r.was }), moved, ...(failed.length && { unmoved: failed }), ...(pending.length && { pending }) }, () =>
-    [
-      !date ? `No named date "${name}" in your workspace any more.` : sub === "remove" ? `Removed '${date.name}' (${date.date}).` : r.was && r.was.date !== date.date ? `'${date.name}' is ${date.date} now (was ${r.was.date}).` : `'${date.name}' is ${date.date}${date.why ? ` (${date.why})` : ""}.`,
-      ...(moved.length
-        ? [sub === "remove" ? "These keep their time as a plain date:" : "Moved with it:", ...moved.map((m) => `  ${m.key}  ${m.until ? `to ${m.day ?? date?.date ?? m.until}${m.was ? ` (was ${m.was})` : ""}` : `stays ${m.was ?? m.from}`}`), "Each task's agent is asked to check it still holds."]
-        : sub === "set" && r.changed && !r.was
-          ? [`Nothing follows it yet: ${cmd("snooze")} <KEY> ${shellFlag("until", dateName)}`]
-          : []),
-      ...failed.map((f) => `${f.board}: not told (${f.error}). Run this again to ${sub === "remove" ? "free" : "move"} what follows it there.`),
-      ...pending.map((p) => `${p.board}: not told yet (${p.why}); your workspace tells it on your next request.`),
-    ].join("\n"),
-  );
-  return failed.length ? 1 : 0;
-}
-
 const noWorkspace = (): never => {
   throw new Usage(NO_WORKSPACE);
 };
@@ -726,8 +633,7 @@ function sessionFlag(args: Args): string | undefined {
   return v;
 }
 
-/** A session's id as the workspace makes them (s_ and hex), and the subcommands that take no words of their own. */
-const SESSION_ID = /^s_[A-Za-z0-9_]+$/;
+/** The subcommands that take no words of their own. */
 const NO_WORDS = new Set(["show"]);
 
 /**
@@ -760,8 +666,8 @@ function againWithSession(command: string, args: Args): string {
  * The session a read is for (AUI-417): the one `named`, else the one open; several open and none named: refused with
  * them all (the workspace answers the newest then, with `open`).
  */
-async function sessionView(client: WorkspaceClient, named: string | undefined, rev?: number): Promise<SessionView> {
-  const view = await client.session(named, rev);
+async function sessionView(io: Out, named: string | undefined): Promise<SessionView> {
+  const view = await askTool<SessionView>(io, undefined, "session", { ...(named && { session: named }) });
   if (!named && view.open && view.open.length > 1) severalRefused(view.open);
   return view;
 }
@@ -858,9 +764,9 @@ async function threadCommand(io: Out, args: Args): Promise<number> {
   const raw = need(args._[0], "a task key (or TRIAGE)");
   const board = boardFor({ key: raw, board: flag(args, "board") });
   const key = isTriage(raw) ? INBOX : fullKey(raw, board);
-  const [conversation, doc] = await Promise.all([board.client.conversation(key), board.client.document()]);
+  const { conversation, steps, ...doc } = await askTool<ThreadRead>(io, board, "thread.read", { key });
   // A message that quotes a step names it by its number on the task (the task as it is now; Triage has none).
-  const task = key !== INBOX && conversation.messages.some((m) => m.step) ? (await board.client.task(key).catch(() => undefined))?.task : undefined;
+  const task = steps && { steps };
   const stepNumber = (id: string) => {
     const i = task?.steps.findIndex((s) => s.id === id) ?? -1;
     return i >= 0 ? i + 1 : undefined;
@@ -899,9 +805,15 @@ async function threadCommand(io: Out, args: Args): Promise<number> {
     return s && m.step ? { ...m, step: { ...m.step, title: quotedText(s) } } : m;
   });
   print(io, args, { ...conversation, ...(checks.length && { checks: conversation.messages.map((_, i) => checks[i] ?? null) }) }, () => threadText(key, shown, doc, stepNumber, checks));
-  if (key !== INBOX) await board.client.markGiven(key, conversation.messages);
+  // Printed whole for this agent: they don't wait on it any more. Last, as one that wasn't seen would be lost. Not told
+  // (the inbox can't be reached), they still wait, which only says them again.
+  const given = givenIds(conversation.messages);
+  if (key !== INBOX && given.length) await askTool(io, board, "thread.given", { key, messages: given }, 0).catch(() => {});
   return 0;
 }
+
+/** A conversation as its inbox keeps it, with who is who and the task's steps where a message quotes one (its `thread.read`). */
+type ThreadRead = { conversation: Conversation; steps?: Step[] } & Pick<DocumentResponse, "viewer" | "members" | "agents">;
 
 /** The ids two or more of these messages have. */
 const duplicates = (messages: readonly { id: string }[]) => {
@@ -927,18 +839,12 @@ async function sessionChecks(view: SessionView): Promise<(Check | undefined)[]> 
 async function sessionCommand(io: Out, given: Args): Promise<number> {
   const args = bareSession(given);
   const [sub = "show"] = args._;
-  const client = sessionClient();
   // The session it is for (AUI-417): --session (a show's or a rename's --id too), else the one open.
   const named = sessionFlag(args);
   if (sub === "show") {
-    const view = await sessionView(client, named ?? flag(args, "id"));
+    const view = await sessionView(io, named ?? flag(args, "id"));
     const checks = await sessionChecks(view);
     print(io, args, { ...view, ...(checks.length && { checks: view.messages.map((_, i) => checks[i] ?? null) }) }, () => sessionText(view, undefined, checks));
-    return 0;
-  }
-  if (sub === "list") {
-    const { sessions } = await client.sessions();
-    print(io, args, { sessions }, () => sessionsText(sessions));
     return 0;
   }
   throw new Usage(`Usage: ${cmd("session")} [show [<id>] | list | <a session tool>]. ${cmd("--help")} lists the tools.`);
@@ -1483,9 +1389,9 @@ async function run(command: string, args: Args, io: Out, argv: string[]): Promis
       // Nothing signs a Triage's words yet (AUI-465): once a device is paired here, the list says they're unverified.
       const doubt = checking() ? { unverified: unverified("unsigned") } : undefined;
       // One inbox signed out or down doesn't hide the others' Triages (as alto inbox tasks).
-      const read = await Promise.allSettled(chosen.map((b) => Promise.all([b.client.conversation(INBOX), b.client.document()])));
+      const read = await Promise.allSettled(chosen.map((b) => askTool<ThreadRead>(io, b, "thread.read", { key: INBOX }, LOOK_WAIT_MS)));
       const found = read
-        .flatMap((r, i) => (r.status === "fulfilled" ? r.value[0].messages.filter(inTriage).map((message) => ({ board: chosen[i]!.prefix, message, doc: r.value[1] })) : []))
+        .flatMap((r, i) => (r.status === "fulfilled" ? r.value.conversation.messages.filter(inTriage).map((message) => ({ board: chosen[i]!.prefix, message, doc: r.value })) : []))
         .sort((a, b) => Date.parse(a.message.at) - Date.parse(b.message.at));
       const failed = read.flatMap((r, i) => (r.status === "rejected" ? [{ board: chosen[i]!.prefix, error: r.reason instanceof Error ? r.reason.message : String(r.reason) }] : []));
       if (failed.length === chosen.length && failed.length === 1) throw (read[0] as PromiseRejectedResult).reason;
@@ -1496,8 +1402,6 @@ async function run(command: string, args: Args, io: Out, argv: string[]): Promis
     }
     case "workspace":
       return await workspaceCommand(io, args);
-    case "dates":
-      return await datesCommand(io, args);
     case "session":
       return await sessionCommand(io, args);
     case "pair": {
@@ -1729,13 +1633,6 @@ async function run(command: string, args: Args, io: Out, argv: string[]): Promis
       // A lane that couldn't be read says why, and the command fails; the others' events are above.
       for (const f of failed) io.err(`${f.board}: not read. ${f.error}`);
       return failed.length ? 1 : 0;
-    }
-    case "ping": {
-      const board = boardFor({ board: flag(args, "board") });
-      const id = args._[0] ?? `ping-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
-      const { value } = await board.client.command<{ seq: number }>("lane.ping", { id });
-      print(io, args, { board: board.prefix, id, seq: value.seq }, () => `${board.prefix}: ping ${id} at seq ${value.seq}`);
-      return 0;
     }
     case "mcp-headers": {
       const named = flag(args, "board");

@@ -21,14 +21,8 @@ export const INBOX = "INBOX";
  */
 export const isTriage = (key: string, prefixes: readonly string[] = []) => ["TRIAGE", INBOX].includes(key.toUpperCase()) && !prefixes.includes(key.toUpperCase());
 
-/** How many messages one call tells of, and how many at most: older ones were answered long ago. */
-const GIVEN_AT_ONCE = 100;
-const GIVEN_MOST = 300;
-/** The inbox's reads (`conversations/:key?given=…`) that say an agent was given these messages: people's own, the newest first. */
-export function givenPaths(key: string, messages: readonly Message[]): string[] {
-  const ids = messages.flatMap((m) => (m.by === "board" || m.by.agent || !/^[A-Za-z0-9_-]{1,100}$/.test(m.id) ? [] : [m.id])).slice(-GIVEN_MOST).reverse();
-  return Array.from({ length: Math.ceil(ids.length / GIVEN_AT_ONCE) }, (_, i) => `conversations/${encodeURIComponent(key)}?given=${ids.slice(i * GIVEN_AT_ONCE, (i + 1) * GIVEN_AT_ONCE).join(",")}`);
-}
+/** The messages of a conversation that an agent was given by reading it: people's own, the newest 300 (older ones were answered long ago). */
+export const givenIds = (messages: readonly Message[]): string[] => messages.flatMap((m) => (m.by === "board" || m.by.agent || !/^[A-Za-z0-9_-]{1,100}$/.test(m.id) ? [] : [m.id])).slice(-300).reverse();
 
 /** A text on one line, cut to `max` characters and "…" (what was pasted in it stays marked whole: pasted.ts). */
 export const clip = (text: string, max: number) => {

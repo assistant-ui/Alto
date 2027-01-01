@@ -18,6 +18,10 @@
  * A result's file, a link (`resource_link` on the answering file's origin) or a small one's bytes (`resource.blob`), is
  * written to a file here (this CLI's `--out` and `--force` say where, SAVE_FLAGS), never printed. Only by a command
  * that asks for one (FILE_TOOLS): another's answer that carries a file writes nothing, and says so.
+ *
+ * A root can't reach a file on another host, but this CLI can. What such a file is to be told comes in the root's answer
+ * as `_meta["alto/relay"]`: `[{ name, url, tool, args }]`, files it lists. Each tool is called there and its answer
+ * printed after the root's, but only one whose own server says that it takes such a call (`_meta["alto/relayed"]`).
  */
 import { createHash } from "node:crypto";
 import { createWriteStream, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -177,8 +181,8 @@ const cacheFile = (endpoint: string) => join(configDir(), "mcp-tools", `${create
 type Listed = { tools: Tool[]; instructions?: string };
 
 /** A file's tools, and what its server says of itself (its MCP `instructions`), as last listed within TOOLS_KEPT_MS, else listed now (and kept). */
-async function toolsOf(file: McpFile, o: SpanOptions): Promise<Listed> {
-  const kept = readJson<{ at?: number; tools?: Tool[]; instructions?: string }>(cacheFile(file.endpoint), {});
+async function toolsOf(file: McpFile, o: SpanOptions, fresh = false): Promise<Listed> {
+  const kept: { at?: number; tools?: Tool[]; instructions?: string } = fresh ? {} : readJson(cacheFile(file.endpoint), {});
   if (kept.tools && typeof kept.at === "number" && Date.now() - kept.at < TOOLS_KEPT_MS) return { tools: kept.tools, ...(typeof kept.instructions === "string" && { instructions: kept.instructions }) };
   const client = await connect(file, o.caller, o.headers?.(file) ?? {}, o.send?.(file), o.wait);
   try {
@@ -209,6 +213,8 @@ async function callOn(file: McpFile, { name, annotations, _meta }: Pick<Tool, "n
   const marked = _meta?.["alto/once"] === true;
   if (marked) meta = { ...meta, "alto/once": once ?? onceKey() };
   const end = Date.now() + WRITE_RETRY_MS;
+  // A read can be asked again as long as its file is waited for.
+  const readEnd = Date.now() + (o.wait?.ms ?? LOOK_WAIT_MS);
   let lost: Error | undefined;
   let said = false;
   for (let wait = 500; ; wait = Math.min(wait * 2, 8_000)) {
@@ -221,6 +227,10 @@ async function callOn(file: McpFile, { name, annotations, _meta }: Pick<Tool, "n
     } catch (error) {
       if (!client && !lost) throw error;
       const restart = restarting(error);
+      if (annotations?.readOnlyHint === true && away(error) && Date.now() + wait <= readEnd) {
+        await new Promise((r) => setTimeout(r, wait));
+        continue;
+      }
       if (annotations?.readOnlyHint === true) throw restart ? new Error(`${file.command}'s server answered HTTP ${restart.status}.`, { cause: error }) : error;
       for (const e of marked ? [error, (error as Error)?.cause] : [error]) {
         const code = (e as { code?: unknown })?.code;
@@ -244,6 +254,38 @@ async function callOn(file: McpFile, { name, annotations, _meta }: Pick<Tool, "n
     await new Promise((r) => setTimeout(r, wait));
   }
   throw lost;
+}
+
+/** What one tool that reads answers, as data, for a command that prints it itself. Its refusal is thrown. */
+export async function ask<T>(file: McpFile, name: string, args: Record<string, unknown>, o: SpanOptions): Promise<T> {
+  const result = await callOn(file, { name, annotations: { readOnlyHint: true } }, args, undefined, o);
+  if (!result.isError) return (result.structuredContent ?? objectOf(textOf(result))) as T;
+  const refused = toolRefusal(result);
+  throw refused ? new Refused(refused as ConstructorParameters<typeof Refused>[0]) : new Error(textOf(result) || `${file.command} refused ${name}.`);
+}
+
+type Told = { name: string; text?: string; error?: string; value?: unknown };
+/** Tells the files a root's answer names (`alto/relay`) what it asks to, at the address the root lists each under. */
+async function relay(asked: unknown, root: McpFile, rootTools: Tool[], meta: Record<string, unknown> | undefined, o: SpanOptions): Promise<Told[]> {
+  if (!Array.isArray(asked) || !asked.length) return [];
+  const listed = await partsOf(root, rootTools, { ...o, part: undefined }, true);
+  return Promise.all(
+    (asked as { name?: unknown; url?: unknown; tool?: unknown; args?: unknown }[]).map(async (to): Promise<Told> => {
+      const name = String(to?.name).slice(0, 40);
+      try {
+        const part = listed?.parts.find((p) => p.name === to.name && p.url === to.url);
+        if (!part) throw new Error("it isn't one of the files listed");
+        const find = async (fresh: boolean) => (await toolsOf(part, o, fresh)).tools.find((t) => t.name === to.tool && t._meta?.["alto/relayed"] === true);
+        const t = (await find(false)) ?? (await find(true));
+        if (!t) throw new Error(`it takes no ${String(to.tool).slice(0, 60)}`);
+        const answer = await callOn(part, t, (to.args ?? {}) as Record<string, unknown>, meta, o);
+        if (answer.isError) throw new Error(toolRefusal(answer)?.message ?? textOf(answer));
+        return { name, text: textOf(answer), value: answer.structuredContent };
+      } catch (error) {
+        return { name, error: error instanceof Error ? error.message : String(error) };
+      }
+    }),
+  );
 }
 
 /** The files the root lists (its `alto/files` tool), kept as its tools are; with the flag that names one. */
@@ -479,16 +521,27 @@ async function spanTools(span: Span, o: SpanOptions, fresh = false): Promise<{ t
     const hints = partTools.find((part) => part.name === t.name)?._meta;
     return hints ? { ...t, _meta: { ...t._meta, ...hints } } : t;
   });
-  // A hook's tools (`alto/hook`: the Inbox module's hooks call them) are no command of the app's.
-  const tools = [...roots, ...partTools.filter((t) => !names.has(t.name))].filter((t) => t._meta?.["alto/hook"] === undefined);
+  const tools = [...roots, ...partTools.filter((t) => !names.has(t.name))].filter(isCommand);
   return { tools, rootTools: names, parts, ...(flag && { flag }), ...(instructions !== undefined && { instructions }) };
+}
+
+/** A tool that other programs call (`alto/hook`: a hook or a command of this CLI's, `alto/relayed`: relay) is no command. */
+const isCommand = (t: Tool) => t._meta?.["alto/hook"] === undefined && t._meta?.["alto/relayed"] === undefined;
+
+/** A group named alone (`dates`) is its command that shows it, where it has one: `dates.show`, else `dates.list`. */
+export function spelled(argv: readonly string[], names: Iterable<string>): string[] {
+  const [group, next] = argv;
+  const all = new Set(names);
+  if (!group || (next !== undefined && !next.startsWith("-")) || next === "--help" || next === "-h" || all.has(group)) return [...argv];
+  const word = ["show", "list"].find((w) => all.has(`${group}.${w}`));
+  return word ? [group, word, ...argv.slice(1)] : [...argv];
 }
 
 /** The root's tools alone, when the command is one of them that asks no other file: those may be down or signed out. */
 async function rootsOwn(root: McpFile, given: readonly string[], o: SpanOptions): Promise<Awaited<ReturnType<typeof spanTools>> | undefined> {
   const { tools, instructions } = await toolsOf(root, o);
-  const t = toolNamed(given, tools);
-  if (!t || t._meta?.["alto/across"] !== undefined || t._meta?.["alto/hook"] !== undefined) return undefined;
+  const t = toolNamed(spelled(given, tools.map((x) => x.name)), tools);
+  if (!t || t._meta?.["alto/across"] !== undefined || !isCommand(t)) return undefined;
   const flag = tools.map((x) => x._meta?.["alto/files"]).find((f) => typeof f === "string") as string | undefined;
   if (flag && given.some((a) => a === `--${flag}` || a.startsWith(`--${flag}=`))) return undefined;
   return { tools, rootTools: new Set(tools.map((x) => x.name)), parts: [], ...(instructions !== undefined && { instructions }) };
@@ -598,7 +651,7 @@ async function runTools(command: string, span: Span, given: readonly string[], i
     parts = (await spanTools(span, o, true)).parts;
     return find();
   };
-  const { argv, named } = takeFlag(given, flag);
+  const { argv, named } = takeFlag(spelled(given, tools.map((t) => t.name)), flag);
   const root = span.root && named !== undefined && (isTriage(named, parts.map((p) => p.name.toUpperCase())) || named.toLowerCase() === "workspace");
   if (named !== undefined && !root && !(await byName(named))) throw new Usage(`No ${flag} ${named} here: ${parts.map((p) => p.name).join(", ") || "none"}.`);
 
@@ -633,6 +686,7 @@ async function runTools(command: string, span: Span, given: readonly string[], i
   };
 
   let called = false;
+  let untold = false;
   let refused: Refusal | undefined;
 
   const kit = {
@@ -685,8 +739,21 @@ async function runTools(command: string, span: Span, given: readonly string[], i
               return result;
             };
             if ("one" in to) {
-              const result = await once(to.one);
+              let result = await once(to.one);
               if (result.isError) refused ??= toolRefusal(result);
+              else if (to.one === span.root) {
+                const told = await relay(result._meta?.["alto/relay"], span.root!, tools, ctx.meta, o);
+                if (told.length) {
+                  const missed = told.filter((x) => x.error !== undefined);
+                  untold = missed.length > 0;
+                  const had = result._meta?.["toolport/warnings"];
+                  result = {
+                    content: [{ type: "text", text: [textOf(result), ...told.map((x) => x.text)].filter(Boolean).join("\n") }],
+                    structuredContent: { ...(result.structuredContent as object | undefined), relayed: told.map(({ name, error, value }) => ({ name, ...(error !== undefined ? { error } : (value as object | undefined)) })) },
+                    _meta: { ...result._meta, "toolport/warnings": [...(Array.isArray(had) ? had : []), ...missed.map((x) => `${x.name}: not told (${x.error}). Run the same command again to tell it.`)] },
+                  };
+                }
+              }
               // Another file's words name no command to run: only the root's own server says what is next.
               if (refused?.next !== undefined && to.one !== span.root) refused = { ...refused, next: undefined };
               return toolResult((await writeFiles(result, to.one, save)) as McpToolResult);
@@ -734,7 +801,7 @@ async function runTools(command: string, span: Span, given: readonly string[], i
   const wrong = code === 2 && !called ? toolNamed(argv, tools) : undefined;
   if (wrong) await runCli(kit as never, { ...cli, argv: [...wrong.name.split("."), "--help"], stdout: (line) => io.err(`\n${line}`) });
   if (!argv.length && o.footer) io.out(o.footer);
-  return code;
+  return code || (untold ? 1 : 0);
 }
 
 /** Runs `alto <command> …` on one attached file's MCP server; its exit code. */

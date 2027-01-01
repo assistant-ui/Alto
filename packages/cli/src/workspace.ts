@@ -13,13 +13,10 @@ import { bearer } from "./auth.ts";
 import { sameBoardUrl } from "./boards.ts";
 import { BoardClient, agentSays } from "./client.ts";
 import type { BoardEntry } from "./config.ts";
-import type { Moved, NamedDate } from "./dates.ts";
-import type { Session, SessionCommandResult, SessionView } from "./session.ts";
+import type { SessionCommandResult, SessionView } from "./session.ts";
 
 /** An inbox the workspace links (apps/inbox/src/actor/workspace.ts LinkedBoard): `name` only as last kept; the inbox's own is shown. */
 export type LinkedBoard = { prefix: string; name?: string; url: string; actor?: string; linkedAt: number };
-/** What the workspace's dates.set and dates.remove answer (apps/inbox/src/actor/workspace.ts dateFanOut). */
-export type DateToolAnswer = { date?: NamedDate; was?: NamedDate; removed?: NamedDate; changed: boolean; dates: NamedDate[]; done: { board: string; moved: Moved[] }[]; pending: { board: string; why: string }[]; unreached: { board: string; why: string }[] };
 export type WorkspaceInfo = { kind: string; protocol: string; boards: LinkedBoard[]; head: number };
 
 /** The workspace over HTTP: its own routes under `/api/workspace/` (those under `/api/triage/` are TriageClient's). */
@@ -32,25 +29,11 @@ export class WorkspaceClient extends BoardClient {
 
   workspaceInfo = () => this.request<WorkspaceInfo>("GET", "info");
   workspaceCommand = (command: "workspace.link" | "workspace.unlink", args: Record<string, unknown>) => this.request<{ board?: LinkedBoard; changed: boolean }>("POST", "commands", { command, args });
-  /** The named dates (dates.ts, AUI-565). */
-  dates = () => this.request<{ dates: NamedDate[] }>("GET", "dates").then((r) => r.dates);
-  /**
-   * A named date set or removed by the workspace's own tool (AUI-1140), which tells each of its inboxes in the Alto
-   * cloud itself: per inbox, `done` (what moved), `pending` (told on its owner's next request) and `unreached` (the
-   * caller's to tell). None where the workspace has no such tool (a host without Alto's files.fetch, a build from
-   * before): the caller tells every inbox, as before.
-   */
-  dateTool = (tool: "dates.set" | "dates.remove", args: { name: string; date?: string; why?: string; until?: string }) =>
-    this.viaTool(tool, args, async () => undefined, (value) => value as DateToolAnswer);
-  /** A named date set (new, or moved) or removed: what it is now, and the one it replaced. */
-  dateCommand = (command: "workspace.date_set" | "workspace.date_remove", args: { name: string; date?: string; why?: string }) =>
-    this.request<{ date?: NamedDate; was?: NamedDate; removed?: NamedDate; changed: boolean; dates: NamedDate[] }>("POST", "commands", { command, args });
   /** The open session (or the one named), with its thread and tasks (session.ts). */
   session = (id?: string, rev?: number) => {
     const q = [id && `id=${encodeURIComponent(id)}`, rev !== undefined && `rev=${rev}`].filter(Boolean).join("&");
     return this.request<SessionView>("GET", q ? `session?${q}` : "session");
   };
-  sessions = () => this.request<{ sessions: Session[] }>("GET", "sessions");
   sessionCommand = (command: `session.${"start" | "say" | "attach" | "join" | "detach" | "reopen" | "end" | "started" | "take" | "rename" | "redact" | "doc"}`, args: Record<string, unknown>) =>
     this.viaTool(command, args, () => this.request<SessionCommandResult>("POST", "commands", { command, args }), (value) => value as SessionCommandResult);
 }

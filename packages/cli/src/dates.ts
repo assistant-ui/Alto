@@ -1,15 +1,8 @@
 /**
  * Named dates (AUI-565): a day its owner names once in their workspace ("Back from the trip" on 2027-02-16) that snoozes
- * and waits on their inboxes follow. A wait follows one by its name (a time.wait's `date`); when the date moves, the
- * CLI (or the page) tells each inbox (its `dates.move` command), which moves every open wait that follows it and asks
- * each task's agent to check it still holds. An inbox never reads the workspace: the CLI reads the date here. Where the
- * workspace has its own `dates.set` and `dates.remove` (a workspace in the Alto cloud, AUI-1140), it tells its inboxes
- * in the cloud itself, and the CLI tells only the ones it couldn't reach.
+ * and waits on their inboxes follow (`alto inbox dates`, the workspace's own commands). A wait follows one by its name (a
+ * time.wait's `date`). An inbox never reads the workspace, so the CLI reads the date where a wait is given one:
  *
- *   alto inbox dates [list]                       the named dates
- *   alto inbox dates set <name> <YYYY-MM-DD> [--why <text>]
- *                                            a new one, or one moved: what follows it on your inboxes moves with it
- *   alto inbox dates remove <name>                gone: what followed it keeps its time as a plain date
  *   alto inbox snooze <KEY> --until <name>        (and step add|edit … --until <name>): the inbox's own command, sent with
  *                                            the date's time and `--date <name>` (withNamedDates)
  */
@@ -18,29 +11,20 @@ import { Usage } from "./args.ts";
 
 /** One named date as the workspace keeps it (apps/inbox/src/actor/workspace.ts NamedDate). */
 export type NamedDate = { name: string; date: string; why?: string; setAt: number };
-/** What an inbox answers to dates.move: each wait that moved, by task and step. */
-export type Moved = { key: string; step: string; from: string; until: string | null; day?: string; was?: string };
-
 /** The start of a named date's day where this machine is (its time zone): a snooze until then wakes as the day begins. */
-export function startOf(date: string): Date {
+function startOf(date: string): Date {
   const [y, m, d] = date.split("-").map(Number) as [number, number, number];
   return new Date(y, m - 1, d);
 }
 
 /** A named date by its name, in any case; `@` before it is only a mark that it is one. */
-export const findDate = (dates: readonly NamedDate[], name: string): NamedDate | undefined => {
+const findDate = (dates: readonly NamedDate[], name: string): NamedDate | undefined => {
   const want = name.replace(/^@/, "").trim().replace(/\s+/g, " ").toLowerCase();
   return dates.find((d) => d.name.toLowerCase() === want);
 };
 
 /** "Back from the trip (2027-02-16: an estimate)", for lists and refusals. */
 const dateLine = (d: NamedDate) => `${d.name} (${d.date}${d.why ? `: ${d.why}` : ""})`;
-
-/** The named dates, one a line, or how to add one. */
-export function datesText(dates: readonly NamedDate[]): string {
-  if (!dates.length) return `No named dates yet. Add one: ${cmd("dates")} set 'Back from the trip' 2027-02-16 [--why '<what it is>']`;
-  return [`Named dates (${dates.length}):`, ...dates.map((d) => `  ${d.date}  ${d.name}${d.why ? `  (${d.why})` : ""}`)].join("\n");
-}
 
 /** The refusal for a name that is no named date: the names there are. */
 const unknownDate = (name: string, dates: readonly NamedDate[]) =>

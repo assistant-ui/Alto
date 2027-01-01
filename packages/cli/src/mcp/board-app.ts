@@ -18,13 +18,13 @@ import { NONE, sameBoardUrl, type Attached } from "../boards.ts";
 import { boards, sessionState } from "../config.ts";
 import { BoardClient, LOOK_WAIT_MS, WRITE_RETRY_MS } from "../client.ts";
 import { main as boardModule, LOCAL } from "../cli.ts";
-import { withNamedDates } from "../dates.ts";
+import { withNamedDates, type NamedDate } from "../dates.ts";
 import { envSession, identityOf } from "../identity.ts";
 import { personalTriage } from "../triage.ts";
-import { fileThatHas, linkedFiles, runSpan, spanToolNames, toolNamed, type McpFile, type Span, type SpanOptions } from "./app.ts";
+import { ask, fileThatHas, linkedFiles, runSpan, spanToolNames, spelled, toolNamed, type McpFile, type Span, type SpanOptions } from "./app.ts";
 import { cmd } from "../edition.ts";
 import { movedEndingRefusal } from "../moved-ending.ts";
-import { sessionName } from "../session.ts";
+import { SESSION_ID, sessionName } from "../session.ts";
 import { viewArgs } from "../view.ts";
 import { textFromStdin } from "../stdin-text.ts";
 import { NO_WORKSPACE } from "../places.ts";
@@ -158,8 +158,10 @@ function onlyInbox(): string {
 /** An inbox's files are saved by `attachment get` alone (cli.ts), which checks a signed one's bytes. */
 const OPTIONS: SpanOptions = { caller: { name: "alto-cli", version: CLI_VERSION }, send: sendTo, upload, after, noFiles: true, part: attachedFirst, hint: (code) => (Object.hasOwn(NEXT, code) && !NEXT[code]!.includes("KEY") ? NEXT[code] : undefined) };
 
-/** The session's commands that are its workspace's tools; `session`, `session show`, `list` and `move` are the module's. */
-const SESSION_TOOLS = new Set(["start", "say", "rename", "doc", "attach", "detach", "reopen", "end"]);
+/** The groups of commands that are the workspace's alone: no inbox is asked for them. */
+const WORKSPACE_GROUPS = new Set(["session", "dates"]);
+/** A session read is the module's (`session`, `session show`, a session's id alone): it checks its owner's words. */
+const readsSession = (next: string | undefined) => next === undefined || next === "show" || next.startsWith("-") || SESSION_ID.test(next);
 
 /** The agent commands that are the inboxes' tools; the others are this machine's own agent, and `agent <words>` starts one. */
 const AGENT_TOOLS = new Set(["list", "assign"]);
@@ -185,7 +187,7 @@ function moduleOnly(argv: readonly string[]): boolean {
   const [first, second] = argv;
   if (first === "help") return true;
   if (!first || first.startsWith("-")) return false;
-  if (first === "session" && second && SESSION_TOOLS.has(second)) return false;
+  if (first === "session") return readsSession(second);
   if (first === "agent" && second && AGENT_TOOLS.has(second)) return false;
   if (first === "move") return argv.some((a) => a === "--to" || a.startsWith("--to="));
   return LOCAL.has(first) || (first === "add" && argv.some((a) => a === "--message" || a.startsWith("--message=")));
@@ -206,6 +208,13 @@ async function reachable(span: Span, io: Out) {
   if (!tools && direct) tools = await spanToolNames((span = boardSpan(true)), { ...OPTIONS, wait });
   if (!tools && workspaceError) throw workspaceError;
   return tools && { span, tools };
+}
+
+/** What a tool that reads answers, for a command of the module's that prints it: an attached inbox's, or (`board` none) the workspace's. */
+export async function askTool<T>(io: Out, board: Attached | undefined, tool: string, args: Record<string, unknown>, waitMs = WRITE_RETRY_MS): Promise<T> {
+  const file = board ? partOf(board.prefix, board.entry) : boardSpan().root;
+  if (!file) throw new Usage(NO_WORKSPACE);
+  return ask<T>(file, tool, args, { ...OPTIONS, wait: { ms: waitMs, say: io.err } });
 }
 
 export async function messageAt(io: Out, message: string, board?: string, going?: string): Promise<{ prefix: string; task: string }> {
@@ -250,13 +259,11 @@ export async function inboxTool(argv: string[], io: Out, on?: { board: Attached;
 /** `alto inbox …`: a tool over MCP, or the Inbox module's command. */
 export async function boardCommand(line: string[], io: Out): Promise<number> {
   // A dotted name is the inbox's own tool, but this one: the CLI's command checks a signed file's bytes.
-  // A settings command alone shows them.
-  const shows = (line[0] === "lanes" || line[0] === "internal-names") && (line[1] === undefined || line[1].startsWith("-"));
-  const argv = line[0] === "attachment.get" ? ["attachment", "get", ...line.slice(1)] : shows ? [line[0]!, "show", ...line.slice(1)] : line;
+  const argv = line[0] === "attachment.get" ? ["attachment", "get", ...line.slice(1)] : line;
   const listing = !argv.length || (argv.length === 1 && (argv[0] === "--help" || argv[0] === "-h"));
   if (moduleOnly(argv)) return boardModule(argv, io);
   let span = boardSpan();
-  if (argv[0] === "session") {
+  if (WORKSPACE_GROUPS.has(argv[0]?.split(".")[0] ?? "")) {
     if (!span.root) {
       io.err(NO_WORKSPACE);
       return 2;
@@ -272,7 +279,7 @@ export async function boardCommand(line: string[], io: Out): Promise<number> {
   span = inboxes.span;
   const { tools } = inboxes;
   if (listing) return runSpan(COMMAND, span, [], io, { ...OPTIONS, footer: FOOTER });
-  const name = toolNamed(argv, [...tools].map((name) => ({ name })));
+  const name = toolNamed(spelled(argv, tools), [...tools].map((name) => ({ name })));
   // What agents guess for reading a task: `task <KEY>` and `task show <KEY>` are `show <KEY>` (AUI-492).
   if (!name && argv[0] === "task" && argv[1]) return boardCommand(["show", ...argv.slice(["show", "view", "get"].includes(argv[1]) ? 2 : 1)], io);
   if (!name) return boardModule(argv, io);
@@ -284,7 +291,7 @@ export async function boardCommand(line: string[], io: Out): Promise<number> {
       const words = ["check", ...argv.slice(argv[0] === "views.check" ? 1 : 2)];
       given = ["views", ...viewArgs(parseArgs(words, BOOLEANS), words)];
     }
-    given = await withNamedDates(textFromStdin(given), async () => (workspace ? new WorkspaceClient(workspace, identityOf()).dates() : []));
+    given = await withNamedDates(textFromStdin(given), async () => (workspace ? (await askTool<{ dates: NamedDate[] }>(io, undefined, "dates.list", {})).dates : []));
     const [command, ...rest] = given;
     const parsed = parseArgs(rest, BOOLEANS);
     // The tool takes the rule alone: an inbox's prefix before it would become its first word.
