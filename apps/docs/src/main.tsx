@@ -105,6 +105,8 @@ function Doc({ worker }: { worker: LiveWorker }) {
   // Someone else cut the block the caret is in, or their version stands in its place: it goes with the words it was in.
   // Looked at before this draw, with the words on the screen then: after a key of this person's they are the new ones already.
   const caret = state && caretNow();
+  /** The table the keyboard is in. */
+  const table = document.activeElement?.closest<HTMLElement>("[data-doc-table]")?.dataset.docTable;
   const order = useRef<string[]>([]);
   const page = useRef<HTMLDivElement>(null);
   /** The place of a block that somebody took from under the caret (alto-ui/gap), and where the caret is meanwhile; with no words left to put it in, the page itself has the keyboard. */
@@ -125,8 +127,9 @@ function Doc({ worker }: { worker: LiveWorker }) {
     const to = caret && carryCaret(caret, { id: caret.id, type: "paragraph", text: caret.words }, blocks, BLOCKS);
     const at = caretNow();
     // Its words went nowhere: near where it was, as with no caret what is typed would be lost.
-    const isLost = !!caret && !to && !now.includes(caret.id) && !at;
-    const place = wasAtGap ? gapAfter(gap.current!, was, now) : isLost ? gapOf(was, caret.id, now) : undefined;
+    const held = to ? undefined : (caret?.id ?? table);
+    const lost = !!held && !now.includes(held) && !at;
+    const place = wasAtGap ? gapAfter(gap.current!, was, now) : lost ? gapOf(was, held, now) : undefined;
     gap.current = place && { ...place, id: at?.id, at: at?.at };
     if (place && !at) {
       const i = gapIndex(place, now);

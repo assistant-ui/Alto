@@ -28,3 +28,13 @@ export function gapKey(e: KeyboardEvent | ClipboardEvent): "fill" | "nothing" | 
   if (e.key === "Backspace" || e.key === "Delete") return "nothing";
   return e.key.length === 1 || composing(e) ? "fill" : undefined;
 }
+
+/** Where a table's cell was whose row, or `column`, somebody took out with the caret in it. */
+export type CellGap = { r: number; c: number; column: boolean };
+export const cellGap = (was: string[][], now: string[][], { r, c }: { r: number; c: number }): CellGap => ({ r, c, column: now.length === was.length && (now[0]?.length ?? 0) < (was[0]?.length ?? 0) });
+/** The table with an empty row or column there for what is typed next, and the cell that takes it. */
+export function fillCell(rows: string[][], { r, c, column }: CellGap): { rows: string[][]; r: number; c: number } {
+  const wide = rows[0]?.length ?? 0;
+  if (column) return { rows: rows.map((row) => row.toSpliced(c, 0, "")), r: Math.min(r, rows.length - 1), c: Math.min(c, wide) };
+  return { rows: rows.toSpliced(r, 0, Array.from({ length: wide }, () => "")), r: Math.min(r, rows.length), c: Math.min(c, wide - 1) };
+}

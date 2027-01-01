@@ -519,6 +519,8 @@ function $nodes<B extends Loose>(blocks: B[], made: (node: LexicalNode, block: B
 
 /** Whether a list item holds lists and nothing else, which is how Lexical sets rows in: it is no row and takes no number. */
 const $setsIn = (item: ListItemNode) => !item.isEmpty() && item.getChildren().every($isListNode);
+/** The table whose cell the keyboard is in. */
+export const tableAt = (): string | undefined => document.activeElement?.closest<HTMLElement>('[data-kind="table"]')?.dataset.for;
 /** Whether a node stands as a block of its own: not words, a link or a break in a row. */
 const $stands = (node: LexicalNode) => ($isElementNode(node) || $isDecoratorNode(node)) && !node.isInline();
 /** Whether such a block is in it: Lexical puts a pasted table or rule from inside a div in a paragraph, and one from inside a link in the link, as if it was words. */
@@ -894,8 +896,8 @@ export class Editor {
     this.#starts = new Map(blocks.flatMap((b) => (b.start === undefined ? [] : [[b.id, b.start]])));
   }
 
-  /** The file's blocks as they are now. What this person has selected stays where it is in the words. */
-  set(blocks: Block[], force = false) {
+  /** The file's blocks as they are now. What this person has selected stays where it is in the words. `table`: the one the keyboard was in before the page was drawn with them. */
+  set(blocks: Block[], force = false, table = tableAt()) {
     if (this.#editor.isComposing() && !force) return void (this.#waiting = blocks);
     this.#waiting = undefined;
     const phantom = !blocks.length;
@@ -904,7 +906,7 @@ export class Editor {
     // What the editor has is what the file says, or was drawn from it and not changed since.
     const drawn = (b: Block, mine: Block | undefined) => !!mine && b.id === mine.id && (same(b, mine) || same(b, this.#from.get(mine.id)));
     if (!force && next.length === this.blocks.length && next.every((b, i) => drawn(b, this.blocks[i]))) return;
-    const stays = phantom ? this.#carried(next) : this.#stays(next);
+    const stays = phantom ? this.#carried(next) : this.#stays(next, table);
     // Only words changed, each block where and what it was: those rows alone are drawn again.
     const inPlace = !force && next.length === this.blocks.length && next.every((b, i) => b.id === this.blocks[i]!.id && b.kind === this.blocks[i]!.kind && b.indent === this.blocks[i]!.indent && b.start === this.blocks[i]!.start && b.kind !== "divider");
     this.#phantom = phantom;
@@ -958,12 +960,15 @@ export class Editor {
    * and blocks picked whole stay picked (undefined). Where all of that is gone, the caret goes near, and the place is kept
    * (#gap): with none the browser would type at the page's start.
    */
-  #stays(next: Block[]): Sel | undefined {
+  #stays(next: Block[], table = tableAt()): Sel | undefined {
     const was = this.#gap;
     this.#gap = undefined;
+    // The keyboard may be in a table, which is no part of the words: once that is gone, it is in the page again.
+    const inside = table && !next.some((b) => b.id === table) ? table : undefined;
+    if (inside) this.#root.focus({ preventScroll: true });
     if (document.activeElement !== this.#root) return undefined;
-    const now = this.picks.length ? undefined : this.#now();
-    const lost = this.picks[0] ?? now?.focus.id;
+    const now = this.picks.length || inside ? undefined : this.#now();
+    const lost = this.picks[0] ?? inside ?? now?.focus.id;
     if (!lost || this.picks.some((id) => next.some((b) => b.id === id))) return undefined;
     const [had, ids] = [this.blocks.map((b) => b.id), next.map((b) => b.id)];
     const place = was && gapAfter(was, had, ids);
@@ -972,9 +977,9 @@ export class Editor {
       if (place) this.#gap = { ...place, sel: kept };
       return kept;
     }
-    const at = place ?? gapOf(had, lost, ids);
-    const sel = this.#near(next, gapIndex(at, ids));
-    this.#gap = { ...at, sel };
+    const gap = place ?? gapOf(had, lost, ids);
+    const sel = this.#near(next, gapIndex(gap, ids));
+    this.#gap = { ...gap, sel };
     return sel;
   }
 

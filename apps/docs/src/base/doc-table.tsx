@@ -1,4 +1,6 @@
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useLayoutEffect, useRef, useState, type ClipboardEvent, type KeyboardEvent } from 'react';
+import { flushSync } from 'react-dom';
+import { cellGap, fillCell, gapKey, type CellGap } from 'alto-ui/gap';
 import { carried } from 'alto-ui/lay';
 import { movedCell } from 'alto-ui/lay-blocks';
 import { actedRows, useTableIds, type TableIds } from 'alto-ui/table-ids';
@@ -130,6 +132,19 @@ export function DocTable({ id, value, defaultValue = EMPTY, onChange, header = t
   const root = useRef<HTMLDivElement>(null);
   const drawn = useRef(rows);
   const held = heldCell(root.current);
+  const gap = useRef<CellGap>(undefined);
+  /* A row or column of their own takes the first words typed after somebody took the one with the caret out, where it was. */
+  const fillGap = (event: KeyboardEvent | ClipboardEvent) => {
+    const does = gap.current && !readOnly && document.activeElement === root.current ? gapKey(event.nativeEvent) : undefined;
+    if (!does) return;
+    if (does === 'nothing') return event.preventDefault();
+    const to = fillCell(rows, gap.current!);
+    gap.current = undefined;
+    flushSync(() => setRows(to.rows));
+    const cell = cellAt(root.current, to);
+    cell?.focus({ preventScroll: true });
+    if (cell) window.getSelection()?.collapse(cell, 0);
+  };
   useLayoutEffect(() => {
     const was = drawn.current;
     drawn.current = rows;
@@ -138,8 +153,11 @@ export function DocTable({ id, value, defaultValue = EMPTY, onChange, header = t
     const to = movedCell(was, rows, held);
     const cell = to && cellAt(root.current, to);
     if (cell && cell === document.activeElement) return;
-    /* Taken out itself: the cell in its place is another one, and nothing is typed into that unasked. */
-    if (!cell) return cellAt(root.current, held)?.blur();
+    /* Taken out itself: the cell in its place is another one, and nothing is typed into that unasked. The table has the keyboard until words come in. */
+    if (!cell) {
+      gap.current = cellGap(was, rows, held);
+      return root.current?.focus({ preventScroll: true });
+    }
     cell.focus({ preventScroll: true });
     window.getSelection()?.collapse(cell.firstChild ?? cell, carried(held.words, cell.textContent ?? '', held.at));
   });
@@ -183,7 +201,7 @@ export function DocTable({ id, value, defaultValue = EMPTY, onChange, header = t
   };
 
   return (
-    <div ref={root} className={cx('os-doc-table', readOnly && 'is-readonly', className)} onPointerLeave={() => setAt(null)}>
+    <div ref={root} tabIndex={-1} data-doc-table={id} className={cx('os-doc-table', readOnly && 'is-readonly', className)} onKeyDown={fillGap} onPaste={fillGap} onBlur={(event) => event.target === root.current && (gap.current = undefined)} onPointerLeave={() => setAt(null)}>
       <div className="os-doc-table-scroll">
         <table className="os-doc-table-grid" aria-label={label}>
           <tbody>

@@ -1,8 +1,10 @@
 // A table to type in: small, and written by hand. From Pages.
 import { Add01Icon, ArrowDown02Icon, ArrowLeft02Icon, ArrowRight02Icon, ArrowUp02Icon, Delete02Icon, InsertColumnLeftIcon, InsertColumnRightIcon, InsertRowDownIcon, InsertRowUpIcon, MoreHorizontalIcon, MoreVerticalIcon } from "@hugeicons/core-free-icons";
-import { useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useLayoutEffect, useRef, useState, type ClipboardEvent, type KeyboardEvent } from "react";
+import { flushSync } from "react-dom";
 import { TABLE } from "../files/file-rules";
 import { commitFirst, composing, shortcutKey } from "../input/keys";
+import { cellGap, fillCell, gapKey, type CellGap } from "../text/gap";
 import { carriedSelection, lay } from "../text/lay";
 import { movedCell } from "../text/lay-blocks";
 import { stretch } from "../text/rebase";
@@ -48,6 +50,8 @@ export function EditTable({ label, rows, focus, onChange, onUndo, onLeave }: { l
   const look = (field: HTMLTextAreaElement) => void (shown.current = { words: field.value, from: field.selectionStart, to: field.selectionEnd });
   /** The cell the keyboard is in, also as its field goes from the page with a row that somebody else took out. */
   const held = useRef<At | undefined>(undefined);
+  /** Where that cell was, once it is gone, while the table itself has the keyboard. */
+  const gap = useRef<CellGap | undefined>(undefined);
   /** An Undo here is what changes the rows. */
   const undone = useRef(false);
   /** The rows as last drawn. */
@@ -63,7 +67,12 @@ export function EditTable({ label, rows, focus, onChange, onUndo, onLeave }: { l
     if (!held.current) return;
     const to = movedCell(was, rows, held.current);
     // Taken out itself: the cell in its place is another one, and nothing is typed into that unasked.
-    if (!to) return void (mine ? cell({ r: Math.min(held.current.r, rows.length - 1), c: Math.min(held.current.c, wide - 1) })?.focus({ preventScroll: true }) : cell(held.current)?.blur());
+    if (!to && mine) return void cell({ r: Math.min(held.current.r, rows.length - 1), c: Math.min(held.current.c, wide - 1) })?.focus({ preventScroll: true });
+    if (!to) {
+      gap.current = cellGap(was, rows, held.current);
+      held.current = undefined;
+      return node.current?.focus({ preventScroll: true });
+    }
     const there = cell(to);
     if (!there) return;
     held.current = to;
@@ -99,6 +108,23 @@ export function EditTable({ label, rows, focus, onChange, onUndo, onLeave }: { l
   /** `to`: where the keyboard goes then. */
   const change = (made: string[][], to?: At) => {
     if (onChange?.(made) !== false) next.current = to;
+  };
+  /** The first words typed after that go in a row or column of their own, where it was. */
+  const fillGap = (e: KeyboardEvent | ClipboardEvent) => {
+    const does = gap.current && onChange && document.activeElement === node.current ? gapKey(e.nativeEvent) : undefined;
+    if (!does) return;
+    if (does === "nothing") return e.preventDefault();
+    const to = fillCell(rows, gap.current!);
+    gap.current = undefined;
+    // A field that gets the keyboard in the middle of a paste doesn't get what is pasted.
+    if ("clipboardData" in e) {
+      e.preventDefault();
+      to.rows[to.r]![to.c] = e.clipboardData.getData("text/plain").replace(/\r\n?/g, "\n");
+    }
+    flushSync(() => change(to.rows));
+    cell(to)?.focus({ preventScroll: true });
+    const end = to.rows[to.r]![to.c]!.length;
+    cell(to)?.setSelectionRange(end, end);
   };
   const type = (r: number, c: number, field: HTMLTextAreaElement, how = "") => {
     // An Undo the browser started itself: what it wrote here goes, and the page's own is made instead.
@@ -205,8 +231,12 @@ export function EditTable({ label, rows, focus, onChange, onUndo, onLeave }: { l
       className="cells"
       role="group"
       aria-label={label}
+      tabIndex={-1}
+      onKeyDown={fillGap}
+      onPaste={fillGap}
       // The grips go when the keyboard leaves the table, but not while it is in one of their menus.
       onBlur={(e) => {
+        if (e.target === node.current) gap.current = undefined;
         const to = e.relatedTarget as Element | null;
         if (!to || !(e.currentTarget.contains(to) || to.closest(".menu"))) setAt(undefined);
       }}

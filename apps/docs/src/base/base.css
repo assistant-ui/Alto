@@ -219,7 +219,7 @@
 .os-doc-handle-grip { cursor: grab; }
 @media (pointer: coarse) { .os-doc-handle { opacity: 1; } }
 @media (prefers-reduced-motion: reduce) { .os-doc-handle { transition: none; } }
-.os-doc-table { position: relative; display: flex; flex-direction: column; gap: var(--os-space-4); min-width: 0; color: var(--os-ink); font-family: var(--font-os-sans); }
+.os-doc-table { position: relative; outline: none; display: flex; flex-direction: column; gap: var(--os-space-4); min-width: 0; color: var(--os-ink); font-family: var(--font-os-sans); }
 .os-doc-table-scroll { display: flex; align-items: stretch; gap: var(--os-space-4); min-width: 0; margin: calc(-1 * var(--os-space-8)) 0 0 calc(-1 * var(--os-space-8)); padding: var(--os-space-8) 0 0 var(--os-space-8); overflow-x: auto; }
 .os-doc-table-grid { flex: 1; width: 100%; min-width: 0; table-layout: fixed; border: 1px solid var(--os-line-strong); border-radius: var(--os-radius-md); border-spacing: 0; border-collapse: separate; font-size: 15px; line-height: 24px; }
 .os-doc-table-cell { position: relative; min-width: 96px; padding: 0; border-right: 1px solid var(--os-line-strong); border-bottom: 1px solid var(--os-line-strong); font-weight: 400; text-align: start; vertical-align: top; }

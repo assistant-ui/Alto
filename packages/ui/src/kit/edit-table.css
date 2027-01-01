@@ -1,6 +1,7 @@
 /* A table to type in: a hairline between its cells, its first row on a gray. A grip on the row and the column the
    keyboard is in, and a bar at its right and under it that add one. */
 .cells {
+  outline: none;
   --table-line: color-mix(in srgb, var(--ink) 10%, transparent);
   position: relative;
   display: flex;

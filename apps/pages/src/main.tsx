@@ -120,7 +120,7 @@ import { wordList } from "alto-ui/gone";
 import type { Desk } from "./assistant";
 import { offerPage } from "./offer";
 import { blockWords, filesOf, fromText, gridIn, mediaIn, rowsOf, skillIn, toDocument, toPlain, toText } from "./clip";
-import { Editor } from "./editor";
+import { Editor, tableAt } from "./editor";
 import { drawn, GLYPH, glyphOf, PageIcon, PageMark } from "./glyphs";
 import { IconPicker } from "./icon-picker";
 import { Composer, Marks, offsetIn, Thread, Threads, type About as Quoted, type Writer } from "./comments";
@@ -1703,9 +1703,10 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
     return () => made.destroy();
   }, [held]);
   // After every draw: the editor takes the file's blocks, and keeps its own where they are the same.
+  const table = tableAt();
   useLayoutEffect(() => {
     held.current?.editable(canEdit);
-    held.current?.set(blocks);
+    held.current?.set(blocks, false, table);
   });
   useLayoutEffect(() => (editor && !coding ? keepScroll(file, root.current!.closest(".page")!) : undefined), [!editor, coding]);
   useEffect(() => setRow(0), [slash?.query, tags.tab]);
