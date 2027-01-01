@@ -1,5 +1,5 @@
 // Whether the person's assistant may work in the file in front, with what its app offers (offers.ts). What they said is kept in their
-// account, which decides (workers/cloud/agents/assistant-files.ts); here Alto asks them, in its own words and once for each message at most, whether for a call in a file or for an app made from what was read (offers.ts Said).
+// account, which decides (workers/cloud/agents/assistant-files.ts); here Alto asks them, in its own words: whether it may work in the file, what a tool may send out of it, and whether an app may be made from what was read, each once for a message at most (offers.ts Said). A yes lets what they asked for go on at once, to the next of these where it needs that too.
 // Before a call takes away what people wrote it asks as well, each time, or once for all of the message. That is kept nowhere.
 // In doubt it is a no.
 import { SAID_NO, type AssistantTool, type Loss } from "../../../../../packages/sdk/src/experimental-assistant";
@@ -20,8 +20,7 @@ export const onFileGrantsChanged = kept.onChanged;
 export const forgetFileGrant = (what: { file: string } | { app: string }): Promise<unknown> => kept.change("", { method: "DELETE", body: JSON.stringify(what) }, (now) => !("file" in what ? now.files[what.file] : now.apps[what.app]));
 
 export const CANT_CHECK = "Alto can't check right now whether the person allows this. They can try again in a moment.";
-const ASKED = "The person was asked something already for this message. Say what else you would do, and go on once they write again.";
-const OUTSIDE_NEXT = "The person let you work in this file. This step goes beyond it or can't be taken back, so they are asked about it on its own: say what you would do, and do it once they write again.";
+const ASKED = "The person was asked about such a step already for this message. Say what else you would do, and go on once they write again.";
 
 /** What the person pressed: this file, always in its app, or this file and the way back to those read before. */
 export type Answer = "file" | "always" | "both";
@@ -73,11 +72,10 @@ export async function mayWorkIn({ app, file, tools }: AppOffer, turn: Turn, tool
   const shown = { name, app: appName, icon: app.icon, appKey: app.key, publisher: authorLine(app) };
   try {
     const may = await post(call);
-    if ("ok" in may && !tool.outside) return undefined;
-    if (said.asked) return ASKED;
-    said.asked = true;
     // Whether it may work here at all comes first, and alone: the press on what a tool sends out counts for nothing else.
     if ("ask" in may) {
+      if (said.works) return ASKED;
+      said.works = true;
       // Each question in an app with a tool that writes code says so, whichever tool it is for, as the yes is then for those too. The one place
       // that decides it: the account hears `coded` of a question that said it, and of no other. A viewer's assistant only reads.
       const code = !may.ask.viewer && tools.some((t) => !t.writes);
@@ -87,8 +85,10 @@ export async function mayWorkIn({ app, file, tools }: AppOffer, turn: Turn, tool
       if (may.ask.yes) void kept.load(true);
       // Something was read meanwhile that the question didn't name: that is asked at their next message.
       if (!("ok" in done)) return ASKED;
-      return tool.outside ? OUTSIDE_NEXT : undefined;
     }
+    if (!tool.outside) return undefined;
+    if (said.sends) return ASKED;
+    said.sends = true;
     const how = await ask({ yes: false, always: false, from: [], named: [], viewer: false, shared: false, file: shown, sends: { tool: tool.name, what: plainly(JSON.stringify(input, null, 2) ?? "") } }, signal);
     if (!how) return refused(said, signal);
     // They may have taken a while: it still has to stand.
@@ -115,8 +115,8 @@ export async function mayMake(chat: string, worked: boolean, said: Said, signal:
   const call = { do: "draft", chat, ...(worked && { worked }) };
   const may = await post(call);
   if ("ok" in may) return undefined;
-  if (said.asked) return ASKED;
-  said.asked = true;
+  if (said.makes) return ASKED;
+  said.makes = true;
   if (!(await ask(may.ask, signal))) return refused(said, signal);
   // Something read meanwhile that the question didn't name is asked at their next message.
   return "ok" in (await post({ ...call, said: true, named: may.ask.named })) ? undefined : ASKED;

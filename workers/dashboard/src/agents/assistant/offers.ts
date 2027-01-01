@@ -253,8 +253,10 @@ export interface Turn {
 }
 /** What the person was asked for one message of theirs (file-access.ts), and what they said. */
 export interface Said {
-  /** Whether it may work there, or make an app, was asked: one of those for each message. */
-  asked?: true;
+  /** Whether it may work there, what a tool may send out, and whether it may make an app: each was asked, and is once for each message. */
+  works?: true;
+  sends?: true;
+  makes?: true;
   /** And the person said no: nothing more until their next message. */
   no?: true;
   /** They allow all that this message takes away, in the file they were asked about: its offer's id. */

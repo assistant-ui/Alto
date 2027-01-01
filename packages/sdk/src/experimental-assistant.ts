@@ -83,7 +83,7 @@ export type ToOffering = { call: string; tool: string; input: unknown; turn?: st
 export type OfferInFront = { id: string; key: string; app: string; file?: string; tools: AssistantTool[]; starters: string[] } & OfferNow;
 /** The assistant's page to Alto. */
 export type FromAssistant = { watch: true } | ({ begin: string; of: string; chat: string } & Worked & For) | { ask: string; turn: string; tool: string; input: unknown } | { drop: string } | ({ making: string; chat: string } & Worked & For) | ({ copied: string; from: string; to: string; toWorked?: boolean } & Worked) | { deleted: string };
-/** The assistant's own name for the answer it is writing, one for each message of the person's: Alto asks once for it at most whether the assistant may work there or make an app, each time a call takes something away, and a no holds for all of it. */
+/** The assistant's own name for the answer it is writing, one for each message of the person's: Alto asks once for it at most whether the assistant may work there, what a tool may do beyond the file, and whether it may make an app, each time a call takes something away, and a no holds for all of it. */
 type For = { message?: string };
 /** The assistant's word that a conversation has worked in files before: where Alto has no record of it any more, it asks as if it had read some. */
 type Worked = { worked?: boolean };
