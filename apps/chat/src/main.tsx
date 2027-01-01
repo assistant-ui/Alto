@@ -27,7 +27,7 @@ import { editOf, moved, placed, type Edit } from "alto-ui/kit/tag-field";
 import { useCanWrite } from "alto-ui/live";
 import { saveName } from "alto-ui/save-name";
 import { useFoot } from "alto-ui/use-foot";
-import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { useStatewire, type Statewire, type StatewireClient } from "statewire";
 import { leaves, look, mine, mineIs } from "./mine";
@@ -145,10 +145,23 @@ const note = (id: string, now?: Unsent) =>
     },
     "now",
   );
+/** How far an answer being written is. Only what shows it hears each word (Writing): the page as a whole isn't drawn again for one. */
+function streamed(now: Progress) {
+  const hears = new Set<() => void>();
+  return {
+    get: () => now,
+    set(next: Progress) {
+      now = next;
+      for (const hear of [...hears]) hear();
+    },
+    subscribe: (hear: () => void) => (hears.add(hear), () => void hears.delete(hear)),
+  };
+}
+type Streamed = ReturnType<typeof streamed>;
 /** An answer being written, by this page or another here. */
 interface Run {
   stop(): void;
-  now: Progress;
+  now: Streamed;
   /** For one written here: the conversation's newest turn, each time it may be another. */
   hear?(turn?: string): void;
 }
@@ -184,7 +197,7 @@ function Chats({ state, loading, commands, outbox, connection, canEdit, worker, 
   const [writing, setWriting] = useState(false);
   const [runs, setRuns] = useState<Record<string, Run>>({});
   /** Answers other pages here are writing. */
-  const [others, setOthers] = useState<Record<string, Progress>>({});
+  const [others, setOthers] = useState<Record<string, Streamed>>({});
   // What the person has in front, while Alto shows this page beside it.
   const [front, setFront] = useState<AssistantContext | null>(null);
   const [selection, setSelection] = useState<EmbeddedSelection | null>(null);
@@ -216,8 +229,8 @@ function Chats({ state, loading, commands, outbox, connection, canEdit, worker, 
   /** The same for what an answer still saves: that its conversation was deleted meanwhile is nothing to say. */
   const unlessDeleted = (e: unknown) => refusedAs(e) !== "gone" && problem(e);
   // As they are now, for what goes on after a render.
-  const now = useRef({ state, loading, runs, held, front, offer, outbox });
-  now.current = { state, loading, runs, held, front, offer, outbox };
+  const now = useRef({ state, loading, runs, others, held, front, offer, outbox });
+  now.current = { state, loading, runs, others, held, front, offer, outbox };
   /**
    * One answer in `chat`, from right at the person's press that asks for it: a name of its own, which Alto keeps what it asked them
    * for this message under, and the file in front: whatever is in front by the time it is written, it works in this one.
@@ -319,7 +332,13 @@ function Chats({ state, loading, commands, outbox, connection, canEdit, worker, 
     const hear = ({ data }: MessageEvent<Told>) => {
       if ("stop" in data) now.current.runs[data.stop]?.stop();
       else if ("look" in data) go(data.look);
-      else setOthers(({ [data.chat]: _, ...rest }) => (data.now ? { ...rest, [data.chat]: data.now } : rest));
+      else if (!data.now) setOthers(({ [data.chat]: _, ...rest }) => rest);
+      else {
+        const { chat, now: next } = data;
+        const there = now.current.others[chat];
+        if (there) there.set(next);
+        else setOthers((all) => ({ ...all, [chat]: streamed(next) }));
+      }
     };
     pages.addEventListener("message", hear);
     return () => pages.removeEventListener("message", hear);
@@ -384,7 +403,7 @@ function Chats({ state, loading, commands, outbox, connection, canEdit, worker, 
   async function run(chat: string, messages: Message[], id: string, { id: turn, file }: Asking, about?: Head["made"], again?: Message) {
     if (now.current.runs[chat]) return;
     const stop = new AbortController();
-    let progress: Progress = { parts: [] };
+    const progress = streamed({ parts: [] });
     let over = false;
     let heard = beganBy(now.current.state.chats.find((c) => c.id === chat)?.turn ?? "");
     /** Another's turn may have ended this answer: a save tells now, not after a next step, which may change a file. */
@@ -393,11 +412,10 @@ function Chats({ state, loading, commands, outbox, connection, canEdit, worker, 
       heard = beganBy(turn);
       if (heard !== how.run && !over && !stop.signal.aborted) step();
     };
-    const show = () => {
-      setRuns((all) => ({ ...all, [chat]: { stop: () => stop.abort(), now: progress, hear } }));
-      tellPages({ chat, now: progress });
+    const message = (extra: Partial<Answer>): Answer => {
+      const { parts, model: answered } = progress.get();
+      return { id, from: "assistant", parts, ...(again && { again: true }), ...(answered && !sameModel(model, answered) && { model: answered }), ...extra };
     };
-    const message = (extra: Partial<Answer>): Answer => ({ id, from: "assistant", parts: progress.parts, ...(again && { again: true }), ...(progress.model && !sameModel(model, progress.model) && { model: progress.model }), ...extra });
     const how = { run: newId(), ...(again && { over: markOf(again) }) };
     // One write at a time, the newest last; a failed one is made up for by the next, and the last one says so.
     let writing: Promise<unknown> = Promise.resolve();
@@ -405,7 +423,8 @@ function Chats({ state, loading, commands, outbox, connection, canEdit, worker, 
     let saving = 0;
     // Written again or deleted somewhere else: this one needn't go on.
     const step = () => (saving++, void write({ going: DEVICE }).catch((e: unknown) => (refusedAs(e) === "changed" || refusedAs(e) === "gone") && stop.abort()).finally(() => saving--));
-    show();
+    setRuns((all) => ({ ...all, [chat]: { stop: () => stop.abort(), now: progress, hear } }));
+    tellPages({ chat, now: progress.get() });
     // So another page here knows that this one answers.
     const done = hold(chat);
     step();
@@ -430,8 +449,8 @@ function Chats({ state, loading, commands, outbox, connection, canEdit, worker, 
       await answer({
         chat, turn, id, messages, model, work, file, front: inFront(now.current.front), signal: stop.signal,
         tell: (next) => {
-          progress = next;
-          show();
+          progress.set(next);
+          tellPages({ chat, now: next });
           if (next.stepped) step();
         },
       });
@@ -1456,7 +1475,7 @@ function Thread({ chat, held, original, running, made, onProblem, onLink, at, pa
         {held && <div role="log" aria-label="Messages"><ol className="chat-messages">
           {held.failed && <li><Notice tone="problem" title="This conversation can't be read" action={{ label: "Try again", run: onReload }}>{held.failed}</Notice></li>}
           {messages.map((m) => (m.from === "person" ? <Asked key={m.id} message={m} original={original?.has.has(m.id) ? original : undefined} onLink={onLink} /> : running && m.id === last?.id && m.going ? null : <Answered key={m.id} parts={m.parts} whole={original?.has.has(m.id) && !m.again ? () => original.of(m.id) : undefined} model={m.model} onAgain={canEdit && !running && m.id === last?.id && !m.going && !m.stop ? onRetry : undefined}>{m.id === changed && <App made={made!} rev={held.rev} onProblem={onProblem!} />}</Answered>))}
-          {running && <Answered parts={running.now.parts} doing={running.now.doing} live />}
+          {running && <Writing now={running.now} />}
           {going && !quiet && <li><ShimmerText>{going === DEVICE ? "Answering in another window" : "Answering on another device"}</ShimmerText></li>}
           {/* A notice is read out by itself, once. */}
           {!running && last?.from === "assistant" && last.stop && <li aria-live="off"><Why stop={last.stop} onRetry={canEdit ? onRetry : undefined} onGoOn={goOn} /></li>}
@@ -1654,6 +1673,12 @@ function Answered({ parts, whole, doing, model, live, onAgain, children }: { /**
       {!live && <Under parts={parts} onAgain={onAgain} />}
     </li>
   );
+}
+
+/** The answer being written, drawn by itself at each word. */
+function Writing({ now }: { now: Streamed }) {
+  const { parts, doing } = useSyncExternalStore(now.subscribe, now.get);
+  return <Answered parts={parts} doing={doing} live />;
 }
 
 /** Why there is no answer, or not the whole of one, and what to do about it. `onGoOn`: there is something to go on from, which trying again would do a second time. */
