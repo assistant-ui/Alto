@@ -88,7 +88,6 @@ export function Editor({ importPages, views, pageScroll, layersOpen, showLayers,
   const dragged = useRef<boolean>(undefined);
   const focusText = useRef<string>(undefined);
   const picked = useRef<string>(undefined);
-  const grouping = useRef(false);
   /** Tab was the last key, with no press of the pointer since: Enter is for the button it led to. Once pressed, that button, which Enter presses again. */
   const tabbed = useRef<unknown>(false);
   /** The selected layer as a key was typed in a field, and when. Where somebody deletes that layer, its field goes too: what is typed on isn't read as shortcuts. Nor is it after a double press that led to no field. */
@@ -177,29 +176,21 @@ export function Editor({ importPages, views, pageScroll, layersOpen, showLayers,
     if (owner && owner.id !== current?.board.id) center({ id: owner.id });
     pick(id, !multi, multi);
   }
-  /** An edit as a person means it: a Free layer that moves into another box stays where it is drawn. Where somebody changed the design while it was read, it isn't done: it would undo what they did. */
+  /** An edit as a person means it: a Free layer that moves into another box stays where it is drawn. Where somebody changed the design since it was read, it isn't done: it would undo what they did. */
   const moving = async (ops: Op[], revision = state.revision) => {
-    const kept = keepPlaces(doc, ops);
-    if (!kept) return edit(ops, revision);
     let done = false;
-    await run(async () => (done = await edit(await kept, revision)));
+    await run(async () => (done = await edit(keepPlaces(doc, ops), revision)));
     return done;
   };
-  /** Groups or ungroups, which reads the layout first. Pressed again meanwhile, it is the same press. */
-  async function regroup(work: () => Promise<void>) {
-    if (grouping.current) return;
-    grouping.current = true;
-    await run(work).finally(() => (grouping.current = false));
-  }
   async function group() {
     if (!current?.parent || lock) return;
     const { siblings, parent } = current;
     const ordered = siblings.filter((n) => ids.includes(n.id));
-    const around = await boxAround(doc, ordered);
+    const around = boxAround(doc, ordered);
     const box = make("box", "Group", { style: { display: "flex", flexDirection: parent.style.flexDirection ?? "row", gap: parent.style.gap ?? 0, ...around?.style } });
     const start: Op = { type: "insert", node: box, parent: parent.id, index: siblings.indexOf(ordered[0]!) };
     const ops: Op[] = [...around?.ops ?? [], start, ...ordered.map((n) => ({ type: "move" as const, id: n.id, parent: box.id }))];
-    await editTo(await keepPlaces(doc, ops) ?? ops, [box.id], true, state.revision);
+    await editTo(keepPlaces(doc, ops), [box.id], true, state.revision);
   }
   async function ungroup() {
     if (!current?.parent || current.node.kind !== "box" || !current.node.children.length || lock) return;
@@ -208,7 +199,7 @@ export function Editor({ importPages, views, pageScroll, layersOpen, showLayers,
     // What was in a Free box never stood in the flow around it, and doesn't come into it now.
     if (isFree(doc, node)) for (const n of node.children) if (!isFree(doc, n)) ops.push({ type: "style", id: n.id, style: { position: "absolute" } });
     ops.push({ type: "remove", id: node.id });
-    await editTo(await keepPlaces(doc, ops) ?? ops, [node.children[0]!.id], true, state.revision);
+    await editTo(keepPlaces(doc, ops), [node.children[0]!.id], true, state.revision);
   }
   /** Selects `to`, which `ops` leaves, while the edit is pending. If the edit can't be done here, the selection stays. */
   async function editTo(ops: Op[], to: string[], look = true, revision?: number) {
@@ -346,7 +337,7 @@ export function Editor({ importPages, views, pageScroll, layersOpen, showLayers,
         if (event.shiftKey ? redo : undo) void edit(event.shiftKey ? "redo" : "undo");
       } else if (mod && k === "g" && current?.parent) {
         event.preventDefault();
-        void regroup(event.shiftKey ? ungroup : group);
+        void run(event.shiftKey ? ungroup : group);
       } else if (mod && k === "d" && selected) {
         event.preventDefault();
         copy();
@@ -415,7 +406,7 @@ export function Editor({ importPages, views, pageScroll, layersOpen, showLayers,
       choose={(id) => { if (narrow) showLayers(false); choose(id); }} doc={doc} chosen={ids} width={leftRoom ? leftRoom - 16 : 264} size={setLeft} pick={reveal} edit={canEdit ? moving : undefined} close={() => showLayers(false)} library={library} insert={(node) => void add([node])} />}
     {properties && selected && <Inspector unsaved={unsaved} page={state.page} asked={asked} node={selected} doc={doc} edit={edit} editTo={editTo} select={reveal}
       selected={chosen} canEdit={canEdit} lock={lock} width={rightRoom ? rightRoom - 16 : 296} size={setRight}
-      group={() => void regroup(group)} ungroup={() => void regroup(ungroup)} picture={() => chooseImage(selected)}
+      group={() => void run(group)} ungroup={() => void run(ungroup)} picture={() => chooseImage(selected)}
       savePng={() => void run(png)} code={() => open({ kind: "code" })} close={() => inspect(false)} duplicate={copy} remove={askRemove} library={library} />}
     {canEdit && modal?.kind === "library" && <Library start={modal.section} doc={doc} node={selected} edit={edit} close={close} />}
     {canEdit && modal?.kind === "import-pages" && <Dialog open onOpenChange={(v) => !v && close()} title="Import pages" about="Add a downloaded Design JSON file. Each page is added separately. Existing pages stay in place.">

@@ -3,7 +3,7 @@
 // layer goes themselves, and have no layout to read.
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
-import { apply, drawnAs, drawnValue, layers, locate, styleOver, type Design, type Layer, type Op, type Style } from "../shared/model";
+import { apply, drawnAs, drawnValue, locate, styleOver, type Design, type Layer, type Op, type Style } from "../shared/model";
 import { resolve } from "../shared/output";
 import { Content } from "./render";
 
@@ -16,8 +16,8 @@ export const isFree = (doc: Design, n: Layer) => {
   return position !== undefined && drawnValue(doc.tokens, position) === "absolute";
 };
 
-/** Draws the artboards of these layers out of sight, each of them and what it is in shown, and reads where they are. */
-async function measure(doc: Design, ids: string[]): Promise<Map<string, Place>> {
+/** Draws the artboards of these layers out of sight, each of them and what it is in shown, and reads where they are. At once: an Undo pressed right after must find the edit sent. */
+function measure(doc: Design, ids: string[]): Map<string, Place> {
   const shown: Design = { ...structuredClone({ ...doc, assets: {} }), assets: doc.assets };
   const boards = new Map<string, Layer>();
   for (const id of ids) {
@@ -36,7 +36,7 @@ async function measure(doc: Design, ids: string[]): Promise<Map<string, Place>> 
         <Content view={resolve(shown, b)} />
       </div>
     ))));
-    await Promise.all([...host.querySelectorAll("img")].map((img) => img.decode().catch(() => {})));
+    // Its pictures are on the canvas too: loaded there, they have their size here from the start.
     return new Map(ids.flatMap((id) => {
       const el = host.querySelector<HTMLElement>(`[data-layer="${CSS.escape(id)}"]`);
       return el?.parentElement ? [[id, placeOf(el, host.querySelector(`[data-layer="${CSS.escape(locate(shown, id).board.id)}"]`)!)] as const] : [];
@@ -67,25 +67,25 @@ function placeOf(el: HTMLElement, board: Element): Place {
 const near = (a: number, b: number) => Math.abs(a - b) <= 0.5;
 const within = (at: number, size: number, room: number) => Math.round(Math.max(0, Math.min(at, room - size)));
 
-/** `ops`, with the Free layers they move kept where they are drawn. Undefined where they move none into another box. */
-export function keepPlaces(doc: Design, ops: Op[]): Promise<Op[]> | undefined {
+/** `ops`, with the Free layers they move kept where they are drawn. The same `ops` where they move none into another box. */
+export function keepPlaces(doc: Design, ops: Op[]): Op[] {
   const free = new Set(ops.flatMap((op) => (op.type === "style" && op.style.position === "absolute" ? [op.id] : [])));
   const ids = ops.flatMap((op) => {
     if (op.type !== "move") return [];
     const { node, parent } = locate(doc, op.id);
     return parent && op.parent !== parent.id && (free.has(op.id) || isFree(doc, node)) ? [op.id] : [];
   });
-  return ids.length ? keep(doc, ops, ids) : undefined;
+  return ids.length ? keep(doc, ops, ids) : ops;
 }
 
-async function keep(doc: Design, ops: Op[], ids: string[]): Promise<Op[]> {
-  const was = await measure(doc, ids);
+function keep(doc: Design, ops: Op[], ids: string[]): Op[] {
+  const was = measure(doc, ids);
   const styles = new Map<string, Style & Record<string, string | number | null>>();
   const all = () => [...ops, ...[...styles].map(([id, style]) => ({ type: "style" as const, id, style }))];
   // A new left changes how wide a text may be, and its width how high it is: until all of it stands.
   for (let round = 0; round < 5; round++) {
     const next = apply(doc, all());
-    const now = await measure(next, ids);
+    const now = measure(next, ids);
     let moved = false;
     for (const id of ids) {
       const a = was.get(id), b = now.get(id);
@@ -118,15 +118,15 @@ async function keep(doc: Design, ops: Op[], ids: string[]): Promise<Op[]> {
  * wide as the room it has would break its lines once it is dragged in a box with no room to spare, so its width becomes
  * that of what is in it, or the one it has. Undefined where one of them isn't Free.
  */
-export async function boxAround(doc: Design, nodes: Layer[]): Promise<{ style: Style; ops: Op[] } | undefined> {
+export function boxAround(doc: Design, nodes: Layer[]): { style: Style; ops: Op[] } | undefined {
   if (!nodes.every((n) => isFree(doc, n))) return undefined;
   const ids = nodes.map((n) => n.id);
-  const were = await measure(doc, ids);
+  const were = measure(doc, ids);
   const places = [...were.values()];
   if (!places.length) return undefined;
   const wide = (width: (id: string) => string | number) => nodes.flatMap((n): Op[] => (styleOf(doc, n).width === undefined ? [{ type: "style", id: n.id, style: { width: width(n.id) } }] : []));
   const own = wide(() => "max-content");
-  const fits = own.length ? await measure(apply(doc, own), ids) : were;
+  const fits = own.length ? measure(apply(doc, own), ids) : were;
   const ops = wide((id) => (near(fits.get(id)?.width ?? NaN, were.get(id)?.width ?? NaN) ? "max-content" : Math.ceil(were.get(id)?.width ?? 0) || "max-content"));
   const left = Math.floor(Math.min(...places.map((p) => p.left))), top = Math.floor(Math.min(...places.map((p) => p.top)));
   const style = {
