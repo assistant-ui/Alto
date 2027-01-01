@@ -17,6 +17,9 @@ import { type Dragged } from "./pane";
 import { leaving, type Say } from "./use-browse-index";
 
 let asked = 0;
+/** What is on its way out of its list, by its entry's id: Put back or Delete pressed again meanwhile is the same one's. */
+const goingOut = new Set<string>();
+const stays = ({ id }: { id: string }) => !goingOut.has(id);
 
 export function useBrowseActions({
   index,
@@ -72,6 +75,13 @@ export function useBrowseActions({
   const canRename = (entry: Entry) => !!index && (entry.kind === "folder" || (entry.kind === "file" && canRenameFile(index, entry.file)));
   const asks = (a: Ask extends infer A ? (A extends Ask ? Omit<A, "n"> : never) : never) => (setAsk({ ...a, n: ++asked } as Ask), asked);
 
+  /** `run` for what goes (`goingOut`): each counts as going until the lists are read again, or it couldn't go. */
+  const runOut = (ids: string[], work: () => Promise<unknown>, failing: string) => {
+    for (const id of ids) goingOut.add(id);
+    const over = () => ids.forEach((id) => goingOut.delete(id));
+    return run(() => work().catch((e: unknown) => (over(), Promise.reject(e))), failing).finally(over);
+  };
+
   /** Asks before these go for good (`all`: with Empty Trash). Only as they were shown: one put back and deleted again meanwhile stays. */
   const askForever = (files: TrashedFile[], failing: string, all = false) =>
     asks({ kind: "confirm", ...goesForGood(files, all), done: () => run(() => outOfTrash(files, () => alto.files.emptyTrash(files)), failing) });
@@ -104,8 +114,11 @@ export function useBrowseActions({
       media: folder ? <Picture src={folderPicture(folder, undefined, true)} size={16} /> : <Icon name={placeIcon({ at: "folder", host, folder: "" })} size={16} />,
     }));
 
-  const putBack: Browse["putBack"] = (files) =>
-    void run(async () => {
+  const putBack: Browse["putBack"] = (pressed) => {
+    const idOf = (t: TrashedFile) => `trash:${t.key}`;
+    const files = pressed.filter((t) => stays({ id: idOf(t) }));
+    if (!files.length) return;
+    void runOut(files.map(idOf), async () => {
       const stayed: string[] = [];
       const missing: string[] = [];
       let first: unknown;
@@ -125,6 +138,7 @@ export function useBrowseActions({
       const back = files.length - missing.length;
       say([back && (files.length > 1 ? `Put ${items(back)} back.` : `Put ${files[0]!.title} back${name && name !== files[0]!.title ? ` as ${name}` : ""}.`), missing.length && `Not in Trash any more: ${named(missing)}.`].filter(Boolean).join(" "));
     }, files.length > 1 ? "Couldn't put them all back." : `Couldn't put ${files[0]!.title} back.`);
+  };
 
   const moveTo: Browse["moveTo"] = (entry, to) => {
     if (entry.kind !== "file" && entry.kind !== "folder") return;
@@ -199,7 +213,7 @@ export function useBrowseActions({
     remove(entry: Entry) {
       const word = dropWord(entry);
       // A location is removed in Alto's Settings.
-      if (!word) return;
+      if (!word || !stays(entry)) return;
       const failing = `Couldn't ${word.toLowerCase()} ${entry.name}.`;
       // An app, and a file: Alto asks first, in its own dialog, saying what goes and what stays. A no changes nothing.
       if (entry.kind === "app") {
@@ -216,8 +230,8 @@ export function useBrowseActions({
           await (word === "Leave" ? alto.files.openInApp(`leave:${key}`) : alto.files.delete(key, { from: entry.name }));
           went([key]);
         };
-        void run(gone, failing);
-      } else if (entry.kind === "folder") void run(() => alto.files.folders.delete(entry.folder.host, entry.folder.id), failing);
+        void runOut([entry.id], gone, failing);
+      } else if (entry.kind === "folder") void runOut([entry.id], () => alto.files.folders.delete(entry.folder.host, entry.folder.id), failing);
       else if (entry.kind === "trashed") askForever([entry.file], `Couldn't delete ${entry.name}.`);
     },
     moveAll(entries: Entry[]) {
@@ -234,7 +248,8 @@ export function useBrowseActions({
         done: (folder) => void moveInto(entries.flatMap(carriedOf), to.host, folder),
       });
     },
-    removeAll(entries: Entry[]) {
+    removeAll(chosen: Entry[]) {
+      const entries = chosen.filter(stays);
       const word = index && dropWordOf(index, entries);
       if (!word) return;
       const failing = `Couldn't ${word.toLowerCase()} them all.`;
@@ -262,7 +277,7 @@ export function useBrowseActions({
         for (const d of folders) await alto.files.folders.delete(d.host, d.id).catch((e: unknown) => whys.push(cancelled(e) ? `${d.name} stays.` : `${d.name}: ${errorText(e)}`));
         throw new Error(whys.join(" "));
       };
-      void run(gone, failing);
+      void runOut(entries.map((e) => e.id), gone, failing);
     },
     putBack,
     // Only what the person was shown goes.
