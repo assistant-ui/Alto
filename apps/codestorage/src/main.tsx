@@ -160,10 +160,13 @@ onPageBack(() => {
   server.reset();
   togetherSoon();
   void (async () => {
-    await showAgain();
+    const gone = await showAgain();
     const on = branch;
+    // Still there: an editor is open on it, and a page made again would have no file for it.
+    if (gone === on) return say(`${gone} was deleted. Press Done to keep what you typed.`, 0);
     const moved = await movedUnder(head);
-    if (moved.size) say(`${named([...moved.keys()])} changed on ${on} since your edit.`, 0);
+    if (gone) say(`${gone} was deleted. Showing ${on}.`, 0);
+    else if (moved.size) say(`${named([...moved.keys()])} changed on ${on} since your edit.`, 0);
     await render(true);
   })().catch(() => {});
 });

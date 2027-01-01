@@ -1,10 +1,10 @@
-import { baseName, going, parentDir, show } from "./committed";
+import { baseName, going, parentDir, show, showAt } from "./committed";
 import { listing } from "./folder-view";
 import { render } from "./render";
-import { id } from "./repository";
+import { id, repo } from "./repository";
 import { say } from "./say";
 import { branchKey } from "./store";
-import { branch, setCreating, setEditing, setIsFile, setPath, setRaw, setShownCommit, setSource, setView, type View } from "./state";
+import { branch, creating, editing, setCreating, setEditing, setIsFile, setPath, setRaw, setShownCommit, setSource, setView, view, type View } from "./state";
 
 /** The file or folder Commits lists the history of. */
 export let historyPath: string | undefined;
@@ -81,8 +81,19 @@ export async function goTo(next: string) {
   }
 }
 
-/** Reads the head again: of the branch shown, or of the one the page is on its way to. */
-export const showAgain = () => (going === branch ? show(branch) : goTo(going));
+/**
+ * Reads the head again: of the branch shown, or of the one the page is on its way to. Answers that one's name if it was
+ * deleted meanwhile, and goes to the default one, as when the repository opens; not from under what is being typed.
+ */
+export async function showAgain(): Promise<string | undefined> {
+  const names = await repo.branches();
+  const gone = names.length && !names.includes(going) ? going : undefined;
+  if (!gone) await (going === branch ? show(branch) : goTo(going));
+  else if (view !== "code" || (!editing && creating === undefined)) await goTo(await repo.defaultBranch());
+  // A new file's Done reads the folder it goes in: the default branch's, where its commit goes. The deleted one's can't be read any more.
+  else if (creating !== undefined && going === branch) showAt(branch, await repo.head(await repo.defaultBranch()));
+  return gone;
+}
 
 export async function switchBranch(next: string) {
   setShownCommit(undefined);
