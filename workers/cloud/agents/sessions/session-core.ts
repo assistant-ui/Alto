@@ -705,7 +705,8 @@ export class SessionCore {
     this.#kv.delete(`file:${alias}`);
     this.#relisted.delete(alias);
     this.#dropSession(f);
-    for (const { event } of f.subscriptions) this.#stopHearing(f, event);
+    // Also what it no longer hears: a file from before subscriptions may have left places.
+    for (const event of new Set([...f.events.map((e) => e.name), ...f.subscriptions.map((s) => s.event)])) this.#stopHearing(f, event);
     this.#publish("session.file.closed", { file: alias });
     this.#listChanged();
     for (const other of takes) if (other.alias !== alias) this.closeFile(user, other.alias);
@@ -938,6 +939,8 @@ export class SessionCore {
     if (!now || now.at !== f.at) throw new UpstreamError(`${f.alias} was closed meanwhile.`);
     // Another asked for it meanwhile: its place stays.
     if (now.subscriptions.some((s) => s.event === event)) return;
+    // Nothing of an earlier time it was heard: its first event then has none before it.
+    this.#stopHearing(f, event);
     this.#kv.put(`cursor:${f.alias}\n${event}`, cursor);
     this.#kv.put(`file:${f.alias}`, { ...now, subscriptions: [...now.subscriptions, { event }] } satisfies OpenFile);
     this.#keep();

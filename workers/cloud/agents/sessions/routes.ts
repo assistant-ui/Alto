@@ -56,14 +56,13 @@
 //                                           host starts (online only). id: the session's, made by who asks, so that
 //                                           what they sign (signature, device-key.ts) or allow on the computer names it.
 //                                           open { app, lw, role? }: an app's start (alto.agents.start, through the
-//                                           shell): that file opens in it first (role at most the person's), its
-//                                           channel is that file's, and the session is the file's (startedBy)
+//                                           shell): that file opens in it first (role at most the person's), the
+//                                           session hears all its events, and is the file's (startedBy)
 //   POST   /agents { host, resume: { conversation, ended }, prompt, promptId?, model?, effort?, name?, id, signature, confirmation? }
 //                                           a new session whose agent goes on in a conversation that ended on the host, in
 //                                           the folder and as the agent of the session that ended in it. Always signed
 //   GET    /agents/<id>/trace?after=<seq>   { rows, more }: its agent's log, the chunks after `after`, to fold here
 //   POST   /agents/<id>/end                 also stops its agent on its host
-//   PATCH  /agents/<id> { channel }         what its agent's channel carries: open files' aliases (or one), or null for every file's
 // A session on a host starts with agents opening files off. Starting one, every change to one (ending it, messages,
 // files, grants) and removing a host take the person's browser session: a CLI's device login (/cli/agents), which any
 // agent on any of their machines can use, only reads them.

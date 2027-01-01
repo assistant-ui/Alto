@@ -96,6 +96,8 @@ Put it under the category Explore lists it in for the team, by what it is for: `
 - People and agents share the commands. A tool's description says what it does and what it answers, so an agent needs
   nothing else. After moving where data lives, or changing how the app shows something, reread the MCP server's instructions and every tool's description for
   what they say about it.
+- In an agent session an agent hears only the events it subscribed to. Mark the few it opens your file for, such as a person asking it
+  for something, with `_meta: { "alto/onOpen": true }` in their `useMcpEvent` (statewire 0.38.16): opening the file subscribes it. Five a file at most.
 - An event an agent should act on names the tool that reads it: `events.emit(name, data, this.caller, { tool: "show", args: { key } })`.
   An agent on a host hears an event's name and an id, never its text, and gets that tool as the command to run. The tool
   is named with one of these words alone, or the agent may get no command: `inbox`, `waiting`, `show`, `thread`, `read`, `get`,
