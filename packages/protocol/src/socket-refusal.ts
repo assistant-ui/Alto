@@ -48,6 +48,8 @@ export async function refusalOf(res: Response): Promise<{ packet: string; close:
       // Not read: its status says enough.
     }
   } else await res.body?.cancel().catch(() => {});
+  // A file's Statewire that refused over HTTP has said it in these words already.
+  if (typeof said?.fin === "object" && said.fin !== null) return { packet: JSON.stringify({ fin: said.fin }), close: 1008 };
   const { status } = res;
   const wait = Number(res.headers.get("retry-after") ?? NaN);
   const fin = {

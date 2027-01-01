@@ -4,7 +4,7 @@
 import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { createWorker } from "@assistant-ui/pinboard";
+import { createWorker, upgradeResponse } from "@assistant-ui/pinboard";
 import { SandboxError } from "@assistant-ui/pinboard/sandbox";
 import { Hono } from "hono";
 import { createAgentFiles } from "./agent-files.ts";
@@ -42,16 +42,21 @@ import {
   MAX_BUNDLE_BYTES,
   TokenError,
   appPreflight,
+  bearerOf,
+  bridgeSocket,
   cliUrlApp,
   directAppOrigin,
+  hearsWhy,
   heldAnswer,
   hostOrigin,
+  isStatewireDial,
   movedSince,
   parseDid,
   parseHostLiveWorkerId,
   parseLiveWorkerId,
   rangeAnswer,
   readErrorReports,
+  refusalOf,
   rpcAnswerOf,
   shellOnlyCall,
   textUpTo,
@@ -564,7 +569,7 @@ async function startAltod(options: StartOptions, startup: AsyncDisposableStack) 
   }
 
   const isUpgrade = (request: Request) => (request.headers.get("upgrade") ?? "").toLowerCase() === "websocket";
-  const noSockets = () => fail(501, "no-sockets", "Live sockets to files on this host aren't supported yet.");
+  const noSockets = () => fail(501, "no-sockets", "This host opens live sockets to a file's Statewire only.");
 
   /**
    * An app's own call to one of its files, from its frame with its app token (@alto-os/sdk directBackend): what
@@ -572,12 +577,21 @@ async function startAltod(options: StartOptions, startup: AsyncDisposableStack) 
    */
   async function door(request: Request): Promise<Response> {
     if (request.method === "OPTIONS") return appPreflight(request, appTokens.sandboxes);
+    const from = await appCaller(request);
+    if (from instanceof Response) return from;
+    const { claims, appOrigin, call } = from;
+    const ended = () => (claims.exp * 1000 > now() ? undefined : fail(401, "bad-token", "This app token has expired."));
+    return withAppCors(await actor(request, store.keptDid(claims.aud), call, { ended, cap: claims.cap, screen: claims.screen }), appOrigin);
+  }
+
+  /** Whose an app's own call is, and the file and path it asks (`call`), or the refusal. */
+  async function appCaller(request: Request): Promise<{ claims: DbatClaims; appOrigin: string; call: string[] } | Response> {
     const appOrigin = directAppOrigin(request, appTokens.sandboxes);
     if (!appOrigin) return Response.json({ error: "not-an-app", message: "Only an app's own page calls here, with its app token." }, { status: 403 });
     const answer = (res: Response) => withAppCors(res, appOrigin);
     let claims: DbatClaims;
     try {
-      claims = await appTokens.verify(/^Bearer (\S+)$/.exec(request.headers.get("authorization") ?? "")?.[1] ?? "");
+      claims = await appTokens.verify(bearerOf(request) ?? "");
     } catch (e) {
       if (!(e instanceof TokenError)) throw e;
       return answer(fail(401, "bad-token", e.message));
@@ -592,8 +606,37 @@ async function startAltod(options: StartOptions, startup: AsyncDisposableStack) 
     if (segments[0] !== "actor" || segments.length < 3) return answer(fail(404, "not-found", "This host answers an app's own calls to its files only."));
     const id = ownId(segments[1]!);
     if (!id) return answer(fail(404, "no-actor", "There's no such live file here."));
-    const ended = () => (claims.exp * 1000 > now() ? undefined : fail(401, "bad-token", "This app token has expired."));
-    return answer(await actor(request, store.keptDid(claims.aud), [id, ...segments.slice(2)], { ended, cap: claims.cap, screen: claims.screen }));
+    return { claims, appOrigin, call: [id, ...segments.slice(2)] };
+  }
+
+  /**
+   * An app's page opens a live connection to one of its files: with a token that is good here, each thing it sends is a
+   * call through the door above, with all its checks (the kit's bridgeSocket). Without one, it hears why.
+   */
+  async function dialed(request: Request): Promise<Response> {
+    const from = await appCaller(request);
+    const protocol = "statewire.v1";
+    if (from instanceof Response) {
+      if (!hearsWhy(request)) return from;
+      const { packet, close } = await refusalOf(from);
+      return upgradeResponse({
+        protocol,
+        // Nothing it says is read.
+        maxPayload: 1024,
+        handler(ws) {
+          ws.send(packet);
+          ws.close(close, "refused");
+        },
+      });
+    }
+    return upgradeResponse({
+      protocol,
+      handler(ws) {
+        const page = bridgeSocket(ws, request, bearerOf(request), { app: from.claims.aud, file: from.call[0]! }, door);
+        ws.on("message", (data, binary) => page.message(binary ? undefined : data.toString()));
+        ws.on("close", () => page.closed());
+      },
+    });
   }
 
   /** This host's own id for a file named in full, host part included, as Alto names it to apps and agents. */
@@ -930,7 +973,7 @@ async function startAltod(options: StartOptions, startup: AsyncDisposableStack) 
   // App tokens: the broker (/dbat/*) and the metadata that names it.
   for (const path of ["/.well-known/openid-configuration", "/.well-known/jwks.json", "/dbat/*"])
     http.all(path, async (c) => (await appTokens.route(c.req.raw)) ?? fail(404, "not-found", "Not a route of this host."));
-  http.all(`${APP_API}/*`, (c) => door(c.req.raw));
+  http.all(`${APP_API}/*`, (c) => (isStatewireDial(c.req.raw) ? dialed(c.req.raw) : door(c.req.raw)));
   // Agents: their sign-in, the page the owner approves one on, and their calls to files.
   http.all("/api/auth/*", (c) => agents.route(c.req.raw));
   http.get(DEVICE_PATH, (c) => agents.show(c.req.raw));

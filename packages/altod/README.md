@@ -506,8 +506,9 @@ const response = await altod.unstable_asOwner(new Request(url), { app });
 
 ## What it doesn't do (yet)
 
-- **No live sockets.** A WebSocket upgrade is refused (501), and a request's body arrives whole; only answers stream.
-  Alto's spec doesn't open live sockets to other hosts yet either.
+- **Live sockets for Statewire only.** A page's WebSocket to a file's Statewire (`/sw/ws`) ends at altod, which passes what
+  comes on it to the file's `/sw/stream` and `/sw/frames`. Any other upgrade is refused (501). A request's body arrives
+  whole; only answers stream.
 - **No notifications** (`env.alto.notify()`), which Alto's spec also lists as not yet on other hosts. An app sets no
   alarm of its own, as in the cloud: it uses `env.alto.schedule()`.
 - **One person.** Every file is yours, and there is no sharing.

@@ -951,6 +951,30 @@ export declare const APP_SANDBOXES: readonly ["https://{key}.apps.auiusercontent
 
 export declare const KIT_VERSION: number;
 
+/** Kit 101: an open WebSocket, as `ws` and Pinboard hand one over. */
+export interface PageSocket {
+  send(data: string): void;
+  close(code?: number, reason?: string): void;
+  /** What a page that takes nothing makes the host hold: counted, and waited for. */
+  readonly bufferedAmount: number;
+  /** Ends it at once. Without it, `closed` must still come soon after close(). */
+  terminate?(): void;
+}
+/** Kit 101: whether a request is a page's dial to a file's Statewire (…/sw/ws). Complete it with the subprotocol "statewire.v1". */
+export declare const isStatewireDial: (request: Request) => boolean;
+/**
+ * Kit 101: serves `socket`, which the page opened with `dial`, from the file's HTTP answers: `send` makes a request (the file's
+ * /sw/stream and /sw/frames, with `token` as its bearer) as the host's own door takes one, with all its checks. Check `dial` the
+ * same way before the socket opens. `counted`: the app its token is for and the file, by the host's own names; what all sockets
+ * hold is limited for the host and for an app. Gives back what the socket's messages and its end go to: call `closed` once the
+ * socket is gone, whoever closed it, as it counts until then.
+ */
+export declare function bridgeSocket(socket: PageSocket, dial: Request, token: string | undefined, counted: { app: string; file: string }, send: (request: Request) => Promise<Response>): { message(data: unknown): void; closed(): void };
+/** Kit 101: whether a dial that is refused can be told why on its socket; any other is refused as plain HTTP. */
+export declare const hearsWhy: (request: Request) => boolean;
+/** Kit 101: a refusal as what goes on such a socket (subprotocol "statewire.v1"), and the code to close it with. */
+export declare function refusalOf(res: Response): Promise<{ packet: string; close: number }>;
+
 /** Kit 95: how long an agent's tool call may run, in ms. */
 export declare const AGENT_CALL_MS: number;
 /** Kit 95: the most bytes of an answer that is read whole before it is passed on. */
