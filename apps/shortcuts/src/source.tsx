@@ -3,7 +3,7 @@ import { Confirm, Icon, Notice, Switch, useDraft, type Toast } from "alto-ui/kit
 import { errorText as message } from "alto-ui/error-text";
 import { textOf } from "alto-ui/file-text";
 import { useCodeText } from "alto-ui/use-code-text";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { MAX_INPUT } from "../shared/model";
 import type { Change, Editor } from "./parameters";
@@ -24,7 +24,9 @@ export function Source({ shortcut, change, editable, report, typing }: Editor & 
   const [remove, setRemove] = useState<Change>();
   const readOnly = !editable || reading;
   // Someone else's change to the note leaves the caret by the words it was at.
-  const { area, text, type, forget: _, ...own } = useCodeText(shortcut.input, readOnly, (input) => typing.type({ input }));
+  const { area, text, type, forget, ...own } = useCodeText(shortcut.input, readOnly, (input) => typing.type({ input }));
+  // Typing given up for somebody else's words leaves Undo nothing to take back in them.
+  useEffect(forget, [typing.taken]);
   async function load(file: File) {
     setReading(true);
     try {
