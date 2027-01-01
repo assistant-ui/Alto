@@ -156,10 +156,10 @@ export function Present({ slides, start, onExit }: { slides: string[]; start: nu
         Slide {now + 1} of {slides.length}
         {title ? `: ${title}` : ""}
       </p>
-      <span aria-hidden className="pointer-events-none absolute right-4 bottom-3 font-mono text-meta text-white/50 tabular-nums">
+      <span aria-hidden className="pointer-events-none absolute right-4 bottom-3 font-mono text-meta text-white/50 tabular-nums mix-blend-difference">
         {now + 1} / {slides.length}
       </span>
-      <Button variant="ghost" className="absolute top-2 right-2 h-11 text-white/50 hover:bg-white/10 hover:text-white focus-visible:text-white" onClick={() => onExit(now)}>
+      <Button variant="ghost" className="absolute top-2 right-2 h-11 text-white/50 mix-blend-difference hover:bg-white/10 hover:text-white dark:hover:bg-white/10 focus-visible:text-white" onClick={() => onExit(now)}>
         Exit
       </Button>
     </div>
