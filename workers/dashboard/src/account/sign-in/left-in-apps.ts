@@ -13,7 +13,7 @@ import { inCloud, type LiveFile } from "../../files/livefile/records";
 import { askSure } from "../../files/trash/delete-question";
 import { eraseEnded, eraseOwn, openFrames } from "../../runtime/sandbox/erase";
 import { sayWhile } from "../../shell/panels/say";
-import { SHELL_LOCK } from "../../shell/pwa";
+import { SHELL_LOCKS } from "../../shell/pwa";
 import { textHeld } from "../../shell/tabs/work";
 import { noteSigningOut, notedHere } from "./signing-out";
 import { quotedName } from "../../../../../packages/protocol/src/shown-name";
@@ -73,10 +73,10 @@ const OTHERS_MS = WORK_MS + 1_000;
 async function otherWindows(): Promise<Set<string | undefined>> {
   const ask = crypto.randomUUID();
   // Asked from under a lock of its own, by which this window knows itself among them. One from before windows held
-  // WINDOW_LOCK holds SHELL_LOCK while a newer version waits, till it is hidden and quiet and agrees to it (pwa.ts agree).
+  // WINDOW_LOCK holds one of SHELL_LOCKS while a newer version waits, till it is hidden and quiet and agrees to it (pwa.ts agree).
   const held = await navigator.locks.request(ask, async () => (await navigator.locks.query()).held ?? []);
   const here = held.find((lock) => lock.name === ask)?.clientId;
-  return new Set(held.flatMap((lock) => ((lock.name === WINDOW_LOCK || lock.name === SHELL_LOCK) && lock.clientId !== here ? [lock.clientId] : [])));
+  return new Set(held.flatMap((lock) => ((lock.name === WINDOW_LOCK || SHELL_LOCKS.includes(lock.name ?? "")) && lock.clientId !== here ? [lock.clientId] : [])));
 }
 /** And in the other windows: each is asked (sign-out.ts answerUnsaved). */
 async function workElsewhere(): Promise<Work> {

@@ -251,7 +251,9 @@ async function whenIdle(again = false) {
 // back would wait behind it: it only takes it whole if no one holds it now (ifAvailable), checks it still agrees, and
 // then posts SKIP_WAITING; else it tries again in a second. Each agreeing tab then reloads into the new version.
 // Without Web Locks, a tab agrees for itself alone.
-export const SHELL_LOCK = "alto-shell";
+// A tab holds both names, and an update takes both: tabs opened before January 1, 2027 know only the second, and some only
+// the first. The second can go once the log's "alto-shell" lines name no shell build from before this one.
+export const SHELL_LOCKS: readonly string[] = ["alto-shell", "appos-shell"];
 let shellHeld = false;
 let releaseShell = () => {};
 /** Resolves once this tab's shared hold has gone. */
@@ -260,8 +262,11 @@ function holdShell() {
   if (shellHeld || !navigator.locks) return;
   shellHeld = true;
   const held = new Promise<void>((resolve) => (releaseShell = resolve));
-  shellGone = navigator.locks.request(SHELL_LOCK, { mode: "shared" }, () => held);
+  shellGone = Promise.all(SHELL_LOCKS.map((name) => navigator.locks.request(name, { mode: "shared" }, () => held)));
 }
+/** Takes the lock whole if no tab holds it now, and tells `then` whether it did. It is held until what `then` answers settles. */
+const takeShell = (then: (free: boolean) => unknown, names = SHELL_LOCKS): Promise<unknown> =>
+  names.length ? navigator.locks.request(names[0]!, { ifAvailable: true }, (lock) => (lock ? takeShell(then, names.slice(1)) : then(false))) : Promise.resolve(then(true));
 
 let agreed = false;
 let activating = false;
@@ -281,8 +286,8 @@ function agree() {
 function tryActivate(waited = false) {
   clearTimeout(retry);
   if (!agreed || activating) return;
-  void navigator.locks.request(SHELL_LOCK, { ifAvailable: true }, (lock) => {
-    if (!lock) {
+  void takeShell((free) => {
+    if (!free) {
       if (agreed) retry = setTimeout(tryActivate, 1000, true);
       return;
     }
@@ -347,8 +352,8 @@ function current(sw: ServiceWorker) {
   shellHeld = false;
   releaseShell();
   void shellGone.then(() =>
-    navigator.locks?.request(SHELL_LOCK, { ifAvailable: true }, (lock) => {
-      if (!lock) return;
+    navigator.locks && takeShell((free) => {
+      if (!free) return;
       sw.postMessage({ type: "SKIP_WAITING" });
       return new Promise<void>((resolve) => (releaseActivation = resolve));
     }),
