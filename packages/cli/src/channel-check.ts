@@ -8,7 +8,7 @@
  * - Claude Code drops a channel's messages when the plugin isn't on its approved channels allowlist (the development
  *   flag not taken, a setting that doesn't count), and says so only among its start's hidden notices.
  *
- * So, before claude starts, the `board` on that PATH is asked whether it has the command (channelPreflight). After, the
+ * So, before claude starts, the `alto` on that PATH is asked whether it has the command (channelPreflight). After, the
  * channel server notes in a file of the launch's (INBOX_CHANNEL_STATUS, alto agent sets it) when Claude Code started it,
  * when it pushed its first message, and whether that message reached the session's transcript. The plugin's monitor,
  * asleep while the channel follows the inbox, watches that file (channelWatch): a server that never started, or a

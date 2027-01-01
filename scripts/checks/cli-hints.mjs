@@ -101,14 +101,14 @@ if (found && !fix) {
 }
 if (fix) console.log(`cli-hints: rewrote ${found} string(s) through cmd().`);
 
-// A name that is gone, in any line of the CLI or of its pages in the guide (after --fix: what it can't rewrite).
+// A name that is gone, in any line of the CLI, its docs or its pages in the guide (after --fix: what it can't rewrite).
 const root = join(import.meta.dirname, "../..");
 let gone = 0;
-for (const dir of ["packages/cli/src", "apps/examples/gallery/docs/06-developer-tools", "apps/examples/gallery/api/05-cli"])
+for (const dir of ["packages/cli/src", "packages/cli/docs", "apps/examples/gallery/docs/06-developer-tools", "apps/examples/gallery/api/05-cli"])
   for (const file of readdirSync(join(root, dir), { recursive: true })) {
     if (!/\.(ts|md)$/.test(file)) continue;
     readFileSync(join(root, dir, file), "utf8").split("\n").forEach((line, i) => {
-      if (/\balto board\b|`board` (command|shortcut)/.test(line)) gone++, console.error(`${dir}/${file}:${i + 1}: names board: the inbox's commands are alto inbox <command>`);
+      if (/\balto board\b|`board` (commands?|shortcut|CLI)\b/.test(line)) gone++, console.error(`${dir}/${file}:${i + 1}: names board: the inbox's commands are alto inbox <command>`);
     });
   }
 if (gone) process.exit(1);

@@ -35,7 +35,7 @@ So agentdoc moved from the launcher (what `alto inbox codex` is) to attaching: p
 `alto inbox codex [--headless] [--codex-home <dir>] [<codex arguments>]` (`src/codex-wake.ts`). `alto inbox agent --codex` (or Codex picked in `alto inbox agent`'s picker) runs the same, with its TUI:
 
 1. It runs `codex app-server --listen ws://127.0.0.1:<free port> --ws-auth capability-token --ws-token-sha256 <hash>`. The token is fresh for each run, only this process and its TUI know it, and a connection without it gets a 401. The server is in its own process group, so a Ctrl-C belongs to the TUI.
-2. It runs the TUI in this terminal: `codex --remote <url> --remote-auth-token-env BOARD_CODEX_REMOTE_TOKEN <your arguments>`. With `--headless` there is no TUI: the CLI starts the thread and prints what the agent says. The thread asks for no approvals, can write in its folder, and has the network on, so its `board` commands reach the inbox.
+2. It runs the TUI in this terminal: `codex --remote <url> --remote-auth-token-env BOARD_CODEX_REMOTE_TOKEN <your arguments>`. With `--headless` there is no TUI: the CLI starts the thread and prints what the agent says. The thread asks for no approvals, can write in its folder, and has the network on, so its `alto inbox` commands reach the inbox.
 3. When the thread starts, it registers the session exactly as the plugin's SessionStart hook does (the same function). A named agent for its folder or `BOARD_AGENT` keeps its id; otherwise the thread is its own session agent. The guide is its first turn.
 4. It runs the agent's `alto inbox stream` in process, with the same position, beats and stream mark as the Claude Code monitor's, and the same start: what already waits on the agent, as events. Each line goes into the thread through `turn/start` or `turn/steer`. `/new` or a resume in the TUI moves the stream to the new thread (written for, not yet tried with the real TUI).
 5. The thread's status sets the agent's presence: working, waiting on you (an approval), or idle.
@@ -55,7 +55,7 @@ codex-cli 0.142.5 ran with a temporary `CODEX_HOME`, a local stand-in for the Op
 
 ## Limits of `alto inbox codex`
 
-- With a TUI the thread is Codex's own, under your config. In its default sandbox the agent's `board` commands need the network, so Codex asks you to approve them, as it does with the plugin.
+- With a TUI the thread is Codex's own, under your config. In its default sandbox the agent's `alto inbox` commands need the network, so Codex asks you to approve them, as it does with the plugin.
 - It only reaches Codex it started. A desktop-app chat, a plain `codex`, or a T3 Code thread still hears the inbox only at the end of a turn. For a standing Codex agent, run `alto inbox codex --headless` in its own folder.
 - Delivery is at most once: the stream saves its position when it hands a line over. If Codex refuses the turn, the line is reported (with a TUI, once it exits), not retried.
 - If the app server dies, `alto inbox codex` ends (there is no restart and no resume). A `kill -9` of `alto inbox codex` leaves the app server running.

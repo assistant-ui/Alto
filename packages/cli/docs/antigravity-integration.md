@@ -54,7 +54,7 @@ With the real `agy` 1.5.24, never signed in. A stand-in Gemini server on this ma
   - SessionStart registered the conversation and gave it the guide;
   - the agent started the listener;
   - a task started for the idle agent woke it, and its `alto inbox note` landed on the task;
-  - stopping `board` ended `agy` and the listener, and the agent showed gone.
+  - stopping the command ended `agy` and the listener, and the agent showed gone.
 - **Terminal UI.** `alto inbox antigravity` under a terminal did the same: registered, listener started, woken by a task, note landed, gone on exit.
 - **Busy agent.** A message sent while the agent was in a turn reached it in that turn.
 

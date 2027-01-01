@@ -85,7 +85,7 @@ For a bundle, supply a signed `.wbn` file, a bundle URL or an install link. Conf
 | `ALTO_AUTO_UPDATE=0` | Disable automatic CLI updates. Otherwise the CLI checks at most once an hour. |
 | `ALTO_NO_BROWSER=1` | Use manual browser handoff for [Git sign-in](02-release-commands.md#git). |
 
-Keep your config folder private. On first use, an existing AppOS or `board` CLI configuration can carry over. Selecting a different config directory doesn’t isolate changes to Git or agent settings.
+Keep your config folder private. On first use, an existing AppOS or Inbox CLI configuration can carry over. Selecting a different config directory doesn’t isolate changes to Git or agent settings.
 
 `alto update` explicitly checks the selected site and installs a newer signed CLI when available. From inside an Alto source checkout the development commands can run the checkout’s own code. Check the help from your app directory if it differs.
 

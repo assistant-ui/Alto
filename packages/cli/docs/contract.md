@@ -1,4 +1,4 @@
-# What the `board` CLI needs from an inbox actor
+# What the Alto CLI needs from an inbox actor
 
 It is the contract of the Alto CLI's Inbox module (`alto inbox …`); the Inbox CLI (assistant-ui/inbox `packages/cli`) has its own. The inbox app (`apps/inbox`, its routes listed in `src/actor/handler.ts`; `apps/inbox` and `packages/inbox-engine` are assistant-ui/inbox's folders, here and in this CLI's comments) serves this. The shapes are the `board` protocol's (`packages/inbox-engine/src/nomos/packages/domain/src/protocol/inbox.ts`, the one copy; the Docs app's build writes its page, `apps/docs/scripts/protocol-page.mjs`): `DocumentResponse`, `InboxDocument`, `Task`, `LogEntry`, `Command`, `CommandResult`, `Refusal`, `Event`, `Presence`, `Conversation`.
 

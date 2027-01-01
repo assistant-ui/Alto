@@ -441,7 +441,7 @@ export async function runAgent(rest: string[], io: Out, options: AgentOptions): 
   // once claude exits, for any reason, each one still here says its goodbye (presence.ts goodbyeLaunch). A SessionEnd
   // that said it already leaves nothing to say.
   const id = randomUUID();
-  // --channels (AUI-474): the `board` the channel runs has the command, or nothing starts; and the channel notes in a
+  // --channels (AUI-474): the `alto` the channel runs has the command, or nothing starts; and the channel notes in a
   // file of this launch's whether it was heard, which the plugin's monitor watches (channel-check.ts).
   let status: string | undefined;
   if (launch.channels) {
