@@ -13,7 +13,9 @@ export function stepOf(blocks: Block[], edit: Edit): Step | undefined {
     const i = blocks.findIndex((b) => b.id === removed);
     if (blocks[i]) return { block: blocks[i], above: blocks.slice(0, i).map((b) => b.id) };
   }
-  const put = edit.put?.[0];
+  // Redo lists the halves in document order. Someone may have moved the new one before the original.
+  const [first, second, more] = edit.put ?? [];
+  const [put, line] = second && edit.from?.[0]?.id === second.id ? [second, first] : [first, second];
   // A move is two neighbors changing places: diff places the one that was first after the other.
   const placed = edit.place?.[0];
   if (placed?.after && !put) {
@@ -24,11 +26,9 @@ export function stepOf(blocks: Block[], edit: Edit): Step | undefined {
   if (restore) return { id: put.id, restore };
   const was = put && blocks.find((b) => b.id === put.id);
   if (!was) return put && { list: edit.put! };
-  const rest = edit.put![1];
-  if (look(was) === look(put)) return rest && { split: put, rest };
+  if (look(was) === look(put)) return line && { split: put, rest: line };
   // A "/" menu pick takes the "/…" with it. A divider or a table put last also brings a line to go on in.
   const picked = !!was.text?.startsWith("/") && !put.text;
-  const [, line, more] = edit.put!;
   const other = picked ? more || (line && blocks.some((b) => b.id === line.id)) : line || edit.place?.length || was.text !== put.text;
   return other ? undefined : { was, is: put, line: line?.id };
 }

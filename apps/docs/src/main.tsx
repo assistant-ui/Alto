@@ -156,9 +156,9 @@ function Doc({ worker }: { worker: LiveWorker }) {
       gap.current = undefined;
       if (next) putCaret({ id: next, at: 0 });
     } else if (gone) {
-      // Its line went: on in the one above, where its words came back to it, or at the end.
-      const above = state.blocks[state.order[state.order.indexOf(gone.id) - 1]!];
-      to = above?.text === undefined ? undefined : { id: above.id, at: stretch(above.text, now.blocks[above.id]?.text ?? "").from };
+      // The words go back to the original line even if another line now stands between the halves.
+      const line = state.blocks["split" in made ? made.split.id : state.order[state.order.indexOf(gone.id) - 1]!];
+      to = line?.text === undefined ? undefined : { id: line.id, at: stretch(line.text, now.blocks[line.id]?.text ?? "").from };
     }
     if (to) {
       gap.current = undefined;
