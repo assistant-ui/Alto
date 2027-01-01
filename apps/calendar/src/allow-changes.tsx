@@ -32,8 +32,8 @@ export function AllowChanges({ worker, accounts, asking, onClose }: { worker: Li
   const [picked, setPicked] = useState<string>();
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string>();
-  const address = asking?.address ?? picked ?? accounts[0]?.address ?? "";
-  const go = async () => {
+  const address = asking?.address ?? picked ?? accounts[0]?.address;
+  const go = async (address: string) => {
     setBusy(true);
     setProblem(undefined);
     try {
@@ -55,7 +55,7 @@ export function AllowChanges({ worker, accounts, asking, onClose }: { worker: Li
           <button type="button" className="outline-btn" onClick={onClose}>
             Not now
           </button>
-          <button type="button" className="solid-btn" disabled={busy} onClick={() => void go()}>
+          <button type="button" className="solid-btn" disabled={busy || address === undefined} onClick={() => address !== undefined && void go(address)}>
             <Icon name={GoogleLogo} />
             Continue to Google
           </button>

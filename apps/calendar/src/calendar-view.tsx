@@ -135,13 +135,19 @@ export function CalendarView({ worker, accounts, onAccount }: { worker: LiveWork
   const [writing, setWriting] = useState<Writing>();
   /** Where what is written is drawn on the grid. */
   const [draft, setDraft] = useState<Draft>();
-  const [busy, setBusy] = useState(false);
+  const [busy, showBusy] = useState(false);
   const [problem, setProblem] = useState<string>();
+  /** Of the form as it is now, for whoever asks later than they were drawn: `dirty`, something typed in it isn't saved (never without a form), and `saving`. */
   const dirty = useRef(false);
+  const saving = useRef(false);
+  const setBusy = (now: boolean) => {
+    saving.current = now;
+    showBusy(now);
+  };
   /** What waits for the person to give up what they typed. */
   const [leaving, setLeaving] = useState<() => void>();
   /** Every way out of a form goes through here, so that nothing typed goes unasked. Those Alto and the browser take are below. */
-  const leave = (then: () => void) => void (busy || (writing && dirty.current ? setLeaving(() => then) : then()));
+  const leave = (then: () => void) => void (saving.current || (dirty.current ? setLeaving(() => then) : then()));
   useEffect(() => {
     const warn = (e: BeforeUnloadEvent) => dirty.current && e.preventDefault();
     addEventListener("beforeunload", warn);
@@ -149,8 +155,8 @@ export function CalendarView({ worker, accounts, onAccount }: { worker: LiveWork
     return () => (off(), removeEventListener("beforeunload", warn));
   }, []);
   const onAccounts = () => leave(onAccount);
-  /** Asks for an account to be changed from here: that takes the tab to Google. */
-  const askToChange = (asking: { address?: string }) => leave(() => setAsking(asking));
+  /** Asks for an account to be changed from here: that takes the tab to Google. With none there, one is added first. */
+  const askToChange = (asking: { address?: string }) => (accounts.length ? leave(() => setAsking(asking)) : onAccounts());
   const signIn = (address: string) =>
     leave(
       () =>
