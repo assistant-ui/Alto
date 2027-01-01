@@ -2,7 +2,7 @@
 import { ShimmerText } from "alto-ui/kit";
 import type { Cut, Look, Mark, Size } from "../shared/picture";
 import type { Tools } from "./interact";
-import { Maker, type Wanted } from "./maker";
+import { Maker, type Wanted, type Words } from "./maker";
 import type { Shown } from "./picture";
 import { AdjustOptions } from "./adjust";
 import { Dock } from "./dock";
@@ -10,6 +10,7 @@ import { CommentOptions, CutOptions, EraseOptions, MarkupOptions, ResizeOptions 
 
 type ToolDockProps = {
   tools: Tools;
+  words: Words;
   shown: Shown;
   look: Look;
   savedCut: Cut | null;
@@ -30,7 +31,7 @@ type ToolDockProps = {
   onDone: () => void;
 };
 
-export function ToolDock({ tools, shown, look, savedCut, size, chosen, sizeNow, openCount, totalThreads, hasStrokes, working, slow, busy, onColor, onSize, onRemove, onKeepBackground, onMake, onDone }: ToolDockProps) {
+export function ToolDock({ tools, words, shown, look, savedCut, size, chosen, sizeNow, openCount, totalThreads, hasStrokes, working, slow, busy, onColor, onSize, onRemove, onKeepBackground, onMake, onDone }: ToolDockProps) {
   const { tool, pen, brush, showing, place, pick, setHand, changeBrush, setDraft, setSize, setShowing, setPlace, leave } = tools;
   const gone = shown.painted.gone ?? 0;
   const note = (() => {
@@ -69,7 +70,7 @@ export function ToolDock({ tools, shown, look, savedCut, size, chosen, sizeNow, 
       ) : tool === "adjust" ? (
         <AdjustOptions shown={shown} look={look} onColor={(color) => setDraft({ color })} onDone={onDone} onCancel={leave} />
       ) : tool === "make" ? (
-        <Maker tool busy={busy} onMake={onMake} onClose={leave} />
+        <Maker tool words={words.words} onWords={words.onWords} busy={busy} onMake={onMake} onClose={leave} />
       ) : undefined}
     </Dock>
   );

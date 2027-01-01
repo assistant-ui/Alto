@@ -14,7 +14,7 @@ import type { Look, Size } from "../shared/picture";
 import { pictureIn, takeIn } from "./intake";
 import { typing } from "./interact";
 import { CLAUDE, make, modelOf, shapeOf } from "./make";
-import { Maker, modelFor, pickedShape, type Start, type Wanted } from "./maker";
+import { Maker, modelFor, pickedShape, type Start, type Wanted, type Words } from "./maker";
 import type { Shown } from "./picture";
 import { fileOf } from "./render";
 import { templateNamed, Templates, type Template } from "./templates";
@@ -34,7 +34,7 @@ type Retry = {
   finish: boolean;
 };
 type Asked = Wanted & { model: string };
-type Made = { stopping: AbortController; from?: string; missingKey?: string; retry?: Retry };
+type Made = { words: string; stopping: AbortController; from?: string; missingKey?: string; retry?: Retry };
 
 /**
  * What the page says at its top. One goes after a few seconds, and an equal one takes its place. `stays`: it goes only as the person closes it.
@@ -58,12 +58,13 @@ type ArriveInput = {
   own: RefObject<string | undefined>;
   wire: Live;
   swapped: (before: string, after: string) => void;
+  onMade: Words["onMade"];
   say: (note: Note) => () => void;
   problem: (e: unknown, stays?: boolean) => void;
 };
 
 /** Upload, paste, model generation, template prompt intake, and restart protection while a picture is arriving. */
-export function useArrive({ worker, state, picture, shown, whole, why, look, size, clear, canEdit, mine, own, wire, swapped, say, problem }: ArriveInput) {
+export function useArrive({ worker, state, picture, shown, whole, why, look, size, clear, canEdit, mine, own, wire, swapped, onMade, say, problem }: ArriveInput) {
   const [sending, setSending] = useState<Sending>();
   /** One a model makes, until it is here. `change`: out of the one that shows, which stays in sight. */
   const [making, setMaking] = useState<Making>();
@@ -89,6 +90,7 @@ export function useArrive({ worker, state, picture, shown, whole, why, look, siz
       const { file, size, resized } = taken;
       const inVersions = (state: State | undefined) => state?.versions.some((one) => one.id === id);
       const saved = () => {
+        if (made) onMade(made.words);
         if (retry) {
           // The page may still show the previous picture when finish answers. A later one keeps its title and history.
           const latest = wire.getState();
@@ -197,7 +199,7 @@ export function useArrive({ worker, state, picture, shown, whole, why, look, siz
       const of = from && { picture: await sent(), size };
       const { file, drawn } = await make({ words, model, shape, of }, stopping.signal);
       const missingKey = drawn && model !== CLAUDE ? modelOf(model).by : undefined;
-      return await bring(file, { stopping, from: from?.id, missingKey });
+      return await bring(file, { words, stopping, from: from?.id, missingKey });
     } catch (e) {
       if (stopping.signal.aborted) return false;
       throw e;
@@ -280,10 +282,10 @@ export function Arriving({ sending, making }: { sending?: Sending; making?: Maki
 }
 
 /** A file with no picture yet: one is made from words, brought here, or started from a template's prompt. */
-export const Empty = ({ canEdit, busy, onMake, onFiles, start, onStart }: { canEdit: boolean; busy: boolean; onMake: (ask: Wanted) => void; onFiles: (files?: File[]) => void; start?: Start; onStart: (start: Start) => void }) =>
+export const Empty = ({ words, canEdit, busy, onMake, onFiles, start, onStart }: { words: Words; canEdit: boolean; busy: boolean; onMake: (ask: Wanted) => void; onFiles: (files?: File[]) => void; start?: Start; onStart: (start: Start) => void }) =>
   canEdit ? (
     <main className="empty" inert={busy}>
-      <Maker start={start} busy={busy} onMake={onMake} onFiles={onFiles} />
+      <Maker words={words.words} onWords={words.onWords} start={start} busy={busy} onMake={onMake} onFiles={onFiles} />
       <div className="yours">
         <button type="button" className="pill is-words" onClick={() => onFiles()}>
           <Icon name={Upload04Icon} size={16} />

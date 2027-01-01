@@ -27,6 +27,8 @@ const TEMPLATES: Template[] = [
   { id: "social", name: "Social post", shape: "Square", tint: "#b3ccb0", prompt: "A picture sized for a social post, with a short line of text that reads at phone size." },
 ];
 export const templateNamed = (name: string) => TEMPLATES.find((one) => one.name === name);
+/** The template's prompt that words begin with. */
+export const promptIn = (words: string): string => TEMPLATES.find(({ prompt }) => words.startsWith(prompt))?.prompt ?? "";
 
 export const TemplateArt = ({ template: { id, tint } }: { template: Template }) => <img className="template-art" src={`/templates/${id}.webp`} alt="" draggable={false} style={{ background: tint }} />;
 

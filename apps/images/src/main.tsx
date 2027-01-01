@@ -29,7 +29,7 @@ import { Crop } from "./crop";
 import { useHistory, type Went } from "./history";
 import { markEditing, stagePress, useShortcuts, useTools } from "./interact";
 import { shapeOf } from "./make";
-import { modelFor } from "./maker";
+import { modelFor, useWords } from "./maker";
 import { Marks, unitOf, Writing } from "./marks";
 import { Picture, usePainted } from "./picture";
 import { glance } from "./render";
@@ -133,6 +133,7 @@ function Images({ worker }: { worker: LiveWorker }) {
 
   const [over, setOver] = useState(false);
   const picker = useRef<HTMLInputElement>(null);
+  const words = useWords(worker.id);
   const { sending, making, busy, start, setStart, ask, wanted, take } = useArrive({
     worker,
     state,
@@ -148,6 +149,7 @@ function Images({ worker }: { worker: LiveWorker }) {
     own,
     wire,
     swapped: (before, after) => swapped(own, before, after),
+    onMade: words.onMade,
     say,
     problem,
   });
@@ -235,7 +237,7 @@ function Images({ worker }: { worker: LiveWorker }) {
           <Skeleton width="min(560px, 100%)" height="min(420px, 100%)" radius={16} />
         </div>
       ) : !picture ? (
-        <Empty canEdit={canEdit} busy={busy} onMake={(ask) => void wanted(ask)} onFiles={(files) => (files ? take(files) : picker.current?.click())} start={start} onStart={setStart} />
+        <Empty words={words} canEdit={canEdit} busy={busy} onMake={(ask) => void wanted(ask)} onFiles={(files) => (files ? take(files) : picker.current?.click())} start={start} onStart={setStart} />
       ) : why ? (
         <div className="alone" role="alert">
           <p>{why}</p>
@@ -297,6 +299,7 @@ function Images({ worker }: { worker: LiveWorker }) {
           {canEdit && shown && (
             <ToolDock
               tools={tools}
+              words={words}
               shown={shown}
               look={look}
               savedCut={state.look.cut}
