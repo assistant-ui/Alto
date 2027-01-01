@@ -90,6 +90,17 @@ const ROW_END = `                  </div>
                 );
 `;
 const ALTO = {
+  "DocBlockHandle.tsx": [
+    ["from 'react';\n", "from 'react';\nimport { keys } from 'alto-ui/kit/tip';\n"],
+    ['shortcut="⌥↑"', "shortcut={keys('alt+up')}"],
+    ['shortcut="⌥↓"', "shortcut={keys('alt+down')}"],
+  ],
+  // Names with accents are found too.
+  "DocSlashMenu.tsx": [
+    ["import { Fragment,", "import { nameMatch } from 'alto-ui/find';\nimport { Fragment,"],
+    ["item.label.toLowerCase().includes(search) || (item.keywords ?? '').includes(search)", "nameMatch(`${item.label} ${item.keywords ?? ''}`, search) !== undefined"],
+  ],
+  "DropdownMenu.tsx": [["/** appOS's Menu,", "/** Alto's Menu,"]],
   "DocEditor.tsx": [
     KEYS,
     COMPOSING,
@@ -202,13 +213,16 @@ ${`${ROW}                    {menu}\n${ROW_END}`.replace(/^ {14}/gm, "")}});
     ["() => move(index, -1)", "() => latest.current.move(index, -1)"],
     ["index < blocks.length - 1 ? () => move(index, 1) : undefined", "last ? undefined : () => latest.current.move(index, 1)"],
     ["onDelete={() => remove(index)}", "onDelete={() => latest.current.remove(index)}"],
-    ["onChange={(rows) => update(block.id, { rows })}", "ids={block.ids} onChange={(rows, ids) => latest.current.update(block.id, { rows, ids })}"],
+    ["onChange={(rows) => update(block.id, { rows })}", "onChange={(rows, ids) => latest.current.update(block.id, { rows, ids })}"],
     ["  rows?: string[][];\n", "  rows?: string[][];\n  /** An id for each of its rows and columns. */\n  ids?: TableIds;\n"],
     ["import { commitFirst, composing, escapes } from 'alto-ui/keys';\n", "import { commitFirst, composing, escapes } from 'alto-ui/keys';\nimport type { TableIds } from 'alto-ui/tables';\n"],
     ["=> update(block.id, { checked:", "=> latest.current.update(block.id, { checked:"],
     // A block that Undo or Redo brings back is another element: its name lets its typing's Undo go on there.
     ["      as={TAGS[block.type as keyof typeof TAGS]}\n", "      as={TAGS[block.type as keyof typeof TAGS]}\n      name={block.id}\n"],
-    ["<DocTable value=", "<DocTable id={block.id} value="],
+    ["<DocTable value={block.rows ?? []}", "<DocTable id={block.id} value={block.rows ?? []} ids={block.ids}"],
+    // On paper there is only what is in <main>.
+    ['<article className="os-doc-page-column"', '<main className="os-doc-page-column"'],
+    ["</article>", "</main>"],
     ['              as="h1"\n', '              as="h1"\n              name="$title"\n'],
   ],
   "DocTopBar.tsx": [
@@ -216,16 +230,27 @@ ${`${ROW}                    {menu}\n${ROW_END}`.replace(/^ {14}/gm, "")}});
     COMPOSING,
     ["if (event.key === 'Enter') {\n", "if (event.key === 'Enter') {\n            if (commitFirst(event)) return;\n"],
     ["else if (event.key === 'Escape') {", "else if (escapes(event)) {"],
+    // Rename left as it was keeps a title somebody else gave meanwhile.
+    ["onRename?: (title: string) => void;", "onRename?: (title: string, from: string) => void;"],
+    [
+      "onDone: (next: string | null) => void }) {\n",
+      "onDone: (next?: string, from?: string) => void }) {\n  /* As the field opened: the title may be another by the time it is left. */\n  const [from] = useState(title);\n",
+    ],
+    ["    onDone(save ? draft.trim() : null);\n", "    if (save && draft !== from) onDone(draft.trim(), from);\n    else onDone();\n"],
+    ["onDone={(next) => {", "onDone={(next, from) => {"],
+    ["if (next != null && next !== title) onRename?.(next);", "if (next !== undefined && from !== undefined) onRename?.(next, from);"],
   ],
   // The table's rows or columns change under a person who types in it: the keyboard goes along with its cell, and so does its Undo.
-  // This entry and docEditable's were written in src/base by hand first and copied here: not yet run against a checkout of Base.
+  // Tried on the first copy of Base in this repository (5bac31d6b5), where ALTO gives src/base as it is: not yet on Base as it is today.
   "DocTable.tsx": [
     [
 `import { useState } from 'react';
 `,
-`import { useLayoutEffect, useRef, useState } from 'react';
+`import { useLayoutEffect, useRef, useState, type ClipboardEvent, type KeyboardEvent } from 'react';
+import { flushSync } from 'react-dom';
+import { gapKey } from 'alto-ui/gap';
 import { carried } from 'alto-ui/lay';
-import { acted, cellIn, tableOf, type TableIds } from 'alto-ui/tables';
+import { acted, cellGap, cellIn, fillCell, tableOf, type CellGap, type TableIds } from 'alto-ui/tables';
 `,
     ],
     [
@@ -239,6 +264,19 @@ import { acted, cellIn, tableOf, type TableIds } from 'alto-ui/tables';
   const root = useRef<HTMLDivElement>(null);
   const drawn = useRef(now);
   const held = heldCell(root.current);
+  const gap = useRef<CellGap>(undefined);
+  /* A row or column of their own takes the first words typed after somebody took the one with the caret out, where it was. */
+  const fillGap = (event: KeyboardEvent | ClipboardEvent) => {
+    const does = gap.current && !readOnly && document.activeElement === root.current ? gapKey(event.nativeEvent) : undefined;
+    if (!does) return;
+    if (does === 'nothing') return event.preventDefault();
+    const to = fillCell(table, gap.current!);
+    gap.current = undefined;
+    flushSync(() => setTable(to.table));
+    const cell = cellAt(root.current, to);
+    cell?.focus({ preventScroll: true });
+    if (cell) window.getSelection()?.collapse(cell, 0);
+  };
   useLayoutEffect(() => {
     const was = drawn.current;
     drawn.current = now;
@@ -246,15 +284,17 @@ import { acted, cellIn, tableOf, type TableIds } from 'alto-ui/tables';
     const to = cellIn(was, now, held);
     const cell = to && cellAt(root.current, to);
     if (cell && cell === document.activeElement) return;
-    /* Taken out itself: the cell in its place is another one, and nothing is typed into that unasked. */
-    if (!cell) return cellAt(root.current, held)?.blur();
+    /* Taken out itself: the cell in its place is another one, and nothing is typed into that unasked. The table has the keyboard until words come in. */
+    if (!cell) {
+      gap.current = cellGap(was, now, held);
+      return root.current?.focus({ preventScroll: true });
+    }
     cell.focus({ preventScroll: true });
     window.getSelection()?.collapse(cell.firstChild ?? cell, carried(held.words, cell.textContent ?? '', held.at));
   });
 `,
     ],
     // A menu is kept by its row's or column's id: by number, Delete would take out whichever has that number by then.
-    ["const [menu, setMenu] = useState<string | null>(null);", "const [menu, setMenu] = useState<string | null>(null);"],
     ["const id = `${axis}-${index}`;", "const id = (axis === 'row' ? now.rows : now.columns)[index]!;"],
     ['<tr key={r} className="os-doc-table-row">', '<tr key={now.rows[r]} className="os-doc-table-row">'],
     // Changing td to th when the first row goes would unmount the surviving cells and lose their typing history.
@@ -271,10 +311,10 @@ import { acted, cellIn, tableOf, type TableIds } from 'alto-ui/tables';
 `export interface DocTableProps {
   /** Names it among the page's tables. */
   id: string;
-  /** An id for each row and column, by which a cell keeps its element, and with it its Undo, wherever it goes. */
-  ids?: TableIds;
 `,
     ],
+    ["  value?: string[][];\n", "  value?: string[][];\n  /** An id for each row and column, by which a cell keeps its element, and with it its Undo, wherever it goes. */\n  ids?: TableIds;\n"],
+    ["Called with the whole grid after", "Called with the whole grid and its ids after"],
     ["onChange?: (rows: string[][]) => void;", "onChange?: (rows: string[][], ids: TableIds) => void;"],
     ["DocTable({ value, defaultValue", "DocTable({ id, value, ids, defaultValue"],
     [
@@ -291,7 +331,7 @@ import { acted, cellIn, tableOf, type TableIds } from 'alto-ui/tables';
     ['<DocEditable className="os-doc-table-text"', '<DocEditable name={`$${id} ${now.rows[r]} ${now.columns[c]}`} className="os-doc-table-text"'],
     [
 `<div className={cx('os-doc-table', readOnly && 'is-readonly', className)} onPointerLeave`,
-`<div ref={root} className={cx('os-doc-table', readOnly && 'is-readonly', className)} onPointerLeave`,
+`<div ref={root} tabIndex={-1} data-doc-table={id} className={cx('os-doc-table', readOnly && 'is-readonly', className)} onKeyDown={fillGap} onPaste={fillGap} onBlur={(event) => event.target === root.current && (gap.current = undefined)} onPointerLeave`,
     ],
     [
 `/** The table block of a document: hairlines,`,
@@ -318,7 +358,7 @@ function heldCell(root: HTMLElement | null) {
 `import { createElement, useLayoutEffect, useRef, type FocusEvent, type KeyboardEvent, type Ref } from 'react';
 `,
 `import { createElement, useLayoutEffect, useRef, useState, type FocusEvent, type KeyboardEvent, type Ref } from 'react';
-import { carried, lay } from 'alto-ui/lay';
+import { carriedSelection, lay } from 'alto-ui/lay';
 import { ownUndo } from 'alto-ui/own-undo';
 `,
     ],
@@ -341,11 +381,12 @@ import { ownUndo } from 'alto-ui/own-undo';
     const was = wordsIn(el);
     shown.current = value;
     if (was === value) return;
-    const places = caretIn(el)?.map((at) => carried(was, value, at));
+    const at = caretIn(el);
+    const places = at && carriedSelection(was, value, ...at);
     putWords(el, value);
     /* The caret stays where it is in the words. */
     const words = el.firstChild ?? el;
-    if (places) window.getSelection()?.setBaseAndExtent(words, places[0]!, words, places[1]!);
+    if (places) window.getSelection()?.setBaseAndExtent(words, places[0], words, places[1]);
     undo.current?.heard();
   };
   /* Another kind of block is another element, but not under a word being composed, which would break. What is written into the old one goes on in the new one, with the caret where it was. */
@@ -362,7 +403,8 @@ import { ownUndo } from 'alto-ui/own-undo';
     if (!at || !el) return;
     el.focus({ preventScroll: true });
     const words = el.firstChild ?? el;
-    window.getSelection()?.setBaseAndExtent(words, carried(was, value, at[0]), words, carried(was, value, at[1]));
+    const [start, end] = carriedSelection(was, value, ...at);
+    window.getSelection()?.setBaseAndExtent(words, start, words, end);
   }, [value, now, again]);
 `,
     ],
