@@ -1,6 +1,6 @@
 /**
- * Pairing the owner's devices with this machine (AUI-465, AUI-738): `board pair <code>`, `board attach <url> --pair
- * <code>`, `board devices [remove <code>]`. A device's page registers its public key on the board (`device.register`)
+ * Pairing the owner's devices with this machine (AUI-465, AUI-738): `alto inbox pair <code>`, `alto inbox attach <url> --pair
+ * <code>`, `alto inbox devices [remove <code>]`. A device's page registers its public key on the board (`device.register`)
  * and shows its pairing code. The trust is harness-launcher's (`/etc/harness-launcher/paired-keys.json`, root's alone;
  * AUI-869, harnessd's before it), so this CLI pairs nothing itself: it reads the keys the attached inboxes list for its
  * person (`GET devices`), hashes each one itself, keeps only the key whose hash gives the code typed (an inbox can list
@@ -24,7 +24,7 @@ import { when } from "./when.ts";
 
 /**
  * Pairing is the owner's, at their own terminal (AUI-465 review: a hacked inbox could send an event whose `next` has the
- * agent run `board pair <its own code>`). So it is refused in an agent's session (any of these set).
+ * agent run `alto inbox pair <its own code>`). So it is refused in an agent's session (any of these set).
  */
 const AGENT_ENV = ["BOARD_AGENT", "BOARD_SESSION", "CLAUDE_CODE_SESSION_ID", "CLAUDE_SESSION_ID", "CLAUDECODE", "CODEX_THREAD_ID", "ANTIGRAVITY_CONVERSATION_ID"];
 
@@ -193,7 +193,7 @@ export async function findDevice(typed: string, boards: readonly Attached[], opt
   throw new Usage(`No device with the code ${code} is registered for you in the inboxes attached here (${where}). Open Inbox on that device (it registers as the page opens), check the code under This device in its menu, then run this again.`);
 }
 
-/** What `board pair` says: the device found, and the command that pairs it (or that it is paired already). */
+/** What `alto inbox pair` says: the device found, and the command that pairs it (or that it is paired already). */
 export function pairText(d: Found): string {
   const registered = d.at ? `registered ${when(d.at)}` : "registered at a time the inbox doesn't say";
   if (d.paired) return `${d.name} (${d.code}, ${registered}) is paired on this machine already: what it signs reaches your agent as yours.`;
@@ -226,7 +226,7 @@ const pairedShownFile = () => join(configDir(), "paired-shown.json");
 /**
  * Keeps each inbox's page showing whether its device is paired here (AUI-1085), as an agent's stream follows `board`:
  * tellPaired when the paired list changed since this machine last told that inbox, or PAIRED_SHOWN_MS after. Without
- * it an inbox heard only of a device `board pair` found already paired, so a device paired by harness-launcher's own
+ * it an inbox heard only of a device `alto inbox pair` found already paired, so a device paired by harness-launcher's own
  * command, as the page says to, read "isn't paired" on its page for good. One record for the machine (every agent's
  * stream runs this): the first stream past the time tells, the others find it told. Never throws.
  */
@@ -243,7 +243,7 @@ export async function showPaired(board: Attached, now = Date.now()): Promise<voi
   } catch {}
 }
 
-/** `board devices`: each key paired here, its code and name, and when. */
+/** `alto inbox devices`: each key paired here, its code and name, and when. */
 export function devicesText(list: readonly PairedKey[], problem = pairedProblem(), file = pairedFile()): string {
   if (problem) return `The list of paired devices here can't be trusted, so no message is marked signed: ${problem}. Fix it with harness-launcher's run pair, with sudo (${cmd("pair")} <code> prints it), or remove the file.`;
   if (!list.length) return `No device is paired here. Find one by the code its Inbox page shows (the menu, This device): ${cmd("pair")} <code> prints the harness-launcher command to run, with sudo.`;

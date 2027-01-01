@@ -3,12 +3,12 @@
  * Nov 30): in the week it reviewed, 24 tasks an agent filed again on another inbox and ended here went in as No longer
  * actionable, Cancelled or Untracked, each with the new key in its why ("Moved to the assistant-ui board as AUI-48").
  *
- * So an agent's ending (`board finish`, `board move KEY drop|completed`) whose why says the work went to a task of another
+ * So an agent's ending (`alto inbox finish`, `alto inbox move KEY drop|completed`) whose why says the work went to a task of another
  * inbox attached here (REFILED: "moved to …", "filed … as …", "lives on as …", "→ …"), as anything but Done or Same as,
  * is refused before it reaches the inbox, with the Same as that fits. A key only mentioned in passing ("Scratch check
  * for AUI-576", AUI-576) is no move, and passes. Only this
  * machine knows which prefixes are inboxes (OB-12, HC-81 are not), so the check is the CLI's, not the inbox's. A person's
- * ending is theirs, and `board move KEY --to <PREFIX>` moves the task whole: no ending at all, its key a forward.
+ * ending is theirs, and `alto inbox move KEY --to <PREFIX>` moves the task whole: no ending at all, its key a forward.
  */
 import { cmd } from "./edition.ts";
 import { flag, type Args } from "./args.ts";

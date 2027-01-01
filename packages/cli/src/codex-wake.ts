@@ -1,5 +1,5 @@
 /**
- * `board codex`: Codex, with the inbox's events put into its thread, so an idle Codex agent hears the inbox the way a
+ * `alto inbox codex`: Codex, with the inbox's events put into its thread, so an idle Codex agent hears the inbox the way a
  * Claude Code session hears it from the plugin's monitor. A prototype (AUI-256), beside the Codex plugin, which it
  * doesn't change: the agentdoc way (assistant-ui/agentdoc's `codex app-server` attachment), done for the inbox.
  *
@@ -10,7 +10,7 @@
  * 3. When the thread starts (`thread/started`), the session is registered on the attached inboxes as the plugin's
  *    SessionStart hook registers it (the same code: a named agent for its folder or BOARD_AGENT, else the thread's own
  *    session agent), and the guide is its first turn.
- * 4. The agent's `board stream` runs in this process (stream.ts: its position, its beats, its mark, and first what
+ * 4. The agent's `alto inbox stream` runs in this process (stream.ts: its position, its beats, its mark, and first what
  *    already waits on the agent), and each line it prints goes into the thread (codex-app-server.ts deliver): a new turn when the thread is idle, into the running turn
  *    when it works. A new top-level thread in the TUI (/new, a resume) takes over: it is registered, and the stream
  *    follows it.
@@ -163,7 +163,7 @@ export async function runCodexWake(options: CodexWakeOptions): Promise<number> {
     }
     if (start.stdout) send(start.stdout, "the inbox's guide");
     const abort = new AbortController();
-    // As `board stream` runs for the plugin's monitor: every attached inbox, and the person's own workspace when attached;
+    // As `alto inbox stream` runs for the plugin's monitor: every attached inbox, and the person's own workspace when attached;
     // it starts with what already waits on the agent (AUI-451).
     const identity = { agent: state.agent, session };
     const triage = triageClient(identity);

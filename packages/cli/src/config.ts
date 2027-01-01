@@ -16,7 +16,7 @@
  * - `devices.json`, `nonces/`, `delivered/`, `signed-files.json`: the devices paired here before AUI-738 (only whether
  *   the check is on: the keys are harness-launcher's), the signatures seen (a file each), what each agent was handed as it
  *   came, and the hashes signed messages gave their files (trust.ts, AUI-465).
- * - `coding-agent.json`: the coding agent last picked in `board agent`'s picker, its default next time (AUI-488).
+ * - `coding-agent.json`: the coding agent last picked in `alto inbox agent`'s picker, its default next time (AUI-488).
  * - `inbox.json` (triage.ts), `named.json` (join.ts), `posted/` (trust.ts), `streams/`
  *   (listening.ts) and `replay/` (replay.ts): each described where it is read.
  * The Alto CLI keeps its own beside these: `files.json`, `files/` and `setup.json` (its surface.ts, setup.ts).
@@ -121,9 +121,9 @@ export function saveOpenedIn(prefix: string, agent: string, session: string): vo
 
 type SessionIdentity = { agent: string; name: string; kind: "session" | "named"; harness: Harness; bosun?: true };
 /**
- * `icon`, `color`: the look its first registration picked (names.ts), the same on every inbox. `launch`: the `board
+ * `icon`, `color`: the look its first registration picked (names.ts), the same on every inbox. `launch`: the `alto inbox
  * agent` that started its harness (BOARD_LAUNCH), which says its goodbye once the harness exits. `leftAt`: it said
- * goodbye (`board leave`): its hooks and its stream are quiet until it registers again.
+ * goodbye (`alto inbox leave`): its hooks and its stream are quiet until it registers again.
  */
 export type SessionState = SessionIdentity & { lastBeatAt?: number; waiting?: boolean; icon?: string; color?: string; launch?: string; leftAt?: number } & HookFields;
 const sessionFile = (session: string) => join(configDir(), "sessions", `${safe(session)}.json`);
@@ -176,6 +176,6 @@ function withLock<T>(file: string, fn: () => T): T {
 export const dropSessionState = (session: string) => rmSync(sessionFile(session), { force: true });
 
 const codingAgentFile = () => join(configDir(), "coding-agent.json");
-/** The coding agent last picked in `board agent`'s picker here (coding-agents.ts), as it was saved. */
+/** The coding agent last picked in `alto inbox agent`'s picker here (coding-agents.ts), as it was saved. */
 export const pickedAgent = (): string | undefined => readJson<{ agent?: string }>(codingAgentFile(), {}).agent;
 export const savePickedAgent = (agent: string) => writeJson(codingAgentFile(), { agent });

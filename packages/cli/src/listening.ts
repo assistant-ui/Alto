@@ -1,9 +1,9 @@
 /**
- * Whether an agent's own `board stream` runs on this machine: each one marks itself here, one file per process under its
- * agent and its session (`streams/<key>/<pid>.json`), renewed at each of its beats and removed when it ends. `board connect`
+ * Whether an agent's own `alto inbox stream` runs on this machine: each one marks itself here, one file per process under its
+ * agent and its session (`streams/<key>/<pid>.json`), renewed at each of its beats and removed when it ends. `alto inbox connect`
  * reads them (a stream that runs is kept), and the Codex plugin's Stop hook: it hands a session its news as its turn ends unless a stream of its own
- * (`board codex`'s) already does. In Claude Code the plugin's monitor runs it, or the Monitor `board connect` has the agent start.
- * The plugin's monitor marks itself under `plugin:<session>` too (pluginKey), so `board connect` and the session's start
+ * (`alto inbox codex`'s) already does. In Claude Code the plugin's monitor runs it, or the Monitor `alto inbox connect` has the agent start.
+ * The plugin's monitor marks itself under `plugin:<session>` too (pluginKey), so `alto inbox connect` and the session's start
  * know the plugin's monitor runs (AUI-489: the installed plugin starts it with the `board:connect` skill).
  */
 import { mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";

@@ -1,13 +1,13 @@
 /**
  * `alto <command> …`: an app's tools, from the MCP server of a file attached here, as a CLI (toolport's runCli): `alto
- * <command>` lists them, dotted names as command groups (`step.done` is `alto board step done`), `<tool> --help`
+ * <command>` lists them, dotted names as command groups (`step.done` is `alto inbox step done`), `<tool> --help`
  * describes one from its schema, positionals come from `_meta["toolport/args"]`, any string flag reads a file with
  * `--<flag>-file <path|->`, `--json` prints JSON. Every call carries `_meta["toolport/context"]` (time zone, session,
  * cwd) and, from `headers`, who calls.
  *
  * One command may span several files of one app (`Span`): a root file whose server lists the others with a tool marked
  * `_meta["alto/files"]` (its answer: `structuredContent.files`, each `{ name, url }`), and those files, each with its own
- * MCP server. `alto board` is a person's Inbox workspace and the inboxes it links. A tool goes to:
+ * MCP server. `alto inbox` is a person's Inbox workspace and the inboxes it links. A tool goes to:
  *   1. the file `--<flag>` names (the flag is the `alto/files` value: `--board AUI`), taken out before the tool sees it;
  *   2. the root, for a tool only the root has;
  *   3. for a tool marked `alto/routeBy: "<arg>"`, the file whose name prefixes that argument's value (`AUI-12`: AUI);

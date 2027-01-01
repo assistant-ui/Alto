@@ -1,5 +1,5 @@
 /**
- * `board redact <message id> --text-file <path | ->` (AUI-374): a secret pasted into a message by mistake, out of every
+ * `alto inbox redact <message id> --text-file <path | ->` (AUI-374): a secret pasted into a message by mistake, out of every
  * copy the inbox (or the workspace, for a session's message) keeps. The secret is read from a file or stdin, never the
  * command line (argv is in the shell's history and every process listing), and is never printed: what comes back is
  * where, and how many copies went.
@@ -66,7 +66,7 @@ export async function redact(id: string, secret: string, wanted: string, workspa
   return { place: prefix, message: value.message, task: value.task, messages: value.messages, copies: value.copies };
 }
 
-/** The line `board redact` prints. */
+/** The line `alto inbox redact` prints. */
 export function redactedText(r: Redacted): string {
   const where = r.place === TRIAGE_LANE ? `your session's thread${r.session ? ` (${r.session})` : ""}` : `${r.task ?? "the inbox"} on ${r.place}`;
   return `Took the secret out of ${r.message} in ${where}: ${r.messages === 1 ? "1 message" : `${r.messages} messages`}, ${r.copies === 1 ? "1 copy" : `${r.copies} copies`} in all now read [redacted].`;

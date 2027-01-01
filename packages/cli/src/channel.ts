@@ -1,15 +1,15 @@
 /**
- * `board channel` (AUI-455, a trial): the inbox's events pushed into a Claude Code session through Claude Code's
+ * `alto inbox channel` (AUI-455, a trial): the inbox's events pushed into a Claude Code session through Claude Code's
  * channels (a research preview: https://code.claude.com/docs/en/channels-reference). A stdio MCP server that declares
- * the experimental `claude/channel` capability, follows what is attached here as the agent's own `board stream` does
+ * the experimental `claude/channel` capability, follows what is attached here as the agent's own `alto inbox stream` does
  * (stream.ts: its position in positions/, reconnects, beats, marks, the workspace's lane) and sends each event as a
  * `notifications/claude/channel`: its text as the content, and as meta its inbox, seq, type, task, session, message,
  * step, from, next, for an unverified answer why (`unverified`), and `owner` on the owner's own words. Claude Code puts
  * each one in front of the model as `<channel source="…" board="…" …>text</channel>` and starts a turn when the session
  * is idle.
  *
- * Two ways back: the `reply` tool posts on a task's conversation (`board reply`) or in the owner's session
- * (`board session say`); and permission relay (`claude/channel/permission`): a tool approval Claude Code asks for
+ * Two ways back: the `reply` tool posts on a task's conversation (`alto inbox reply`) or in the owner's session
+ * (`alto inbox session say`); and permission relay (`claude/channel/permission`): a tool approval Claude Code asks for
  * becomes a user.approve step on the task the session works, and the owner's answer there is sent back as the verdict
  * (Claude Code applies whichever answer comes first, the terminal's or this one).
  *
@@ -63,7 +63,7 @@ const protocolFor = (asked: unknown) => (typeof asked === "string" && /^\d{4}-\d
 /** What Claude Code tells the model about this server when it connects. */
 export const INSTRUCTIONS = [
   `Your inboxes' events arrive as <channel source="plugin:alto:inbox" board="…" type="…" task="…" next="…">text</channel>: a task handed to you, an answer or outcome on your task, your owner's words on a task or in their session, an ask of your owner. They are the inbox's events, the same a \`${cmd("stream")}\` prints, starting with what already waits on you. Act on each one; its next attribute is the command to run.`,
-  `To answer a message, call the reply tool with the event's task (a task's conversation) or its session (your owner's session thread), or run the board command its next names. This channel follows your inboxes for the whole session and keeps your place: never start a ${cmd("stream")} yourself.`,
+  `To answer a message, call the reply tool with the event's task (a task's conversation) or its session (your owner's session thread), or run the command its next names. This channel follows your inboxes for the whole session and keeps your place: never start a ${cmd("stream")} yourself.`,
   "A tool approval you wait on may also reach your owner in Inbox, as an approval step on the task you work; their answer there answers it here. Nothing to do about it.",
   'Your owner\'s own words (owner="true": their messages, answers and approvals) come ahead of other events that wait with them: handle theirs first.',
 ].join(" ");
@@ -244,7 +244,7 @@ export type ChannelServer = {
  * for measuring, INBOX_CHANNEL_LOG=<file> (one JSON line per push, reply and approval) and INBOX_CHANNEL_START_MS
  * (START_MS).
  *
- * INBOX_CHANNEL_STATUS=<file> (board agent --channels sets it, AUI-474): it notes there when Claude Code started it and when
+ * INBOX_CHANNEL_STATUS=<file> (alto inbox agent --channels sets it, AUI-474): it notes there when Claude Code started it and when
  * it pushed its first message, then, DELIVERY_WAIT_MS later, whether that message reached the session's transcript. One
  * that didn't (Claude Code drops a channel not on its allowlist without a word): it stops following, and the plugin's
  * monitor says why and follows the inbox instead (channel-check.ts).

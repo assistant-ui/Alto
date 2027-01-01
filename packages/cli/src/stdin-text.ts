@@ -1,6 +1,6 @@
 /**
- * `-` in place of a text is that text read from stdin: `board note KEY - < note.txt`, `board step done KEY 2 --result -`,
- * `board reply KEY -`, `board session say -`. So a long text, or one with quotes, never has to pass through a shell's
+ * `-` in place of a text is that text read from stdin: `alto inbox note KEY - < note.txt`, `alto inbox step done KEY 2 --result -`,
+ * `alto inbox reply KEY -`, `alto inbox session say -`. So a long text, or one with quotes, never has to pass through a shell's
  * quoting. One trailing line break is dropped (a file's, an `echo`'s). Empty stdin is refused before anything is sent:
  * a pipe that carried nothing (the command before it failed) never writes an empty note or a "-".
  *

@@ -6,13 +6,13 @@
  * One whose tab the owner closed (AUI-485: `closedAt`) is still open, so still one of them: a message you write there
  * opens its tab again (AUI-536), as his own reopening does.
  *
- *   board session                       the open one: title, its tasks and its thread
- *   board session start|say|rename|doc|attach|detach|reopen|end   the workspace's own tools (mcp/board-app.ts)
- *   board session list                  the latest sessions
- *   board add '<title>' --message <id>  a task started from one of his session messages, citing it (cli.ts addFromSession);
+ *   alto inbox session                       the open one: title, its tasks and its thread
+ *   alto inbox session start|say|rename|doc|attach|detach|reopen|end   the workspace's own tools (mcp/board-app.ts)
+ *   alto inbox session list                  the latest sessions
+ *   alto inbox add '<title>' --message <id>  a task started from one of his session messages, citing it (cli.ts addFromSession);
  *                                       his messages in a session never move to a task (AUI-480)
  *
- * Its news comes on the workspace's lane (`board stream`, `board stream --board TRIAGE`): sessionBrief below.
+ * Its news comes on the workspace's lane (`alto inbox stream`, `alto inbox stream --board TRIAGE`): sessionBrief below.
  */
 import { cmd } from "./edition.ts";
 import type { MessageMode } from "./protocol.ts";
@@ -88,7 +88,7 @@ export const SESSION_AGENT_KINDS: Record<string, string> = { claude: "Claude Cod
 /** The command that answers in a session, under one of its messages when `id` names it: a session event's `next`. */
 const SESSION_SAY = (sid: string, id?: string) => `${cmd("session")} say --session ${sid}${id ? ` --reply-to ${id}` : ""} '<reply>'`;
 
-/** The refusal of a move of one of the owner's session messages (board place): nothing moved. */
+/** The refusal of a move of one of the owner's session messages (alto inbox place): nothing moved. */
 export const STAYS_IN_SESSION = (id: string, sid?: string) =>
   `${id} was sent in your owner's session ${sid ?? "<session id>"}, so it stays there: nothing was moved. ${SESSION_MESSAGE_RULE(id, sid === undefined ? "--session <session id>" : shellFlag("session", sid))}`;
 
@@ -110,7 +110,7 @@ export function citeQuote(m: Pick<SessionMessage, "id" | "text" | "at">, s: Pick
   return `${quoted}\n\nFrom [your message](${at}) in the session ${sessionName(s)}, ${when(m.at)}.`;
 }
 
-/** The session as `board session` prints it. `checks`: each of the owner's messages' signature check (AUI-465). */
+/** The session as `alto inbox session` prints it. `checks`: each of the owner's messages' signature check (AUI-465). */
 export function sessionText(view: SessionView, last = 30, checks?: ReadonlyArray<Check | undefined>): string {
   const s = view.session;
   if (!s) return `No session is open. ${cmd("session")} start ['title'] opens one.`;
@@ -121,7 +121,7 @@ export function sessionText(view: SessionView, last = 30, checks?: ReadonlyArray
   const skipped = view.messages.length - shown.length;
   const thread = shown.map((m, i) => {
     const mode = m.mode ? ` (${m.mode} mode)` : "";
-    // Each file on its own line, as board thread prints a message's: its id is for inbox attachment get.
+    // Each file on its own line, as alto inbox thread prints a message's: its id is for inbox attachment get.
     const files = (m.files ?? []).map((f) => `\n    ${fileLine(f)}`).join("");
     const moved = m.moved ? `  → moved to ${m.moved.task}${m.moved.decided ? ` (owner: ${m.moved.decided.choice})` : ""}` : "";
     const came = m.from ? ` (moved from ${m.from.task ?? `${m.from.board}'s Triage`})` : "";
@@ -168,7 +168,7 @@ export function severalOpen(open: readonly OpenSession[], again: string): { mess
 
 
 /**
- * A session's news as `board stream` hands it to the owner's agent: the owner's messages whole (where to answer), a
+ * A session's news as `alto inbox stream` hands it to the owner's agent: the owner's messages whole (where to answer), a
  * start and the end. The agent's own doing is no news.
  * `me`: the agent reading (AUI-439): a row for another of his agents is none of its news; his pick of the agent that
  * answers is news to the one picked and to the one it left.

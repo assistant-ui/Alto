@@ -1,12 +1,11 @@
 # alto (CLI)
 
 The Alto CLI (`alto`, package `alto-cli`) attaches a coding agent to Alto apps, starting with Inbox. It runs
-Claude Code, Codex and Antigravity's CLI (`alto agent [--claude | --codex | --antigravity]`, `alto board codex`,
-`alto board antigravity`). Only Claude Code gets the plugin, so only it gets permission prompts in Inbox and the
+Claude Code, Codex and Antigravity's CLI (`alto agent [--claude | --codex | --antigravity]`, `alto inbox codex`,
+`alto inbox antigravity`). Only Claude Code gets the plugin, so only it gets permission prompts in Inbox and the
 inbox check before a session stops.
 
-Its Inbox commands are `alto board <command>`: Inbox's tools over MCP (below, "Other apps"), and the Inbox module for what isn't a tool yet; the `board` shim runs the same (below, "Inbox
-module"). The commands every app shares (sign-in, attach, the
+Its Inbox commands are `alto inbox <command>`: Inbox's tools over MCP (below, "Other apps"), and the Inbox module for what isn't a tool yet. The commands every app shares (sign-in, attach, the
 stream, the hooks, pairing, presence, names, updates) are `alto <command>`, and each runs in the Inbox module, since
 Inbox is the one app with events and hooks here (`src/edition.ts` names them).
 
@@ -82,7 +81,7 @@ with a file's bytes (an embedded resource) is written to disk (`--out`, `--force
 PDF, CSV or zip keeps its name and any other file is saved as `file`, with its ending where it is a text's or a document's
 (`src/file-name.ts`).
 
-`alto board` is Inbox's tools this way: your workspace (attached by `alto board workspace attach`, or found by
+`alto inbox` is Inbox's tools this way: your workspace (attached by `alto inbox workspace attach`, or found by
 `alto attach`) at `<workspace>/mcp`, and each inbox it links at `<board>/mcp`; with no workspace, the inboxes attached
 here (`src/mcp/board-app.ts`). A command that isn't a tool yet, and every command while the inboxes serve no MCP, runs in the
 Inbox module as before.
@@ -132,7 +131,7 @@ tool.
 The hooks decide what to do on this machine, from the session's state in `sessions/` (its pending sub-agent launches,
 runs, beats and Stop holds) and the harness's transcripts, then make each inbox call as that inbox's MCP tool: the
 agent's own (`agent.register`, `.beat`, `.idle`, `.gone`), the agent inbox, and the hook tools (`hook.register`,
-`hook.run`, `hook.outcomes`, …, which `alto board` doesn't list). An inbox from before them gets the REST call.
+`hook.run`, `hook.outcomes`, …, which `alto inbox` doesn't list). An inbox from before them gets the REST call.
 
 ## Restarts
 
@@ -157,11 +156,11 @@ again from the site's URL (above, Install).
 
 ## The Inbox module
 
-The Inbox module (`alto board …`, and the top-level commands `src/edition.ts` names) is Inbox's commands: this
+The Inbox module (`alto inbox …`, and the top-level commands `src/edition.ts` names) is Inbox's commands: this
 package is where they are changed. `docs/contract.md` says what it needs from an inbox. `src/pasted.ts` comes from assistant-ui/inbox: it is the Inbox engine's, taken at one commit of inbox's main by
 `pnpm -C packages/cli sync:pasted <an inbox checkout>` (`pasted.json` records it, and the pre-push hook refuses an edit
 made here). A line the code prints names an Inbox command through `cmd()` (`src/edition.ts`): `cmd("log")` prints as
-`alto board log`. The pre-push check takes command names from the cases in `src/cli.ts`, calls to `cmd()` under `src`,
+`alto inbox log`. The pre-push check takes command names from the cases in `src/cli.ts`, calls to `cmd()` under `src`,
 and its own list of the inboxes' tools. Run `node scripts/checks/cli-hints.mjs --fix` from the repo root
 to rewrite bare commands in hints.
 

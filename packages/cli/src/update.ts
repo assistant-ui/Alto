@@ -1,7 +1,7 @@
 /**
  * Whether this CLI is current enough for an inbox. It says the CLI contract it speaks on every request
  * (x-board-cli-contract, protocol.ts CLI_CONTRACT); an inbox refuses one below its own with 426 update-required, which
- * prints one line with the command that updates this CLI, and `board stream` waits for the CLI on disk to speak the
+ * prints one line with the command that updates this CLI, and `alto inbox stream` waits for the CLI on disk to speak the
  * inbox's contract, then starts again as it. Nothing else refuses a CLI. It updates itself from the Alto site (self-update.ts).
  */
 import { existsSync, readFileSync } from "node:fs";
@@ -55,7 +55,7 @@ export function installOf(cliDir = CLI_DIR, platform: NodeJS.Platform = process.
   return basename(dirname(modules)) === "lib" ? { kind: "npm", prefix: dirname(dirname(modules)) } : { kind: "other" };
 }
 
-/** ALTO_AUTO_UPDATE=0 (or off, false, no): this CLI doesn't update itself. `board update` still does, when asked. */
+/** ALTO_AUTO_UPDATE=0 (or off, false, no): this CLI doesn't update itself. `alto inbox update` still does, when asked. */
 export const autoUpdateOff = (env: NodeJS.ProcessEnv = process.env) => /^(0|off|false|no)$/i.test(env.ALTO_AUTO_UPDATE?.trim() ?? "");
 
 /**

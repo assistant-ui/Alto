@@ -1,6 +1,6 @@
 /**
- * `board stream`: the events lane of every attached inbox as lines an agent follows. The inbox plugin's monitor runs it
- * for the whole of a Claude Code session (`board codex` for a Codex one); an agent starts one itself only as `board connect` says (its Monitor on `board stream --for 29m`, connect.ts).
+ * `alto inbox stream`: the events lane of every attached inbox as lines an agent follows. The inbox plugin's monitor runs it
+ * for the whole of a Claude Code session (`alto inbox codex` for a Codex one); an agent starts one itself only as `alto inbox connect` says (its Monitor on `alto inbox stream --for 29m`, connect.ts).
  * One JSON array of events per line, batched for 200 ms, each line under 500 characters, and nothing else (no start
  * line). The client owns its position (positions/, per inbox and agent: a named agent's outlives its sessions): it
  * resumes from where this agent last read, and reconnects silently, whatever the inbox answered: a lane down for
@@ -10,10 +10,10 @@
  *
  * `attached`: the agent's own stream (the plugin's monitor, started with the session) follows what is attached here as
  * it changes, read again every WATCH_MS: an inbox or the workspace attached after it started is followed from then on,
- * one detached is let go, and with nothing attached yet it waits (AUI-436: a session started before `board attach`
+ * one detached is let go, and with nothing attached yet it waits (AUI-436: a session started before `alto inbox attach`
  * heard nothing, and the stream its agent then ran in a background shell read its owner's next message for no one).
  * Its connection is its agent's presence (AUI-447, presence.ts): open, the agent is connected; closed 20 s with none
- * open again, the inbox and the workspace count it gone. After `board leave` it lets every lane go, and so it does while
+ * open again, the inbox and the workspace count it gone. After `alto inbox leave` it lets every lane go, and so it does while
  * its session is off the inbox (`joined`: a join by itself whose reason is gone, AUI-767).
  *
  * `open`: the agent's own stream starts with what already waits on it (AUI-451; Simon: "that shouldn't be a thing that
@@ -46,7 +46,7 @@ import { printable } from "./printable.ts";
 import { shellWord } from "./shell.ts";
 
 const DEBOUNCE_MS = 200;
-/** A reader's own ping (`board ping`): proof it hears the lane, never news for an agent. */
+/** A reader's own ping (`alto inbox ping`): proof it hears the lane, never news for an agent. */
 const PING = "lane.ping";
 /**
  * How long one connection to a lane lives before the stream opens a new one from its last seq (client.ts follow): a
@@ -108,7 +108,7 @@ const READS_AT_ONCE = 8;
 type Reads = Pick<BoardClient, "task" | "conversation">;
 
 /**
- * An inbox's tasks and conversations, READS_AT_ONCE at a time: a lane can bring thousands of events at once (`board
+ * An inbox's tasks and conversations, READS_AT_ONCE at a time: a lane can bring thousands of events at once (`alto inbox
  * events --since 0`, a stream that was down), and a read for each stopped an inbox (LIFE-4163).
  *
  * `once`: for events that are all here already: each is read once. Else, for a lane that goes on, an event shares a
@@ -213,7 +213,7 @@ function repliesOf(board: Attached, reads: Reads) {
               return s && checkEcho(m, s, key, board.prefix, messages(key));
             },
           })
-        : // One of the owner's agents (nom, to its builders): posted by a board CLI on this machine, else the inbox's word.
+        : // One of the owner's agents (nom, to its builders): posted by a CLI on this machine, else the inbox's word.
           checks && !data.teammate && byAgent(m.by)
           ? checkAgentMessage({ ...m, task: key }, board.prefix)
           : undefined;
@@ -511,7 +511,7 @@ export async function stream(
                 // The highest seq heard: a row that came late (below one heard already) never moves the position back.
                 const seq = typeof from === "number" ? Math.max(from, place) : place;
                 from = seq;
-                // A ping (board ping) is for the reader that keeps its own position (--json): an agent's lines leave it out.
+                // A ping (alto inbox ping) is for the reader that keeps its own position (--json): an agent's lines leave it out.
                 if (!options.json && row.type === PING) {
                   reached.set(board.prefix, { seq, key });
                   timer ??= setTimeout(flush, DEBOUNCE_MS);
@@ -602,7 +602,7 @@ export async function stream(
     const { agent, session } = board.client.identity;
     if (!agent || board.prefix === TRIAGE_LANE) return;
     const state = session ? sessionState(session) : undefined;
-    // It said goodbye (`board leave`): no beat brings it back.
+    // It said goodbye (`alto inbox leave`): no beat brings it back.
     if (state?.leftAt) return;
     const waiting = state?.waiting === true;
     void board.client.command("agent.beat", { agent, ...(waiting && { waiting }) }).catch(() => {});
@@ -618,7 +618,7 @@ export async function stream(
   const sync = () => {
     let now: Attached[];
     try {
-      // A session that said goodbye (`board leave`, AUI-447) lets every lane go: it hears and beats no more, until it
+      // A session that said goodbye (`alto inbox leave`, AUI-447) lets every lane go: it hears and beats no more, until it
       // registers again.
       const left = !!mine && !!sessionState(mine)?.leftAt;
       now = options.joined && !options.joined() ? [] : options.attached ? (left ? [] : lanesOf(options.attached())) : given;
@@ -674,7 +674,7 @@ export async function stream(
 /**
  * What is new for this agent on the given inboxes, waiting up to `waitMs` for the first event. Moves the stored position.
  * `triage`: its owner's workspace lane too (their session's messages), read from its own position
- * as `board stream` reads it (`since` is a seq of an inbox's lane, never of this one). `later`: the position moves are
+ * as `alto inbox stream` reads it (`since` is a seq of an inbox's lane, never of this one). `later`: the position moves are
  * put there instead, for a caller that hands the events on first (the Stop hook) and then moves them.
  * `failed`: each lane that couldn't be read (refused, signed out, unreachable), with why; the others' events still come.
  */
@@ -721,7 +721,7 @@ type LaneFailure = { board: string; error: string };
 /** Why a lane couldn't be read, in one line: the inbox's refusal with its status, a sign-out, or the error. */
 const failureText = (error: unknown): string => (error instanceof Refused ? `${error.status}: ${error.message}` : error instanceof SignedOut ? error.message : error instanceof Error ? error.message : String(error));
 
-/** The workspace lane's news for newEvents: each new session event, as `board stream` briefs it. */
+/** The workspace lane's news for newEvents: each new session event, as `alto inbox stream` briefs it. */
 async function triageNews(
   triage: TriageClient,
   waitMs: number,

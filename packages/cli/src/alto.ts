@@ -1,8 +1,7 @@
 /**
  * `alto`: the Alto CLI's front door (README.md). The commands every app shares are the CLI's own; an app's
- * commands go by the app's command name: `alto board …` is Inbox's tools over MCP through your workspace
- * (mcp/board-app.ts), and what isn't a tool yet runs in its built-in module (cli.ts, the Board CLI's commands as they were),
- * which the `board` shim also runs; `alto <command> …` of a file attached here on MCP calls its tools
+ * commands go by the app's command name: `alto inbox …` is Inbox's tools over MCP through your workspace
+ * (mcp/board-app.ts), and what isn't a tool yet runs in its built-in module (cli.ts); `alto <command> …` of a file attached here on MCP calls its tools
  * (surface.ts, mcp/app.ts).
  *
  * The first command on a machine that ran the Board CLI copies its config folder (setup.ts migrateConfig).
@@ -56,7 +55,7 @@ Every command:
                                   only attaches.
 ${groupHelp("files")}
   … --re <item>                   On any command: the write handles that item (the inbox marks it handled).
-  alto detach <name>              Let a file go (an inbox: alto board detach <PREFIX>).
+  alto detach <name>              Let a file go (an inbox: alto inbox detach <PREFIX>).
   alto <name> [--help]            The tools of the file attached as <name>, with their arguments.
   alto <name> <tool words> [<args>] [--<arg> <value>] … [--json]
                                   Call one (step.done is alto <name> step done): positionals and flags from its
@@ -67,11 +66,6 @@ ${groupHelp("files")}
   alto setup --codex [--codex-home <dir>] | --antigravity
                                   Put the Alto plugin in Codex (on, its hooks trusted, as Codex's /hooks would) or
                                   in Antigravity (on), so their sessions follow your inboxes too.
-  alto board [<tool> …]           Inbox's tools, in every inbox your workspace links: a task key names its inbox
-                                  (alto board show AUI-12), --board <PREFIX> names one, tasks lists them all.
-                                  alto board help lists the commands that aren't tools yet too (stream, hook,
-                                  session, thread, …). board <command> runs the same where setup added it,
-                                  and so does alto inbox <command> (alto inbox alone lists what waits on you).
   alto login [<url>] | logout [<url>] | whoami [<url>]
                                   Sign in with a file's host (without a URL: each attached inbox's). Without a URL,
                                   logout and whoami cover every app sign-in kept here; alto host logout ends the
@@ -79,10 +73,10 @@ ${groupHelp("files")}
 ${groupHelp("hosts")}
   alto stream                     The attached inboxes' events, as the plugin's monitor runs it.
   alto events | ping | hook <Event> | skill | connect | rename '<name>' | leave
-                                  Inbox's commands of these names (alto board help describes each).
+                                  Inbox's commands of these names (alto inbox help describes each).
   alto pair <code>                Print the command that pairs your device (by the code its Inbox page shows) with
                                   this machine.
-  alto devices [remove <code>]    The devices paired with this machine (alto board help says more).
+  alto devices [remove <code>]    The devices paired with this machine (alto inbox help says more).
   alto agent [--claude | --codex | --antigravity] [--channels] [<agent arguments>]
                                   A coding agent in the inbox: Claude Code with the Alto plugin for that run, Codex or
                                   Antigravity's CLI (in a terminal with no flag, it asks which). --channels (Claude
@@ -153,16 +147,19 @@ export async function alto(given: string[], io: Out = std): Promise<number> {
     io.err((error as Error).message);
     return 2;
   }
-  // `alto inbox <command>` is `alto board <command>` by the app's new name. Alone, or with flags, it is what waits.
-  if (argv[0] === "inbox" && argv[1] && !argv[1].startsWith("-")) argv = ["board", ...argv.slice(1)];
   const [command = "help", ...rest] = argv;
   if (copied && command !== "hook" && command !== "stream" && command !== "monitor") io.err(`alto: copied the old board CLI's settings from ${copied} (it stays as it was).`);
   // `alto <command> --help` prints that command's part of the help and runs nothing: agents probe with it. An attached
-  // file's name (its tools) and alto board answer --help themselves. alto agent passes its arguments on to the coding
+  // file's name (its tools) and a command of alto inbox answer --help themselves. alto agent passes its arguments on to the coding
   // agent, so only its first one asks this. A -h after -- is an argument, not a question.
   const flags = rest.includes("--") ? rest.slice(0, rest.indexOf("--")) : rest;
   const asks = command === "agent" ? rest[0] === "--help" || rest[0] === "-h" : flags.includes("--help") || flags.includes("-h");
-  const local = COMMANDS.get(command);
+  // `alto inbox <command>` is Inbox's (boardCommand below); alone, or with flags, it is what waits on this agent.
+  const local = command === "inbox" && rest[0] && !rest[0].startsWith("-") ? undefined : COMMANDS.get(command);
+  if (asks && local && command === "inbox") {
+    io.out(`${helpFor(command)}\n`);
+    return boardCommand(["--help"], io);
+  }
   if (asks && ((local && !("hidden" in local)) || command === "setup" || OWN.has(command))) {
     io.out(helpFor(local && "alias" in local ? local.alias : command));
     return 0;
@@ -232,7 +229,7 @@ export async function alto(given: string[], io: Out = std): Promise<number> {
     return 1;
   }
   if (!OWN.has(command)) {
-    io.err(`alto: unknown command ${JSON.stringify(command).slice(0, 80)}. An app's commands go by its name (alto board ${shellWord(command)} …). alto help lists the rest.`);
+    io.err(`alto: unknown command ${JSON.stringify(command).slice(0, 80)}. An app's commands go by its name (alto inbox ${shellWord(command)} …). alto help lists the rest.`);
     return 2;
   }
   return afterAttach(await board(argv, io), io, command);

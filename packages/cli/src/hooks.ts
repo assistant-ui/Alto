@@ -1,11 +1,11 @@
 /**
- * `board hook <Event>`: what the Claude Code, Codex and Antigravity plugins' hooks call, with the hook's JSON on stdin. One call per
+ * `alto inbox hook <Event>`: what the Claude Code, Codex and Antigravity plugins' hooks call, with the hook's JSON on stdin. One call per
  * hook. A hook never fails its harness: every error is swallowed and the exit code is 0, with two deliberate exceptions:
  * `Stop` answers a block decision while outcomes on the agent's tasks are unhandled.
  *
  * The plugins call it through pluginHook: a session that hasn't joined (join.ts, AUI-489) is dormant, and every hook
  * does nothing for it (its SessionStart only notes, on this machine, that the plugin runs there). Everything below is a
- * joined session's: `board connect`, the plugin's skill, `board agent`, a named agent, a standing agent's folder.
+ * joined session's: `alto inbox connect`, the plugin's skill, `alto inbox agent`, a named agent, a standing agent's folder.
  *
  * - SessionStart: registers the session as an agent on every attached inbox; prints the guide and any adoption offers
  *   as context (again after a compact). The agent's open tasks come as its stream's first events (stream.ts `open`);
@@ -13,13 +13,13 @@
  *   prompts, apps/inbox/src/prompts.ts), joined across them (prompts.ts joinParts), and so are the other hooks' words,
  *   kept in the session's state from its start (textsOf); an inbox that doesn't answer leaves this CLI's own copy of the
  *   guide (prompts.ts GUIDE).
- * - UserPromptSubmit, PostToolUse: an inbox attached after the session started (`board attach` as the last step of a
+ * - UserPromptSubmit, PostToolUse: an inbox attached after the session started (`alto inbox attach` as the last step of a
  *   setup) registers it there too, as its start would have (unregistered; AUI-436); a prompt carries that start's guide.
  * - SessionStart, for a new session agent: a random friendly name, icon and colour, apart from its owner's other agents
  *   (names.ts, AUI-447), kept in its state for every inbox.
  * - SessionEnd: its goodbye, `agent.gone` (reason `exit`) on its inboxes and its owner's workspace: it disconnects at once
- *   (presence.ts). `board agent` says it too once Claude Code exits, for an end this hook didn't see; a crash is found by
- *   its stream closing. After `board leave` (`leftAt`) every hook but SessionStart and SessionEnd does nothing.
+ *   (presence.ts). `alto inbox agent` says it too once Claude Code exits, for an end this hook didn't see; a crash is found by
+ *   its stream closing. After `alto inbox leave` (`leftAt`) every hook but SessionStart and SessionEnd does nothing.
  * - PreToolUse (Agent), SubagentStart, PostToolUse (Agent), SubagentStop: every sub-agent of a running agent is
  *   accounted for, a run on a task of an attached inbox (any inbox: LIFE-n, AUI-n). The plugin owns this; the inbox's
  *   Bosun doesn't check it. A sub-agent's run goes on the step its brief is for (launchTask); a brief that names no task
@@ -35,7 +35,7 @@
  *   Completed) never reopens it: it leaves a note there in place of a step and a run (runs.ts bindRun, AUI-714).
  *   A sub-agent launched by an agent that has a run on the same task (a builder's Explore) is that run's work, not a
  *   run of its own (AUI-719): it opens none, its tool calls beat its launcher's run, and a launch of its own that names
- *   no task takes that run's. So one agent's work on a task is one run, and `board run beat KEY` needs no --run for it.
+ *   no task takes that run's. So one agent's work on a task is one run, and `alto inbox run beat KEY` needs no --run for it.
  *   A SubagentStop while the sub-agent's own background work still runs (it ended its turn to wait on it) keeps the run
  *   going; the run ends at a stop with none left (./background.ts).
  * - UserPromptSubmit with a "Card: KEY" line (or "Board card: KEY"): the session's own run on that task, until the
@@ -46,8 +46,8 @@
  *   beating (its harness crashed) is flagged by the inbox after 30 minutes of silence.
  * - Stop: `agent.idle`. For a session that hears the inbox only as its turns end (the Codex plugin), its new events
  *   (its inboxes' and its owner's workspace's) held as the stop's reason, read as its own agent, unless a stream of its
- *   own runs (`board codex`'s, listening.ts).
- * - Events reach a Claude Code session only through the plugin's monitor (`board stream`, for the session's whole life).
+ *   own runs (`alto inbox codex`'s, listening.ts).
+ * - Events reach a Claude Code session only through the plugin's monitor (`alto inbox stream`, for the session's whole life).
  *   No hook tells an agent to start or restart a stream: a harness that doesn't run plugin monitors (T3 Code) gets no
  *   events while idle (README, "How events reach a session").
  * - Notification, PermissionRequest: presence "waiting on you".
@@ -118,7 +118,7 @@ export type HookFields = {
   seen?: string[];
   /** The sub-agents that work within another agent's run on their task, by id: the agent whose run it is (AUI-719). */
   within?: Record<string, string>;
-  /** Runs bound by hand (`board run start --run <id>`) to the sub-agents this session started, by agent, as last looked. */
+  /** Runs bound by hand (`alto inbox run start --run <id>`) to the sub-agents this session started, by agent, as last looked. */
   handRuns?: { at: number; runs: Record<string, RunRef[]> };
   /** How its events reach it, as its SessionStart said. */
   wake?: Wake;
@@ -288,7 +288,7 @@ export async function hook(event: string, input: HookInput, options: HookOptions
     boards = attached({ agent, session });
   };
 
-  // After its goodbye (`board leave`, AUI-447) a session is quiet: no beats, runs or late registrations, nothing it is
+  // After its goodbye (`alto inbox leave`, AUI-447) a session is quiet: no beats, runs or late registrations, nothing it is
   // woken with. Its start registers it again; its end only tidies up.
   if (state?.leftAt && event !== "SessionStart" && event !== "SessionEnd") return { code: 0 };
 
@@ -350,7 +350,7 @@ export async function hook(event: string, input: HookInput, options: HookOptions
       return { code: 0 };
     }
     case "PostToolUse": {
-      // An inbox attached during the session (its own `board attach`): it is on it from this tool use on.
+      // An inbox attached during the session (its own `alto inbox attach`): it is on it from this tool use on.
       if (unregistered(state, boards).length) {
         await register(session, state, unregistered(state, boards), cwd, harness, options, true);
         reread();
@@ -514,7 +514,7 @@ async function outcomesOn(board: Attached, agent: string): Promise<{ outcomes: {
 
 /**
  * The attached inboxes a session hasn't registered on yet (AUI-436): every one when no inbox took it (its start found
- * none attached, as when its owner runs `board attach` after starting it), else those attached after it registered.
+ * none attached, as when its owner runs `alto inbox attach` after starting it), else those attached after it registered.
  * Each is tried at its next prompt or tool use; a state from before `boards` counts as having tried them all.
  */
 function unregistered(state: SessionState | undefined, boards: Attached[]): Attached[] {
@@ -561,12 +561,12 @@ export async function registerWith(board: Attached, id: string, session: string 
 }
 
 /**
- * Registers the session as an agent on `boards` (its SessionStart, a late registration, `board connect`) and keeps
+ * Registers the session as an agent on `boards` (its SessionStart, a late registration, `alto inbox connect`) and keeps
  * what it is in its state; answers its start's context (the guide, its tasks), or nothing when no inbox took it. A
  * first registration reads each lane from here on (its owner's workspace too), so what they write before its first
  * look still reaches it. Late (an inbox attached during the session): its next beat is due at once, so what its owner
  * wrote while no agent of theirs listened comes to it now. `start`: how that is said from what the inboxes served
- * (startOf, unless `board connect` says it its own way).
+ * (startOf, unless `alto inbox connect` says it its own way).
  */
 export async function register(session: string, state: SessionState | undefined, boards: Attached[], cwd: string, harness: Harness, options: { wake?: Wake; env?: NodeJS.ProcessEnv; start?: (served: (Served | undefined)[]) => string }, late = false): Promise<string | undefined> {
   // A standing agent's folder is the one the session started in (join.ts startedIn), wherever it is now.
@@ -589,11 +589,11 @@ export async function register(session: string, state: SessionState | undefined,
   if (!first) return undefined;
   const hooks = registered.find((r) => r.served)?.served?.hooks;
   // Its owner's workspace too (their session): a first registration reads that lane from here on, so
-  // what they write before its first look (board stream, inbox events, the Stop hook) still reaches it.
+  // what they write before its first look (alto inbox stream, inbox events, the Stop hook) still reaches it.
   const triage = triageClient({ agent: id, session });
   if (triage && position(TRIAGE_LANE, id) === undefined) await newEvents([], { waitMs: 0, triage });
   const tried = [...new Set([...(state?.boards ?? []), ...boards.map((b) => b.prefix)])];
-  // Registered again after a goodbye (`board leave`, then a resume): here again (no leftAt). Its `board agent`, for its goodbye.
+  // Registered again after a goodbye (`alto inbox leave`, then a resume): here again (no leftAt). Its `alto inbox agent`, for its goodbye.
   const launch = options.env?.BOARD_LAUNCH ?? process.env.BOARD_LAUNCH ?? state?.launch;
   // The hooks' words as the first inbox that answered serves them, kept until its next start; none answered: the
   // ones kept before, if any (textsOf asks again when a hook needs them).
@@ -602,7 +602,7 @@ export async function register(session: string, state: SessionState | undefined,
     return { ...was, agent: first.id, name: first.name, kind: first.kind, harness, ...(first.bosun && { bosun: true as const }), ...(look && { icon: look.icon, color: look.color }), ...(launch && { launch }), lastBeatAt: late ? 0 : Date.now(), waiting: false, wake, boards: tried, ...(hooks && { prompts: hooks }) };
   });
   // A session on an inbox has joined (join.ts, AUI-489): its hooks act for it from now on, at its resumes too, by
-  // itself while its reason holds, or for good when it joined by choice (`board connect`, `board codex`; AUI-767).
+  // itself while its reason holds, or for good when it joined by choice (`alto inbox connect`, `alto inbox codex`; AUI-767).
   markJoined(session, autoJoin(options.env ?? process.env, started) ?? "choice");
   // Its start: the guide once and the session on each inbox, as the inboxes serve it, or the CLI's own copy of the guide.
   return (options.start ?? startOf)(registered.map((r) => r.served));
@@ -795,11 +795,11 @@ async function resumeRuns(session: string, state: SessionState, boards: Attached
 }
 
 /**
- * What the plugins' hooks run (`board hook <Event>`, runHook): hook() for a session that has joined (join.ts, AUI-489),
+ * What the plugins' hooks run (`alto inbox hook <Event>`, runHook): hook() for a session that has joined (join.ts, AUI-489),
  * and nothing for a dormant one, which registers nowhere, is told nothing and beats for no agent (one registered before
  * its join lapsed leaves its inboxes first: presence.ts lapse). Its SessionStart notes
  * on this machine that the plugin runs in the session, and when the plugin's monitor starts (`root`: the plugin's folder,
- * CLAUDE_PLUGIN_ROOT), so `board connect` can say how it hears the inbox; its SessionEnd tidies that up. A joined Claude
+ * CLAUDE_PLUGIN_ROOT), so `alto inbox connect` can say how it hears the inbox; its SessionEnd tidies that up. A joined Claude
  * Code session whose plugin starts its monitor with a skill (the installed plugin's `board:connect`) and has no stream
  * running yet is told, in its start and its prompts, to invoke that skill (a named agent's, a standing folder's, a
  * resumed one's).
@@ -841,8 +841,8 @@ export async function pluginHook(event: string, input: HookInput, options: HookO
     tidy();
     return { code: 0 };
   }
-  // Not when another monitor brings the events (BOARD_MONITOR=on, as board agent sets it), a host does (off), or
-  // the board channel (INBOX_CHANNEL=on).
+  // Not when another monitor brings the events (BOARD_MONITOR=on, as alto inbox agent sets it), a host does (off), or
+  // the inbox channel (INBOX_CHANNEL=on).
   const elsewhere = env.BOARD_MONITOR === "on" || env.BOARD_MONITOR === "off" || env.INBOX_CHANNEL === "on";
   const skill = harness === "claude-code" && !elsewhere && loaded?.harness === "claude-code" ? skillOf(loaded.monitor) : undefined;
   const hearing = !!skill && streamAlive([pluginKey(session), session, env.BOARD_AGENT]);
@@ -874,7 +874,7 @@ export async function runHook(event: string, args: Args): Promise<number> {
   try {
     const harness = flag(args, "harness");
     if (harness === "antigravity") return await antigravityHook(event);
-    // `board agent --channels` (AUI-455): its events come through the channel, whatever the plugin's hook says.
+    // `alto inbox agent --channels` (AUI-455): its events come through the channel, whatever the plugin's hook says.
     const wake = process.env.INBOX_CHANNEL === "on" && harness === "claude-code" ? "channel" : flag(args, "wake");
     const result = await pluginHook(event, readStdin(), {
       ...(harness === "claude-code" || harness === "codex" || harness === "other" ? { harness } : {}),
@@ -893,7 +893,7 @@ export async function runHook(event: string, args: Args): Promise<number> {
 /**
  * The Antigravity plugin's hook (antigravity.ts): its input as the board hook it is, run as the plugin's hooks run (a
  * conversation that hasn't joined is dormant), and the answer as Antigravity reads it, JSON always. A conversation's
- * start ends with how it hears the inbox: the listener it starts (`board antigravity listen`), or the one that runs.
+ * start ends with how it hears the inbox: the listener it starts (`alto inbox antigravity listen`), or the one that runs.
  */
 async function antigravityHook(event: string): Promise<number> {
   const mapped = boardHookOf(event, readStdin() as AgyHookInput);

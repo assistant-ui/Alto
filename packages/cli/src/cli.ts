@@ -49,30 +49,30 @@ import { CODE_USAGE, commandText, devicesText, findDevice, pairCommand, pairText
 import { answerOf, byAgent, checkAgentMessage, checkEcho, checkMessage, checkOf, checkSessionMessage, checking, inPerson, pairedKeys, signedFileHash, unverified } from "./trust.ts";
 import { normalCode, sha256 } from "./signing.ts";
 
-/** The package's version (package.json), as `board version` gives it. */
+/** The package's version (package.json), as `alto inbox version` gives it. */
 const VERSION: string = CLI_VERSION;
 
 
-export const HELP = `board: read and write an inbox, follow its events, register this session on it.
+export const HELP = `alto inbox: read and write an inbox, follow its events, register this session on it.
 
 Sign-in and inboxes
-  board login [<url>] | logout [<url>] | whoami [<url>]  [--board <PREFIX>]
+  alto inbox login [<url>] | logout [<url>] | whoami [<url>]  [--board <PREFIX>]
                                    Sign in with an inbox's host (the URL names it). Without one, every sign-in kept
                                    here: each attached inbox's host, and each other host or app (on a personal host)
                                    signed in here; login then only those with no sign-in yet. --board: that inbox's
                                    host alone. whoami: who you are on each.
-  board attach <url> [--name <name> --prefix <PREFIX>] [--routing-template personal|assistant-ui] [--pair <code>]
+  alto inbox attach <url> [--name <name> --prefix <PREFIX>] [--routing-template personal|assistant-ui] [--pair <code>]
                                    Attach an inbox (the URL is in its "Connect an agent" dialog), or by its file's
                                    address in Alto (https://<host>/<handle>/<folders>/<name>), or its page's URL
                                    from the address bar (https://<host>/a/<app>/<id>). A new inbox is set up
                                    with --name and --prefix. Signs you in first when needed. Your own workspace (its
                                    sessions) comes too, where the host lists one and none is attached here.
-                                   --pair <code>: finds the device that showed it, as board pair does (the Connect
+                                   --pair <code>: finds the device that showed it, as alto inbox pair does (the Connect
                                    dialog puts its own device's code here).
-  board boards [--json]             The inboxes attached here, by prefix and name (--json: each one's URL too, the
+  alto inbox boards [--json]        The inboxes attached here, by prefix and name (--json: each one's URL too, the
                                    inbox's own, which a rename or a move of its file doesn't change).
-  board detach <PREFIX>
-  board pair <code> [--name <name>]
+  alto inbox detach <PREFIX>
+  alto inbox pair <code> [--name <name>]
                                    Finds one of your devices by the code its Inbox page shows (the menu, This device)
                                    and prints the command that pairs it with this machine: sudo <node>
                                    <harness-launcher's bin.js> run pair <code> --key <key> --name <name>, by absolute
@@ -80,7 +80,7 @@ Sign-in and inboxes
                                    From then on your words reach your agent as yours only when a device paired here
                                    signed them; any other message the inbox says is yours is marked unverified. The
                                    key comes from your inboxes and is shown only when it hashes to the code.
-  board devices [remove <code>] [--json]
+  alto inbox devices [remove <code>] [--json]
                                    The devices paired here (harness-launcher's /etc/harness-launcher/paired-keys.json,
                                    or harnessd's /etc/harnessd/paired-keys.json while that isn't there), each with its
                                    code; remove: prints the command, with sudo, that unpairs one no longer trusted
@@ -88,48 +88,48 @@ Sign-in and inboxes
   (The inbox's own commands below: its setup, name, members, routing rule and lanes.)
 
 Read (and the inbox's own commands below: its tasks, a task, its log, presence, Bosun's alerts)
-  board thread <KEY> [--board <PREFIX>] [--json]
+  alto inbox thread <KEY> [--board <PREFIX>] [--json]
                                    A task's conversation (TRIAGE: the inbox's Triage), each message with its id, author,
-                                   time, whole text and files (their ids, for board attachment get). Your owner's words
+                                   time, whole text and files (their ids, for alto inbox attachment get). Your owner's words
                                    are checked here against the devices paired here: one no paired device signed says
                                    it is unverified.
-  board triage [--board <PREFIX>] [--json]
+  alto inbox triage [--board <PREFIX>] [--json]
                                    The messages still in every attached inbox's Triage, oldest first: inbox, id, time,
                                    author, first line. An inbox that can't be read says why; the others still list.
-                                   board thread TRIAGE --board <PREFIX> has a message whole.
-  board workspace [attach [<url>] | detach | link <PREFIX> | unlink <PREFIX>] [--json]
+                                   alto inbox thread TRIAGE --board <PREFIX> has a message whole.
+  alto inbox workspace [attach [<url>] | detach | link <PREFIX> | unlink <PREFIX>] [--json]
                                    Your workspace: one file that links the inboxes you work across and holds your
                                    sessions. attach: it and every inbox it links, in one step (each inbox signs in as
-                                   board attach does; without a URL, the workspace attached here). link: an attached
+                                   alto inbox attach does; without a URL, the workspace attached here). link: an attached
                                    inbox into it; unlink: out of it (its tasks stay where they are). Alone: its inboxes,
                                    and which are attached here.
-  board dates [list] [--json] | set <name> <YYYY-MM-DD> [--why <text>] | remove <name>
+  alto inbox dates [list] [--json] | set <name> <YYYY-MM-DD> [--why <text>] | remove <name>
                                    Named dates (in your workspace): a day named once ("Back from the trip") that snoozes and
-                                   time waits follow: board snooze <KEY> --until '<name>' (or @<name>; step add|edit
+                                   time waits follow: alto inbox snooze <KEY> --until '<name>' (or @<name>; step add|edit
                                    --until too). set: a new one, or one moved: every open snooze or wait that follows it
                                    in your inboxes moves with it, and each task's agent is asked to check it still holds.
                                    --why: what it is ("an estimate: not booked yet"). remove: what followed it
                                    keeps its time as a plain date.
-  board session [show [<id> | --session <id>] | list] [--json]
+  alto inbox session [show [<id> | --session <id>] | list] [--json]
                                    Your sessions (in your workspace): each a stretch of focused thinking with its own
                                    thread and the tasks it holds from any inbox. Several can be open at once, a tab of
                                    your owner's page each. Its owner's messages there stay there: answer them there, and
-                                   never move them (board place refuses). One that asks for work:
-                                   board add '<title>' --message <its id> --session <id> files the task (the inbox's add
+                                   never move them (alto inbox place refuses). One that asks for work:
+                                   alto inbox add '<title>' --message <its id> --session <id> files the task (the inbox's add
                                    flags as ever), its description opening with their words quoted, when, and a link
                                    back; the session shows your reply under the message, "started <task>", its status
                                    live, and the task joins the session.
                                    Alone: the open one, its tasks and its thread (each message's files with their ids,
-                                   for board attachment get); --session: that one.
+                                   for alto inbox attachment get); --session: that one.
                                    Every command below takes --session <id>, the session it is for (a session.message
                                    event names it). Without it: the one open; with several open it is refused, listing
                                    them, and nothing is written.
                                    Its writes (start, say, rename, doc, attach, detach, reopen, end) are the
-                                   workspace's tools: board session <word> --help describes each. board add puts what
+                                   workspace's tools: alto inbox session <word> --help describes each. alto inbox add puts what
                                    it files in the session --session names, else in your owner's current one: the one he
                                    wrote in last, if within the hour (none: no session). --no-session: none.
-  board attachment get <id> [--out <path>] [--force] | [--temp] [--board <PREFIX> | --board TRIAGE]
-                                   Download a message's file by its id (board thread lists a task's, board session your
+  alto inbox attachment get <id> [--out <path>] [--force] | [--temp] [--board <PREFIX> | --board TRIAGE]
+                                   Download a message's file by its id (alto inbox thread lists a task's, alto inbox session your
                                    session thread's): to its own name here, or to --out (a file, or a folder to put it
                                    in). Its own name stays for a picture, sound, film, PDF, CSV or zip; any other is
                                    saved as "file", with its ending where it is one of those, a text's or a document's.
@@ -140,21 +140,21 @@ Read (and the inbox's own commands below: its tasks, a task, its log, presence, 
                                    your workspace.
 
 Write (and the inbox's own commands below: file, claim, start and finish a task; its steps, phase, ending and fields)
-  board redact <message id> --text-file <path>|- --board <PREFIX>|TRIAGE
+  alto inbox redact <message id> --text-file <path>|- --board <PREFIX>|TRIAGE
                                        A secret pasted into a message by mistake (a token, a sign-in code), taken out
                                        of every copy the inbox keeps (the workspace's, for a session's message): it
                                        reads [redacted] there, in its earlier versions, in replies quoting it, on the
                                        lane and in the logs. The secret comes from the file, or stdin (-), never the
                                        command line, and is never printed. The message stays, marked; its task's log
                                        says a secret went. The inbox's owner, or their own agent. Never undone.
-  board place <message id> <KEY> [--board <PREFIX>]
+  alto inbox place <message id> <KEY> [--board <PREFIX>]
                                        Move a message (with what answers it) into a task's conversation. Its id, author,
                                        time and files go along; "Moved to …" stays where it was. A task of another
                                        attached inbox takes your owner's own message with copies of its files; answers to
                                        it stay. In an inbox others are on too, a voice note goes as its words only: its
-                                       recording stays here, on the "Moved to …" line. For new work, board add first.
-                                       A message of a session isn't placed: it stays there (board add --message cites it).
-  board move <KEY> --to <PREFIX>       Move a task to another attached inbox, whole: there it has its steps (each with
+                                       recording stays here, on the "Moved to …" line. For new work, alto inbox add first.
+                                       A message of a session isn't placed: it stays there (alto inbox add --message cites it).
+  alto inbox move <KEY> --to <PREFIX>  Move a task to another attached inbox, whole: there it has its steps (each with
                                        its age and runs), its log, its conversation (with copies of its files) and its
                                        project; here it is gone, and its key points to the new one (a read or a write of
                                        it says where it went). To an inbox others are on, a voice note goes as its words
@@ -165,17 +165,17 @@ Write (and the inbox's own commands below: file, claim, start and finish a task;
                                        and their Move on the task's page does it. Refused while a step's run is live, or
                                        for an approval the host holds. The same command again finishes a stopped move
                                        and makes nothing twice.
-  board move <KEY> <KEY>… --to <PREFIX>
+  alto inbox move <KEY> <KEY>… --to <PREFIX>
                                        Several at once (at most 30): any other agent asks its person once, one ask
                                        naming them all, whose Move all moves each; a person (or the owner's own agent, as
                                        above) moves each now, and one that fails is reported while the rest still move.
-                                       (Into a phase, board move <KEY> backlog|…, is the inbox's own command.)
+                                       (Into a phase, alto inbox move <KEY> backlog|…, is the inbox's own command.)
 
 Events
-  board stream [--from <seq>|now] [--board <PREFIX>] [--json] [--for <time>]
+  alto inbox stream [--from <seq>|now] [--board <PREFIX>] [--json] [--for <time>]
                                    Follow events: one JSON array per line, nothing else. The inbox plugin's monitor runs
                                    it for the whole session and keeps its place: an agent never starts one itself, but
-                                   as board connect says. With the alto plugin every session's monitor follows the inbox from the session's start. --for 29m (or 90s, 1h): it ends after that long, before a
+                                   as alto inbox connect says. With the alto plugin every session's monitor follows the inbox from the session's start. --for 29m (or 90s, 1h): it ends after that long, before a
                                    watch's limit (Claude Code's Monitor: 30 minutes), and on any other exit too, with a
                                    last line {"kind":"paused"} that says where it stopped and the command that goes on
                                    from there (next). Without --board, --from or --json it follows what is attached here
@@ -185,7 +185,7 @@ Events
                                    with --for it ends at its time too, without the paused line.
                                    A message's line has the message it replies to (replyTo, and its start quoted), the
                                    step it quotes (step: its number, asked: what it asked), its files (files: id,
-                                   name, type, size; open one with board attachment get <id>) and the mode its author
+                                   name, type, size; open one with alto inbox attachment get <id>) and the mode its author
                                    picked (mode: listen, suggest or build; its text starts with what that asks).
                                    With your workspace attached (and no --board or --from), your sessions' messages come
                                    too. --board TRIAGE: your workspace's lane alone (with --from, a seq of it).
@@ -193,25 +193,25 @@ Events
                                    answers, the others followed meanwhile; after 5 minutes a line says so ({"kind":
                                    "down"}, with why), and another when it is back ({"kind": "back"}). Not with --json.
                                    As the plugin's monitor (no --board, --from or --json): with BOARD_MONITOR=off it ends
-                                   at once, and with INBOX_CHANNEL=on (board agent --channels) it waits quietly for the
-                                   session, which hears the inbox through the channel. board monitor: the same.
+                                   at once, and with INBOX_CHANNEL=on (alto inbox agent --channels) it waits quietly for the
+                                   session, which hears the inbox through the channel. alto inbox monitor: the same.
                                    With BOARD_HEARS=off it is a copy: the same rows, and the inbox never counts it as
                                    the agent hearing it (a host's record of the lane while the agent hears it itself).
-  board events [--wait <seconds>] [--since <seq>] [--board <PREFIX>] [--save]
+  alto inbox events [--wait <seconds>] [--since <seq>] [--board <PREFIX>] [--save]
                                    What is new, once: from the agent's saved position (or --since). It leaves the
-                                   position where it is, so a look never moves where board stream goes on from;
+                                   position where it is, so a look never moves where alto inbox stream goes on from;
                                    --save moves it past what it printed (for an agent with no stream running).
                                    With your workspace attached (and no --board or --since), your session's messages
-                                   come too, as in board stream. An inbox that can't be read
+                                   come too, as in alto inbox stream. An inbox that can't be read
                                    (refused, signed out, unreachable) says why on stderr and the command exits 1; the
                                    others' events still print.
-                                   What moves it otherwise: board stream as it goes, the Codex plugin's Stop hook when
+                                   What moves it otherwise: alto inbox stream as it goes, the Codex plugin's Stop hook when
                                    it hands the agent news, and an agent's first registration.
-  board ping [<id>] [--board <PREFIX>]
+  alto inbox ping [<id>] [--board <PREFIX>]
                                    Prove this agent hears an inbox: a ping (lane.ping) on its own events lane, for
-                                   nobody else; prints its seq. Its reader (board stream --json) sees it come back; an
-                                   agent's stream, board events and the hooks leave it out.
-  board mcp-headers [--board <PREFIX>]
+                                   nobody else; prints its seq. Its reader (alto inbox stream --json) sees it come back; an
+                                   agent's stream, alto inbox events and the hooks leave it out.
+  alto inbox mcp-headers [--board <PREFIX>]
                                    The headers that sign in to your workspace's MCP server (<its URL>/api/workspace/mcp),
                                    or with --board to that inbox's (<its URL>/api/board/mcp): your sign-in's bearer,
                                    renewed near its end, as one JSON object; with BOARD_AGENT set, on a host whose
@@ -221,25 +221,25 @@ Events
                                    For a program that keeps its own MCP connection, such as a harness-launcher
                                    server's headersCommand (a session agent's). It
                                    prints a credential: hand it to a program, never to a log or a message.
-  board channel                    A trial (AUI-455): a Claude Code channel server that pushes this agent's events
-                                   into its session, with a reply tool. board agent --channels runs it.
+  alto inbox channel               A trial (AUI-455): a Claude Code channel server that pushes this agent's events
+                                   into its session, with a reply tool. alto inbox agent --channels runs it.
 
 Agents
-  board connect [<url>]            Put the coding agent's session this runs in in the inbox as it runs: no restart, no
-                                   plugin. Its owner pastes into the agent: "Run board connect <url> and follow what
+  alto inbox connect [<url>]       Put the coding agent's session this runs in in the inbox as it runs: no restart, no
+                                   plugin. Its owner pastes into the agent: "Run alto inbox connect <url> and follow what
                                    it prints." It attaches the inbox when the URL isn't attached yet (a sign-in only with
                                    someone at the terminal; in an agent's shell it says what its owner runs), registers
-                                   the session as the plugin does, and prints its start (as board skill) with how it
-                                   hears the inbox: in Claude Code, its Monitor tool on board stream --for 29m, started
-                                   again each time it pauses; in Antigravity, board antigravity listen as a daemon
-                                   command, which wakes it when idle; in Codex and other agents, board events --save at
+                                   the session as the plugin does, and prints its start (as alto inbox skill) with how it
+                                   hears the inbox: in Claude Code, its Monitor tool on alto inbox stream --for 29m, started
+                                   again each time it pauses; in Antigravity, alto inbox antigravity listen as a daemon
+                                   command, which wakes it when idle; in Codex and other agents, alto inbox events --save at
                                    each turn's end (nothing wakes them while idle). Run again, it does the same and keeps a
                                    stream that runs. Permission prompts in Inbox and a session that starts in the
-                                   inbox by itself need the plugin (board agent). It never pairs a device.
+                                   inbox by itself need the plugin (alto inbox agent). It never pairs a device.
                                    With the alto plugin every session is in the inbox from its start, without this:
-                                   its hooks act for it until board leave, and in Claude Code the plugin's monitor
+                                   its hooks act for it until alto inbox leave, and in Claude Code the plugin's monitor
                                    brings the events.
-  board agent [--claude | --codex | --antigravity] [--channels] [--print-command] [<agent arguments>]
+  alto inbox agent [--claude | --codex | --antigravity] [--channels] [--print-command] [<agent arguments>]
                                    A coding agent in your inbox. In a terminal it asks which: Claude Code, Codex or
                                    Antigravity, each marked installed (its version) or not, the last one picked here
                                    first. Claude Code or Codex missing, it offers to install it (npm install -g
@@ -249,29 +249,29 @@ Agents
                                    Claude Code runs with the inbox plugin loaded for that run only (--plugin-dir, the
                                    plugin this CLI ships; never turned on for you or a project), whose own monitor
                                    brings the session the inbox's events from its start; Codex
-                                   runs as board codex runs it, Antigravity as board antigravity runs it. Every other
-                                   argument goes to the agent: board agent -c, board agent
+                                   runs as alto inbox codex runs it, Antigravity as alto inbox antigravity runs it. Every other
+                                   argument goes to the agent: alto inbox agent -c, alto inbox agent
                                    'Fix the login'. --print-command: print the command instead. A prompt that is a
-                                   subcommand below: board agent -- list. Another claude: BOARD_CLAUDE=<path>; codex:
+                                   subcommand below: alto inbox agent -- list. Another claude: BOARD_CLAUDE=<path>; codex:
                                    BOARD_CODEX=<path>; agy: BOARD_ANTIGRAVITY=<path>.
                                    With no inbox attached here it asks for the inbox's URL first and attaches it
-                                   (board attach), and it offers a sign-in an attached inbox's host is missing;
+                                   (alto inbox attach), and it offers a sign-in an attached inbox's host is missing;
                                    outside a terminal it says what to run instead.
                                    --channels (Claude Code, a trial): the inbox's events come through a Claude Code
-                                   channel (board channel) instead of the plugin's monitor; Claude Code asks you to
+                                   channel (alto inbox channel) instead of the plugin's monitor; Claude Code asks you to
                                    confirm the development channel at each start, and not with -p. When this machine's
                                    managed settings allowlist alto@alto and Claude Code has it installed, it's named to
                                    Claude Code's --channels instead: no confirmation, -p too. Claude Code's own --channels goes after a --.
-  board agent register [--name <name>] [--named <id>] [--bosun]   Register this session (the plugin does it at start).
-  board rename '<name>'            This session's agent's name in every attached inbox (a new session gets a random
+  alto inbox agent register [--name <name>] [--named <id>] [--bosun]  Register this session (the plugin does it at start).
+  alto inbox rename '<name>'       This session's agent's name in every attached inbox (a new session gets a random
                                    one), kept for its next sessions.
-  board leave                      This session's agent disconnects now (its owner's sessions go to another agent;
+  alto inbox leave                 This session's agent disconnects now (its owner's sessions go to another agent;
                                    a named one holding no task is out of each inbox), and its hooks and stream go quiet
-                                   until it joins again (board connect).
-  board agent inbox | beat | idle | gone
+                                   until it joins again (alto inbox connect).
+  alto inbox agent inbox | beat | idle | gone
 
 Other
-  board codex [--headless] [--codex-home <dir>] [<codex arguments>]
+  alto inbox codex [--headless] [--codex-home <dir>] [<codex arguments>]
                                    Codex with the inbox's events put into its thread, so an idle Codex agent hears the
                                    inbox (a prototype, beside the plugin, which it doesn't change). It runs codex
                                    app-server on a loopback port behind a fresh token and Codex's TUI on it here,
@@ -281,28 +281,28 @@ Other
                                    writable, the network on so its inbox commands work) and prints what the agent says;
                                    the arguments go to the app server then. docs/codex-integration.md compares it with
                                    the plugin.
-  board antigravity [--headless] [<agy arguments>]
+  alto inbox antigravity [--headless] [<agy arguments>]
                                    Antigravity's CLI (agy) in the inbox, its first prompt telling the agent to start
-                                   board antigravity listen. --headless: no terminal (agy's stream-json mode), for a
+                                   alto inbox antigravity listen. --headless: no terminal (agy's stream-json mode), for a
                                    standing agent; it prints what the agent says and runs until stopped. agy's flags go
                                    after a --. docs/antigravity-integration.md says what Antigravity can and can't do.
-  board antigravity listen         Inside an Antigravity conversation, run by its agent as a background daemon command:
+  alto inbox antigravity listen    Inside an Antigravity conversation, run by its agent as a background daemon command:
                                    puts each of the agent's inbox events into the conversation (agentapi send-message),
                                    waking it when idle. Joins the conversation to the inbox if it hadn't. Ends, with the
                                    agent's goodbye, when Antigravity exits.
-  board update                     The same as alto update: install the Alto CLI the Alto site serves, when it is
+  alto inbox update                The same as alto update: install the Alto CLI the Alto site serves, when it is
                                    newer than this one and a signed release; never an older one.
-  board skill                      What an agent reads as its session starts, as the attached inboxes serve it: for an
+  alto inbox skill                 What an agent reads as its session starts, as the attached inboxes serve it: for an
                                    agent without the inbox plugin (inside a session: that session's own).
-  board hook <Event>               What the plugins' hooks call (hook input on stdin).
+  alto inbox hook <Event>          What the plugins' hooks call (hook input on stdin).
 
 Every command takes --json where it prints an inbox, a task or an answer. A flag a command doesn't take is refused
-with its usage, and nothing is sent. board help lists the inboxes' own commands after these. Each goes to the inbox it
+with its usage, and nothing is sent. alto inbox help lists the inboxes' own commands after these. Each goes to the inbox it
 is for (--board, a key's prefix, or the only one attached), which runs it as you (in an agent's session, as your
-agent). Named no inbox with several attached, one that lists (board tasks) lists each inbox's, and one for a single
+agent). Named no inbox with several attached, one that lists (alto inbox tasks) lists each inbox's, and one for a single
 inbox is refused before anything runs.
 
-A text given as - is read from stdin: board note <KEY> - < note.txt, board step done <KEY> 2 --result -.
+A text given as - is read from stdin: alto inbox note <KEY> - < note.txt, alto inbox step done <KEY> 2 --result -.
 Empty stdin is refused, and nothing is written. A write is safe to wait on: sent again while the inbox
 restarts or the connection drops, it is done once.`;
 
@@ -316,7 +316,7 @@ const std: Out = {
 /**
  * The flags each command takes (`--json` and `--help` go with every one). A flag a command doesn't know is refused with
  * its usage: dropped without a word, it lost what the caller asked for (a reply posted without its file, a step without
- * its dependency) while the command said it worked. `board hook` is left out: a plugin and the CLI update apart, and a
+ * its dependency) while the command said it worked. `alto inbox hook` is left out: a plugin and the CLI update apart, and a
  * hook never fails its harness.
  */
 const FLAGS: Record<string, readonly string[]> = {
@@ -340,7 +340,7 @@ const FLAGS: Record<string, readonly string[]> = {
   "session show": ["id", "session"],
   "session list": [],
   "attachment get": ["out", "force", "temp", "board"],
-  // board move <KEY> --to <PREFIX>: to another inbox (into a phase, board move <KEY> <phase>, is the inbox's).
+  // alto inbox move <KEY> --to <PREFIX>: to another inbox (into a phase, alto inbox move <KEY> <phase>, is the inbox's).
   move: ["board", "to"],
   redact: ["text-file", "board"],
   place: ["board"],
@@ -355,7 +355,7 @@ const FLAGS: Record<string, readonly string[]> = {
   stream: ["from", "board", "quiet", "for"],
   // --monitor: the inbox plugin's skill runs it as it starts the plugin's monitor (AUI-489).
   connect: ["monitor"],
-  // board stream by another name: its flags too.
+  // alto inbox stream by another name: its flags too.
   monitor: ["from", "board", "quiet", "for"],
   events: ["wait", "since", "board", "save"],
   ping: ["board"],
@@ -382,7 +382,7 @@ const DEFAULT_SUB: Record<string, string> = { session: "show", dates: "list" };
 function checkFlags(command: string, given: Args): void {
   if (command === "hook") return;
   const base = ALIASES[command] ?? command;
-  // `board session s_…` is `board session show --session s_…` (bareSession), checked as that.
+  // `alto inbox session s_…` is `alto inbox session show --session s_…` (bareSession), checked as that.
   const args = base === "session" ? bareSession(given) : given;
   const sub = args._[0] ?? DEFAULT_SUB[base];
   const name = WITH_SUBCOMMANDS.has(base) ? `${base} ${sub}` : base;
@@ -403,8 +403,8 @@ const login = (io: Out, url: string) => signIn(url, (line) => io.out(line));
 const devUser = () => process.env.BOARD_DEV_USER ?? process.env.USER ?? "me";
 
 /**
- * `work` with a URL's host, signing in first (for its app, `login`) when it says this machine is signed out (as `board
- * attach` does). `human` false: nobody is at a terminal to approve a sign-in (`board connect` in an agent's shell), so
+ * `work` with a URL's host, signing in first (for its app, `login`) when it says this machine is signed out (as `alto inbox
+ * attach` does). `human` false: nobody is at a terminal to approve a sign-in (`alto inbox connect` in an agent's shell), so
  * it is refused instead.
  */
 async function signingIn<T>(io: Out, url: string, work: () => Promise<T>, human = true): Promise<T> {
@@ -499,9 +499,9 @@ async function attach(io: Out, args: Args, human = true, closing = true): Promis
 }
 
 /**
- * The person's own workspace, with `board attach` (AUI-243): found beside the inbox (workspace.ts findWorkspace) and
- * attached as `board workspace attach` attaches it, so its sessions reach the agent on `board stream`.
- * One attached here already stays as it is. The workspace's other inboxes are only named (`board workspace attach`
+ * The person's own workspace, with `alto inbox attach` (AUI-243): found beside the inbox (workspace.ts findWorkspace) and
+ * attached as `alto inbox workspace attach` attaches it, so its sessions reach the agent on `alto inbox stream`.
+ * One attached here already stays as it is. The workspace's other inboxes are only named (`alto inbox workspace attach`
  * attaches them). Nothing found, or the host doesn't answer: the inbox is attached all the same.
  */
 async function attachOwnWorkspace(io: Out, board: BoardEntry): Promise<void> {
@@ -523,7 +523,7 @@ async function attachOwnWorkspace(io: Out, board: BoardEntry): Promise<void> {
 }
 
 /**
- * `board workspace [attach <url> | detach | link <PREFIX> | unlink <PREFIX>]` (workspace.ts). inbox.json has it.
+ * `alto inbox workspace [attach <url> | detach | link <PREFIX> | unlink <PREFIX>]` (workspace.ts). inbox.json has it.
  */
 async function workspaceCommand(io: Out, args: Args): Promise<number> {
   const [sub, ...rest] = args._;
@@ -534,7 +534,7 @@ async function workspaceCommand(io: Out, args: Args): Promise<number> {
     return 0;
   }
   if (sub === "attach") {
-    // Without a URL: the workspace attached here as it is (board attach brings it), for the inboxes it links.
+    // Without a URL: the workspace attached here as it is (alto inbox attach brings it), for the inboxes it links.
     const kept = rest[0] === undefined ? personalTriage() : undefined;
     const raw = need(rest[0] ?? kept?.url, "your workspace's URL");
     let parsed: URL;
@@ -575,7 +575,7 @@ async function workspaceCommand(io: Out, args: Args): Promise<number> {
         continue;
       }
       try {
-        // An inbox on this machine takes the same named person as the workspace (as board attach --dev-user).
+        // An inbox on this machine takes the same named person as the workspace (as alto inbox attach --dev-user).
         const boardDev = isLoopback(linked.url) && !new URL(linked.url).pathname.startsWith("/api/cloud/cli/") ? (dev ?? devUser()) : undefined;
         const boardEntry = { url: linked.url, name: linked.name ?? linked.prefix, ...(boardDev !== undefined && { dev: boardDev }) };
         const board = new BoardClient(boardEntry, identityOf());
@@ -635,7 +635,7 @@ async function workspaceCommand(io: Out, args: Args): Promise<number> {
 }
 
 /**
- * `board dates [list] | set <name> <YYYY-MM-DD> [--why] | remove <name>` (AUI-565): named dates, kept in the workspace
+ * `alto inbox dates [list] | set <name> <YYYY-MM-DD> [--why] | remove <name>` (AUI-565): named dates, kept in the workspace
  * (dates.ts). A set or a remove then goes to each inbox of the workspace attached here (its `dates.move`): what
  * follows the date there moves with it (or, removed, keeps its time), and the inbox asks each task's agent to check it.
  */
@@ -731,8 +731,8 @@ const SESSION_ID = /^s_[A-Za-z0-9_]+$/;
 const NO_WORDS = new Set(["show"]);
 
 /**
- * `board session show s_…` (AUI-492): a session's id given bare, where the subcommand takes no words (or with none, as
- * `board session s_…`), names the session as --session does; both, and different, is refused.
+ * `alto inbox session show s_…` (AUI-492): a session's id given bare, where the subcommand takes no words (or with none, as
+ * `alto inbox session s_…`), names the session as --session does; both, and different, is refused.
  */
 function bareSession(args: Args): Args {
   const words = SESSION_ID.test(args._[0] ?? "") ? ["show", ...args._] : args._;
@@ -804,9 +804,9 @@ function withoutFlags(argv: readonly string[], names: readonly string[]): string
 }
 
 /**
- * `board add '<title>' --message <id>` where `id` is one of the owner's messages in a session (AUI-480; the owner, Nov
+ * `alto inbox add '<title>' --message <id>` where `id` is one of the owner's messages in a session (AUI-480; the owner, Nov
  * 28: "if you start tasks, you should be able to cite me: 'I created this thread because of this ask'"). The message
- * stays in the session. The task is filed on its inbox as any board add (the inbox's own command), its description
+ * stays in the session. The task is filed on its inbox as any alto inbox add (the inbox's own command), its description
  * opening with his words quoted (which session, when, a link to his message there): where it came from, not a message
  * of his on the task. Then the session has its agent's reply under his message, "started <task>", with the task's
  * chip (session.started, which puts the task in that session too). Undefined: `id` is no session's message here (a
@@ -850,7 +850,7 @@ async function addFromSession(io: Out, args: Args, argv: string[]): Promise<numb
 }
 
 /**
- * `board thread <KEY>` (AUI-465): the conversation read here, not printed as the inbox's text, so each of the owner's
+ * `alto inbox thread <KEY>` (AUI-465): the conversation read here, not printed as the inbox's text, so each of the owner's
  * own messages is checked against the devices paired here (trust.ts) and an unverified one says so on its line. The
  * inbox has this command too (a CLI before this one runs it there): its copy prints no checks.
  */
@@ -871,7 +871,7 @@ async function threadCommand(io: Out, args: Args): Promise<number> {
     const me = doc.viewer.member;
     const twice = duplicates(conversation.messages);
     for (const [i, m] of conversation.messages.entries()) {
-      // One of the owner's agents: posted by a board CLI on this machine, else the inbox's word.
+      // One of the owner's agents: posted by a CLI on this machine, else the inbox's word.
       if (byAgent(m.by, me)) {
         const v = twice.has(m.id) ? ({ ok: false, why: "duplicate" } as const) : checkAgentMessage({ ...m, task: key }, board.prefix);
         if (v) checks[i] = checkOf(v);
@@ -923,7 +923,7 @@ async function sessionChecks(view: SessionView): Promise<(Check | undefined)[]> 
   return checks;
 }
 
-/** `board session …` (session.ts): the workspace's session, its thread and its tasks. */
+/** `alto inbox session …` (session.ts): the workspace's session, its thread and its tasks. */
 async function sessionCommand(io: Out, given: Args): Promise<number> {
   const args = bareSession(given);
   const [sub = "show"] = args._;
@@ -960,7 +960,7 @@ async function registerAgent(board: Attached, options: { session?: string; name?
 }
 
 /**
- * `board place` onto another inbox's task: the inboxes are apart (often on different hosts), so this client, signed in
+ * `alto inbox place` onto another inbox's task: the inboxes are apart (often on different hosts), so this client, signed in
  * on both, carries the message. Unless the other inbox has it already (a retry), each of its files is downloaded here
  * and uploaded there, then it is posted there in person (`placed`: its author's own words at the time they wrote them,
  * under the same id, so posting it again changes nothing). Only then does its inbox let it go (moveMessage `away`):
@@ -1018,7 +1018,7 @@ async function copyFile(f: { id: string; name: string }, from: BoardClient, to: 
   return copy;
 }
 
-/** The ask an agent's `board move` leaves on the task (the inbox's move.ts has the same): its ref and its question. */
+/** The ask an agent's `alto inbox move` leaves on the task (the inbox's move.ts has the same): its ref and its question. */
 export const MOVE_ASK = "move:";
 export const moveQuestion = (board: string, team: boolean) => (team ? `Move to ${board}? Teammates there will see it.` : `Move to ${board}?`).slice(0, 300);
 
@@ -1026,7 +1026,7 @@ export const moveQuestion = (board: string, team: boolean) => (team ? `Move to $
 const MOVE_BATCH_MAX = 30;
 
 /**
- * `board move KEY KEY … --to <PREFIX>`: several tasks of one inbox to another. An agent asks its person ONCE: one ask,
+ * `alto inbox move KEY KEY … --to <PREFIX>`: several tasks of one inbox to another. An agent asks its person ONCE: one ask,
  * on the first task that can move, naming every one by title ("Move 13 cards to Team?"), its ref `move:<PREFIX>:<n>,<n>…`
  * (their numbers here); the person's Move all on the page moves each, the ask's own task last, so the ask arrives
  * closed with it. A task the inbox holds back is named and left out; the rest are asked for. A person moves each now,
@@ -1114,7 +1114,7 @@ const PART_FILES = 25;
 const PART_BYTES = 400_000;
 
 /**
- * `board move <KEY> --to <PREFIX>`: the task moves to another attached inbox whole,
+ * `alto inbox move <KEY> --to <PREFIX>`: the task moves to another attached inbox whole,
  * and is gone from this one, its key a forward to the new one.
  *
  * The inbox owner's own agent moves the owner's own task for them, as a person does, when both inboxes let it
@@ -1283,12 +1283,12 @@ function attachedAt(raw: string): boolean {
   return Object.values(boards()).some((entry) => sameBoardUrl(entry.url, given));
 }
 
-/** What `board connect` says when the inbox's host needs a sign-in and nobody is at a terminal to approve it. */
+/** What `alto inbox connect` says when the inbox's host needs a sign-in and nobody is at a terminal to approve it. */
 const signInFirst = (what: string) =>
   `Not signed in to ${what}. A sign-in needs your owner at their own terminal: ask them to run ${loginCommand(what)} there (it shows a link and a code to approve). Then run ${cmd("connect")} again.`;
 
 /**
- * `board connect [<url>]` (AUI-487, connect.ts): the coding agent's session this runs in joins the inbox as it runs, no
+ * `alto inbox connect [<url>]` (AUI-487, connect.ts): the coding agent's session this runs in joins the inbox as it runs, no
  * restart and no plugin. The inbox attached first when the URL isn't (signed in only with someone at the terminal:
  * `human`; an agent's shell is told what its owner runs). Then the session registers as the plugin's SessionStart
  * registers it (hooks.ts register), and it prints the session's start with how this session hears the inbox, by its
@@ -1313,7 +1313,7 @@ async function connect(io: Out, args: Args): Promise<number> {
   return connecting(io, args, human, false);
 }
 
-/** `board connect` itself; `fromSkill`: the plugin's skill runs it (`--monitor`), starting the plugin's monitor. */
+/** `alto inbox connect` itself; `fromSkill`: the plugin's skill runs it (`--monitor`), starting the plugin's monitor. */
 async function connecting(io: Out, args: Args, human: boolean, fromSkill: boolean): Promise<number> {
   const raw = args._[0];
   if (raw !== undefined && !attachedAt(raw)) {
@@ -1357,7 +1357,7 @@ async function connecting(io: Out, args: Args, human: boolean, fromSkill: boolea
   const forText = process.env.BOARD_STREAM_FOR && durationMs(process.env.BOARD_STREAM_FOR) ? process.env.BOARD_STREAM_FOR : undefined;
   // It joins (AUI-489): the plugin's hooks act for it from now on, and its monitor follows the inbox once it runs.
   markJoined(session, "choice");
-  // The skill after `board connect` (it said to invoke it): on the inbox already, so one line instead of its start again.
+  // The skill after `alto inbox connect` (it said to invoke it): on the inbox already, so one line instead of its start again.
   const again = fromSkill && !!state && !state.leftAt && boardsHere.every((b) => (state as { boards?: string[] }).boards?.includes(b.prefix));
   const start = await register(session, state, boardsHere, process.cwd(), harness, { wake, env: process.env, start: (served) => connectStart(served, antigravity ? antigravityHearing(streamAlive([agent, session]), `## Hearing the inbox (from ${cmd("connect")}, the inbox CLI on this machine)`) : listening(harness, already, forText, skill)) });
   if (!start) {
@@ -1379,7 +1379,7 @@ async function agentCommand(io: Out, args: Args): Promise<number | void> {
     const previous = session ? sessionState(session) : undefined;
     for (const board of all) {
       const agent = await registerAgent(board, { session, name: flag(args, "name") ?? previous?.name, named: named ?? (previous?.kind === "named" ? previous.agent : undefined), bosun: has(args, "bosun") || previous?.bosun });
-      // Registered again after `board leave`: here again (leftAt goes).
+      // Registered again after `alto inbox leave`: here again (leftAt goes).
       if (session) updateSessionState(session, (now) => ({ ...(now ?? previous), leftAt: undefined, agent: agent.id, name: agent.name, kind: agent.kind, harness: agent.harness, ...(agent.bosun && { bosun: true }) }));
       // Registered by hand: it has joined (join.ts), so the plugin's hooks act for it.
       if (session) markJoined(session, "choice");
@@ -1482,7 +1482,7 @@ async function run(command: string, args: Args, io: Out, argv: string[]): Promis
       if (!chosen.length) throw new Usage(NONE);
       // Nothing signs a Triage's words yet (AUI-465): once a device is paired here, the list says they're unverified.
       const doubt = checking() ? { unverified: unverified("unsigned") } : undefined;
-      // One inbox signed out or down doesn't hide the others' Triages (as board tasks).
+      // One inbox signed out or down doesn't hide the others' Triages (as alto inbox tasks).
       const read = await Promise.allSettled(chosen.map((b) => Promise.all([b.client.conversation(INBOX), b.client.document()])));
       const found = read
         .flatMap((r, i) => (r.status === "fulfilled" ? r.value[0].messages.filter(inTriage).map((message) => ({ board: chosen[i]!.prefix, message, doc: r.value[1] })) : []))
@@ -1595,7 +1595,7 @@ async function run(command: string, args: Args, io: Out, argv: string[]): Promis
       return 0;
     }
     case "move": {
-      // board move KEY --to PREFIX: to another inbox. Into a phase (board move KEY <phase>), the inbox's tool (mcp/board-app.ts).
+      // alto inbox move KEY --to PREFIX: to another inbox. Into a phase (alto inbox move KEY <phase>), the inbox's tool (mcp/board-app.ts).
       const from = boardFor({ key: args._[0], board: flag(args, "board") });
       const keys = args._.map((k) => fullKey(k, from));
       need(keys[0], "a task key");
@@ -1623,8 +1623,8 @@ async function run(command: string, args: Args, io: Out, argv: string[]): Promis
       print(io, args, { ok: true, ...r }, () => `${r.agent} left: it shows as disconnected now, and hears nothing more in this session. To come back: ${cmd("connect")}.`);
       return 0;
     }
-    // `board monitor`: the same as `board stream`, by the name of what it is for (the plugin calls `board stream`, which
-    // a CLI from before `board monitor` has too).
+    // `alto inbox monitor`: the same as `alto inbox stream`, by the name of what it is for (the plugin calls `alto inbox stream`, which
+    // a CLI from before `alto inbox monitor` has too).
     case "monitor":
     case "stream": {
       // --board TRIAGE: your workspace's lane alone, as a program that keeps its position follows it.
@@ -1639,11 +1639,11 @@ async function run(command: string, args: Args, io: Out, argv: string[]): Promis
       const forText = flag(args, "for");
       const forMs = forText === undefined ? undefined : durationMs(forText);
       if (has(args, "for") && forMs === undefined) throw new Usage("--for is a time: 29m, 90s, 1h.");
-      // As the plugin's monitor, unless the session hears the inbox another way. INBOX_CHANNEL=on (board agent
+      // As the plugin's monitor, unless the session hears the inbox another way. INBOX_CHANNEL=on (alto inbox agent
       // --channels, AUI-455): the channel follows it, and this waits quietly for the whole session (a monitor that ends is
       // news Claude Code hands the model). BOARD_MONITOR=off (a host that feeds the inbox's events to its agent itself, as
       // nomOS does): it ends at once. A CLI from before these guards ignores them (the plugin's line once held them).
-      // Launched by board agent --channels (INBOX_CHANNEL_STATUS, AUI-474), it watches that the channel is heard: a server
+      // Launched by alto inbox agent --channels (INBOX_CHANNEL_STATUS, AUI-474), it watches that the channel is heard: a server
       // Claude Code never started, or a first message it dropped, and it says why and follows the inbox itself.
       let channelOff = false;
       // A session that hears the inbox another way: no stream for it to re-arm, which would loop. The inbox plugin's
@@ -1664,7 +1664,7 @@ async function run(command: string, args: Args, io: Out, argv: string[]): Promis
       }
       if (own && process.env.BOARD_MONITOR === "off" && !channelOff) return 0;
       // As the inbox plugin's monitor in a session that hasn't joined (join.ts, AUI-489): it waits quietly, and follows
-      // the inbox once the session joins (board connect, the plugin's skill). The installed plugin starts it with that
+      // the inbox once the session joins (alto inbox connect, the plugin's skill). The installed plugin starts it with that
       // skill; an older copy starts it with every session, and it must not end (an ended monitor is a turn).
       const session = own && forMs === undefined && !channelOff ? envSession() : undefined;
       if (session && !(await untilJoined(session))) return 0;
@@ -1697,7 +1697,7 @@ async function run(command: string, args: Args, io: Out, argv: string[]): Promis
           ...(own && { identity: identityOf(), attached: () => ({ boards: attached(), triage: triageClient(identityOf()) }), open: true }),
           // The channel's first messages never reached the session: what waits is handed over again here.
           ...(channelOff && { reopen: true }),
-          // The inbox plugin's monitor: marked as the plugin's, so board connect knows it runs (listening.ts pluginKey),
+          // The inbox plugin's monitor: marked as the plugin's, so alto inbox connect knows it runs (listening.ts pluginKey),
           // and it follows the inbox while the session is on it (AUI-767: a join by itself lasts as long as its reason).
           ...(session && { plugin: true, joined: () => !!joinedOf(session, process.env, process.cwd()) }),
           // The Alto CLI's keeps its lines for a restart in the session (replay.ts): ALTO_REPLAY=0 turns that off.
@@ -1722,7 +1722,7 @@ async function run(command: string, args: Args, io: Out, argv: string[]): Promis
       if (!chosen.length) throw new Usage(NONE);
       const since = flag(args, "since");
       if (since !== undefined && !/^\d+$/.test(since)) throw new Usage("--since takes an event's seq: a whole number.");
-      // Your own workspace's lane too, as board stream reads it (not with --board, which names one inbox; nor --since).
+      // Your own workspace's lane too, as alto inbox stream reads it (not with --board, which names one inbox; nor --since).
       const triage = flag(args, "board") || since !== undefined ? undefined : triageClient(identityOf());
       const { events, failed } = await newEvents(chosen, { since: since === undefined ? undefined : Number(since), waitMs: Math.min(100, Number(flag(args, "wait") ?? 0)) * 1000, keep: !has(args, "save"), ...(triage && { triage }) });
       io.out(JSON.stringify(events));
@@ -1775,7 +1775,7 @@ async function run(command: string, args: Args, io: Out, argv: string[]): Promis
       return connect(io, args);
     case "skill": {
       // The session's start as the attached inboxes serve it (AUI-468: the one text, no copy of its own). Inside a
-      // session, with its wake; else as an agent that runs its own board stream gets it. No inbox answering: the fallback.
+      // session, with its wake; else as an agent that runs its own alto inbox stream gets it. No inbox answering: the fallback.
       const session = envSession();
       const wake = (session ? sessionState(session)?.wake : undefined) ?? "stream";
       io.out(startOf(await Promise.all(attached().map((b) => b.client.prompts({ wake, cwd: process.cwd() })))));
@@ -1786,7 +1786,7 @@ async function run(command: string, args: Args, io: Out, argv: string[]): Promis
     case "update":
       return updateCli(io, args);
     case "add": {
-      // board add --message <one of the owner's session messages> (AUI-480): cited, never moved. Any other add is the inbox's alone.
+      // alto inbox add --message <one of the owner's session messages> (AUI-480): cited, never moved. Any other add is the inbox's alone.
       return (await addFromSession(io, args, argv)) ?? (await inboxTool(argv, io));
     }
     default: {
@@ -1797,7 +1797,7 @@ async function run(command: string, args: Args, io: Out, argv: string[]): Promis
 }
 
 /**
- * `board update` (self-update.ts): `alto update`, the newest CLI the Alto site serves, now. --background says nothing.
+ * `alto inbox update` (self-update.ts): `alto update`, the newest CLI the Alto site serves, now. --background says nothing.
  */
 async function updateCli(io: Out, args: Args): Promise<number> {
   const background = has(args, "background");
@@ -1820,12 +1820,12 @@ async function updateCli(io: Out, args: Args): Promise<number> {
 const JOIN_POLL_MS = 1000;
 /** How often a second plugin monitor of a session looks whether the first still follows the inbox. */
 const ALONE_POLL_MS = 2000;
-/** How long it waits, once the session joined, for the registration `board connect` does next. */
+/** How long it waits, once the session joined, for the registration `alto inbox connect` does next. */
 const REGISTER_WAIT_MS = 15_000;
 
 /**
  * The inbox plugin's monitor in a session that hasn't joined (join.ts, AUI-489): waits, saying nothing, until it joins
- * (true) or the monitor is stopped (false). `board connect` marks the session joined and then registers it, so it waits
+ * (true) or the monitor is stopped (false). `alto inbox connect` marks the session joined and then registers it, so it waits
  * for that too (a few seconds at most), and the stream reads as the session's agent from its first line.
  */
 async function untilJoined(session: string): Promise<boolean> {
@@ -1868,7 +1868,7 @@ async function untilAlone(session: string): Promise<boolean> {
 }
 
 /**
- * `board stream --for <time>` (AUI-487): the stream ends at its time and says so as its last line, on any exit (its
+ * `alto inbox stream --for <time>` (AUI-487): the stream ends at its time and says so as its last line, on any exit (its
  * time, a stop, a failure, a crash: the process's exit), with where each lane stopped and the command that goes on
  * (connect.ts pausedLine). A Claude Code Monitor stops a watch at 30 minutes with a notice that only says it expired;
  * this line is what re-arms it, every time. The deadline (BOARD_STREAM_UNTIL) goes along into the CLI that takes over
@@ -1928,7 +1928,7 @@ function restartAsUpdated(): Promise<number> {
 }
 
 /**
- * `board attach <url> [--pair <code>]` and `board login <host>` as `board agent` runs them before Claude Code starts
+ * `alto inbox attach <url> [--pair <code>]` and `alto inbox login <host>` as `alto inbox agent` runs them before Claude Code starts
  * (agent.ts): the commands themselves, with their output and refusals. Attach's "Next:" is how to start an agent, which
  * inbox agent is doing, so it is left out.
  */
@@ -1940,11 +1940,11 @@ export const agentSetup: Setup = {
 /** The commands that read stdin themselves (a hook's input, a server's messages): a `-` among their arguments is theirs. */
 const OWN_STDIN = new Set(["hook", "channel"]);
 
-/** The words after `board agent` that name a command, this CLI's or the inbox's own (HELP's). */
-const AGENT_MISTAKES = new Set([...LOCAL, ...HELP.matchAll(/^ {2}board ([a-z][a-z-]*)/gm)].map((c) => (typeof c === "string" ? c : c[1]!)));
+/** The words after `alto inbox agent` that name a command, this CLI's or the inbox's own (HELP's). */
+const AGENT_MISTAKES = new Set([...LOCAL, ...HELP.matchAll(/^ {2}alto inbox ([a-z][a-z-]*)/gm)].map((c) => (typeof c === "string" ? c : c[1]!)));
 
 export async function main(given: string[], io: Out = std): Promise<number> {
-  // `board agent` with no subcommand of its own is Claude Code with the inbox plugin: its arguments are claude's. It
+  // `alto inbox agent` with no subcommand of its own is Claude Code with the inbox plugin: its arguments are claude's. It
   // checks for a newer CLI as it starts, beside claude (self-update.ts).
   if (given[0] === "agent" && launches(given.slice(1))) {
     const word = mistaken(given.slice(1), AGENT_MISTAKES);
@@ -2001,7 +2001,7 @@ export async function main(given: string[], io: Out = std): Promise<number> {
       io.err(error.message);
       return 2;
     }
-    io.err(`board: ${saidLine(said(error))}`);
+    io.err(`alto inbox: ${saidLine(said(error))}`);
     return 1;
   }
 }

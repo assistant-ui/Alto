@@ -1,15 +1,15 @@
 /**
- * Whether a `board agent --channels` session hears its inboxes (AUI-474). Two ways it silently didn't, in the trial
+ * Whether a `alto inbox agent --channels` session hears its inboxes (AUI-474). Two ways it silently didn't, in the trial
  * (AUI-455), with the session looking healthy:
  *
- * - The channel plugin runs `board channel` from the PATH claude gets, which may be another CLI than this one (a checkout
+ * - The channel plugin runs `alto inbox channel` from the PATH claude gets, which may be another CLI than this one (a checkout
  *   behind main: "Unknown command channel"). Claude Code shows that only as a ✗ in /mcp, and remembers it in
  *   mcp-needs-auth-cache.json: later sessions skip the server without a word.
  * - Claude Code drops a channel's messages when the plugin isn't on its approved channels allowlist (the development
  *   flag not taken, a setting that doesn't count), and says so only among its start's hidden notices.
  *
  * So, before claude starts, the `board` on that PATH is asked whether it has the command (channelPreflight). After, the
- * channel server notes in a file of the launch's (INBOX_CHANNEL_STATUS, board agent sets it) when Claude Code started it,
+ * channel server notes in a file of the launch's (INBOX_CHANNEL_STATUS, alto agent sets it) when Claude Code started it,
  * when it pushed its first message, and whether that message reached the session's transcript. The plugin's monitor,
  * asleep while the channel follows the inbox, watches that file (channelWatch): a server that never started, or a
  * message that never arrived, and it says why, in words the session reads, and follows the inbox itself.
@@ -26,7 +26,7 @@ import { reinstallCommand } from "./update.ts";
 export const SERVER_WAIT_MS = 30_000;
 /** How long after its first push the message has to be in the session's transcript. */
 export const DELIVERY_WAIT_MS = 10_000;
-/** How long the probe of `board channel` may take. */
+/** How long the probe of `alto inbox channel` may take. */
 const PROBE_MS = 15_000;
 
 /**
@@ -155,7 +155,7 @@ export function noteStatus(file: string | undefined, patch: ChannelStatus) {
 
 /**
  * Whether a channel message reached this session: its transcript (CLAUDE_CONFIG_DIR's projects/<project>/<session>.jsonl)
- * has one from the board channel. Undefined when that can't be told: no session id, or no projects folder there.
+ * has one from the inbox channel. Undefined when that can't be told: no session id, or no projects folder there.
  */
 export function transcriptHasChannel(env: NodeJS.ProcessEnv = process.env): boolean | undefined {
   const session = env.CLAUDE_CODE_SESSION_ID;
@@ -191,13 +191,13 @@ export const DROPPED = [
   "This monitor follows your inboxes instead. Tell your owner the channel isn't heard.",
 ].join(" ");
 
-/** The same when board agent named the installed plugin to --channels, on this machine's allowlist (INBOX_CHANNEL_ROUTE=allowlist). */
+/** The same when alto agent named the installed plugin to --channels, on this machine's allowlist (INBOX_CHANNEL_ROUTE=allowlist). */
 export const DROPPED_ALLOWLISTED = [
   `Claude Code isn't delivering the inbox channel's messages in this session: ${cmd("agent")} named plugin:${CHANNEL_PLUGIN_ID} to --channels, as this machine's managed settings allowlist it, and Claude Code didn't let it in. Claude Code says why only among its start's notices (behind "more notices hidden", ctrl+o): most likely the managed settings file changed, or the account's organization keeps channels off (channelsEnabled).`,
   "This monitor follows your inboxes instead. Tell your owner the channel isn't heard.",
 ].join(" ");
 
-/** What the session reads when its channel's messages were dropped, by how board agent named the channel. */
+/** What the session reads when its channel's messages were dropped, by how alto agent named the channel. */
 const droppedText = (env: NodeJS.ProcessEnv = process.env) => (env.INBOX_CHANNEL_ROUTE === "allowlist" ? DROPPED_ALLOWLISTED : DROPPED);
 
 /**

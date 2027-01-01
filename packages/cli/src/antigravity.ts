@@ -3,16 +3,16 @@
  * with a stand-in model (docs/antigravity-integration.md). Three pieces, as for Codex:
  *
  * - The inbox plugin for Antigravity (`antigravity-plugin/`, installed by `alto setup --antigravity` with `agy plugin
- *   install`): its hooks run `board hook <Event> --harness antigravity`, which this file turns into the plugin's own
+ *   install`): its hooks run `alto inbox hook <Event> --harness antigravity`, which this file turns into the plugin's own
  *   hooks (hooks.ts) and back. SessionStart registers a joined conversation and gives it the inbox's start;
  *   PreInvocation at a turn's first model call is UserPromptSubmit ("Card: KEY", an inbox attached later, a beat);
  *   PostToolUse beats; Stop says idle and hands the conversation its news while no listener runs. Antigravity has no
  *   hook for a session's end, for sub-agents or for a permission prompt: none of those reach the inbox from the plugin.
- * - `board antigravity listen` (antigravity-wake.ts): run by the agent itself as a background command, it follows the
+ * - `alto inbox antigravity listen` (antigravity-wake.ts): run by the agent itself as a background command, it follows the
  *   agent's inbox events and puts each into the conversation with Antigravity's `agentapi send-message`, which wakes it
  *   when idle and reaches a running turn. Only a command the conversation runs can do that: agentapi needs the
  *   language server's address and token, which Antigravity gives a run_command and no other process (not its hooks).
- * - `board antigravity` (and `board agent --antigravity`): agy in this terminal, or `--headless`, told to start the
+ * - `alto inbox antigravity` (and `alto inbox agent --antigravity`): agy in this terminal, or `--headless`, told to start the
  *   listener first.
  *
  * The agent registers with harness "antigravity".
@@ -30,7 +30,7 @@ export class AntigravityError extends Error {}
 /** The plugin's folder in this CLI's package (beside `plugin/`, Claude Code's and Codex's). */
 export const ANTIGRAVITY_PLUGIN_DIR = join(CLI_DIR, "antigravity-plugin");
 const ANTIGRAVITY_PLUGIN = "board";
-/** Antigravity's own installer: a script piped to a shell, which `board agent` never runs for the person. */
+/** Antigravity's own installer: a script piped to a shell, which `alto inbox agent` never runs for the person. */
 export const AGY_INSTALL = "curl -fsSL https://antigravity.google/cli/install.sh | bash";
 
 /** The Antigravity CLI: BOARD_ANTIGRAVITY, else `agy` on the PATH, else where its installer puts it (~/.local/bin/agy). */
@@ -69,7 +69,7 @@ export type AgyHookInput = {
  */
 export function boardHookOf(event: string, raw: AgyHookInput, env: NodeJS.ProcessEnv = process.env): { event: string; input: HookInput } | undefined {
   // A conversation with no workspace (agy's terminal UI in a folder it doesn't trust yet) says no folder: the one
-  // `board antigravity` started agy in, else the home folder (the hook itself runs in the plugin's folder).
+  // `alto inbox antigravity` started agy in, else the home folder (the hook itself runs in the plugin's folder).
   const cwd = raw.cwd || raw.workspacePaths?.[0] || env.BOARD_CWD || env.HOME || homedir();
   const base: HookInput = { ...(raw.conversationId && { session_id: raw.conversationId }), ...(cwd && { cwd }) };
   switch (event) {
@@ -104,7 +104,7 @@ export function antigravityOutput(event: string, result: HookResult): string {
   return "{}";
 }
 
-/** The listener the agent starts: the command, as its start and `board connect` say it. */
+/** The listener the agent starts: the command, as its start and `alto inbox connect` say it. */
 export const LISTEN_COMMAND = `${cmd("antigravity")} listen`;
 
 /**
@@ -122,7 +122,7 @@ export function antigravityHearing(listening: boolean, head = "## Hearing the in
   ].join("\n");
 }
 
-/** The first prompt `board antigravity` gives agy: start the listener, then wait for the inbox. */
+/** The first prompt `alto inbox antigravity` gives agy: start the listener, then wait for the inbox. */
 export const LAUNCH_PROMPT = `You are in the inbox as your owner's agent. First, run \`${LISTEN_COMMAND}\` with your run_command tool as a daemon (IsDaemon: true): it puts the inbox's events into this conversation. Then act on each event it brings, as the inbox's guide says, and otherwise wait.`;
 
 /** How a headless agent writes a text into a command: in double quotes, a backtick or a $ would be refused. */

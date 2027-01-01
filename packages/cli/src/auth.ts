@@ -289,7 +289,7 @@ export const userName = (user: unknown) => {
  * Signs in with the host of a URL, for the app it names (`auth`): the host's issuer is looked up again, then the device
  * grant runs on the host's origin, and `say` gets the link and the code to approve, a line for each poll that got no
  * answer (`guardSignIn`: the same code is polled again until it expires), then who signed in. The inbox
- * command's `board login` and the harvest CLI's `harvest login` (Alto's) both run this.
+ * command's `alto inbox login` and the harvest CLI's `harvest login` (Alto's) both run this.
  */
 export async function signIn(url: string, say: (line: string) => void): Promise<void> {
   const host = hostOf(url);
@@ -302,7 +302,7 @@ export async function signIn(url: string, say: (line: string) => void): Promise<
 }
 
 /**
- * What to sign in at for a URL (`board login <it>`): its host, where one sign-in serves every app (a host that names
+ * What to sign in at for a URL (`alto inbox login <it>`): its host, where one sign-in serves every app (a host that names
  * another provider) or for Inbox; else, on a personal host, the CLI URL of the app the sign-in is for.
  */
 export function signInAt(url: string): string {

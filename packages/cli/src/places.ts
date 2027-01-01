@@ -1,7 +1,7 @@
 /**
  * The places a command that takes one thing by its id asks: `--board TRIAGE` the workspace alone, `--board <PREFIX>`
- * that inbox alone (attached here, else linked in the workspace). With neither, `board attachment get` looks in the
- * workspace, then the inboxes attached here, then the others the workspace links; `board redact` refuses.
+ * that inbox alone (attached here, else linked in the workspace). With neither, `alto inbox attachment get` looks in the
+ * workspace, then the inboxes attached here, then the others the workspace links; `alto inbox redact` refuses.
  */
 import { cmd } from "./edition.ts";
 import { Usage } from "./args.ts";

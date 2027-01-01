@@ -1,7 +1,7 @@
 /**
  * An inbox by its file's address (AUI-432). Alto gives every file one: its owner's handle, its folders and its name on
  * the host's origin, `https://appos.assistant-ui.workers.dev/simon/Work/Team.board` (the extension is optional). The
- * CLI talks to an inbox at its CLI URL (`<origin>/api/cloud/cli/app/<DID>/actor/<id>`), so `board attach` resolves an
+ * CLI talks to an inbox at its CLI URL (`<origin>/api/cloud/cli/app/<DID>/actor/<id>`), so `alto inbox attach` resolves an
  * address to that first: `GET <origin>/api/cloud/cli/path?p=<path>` with the device login's access token answers
  * `{ app, id, role }` to the file's owner and members, and 404 to anyone else.
  *
@@ -86,7 +86,7 @@ const keptByAddress = (url: string) => {
 };
 
 /**
- * An inbox kept here by its address (a boards.json written by hand; `board attach` keeps the CLI URL) is kept by its CLI
+ * An inbox kept here by its address (a boards.json written by hand; `alto inbox attach` keeps the CLI URL) is kept by its CLI
  * URL from the next command on, once, saying nothing. One the host can't look up now (signed out, offline, no such
  * inbox) stays as it is, for a later command to try again; it never asks for a sign-in.
  */

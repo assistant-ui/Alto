@@ -1,13 +1,13 @@
 /**
- * `alto board …`: Inbox's tools, over MCP (runSpan), through the person's Inbox workspace attached here
+ * `alto inbox …`: Inbox's tools, over MCP (runSpan), through the person's Inbox workspace attached here
  * (inbox.json): its own server at `<workspace>/mcp`, and the inboxes it links (its `boards` tool), each at `<board>/mcp`.
- * A task key names its inbox (`alto board show AUI-12`), `--board <PREFIX>` names one, a tool that lists across inboxes
+ * A task key names its inbox (`alto inbox show AUI-12`), `--board <PREFIX>` names one, a tool that lists across inboxes
  * (`tasks`) runs on each. No workspace here: the inboxes attached here (boards.json).
  *
  * What isn't a tool yet runs in the Inbox module as before: the commands it has itself (its LOCAL: stream,
  * hook, session, thread, triage, agent, …) and `add --message`, told from their words alone, so they
  * never touch the network to be routed. While the workspace can't be reached (kept a minute, spanToolNames) the inboxes
- * attached here are asked directly. `alto inbox` alone lists the tools.
+ * attached here are asked directly. `alto inbox --help` lists the tools.
  *
  * Until those are tools, three things the module did around an inbox's command are done here too: a named date given to
  * `--until` (the workspace's), an agent's ending that names another inbox's task, and a
@@ -128,7 +128,7 @@ const after: NonNullable<SpanOptions["after"]> = async (file, result, io) => {
       const client = new WorkspaceClient(workspace, identityOf());
       if (!named) {
         const r = await client.sessionCommand("session.join", { keys: [key] });
-        if (r.session) io.err(`${key} is in your owner's current session ${sessionName(r.session)} (alto board session detach ${shellWord(key)} ${shellFlag("session", r.session.id)} takes it out).`);
+        if (r.session) io.err(`${key} is in your owner's current session ${sessionName(r.session)} (alto inbox session detach ${shellWord(key)} ${shellFlag("session", r.session.id)} takes it out).`);
         continue;
       }
       const session = (await client.session(named)).session;
@@ -137,7 +137,7 @@ const after: NonNullable<SpanOptions["after"]> = async (file, result, io) => {
         continue;
       }
       await client.sessionCommand("session.attach", { keys: [key], session: named });
-      io.err(`${key} is attached to the session ${sessionName(session)} (alto board session detach ${shellWord(key)} ${shellFlag("session", named)} takes it out).`);
+      io.err(`${key} is attached to the session ${sessionName(session)} (alto inbox session detach ${shellWord(key)} ${shellFlag("session", named)} takes it out).`);
     } catch {
       // No workspace reachable: the task is filed all the same.
     }
@@ -191,7 +191,7 @@ function moduleOnly(argv: readonly string[]): boolean {
   return LOCAL.has(first) || (first === "add" && argv.some((a) => a === "--message" || a.startsWith("--message=")));
 }
 
-const FOOTER = "\nOn this machine too: alto board help lists every command, the ones that aren't tools yet (stream, hook, session, thread, triage, agent, …) with them.";
+const FOOTER = "\nOn this machine too: alto inbox help lists every command, the ones that aren't tools yet (stream, hook, session, thread, triage, agent, …) with them.";
 
 const UNREACHABLE = "None of your inboxes can be reached now, so nothing was sent. Try again in a minute.";
 
@@ -245,7 +245,7 @@ export async function inboxTool(argv: string[], io: Out, on?: { board: Attached;
   });
 }
 
-/** `alto board …`: a tool over MCP, or the Inbox module's command. */
+/** `alto inbox …`: a tool over MCP, or the Inbox module's command. */
 export async function boardCommand(line: string[], io: Out): Promise<number> {
   // A dotted name is the inbox's own tool, but this one: the CLI's command checks a signed file's bytes.
   // A settings command alone shows them.

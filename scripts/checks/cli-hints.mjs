@@ -1,8 +1,8 @@
 #!/usr/bin/env node
-// Every line the CLI prints that names one of the Board's commands names it through cmd() (packages/cli/src/edition.ts):
-// here `board <command>` is `alto <command>` or `alto board <command>`. This refuses a string in packages/cli/src (not edition.ts, not a
-// *HELP text, which is the Board module's own manual) that says `board <command>` for a command of the CLI's, unless
-// it spells out `alto board <command>`. --fix rewrites each through cmd(). The pre-push hook runs it.
+// Every line the CLI prints that names one of Inbox's commands names it through cmd() (packages/cli/src/edition.ts):
+// `alto <command>` or `alto inbox <command>`. This refuses a string in packages/cli/src (not edition.ts, not a
+// *HELP text, which is the Inbox module's own manual) that says `board <command>` for a command of the CLI's, unless
+// it spells out `alto inbox <command>`. --fix rewrites each through cmd(). The pre-push hook runs it.
 //   node scripts/checks/cli-hints.mjs [--fix]
 import { readFileSync, readdirSync, realpathSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";

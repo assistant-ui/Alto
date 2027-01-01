@@ -1,27 +1,27 @@
 /**
- * `board agent [--claude | --codex | --antigravity] [--channels] [<agent arguments>]`: a coding agent on the inbox. In a
+ * `alto inbox agent [--claude | --codex | --antigravity] [--channels] [<agent arguments>]`: a coding agent on the inbox. In a
  * terminal with no flag it asks which (AUI-488, @clack/prompts): Claude Code, Codex or Antigravity, each marked installed or not, the last one
  * picked here first (coding-agents.ts). A missing one it offers to install, showing the command, and runs it only on a
  * yes. Outside a terminal, or with a flag, it asks nothing: the last one picked, else Claude Code.
  *
  * Claude Code runs with the inbox plugin this package ships loaded for that run only (`--plugin-dir`; it stands in for
- * an installed board@agentbase of the same name): `board agent` never turns the plugin on for the user or a project. It
+ * an installed board@agentbase of the same name): `alto inbox agent` never turns the plugin on for the user or a project. It
  * adds no system prompt (AUI-468): the plugin's SessionStart hook gives the session the inbox's one text, at a start, a
  * resume and after a compaction. Nobody tells the agent to check its inbox: the inbox's monitor starts with what
  * already waits on it (AUI-451). Once claude exits, for any reason, each session it ran that didn't say its goodbye says it now (AUI-447,
- * presence.ts): its agent disconnects at once. Codex runs as `board codex` runs it (codex-wake.ts:
+ * presence.ts): its agent disconnects at once. Codex runs as `alto inbox codex` runs it (codex-wake.ts:
  * its TUI on an app server of this CLI's, the session registered, the inbox's events put into its thread), and
- * Antigravity as `board antigravity` runs it (antigravity-wake.ts: agy told to start the inbox's listener first).
+ * Antigravity as `alto inbox antigravity` runs it (antigravity-wake.ts: agy told to start the inbox's listener first).
  *
- * Every other argument goes to the agent as it is (`board agent -c`, `board agent 'Fix the login'`), the agent has the
- * terminal, and `board agent` exits with its code.
+ * Every other argument goes to the agent as it is (`alto inbox agent -c`, `alto inbox agent 'Fix the login'`), the agent has the
+ * terminal, and `alto inbox agent` exits with its code.
  *
  * Before the agent starts, an inbox is attached here and its host has a sign-in (AUI-432, Simon: "calling board agent
  * should verify you're attached or otherwise prompt you for it"). In a terminal it asks for what is missing in the same
- * form: the inbox's URL, then `board attach <url>`; or a sign-in, `board login`. Outside a terminal, or with
+ * form: the inbox's URL, then `alto inbox attach <url>`; or a sign-in, `alto inbox login`. Outside a terminal, or with
  * --print-command, it asks nothing and says what to run.
  *
- * `board agent <subcommand>` (AGENT_SUBCOMMANDS) stays the CLI's own; `board agent -- list` sends "list" to the agent.
+ * `alto inbox agent <subcommand>` (AGENT_SUBCOMMANDS) stays the CLI's own; `alto inbox agent -- list` sends "list" to the agent.
  */
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
@@ -43,14 +43,14 @@ import { cmd } from "./edition.ts";
 import { envSession } from "./identity.ts";
 import { TASK_KEY_PATTERN } from "./protocol.ts";
 
-/** The `board agent` subcommands that are the CLI's own; any other first argument launches a coding agent. */
+/** The `alto inbox agent` subcommands that are the CLI's own; any other first argument launches a coding agent. */
 export const AGENT_SUBCOMMANDS = ["register", "list", "beat", "idle", "gone", "assign", "inbox"];
 
 /** The Claude Code plugin where this CLI is installed (update.ts CLI_DIR): packages/cli/plugin in a checkout, the package's plugin/ once installed. */
 export const PLUGIN_DIR = join(CLI_DIR, "plugin");
 
 /**
- * `board agent --channels` (AUI-455, a trial): the inbox's events through a Claude Code channel (channel.ts) instead of
+ * `alto inbox agent --channels` (AUI-455, a trial): the inbox's events through a Claude Code channel (channel.ts) instead of
  * the plugin's monitor. The alto plugin declares its server (`alto channel`), which serves nothing without
  * INBOX_CHANNEL=on. Two ways to load it (channelRoute):
  *
@@ -73,18 +73,18 @@ export const CHANNEL_SETTINGS = JSON.stringify({ enabledPlugins: { [CHANNEL_PLUG
 
 type ChannelRoute = "allowlist" | "development";
 
-/** How `board agent --channels` loads the channel here: "allowlist" when this machine allowlists the installed plugin, else "development". */
+/** How `alto inbox agent --channels` loads the channel here: "allowlist" when this machine allowlists the installed plugin, else "development". */
 export function channelRoute(env: NodeJS.ProcessEnv = process.env, managedDir?: string): ChannelRoute {
   return channelInstalled(env) && channelAllowlisted(managedDir) ? "allowlist" : "development";
 }
 
 const MONITOR_ENV = { BOARD_MONITOR: "on" } as const;
 
-/** Whether `board agent <rest>` launches a coding agent: anything but one of the CLI's own subcommands. */
+/** Whether `alto inbox agent <rest>` launches a coding agent: anything but one of the CLI's own subcommands. */
 export const launches = (rest: string[]): boolean => !AGENT_SUBCOMMANDS.includes(rest[0] ?? "");
 
 /**
- * The word an agent's session gave `board agent` that is a mistaken command, never a prompt: one word alone, the name of
+ * The word an agent's session gave `alto inbox agent` that is a mistaken command, never a prompt: one word alone, the name of
  * another of this CLI's `commands`, or a word and a task's key (`show AUI-1`). The agent it would start reads the same words that sent this
  * one here, and starts the next. After `--` it is a prompt.
  */
@@ -105,13 +105,13 @@ export type Launch = {
   env: Record<string, string>;
 };
 
-/** `board agent`'s own flags; every other argument is the agent's. */
+/** `alto inbox agent`'s own flags; every other argument is the agent's. */
 const OWN_FLAGS = ["--print-command", "--channels", "--claude", "--codex", "--antigravity"];
 
 type AgentArgs = { print: boolean; channels: boolean; claude: boolean; codex: boolean; antigravity: boolean; pass: string[] };
 
 /**
- * `board agent <rest>` split: its own flags (OWN_FLAGS), anywhere before a `--` (`--help` or `-h` first is runAgent's),
+ * `alto inbox agent <rest>` split: its own flags (OWN_FLAGS), anywhere before a `--` (`--help` or `-h` first is runAgent's),
  * and the agent's arguments, every other one in its order. A `--` first only marks where the agent's arguments start
  * (for a prompt that is a subcommand's name).
  */
@@ -125,9 +125,9 @@ export function agentArgs(rest: string[]): AgentArgs {
 }
 
 /**
- * What `board agent <rest>` runs as Claude Code: the plugin, or its channel with --channels, then the agent's arguments (agentArgs). It adds no prompt: what waits on the agent comes as the first
+ * What `alto inbox agent <rest>` runs as Claude Code: the plugin, or its channel with --channels, then the agent's arguments (agentArgs). It adds no prompt: what waits on the agent comes as the first
  * events of the inbox's monitor (stream.ts `open`, AUI-451). With --channels that monitor waits quietly while the
- * channel brings the events, and watches that the channel is heard (cli.ts `board stream`).
+ * channel brings the events, and watches that the channel is heard (cli.ts `alto inbox stream`).
  */
 export function claudeCommand(rest: string[], options: { env: NodeJS.ProcessEnv; route?: ChannelRoute }): Launch {
   const { env } = options;
@@ -153,13 +153,13 @@ export { shellLine };
 export const NO_CLAUDE = notInstalled("claude", shellLine(INSTALL.claude));
 
 type Out = { out: (text: string) => void; err: (text: string) => void };
-/** What `board agent` runs when claude can't start yet (cli.ts agentSetup): `board attach <url> [--pair <code>]`, `board login <host>`, each answering its exit code. */
+/** What `alto inbox agent` runs when claude can't start yet (cli.ts agentSetup): `alto inbox attach <url> [--pair <code>]`, `alto inbox login <host>`, each answering its exit code. */
 export type Setup = { attach: (url: string, io: Out, pair?: string) => Promise<number>; login: (host: string, io: Out) => Promise<number> };
 
 type Readiness = { none: boolean; signedOut: string[] };
 
 /**
- * What stands between `board agent` and Claude Code: no inbox attached here (`none`; boards.json, as `board boards`
+ * What stands between `alto inbox agent` and Claude Code: no inbox attached here (`none`; boards.json, as `alto inbox boards`
  * lists them), and the hosts of attached inboxes with no sign-in on this machine (`signedOut`; an inbox on this machine
  * takes none). Read from this machine's files, so a ready start stays immediate (a host's issuer is looked up once).
  */
@@ -171,7 +171,7 @@ async function readiness(): Promise<Readiness> {
   return { none: !entries.length, signedOut };
 }
 
-/** The one line that says what to run, where `board agent` asks nothing. */
+/** The one line that says what to run, where `alto inbox agent` asks nothing. */
 function missingLine(ready: Readiness): string {
   if (ready.none) return NONE;
   const [host] = ready.signedOut;
@@ -180,13 +180,13 @@ function missingLine(ready: Readiness): string {
 
 /**
  * The form's answer: the inbox's URL, alone or in the dialog's whole Run line pasted (`alto attach '<url>' --pair <code>
- * && alto agent`, an older one's `board attach <url> && board agent`), out of its quotes, and that line's pairing code.
+ * && alto agent`, an older one's `alto inbox attach <url> && alto inbox agent`), out of its quotes, and that line's pairing code.
  */
 function answered(value: string | undefined): { url: string; pair?: string } {
   const line = (value ?? "")
     .trim()
-    .replace(/^(?:alto|board)\s+attach\s+/, "")
-    .replace(/\s*&&\s*(?:alto|board)\s+agent\b.*$/, "");
+    .replace(/^alto\s+attach\s+/, "")
+    .replace(/\s*&&\s*alto\s+agent\b.*$/, "");
   const [, word = line, pair] = /^(.*\S)\s+--pair\s+(\S+)$/.exec(line) ?? [];
   const quoted = /^(['"])(.*)\1$/.exec(word);
   return { url: quoted ? quoted[2]!.replaceAll(`'\\''`, "'") : word, pair };
@@ -213,7 +213,7 @@ export const URL_QUESTION = `Paste your inbox's URL from Inbox's "Connect an age
 export const PICK_QUESTION = "Which coding agent?";
 
 /**
- * The questions `board agent` asks in a terminal before the agent starts, in one frame (@clack/prompts, as
+ * The questions `alto inbox agent` asks in a terminal before the agent starts, in one frame (@clack/prompts, as
  * assistant-ui's own CLI; loaded only once one is asked, so a start that asks nothing never loads it): the first part
  * opens it with its title, a later one goes on in it.
  */
@@ -299,7 +299,7 @@ async function offerInstall(agent: CodingAgent, form: Form, how: { tty: boolean;
 }
 
 /**
- * The part of the form before the agent can start: the inbox's URL when none is attached, attached as `board attach`
+ * The part of the form before the agent can start: the inbox's URL when none is attached, attached as `alto inbox attach`
  * does (it signs in when needed); else a sign-in with each host that has none. Answers nothing when the agent may
  * start, else the code to exit with: 0 when the person cancels, the command's own when attaching or signing in failed.
  */
@@ -333,7 +333,7 @@ async function prepare(ready: Readiness, setup: Setup, form: Form, name: string)
 type Wake = (options: { extra: string[]; env: NodeJS.ProcessEnv; out: Out["out"]; err: Out["err"]; signal: AbortSignal }) => Promise<number>;
 
 /**
- * Starts a harness as `board codex` or `board antigravity` does (its wake module, loaded only then), in this terminal;
+ * Starts a harness as `alto inbox codex` or `alto inbox antigravity` does (its wake module, loaded only then), in this terminal;
  * SIGTERM and SIGHUP end it. A Usage or CodexError is the person's to fix: exit 2.
  */
 async function startWake(load: () => Promise<Wake>, args: string[], io: Out, env: NodeJS.ProcessEnv): Promise<number> {
@@ -354,7 +354,7 @@ export type AgentOptions = {
 };
 
 /**
- * Runs `board agent <rest>`: the coding agent in this terminal until it exits, answering its exit code (Claude Code:
+ * Runs `alto inbox agent <rest>`: the coding agent in this terminal until it exits, answering its exit code (Claude Code:
  * 128 + the signal's number when a signal ended it). Ctrl-C is the agent's: the terminal sends it to both, and this
  * process waits for it. In a terminal: the picker with none of --claude, --codex and --antigravity, an install of a missing
  * agent, and, with nothing attached or a host without a sign-in, the inbox's part (`setup`); else one line and its code.
@@ -425,7 +425,7 @@ export async function runAgent(rest: string[], io: Out, options: AgentOptions): 
   form.end(`Starting ${name}`);
 
   if (agent === "codex" || agent === "antigravity") {
-    // `board codex` and `board antigravity` take a `--` before arguments of the harness's that are flags (their own are
+    // `alto inbox codex` and `alto inbox antigravity` take a `--` before arguments of the harness's that are flags (their own are
     // --headless, and Codex's --codex-home).
     if (own.print) {
       io.out(shellLine([...cmd(agent).split(" "), ...(own.pass.some((a) => a.startsWith("--")) ? ["--"] : []), ...own.pass]));

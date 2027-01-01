@@ -1,17 +1,17 @@
 /**
  * An agent's presence (AUI-447; the owner, Nov 27: "the agents when disconnecting should disappear", "how to allow
- * graceful disconnect"). Connected is its `board stream` open (the plugin's monitor, for the session's whole life);
+ * graceful disconnect"). Connected is its `alto inbox stream` open (the plugin's monitor, for the session's whole life);
  * beats are for its runs. It disconnects three ways, the first one counting:
  *
  * 1. Its goodbye, `agent.gone` (`reason`: `exit` or `leave`) on each attached inbox and in its owner's workspace: it
  *    shows as gone at once, and his sessions go to another agent of his. The SessionEnd hook says it (hooks.ts), and so
- *    does `board leave` for an agent that wants out mid-session (its hooks and its stream go quiet: `leftAt`).
- * 2. `board agent`, the parent of Claude Code, says it for each session it started once claude exits for any reason
+ *    does `alto inbox leave` for an agent that wants out mid-session (its hooks and its stream go quiet: `leftAt`).
+ * 2. `alto inbox agent`, the parent of Claude Code, says it for each session it started once claude exits for any reason
  *    (goodbyeLaunch: a crash, a kill, a hook that ran out of time), unless that session said it already.
  * 3. A crash or a lost network: its stream closes, and the inbox and the workspace count it gone 20 s later unless it
  *    opens again (a reconnect within that is no flicker).
  *
- * `board rename '<name>'`: the agent's own name on every attached inbox (`agent.update`), kept for its next sessions.
+ * `alto inbox rename '<name>'`: the agent's own name on every attached inbox (`agent.update`), kept for its next sessions.
  */
 import { cmd } from "./edition.ts";
 import { readdirSync } from "node:fs";
@@ -26,7 +26,7 @@ type GoodbyeReason = "exit" | "leave";
 
 /** How long a goodbye waits for an inbox that doesn't answer: a harness's end never hangs on one. */
 const GOODBYE_MS = 2_000;
-/** `board leave`: how long it lets a beat already on its way land before its goodbye (the stream looks every second). */
+/** `alto inbox leave`: how long it lets a beat already on its way land before its goodbye (the stream looks every second). */
 const SETTLE_MS = 300;
 
 /**
@@ -48,8 +48,8 @@ export async function goodbye(identity: Identity, reason: GoodbyeReason, boards:
 }
 
 /**
- * `board leave`: the session's agent says goodbye mid-session (reason `leave`) and goes quiet: its hooks and its stream
- * do nothing more (`leftAt`) until it registers again (a resumed session's start, `board agent register`).
+ * `alto inbox leave`: the session's agent says goodbye mid-session (reason `leave`) and goes quiet: its hooks and its stream
+ * do nothing more (`leftAt`) until it registers again (a resumed session's start, `alto inbox agent register`).
  */
 export async function leave(session: string | undefined, identity: Identity): Promise<{ agent: string; boards: number }> {
   const agent = identity.agent;
@@ -61,7 +61,7 @@ export async function leave(session: string | undefined, identity: Identity): Pr
     updateSessionState(session, (now) => ({ ...(now ?? state), leftAt: Date.now() }));
     await new Promise((r) => setTimeout(r, SETTLE_MS));
   }
-  // It leaves the inbox (AUI-489): dormant again, its resumes too, until it joins again (board connect).
+  // It leaves the inbox (AUI-489): dormant again, its resumes too, until it joins again (alto inbox connect).
   if (session) dropJoined(session);
   const took = await goodbye(identity, "leave", boards);
   return { agent, boards: took };
@@ -80,7 +80,7 @@ export async function lapse(session: string, state: SessionState): Promise<void>
 }
 
 /**
- * `board agent`'s goodbye once Claude Code exits (BOARD_LAUNCH, `launch`): each session that registered under it and is
+ * `alto inbox agent`'s goodbye once Claude Code exits (BOARD_LAUNCH, `launch`): each session that registered under it and is
  * still here (its SessionEnd didn't run, or didn't finish) says it now, reason `exit`, and its state goes. Answers the
  * agents that said it.
  */
@@ -107,7 +107,7 @@ export async function goodbyeLaunch(launch: string): Promise<string[]> {
 }
 
 /**
- * `board rename '<name>'`: the identity's agent is called `name` on every attached inbox (`agent.update`), and its
+ * `alto inbox rename '<name>'`: the identity's agent is called `name` on every attached inbox (`agent.update`), and its
  * sessions from now on: a session agent's state, a named agent's entry in named.json (every one of its id, or one of
  * its own). Answers the inboxes that took it.
  */

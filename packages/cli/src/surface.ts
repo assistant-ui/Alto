@@ -76,7 +76,7 @@ export async function lookupFile(raw: string): Promise<{ url: string; app: strin
   return make(file.app, file.id);
 }
 
-/** Whether a file is Inbox's (its Inbox module attaches it, as `board attach` did). */
+/** Whether a file is Inbox's (its Inbox module attaches it, as `alto inbox attach` did). */
 export const isBoard = (app: string) => app === BOARD_APP;
 
 /** An endpoint the answer names, as this CLI reaches it: on the file's own origin, relative to the file's URL. */

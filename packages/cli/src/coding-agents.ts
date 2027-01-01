@@ -1,6 +1,6 @@
 /**
- * The coding agents `board agent` starts (AUI-488): Claude Code (the inbox plugin for that run, agent.ts), Codex (as
- * `board codex` runs it, codex-wake.ts) or Antigravity's CLI (as `board antigravity` runs it, antigravity-wake.ts). In
+ * The coding agents `alto inbox agent` starts (AUI-488): Claude Code (the inbox plugin for that run, agent.ts), Codex (as
+ * `alto inbox codex` runs it, codex-wake.ts) or Antigravity's CLI (as `alto inbox antigravity` runs it, antigravity-wake.ts). In
  * a terminal it asks which, each marked installed or not, and offers to install a missing one instead of failing. Each
  * is found as its launch finds it: claude is BOARD_CLAUDE, else `claude` on the PATH; codex is BOARD_CODEX, else
  * `codex` on the PATH, else the Codex app's (codex.ts findCodex); agy is BOARD_ANTIGRAVITY, else `agy` on the PATH,
@@ -100,7 +100,7 @@ export const runInstall = ([bin, ...args]: string[]): Promise<number> =>
     child.on("exit", (code) => done(code ?? 1));
   });
 
-/** What `board agent` says where it can't offer the install (outside a terminal): how to install it, then run it again. */
+/** What `alto inbox agent` says where it can't offer the install (outside a terminal): how to install it, then run it again. */
 export function notInstalled(agent: CodingAgent, install: string): string {
   if (agent === "antigravity")
     return [

@@ -1,12 +1,12 @@
 /**
  * A person's board workspace (apps/inbox/src/actor/workspace.ts): one actor that links the inboxes they work across and
  * holds their sessions. Attaching it here (inbox.json, triage.ts) attaches every inbox it
- * links that isn't attached yet, so one URL brings the whole workspace to an agent. `board attach <board url>` attaches
+ * links that isn't attached yet, so one URL brings the whole workspace to an agent. `alto inbox attach <board url>` attaches
  * the person's own workspace too, where the host lists it (findWorkspace), so its sessions reach the agent.
  *
- *   board workspace attach <url>      the workspace and its inboxes (each signs in like any inbox)
- *   board workspace                   its inboxes and which are attached here
- *   board workspace link <PREFIX>     an attached inbox into the workspace; unlink <PREFIX> takes it out
+ *   alto inbox workspace attach <url>      the workspace and its inboxes (each signs in like any inbox)
+ *   alto inbox workspace                   its inboxes and which are attached here
+ *   alto inbox workspace link <PREFIX>     an attached inbox into the workspace; unlink <PREFIX> takes it out
  */
 import { cmd } from "./edition.ts";
 import { bearer } from "./auth.ts";
@@ -56,7 +56,7 @@ export class WorkspaceClient extends BoardClient {
 }
 
 /**
- * An inbox's Alto actor id with its host, from the URL `board attach` takes (`<origin>/api/cloud/cli/app/<did>/actor/<id>`):
+ * An inbox's Alto actor id with its host, from the URL `alto inbox attach` takes (`<origin>/api/cloud/cli/app/<did>/actor/<id>`):
  * the cloud's ids name their host already ("cloud-Board-…"); a host's own ids don't ("Board-…"), so its name goes first.
  * None for a URL of another form (an inbox on this machine).
  */
@@ -97,7 +97,7 @@ export async function findWorkspace(board: BoardEntry): Promise<string | undefin
 }
 
 /**
- * The workspace's inboxes, one line each (prefix and name, as `board boards`; `--json` has their URLs), marked where
+ * The workspace's inboxes, one line each (prefix and name, as `alto inbox boards`; `--json` has their URLs), marked where
  * this machine has them attached (or another inbox under the prefix).
  */
 export function workspaceText(info: WorkspaceInfo, attachedHere: Record<string, { url: string }>): string {

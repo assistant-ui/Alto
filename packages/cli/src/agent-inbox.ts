@@ -1,6 +1,6 @@
 /**
  * What waits on this agent, as its inboxes keep it (`GET <board>/agent/inbox`, apps/inbox/src/engine/agent-inbox.ts):
- * `alto inbox`, and `board agent inbox` in either CLI. In the Alto CLI also the Stop hook (hooks.ts), which holds the stop
+ * `alto inbox`, and `alto inbox agent inbox` in either CLI. In the Alto CLI also the Stop hook (hooks.ts), which holds the stop
  * while items wait (HOLDS), and two ways to close an item beside the inbox's own rule: `--re <item>` on the command that
  * handles it, and `alto dismiss <item> '<why>'`.
  * Every line is this CLI's own: an item's id, its task's key and a command made here, never an inbox's words (an item's
@@ -50,7 +50,7 @@ function commandFor(item: InboxItem): string {
   const key = item.task;
   const re = `--re ${item.id}`;
   if (item.kind === "outcome") {
-    const n = /^board step done [A-Z][A-Z0-9]{1,9}-\d+ (\d{1,4}) /.exec(item.command)?.[1];
+    const n = / step done [A-Z][A-Z0-9]{1,9}-\d+ (\d{1,4}) /.exec(item.command)?.[1];
     return n ? `${cmd("step")} done ${key} ${n} --result '<what you did>' ${re}` : `${cmd("show")} ${key}, then the write that handles it with ${re}`;
   }
   if (item.kind === "words") return `${cmd("thread")} ${key} (to read them), then ${cmd("reply")} ${key} '<your answer>' ${re}`;
@@ -66,7 +66,7 @@ export function itemLine({ item }: Found): string {
   return `- ${item.task}: ${what(item)}${waited}${stopped}: ${commandFor(item)}`;
 }
 
-/** `alto inbox` and `board agent inbox`: what waits on this agent, each with its command. `boards`: how many were asked. */
+/** `alto inbox` and `alto inbox agent inbox`: what waits on this agent, each with its command. `boards`: how many were asked. */
 export function inboxText(found: readonly Found[], more: number, unread: readonly Unread[] = [], boards = Infinity): string {
   const failed = unread.map((u) => `${u.board} couldn't be read, so something may wait there: ${unreadWhy(u)}`);
   if (!found.length) return [failed.length >= boards ? "No inbox could be read." : `Nothing waits on you${failed.length ? " in the inboxes that could be read" : ""}.`, ...failed].join("\n");

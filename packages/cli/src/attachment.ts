@@ -1,5 +1,5 @@
 /**
- * Where `board attachment get <id>` finds a file (AUI-270). An inbox serves its messages' files; the person's workspace
+ * Where `alto inbox attachment get <id>` finds a file (AUI-270). An inbox serves its messages' files; the person's workspace
  * serves its session thread's (`GET /api/triage/attachments/<id>`, as the page
  * fetches them). `--board <PREFIX>` asks that inbox alone, `--board TRIAGE` the workspace alone; without it, the
  * workspace first (a session file is found in one request), then the inboxes attached here, then the others it links.

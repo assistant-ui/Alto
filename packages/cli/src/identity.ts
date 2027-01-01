@@ -1,7 +1,7 @@
 /**
  * Who is calling: the harness session this process runs in (from the harness's environment, or a hook's input) and the
  * agent that session is on the inbox. A session agent's id is its session id; a session that registered as a named
- * agent (`board agent register --named <id>`) keeps that id. Outside a harness there is no agent: the member acts, except
+ * agent (`alto inbox agent register --named <id>`) keeps that id. Outside a harness there is no agent: the member acts, except
  * on a host whose sign-in is an agent's (a personal Alto host): the inbox takes the agent its platform names.
  */
 import { sessionState } from "./config.ts";

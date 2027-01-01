@@ -1,9 +1,9 @@
 /**
  * The inbox's events in an Antigravity conversation (AUI-668), and Antigravity started on the inbox.
  *
- * `board antigravity listen`: the agent runs it once as a background daemon command (its start says so,
- * antigravity.ts antigravityHearing). It runs the agent's `board stream` in process (its position, beats and mark, as
- * `board codex`'s does) and puts each line into the conversation with `agentapi send-message <conversation> <text>`,
+ * `alto inbox antigravity listen`: the agent runs it once as a background daemon command (its start says so,
+ * antigravity.ts antigravityHearing). It runs the agent's `alto inbox stream` in process (its position, beats and mark, as
+ * `alto inbox codex`'s does) and puts each line into the conversation with `agentapi send-message <conversation> <text>`,
  * which Antigravity gives every command its agent runs (ANTIGRAVITY_AGENTAPI_EXE, with the language server's address
  * and token in the environment). Checked with Antigravity CLI 1.5.24: a message wakes an idle conversation as a new
  * turn, and one sent while a turn runs reaches that turn (after its current tool call). No other process can send one.
@@ -16,8 +16,8 @@
  *   and the listener ends. Stopped any other way (the agent kills it), it only stops: the conversation goes on, and
  *   hears the inbox as its turns end (the plugin's Stop hook).
  *
- * `board antigravity [--headless] [<agy arguments>]` (and `board agent --antigravity`): agy in this terminal, its
- * first prompt telling the agent to start the listener (LAUNCH_PROMPT), joined by BOARD_LAUNCH as `board agent`'s Claude
+ * `alto inbox antigravity [--headless] [<agy arguments>]` (and `alto inbox agent --antigravity`): agy in this terminal, its
+ * first prompt telling the agent to start the listener (LAUNCH_PROMPT), joined by BOARD_LAUNCH as `alto inbox agent`'s Claude
  * Code is. `--headless`: agy's stream-json mode with no terminal, for a standing agent; it prints what the agent says
  * and runs until stopped. Each conversation it ran that didn't say its goodbye says it once agy exits.
  */
@@ -41,7 +41,7 @@ import { NOT_REGISTERED, aborted, ended, eventsInto, serial, stop as stopChild, 
 
 /** What each message the listener sends starts with (its lines are the stream's, one list of events each). */
 export const EVENTS_LEAD = `Inbox events (from ${LISTEN_COMMAND}). Act on each one (its "next" is the command to run):`;
-/** The board commands a task is worked with, each taking words and FLAGS. Reads and task writes alone. */
+/** The inbox commands a task is worked with, each taking words and FLAGS. Reads and task writes alone. */
 const TASK_COMMANDS =
   "help|skill|events|tasks|show|log|thread|boards|bosun|feedback|presence|add|start|note|reply|place|step|run|claim|finish|move|ending|snooze|rank|edit|ack|watch|unwatch|session (?:show|list|say)|agent (?:inbox|list|beat|idle)";
 /** The flags they take there: none names a file, a folder, a program or a sign-in. */
@@ -58,7 +58,7 @@ const LISTING = String.raw`(?: --(?:all|json)| --(?:board|session)[ =]\w+)*`;
 
 /**
  * agy's settings for a headless run (`--settings`, this run only): what its agent runs without asking, the commands a
- * task is worked with, as the guide and each event's `next` name them (`board …`; in the Alto CLI `alto board …` or `alto inbox …`, and
+ * task is worked with, as the guide and each event's `next` name them (`alto inbox …`, and
  * `alto …` for the ones it has at its top level). Everything else asks, so headless it is denied: a new command or flag
  * too, until it is added here. What a command takes only from stdin or a file has a form that takes it as text, which
  * BOARD_PLAIN_COMMANDS has the events name (text.ts getFile): a file comes only with
@@ -69,16 +69,16 @@ const LISTING = String.raw`(?: --(?:all|json)| --(?:board|session)[ =]\w+)*`;
  * the name and the shell has nothing to expand. Checked with Antigravity CLI 1.6.6.
  */
 const headlessSettings = () => {
-  const board = "(?:(?:alto )?board|alto inbox)";
+  const inbox = "(?:(?:alto )?board|alto inbox)";
   const commands = [
-    `${board} (?:${TASK_COMMANDS})${WORDS}`,
-    `${board} (?:--help|(?:triage|session)${LISTING})`,
+    `${inbox} (?:${TASK_COMMANDS})${WORDS}`,
+    `${inbox} (?:--help|(?:triage|session)${LISTING})`,
     // The categories, read alone: its other words (set, rename, assign, clear) change the inbox's settings.
-    `${board} lanes(?: show)?(?: --json| --board[ =]\\w+)*`,
-    `${board} session doc(?: s_\\w+)?(?: --json| --(?:session|base|rev)[ =]\\w+| --text[ =]${TEXT})*`,
-    `${board} session end --session \\w+ --digest ${TEXT}`,
-    `${board} attachment get \\w+ --temp(?: --board \\w+)?`,
-    `${board} antigravity listen`,
+    `${inbox} lanes(?: show)?(?: --json| --board[ =]\\w+)*`,
+    `${inbox} session doc(?: s_\\w+)?(?: --json| --(?:session|base|rev)[ =]\\w+| --text[ =]${TEXT})*`,
+    `${inbox} session end --session \\w+ --digest ${TEXT}`,
+    `${inbox} attachment get \\w+ --temp(?: --board \\w+)?`,
+    `${inbox} antigravity listen`,
     `alto (?:help|skill|events|dismiss|agent (?:inbox|list|beat|idle))${WORDS}`,
     `alto (?:--help|inbox${LISTING})`,
   ];
@@ -137,7 +137,7 @@ export function sendMessage(exe: string, conversation: string, text: string, env
 /** `pid`: the Antigravity process to watch (antigravityProcess's, unless a test gives its own). */
 type ListenOptions = Out & { env?: NodeJS.ProcessEnv; cwd?: string; signal?: AbortSignal; watchMs?: number; pid?: number };
 
-/** `board antigravity listen`: until its Antigravity process is gone (0, after the goodbye) or it is stopped (0). */
+/** `alto inbox antigravity listen`: until its Antigravity process is gone (0, after the goodbye) or it is stopped (0). */
 export async function runListen(options: ListenOptions): Promise<number> {
   const env = options.env ?? process.env;
   const session = env.ANTIGRAVITY_CONVERSATION_ID;
@@ -210,7 +210,7 @@ export async function runListen(options: ListenOptions): Promise<number> {
 type AntigravityOptions = Out & { headless?: boolean; extra?: string[]; env?: NodeJS.ProcessEnv; cwd?: string; signal?: AbortSignal };
 
 /**
- * `board antigravity`: agy with the inbox's first prompt, in this terminal until it exits (its exit code), or headless
+ * `alto inbox antigravity`: agy with the inbox's first prompt, in this terminal until it exits (its exit code), or headless
  * until stopped. Ctrl-C is agy's in its terminal.
  */
 export async function runAntigravity(options: AntigravityOptions): Promise<number> {

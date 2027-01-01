@@ -1,7 +1,7 @@
 {
   "name": "alto-cli",
   "version": "0.1.6",
-  "description": "The Alto CLI: attaches a coding agent to Alto apps, Inbox first (alto board), with its Claude Code plugin",
+  "description": "The Alto CLI: attaches a coding agent to Alto apps, Inbox first (alto inbox), with its Claude Code plugin",
   "license": "MIT",
   "type": "module",
   "bin": {

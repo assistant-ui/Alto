@@ -6,11 +6,11 @@
  * workspace has its own `dates.set` and `dates.remove` (a workspace in the Alto cloud, AUI-1140), it tells its inboxes
  * in the cloud itself, and the CLI tells only the ones it couldn't reach.
  *
- *   board dates [list]                       the named dates
- *   board dates set <name> <YYYY-MM-DD> [--why <text>]
+ *   alto inbox dates [list]                       the named dates
+ *   alto inbox dates set <name> <YYYY-MM-DD> [--why <text>]
  *                                            a new one, or one moved: what follows it on your inboxes moves with it
- *   board dates remove <name>                gone: what followed it keeps its time as a plain date
- *   board snooze <KEY> --until <name>        (and step add|edit … --until <name>): the inbox's own command, sent with
+ *   alto inbox dates remove <name>                gone: what followed it keeps its time as a plain date
+ *   alto inbox snooze <KEY> --until <name>        (and step add|edit … --until <name>): the inbox's own command, sent with
  *                                            the date's time and `--date <name>` (withNamedDates)
  */
 import { cmd } from "./edition.ts";

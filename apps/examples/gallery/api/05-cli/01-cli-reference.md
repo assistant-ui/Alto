@@ -46,7 +46,7 @@ alto trip read --json
 - `--json` gives a program the result without the terminal formatting. Check the process exit status too.
 - `alto detach trip` removes the local command. It leaves the file in Alto. To revoke a separate client’s access, use [Share](#/connect-an-agent/revoke-access).
 
-`alto headers <name>` and `alto headers board --board <PREFIX>` are for a program that needs authorization headers. Their output contains credentials. Keep it out of logs, screenshots, terminal transcripts and chat.
+`alto headers <name>` and `alto headers inbox --board <PREFIX>` are for a program that needs authorization headers. Their output contains credentials. Keep it out of logs, screenshots, terminal transcripts and chat.
 
 ## Manage cloud files
 

@@ -5,7 +5,7 @@ import { crashText, logFailure } from "./failure-log.js";
  * CLI's own folder or file, for a crash's line.
  */
 export function runCli(alto, root) {
-  // A reader that stops early (`alto board tasks | head`) is not an error.
+  // A reader that stops early (`alto inbox tasks | head`) is not an error.
   process.stdout.on("error", (error) => {
     if (error.code === "EPIPE") process.exit(0);
     throw error;

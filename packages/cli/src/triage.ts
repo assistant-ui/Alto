@@ -28,7 +28,7 @@ export function triageClient(identity: Identity): TriageClient | undefined {
   return entry && new TriageClient(entry, identity);
 }
 
-/** The workspace's lane under this name in `board stream` (its positions too): no inbox has a task prefix of it. */
+/** The workspace's lane under this name in `alto inbox stream` (its positions too): no inbox has a task prefix of it. */
 export const TRIAGE_LANE = "INBOX";
 
 /** What the workspace's lane says: its sessions' news (session.ts); any other row moves only the place in the lane. */

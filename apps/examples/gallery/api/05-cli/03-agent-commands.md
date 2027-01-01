@@ -47,7 +47,7 @@ alto inbox boards
 alto inbox help
 ```
 
-**The inbox supplies some of its own commands.** The help can change after you attach. Commands here use the full `alto inbox` prefix so they work without the `board` shortcut.
+**The inbox supplies some of its own commands.** The help can change after you attach.
 
 ## Review a task
 

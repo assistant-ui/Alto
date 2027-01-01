@@ -30,7 +30,7 @@ export function saveNamed(cwd: string, named: { id: string; name: string; bosun?
   else delete all[cwd];
   writeJson(namedFile(), all);
 }
-/** `board rename`: every entry of the named agent `id` is called `name` now; with none, one of its own. */
+/** `alto inbox rename`: every entry of the named agent `id` is called `name` now; with none, one of its own. */
 export function renameNamed(id: string, name: string) {
   const all = readJson<NamedFile>(namedFile(), {});
   const mine = Object.keys(all).filter((k) => all[k]!.id === id);
@@ -60,11 +60,11 @@ export const boardCliSession = (env: NodeJS.ProcessEnv, cwd: string) => !altosNa
 /** Whether a session joins by itself, with no `alto connect`: every one, but a Board CLI session's. */
 export const autoJoin = (env: NodeJS.ProcessEnv, cwd: string): "alto" | undefined => (boardCliSession(env, cwd) ? undefined : "alto");
 
-/** Why a session joined: by choice (`board connect`, the skill, a register command of its own), or autoJoin's reason. */
+/** Why a session joined: by choice (`alto inbox connect`, the skill, a register command of its own), or autoJoin's reason. */
 type JoinedBy = "choice" | NonNullable<ReturnType<typeof autoJoin>>;
 type Mark = { at: number; by?: JoinedBy };
 
-/** This session joined, and why. A choice stays until `board leave`: joining by itself later never replaces it. */
+/** This session joined, and why. A choice stays until `alto inbox leave`: joining by itself later never replaces it. */
 export function markJoined(session: string, by: JoinedBy): void {
   if (by !== "choice" && readJson<Mark | undefined>(joinedFile(session), undefined)?.by === "choice") return;
   writeJson(joinedFile(session), { at: Date.now(), by } satisfies Mark);
@@ -91,7 +91,7 @@ export const dropPlugin = (session: string) => rmSync(pluginFile(session), { for
 
 /**
  * The folder a session is asked about for a standing agent's (autoJoin's "folder"): the one it started in, as its
- * SessionStart noted it, else where it is now (a session the plugin's hooks never started: `board codex`, `board
+ * SessionStart noted it, else where it is now (a session the plugin's hooks never started: `alto inbox codex`, `alto inbox
  * antigravity listen`). A cd moves no join (AUI-767): a standing agent's session in a subfolder is still that agent, and
  * one that moves into a standing agent's folder doesn't become it.
  */
@@ -102,7 +102,7 @@ export const monitorNames = (): readonly string[] => ["alto-events", "appos-even
 
 /**
  * When the plugin at `root` starts its monitor: "always" (at the session's start, as an older copy of the plugin, or
- * `board agent`'s), or "on-skill-invoke:<skill>" (the installed plugin's: the first time that skill runs, when the
+ * `alto inbox agent`'s), or "on-skill-invoke:<skill>" (the installed plugin's: the first time that skill runs, when the
  * plugin has that skill). Undefined: no such monitor there (the Codex plugin, a plugin that can't be read, a monitor
  * that waits for a skill the plugin doesn't have and so never starts).
  */

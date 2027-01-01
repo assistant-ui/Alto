@@ -50,7 +50,7 @@ const EVERY_COMMAND = ["json", "help"];
 export function usageIn(help: string, name: string): string {
   const entries: string[][] = [];
   for (const line of help.split("\n")) {
-    if (/^ {2}board /.test(line)) entries.push([line]);
+    if (/^ {2}alto inbox /.test(line)) entries.push([line]);
     else if (/^ {3,}\S/.test(line) && entries.length) entries.at(-1)!.push(line);
     else entries.push([]);
   }
@@ -60,8 +60,8 @@ export function usageIn(help: string, name: string): string {
       .filter((e) => e.length && head.test(e[0]!.trim()))
       .map((e) => e.join("\n"))
       .join("\n");
-  // Else a command after a bare `|` on another's line (`board login … | logout …`).
-  return found(new RegExp(`(^|\\| )board ${escaped}( |$)`)) || found(new RegExp(`\\| ${escaped}( |$)`));
+  // Else a command after a bare `|` on another's line (`alto inbox login … | logout …`).
+  return found(new RegExp(`(^|\\| )alto inbox ${escaped}( |$)`)) || found(new RegExp(`\\| ${escaped}( |$)`));
 }
 
 /**

@@ -108,7 +108,7 @@ export function underSignIn(identity: Identity, over: string | undefined): Ident
 }
 /**
  * The agent `agent` is on the host at `entry`, as this CLI names it there: under the host's sign-in agent where it has one
- * (underSignIn), else as it is. For a program that signs in with the CLI's headers but names its agent itself (`board
+ * (underSignIn), else as it is. For a program that signs in with the CLI's headers but names its agent itself (`alto inbox
  * mcp-headers`).
  */
 export const agentAt = (entry: BoardEntry, agent: string): string =>
@@ -502,7 +502,7 @@ export class BoardClient {
   markGiven = async (key: string, messages: readonly Message[]): Promise<void> => {
     for (const path of givenPaths(key, messages)) await this.request("GET", path).catch(() => {});
   };
-  /** The caller's own devices as their pages registered them (AUI-465): what `board pair` looks a code up in (and tells, once harness-launcher paired one). */
+  /** The caller's own devices as their pages registered them (AUI-465): what `alto inbox pair` looks a code up in (and tells, once harness-launcher paired one). */
   devices = () => this.request<{ devices: BoardDevice[] }>("GET", "devices");
   command = <T = unknown>(command: string, args: Record<string, unknown>): Promise<CommandResult<T>> =>
     this.viaTool(command, args, () => this.request<CommandResult<T>>("POST", "commands", { command, args }), (value) => ({ value: value as T }));
