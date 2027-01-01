@@ -98,6 +98,7 @@ written under it.
 | look through things side by side, a few at a time | `Carousel`; big cards with `large` |
 | type more, or anything else | `.field` around an `input` or a `textarea`, with `useDraft` when the words are the file's; `NumberField` for a number; `.field` around an `input type="time"` for a time |
 | take words that may be too many, as a message | no `maxLength`, which cuts a long paste without a word: the field takes it all, `TooLong` under it says how much to take out, and Send or Save waits. For a short name `maxLength` will do |
+| empty a field once what was typed in it was taken, as a message or an invitation | `useSentWords` (`alto-ui/sent-words`), which `AskBar` has in it: people type on meanwhile, so only the words that were sent go |
 | list things on the page | rows in a `.card` |
 | list apps, services or accounts to add and manage | `ListRow`, with the brand's mark as its `icon`; with `onClick` where a press opens its settings |
 | show files in a grid | `FileCard` |

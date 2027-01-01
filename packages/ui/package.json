@@ -91,6 +91,7 @@
     "./caret-box": "./src/input/caret-box.ts",
     "./caret-in-sight": "./src/input/caret-in-sight.ts",
     "./refused-caret": "./src/input/refused-caret.ts",
+    "./sent-words": "./src/input/sent-words.ts",
     "./kit": "./src/kit/index.tsx",
     "./kit/*.css": "./src/kit/*.css",
     "./kit/*": "./src/kit/*.tsx",

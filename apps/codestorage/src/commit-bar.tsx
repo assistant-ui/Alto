@@ -99,7 +99,7 @@ export function CommitBar({ items }: { items: { path: string; status: Status }[]
               aria-label="Commit message"
               className="h-control-lg min-w-48 flex-1"
               onChange={(e) => {
-                setMessage(e.target.value);
+                setMessage(e.target.value, e.target);
                 draftSoon(300);
               }}
               onCompositionStart={(e) => setComposingIn(e.currentTarget)}

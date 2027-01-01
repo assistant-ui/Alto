@@ -26,14 +26,16 @@ function read<T>(key: string | undefined, initial: T): T {
   }
 }
 
-/** Forgets what `useKept` kept under `key`; with `only`, when it is still that. */
-export function forgetKept(key: string, only?: unknown) {
+/** Forgets what `useKept` kept under `key`; with `only`, when it is still that. Says whether it did. */
+export function forgetKept(key: string, only?: unknown): boolean {
   try {
-    if (only !== undefined && keptNow(key) !== JSON.stringify(only)) return;
+    if (only !== undefined && keptNow(key) !== JSON.stringify(only)) return false;
     unkept.delete(key);
     localStorage.removeItem(key);
+    return true;
   } catch {
     // Nothing was kept.
+    return false;
   }
 }
 
@@ -51,10 +53,10 @@ export function keepAgain(key: string, value: unknown) {
  * localStorage under `key`, so a reload finds the page as it was. What is stored must be of `initial`'s kind, or
  * `initial` stands; an object's missing fields take `initial`'s. Without a key it is kept for this visit only; where storage
  * takes nothing, as long as this window is open. Another key (the same place, another app) has its own value. The last
- * window to change it wins whole: right for what a window shows (its open panels, its tabs). Settings, several under one
- * key, belong in deviceStore (deviceChoices).
+ * window to change it wins whole: right for what a window shows (its open panels, its tabs). Set with `keep` false, a value
+ * shows in this window alone, and what is kept stays. Settings, several under one key, belong in deviceStore (deviceChoices).
  */
-export function useKept<T>(key: string | undefined, initial: T): [T, (next: T | ((was: T) => T)) => void] {
+export function useKept<T>(key: string | undefined, initial: T): [T, (next: T | ((was: T) => T), keep?: boolean) => void] {
   const [state, setState] = useState(() => ({ key, value: read(key, initial) }));
   let { value } = state;
   if (state.key !== key) {
@@ -63,10 +65,10 @@ export function useKept<T>(key: string | undefined, initial: T): [T, (next: T | 
   }
   return [
     value,
-    (next) =>
+    (next, keep = true) =>
       setState((was) => {
         const value = typeof next === "function" ? (next as (was: T) => T)(was.value) : next;
-        if (was.key) store(was.key, value);
+        if (was.key && keep) store(was.key, value);
         return { key: was.key, value };
       }),
   ];

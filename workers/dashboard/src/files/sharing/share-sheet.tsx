@@ -11,6 +11,7 @@
 // to press, and what to do first, which signed out is Sign in.
 import { shortDay, shortDayTime } from "alto-ui/by-day";
 import { initials } from "alto-ui/first-letter";
+import { useSentWords } from "alto-ui/sent-words";
 import { Fragment, useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Skeleton, SkeletonWait } from "../../components/skeleton-reveal";
 import { typedSegments } from "../../../../../packages/protocol/src/address";
@@ -146,7 +147,7 @@ export function ShareSheet({ app, liveWorker, title: given, onClose }: { app: Ap
   const [leaving, setLeaving] = useState(false);
   /** The person the owner is about to hand it over to. */
   const [handing, setHanding] = useState<string>();
-  const whoField = useRef<HTMLInputElement>(null);
+  const { field: whoField, sending } = useSentWords<HTMLInputElement>(who, (next) => (setWho(next), setInviteError("")));
   const dialog = useRef<HTMLDialogElement>(null);
   /** What went wrong once the sheet is closed: the shell says it, and of which file. */
   const sayAfter = (e: unknown) => say(`${title ? `${title}: ` : ""}${(e as Error).message}`, true);
@@ -325,7 +326,8 @@ export function ShareSheet({ app, liveWorker, title: given, onClose }: { app: Ap
   function invite(e: FormEvent) {
     e.preventDefault();
     const raw = who.trim();
-    if (!raw || !state) return;
+    if (!raw || !state || busy) return;
+    const taken = sending();
     const role = inviteRole;
     let id = "";
     // As they typed them: who it is shows once they are on the file.
@@ -351,12 +353,12 @@ export function ShareSheet({ app, liveWorker, title: given, onClose }: { app: Ap
             pending = !!r.pending;
             links.heard(r);
           } finally {
-            whoField.current?.focus();
+            whoField.ref.current?.focus();
           }
         },
         done: (now) => !!id && (now.roles[id] ?? now.invited[id]?.role) === role,
         said: (now) => {
-          setWho((w) => (w.trim() === raw ? "" : w));
+          void taken();
           const as = role === "editor" ? "an editor" : "a viewer";
           // Someone with no link to the owner yet is invited: no access until they accept in their Home.
           return pending || (now && id in now.invited) ? (typed.startsWith("@") ? `Invited ${typed} as ${as}. They get access once they accept.` : `Invited the Alto ID ${typed} as ${as}. Nobody gets it if the ID is mistyped; for a handle, put @ in front.`) : state.roles[id] ? `${nameOf(id)} is ${as} now.${links.notice(now)}` : `Added ${shown(now)} as ${as}.`;
@@ -518,9 +520,7 @@ export function ShareSheet({ app, liveWorker, title: given, onClose }: { app: Ap
           <form className="sharing-invite flex flex-wrap items-center justify-end gap-2" onSubmit={invite} noValidate>
             <div className={`sharing-field flex-1 min-w-min max-w-full h-8.5 flex items-center pr-1 border border-border rounded-sm bg-background focus-within:border-focus-line [&_input]:flex-1 [&_input]:w-0 [&_input]:min-w-22 [&_input]:h-full [&_input]:py-0 [&_input]:pr-0 [&_input]:pl-[11px] [&_input]:[border:none] [&_input]:[background:none] [&.sharing-field]:[&_input:focus-visible]:[outline:none] ${inviteError ? " invalid [&.invalid]:border-danger" : ""}`}>
               <input
-                ref={whoField}
-                value={who}
-                onChange={(e) => (setWho(e.target.value), setInviteError(""))}
+                {...whoField}
                 aria-label="Invite by handle or Alto ID"
                 aria-invalid={inviteError ? true : undefined}
                 aria-describedby={inviteError ? "sharing-invite-error" : undefined}

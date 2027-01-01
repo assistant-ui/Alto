@@ -13,6 +13,7 @@ import { shortDayTime } from "alto-ui/by-day";
 import { Checkbox } from "alto-ui/kit";
 import { firstLetter } from "alto-ui/first-letter";
 import { commitFirst, composing, escapes } from "alto-ui/keys";
+import { useSentWords } from "alto-ui/sent-words";
 import { useCopy } from "alto-ui/use-copy";
 import { goesForGood } from "alto-ui/files";
 import { AppIcon } from "../components/app-icon";
@@ -1420,16 +1421,17 @@ function useWriter() {
 
 /**
  * What the person writes to a session's agent, kept in this browser until it is sent. `readOnly`: nobody is known yet,
- * or any more, so nothing typed could be kept. `sent`: those words went; what was typed since stays.
+ * or any more, so nothing typed could be kept. `field`, `sending`: as `useSentWords` says.
  */
 function useWords(session: string) {
   const key = draftKey(useWriter(), session);
   const [text, setText] = useKept(key, "");
-  const sent = (words: string) => {
-    if (key) forgetKept(key, words);
-    setText((was) => (was === words ? "" : was));
-  };
-  return { text, setText, sent, readOnly: key === undefined };
+  const { field, sending } = useSentWords<HTMLTextAreaElement>(text, setText, (left, was) => {
+    // Also where the page has gone elsewhere. What another window wrote since stays, and once signed out nothing is kept again.
+    if (key && forgetKept(key, was)) keepAgain(key, left);
+    setText(left, false);
+  });
+  return { text, field, sending, readOnly: key === undefined };
 }
 
 /** What became of a message, for the person. Alto passes the answer on, and could say so of one it kept. */
@@ -1494,7 +1496,7 @@ const HELLO_MS = 5 * 60_000;
  */
 function SignedComposer({ on, host, session }: { on: { id: string; host: string }; host: AgentbaseHostView; session: HostSessionView }) {
   const { id } = on;
-  const { text, setText, sent: wordsSent, readOnly } = useWords(id);
+  const { text, field, sending, readOnly } = useWords(id);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   const [sent, setSent] = useState<Sent[]>([]);
@@ -1525,7 +1527,9 @@ function SignedComposer({ on, host, session }: { on: { id: string; host: string 
   const say = async (words: string) => run(async () => sendCommand(id, on.host, { event: "message", text: words, ...(session.ofConversations && session.conversation && { conversation: session.conversation }), ...(await sawOf(id)) }));
   const send = (e?: FormEvent) => {
     e?.preventDefault();
-    if (text.trim() && canSend) void say(text.trim()).then((ok) => ok && wordsSent(text));
+    if (!text.trim() || !canSend || busy) return;
+    const taken = sending();
+    void say(text.trim()).then((ok) => (ok ? taken() : undefined));
   };
   useEffect(() => {
     if (!unlisted) return;
@@ -1587,12 +1591,11 @@ function SignedComposer({ on, host, session }: { on: { id: string; host: string 
         </p>
       )}
       <textarea
+        {...field}
         aria-label="Message to the agent"
         placeholder="Message the agent"
-        value={text}
         readOnly={readOnly}
         rows={2}
-        onChange={(e) => setText(e.target.value)}
         onKeyDown={(e) => {
           if (e.key === "Enter" && !e.shiftKey && !composing(e) && !commitFirst(e)) send(e);
         }}

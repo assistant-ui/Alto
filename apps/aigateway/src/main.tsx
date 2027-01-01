@@ -9,6 +9,7 @@ import { errorText } from "alto-ui/error-text";
 import { ErrorLine } from "alto-ui/kit/error-line";
 import { Button, confirm, Input } from "alto-ui";
 import { Notice } from "alto-ui/kit/notice";
+import { typedAfter } from "alto-ui/sent-words";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { createRoot } from "react-dom/client";
 import type { SavedKey, Usage } from "../backend/src/index";
@@ -44,7 +45,7 @@ function ProviderKeys({ provider, keys, onChange }: { provider: Provider; /** Ev
   const save = (e: FormEvent) => {
     e.preventDefault();
     const key = draft.trim();
-    if (key) void onChange(() => worker!.call<SavedKey[]>("setKey", provider, key)).then((ok) => ok && setDraft((now) => (now === draft ? "" : now)));
+    if (key) void onChange(() => worker!.call<SavedKey[]>("setKey", provider, key)).then((ok) => ok && setDraft((now) => typedAfter(now, draft)));
   };
   return (
     <div className="border-b py-1.5">

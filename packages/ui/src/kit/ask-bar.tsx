@@ -1,7 +1,7 @@
 import { ArrowUp02Icon, Mic01Icon, StopIcon } from "@hugeicons/core-free-icons";
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { flushSync } from "react-dom";
-import { commitFirst, composing, midWord } from "../input/keys";
+import { commitFirst, composing } from "../input/keys";
+import { useSentWords } from "../input/sent-words";
 import { IconButton } from "./icon-button";
 import "./ask-bar.css";
 
@@ -10,20 +10,11 @@ export function AskBar({ label = "Ask anything", action = "Send", add, onSend, o
   const [own, setOwn] = useState("");
   const text = words ?? own;
   const setText = onWords ?? setOwn;
-  const now = useRef(text);
-  now.current = text;
+  const { field, sending } = useSentWords<HTMLTextAreaElement>(text, setText);
   /** The words on their way, so that they are sent once. */
   const going = useRef(false);
-  /** What was sent, while the field has begun with it ever since: what comes after it is new. */
-  const sent = useRef("");
-  if (!text.startsWith(sent.current)) sent.current = "";
-  /** There while a word is being composed in the field (Japanese, an accent), which a new value would break. Settles as it ends. */
-  const composed = useRef<Promise<void>>(undefined);
-  const end = useRef<() => void>(undefined);
-  const ended = () => ((composed.current = undefined), end.current?.());
-  const field = useRef<HTMLTextAreaElement>(null);
   useLayoutEffect(() => {
-    const el = field.current;
+    const el = field.ref.current;
     if (!el) return;
     el.style.height = "auto";
     el.style.height = `${Math.min(el.scrollHeight, 144)}px`;
@@ -32,21 +23,6 @@ export function AskBar({ label = "Ask anything", action = "Send", add, onSend, o
   useEffect(() => {
     if (readOnly) hearing?.drop();
   }, [readOnly, hearing]);
-  /** Takes `gone`, words that were taken, out of the field: what was typed after them stays, with the caret in it. */
-  const clear = async (gone: string) => {
-    while (composed.current) await composed.current;
-    const el = field.current;
-    // The field's own value: Firefox sends the last input of a composition after its end.
-    const all = el?.value ?? now.current;
-    // Changed meanwhile, all of it stays: nobody can tell what is new.
-    if (!all.startsWith(gone) || (!sent.current && all !== gone)) return;
-    const left = all.slice(gone.length).trimStart();
-    const by = all.length - left.length;
-    const at = el && el === document.activeElement && ([el.selectionStart - by, el.selectionEnd - by, el.selectionDirection] as const);
-    // At once: a key before the next draw would bring the old words back.
-    flushSync(() => setText(left));
-    if (at) el.setSelectionRange(Math.max(0, at[0]), Math.max(0, at[1]), at[2]);
-  };
   const send = (e?: FormEvent) => {
     e?.preventDefault();
     if (!text.trim() || onStop || readOnly || going.current) return;
@@ -54,27 +30,19 @@ export function AskBar({ label = "Ask anything", action = "Send", add, onSend, o
     const taken = onSend(text.trim());
     if (!taken) return setText("");
     going.current = true;
-    sent.current = text;
-    void taken.then((yes) => (yes ? clear(text) : undefined)).finally(() => (going.current = false));
+    const clear = sending();
+    void taken.then((yes) => (yes ? clear() : undefined)).finally(() => (going.current = false));
   };
   if (readOnly && !text.trim()) return null;
   return (
     <form className="ask-bar" onSubmit={send}>
       {(!readOnly && add) || <span />}
       <textarea
-        ref={field}
+        {...field}
         rows={1}
         aria-label={label}
         placeholder={hearing ? "Listening" : label}
-        value={text}
         readOnly={readOnly}
-        onChange={(e) => {
-          setText(e.target.value);
-          // Told by each input, not by compositionstart: a phone's keyboard also starts on a word that is there, and Chrome sends no end where the field was set meanwhile.
-          if (!midWord(e)) ended();
-          else composed.current ??= new Promise((over) => (end.current = over));
-        }}
-        onCompositionEnd={ended}
         onKeyDown={(e) => {
           if (composing(e) || e.key !== "Enter" || e.shiftKey) return;
           if (!commitFirst(e)) (e.preventDefault(), send());
@@ -87,7 +55,7 @@ export function AskBar({ label = "Ask anything", action = "Send", add, onSend, o
       ) : text.trim() || !onSpeak ? (
         <IconButton type="submit" icon={ArrowUp02Icon} label={action} className="send" disabled={readOnly || !text.trim()} />
       ) : (
-        <IconButton icon={Mic01Icon} label="Dictate" size={20} onClick={() => onSpeak(field.current!, setText)} />
+        <IconButton icon={Mic01Icon} label="Dictate" size={20} onClick={() => onSpeak(field.ref.current!, setText)} />
       )}
     </form>
   );
