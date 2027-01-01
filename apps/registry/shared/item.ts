@@ -12,8 +12,8 @@ export const MAX = { components: 200, code: 100_000, all: 2_000_000, title: 60, 
 export const EXAMPLE = "example.tsx";
 export const sizeOf = (files: readonly SandboxFile[]) => files.reduce((sum, f) => sum + f.text.length, 0);
 
-/** What may stand before its svg: comments also after the DOCTYPE (Graphviz), which may have names of its own in brackets (Illustrator). */
-const SVG = /^\s*(<\?xml[^>]*>\s*)?(<!--(?:(?!-->)[\s\S])*-->\s*)*(<!DOCTYPE[^>[]*(\[[^\]]*\]\s*)?>\s*(<!--(?:(?!-->)[\s\S])*-->\s*)*)?<svg[\s>]/i;
+/** Processing instructions and comments can surround the DOCTYPE, which may include declarations in brackets. */
+const SVG = /^(?:\s|<\?(?:(?!\?>).)*\?>|<!--(?:(?!-->).)*-->|<!DOCTYPE[^>[]*(?:\[[^\]]*\]\s*)?>)*<svg[\s>]/is;
 /** The picture a component is, where all it has is one SVG: an icon. It is shown as it is, with nothing to run. */
 export const svgOf = (files: readonly SandboxFile[]): string | undefined => (files.length === 1 && SVG.test(files[0]!.text) ? files[0]!.text : undefined);
 

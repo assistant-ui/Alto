@@ -23,10 +23,10 @@ import { Full, openFull, useFull } from "./full";
 import { Kit, KitFull } from "./kit";
 import { offerComponents, type Mode } from "./offer";
 import { Svg } from "./svg";
-import { View } from "./view";
+import { PreviewHeights, View } from "./view";
 
 /** What its open tab shows: an icon, or the component once somebody ran it, or its code. */
-function Body({ component: { title, files }, code, running, dark, onRun, fill }: { component: Component; code: boolean; running: boolean; dark: boolean; onRun: () => void; fill?: boolean }) {
+function Body({ component: { id, title, files }, code, running, dark, onRun, fill }: { component: Component; code: boolean; running: boolean; dark: boolean; onRun: () => void; fill?: boolean }) {
   const svg = svgOf(files);
   return (
     <div className="views">
@@ -34,7 +34,7 @@ function Body({ component: { title, files }, code, running, dark, onRun, fill }:
         {svg ? (
           <Svg svg={svg} title={title} dark={dark} />
         ) : running ? (
-          <View files={files} dark={dark} title={title} fill={fill} />
+          <View id={id} files={files} dark={dark} title={title} fill={fill} />
         ) : (
           <button type="button" className="outline-btn" onClick={onRun}>
             <Icon name={PlayIcon} />
@@ -133,6 +133,7 @@ export function Team({ worker }: { worker: LiveWorker }) {
     });
   /** The component being written: one of the file's, or a new one. */
   const [editing, setEditing] = useState<{ component?: Component; icon?: boolean }>();
+  const [heights] = useState(() => new Map<string, number>());
   /** Where the page was as the editor opened, and where on the screen the component to change was: others over it may be higher or lower after it. */
   const place = useRef<{ page: number; id?: string; cell: number }>(undefined);
   const topOf = (id?: string) => (id && document.getElementById(id)?.getBoundingClientRect().top) || 0;
@@ -254,11 +255,13 @@ export function Team({ worker }: { worker: LiveWorker }) {
                 </div>
               )}
               {others.length > 0 && (
-                <div className="grid">
-                  {others.map((c) => (
-                    <Cell key={c.id} component={c} running={runs(c.id)} dark={dark} onRun={() => run(c.id)} onEdit={edit(c)} onCopy={() => copy(c.name)} />
-                  ))}
-                </div>
+                <PreviewHeights value={heights}>
+                  <div className="grid">
+                    {others.map((c) => (
+                      <Cell key={c.id} component={c} running={runs(c.id)} dark={dark} onRun={() => run(c.id)} onEdit={edit(c)} onCopy={() => copy(c.name)} />
+                    ))}
+                  </div>
+                </PreviewHeights>
               )}
               <Kit query={query} hidden={onlyIcons} quiet={found.length > 0} />
             </>

@@ -111,9 +111,9 @@ export function Editor({ component: opened, icon, components, commands, once, co
     under.current = key;
     kept.keep(key, dirty ? { base, draft } : undefined);
   }, [key, dirty, base, draft]);
-  const onClose = (added?: string) => {
+  const onClose = (id?: string) => {
     kept.keep(key, undefined);
-    closed(added);
+    closed(id === opened?.id ? undefined : id);
   };
   /**
    * What the person last had here of their own alone, since something else wrote in it: an assistant, or somebody else's save taken in. Back at
@@ -182,7 +182,7 @@ export function Editor({ component: opened, icon, components, commands, once, co
         : await once(dialog, async (id, n) => ({ ...checked, id, ...(await commands.add(id, checked, n)) }));
       if (typed) onTyped(saved.id, saved.version);
       else own.current = "";
-      if (same(latest.current, shown)) return onClose(component ? undefined : saved.id);
+      if (same(latest.current, shown)) return onClose(saved.id);
       // They wrote on while it was sent: that stays here, to save next.
       setComponent(saved);
       setBase(saved);
@@ -274,7 +274,7 @@ export function Editor({ component: opened, icon, components, commands, once, co
       <Bar
         left={
           <div className="pill">
-            <IconButton icon={ArrowLeft02Icon} label="Back" onClick={() => (dirty ? setAsking("leave") : onClose())} />
+            <IconButton icon={ArrowLeft02Icon} label="Back" onClick={() => (dirty ? setAsking("leave") : onClose(component?.id))} />
           </div>
         }
         right={
@@ -291,7 +291,7 @@ export function Editor({ component: opened, icon, components, commands, once, co
           </>
         }
       />
-      <Confirm open={asking === "leave"} onOpenChange={(open) => !open && setAsking(undefined)} title="Leave without saving?" action="Leave" onAction={() => onClose()}>
+      <Confirm open={asking === "leave"} onOpenChange={(open) => !open && setAsking(undefined)} title="Leave without saving?" action="Leave" onAction={() => onClose(component?.id)}>
         What you wrote here isn't kept.
       </Confirm>
       <Confirm open={asking === "remove"} onOpenChange={(open) => !open && setAsking(undefined)} title={`Remove ${component?.title}?`} action="Remove" onAction={() => void remove()}>

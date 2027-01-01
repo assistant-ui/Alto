@@ -2,7 +2,7 @@
 // the shared sandboxed frame, and only once a person asked for it.
 import { errorText } from "alto-ui/error-text";
 import { BENDS } from "alto-ui/kit";
-import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useEffectEvent, useRef, useState } from "react";
 import geistUrl from "../../../packages/ui/fonts/geist-latin-wght-normal.woff2?url";
 import { componentsOf, examplePage } from "../../shared/sandbox/react";
 import { Frame } from "../../shared/sandbox/frame";
@@ -30,12 +30,16 @@ export async function pageOf(files: SandboxFile[]): Promise<string> {
   return examplePage(own, example || `<${first} />`, LOOK);
 }
 
+/** The list needs its last measured heights before it restores the scroll position after editing. */
+export const PreviewHeights = createContext<Map<string, number> | null>(null);
+
 /** `fill`: as high as where it is, not as what it draws. */
-export function View({ files, dark, title, runs, fill }: { files: SandboxFile[]; dark: boolean; title: string; runs?: number; fill?: boolean }) {
+export function View({ id, files, dark, title, runs, fill }: { id?: string; files: SandboxFile[]; dark: boolean; title: string; runs?: number; fill?: boolean }) {
   const [html, setHtml] = useState<string>();
   const [problem, setProblem] = useState<string>();
   const [tries, setTries] = useState(0);
-  const [height, setHeight] = useState(144);
+  const heights = useContext(PreviewHeights);
+  const [height, setHeight] = useState(() => (id ? heights?.get(id) : undefined) ?? 144);
   const box = useRef<HTMLDivElement>(null);
   /** It starts as it comes near the screen: one press runs every component there is, and each loads all of React. */
   const [near, setNear] = useState(false);
@@ -63,7 +67,12 @@ export function View({ files, dark, title, runs, fill }: { files: SandboxFile[];
   });
   useEffect(() => tell(), [glass]);
   // It says how high it is as it starts, so then it is there to be told. Told the same again, it does nothing.
-  const tall = useCallback((said: number) => (setHeight(Math.min(480, Math.max(88, Math.ceil(said)))), tell()), []);
+  const tall = useCallback((said: number) => {
+    const next = Math.min(480, Math.max(88, Math.ceil(said)));
+    if (id) heights?.set(id, next);
+    setHeight(next);
+    tell();
+  }, [heights, id]);
   if (problem)
     return (
       <div className="view-problem" role="alert">
