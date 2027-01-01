@@ -111,46 +111,43 @@ hr.separator {
 
 /* An icon button says its name after half a second under the pointer, and at once on the keyboard's focus: under it, or
    where there is room. A browser that can't place it shows none. */
-@supports (anchor-scope: --named) {
-  :is(.ib, .send)[aria-label] {
-    anchor-name: --named;
-    anchor-scope: --named;
-  }
-  :is(.ib, .send)[aria-label]::before {
-    content: attr(aria-label);
-    position: fixed;
-    inset: auto;
-    z-index: 40;
-    position-anchor: --named;
-    position-area: block-end;
-    position-try-fallbacks: flip-block, block-end span-inline-start, block-end span-inline-end, block-start span-inline-start;
-    width: max-content;
-    max-width: 280px;
-    margin: 8px;
-    padding: 3px 10px;
-    border-radius: 999px;
-    background: #171717;
-    color: #ffffff;
-    font: 400 12px/18px var(--font);
-    letter-spacing: -0.15px;
-    box-shadow: inset 0 0 0 1px #ffffff0d, 0 8px 18px #0f172a30;
-    pointer-events: none;
-    opacity: 0;
-    visibility: hidden;
-    transition: opacity 80ms ease-out, visibility 80ms;
-  }
-  :is(.ib, .send)[aria-label]:is(:hover, :focus-visible)::before {
-    opacity: 1;
-    visibility: visible;
-    transition: opacity 150ms ease-out, visibility 150ms;
-  }
-  :is(.ib, .send)[aria-label]:hover:not(:focus-visible)::before {
-    transition-delay: 500ms;
-  }
-}
-@media (hover: none) {
-  :is(.ib, .send)[aria-label]::before {
-    display: none;
+@media (hover: hover) {
+  @supports (anchor-scope: --named) {
+    :is(.ib, .send)[aria-label] {
+      anchor-name: --named;
+      anchor-scope: --named;
+    }
+    :is(.ib, .send)[aria-label]::before {
+      content: attr(aria-label);
+      position: fixed;
+      inset: auto;
+      z-index: 40;
+      position-anchor: --named;
+      position-area: block-end;
+      position-try-fallbacks: flip-block, block-end span-inline-start, block-end span-inline-end, block-start span-inline-start;
+      width: max-content;
+      max-width: 280px;
+      margin: 8px;
+      padding: 3px 10px;
+      border-radius: 999px;
+      background: #171717;
+      color: #ffffff;
+      font: 400 12px/18px var(--font);
+      letter-spacing: -0.15px;
+      box-shadow: inset 0 0 0 1px #ffffff0d, 0 8px 18px #0f172a30;
+      pointer-events: none;
+      opacity: 0;
+      visibility: hidden;
+      transition: opacity 80ms ease-out, visibility 80ms;
+    }
+    :is(.ib, .send)[aria-label]:is(:hover, :focus-visible)::before {
+      opacity: 1;
+      visibility: visible;
+      transition: opacity 150ms ease-out, visibility 150ms;
+    }
+    :is(.ib, .send)[aria-label]:hover:not(:focus-visible)::before {
+      transition-delay: 500ms;
+    }
   }
 }
 
