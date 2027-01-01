@@ -21,7 +21,6 @@ import {
   bar,
   branch,
   canWrite,
-  editing,
   isFile,
   path,
   redraw,
@@ -477,7 +476,6 @@ export const own: Own = ownKept({
       if (changes.has(path)) {
         setPath("");
         setIsFile(false);
-        setPage({ place: "", node: null });
       }
       setCreating(undefined);
       changes = new Map();
@@ -486,8 +484,8 @@ export const own: Own = ownKept({
       setSomeones(undefined);
       asked = [];
     }
-    // At once: until the page is made again, a key could still go into theirs.
-    if (editing) setPage({ place: "", node: null });
+    // At once, whatever is open: it may show what they staged, and a key could still go into theirs. A read that fails leaves none of it.
+    setPage({ place: "", node: null });
     setEditing(false);
     // The author's fields are theirs, too: the bar is drawn anew, with none of what was typed there.
     setEditingAuthor(false);

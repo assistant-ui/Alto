@@ -31,17 +31,22 @@ async function codeView(unasked: boolean): Promise<ReactNode> {
 // --- Rendering
 
 let renderSeq = 0;
+/** The person asked for a page that isn't shown yet. */
+let owed = false;
 const here = () => JSON.stringify([view, branch, path, isFile, creating, editing, shownCommit, historyPath, historyIsFile]);
 /**
  * Makes the page for where it is, then shows it, unless a newer render started meanwhile. `unasked`: a read the person
- * didn't ask for; where it fails but may work later, the page they have of this place stays, with what they typed.
+ * didn't ask for; where it fails but may work later, the page they have of this place stays, with what they typed. Where it
+ * came before a page they asked for was shown, that one is made again.
  */
 export async function render(unasked = false) {
   // Until it opens, there's no page to make: a Code tab clicked meanwhile would offer to start a repository with history.
   if (!started) return;
   const mine = ++renderSeq;
+  if (!unasked) owed = true;
   if (meta.movedTo) {
     setBar(undefined);
+    owed = false;
     setPage({ place: "moved", node: <Moved /> });
     return redraw();
   }
@@ -61,11 +66,13 @@ export async function render(unasked = false) {
               ? cloneView()
               : reposView());
   } catch (e) {
+    if (unasked && owed && mine === renderSeq) return render();
     // The header and the bar, read above, are still drawn.
     if (unasked && isRetryable(e) && page.place === here()) return redraw();
     node = <Broken why={errorText(e)} />;
   }
   if (mine === renderSeq) {
+    owed = false;
     setPage({ place: here(), node });
     redraw();
   }
