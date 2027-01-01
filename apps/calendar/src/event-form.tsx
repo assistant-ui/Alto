@@ -4,14 +4,15 @@ import { Cancel01Icon } from "@hugeicons/core-free-icons";
 import { ChoiceField, DatePicker, ErrorLine, Field, IconButton, Label, Switch, TextField } from "alto-ui/kit";
 import { composing } from "alto-ui/keys";
 import { useEffect, useId, useState, type ReactNode } from "react";
-import type { CalendarEvent, Change, Time } from "../backend/src/index";
+import type { CalendarEvent, Change, SavedNotes, Time } from "../backend/src/index";
+import { isFormatted } from "../shared/words";
 import { addDays, dayOf, dayStart, daySpan, endMs, startMs, wallInstant, wallMinutes, type DayKey, type Span } from "./calendar";
 import { Dot, otherZone } from "./parts";
 import type { CalendarInfo } from "./use-calendar";
 
 /** The times as the fields have them, on this device's clock. `endDay`: an all-day event's last day. */
 type Times = { day: DayKey; from: string; endDay: DayKey; to: string; allDay: boolean };
-export type Typed = { summary: string; location: string; description: string; time: Time; guests: string[]; calendar: CalendarInfo | undefined };
+export type Typed = { summary: string; location: string; description: SavedNotes; time: Time; guests: string[]; calendar: CalendarInfo | undefined };
 
 const pad2 = (n: number) => String(n).padStart(2, "0");
 const clockOf = (ms: number) => `${pad2(Math.floor(wallMinutes(ms) / 60))}:${pad2(wallMinutes(ms) % 60)}`;
@@ -38,17 +39,17 @@ function startAt(t: Times, to: Partial<Pick<Times, "day" | "from">>): Times {
   return { ...next, endDay: dayOf(end), to: clockOf(end) };
 }
 
-const NO_TITLE = "(No title)";
+/** A saved text as its field has it, which has its own line breaks, or none. What a field makes of a text nobody touched is no change. */
+const inField = (saved: string | undefined, lines = false) => (saved ?? "").replace(/\r\n?|\n/g, lines ? "\n" : "").trim();
 
 /** What the person changed of an event, and only that. */
 export function changeOf(e: CalendarEvent, typed: Typed, timeZone: string): Change {
-  const title = e.summary === NO_TITLE ? "" : e.summary;
   const { time } = typed;
   const sameTime = time.allDay === e.allDay && Date.parse(time.start) === Date.parse(e.start) && Date.parse(time.end) === Date.parse(e.end);
   return {
-    ...(typed.summary !== title && { summary: typed.summary }),
-    ...(typed.location !== (e.location ?? "").trim() && { location: typed.location }),
-    ...(typed.description !== (e.description ?? "").trim() && { description: typed.description }),
+    ...(typed.summary !== inField(e.summary) && { summary: typed.summary }),
+    ...(typed.location !== inField(e.location) && { location: typed.location }),
+    ...(!isFormatted(e.description) && typed.description !== inField(e.description, true) && { description: typed.description }),
     ...(!sameTime && { time: { ...time, ...(timeZone && { timeZone }) } }),
   };
 }
@@ -73,9 +74,9 @@ export function EventForm({ event, span, allDay, zone, calendars = [], busy, pro
   onClose: () => void;
 }) {
   const first = () => ({
-    summary: event && event.summary !== NO_TITLE ? event.summary : "",
-    location: event?.location ?? "",
-    description: event?.description ?? "",
+    summary: inField(event?.summary),
+    location: inField(event?.location),
+    description: inField(event?.description, true),
     guests: "",
     times: event ? timesOfEvent(event) : { ...timesOf(span!), ...(allDay && { from: "09:00", to: "10:00", endDay: dayOf(span!.end - 1), allDay }) },
   });
@@ -105,7 +106,7 @@ export function EventForm({ event, span, allDay, zone, calendars = [], busy, pro
   const save = () => {
     if (busy || backwards) return;
     if (wrong) return setTries(tries + 1);
-    onSave({ summary: form.summary.trim(), location: form.location.trim(), description: form.description.trim(), time: timeOf(spanOf(times), times.allDay), guests: [...new Set(guests.map((g) => g.toLowerCase()))], calendar });
+    onSave({ summary: form.summary.trim(), location: form.location.trim(), description: form.description.trim() as SavedNotes, time: timeOf(spanOf(times), times.allDay), guests: [...new Set(guests.map((g) => g.toLowerCase()))], calendar });
   };
   const time = (label: string, value: string, onChange: (value: string) => void) => (
     <label className="field cal-clock">
@@ -157,11 +158,11 @@ export function EventForm({ event, span, allDay, zone, calendars = [], busy, pro
         )}
         {!event && <TextField label="Guests" placeholder="Guests’ email addresses" autoComplete="off" value={form.guests} error={tries && wrong ? `“${wrong}” isn’t an email address.` : undefined} tries={tries} onChange={(e) => set({ guests: e.target.value })} />}
         <TextField label="Place" placeholder="Place or link" value={form.location} maxLength={1024} onChange={(e) => set({ location: e.target.value })} />
-        {event?.descriptionCut ? (
-          <p className="cal-hint">Its notes are formatted, or too long for here. Change them in Google Calendar.</p>
+        {isFormatted(event?.description) ? (
+          <p className="cal-hint">Its notes are formatted, and stay as they are. Change them in Google Calendar.</p>
         ) : (
           <label className="field">
-            <textarea aria-label="Notes" placeholder="Notes" value={form.description} maxLength={4000} onChange={(e) => set({ description: e.target.value })} />
+            <textarea aria-label="Notes" placeholder="Notes" value={form.description} maxLength={8192} onChange={(e) => set({ description: e.target.value })} />
           </label>
         )}
       </div>

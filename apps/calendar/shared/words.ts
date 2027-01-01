@@ -1,6 +1,12 @@
 // An event's description as text. Google gives it as HTML once somebody formatted it, or where the app that made the
 // invite writes HTML.
-import { named } from "../../../shared/named";
+import { named } from "../../shared/named";
+
+declare const kind: unique symbol;
+/** An event's notes as the calendar has them, to the letter, or as somebody typed them to be saved. All that is compared, changed, undone and done again is these. */
+export type SavedNotes = string & { readonly [kind]: "saved" };
+/** The same notes as words for a person (wordsOf): no formatting, so there is no way back from them. Only ever shown. */
+export type ShownNotes = string & { readonly [kind]: "shown" };
 
 /** The tags read as HTML. Anything else in angle brackets, such as <name@example.com>, is text. */
 const TAG = /<(\/?)(a|b|big|blockquote|body|br|center|code|del|div|em|font|h[1-6]|hr|html|html-blob|i|img|ins|li|ol|p|pre|s|small|span|strike|strong|sub|sup|table|tbody|td|tfoot|th|thead|tr|u|ul)((?:\s+[\w:-]+(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'<>]+))?)*)\s*\/?>/gi;
@@ -12,7 +18,7 @@ const LIST = /^(li|ol|ul)$/;
 /** An address as a link's words may give it. */
 const bare = (link: string) => link.trim().replace(/^(https?:\/\/|mailto:|tel:)|\/$/gi, "");
 
-export function wordsOf(description: string): string {
+export function wordsOf(description: SavedNotes): ShownNotes {
   let out = "";
   let at = 0;
   let link: { href: string; from: number } | undefined;
@@ -47,5 +53,8 @@ export function wordsOf(description: string): string {
     }
   }
   add(description.slice(at));
-  return at ? out.trim() : out;
+  return (at ? out.trim() : out) as ShownNotes;
 }
+
+/** Whether they say more than their words do. */
+export const isFormatted = (description: SavedNotes | undefined) => !!description && (wordsOf(description) as string) !== description;

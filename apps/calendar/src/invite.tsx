@@ -8,7 +8,7 @@ import { createRoot } from "react-dom/client";
 import type { ScreenData } from "../../../packages/protocol/src/screen-schemas";
 import { realTime } from "../../../packages/protocol/src/screen-types";
 import { callDirect } from "../../shared/direct";
-import type { InviteDay } from "../backend/src/index";
+import type { InviteDay, ShownNotes } from "../backend/src/index";
 import { daysOf, occurrenceStart, timeChanged } from "./dates";
 import { InviteDetails, listed } from "./invite-details";
 import "./screen.css";
@@ -27,7 +27,7 @@ function proposal(entry: Entry) {
   return {
     summary: words(entry.title) ?? "Calendar invite",
     start: entry.start, end: entry.end, allDay: false,
-    who: words(entry.who), location: words(entry.place), description: words(entry.note),
+    who: words(entry.who), location: words(entry.place), description: words(entry.note) as ShownNotes | undefined,
   };
 }
 

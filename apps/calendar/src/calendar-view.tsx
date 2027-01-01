@@ -16,6 +16,7 @@ import { Toasts } from "alto-ui/kit/toasts";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ProblemButton } from "../../shared/problem-button";
 import type { Answer, CalendarEvent, NewEvent, SignedIn } from "../backend/src/index";
+import { isFormatted } from "../shared/words";
 import { Agenda } from "./agenda";
 import { AllowChanges, useAllowed } from "./allow-changes";
 import { AskSend, AskWhich } from "./ask-first";
@@ -24,7 +25,7 @@ import { DatePicker } from "./date-picker";
 import { changeOf, EventForm, timeOf, type Typed } from "./event-form";
 import { EventPanel, isInvited } from "./event-panel";
 import { dayLabel, Dot, titleOf, zoneName } from "./parts";
-import { hearers, inShort, ofSeries, sendingOf, whichOf, wordsOf, type Plan } from "./propose";
+import { hearers, inShort, ofSeries, overwrites, sendingOf, whichOf, wordsOf, type Plan } from "./propose";
 import { useSwipe } from "./swipe";
 import { TimeGrid, type Draft } from "./time-grid";
 import { useCalendar, type CalendarInfo } from "./use-calendar";
@@ -216,6 +217,8 @@ export function CalendarView({ worker, accounts, onAccount }: { worker: LiveWork
     setBusy(false);
     if ("not" in outcome) return setAskProblem(outcome.text);
     if (!outcome.event) return;
+    // The form had this one's notes, not the series' own.
+    if (first.act.do === "change" && first.act.to.description !== undefined && isFormatted(outcome.event.description)) return setAskProblem("The notes of the whole series are formatted, so they can’t be changed here. Change them in Google Calendar.");
     const whole: Plan = { ...ofSeries(first, { ...outcome.event, calendar: plan.calendar.key }), single: first };
     // Others may be on the series that aren't on this one.
     if (hearers(whole).length) setAsked({ plan: whole, ask: "send" });
@@ -243,7 +246,7 @@ export function CalendarView({ worker, accounts, onAccount }: { worker: LiveWork
       // Asked for again in another calendar, there would be two.
       if (outcome.not === "unclear" && plan.act.do === "create" && writing) setWriting({ ...writing, sent: { calendar: plan.calendar, asked: [...plan.act.before, plan.act.make] } });
       if (plan.act.do === "create") return setProblem(outcome.text);
-      return setProblem(now ? `${outcome.text} It is now ${inShort(now, zone)}. Save again to put your changes on it.` : outcome.text);
+      return setProblem(now ? `${outcome.text} It is now ${inShort(now, zone)}. ${overwrites(plan, now)}Save again to put your changes on it.` : outcome.text);
     }
     // The same once more: a series is read again first, and whoever is on it now is asked about again.
     const again = () => propose(plan.single ?? { ...plan, event: now ?? plan.event });
@@ -277,7 +280,7 @@ export function CalendarView({ worker, accounts, onAccount }: { worker: LiveWork
     // Who makes it is no guest of theirs.
     const guests = typed.guests.filter((g) => g !== calendar.account.toLowerCase());
     const make = { id: writing!.id, summary, ...time, guests, ...(zone && { timeZone: zone }), ...(location && { location }), ...(description && { description }) };
-    propose({ calendar, event: { id: make.id, calendar: calendar.key, summary: summary || "(No title)", ...time, location: location || undefined, attendees: guests.map((email) => ({ email, response: "none" })) }, form: true, act: { do: "create", make, before: writing!.sent?.asked ?? [] } });
+    propose({ calendar, event: { id: make.id, calendar: calendar.key, summary, ...time, location: location || undefined, attendees: guests.map((email) => ({ email, response: "none" })) }, form: true, act: { do: "create", make, before: writing!.sent?.asked ?? [] } });
   };
 
   const onKey = useRef<(e: KeyboardEvent) => void>(undefined);
@@ -444,7 +447,7 @@ export function CalendarView({ worker, accounts, onAccount }: { worker: LiveWork
           />
         </aside>
       ) : selected && (
-        <aside aria-label={selected.summary}>
+        <aside aria-label={titleOf(selected)}>
           {/* Close takes the focus for a press alone: a panel that is back after stepping away has no opener. */}
           <EventPanel key={open} event={selected} zone={zone} now={now} calendar={cal.calendars.find((c) => c.key === selected.calendar)} autoFocus={opener.current !== null} busy={cal.isPending(selected)} onEdit={() => edit(selected)} onRemove={() => remove(selected)} onAnswer={(to) => answer(selected, to)} onClose={close} />
         </aside>

@@ -4,6 +4,7 @@ import { Badge, Fold, Icon } from "alto-ui/kit";
 import { useState, type ReactNode } from "react";
 import type { DayEvent, InviteDay } from "../backend/src/index";
 import { daysOf, dayKey, hour, interval, when } from "./dates";
+import { titleOf } from "./parts";
 import "./invite.css";
 
 type Invite = Extract<InviteDay, { state: "found" }>["event"];
@@ -24,7 +25,7 @@ function Around({ event, events, more, empty }: { event: Invite; events: DayEven
     return (
       <div className="invite-row" key={index}>
         <span>{when(item, multiple)}</span>
-        <span>{showMarks(item.summary)}</span>
+        <span>{titleOf(item)}</span>
         {conflict && <Badge tone="danger">Overlaps</Badge>}
       </div>
     );
@@ -58,7 +59,7 @@ export function InviteDetails({ event, day, children }: {
 }) {
   return (
     <article className="invite">
-      <h2>{showMarks(event.summary)}</h2>
+      <h2>{titleOf(event)}</h2>
       <div className="invite-facts">
         <p><Icon name={Calendar03Icon} />{when(event)}</p>
         {event.who && <p><Icon name={UserIcon} />{showMarks(event.who)}</p>}

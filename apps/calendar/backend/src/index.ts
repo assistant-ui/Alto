@@ -23,6 +23,7 @@ import { ownerInApp, ownerMayLook, type Caller } from "../../../shared/owner-in-
 export type { SignedIn } from "./accounts";
 export type { Attendee, CalendarEvent, CalendarName, DayEvent, InviteDay } from "./google";
 export type { Answer, Change, NewEvent, Outcome, Time } from "./writes";
+export type { SavedNotes, ShownNotes } from "../../shared/words";
 
 type AltoHost = OAuthHost & { caller(): Caller | undefined; members(): Promise<{ owner: string }> };
 

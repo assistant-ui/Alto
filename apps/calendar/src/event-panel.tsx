@@ -5,6 +5,7 @@ import { Cancel01Icon, Delete02Icon, LinkSquare02Icon, Location01Icon, PencilEdi
 import { showMarks } from "alto-ui/hidden-marks";
 import { Icon, IconButton } from "alto-ui/kit";
 import type { Answer, CalendarEvent } from "../backend/src/index";
+import { wordsOf } from "../shared/words";
 import { endMs, JOIN_EARLY_MS, joinLink, startMs } from "./calendar";
 import { Dot, otherZone, RsvpMark, rsvpLabel, titleOf, whenOf } from "./parts";
 import type { CalendarInfo } from "./use-calendar";
@@ -53,6 +54,7 @@ export function EventPanel({
   const joinable = now >= s - JOIN_EARLY_MS && now < en;
   const other = otherZone(e, zone);
   const invited = isInvited(e);
+  const notes = e.description && wordsOf(e.description);
   return (
     <>
       <header>
@@ -138,7 +140,7 @@ export function EventPanel({
           </section>
         )}
 
-        {e.description && <p className="cal-description">{showMarks(e.description)}</p>}
+        {notes && <p className="cal-description">{showMarks(notes)}</p>}
 
         {e.organizer && (
           <p className="cal-organizer">

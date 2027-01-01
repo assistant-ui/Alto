@@ -1,4 +1,4 @@
-// The calendar's layout, in plain functions with no imports beyond types:
+// The calendar's layout, in plain functions:
 //
 // - Time in the device's own zone, which is the page's: days ("2026-10-27") with their arithmetic, and an instant's wall
 //   clock in them (right over a clock change).
@@ -7,6 +7,7 @@
 //   side; all-day events, and those a day or longer, in lanes across the days.
 // - Dragging: where a drag on the grid puts an event, by wall clock, in quarter hours.
 import type { CalendarEvent } from "../backend/src/index";
+import { wordsOf } from "../shared/words";
 
 const pad2 = (n: number) => String(n).padStart(2, "0");
 const MINUTES_PER_DAY = 1440;
@@ -22,7 +23,8 @@ export const JOIN_EARLY_MS = 15 * 60_000;
 
 /** The link to join: a video-call URL (Meet, Zoom, Teams...) in the event's meeting field, location or description. Undefined otherwise. */
 export function joinLink(e: Pick<CalendarEvent, "meeting" | "location" | "description">): string | undefined {
-  return [e.meeting, e.location, e.description].map((t) => VIDEO_LINK.exec(t ?? "")?.[0]).find(Boolean);
+  const inText = (text = "") => VIDEO_LINK.exec(text)?.[0];
+  return inText(e.meeting) ?? inText(e.location) ?? inText(e.description && wordsOf(e.description));
 }
 
 // ---- Time, in the device's own zone

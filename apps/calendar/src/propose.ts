@@ -3,7 +3,7 @@
 import type { Answer, CalendarEvent, Change, NewEvent } from "../backend/src/index";
 import { showMarks } from "alto-ui/hidden-marks";
 import type { Sending } from "./ask-first";
-import { clockRange, dayLabel, titleOf, whenOf } from "./parts";
+import { clockRange, dayLabel, NO_TITLE, titleOf, whenOf } from "./parts";
 import type { CalendarInfo } from "./use-calendar";
 
 /** `before`: how a new one was asked for already, with no answer. */
@@ -69,7 +69,7 @@ export function sendingOf(plan: Plan, zone: string): Sending {
     what: `${each} the change from ${calendar.account}.`,
     lines: [
       ...(time ? [{ was: when(seen, zone), now: atTime(seen, time, zone) }] : []),
-      ...line(event.summary, to.summary, "(No title)"),
+      ...line(event.summary, to.summary, NO_TITLE),
       ...line(event.location, to.location, "No place"),
       ...(to.description === undefined ? [] : [{ now: to.description ? `New notes: ${to.description.length > 200 ? `${to.description.slice(0, 200)}…` : to.description}` : "The notes go" }]),
     ],
@@ -86,3 +86,10 @@ export function whichOf({ event, act }: Plan): { title: string; note?: string } 
 
 /** An event in one line, for one that became something else meanwhile. */
 export const inShort = (e: CalendarEvent, zone: string) => `“${titleOf(e)}”, ${dayLabel(Date.parse(e.start), e.allDay ? "UTC" : zone, { weekday: "short", month: "short", day: "numeric" })}${e.allDay ? "" : `, ${clockRange(Date.parse(e.start), Date.parse(e.end), zone)}`}`;
+
+/** What somebody else wrote meanwhile and the same change would write over, where the event's one line doesn't show it. */
+export function overwrites({ event, act }: Plan, now: CalendarEvent): string {
+  if (act.do !== "change") return "";
+  const theirs = [act.to.location !== undefined && (now.location ?? "") !== (event.location ?? "") && "place", act.to.description !== undefined && (now.description ?? "") !== (event.description ?? "") && "notes"].filter(Boolean);
+  return theirs.length ? `Its ${theirs.join(" and ")} changed too, and yours would replace what is there now. ` : "";
+}

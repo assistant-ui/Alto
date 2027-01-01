@@ -65,8 +65,10 @@ export function otherZone(e: CalendarEvent, zone: string) {
   return `${clockRange(s, en, e.timeZone)} ${zoneName(s, e.timeZone)}`;
 }
 
+/** What is shown where an event has no title. */
+export const NO_TITLE = "(No title)";
 /** An event's title, as shown. Other people write it. */
-export const titleOf = (e: CalendarEvent) => showMarks(e.summary);
+export const titleOf = (e: Pick<CalendarEvent, "summary">) => showMarks(e.summary || NO_TITLE);
 
 /** The calendar's hue stays the same on a block, in the legend and in the calendars menu. */
 export const hueStyle = (hue: number | undefined): CSSProperties => ({ ["--h" as string]: hue ?? 262 });

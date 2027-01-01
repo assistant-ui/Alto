@@ -12,9 +12,9 @@ function eventPath(calendar: string, id: unknown) {
 }
 
 /** As Google takes a time. What the other form would have is emptied, for an event that had it. */
-const google = (t: Time, timeZone: string | undefined) => {
-  const one = (value: string) => (t.allDay ? { date: value, dateTime: null, timeZone: null } : { dateTime: value, date: null, ...(timeZone && { timeZone }) });
-  return { start: one(t.start), end: one(t.end) };
+const google = (t: Time, timeZone: string | undefined, endTimeZone: string | undefined) => {
+  const one = (value: string, timeZone: string | undefined) => (t.allDay ? { date: value, dateTime: null, timeZone: null } : { dateTime: value, date: null, ...(timeZone && { timeZone }) });
+  return { start: one(t.start, timeZone), end: one(t.end, endTimeZone ?? timeZone) };
 };
 
 /** Google writes to everybody invited, or to nobody. */
@@ -87,12 +87,12 @@ const OFF: Rule = { may: (now) => !!now.mine || (!!now.organizer && now.response
  * Does `work` to an event that is still what was seen. An answer of a guest's between the reading and the writing makes
  * Google refuse once: then both are done again.
  */
-async function whileSeen(account: GoogleAccount, calendar: string, seen: CalendarEvent, { may, hears }: Rule, done: (now: CalendarEvent, raw: GoogleEvent) => boolean, tell: string[], work: (etag: string | undefined, now: CalendarEvent, raw: GoogleEvent) => Promise<Outcome>): Promise<Outcome> {
+async function whileSeen(account: GoogleAccount, calendar: string, seen: CalendarEvent, { may, hears }: Rule, done: (now: CalendarEvent) => boolean, tell: string[], work: (etag: string | undefined, now: CalendarEvent, raw: GoogleEvent) => Promise<Outcome>): Promise<Outcome> {
   const path = eventPath(calendar, seen?.id);
   for (let again = true; ; again = false) {
     const raw = await read(account, path);
     const now = await whole(account, calendar, raw);
-    if (done(now, raw)) return { event: now };
+    if (done(now)) return { event: now };
     if (!may(now)) throw new GoogleError("refused", "This event isn’t yours to change.");
     if (!same(now, seen)) return { not: "changed", event: now, text: CHANGED };
     checkTold(hears(now), tell);
@@ -112,7 +112,7 @@ export const googleWriter: CalendarWriter = {
       const body = {
         id: e.id,
         summary: e.summary,
-        ...google(e, e.timeZone),
+        ...google(e, e.timeZone, e.endTimeZone),
         ...(e.location && { location: e.location }),
         ...(e.description && { description: e.description }),
         ...(tell.length > 0 && { attendees: tell.map((email) => ({ email })) }),
@@ -126,8 +126,8 @@ export const googleWriter: CalendarWriter = {
         const raw = await read(account, path);
         const now = toEvent(raw, calendar, true);
         const plain = !!now.mine && !raw.recurrence;
-        if (plain && isAs(now, raw.description, e)) return { event: now };
-        if (!plain || !before.some((asked) => isAs(now, raw.description, asked))) return { not: "changed", event: now, text: "This event was saved before, and changed since. Close this form and change it in the calendar." };
+        if (plain && isAs(now, e)) return { event: now };
+        if (!plain || !before.some((asked) => isAs(now, asked))) return { not: "changed", event: now, text: "This event was saved before, and changed since. Close this form and change it in the calendar." };
         const gone = guestsOf(now).filter((guest) => !tell.includes(guest));
         if (gone.length) throw new GoogleError("refused", `This event was saved before, and ${gone.join(", ")} invited to it. Close this form and change it in the calendar.`);
         const had = (Array.isArray(raw.attendees) ? raw.attendees : []) as GoogleEvent[];
@@ -145,11 +145,12 @@ export const googleWriter: CalendarWriter = {
       /** The same change, a series' move as times of its first. */
       const moved = move && movedSeries(seen, move);
       const wanted: Omit<Change, "move"> = moved ? { ...rest, time: moved.time } : rest;
-      return whileSeen(account, calendar, seen, OWN, (now, raw) => has(now, raw.description, wanted), tell, async (etag, now, raw) => {
+      return whileSeen(account, calendar, seen, OWN, (now) => has(now, wanted), tell, async (etag, now, raw) => {
         const { time, ...words } = wanted;
         const recurrence = moved?.rule?.(rules(raw));
-        // It stays where it was made: a meeting in another zone keeps its clock.
-        const body = { ...words, ...(recurrence && { recurrence }), ...(time && google(time, now.allDay ? time.timeZone : (now.timeZone ?? time.timeZone))) };
+        // It stays where it was made: a meeting in another zone keeps its clock, and a flight both of its.
+        const zones = now.allDay || !now.timeZone ? time : now;
+        const body = { ...words, ...(recurrence && { recurrence }), ...(time && google(time, zones?.timeZone, zones?.endTimeZone)) };
         return { event: toEvent(await account.send("PATCH", `${eventPath(calendar, now.id)}?${updates(tell)}`, body, etag), calendar, true) };
       });
     }),

@@ -6,7 +6,7 @@ import { composing, shortcutKey } from "alto-ui/keys";
 import type { Toast } from "alto-ui/kit/toasts";
 import { useEffect, useRef, useState } from "react";
 import { callDirect } from "../../shared/direct";
-import type { Answer, CalendarEvent, Change, NewEvent, Outcome } from "../backend/src/index";
+import type { Answer, CalendarEvent, Change, NewEvent, Outcome, SavedNotes } from "../backend/src/index";
 import { wordsOf, type Plan } from "./propose";
 import type { CalendarInfo, useCalendar } from "./use-calendar";
 
@@ -17,20 +17,19 @@ export type Made = { outcome: Outcome; done?: Done };
 
 const SHOWN_MS = 8000;
 const TOLD = "Others were told of this, so it can’t be undone.";
-const NO_TITLE = "(No title)";
 /** An id for a new event, in the letters Google takes: one that is asked for twice is made once. */
 export const newId = () => crypto.randomUUID().replaceAll("-", "");
 
-/** What puts back what `change` changes of `was`. An event's missing title is none. */
+/** What puts back what `change` changes of `was`, its words to the letter. */
 const opposite = (was: CalendarEvent, change: Change): Change => ({
-  ...(change.summary !== undefined && { summary: was.summary === NO_TITLE ? "" : was.summary }),
+  ...(change.summary !== undefined && { summary: was.summary }),
   ...(change.location !== undefined && { location: was.location ?? "" }),
-  ...(change.description !== undefined && { description: was.description ?? "" }),
+  ...(change.description !== undefined && { description: was.description ?? ("" as SavedNotes) }),
   ...(change.move && { move: { from: change.move.to, to: change.move.from } }),
-  ...(change.time && { time: { start: was.allDay ? was.start : new Date(was.start).toISOString(), end: was.allDay ? was.end : new Date(was.end).toISOString(), allDay: was.allDay, timeZone: was.timeZone } }),
+  ...(change.time && { time: { start: was.allDay ? was.start : new Date(was.start).toISOString(), end: was.allDay ? was.end : new Date(was.end).toISOString(), allDay: was.allDay, timeZone: was.timeZone, endTimeZone: was.endTimeZone } }),
 });
 
-const changedTo = (e: CalendarEvent, { time, move: _, ...words }: Change): CalendarEvent => ({ ...e, ...words, ...(time && { start: time.start, end: time.end, allDay: time.allDay }), summary: words.summary === undefined ? e.summary : words.summary || NO_TITLE });
+const changedTo = (e: CalendarEvent, { time, move: _, ...words }: Change): CalendarEvent => ({ ...e, ...words, ...(time && { start: time.start, end: time.end, allDay: time.allDay }) });
 
 export function useChanges(worker: LiveWorker, { draw, readAgain }: Pick<ReturnType<typeof useCalendar>, "draw" | "readAgain">) {
   const [toasts, setToasts] = useState<Toast[]>([]);
@@ -87,9 +86,8 @@ export function useChanges(worker: LiveWorker, { draw, readAgain }: Pick<ReturnT
     if (!("not" in made.outcome) || made.outcome.not === "unclear" || made.outcome.not === "read-only") return made;
     if (whole || !was.mine) return { outcome: { not: "refused", text: "Google didn’t bring it back. For 30 days it is in the trash in Google Calendar." } };
     const { time } = opposite(was, { time: { start: was.start, end: was.end, allDay: was.allDay } });
-    const title = was.summary === NO_TITLE ? "" : was.summary;
-    const anew = await create(calendar, { id: newId(), summary: title, ...time!, location: was.location, description: was.description }, [], label);
-    return anew.done ? { ...anew, done: { ...anew.done, note: "Google didn’t bring it back, so it was made anew, without guests." } } : anew;
+    const anew = await create(calendar, { id: newId(), summary: was.summary, ...time!, location: was.location, description: was.description }, [], label);
+    return anew.done ? { ...anew, done: { ...anew.done, note: "Google didn’t bring it back, so it was made anew with its title, time, place and notes alone." } } : anew;
   };
   const answer = (calendar: CalendarInfo, seen: CalendarEvent, to: Answer, off: boolean, tell: string[], whole: boolean, label: (over: CalendarEvent | null) => string): Promise<Made> =>
     run(calendar, seen.id, whole ? undefined : off ? null : { ...seen, response: to }, call("answer", calendar, seen, to, off, tell), (event) => ({ label: label(event) }));

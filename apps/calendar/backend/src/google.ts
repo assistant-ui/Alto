@@ -4,7 +4,7 @@
 import { cut } from "../../../../packages/protocol/src/cut";
 import { GoogleError, type GoogleAccount, type GoogleApp } from "../../../shared/google/account";
 import { googleCalendar } from "../../../shared/google/clients";
-import { wordsOf } from "./words";
+import { wordsOf, type SavedNotes, type ShownNotes } from "../../shared/words";
 
 /** What Calendar reads of Google. The primary calendar's id is the account's address. */
 export const GOOGLE_CALENDAR: GoogleApp = {
@@ -24,21 +24,24 @@ type Response = "accepted" | "declined" | "tentative" | "none";
 type Person = { name?: string; email?: string };
 export type Attendee = Person & { response: Response; self?: true; organizer?: true; optional?: true };
 
-/** One event, as the page shows it. An all-day one's start and end are dates, its end the day after its last. */
+/** One event, its words as Google has them: what the page shows of them is made where it is drawn. An all-day one's start and end are dates, its end the day after its last. */
 export interface CalendarEvent {
   /** Google's, which an event on two calendars has on both. */
   id: string;
   /** The meeting's own, which every copy of it has, in whichever calendar. */
   uid?: string;
   calendar: string;
+  /** Empty where it has none. */
   summary: string;
   start: string;
   end: string;
   allDay: boolean;
   /** The zone it was made in. */
   timeZone?: string;
+  /** The zone of its end, where that is another: a flight's. */
+  endTimeZone?: string;
   location?: string;
-  description?: string;
+  description?: SavedNotes;
   /** Who made it, where that is somebody else than the one whose calendar it is on. */
   organizer?: Person;
   attendees?: Attendee[];
@@ -55,8 +58,6 @@ export interface CalendarEvent {
   link?: string;
   /** It is the calendar's own, and of a kind that can be changed here: not an invitation, a birthday, a booking from a mail. */
   mine?: true;
-  /** Its description is not what Google has, word for word: formatted there, or longer. */
-  descriptionCut?: true;
 }
 
 export type GoogleEvent = Record<string, any>;
@@ -68,7 +69,7 @@ type Lookup<T> =
   | { state: "missing" }
   | { state: "removed" }
   | { state: "changed" };
-type Invite = Lookup<DayEvent & Pick<CalendarEvent, "location" | "description" | "response"> & { who?: string }>;
+type Invite = Lookup<DayEvent & Pick<CalendarEvent, "location" | "response"> & { description?: ShownNotes; who?: string }>;
 /** `accounts`: whose calendars were read. The invite and the day may be in another one that isn't signed in here. */
 export type InviteDay = Invite & { events: DayEvent[]; more: boolean; accounts: string[] };
 
@@ -78,23 +79,24 @@ const TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,9})?)?(Z|[+-]\d{2}:\d
 export const ID = /^[A-Za-z0-9@._+-]{1,1024}$/;
 const MAX_EVENTS = 250;
 
-export const NO_TITLE = "(No title)";
-
 function slot(e: GoogleEvent) {
   return {
-    summary: typeof e.summary === "string" && e.summary ? e.summary : NO_TITLE,
+    summary: typeof e.summary === "string" ? e.summary : "",
     start: String(e.start?.dateTime ?? e.start?.date ?? ""),
     end: String(e.end?.dateTime ?? e.end?.date ?? ""),
     allDay: !!e.start?.date && !e.start?.dateTime,
   };
 }
 
-function details(e: GoogleEvent) {
-  const description = typeof e.description === "string" ? wordsOf(e.description) : "";
-  return {
-    ...(typeof e.location === "string" && { location: e.location }),
-    ...(description && { description: description.length > 4000 ? `${cut(description, 4000)}…\n(The rest is in Google Calendar.)` : description }),
-  };
+const details = (e: GoogleEvent) => ({
+  ...(typeof e.location === "string" && { location: e.location }),
+  ...(typeof e.description === "string" && { description: e.description as SavedNotes }),
+});
+
+/** Notes for an invite's card, which has no room for the longest. */
+function shown(notes: SavedNotes): ShownNotes {
+  const words = wordsOf(notes);
+  return words.length > 4000 ? (`${cut(words, 4000)}…\n(The rest is in Google Calendar.)` as ShownNotes) : words;
 }
 
 const RESPONSE: Record<string, Response> = { accepted: "accepted", declined: "declined", tentative: "tentative" };
@@ -115,14 +117,14 @@ export function toEvent(e: GoogleEvent, calendar: string, writable: boolean): Ca
   const self = calendar === "primary" ? guests.find((a) => a.self) : undefined;
   const entries: GoogleEvent[] = Array.isArray(e.conferenceData?.entryPoints) ? e.conferenceData.entryPoints : [];
   const meeting = e.hangoutLink ?? entries.find((p) => p?.entryPointType === "video")?.uri;
-  const words = details(e);
   return {
     id: String(e.id),
     ...(typeof e.iCalUID === "string" && { uid: e.iCalUID }),
     calendar,
     ...slot(e),
-    ...words,
+    ...details(e),
     ...(typeof e.start?.timeZone === "string" && { timeZone: e.start.timeZone }),
+    ...(typeof e.end?.timeZone === "string" && e.end.timeZone !== e.start?.timeZone && { endTimeZone: e.end.timeZone }),
     ...(e.organizer && !e.organizer.self && { organizer: person(e.organizer) }),
     ...(guests.length > 0 && {
       attendees: guests.map((a) => ({ ...person(a), response: responseOf(a), ...(a === self && { self: true }), ...(a.organizer === true && { organizer: true }), ...(a.optional === true && { optional: true }) })),
@@ -133,7 +135,6 @@ export function toEvent(e: GoogleEvent, calendar: string, writable: boolean): Ca
     ...(typeof e.recurringEventId === "string" && { series: e.recurringEventId }),
     ...(typeof e.htmlLink === "string" && e.htmlLink.startsWith("https://") && { link: e.htmlLink }),
     ...(writable && (!e.organizer || e.organizer.self === true) && !e.locked && !e.attendeesOmitted && !KEPT_BY_GOOGLE.has(e.eventType) && { mine: true }),
-    ...((words.description ?? "") !== (e.description ?? "") && { descriptionCut: true }),
   };
 }
 
@@ -275,6 +276,7 @@ async function getInvite(google: GoogleAccount, id: unknown, at: string): Promis
   const e = result.event;
   const who = e.organizer?.self ? "You" : e.organizer?.displayName || e.organizer?.email;
   const self = Array.isArray(e.attendees) ? e.attendees.find((a: GoogleEvent) => a?.self === true && !a.organizer) : undefined;
-  const event = { ...onDay(e), ...details(e), ...(typeof who === "string" && { who }), ...(self && { response: responseOf(self) }) };
+  const { description, ...place } = details(e);
+  const event = { ...onDay(e), ...place, ...(description && { description: shown(description) }), ...(typeof who === "string" && { who }), ...(self && { response: responseOf(self) }) };
   return { invite: { state: "found", event }, found: { occurrenceId: e.id, meeting: meetingOf(e) } };
 }
