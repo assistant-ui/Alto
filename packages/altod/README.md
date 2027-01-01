@@ -199,7 +199,8 @@ Anything else is refused at `start`, before altod serves.
   - The log says once why a file isn't on its app's newest build.
   - **An app that moved to another DID for good** is followed there, once Alto's public list says the move is committed and
     the old publisher's signature on it checks out. Its files and builds stay under the first DID here, both DIDs reach
-    them, and Alto lists them under the newer one. If the newer DID already has files of its own here, the two stay apart.
+    them, and Alto lists them under the newer one. From then on no file moves to a build
+    signed as the older DID, and a file made from it starts on the newer one's build. If the newer DID already has files of its own here, the two stay apart.
     While that list can't be read, an app that isn't here yet gets `503 try-again`, as it may be one that moved.
 - **Hands each app a token of its own** (the spec's "App tokens", with the kit's broker and record). An app's frame
   asks altod's broker page, framed by the shell, for a 10-minute token. It then calls its file at

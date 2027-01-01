@@ -102,6 +102,16 @@ export async function committedMove(
   if (!(await verifyMove(from, to, { proof: move.proof, op: move.op }, keys))) return undefined;
   return to;
 }
+/**
+ * Kit 89: the DID an app moved to since `build` was signed, or undefined when it is signed as the app's newest. `dids`: the
+ * app's DIDs, the first to the newest (committedMove). A host takes no new build from a DID that moved, as the cloud
+ * refuses one (shell-entry.ts movedOut): its key or its domain may be somebody else's by now. So no file moves to such a
+ * build, whatever its release, and no file is made on one. A file that runs one already keeps it until the next.
+ */
+export function movedSince(build: { identity: { id: string } }, dids: readonly string[]): string | undefined {
+  const newest = dids.at(-1);
+  return build.identity.id === newest ? undefined : newest;
+}
 export { sha512Hex } from "../app-bundle/src/swbn/digest";
 export { packFiles } from "../app-bundle/src/pack";
 // Kit 62: the reader of a shell's error reports, the cloud's own: it checks each and takes addresses out of its message.
@@ -144,7 +154,7 @@ export const APP_SANDBOXES = ["https://{key}.apps.auiusercontent.com"] as const;
  * Bumped when the kit's API or wire changes; a host may check it. "Kit N:" in a comment is the version whose code brought
  * what it describes (git log -S on that code), not the one that first wrote it down.
  */
-export const KIT_VERSION = 88;
+export const KIT_VERSION = 89;
 
 /**
  * The cloud's deploy checks, plus one of a host's own: it refuses an app whose backend may reach any public host

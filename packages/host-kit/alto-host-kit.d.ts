@@ -88,6 +88,8 @@ export declare function addedHosts(installed: "public" | string[] | undefined, n
 export declare function hostsText(hosts: string[]): string;
 /** Kit 85: the feed an app's files follow: its DID document's, else the bundle's own alto.update. `identity`: a kept build's. */
 export declare function followedFeed(did: string, identity: Pick<VerifiedIdentity, "id" | "feeds"> | undefined, bundleFeed: string | undefined): string | undefined;
+/** Kit 89: the DID an app moved to since `build` was signed (`dids`: the app's, first to newest), or undefined. Move no file to such a build, and make none on it. */
+export declare function movedSince(build: { identity: { id: string } }, dids: readonly string[]): string | undefined;
 /** Kit 88: the keys a DID's document lists, for committedMove. */
 export declare function keysFromDidDocument(doc: unknown, did: string): string[];
 /** Kit 88: the update feeds a DID's document names: the first is the one its app follows. */

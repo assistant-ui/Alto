@@ -2,7 +2,7 @@ import type { Alone } from "./alone.ts";
 import { keptBuild, runnableBuild } from "./bundles.ts";
 import { armSchedules, hostDir } from "./file-database.ts";
 import { fail } from "./http.ts";
-import { releaseLess, releaseOf } from "./kit.ts";
+import { movedSince, releaseLess, releaseOf } from "./kit.ts";
 import type { FileRow } from "./store.ts";
 import type { NotWoken, createWakes } from "./wakes.ts";
 import { releaseLabel } from "../../app-bundle/src/swbn/release.ts";
@@ -44,7 +44,9 @@ export function fileBuilds(
     const running = store.build(file.build);
     // The owner's own newer client is the owner's approval, as in the cloud; an older one is served by the newer build.
     const newer = running && releaseLess(releaseOf(running.record), releaseOf(build.record));
-    if ((!newer || file.failed === hash) && running && (await runnableBuild({ store, dataDir }, file.build))) return;
+    // A build signed as a DID the app moved from takes over no file: the file's own serves its page.
+    const movedTo = () => movedSince(build.record, store.didsOf(file.did));
+    if ((!newer || movedTo() || file.failed === hash) && running && (await runnableBuild({ store, dataDir }, file.build))) return;
     // Recovery can take long enough for another call to switch builds or delete the file.
     const current = store.file(file.id);
     if (!current) return fail(404, "no-actor", "There's no such live file here.");
@@ -54,6 +56,9 @@ export function fileBuilds(
     // short may have changed some with file.ran still naming the build before it.
     if (current.ran && (!running || releaseLess(releaseOf(build.record), releaseOf(running.record))))
       return fail(409, "build-gone", "This file is on a newer build of the app than this one, and that build's files are gone from this host. Open it from an Alto that runs that build; it sends the build again.", { hash: file.build });
+    // Asked again after the waits: the move may have been taken meanwhile.
+    const moved = movedTo();
+    if (moved) return fail(409, "moved", `This app moved to ${moved}. Open the file from there; that Alto sends a build that can run it.`, { to: moved });
     if (!isOwner)
       return fail(409, "upgrade-pending", `This file isn't on version ${releaseLabel(releaseOf(build.record))} of the app yet. Open the file itself to update it.`);
     if (alone.held(file.id)) {

@@ -20,6 +20,7 @@ import {
   importVerifyingKey,
   labelForId,
   mintAppToken,
+  movedSince,
   parseDid,
   singleUserAuth,
   verifyAppToken,
@@ -209,7 +210,10 @@ export async function createAgents(o: { store: Store; dataDir: string; origin: s
 
   /** The app's name as Alto shows it, from the signed manifest of the build of it kept last. Undefined when this host keeps none. */
   async function nameOf(did: string): Promise<string | undefined> {
-    const build = store.newestBuild(store.keptDid(did));
+    const app = store.keptDid(did);
+    // Not by a build of a DID it moved from, which may be somebody else's by now.
+    const own = store.builds(app).filter((b) => !movedSince(b.record, store.didsOf(app)));
+    const build = own.length ? own.reduce((a, b) => (b.kept >= a.kept ? b : a)) : store.newestBuild(app);
     // None that reads: "This app", beside its DID.
     return build && shownName((await buildName(o, build.hash)) ?? "", did);
   }

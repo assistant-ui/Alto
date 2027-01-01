@@ -13,7 +13,7 @@ import { keepBundle, pruneBuilds, runnableBuild } from "./bundles.ts";
 import { checkedGet, type Lookup } from "./egress.ts";
 import { boxDir, hostDir, removeFolder } from "./file-database.ts";
 import { readBytes } from "./http.ts";
-import { DeployError, MAX_BUNDLE_BYTES, MAX_FEED_BYTES, addedHosts, bytesHash, followedFeed, hostsText, parseUpdateManifest, pickUpdate, releaseLess, releaseOf, type UpdateEntry } from "./kit.ts";
+import { DeployError, MAX_BUNDLE_BYTES, MAX_FEED_BYTES, addedHosts, bytesHash, followedFeed, hostsText, movedSince, parseUpdateManifest, pickUpdate, releaseLess, releaseOf, type UpdateEntry } from "./kit.ts";
 import type { Moves } from "./moved.ts";
 import type { UnstableOwner } from "./public.ts";
 import type { BuildRow, FileRow, Store } from "./store.ts";
@@ -120,7 +120,9 @@ export function createUpdates(o: {
   async function newest(app: string): Promise<BuildRow | undefined> {
     const kept = store.builds(app);
     if (!kept.length) return;
-    const { record } = kept.reduce((a, b) => (releaseLess(releaseOf(a.record), releaseOf(b.record)) ? b : a));
+    // Of the DID the app has now, where one is here: a build of an older DID says nothing of its feed any more.
+    const own = kept.filter((b) => !movedSince(b.record, store.didsOf(app)));
+    const { record } = (own.length ? own : kept).reduce((a, b) => (releaseLess(releaseOf(a.record), releaseOf(b.record)) ? b : a));
     // Until a build of the DID the app moved to is here, its document's word for the feed is all there is.
     const signed = record.identity.id;
     const feed = signed === store.newestDid(app) ? followedFeed(signed, record.identity, record.update) : store.movedFeed(app);
@@ -129,7 +131,8 @@ export function createUpdates(o: {
     const entry = pickUpdate(entries, undefined);
     // An app that left this feed, say: its files would stay on their build, and nothing would show it.
     if (!entry) throw new Error("its feed lists no build.");
-    return kept.find((b) => sameRelease(releaseOf(b.record), entry) && (!entry.hash || b.hash === entry.hash)) ?? (await keep(app, entry));
+    // Not one of an older DID, which may have the same release.
+    return own.find((b) => sameRelease(releaseOf(b.record), entry) && (!entry.hash || b.hash === entry.hash)) ?? (await keep(app, entry));
   }
 
   async function keep(app: string, entry: UpdateEntry): Promise<BuildRow> {
@@ -156,6 +159,8 @@ export function createUpdates(o: {
     const running = store.build(file.build);
     // One that never ran starts on the build of the shell that made it.
     if (!running || !file.ran || !releaseLess(releaseOf(running.record), releaseOf(to.record))) return "";
+    const moved = movedSince(to.record, store.didsOf(file.did));
+    if (moved) return `version ${labelOf(to)} of its app is signed as a DID the app moved from, and ${moved} is its own now. So it stays on ${labelOf(running)}.`;
     // Said when it failed.
     if (file.failed === to.hash || heldBack(file.id, to.hash)) return said.get(file.id) ?? "";
     if (!to.record.backend?.classes.includes(file.className)) return `version ${labelOf(to)} of its app has no class ${file.className}, so it stays on ${labelOf(running)}.`;
@@ -191,6 +196,8 @@ export function createUpdates(o: {
       return later(file, to, `it couldn't be copied first: ${messageOf(e)}`);
     }
     if (!on || !store.file(id)) return;
+    // Its move may have been taken while the folders were copied.
+    if (movedSince(to.record, store.didsOf(file.did))) return;
     store.beginUpdate(file, to.hash, o.now());
     let failed = await o.start(id);
     // Deleted meanwhile: its deletion waits for this to end.
@@ -245,6 +252,11 @@ export function createUpdates(o: {
       let to: BuildRow | undefined;
       let all = false;
       try {
+        // Apart from its builds: GET /files has to name its newest DID, or Alto keeps the person's devices on the old one.
+        const was = store.newestDid(app);
+        await o.moves.round(app);
+        // What was refused as another app's may be its own now.
+        if (store.newestDid(app) !== was) held.delete(app);
         const mode = o.mode?.(app) ?? "same-hosts";
         if (mode === "none") {
           await prune(app, undefined);
@@ -252,10 +264,6 @@ export function createUpdates(o: {
         }
         if (mode !== "all" && mode !== "same-hosts") throw new Error(`unstable_owner.updates answered ${JSON.stringify(mode)}.`);
         all = mode === "all";
-        const was = store.newestDid(app);
-        await o.moves.round(app);
-        // What was refused as another app's may be its own now.
-        if (store.newestDid(app) !== was) held.delete(app);
         to = await newest(app);
         if (to && !(await runnableBuild({ store, dataDir }, to.hash))) throw new Error(`the files of its build ${labelOf(to)} are gone from this host.`);
         if (to) listed.set(app, to.hash);
