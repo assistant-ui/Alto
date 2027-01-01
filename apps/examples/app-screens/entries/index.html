@@ -38,7 +38,11 @@
       slot.hidden = author !== myAgent;
       if (slot.hidden) return;
       screen = alto.embedData(slot, { type, action, data, app, card: id, handled }, {
-        onUnavailable() { slot.hidden = true; },
+        onUnavailable() {
+          // Answered: the line below says how. Open: a viewer may still be in the slot.
+          if (handled) slot.hidden = true;
+          else answer.textContent = "No app here can answer this.";
+        },
         onAnswer(result, from, shown) {
           if (from.type !== type || from.action !== action) return;
           if (action === "edit") {
