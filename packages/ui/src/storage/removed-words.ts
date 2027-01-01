@@ -13,7 +13,7 @@ import type { Kept } from "../text/lay";
  */
 type Instead<Id> = { key: string; notice: number; by: number; sent?: string; adding?: Promise<Id>; made?: Id; words?: string };
 
-/** Notes that hand somebody their words back. The page shows `toasts`, each until it is closed. */
+/** Notes that hand somebody their words back. The page shows `toasts` (the kit's Toasts). */
 export function useWordNotes() {
   const [toasts, setToasts] = useState<Toast[]>([]);
   /** Says it, with `words` to copy. Said again under the same `id`, it takes the place of the first. */
@@ -29,7 +29,7 @@ export function useWordNotes() {
 /**
  * `thing`: what the page calls one. `change` writes in one, refused as "not-found" where it is gone; `add` makes the new
  * one with the words and answers its id: tried again under the same `key`, it isn't added twice. `has`: whether the page
- * has it, for a file that may not refuse. The page shows `toasts`, each until it is closed.
+ * has it, for a file that may not refuse. The page shows `toasts` (the kit's Toasts).
  */
 export function useRemovedWords<T extends { id: string | number }>(
   thing: string,

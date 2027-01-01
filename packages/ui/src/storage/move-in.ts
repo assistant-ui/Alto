@@ -381,9 +381,6 @@ export interface Moved {
   again: () => void;
 }
 
-/** How long the line stays that says where work went by itself. */
-const WENT_MS = 8_000;
-
 /** Below every id an app gives a toast of its own. */
 let ids = -1;
 
@@ -477,9 +474,7 @@ export function useMoveIn(ready: boolean, moves: () => MoveIn[], words: MoveWord
       after ??= note();
     }
     if (!after && went && into && !words.older) {
-      const line: Toast = { id: ids--, good: true, text: `${count(went)} moved into ${placeOf(into, words.file)}` };
-      setTimeout(() => setToast((t) => (t?.id === line.id ? undefined : t)), WENT_MS);
-      after = line;
+      after = { id: ids--, good: true, text: `${count(went)} moved into ${placeOf(into, words.file)}` };
     }
     setToast(after);
     setMoving(false);

@@ -9,13 +9,28 @@ import { keep } from "./keep";
 /** Whether the page reaches its file (useStatewire's `connection`): offline, it says so, and Try again once it stopped. */
 export type Connection = { reconnect: () => void } & ({ degraded: false } | { degraded: true; status: "retrying" | "stopped"; reason?: string; code?: string; message?: string });
 
-/** Its mark says what it is before its words do: `good` a green tick, `problem` a red one to read, `busy` a ring that turns. `detail`: a second, quieter line. `media`: a picture or a logo in place of the mark. `action`: the way on. Any toast goes with a swipe up, but one that is `busy` with an `action`: closing it would hide the action while the work goes on, so it stays till that is over, with no Dismiss. An action that `stays` leaves the toast there, whose label then says what came of it. */
+/** Its mark says what it is before its words do: `good` a green tick, `problem` a red one to read, `busy` a ring that turns. `detail`: a second, quieter line. `media`: a picture or a logo in place of the mark. `action`: the way on. Any toast goes with a swipe up, but one that is `busy` with an `action`: closing it would hide the action while the work goes on, so it stays till that is over, with no Dismiss. An action that `stays` leaves the toast there, whose label then says what came of it. A `good` one with no action is closed by itself (`GOOD_MS`). */
 export type Toast = { id: number; text: string; good?: boolean; problem?: boolean; busy?: boolean; action?: { label: string; run: () => void; stays?: boolean }; detail?: string; media?: ReactNode };
 const stays = (t: Toast) => !!t.busy && !!t.action;
 /** A dialog as it opens: the shell's own, and the kit's (@ui-sdk), which is a popover that holds the page. What a button opens beside itself, a menu or a Pop, isn't one. */
 const DIALOG = 'dialog, [role="dialog"][aria-modal="true"], [role="alertdialog"]';
 /** No toasts, as one list: a new one at every render would read as a change each time. */
 const NONE: Toast[] = [];
+/** How long a `good` toast with no action stays, its `detail` read. */
+const GOOD_MS = 5000;
+
+/** Calls `over` after `GOOD_MS`, and again that much later for as long as it answers false. */
+function Expiry({ over }: { over: () => boolean }) {
+  const last = useRef(over);
+  useEffect(() => void (last.current = over));
+  useEffect(() => {
+    let wait = setTimeout(function end() {
+      if (!last.current()) wait = setTimeout(end, GOOD_MS);
+    }, GOOD_MS);
+    return () => clearTimeout(wait);
+  }, []);
+  return null;
+}
 
 /** One toast, as `Toasts` draws it. On its own in a picture of one, and as the bar on Explore that leads to the video. */
 export function ToastCard({ toast: t, offline, onClose, className, ...props }: { toast: Omit<Toast, "id">; offline?: boolean; onClose?: () => void } & HTMLAttributes<HTMLDivElement>) {
@@ -135,6 +150,12 @@ export function Toasts({ connection, canEdit = true, toasts = NONE, at = "50%", 
       el.hidePopover();
     };
   }, [any]);
+  /** Closes one whose time is over, unless the pointer or the focus is on it: it would go from under them. */
+  const expire = (id: number) => {
+    if (node.current?.querySelector(`[data-id="${id}"]:is(:hover, :focus-within)`)) return false;
+    onClose?.(id);
+    return true;
+  };
   return (
     <div ref={node} className="toasts" role="status" popover="manual" style={{ left: at, ...(top !== undefined && { top }) }}>
       {connection?.degraded && (
@@ -165,6 +186,8 @@ export function Toasts({ connection, canEdit = true, toasts = NONE, at = "50%", 
           onClose={stays(t) ? undefined : () => onClose?.(t.id)}
         />
       ))}
+      {/* Keyed by its words too: only another toast starts the wait over, not a change of the list. */}
+      {toasts.map((t) => t.good && !t.action && !t.busy && <Expiry key={JSON.stringify([t.id, t.text, t.detail])} over={() => expire(t.id)} />)}
     </div>
   );
 }
