@@ -159,7 +159,7 @@ function LiveBoard(board: LiveBoardFile) {
   const send = useRef<Send>(sent);
   send.current = first ? sowing(sent, first, sown) : sent;
   // Past a draft's queue, which doesn't say whether the file took it.
-  const giving = useGiveMissing({ missing: state?.missing, dataOf: (id) => images.current[id], give: (id, data) => sendMove("image", id, data), ready: canEdit && line.status === "connected" });
+  const giving = useGiveMissing({ missing: state?.missing, dataOf: (id) => images.current[id], give: (id, data) => sendMove("image", id, data), canGive: canEdit, connected: line.status === "connected" });
   const keepPicture = useCallback((id: string, data: string) => {
     images.current = { ...images.current, [id]: data };
     return send.current.image(id, data);
