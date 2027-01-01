@@ -147,7 +147,20 @@ export const agentsError = "agents-error text-danger text-ui";
 
 export const agentsEmpty = "agents-empty mt-1 mx-0 mb-2 text-muted-foreground text-ui [.agents-tools_&]:mt-0 [.agents-tools_&]:mx-0 [.agents-tools_&]:mb-1";
 
-export const appPane = "app-pane absolute inset-0 flex flex-col bg-background invisible data-live:visible!";
+/**
+ * A tab's pane, hidden while it isn't in front. WebKit, which alone knows `-apple-system-body`, goes on drawing an app in a
+ * hidden frame, and stops only once nothing of the frame is left inside the window and the `clip`s around it (`clip-path`
+ * doesn't count). So there a pane behind is clipped to nothing, and its app stops as in a browser tab behind another: once it
+ * has loaded, as its first paint is looked for on its animation frames (inject.ts). The page of another app in it (embeds.ts,
+ * screens.ts) is clipped by itself: WebKit counts no `clip` from outside its box's transform. Moved out of the window they
+ * would stop too, but hear that nothing of them is in view.
+ */
+export const appPane = [
+  "app-pane absolute inset-0 flex flex-col bg-background invisible data-live:visible!",
+  "supports-[font:-apple-system-body]:[&:not(.active,.behind,[data-live]):has(.app-frame.loaded)]:[clip:rect(0,0,0,0)]",
+  "supports-[font:-apple-system-body]:[&:not(.active,.behind,[data-live])_.loaded>iframe]:absolute",
+  "supports-[font:-apple-system-body]:[&:not(.active,.behind,[data-live])_.loaded>iframe]:[clip:rect(0,0,0,0)]",
+].join(" ");
 
 export const appLoading = "app-loading [&.app-message]:items-stretch [&.app-message]:justify-start [&.app-message]:p-0 [&.app-message]:text-start [&.app-message]:[background:linear-gradient(var(--bg),var(--bg))] [&>.page-skeleton]:opacity-0 [&>.page-skeleton]:[animation:app-loading-in_0.3s_ease_0.4s_forwards] [.app-stage_&]:absolute [.app-stage_&]:inset-0 [.app-stage_&]:grid [.app-stage_&]:place-items-center [.app-stage_&]:text-muted-foreground [.app-stage_&]:text-ui";
 

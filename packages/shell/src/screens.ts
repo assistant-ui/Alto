@@ -527,6 +527,7 @@ export function unstable_dataSlot<App extends ScreenApp, Loaded extends App = Ap
               if (!live()) return;
               loaded = on;
               frame.style.visibility = on ? "" : "hidden";
+              frame.classList.toggle("loaded", on);
               if (viewer) {
                 if (on && !quietAt) {
                   guard.reset();
