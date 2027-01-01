@@ -258,8 +258,9 @@ itself. An icon with no word beside it must be one everybody knows.
 ## Phones
 
 Everything works at 375px. The bar keeps the icons and drops the words, then the least needed buttons. Panels become
-sheets. What a finger presses is 28px at least with room around it, and what hover shows is reachable without it. A field
-has 16px text on a touch screen (the kit does it), or an iPhone zooms in.
+sheets. What a finger presses is 28px at least with room around it, and what hover shows is reachable without it. The kit
+does what it can of that on a touch screen: a menu's rows are 44px high, an icon button takes presses 6px around it where
+nothing else is, and a field has 16px text, or an iPhone zooms in.
 
 ## Before you hand it over
 

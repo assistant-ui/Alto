@@ -42,6 +42,11 @@
   height: 11px;
   background: var(--line-2);
 }
+@media (pointer: coarse) {
+  .mi:not(:last-child) > .mi-step::after {
+    height: 27px;
+  }
+}
 /* What a UsageRing shows once it is pressed. */
 .usage {
   width: 248px;

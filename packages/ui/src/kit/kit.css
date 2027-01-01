@@ -382,6 +382,15 @@ canvas {
 .mi.is-danger:is([data-highlighted], [data-open], :hover, :focus-visible):not([data-disabled]) {
   background: var(--danger-soft);
 }
+/* A finger's row, and room for as many of them. */
+@media (pointer: coarse) {
+  .menu {
+    max-height: min(740px, var(--available-height));
+  }
+  .mi:is([role], button, a):not([hidden]) {
+    min-height: 44px;
+  }
+}
 /* Its words are a quarter of a pixel under its middle: from the fifth row on that is what puts them where the design has them. */
 .mi-text,
 .mi-end {
