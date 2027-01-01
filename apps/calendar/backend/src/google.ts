@@ -4,6 +4,7 @@
 import { cut } from "../../../../packages/protocol/src/cut";
 import { GoogleError, type GoogleAccount, type GoogleApp } from "../../../shared/google/account";
 import { googleCalendar } from "../../../shared/google/clients";
+import { answerRank } from "../../shared/answers";
 import { wordsOf, type SavedNotes, type ShownNotes } from "../../shared/words";
 
 /** What Calendar reads of Google. The primary calendar's id is the account's address. */
@@ -257,13 +258,13 @@ export async function listDay(accounts: GoogleAccount[], from: string, to: strin
 /** Which event an invite was found to be. */
 type Found = { occurrenceId: string; meeting: string };
 
-/** The invite in the first account that has it. Where none has, what a calendar says became of it goes before one that doesn't know it. */
+/** The invite in the account that has it, on several the one whose answer says most of the person (answerRank). Where none has, what a calendar says became of it goes before one that doesn't know it. */
 export async function findInvite(accounts: GoogleAccount[], id: unknown, at: string): Promise<{ invite: Invite; found?: Found }> {
   const looked = await Promise.allSettled(accounts.map((google) => getInvite(google, id, at)));
   const answers = looked.flatMap((l) => (l.status === "fulfilled" ? [l.value] : []));
   const which = (state: Invite["state"]) => answers.find((a) => a.invite.state === state);
-  const has = which("found");
-  if (has) return has;
+  const [best] = answers.flatMap((a) => (a.invite.state === "found" ? [{ a, rank: answerRank(a.invite.event) }] : [])).sort((x, y) => x.rank - y.rank);
+  if (best) return best.a;
   // None has it only once every one was asked.
   const failed = looked.find((l) => l.status === "rejected");
   if (failed) throw failed.reason;

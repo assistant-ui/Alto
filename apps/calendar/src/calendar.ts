@@ -7,6 +7,7 @@
 //   side; all-day events, and those a day or longer, in lanes across the days.
 // - Dragging: where a drag on the grid puts an event, by wall clock, in quarter hours.
 import type { CalendarEvent } from "../backend/src/index";
+import { answerRank } from "../shared/answers";
 import { wordsOf } from "../shared/words";
 
 const pad2 = (n: number) => String(n).padStart(2, "0");
@@ -164,13 +165,9 @@ export const chunkRange = (week: DayKey) => [new Date(dayStart(week)).toISOStrin
 /** One event among those of several calendars: on two of them, it is there twice. */
 export const eventKey = (e: Pick<CalendarEvent, "calendar" | "id">) => `${e.calendar}|${e.id}`;
 
-/** Whose copy of a meeting says more of the person: one with their own answer, a yes before a no. */
-const ANSWERS = ["accepted", "tentative", "none", "declined", undefined];
-const rank = (e: CalendarEvent) => ANSWERS.indexOf(e.response);
-
-/** Events from several chunks and calendars once each, in start order. A meeting on several is the copy the person can change, else the one with the best answer (rank), else the first. */
+/** Events from several chunks and calendars once each, in start order. A meeting on several is the copy the person can change, else the one with the best answer (answerRank), else the first. */
 export function mergeEvents(lists: CalendarEvent[][], canChange: (e: CalendarEvent) => boolean): CalendarEvent[] {
-  const better = (a: CalendarEvent, b: CalendarEvent) => Number(canChange(b)) - Number(canChange(a)) || rank(a) - rank(b);
+  const better = (a: CalendarEvent, b: CalendarEvent) => Number(canChange(b)) - Number(canChange(a)) || answerRank(a) - answerRank(b);
   const byId = new Map<string, CalendarEvent>();
   for (const list of lists) for (const e of list) byId.set(eventKey(e), e);
   const meetings = new Map<string, CalendarEvent>();
