@@ -129,7 +129,8 @@ function sourceFetch(path: string, init?: RequestInit) {
   return fetchFrom(current!, path, init);
 }
 
-async function load(src: Source) {
+/** `keep`: keeps a typed URL, once its scenes have loaded. */
+async function load(src: Source, keep?: () => void) {
   const n = ++loads;
   const holder = { url: src.url, source: src };
   // A URL the file keeps (not a host's signed one): the form starts from it, to fix it or point at another.
@@ -150,13 +151,14 @@ async function load(src: Source) {
     asking = true;
     say(
       blocked
-        ? `Couldn't reach ${src.name}. If it's on your local network, allow local network access for Alto, then reload.`
+        ? `Couldn't reach ${src.name}. If it's on your local network, allow local network access for Alto, then ${keep ? "press Open again" : "reload"}.`
         : `Couldn't load the scenes: ${errorText(e)}`,
     );
     return;
   }
   if (n !== loads) return;
   current = Object.assign(holder, { registry });
+  keep?.();
   title = registry.name;
   pinsController.forget();
   void alto.setTitle(registry.name).catch(() => {});
@@ -356,8 +358,11 @@ function openTyped(typed: string) {
   typedUrl = typed;
   const url = normalizeUrl(typed);
   if (!url) return say("Enter a URL that starts with http:// or https://.");
-  opened?.save(url);
-  void load(fromUrl(url));
+  const keep = () => opened?.save(url);
+  // With no other source to lose, the URL is kept at once, for the reload that allowing local network access asks for.
+  const now = !current && !opened?.source;
+  if (now) keep();
+  void load(fromUrl(url), now ? undefined : keep);
 }
 
 // --- Input on the canvas
