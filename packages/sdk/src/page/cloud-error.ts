@@ -3,9 +3,9 @@ export class CloudError extends Error {
   readonly status: number;
   readonly details: Record<string, unknown>;
   /**
-   * Asking again may work: nobody answered in time, or the host couldn't tell for a moment or is still loading. Decided
-   * where it is thrown, and read only by Alto's own code (unstable_keepUnsent's token, alto-ui's isRetryable): no other
-   * app's to rely on.
+   * For Alto's own code only. Asking again may work. Unless `code` is `"timeout"`, a temporary error means this
+   * attempt never sent the app's operation. Mint relies on that to report failure. A timeout can happen after
+   * the operation was sent, so it doesn't prove the operation failed.
    * @internal
    */
   readonly temporary: boolean;
