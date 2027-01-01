@@ -42,6 +42,7 @@ import {
   SheetError,
   shift,
   shiftDecimal,
+  spelling,
   type Cell,
   type Cells,
   type Changes,
@@ -78,13 +79,14 @@ const isPercent = (cell: Cell) => cell.format === "percent" || (!cell.format && 
 /** Without the last digits a step in binary leaves (0.1 + 0.2). */
 const tidy = (n: number) => Number(n.toPrecision(12));
 
-/** `n` typed the way the cell's number was: 6.5% for 5%, $1,300 for $1,200. */
+/** `n` typed the way the cell's number was: 6.5% for 5%, $1,300 for $1,200, 1.300,50 € for 1.200,00 €. */
 function typed(n: number, like: string): string {
   like = narrow(like);
   const percent = like.endsWith("%");
   const currency = currencyOf(like);
+  const was = spelling(like);
   const size = Math.abs(n);
-  const grouped = like.includes(",") || (!!currency && Math.abs(parseNumber(like) ?? 0) < 1000);
+  const grouped = was?.grouped || (!!currency && Math.abs(parseNumber(like) ?? 0) < 1000);
   // Keep needs up to 17 significant digits. Let the formatter scale percentages so even 1e308 reads back unchanged.
   const digits =
     percent || grouped
@@ -96,7 +98,12 @@ function typed(n: number, like: string): string {
           notation: percent && (size >= 1e19 || (size > 0 && size < 1e-8)) ? "scientific" : "standard",
         })
       : size;
-  return `${n < 0 || Object.is(n, -0) ? "-" : ""}${currency}${digits}`;
+  const minus = n < 0 || Object.is(n, -0) ? "-" : "";
+  const write = (text: string) => (currency.startsWith(" ") ? `${minus}${text}${currency}` : `${minus}${currency}${text}`);
+  // With a fourth decimal where three would be thousands, and with a point where a comma would make it another number.
+  const points = [`${digits}`, `${digits}0`];
+  const commas = was?.comma ? points.map((text) => text.replace(/[.,]/g, (mark) => (mark === "." ? "," : "."))) : [];
+  return [...commas, ...points].map(write).find((text) => parseNumber(text) === n) ?? write(points[0]!);
 }
 
 const withNumber = (cell: Cell, n: number): Cell => ({ ...cell, input: typed(n, cell.input) });

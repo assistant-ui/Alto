@@ -287,30 +287,70 @@ export function shiftDecimal(n: number, places: number): number {
 }
 
 // Scale before conversion so 1e+310% fits as 1e+308 and long decimals round only once.
-function percentage(mantissa: string, exponent?: string): number {
-  return Number(`${mantissa}e${BigInt(exponent?.slice(1) ?? 0) - 2n}`);
+function percentage(mantissa: string, exponent: string): number {
+  return Number(`${mantissa}e${BigInt(exponent.slice(1)) - 2n}`);
 }
 
-/** The currency signs an amount can have before it. */
-export const CURRENCIES = "$₩€£¥";
+/** The currency signs, and the letters some have instead, which a space may keep from the number. */
+export const SYMBOL = "[$₩€£¥]";
+const LETTERS = String.raw`(?:R\$|CHF|kr\.?|zł|Kč)`;
+const SPACE = String.raw`[ \u00a0\u202f]`;
+/** A currency before a number, and behind it. */
+export const BEFORE = `(?:${SYMBOL}|${LETTERS}${SPACE}?)`;
+export const BEHIND = `(?:${SYMBOL}|${LETTERS})`;
+/** What a currency and its number are written with, besides digits. */
+export const MONEY_CHARS = "$₩€£¥RCHFkrzłKč '’\u00a0\u202f";
 
-/** How a number is spelled, typed or shown: its sign, currency, digits, power of ten and %. */
-export const NUMBER = new RegExp(String.raw`^([+-]?)([${CURRENCIES}]?)(\d{1,3}(?:,\d{3})+(?:\.\d*)?|\d+(?:\.\d*)?|\.\d+)([eE][+-]?\d+)?(%?)$`);
+const NUMBER = new RegExp(String.raw`^([+-]?)(${BEFORE}?)([\d.][\d.,'’ \u00a0\u202f]*)([eE][+-]?\d+)?(%?)${SPACE}?(${BEHIND}?)$`);
+const PLAIN = /^(?:\d{1,3}(?:,\d{3})+(?:\.\d*)?|\d+(?:\.\d*)?|\.\d+)$/;
+/** An amount in the other ways to write one: 1.200,50 and 1 200,50 and 1'200.50. */
+const GROUPED = /^[1-9]\d{0,2}([.'’ \u00a0\u202f])\d{3}(?:\1\d{3})*(?:([.,])\d+)?$/;
+
+/** How a number is spelled: `digits` in plain ones with a decimal point, `before` and `behind` its currency (behind with a space), and whether it has marks of thousands and a comma for the decimals. */
+export type Spelling = { sign: string; before: string; digits: string; power: string; percent: string; behind: string; grouped: boolean; comma: boolean };
+
+/**
+ * How `text` spells a number, typed or shown; undefined for text that isn't one. Without a currency only 1,234.5 is one,
+ * with one also 1.234,50 and 5,00. Three digits after an amount's only mark are thousands, 1.200 € as 1,200 €, except after
+ * $, ₩, €, £ or ¥, where a point is the decimal one.
+ */
+export function spelling(text: string): Spelling | undefined {
+  const [, sign = "", before = "", written = "", power = "", percent = "", behind = ""] = NUMBER.exec(text) ?? [];
+  if (behind && (before || percent)) return undefined;
+  const amount = written.trim();
+  const as = (digits: string, grouped: boolean, comma: boolean) => ({ sign, before: before.replace(/\s/, " "), digits, power, percent, behind: behind && ` ${behind}`, grouped, comma });
+  if (!before && !behind) return PLAIN.test(written) ? as(written.replaceAll(",", ""), written.includes(","), false) : undefined;
+  const thousands = before.length !== 1 && /^[1-9]\d{0,2}\.\d{3}$/.test(amount);
+  if (PLAIN.test(amount) && !thousands && !/^0+,/.test(amount)) return as(amount.replaceAll(",", ""), amount.includes(","), false);
+  const [, mark, point] = GROUPED.exec(amount) ?? [];
+  if (mark && mark !== point) {
+    const [whole, part] = point ? amount.split(point) : [amount];
+    return as(`${whole!.replace(/\D/g, "")}${part ? `.${part}` : ""}`, true, mark === "." || point === ",");
+  }
+  return /^\d+,\d+$/.test(amount) ? as(amount.replace(",", "."), false, true) : undefined;
+}
+
+/** `text`, a number with a decimal point, as spelling() reads it with one: 1.459 € gets a fourth decimal, as it would be 1459. Undefined for text that isn't one. */
+export function withPoint(text: string): string | undefined {
+  return [text, text.replace(/\.\d{3}(?!\d)/, (part) => `${part}0`)].find((way) => spelling(way)?.comma === false);
+}
 
 /** Trim spaces and turn wide digits, signs and brackets from Japanese or Chinese keyboards plain (１２％ as 12% and ￥（800） as ¥(800)). */
 export const narrow = (input: string) => input.trim().replace(/[０-９．，％＋－＄￡￥￦（）]/g, (wide) => wide.normalize("NFKC"));
 
-/** The currency sign a number is typed with, or "". */
-export const currencyOf = (input: string) => NUMBER.exec(narrow(input))?.[2] ?? "";
+/** The currency a number is typed with, or "". It starts with a space if it goes behind the number. */
+export function currencyOf(input: string): string {
+  const s = spelling(narrow(input));
+  return s ? s.before || s.behind : "";
+}
 
-/** A number as people type it: 12, -1.5, 1,234.5, 1e3, 12%, $5, €5, １２. Undefined for text that isn't one. */
+/** A number as people type it: 12, -1.5, 1,234.5, 1e3, 12%, $5, 5,00 €, １２. Undefined for text that isn't one. */
 export function parseNumber(text: string): number | undefined {
-  const m = NUMBER.exec(narrow(text));
-  if (!m) return undefined;
-  const mantissa = m[3]!.replaceAll(",", "");
-  const n = m[5] ? percentage(mantissa, m[4]) : Number(mantissa + (m[4] ?? ""));
+  const s = spelling(narrow(text));
+  if (!s) return undefined;
+  const n = s.percent ? percentage(s.digits, s.power) : Number(s.digits + s.power);
   if (!Number.isFinite(n)) return undefined;
-  return m[1] === "-" ? -n : n;
+  return s.sign === "-" ? -n : n;
 }
 
 /** What a cell that isn't a formula holds: its input read as a number, TRUE or FALSE, or text. */
@@ -352,7 +392,7 @@ function grouped(n: number, digits: number, shift = 0): string {
   return n < 0 && /[1-9]/.test(text) ? `-${text}` : text;
 }
 
-/** A number in a format: 1,234.50 (number), 12.50% (percent), $1,234.50 (currency, in `sign`). */
+/** A number in a format: 1,234.50 (number), 12.50% (percent), $1,234.50 (currency, in `sign`; 1,234.50 € with one that currencyOf() has behind). */
 export function formatNumber(n: number, format: Format, sign = "$"): string {
   if (format === "percent") {
     if (!Number.isFinite(n)) return `${n}%`;
@@ -360,6 +400,7 @@ export function formatNumber(n: number, format: Format, sign = "$"): string {
   }
   if (format === "currency") {
     const text = grouped(n, 2);
+    if (sign.startsWith(" ")) return `${text}${sign}`;
     return text.startsWith("-") ? `-${sign}${text.slice(1)}` : `${sign}${text}`;
   }
   return grouped(n, 2);
@@ -1360,8 +1401,9 @@ export function currencies(cells: Cells): Signs {
         known.set(name, cell && own(cell));
         continue;
       }
-      const signs = new Set(parts.map((part) => known.get(part)).filter((sign) => sign !== undefined));
-      known.set(name, signs.size > 1 ? "" : signs.size ? [...signs][0] : cell?.format === "currency" ? "$" : undefined);
+      // €5 and 5 € are the same currency: the first says where it goes.
+      const signs = parts.map((part) => known.get(part)).filter((sign) => sign !== undefined);
+      known.set(name, new Set(signs.map((sign) => sign.trim())).size > 1 ? "" : signs.length ? signs[0] : cell?.format === "currency" ? "$" : undefined);
     }
     return known.get(key);
   };

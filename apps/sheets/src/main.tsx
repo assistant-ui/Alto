@@ -71,12 +71,11 @@ import {
   MAX_ROWS,
   MAX_WIDTH,
   merged,
+  MONEY_CHARS,
   MIN_WIDTH,
   movesSince,
   movingRows,
-  CURRENCIES,
   currencies,
-  NUMBER,
   parseAddr,
   picksRows,
   parseRange,
@@ -92,6 +91,7 @@ import {
   sortArea,
   sorting,
   span,
+  spelling,
   typingAfter,
   used,
   writing,
@@ -107,7 +107,7 @@ import {
   type Signs,
   type Values,
 } from "../shared/sheet";
-import { asInput, asText, fromCommas, inputsOf, pastedRows } from "./csv";
+import { asInput, asText, asTyped, fromCommas, inputsOf, pastedRows } from "./csv";
 import { createHistory, type Step } from "./history";
 import { GONE, useRowMoves } from "./rows";
 import { TryPanel, useTrying } from "./try";
@@ -230,7 +230,7 @@ function optimistic(draft: State, command: Statewire.Command<Commands>) {
 function numberWidths(weight: number) {
   const sample = document.createElement("span");
   sample.style.cssText = `position:absolute;visibility:hidden;white-space:nowrap;font-size:13px;font-variant-numeric:tabular-nums;font-weight:${weight}`;
-  const chars = [...`0123456789.,${CURRENCIES}%+-eE…`].map((char) => {
+  const chars = [...new Set(`0123456789.,${MONEY_CHARS}%+-eE…`)].map((char) => {
     const span = document.createElement("span");
     span.textContent = char;
     sample.append(span);
@@ -247,26 +247,27 @@ function fitNumber(text: string, width: number, widths: Record<string, number>) 
   const room = width - 11; // 4px left, 6px right and the right border.
   const fits = (part: string) => [...part].reduce((sum, char) => sum + (widths[char] ?? 13), 0) <= room;
   if (fits(text)) return text;
-  const [, sign, currency, mantissa, power, percent] = NUMBER.exec(text) ?? [];
-  if (!mantissa) return "###";
+  const spelled = spelling(text);
+  if (!spelled) return "###";
+  const { sign, before, digits: mantissa, power, percent, behind } = spelled;
   if (power) {
     // Read as text: 1e310% is a number, and 1e310 is past the largest there is.
-    const [whole, part = ""] = mantissa.replaceAll(",", "").split(".");
+    const [whole, part = ""] = mantissa.split(".");
     const digits = `${whole}${part}`.replace(/^0+/, "");
     const first = BigInt(power.slice(1)) + BigInt(digits.length - 1 - part.length);
     for (let n = Math.min(digits.replace(/0+$/, "").length - 1, 13); n >= 0; n--) {
       // 9.96 becomes 10.0, which is one power more.
       const [short, more] = Number(`${digits[0]}.${digits.slice(1)}`).toExponential(n).split("e");
       const to = first + BigInt(more!);
-      const shorter = `${sign}${currency}${short}e${to < 0n ? "" : "+"}${to}${percent}`;
+      const shorter = `${sign}${before}${short}e${to < 0n ? "" : "+"}${to}${percent}${behind}`;
       if (fits(shorter)) return shorter;
     }
-    const zero = `${sign}${currency}0${percent}`;
+    const zero = `${sign}${before}0${percent}${behind}`;
     return !digits && fits(zero) ? zero : "###";
   }
-  // The styles cut decimals, with an ellipsis. Whole digits and a % at the end can't go.
-  const dot = text.indexOf(".");
-  return dot > 0 && !text.endsWith("%") && fits(`${text.slice(0, dot + 1)}…`) ? text : "###";
+  // The styles cut decimals, with an ellipsis. Whole digits, and a % or a currency at the end, can't go.
+  const dot = mantissa.includes(".") ? text.length - mantissa.length + mantissa.indexOf(".") : 0;
+  return dot > 0 && !percent && !behind && fits(`${text.slice(0, dot + 1)}…`) ? text : "###";
 }
 
 /**
@@ -726,7 +727,7 @@ function Sheet({ worker }: { worker: LiveWorker }) {
         setProblem("The row you were typing in was deleted or sorted meanwhile, so this wasn't saved. Copy your text, then press Escape.");
         return false;
       }
-      const changes = { [key]: { input: e.text } };
+      const changes = { [key]: { input: asTyped(e.text) } };
       const [problem] = checkChanges(cells, changes).problems;
       if (problem || !canEdit) {
         setProblem(`${problem ?? "You can no longer edit this sheet."} Keep a copy or press Escape to discard the edit.`);
