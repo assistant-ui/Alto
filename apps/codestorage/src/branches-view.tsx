@@ -1,11 +1,11 @@
 import { CloudError } from "@alto-os/sdk";
-import { Button, ConfirmButton, confirm, Input } from "alto-ui";
+import { Button, cn, ConfirmButton, confirm, Input } from "alto-ui";
 import { errorText } from "alto-ui/error-text";
 import { isRetryable } from "alto-ui/retry";
 import { GitBranch } from "lucide-react";
-import { type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { MovedError } from "../shared/git";
-import { madeBy, madeThere } from "../shared/history";
+import { madeBy, madeThere, type Commit } from "../shared/history";
 import { showMarks } from "alto-ui/hidden-marks";
 import { Avatar, When, whoOf } from "./ui";
 import { going, head, showAt } from "./committed";
@@ -14,7 +14,7 @@ import { render } from "./render";
 import { local, repo, server } from "./repository";
 import { fail, say, waitFor } from "./say";
 import { branch, canWrite } from "./state";
-import { BADGE, Box, Dot, Empty, Grow, ITEM, LIST, META, PAGE, PAGE_TITLE, summary, TOOLBAR } from "./ui";
+import { BADGE, Box, Dot, Empty, Grow, ITEM, LIST, META, PAGE, PAGE_TITLE, Rows, summary, TOOLBAR } from "./ui";
 
 // --- Branches
 
@@ -23,14 +23,48 @@ const lost = (e: unknown) => !!server && !(e instanceof MovedError || (e instanc
 /** After a failure: the branches as they are now. Offline, the page stays as it was. */
 const listAgain = () => repo.branches().then(() => render(true), () => {});
 
+/** The last commit of the branch `b`, which is at `tip`: read as its row comes near, as a repository may have thousands of branches. */
+function Last({ b, tip }: { b: string; tip: string | undefined }) {
+  const line = useRef<HTMLSpanElement>(null);
+  const [top, setTop] = useState<Commit>();
+  useEffect(() => {
+    if (!tip) return;
+    const near = new IntersectionObserver(
+      (told) => {
+        if (!told.some((at) => at.isIntersecting)) return;
+        near.disconnect();
+        void repo.log(b, 1).then(([c]) => c && setTop(c), () => {});
+      },
+      { rootMargin: "400px" },
+    );
+    near.observe(line.current!);
+    return () => near.disconnect();
+  }, [b, tip]);
+  const a = top && madeBy(top);
+  return (
+    <span ref={line} className={cn(META, "min-h-5")}>
+      {top && a ? (
+        <>
+          <Avatar name={a.name} email={a.email} size={16} />
+          Updated <When ms={a.time} there={madeThere(top)} /> {`by ${whoOf(a)}`}
+          <Dot />
+          <span className="min-w-0 truncate">{summary(top)}</span>
+        </>
+      ) : (
+        !tip && "No commits"
+      )}
+    </span>
+  );
+}
+
 export async function branchesView(): Promise<ReactNode> {
   const def = await repo.defaultBranch();
   const names = await repo.branches();
-  const row = async (b: string) => {
-    const [top] = await repo.log(b, 1);
-    const a = top && madeBy(top);
+  const tips = new Map(await Promise.all(names.map(async (b) => [b, await repo.head(b)] as const)));
+  const row = (b: string) => {
+    const at = tips.get(b);
     return (
-      <li key={b} className={ITEM}>
+      <li className={ITEM}>
         <span className="grid min-w-0 flex-1 gap-1">
           <span className="flex items-center gap-2">
             <button
@@ -46,16 +80,7 @@ export async function branchesView(): Promise<ReactNode> {
             </button>
             {b === branch && <span className={BADGE}>showing</span>}
           </span>
-          {top && a ? (
-            <span className={META}>
-              <Avatar name={a.name} email={a.email} size={16} />
-              Updated <When ms={a.time} there={madeThere(top)} /> {`by ${whoOf(a)}`}
-              <Dot />
-              <span className="min-w-0 truncate">{summary(top)}</span>
-            </span>
-          ) : (
-            <span className={META}>No commits</span>
-          )}
+          <Last b={b} tip={at} />
         </span>
         {canWrite && b !== def && (
           <span className="flex items-center gap-0.5">
@@ -89,12 +114,12 @@ export async function branchesView(): Promise<ReactNode> {
                     done = `No answer came. ${b} isn't there now.`;
                   };
                   try {
-                    await (server ? server.deleteBranch(b).catch(unlessGone) : local!.deleteBranch(b, top?.oid));
+                    await (server ? server.deleteBranch(b).catch(unlessGone) : local!.deleteBranch(b, at));
                   } catch (e) {
                     // As git branch -d: commits no other branch or tag has would go with it, and nothing brings them back.
                     if (!(e instanceof CloudError && e.code === "unmerged")) throw e;
                     if (!(await confirm({ title: showMarks(`Delete ${b}?`), text: "Some of its commits may be on no other branch or tag. Those can't be brought back.", action: "Delete" }))) return say("");
-                    await server!.deleteBranch(b, top?.oid).catch(unlessGone);
+                    await server!.deleteBranch(b, at).catch(unlessGone);
                   }
                   if (here()) {
                     showAt(def, tip, b);
@@ -118,11 +143,11 @@ export async function branchesView(): Promise<ReactNode> {
       </li>
     );
   };
-  const group = async (title: string, list: string[]) =>
+  const group = (title: string, list: string[]) =>
     list.length ? (
       <Box head={<strong className="font-medium">{title}</strong>}>
         <ul aria-label={title} className={LIST}>
-          {await Promise.all(list.map(row))}
+          <Rows of={list} name={(b) => b} row={row} more={(button) => <li className="px-2 py-1.5">{button}</li>} />
         </ul>
       </Box>
     ) : null;
@@ -169,13 +194,13 @@ export async function branchesView(): Promise<ReactNode> {
         )}
       </div>
       {names.length ? (
-        await group("Default", names.includes(def) ? [def] : [])
+        group("Default", names.includes(def) ? [def] : [])
       ) : (
         <Empty>
           <p>Branches start with the first commit.</p>
         </Empty>
       )}
-      {await group("Other branches", others)}
+      {group("Other branches", others)}
     </section>
   );
 }
