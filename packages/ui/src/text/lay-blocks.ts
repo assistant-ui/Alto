@@ -74,18 +74,18 @@ export function movedCell(was: string[][], now: string[][], { r, c }: { r: numbe
   return to.r < 0 || to.c < 0 ? undefined : to;
 }
 
-/** A table's cells, changed twice from `was`: cell by cell, also where one of the two put in, took out or moved rows or columns. Undefined where both changed the same words, or both its shape. */
+/** A table's cells, changed twice from `was`: cell by cell, also where one of the two put in, took out or moved rows or columns. One that was taken out while the other wrote in it stays. Undefined where both changed the same words, or both its shape. */
 export function bothCells(was: string[][], a: string[][], b: string[][]): string[][] | undefined {
   const laid = laidCells(was, a, b);
   return laid?.clash.length ? undefined : laid?.out;
 }
 /**
  * `mine`, changed from `was`, without what can't stand beside `now`: a cell in which both changed the same words says what it did in
- * `was`. Undefined where it isn't certain which cell is which (rows written anew or moved in both): a wrong one would get another's words.
+ * `was`. Undefined where it isn't certain which cell is which (rows written anew or moved in both): a wrong one would get another's words. Nor where a row or column that is gone would come back for them.
  */
 export function cellsApart(was: string[][], mine: string[][], now: string[][]): string[][] | undefined {
   const laid = laidCells(was, mine, now);
-  if (!laid) return undefined;
+  if (!laid || laid.stays) return undefined;
   const out = mine.map((row) => [...row]);
   for (const { r, c } of laid.clash) {
     const at = movedCell(was, mine, { r, c });
@@ -94,8 +94,18 @@ export function cellsApart(was: string[][], mine: string[][], now: string[][]): 
   }
   return out;
 }
-/** Both changes, and the cells of `was` in which they are to the same words (`clash`): those say in `out` what the one that changed the shape says. */
-function laidCells(was: string[][], a: string[][], b: string[][]): { out: string[][]; clash: { r: number; c: number }[] } | undefined {
+/**
+ * Room for line `i`, which is gone, after the nearest before it that is still there: `at`, where each line is, makes it. Undefined
+ * where not all of the `count` lines there are now were there before: one of those may be this line, written anew.
+ */
+function roomFor(i: number, at: number[], count: number): number | undefined {
+  if (at.filter((to) => to >= 0).length !== count) return undefined;
+  const room = (at.slice(0, i).findLast((to) => to >= 0) ?? -1) + 1;
+  for (const [j, to] of at.entries()) if (to >= room) at[j] = to + 1;
+  return (at[i] = room);
+}
+/** Both changes, and the cells of `was` in which they are to the same words (`clash`): those say in `out` what the one that changed the shape says. `stays`: whether a row or column that one of them took out is there, as the other wrote in it. */
+function laidCells(was: string[][], a: string[][], b: string[][]): { out: string[][]; clash: { r: number; c: number }[]; stays: boolean } | undefined {
   const wide = (rows: string[][]) => rows[0]?.length ?? 0;
   const inPlace = (rows: string[][]) => {
     if (rows.length !== was.length || wide(rows) !== wide(was)) return false;
@@ -107,32 +117,49 @@ function laidCells(was: string[][], a: string[][], b: string[][]): { out: string
   // `typed` has its cells where they were; `out` has every cell of `typed` that changed put where it is in it now.
   const typed = still ? a : b;
   const out = (still ? b : a).map((row) => [...row]);
-  const [row, column] = [moved(was, out), moved(turned(was), turned(out))];
+  const rows = [...was.keys()].map(moved(was, out));
+  const columns = [...turned(was).keys()].map(moved(turned(was), turned(out)));
+  const wrote = (r: number, c: number) => (typed[r]?.[c] ?? "") !== (was[r]![c] ?? "");
+  let stays = false;
+  for (const [r, words] of was.entries()) {
+    if (rows[r]! >= 0 || !words.some((_, c) => wrote(r, c))) continue;
+    const room = roomFor(r, rows, out.length);
+    if (room === undefined) return undefined;
+    out.splice(room, 0, Array.from({ length: wide(out) }, (_, to) => words[columns.indexOf(to)] ?? ""));
+    stays = true;
+  }
+  for (const c of columns.keys()) {
+    if (columns[c]! >= 0 || !was.some((_, r) => wrote(r, c))) continue;
+    const room = roomFor(c, columns, wide(out));
+    if (room === undefined || out.some((row) => row.length !== wide(out))) return undefined;
+    for (const [to, row] of out.entries()) row.splice(room, 0, was[rows.indexOf(to)]?.[c] ?? "");
+    stays = true;
+  }
   const clash: { r: number; c: number }[] = [];
   for (const [r, words] of was.entries())
     for (const [c, cell] of words.entries()) {
       const mine = typed[r]?.[c] ?? "";
       if (mine === cell) continue;
-      const line = out[row(r)];
-      const there = line?.[column(c)];
+      const line = out[rows[r]!];
+      const there = line?.[columns[c]!];
       if (there === undefined) return undefined;
       // Two who began in one empty cell wrote two things: a space keeps them apart, the one who writes now first, so the caret stays with its words. The spaces they typed stay: the next key is changed from the words as they are.
       const begun = beganTwice(cell, mine, there, true);
       if (begun) {
-        line![column(c)] = `${mine} ${there}`;
+        line![columns[c]!] = `${mine} ${there}`;
         continue;
       }
       // Its words stand there whole, beside another's: which of two alike they are ("A A") makes no difference.
       const at = mine === there ? -1 : standsAt(cell, there, true);
       if (at >= 0) {
-        line![column(c)] = there.slice(0, at) + mine + there.slice(at + cell.length);
+        line![columns[c]!] = there.slice(0, at) + mine + there.slice(at + cell.length);
         continue;
       }
       const laid = rebase(cell, mine, there);
       if (laid.lost) clash.push({ r, c });
-      else line![column(c)] = laid.text;
+      else line![columns[c]!] = laid.text;
     }
-  return { out, clash };
+  return { out, clash, stays };
 }
 
 /** `mine`, changed from `from`, over `now`: each thing besides the words (a kind, a tick) as `mine` has it where it was changed there, else as it is now. */
