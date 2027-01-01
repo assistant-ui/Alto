@@ -1,7 +1,7 @@
 // The calendar's layout, in plain functions with no imports beyond types:
 //
-// - Time in a zone: an instant's wall clock, the instant of a wall-clock time (right over a clock change), and days
-//   ("2026-10-27") with their arithmetic.
+// - Time in the device's own zone, which is the page's: days ("2026-10-27") with their arithmetic, and an instant's wall
+//   clock in them (right over a clock change).
 // - The days each view shows (week, day, agenda) and the weeks they are fetched in.
 // - An event's piece of each day, by wall clock, so a day of 23 or 25 hours still has 24 rows; events that overlap, side by
 //   side; all-day events, and those a day or longer, in lanes across the days.
@@ -24,24 +24,13 @@ export function joinLink(e: Pick<CalendarEvent, "meeting" | "location" | "descri
   return [e.meeting, e.location, e.description].map((t) => VIDEO_LINK.exec(t ?? "")?.[0]).find(Boolean);
 }
 
-// ---- Time in a zone
+// ---- Time, in the device's own zone
 
-type Wall = { year: number; month: number; day: number; hour: number; minute: number; second: number };
-
-const formatters = new Map<string, Intl.DateTimeFormat>();
-function formatter(zone: string) {
-  let f = formatters.get(zone);
-  if (!f) {
-    f = new Intl.DateTimeFormat("en-US", { timeZone: zone, hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit" });
-    formatters.set(zone, f);
-  }
-  return f;
-}
 /** Whether the runtime knows a zone. */
 export function isZone(zone: string | undefined): zone is string {
   if (!zone) return false;
   try {
-    formatter(zone);
+    new Intl.DateTimeFormat(undefined, { timeZone: zone });
     return true;
   } catch {
     return false;
@@ -49,39 +38,7 @@ export function isZone(zone: string | undefined): zone is string {
 }
 
 /** The zone dates and times show in: the device's, so the calendar follows a person who travels. */
-export function deviceZone(): string {
-  const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
-  return isZone(zone) ? zone : "UTC";
-}
-
-/** An instant's wall clock in `zone`. */
-function wallAt(ms: number, zone: string): Wall {
-  const p = Object.fromEntries(formatter(zone).formatToParts(ms).map((x) => [x.type, x.value]));
-  return { year: +p.year!, month: +p.month!, day: +p.day!, hour: +p.hour! % 24, minute: +p.minute!, second: +p.second! };
-}
-
-/** The zone's offset from UTC at an instant, in ms (Los Angeles in summer: -7h). */
-function offsetAt(ms: number, zone: string) {
-  const w = wallAt(ms, zone);
-  return Date.UTC(w.year, w.month - 1, w.day, w.hour, w.minute, w.second) - Math.floor(ms / 1000) * 1000;
-}
-
-/**
- * The instant a wall-clock time happens in `zone`. A time that doesn't exist (the hour skipped in spring) lands an hour
- * on; one that happens twice (the hour repeated in autumn) is the first.
- */
-function zonedTime(year: number, month: number, day: number, hour: number, minute: number, zone: string) {
-  const asUtc = Date.UTC(year, month - 1, day, hour, minute);
-  // The offset an hour either side: the earlier of the two readings that fit is the first occurrence.
-  const candidates = [offsetAt(asUtc - 3 * 3_600_000, zone), offsetAt(asUtc + 3 * 3_600_000, zone)].map((o) => asUtc - o);
-  const fits = candidates.filter((ms) => {
-    const w = wallAt(ms, zone);
-    return w.hour === ((hour % 24) + 24) % 24 && w.minute === minute;
-  });
-  if (fits.length) return Math.min(...fits);
-  // Skipped (spring forward): the same distance past the gap's start.
-  return asUtc - offsetAt(asUtc - 3 * 3_600_000, zone);
-}
+export const deviceZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
 
 /** "2026-10-27": a calendar day, zone-free. */
 export type DayKey = string;
@@ -91,10 +48,10 @@ const parseKey = (key: DayKey) => {
   return { y: y!, m: m!, d: d! };
 };
 
-/** The day an instant falls on in `zone`. */
-export const dayOf = (ms: number, zone: string): DayKey => {
-  const w = wallAt(ms, zone);
-  return dayKeyOf(w.year, w.month, w.day);
+/** The day an instant falls on here. */
+export const dayOf = (ms: number): DayKey => {
+  const d = new Date(ms);
+  return dayKeyOf(d.getFullYear(), d.getMonth() + 1, d.getDate());
 };
 /** A day `n` days on (or back). */
 export function addDays(key: DayKey, n: number): DayKey {
@@ -113,15 +70,16 @@ const weekdayOf = (key: DayKey) => {
   const { y, m, d } = parseKey(key);
   return new Date(Date.UTC(y, m - 1, d)).getUTCDay();
 };
-/** Midnight starting the day, in `zone`. */
-export const dayStart = (key: DayKey, zone: string) => {
+/** The first instant of the day here: midnight, or where the clock skips that, what comes after. */
+export const dayStart = (key: DayKey) => {
   const { y, m, d } = parseKey(key);
-  return zonedTime(y, m, d, 0, 0, zone);
+  return new Date(y, m - 1, d).getTime();
 };
-/** An instant's wall-clock minutes into its day in `zone`. */
-export const wallMinutes = (ms: number, zone: string) => {
-  const w = wallAt(ms, zone);
-  return w.hour * 60 + w.minute;
+
+/** An instant's wall-clock minutes into its day here. */
+export const wallMinutes = (ms: number) => {
+  const d = new Date(ms);
+  return d.getHours() * 60 + d.getMinutes();
 };
 
 // ---- Views and ranges
@@ -197,60 +155,60 @@ export function chunksFor(days: DayKey[], pad = 0): DayKey[] {
 }
 
 /** A week chunk's range, as the backend takes it (ISO instants). */
-export const chunkRange = (week: DayKey, zone: string) => [new Date(dayStart(week, zone)).toISOString(), new Date(dayStart(addDays(week, 7), zone)).toISOString()] as const;
+export const chunkRange = (week: DayKey) => [new Date(dayStart(week)).toISOString(), new Date(dayStart(addDays(week, 7))).toISOString()] as const;
 
 /** One event among those of several calendars: on two of them, it is there twice. */
 export const eventKey = (e: Pick<CalendarEvent, "calendar" | "id">) => `${e.calendar}|${e.id}`;
 
 /** Events from several chunks (and calendars) once each, in start order. */
-export function mergeEvents(lists: CalendarEvent[][], zone: string): CalendarEvent[] {
+export function mergeEvents(lists: CalendarEvent[][]): CalendarEvent[] {
   const byId = new Map<string, CalendarEvent>();
   for (const list of lists) for (const e of list) byId.set(eventKey(e), e);
-  return [...byId.values()].sort((a, b) => startMs(a, zone) - startMs(b, zone) || endMs(b, zone) - endMs(a, zone));
+  return [...byId.values()].sort((a, b) => startMs(a) - startMs(b) || endMs(b) - endMs(a));
 }
 
 // ---- Where an event sits
 
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
-/** A start or end as an instant; a date is midnight in `zone` (all-day events are the same days everywhere). */
-const instant = (value: string, zone: string) => (DATE.test(value) ? dayStart(value, zone) : Date.parse(value));
-export const startMs = (e: Pick<CalendarEvent, "start">, zone: string) => instant(e.start, zone);
-export const endMs = (e: Pick<CalendarEvent, "end" | "start">, zone: string) => Math.max(instant(e.end, zone), instant(e.start, zone));
+/** A start or end as an instant; a date is the start of that day here (all-day events are the same days everywhere). */
+const instant = (value: string) => (DATE.test(value) ? dayStart(value) : Date.parse(value));
+export const startMs = (e: Pick<CalendarEvent, "start">) => instant(e.start);
+export const endMs = (e: Pick<CalendarEvent, "end" | "start">) => Math.max(instant(e.end), instant(e.start));
 
 /** All-day, or a timed event a day or longer: it goes in the all-day row. */
-const spansDays = (e: CalendarEvent, zone: string) => !!e.allDay || DATE.test(e.start) || endMs(e, zone) - startMs(e, zone) >= DAY_MS;
+const spansDays = (e: CalendarEvent) => !!e.allDay || DATE.test(e.start) || endMs(e) - startMs(e) >= DAY_MS;
 
 /** The days an all-day row event covers (first and last, inclusive). */
-export function daySpan(e: CalendarEvent, zone: string): { first: DayKey; last: DayKey } {
+export function daySpan(e: CalendarEvent): { first: DayKey; last: DayKey } {
   if (e.allDay || DATE.test(e.start)) {
     const first = e.start.slice(0, 10);
     const end = e.end.slice(0, 10);
     return { first, last: daysBetween(first, end) >= 1 ? addDays(end, -1) : first };
   }
-  const s = startMs(e, zone);
-  const en = endMs(e, zone);
+  const s = startMs(e);
+  const en = endMs(e);
   // A timed span ending at midnight doesn't reach into the next day.
-  return { first: dayOf(s, zone), last: dayOf(Math.max(s, en - 1), zone) };
+  return { first: dayOf(s), last: dayOf(Math.max(s, en - 1)) };
 }
 
 /** One timed event's piece of one day: minutes of wall clock from midnight (0–1440). */
 export type Segment = { event: CalendarEvent; day: DayKey; top: number; bottom: number; startsBefore: boolean; endsAfter: boolean };
 
 /** Each timed event's piece of the day (an overnight event has one each side of midnight), shortest shown as 15 minutes. */
-export function daySegments(events: CalendarEvent[], day: DayKey, zone: string): Segment[] {
-  const from = dayStart(day, zone);
-  const to = dayStart(addDays(day, 1), zone);
+export function daySegments(events: CalendarEvent[], day: DayKey): Segment[] {
+  const from = dayStart(day);
+  const to = dayStart(addDays(day, 1));
   const out: Segment[] = [];
   for (const e of events) {
-    if (spansDays(e, zone)) continue;
-    const s = startMs(e, zone);
-    const en = endMs(e, zone);
+    if (spansDays(e)) continue;
+    const s = startMs(e);
+    const en = endMs(e);
     // Ended by midnight (a zero-length event at midnight still shows on its day).
     if (s >= to || (en <= from && s !== from)) continue;
     const startsBefore = s < from;
     const endsAfter = en > to;
-    const top = startsBefore ? 0 : wallMinutes(s, zone);
-    let bottom = endsAfter || en === to ? MINUTES_PER_DAY : wallMinutes(en, zone);
+    const top = startsBefore ? 0 : wallMinutes(s);
+    let bottom = endsAfter || en === to ? MINUTES_PER_DAY : wallMinutes(en);
     // Across the autumn change the wall clock can run backwards inside one event: keep it in the day, in order.
     if (bottom < top) bottom = Math.min(MINUTES_PER_DAY, top + Math.round((en - Math.max(s, from)) / MINUTE));
     out.push({ event: e, day, top, bottom: Math.max(bottom, top), startsBefore, endsAfter });
@@ -319,12 +277,12 @@ export function layoutDay(segments: Segment[]): Placed[] {
 export type Lane = { event: CalendarEvent; first: number; span: number; lane: number; startsBefore: boolean; endsAfter: boolean };
 
 /** All-day row: each event across the days it covers (clipped to the view), in the first lane free for all of them. */
-export function allDayLanes(events: CalendarEvent[], days: DayKey[], zone: string): Lane[] {
+export function allDayLanes(events: CalendarEvent[], days: DayKey[]): Lane[] {
   const firstDay = days[0]!;
   const lastDay = days[days.length - 1]!;
   const items = events
-    .filter((e) => spansDays(e, zone))
-    .map((e) => ({ e, ...daySpan(e, zone) }))
+    .filter((e) => spansDays(e))
+    .map((e) => ({ e, ...daySpan(e) }))
     .filter((x) => x.last >= firstDay && x.first <= lastDay)
     .map((x) => {
       const first = Math.max(0, daysBetween(firstDay, x.first));
@@ -342,17 +300,17 @@ export function allDayLanes(events: CalendarEvent[], days: DayKey[], zone: strin
 }
 
 /** The agenda: each day that has events, with its events (all-day first), in order. */
-export function agendaDays(events: CalendarEvent[], days: DayKey[], zone: string) {
+export function agendaDays(events: CalendarEvent[], days: DayKey[]) {
   return days
     .map((day) => {
-      const from = dayStart(day, zone);
-      const to = dayStart(addDays(day, 1), zone);
-      const allDay = events.filter((e) => spansDays(e, zone) && (() => {
-        const s = daySpan(e, zone);
+      const from = dayStart(day);
+      const to = dayStart(addDays(day, 1));
+      const allDay = events.filter((e) => spansDays(e) && (() => {
+        const s = daySpan(e);
         return s.first <= day && s.last >= day;
       })());
-      const timed = events.filter((e) => !spansDays(e, zone) && startMs(e, zone) < to && (endMs(e, zone) > from || (startMs(e, zone) >= from && startMs(e, zone) < to)));
-      return { day, events: [...allDay, ...timed.sort((a, b) => startMs(a, zone) - startMs(b, zone))] };
+      const timed = events.filter((e) => !spansDays(e) && startMs(e) < to && (endMs(e) > from || (startMs(e) >= from && startMs(e) < to)));
+      return { day, events: [...allDay, ...timed.sort((a, b) => startMs(a) - startMs(b))] };
     })
     .filter((d) => d.events.length);
 }

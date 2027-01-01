@@ -10,7 +10,7 @@ export function DatePicker({ title, zone, today, days, onPick }: { title: string
   const [open, setOpen] = useState(false);
   const [month, setMonth] = useState(() => monthOf(days[0]!));
   const shown = new Set(days);
-  const label = (d: DayKey, o: Intl.DateTimeFormatOptions) => dayLabel(dayStart(d, zone) + 43_200_000, zone, o);
+  const label = (d: DayKey, o: Intl.DateTimeFormatOptions) => dayLabel(dayStart(d) + 43_200_000, zone, o);
   return (
     <Popover
       open={open}

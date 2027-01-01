@@ -37,8 +37,8 @@ export function TimeGrid({
 }) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const [allDayOpen, setAllDayOpen] = useState(false);
-  const placed = useMemo(() => days.map((d) => layoutDay(daySegments(events, d, zone))), [events, days.join(), zone]);
-  const lanes = useMemo(() => allDayLanes(events, days, zone), [events, days.join(), zone]);
+  const placed = useMemo(() => days.map((d) => layoutDay(daySegments(events, d))), [events, days.join(), zone]);
+  const lanes = useMemo(() => allDayLanes(events, days), [events, days.join(), zone]);
   const laneCount = Math.max(0, ...lanes.map((l) => l.lane + 1));
   const shownLanes = allDayOpen ? laneCount : Math.min(laneCount, ALL_DAY_MAX);
 
@@ -52,7 +52,7 @@ export function TimeGrid({
     if (scrolled.current && !showsToday) return;
     scrolled.current = true;
     const firsts = placed.flat().map((p) => p.top);
-    const at = showsToday ? wallMinutes(Date.now(), zone) - 90 : Math.min(7.5 * 60, ...firsts.filter((m) => m >= 6 * 60));
+    const at = showsToday ? wallMinutes(Date.now()) - 90 : Math.min(7.5 * 60, ...firsts.filter((m) => m >= 6 * 60));
     el.scrollTop = (Math.max(0, at) / 60) * HOUR_PX;
     // Only when the days change, not as events arrive.
   }, [days.join()]);
@@ -65,7 +65,7 @@ export function TimeGrid({
       <div className="flex shrink-0 border-b border-border">
         <div className={cn(GUTTER, "shrink-0")} />
         {days.map((d) => {
-          const ms = dayStart(d, zone) + 12 * 3_600_000;
+          const ms = dayStart(d) + 12 * 3_600_000;
           const isToday = d === today;
           return (
             <div key={d} className="flex min-w-0 flex-1 items-baseline gap-1.5 border-l border-border px-2 pt-1.5 pb-1 first:border-l-0 md:first:border-l">
@@ -140,8 +140,8 @@ function Block({ p, zone, hue, selected, onOpen }: { p: Placed; zone: string; hu
   const e = p.event;
   const height = ((p.shownBottom - p.top) / 60) * HOUR_PX;
   const roomy = height >= 38;
-  const s = startMs(e, zone);
-  const range = clockRange(s, endMs(e, zone), zone);
+  const s = startMs(e);
+  const range = clockRange(s, endMs(e), zone);
   return (
     <button
       type="button"
@@ -260,7 +260,7 @@ function AllDayRow({
 /** The now line across today's column, on its own clock, so the grid around it draws only when what it shows changes. */
 function NowLine({ zone, left, width }: { zone: string; left: string; width: string }) {
   useMinute();
-  const top = (wallMinutes(Date.now(), zone) / 60) * HOUR_PX;
+  const top = (wallMinutes(Date.now()) / 60) * HOUR_PX;
   return (
     <div aria-hidden style={{ top, left, width }} className="pointer-events-none absolute z-30 -translate-y-1/2">
       <div className="relative h-0.5 bg-rose-500">

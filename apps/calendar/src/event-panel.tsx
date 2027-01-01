@@ -5,14 +5,15 @@ import { showMarks } from "alto-ui/hidden-marks";
 import { ExternalLink, MapPin, Repeat, Users, Video, X } from "lucide-react";
 import type { CalendarEvent } from "../backend/src/index";
 import { endMs, JOIN_EARLY_MS, joinLink, startMs } from "./calendar";
-import { clockRange, dayLabel, Dot, otherZone, RsvpMark, rsvpLabel, titleOf } from "./parts";
+import { Dot, otherZone, RsvpMark, rsvpLabel, titleOf, whenOf } from "./parts";
 import type { CalendarInfo } from "./use-calendar";
 
 const callOf = (url: string) => (/zoom\.(us|com)/.test(url) ? "Zoom" : /meet\.google/.test(url) ? "Google Meet" : /teams\.(microsoft|live)/.test(url) ? "Teams" : "meeting");
 
 export function EventPanel({ event: e, zone, now, calendar, onClose }: { event: CalendarEvent; zone: string; now: number; calendar: CalendarInfo | undefined; onClose: () => void }) {
-  const s = startMs(e, zone);
-  const en = endMs(e, zone);
+  const s = startMs(e);
+  const en = endMs(e);
+  const [days, hours] = whenOf(e, zone);
   const people = e.attendees ?? [];
   const counts = (["accepted", "tentative", "declined", "none"] as const).map((r) => [r, people.filter((p) => p.response === r).length] as const).filter(([, n]) => n);
   const call = joinLink(e);
@@ -35,11 +36,11 @@ export function EventPanel({ event: e, zone, now, calendar, onClose }: { event: 
           <h2 className="text-lg leading-snug font-semibold break-words">{titleOf(e)}</h2>
           <div className="text-sm">
             <div className="flex items-center gap-1.5">
-              {dayLabel(s, zone, { weekday: "long", month: "long", day: "numeric" })}
+              {days}
               {e.recurring && <Repeat className="size-3.5 text-muted-foreground" aria-label="Repeats" />}
             </div>
             <div className="text-muted-foreground">
-              {e.allDay ? "All day" : clockRange(s, en, zone)}
+              {hours}
               {other && <span> · {other}</span>}
             </div>
           </div>

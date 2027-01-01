@@ -18,10 +18,11 @@ const MAIN = "primary";
 /** One calendar in the legend. `label`: the account's address for the main one, else its name. */
 export type CalendarInfo = CalendarName & { label: string; hue: number };
 
-/** One calendar's events of one week. `stale`: to be fetched again. `failed`: it couldn't be read, so its events are unknown. */
-type Week = { events: CalendarEvent[]; more: boolean; stale: boolean; failed?: true };
-
-const UNKNOWN: Week = { events: [], more: false, stale: false, failed: true };
+/**
+ * One calendar's events of one week. `stale`: to be fetched again. `problem`: why the last read of it failed, or
+ * "signed-out", the file having no Google sign-in any more. What is there is then from before; `unknown`, nothing is.
+ */
+type Week = { events: CalendarEvent[]; more: boolean; stale: boolean; problem?: Problem | "signed-out"; unknown?: true };
 
 type Shown = Record<string, boolean>;
 
@@ -33,8 +34,8 @@ export function useCalendar({ worker, account, days, zone }: { worker: LiveWorke
   /** How often all of it went out of date: what was asked for before the last time lands stale, and is asked for again. */
   const turns = useRef(0);
   const [names, setNames] = useState<CalendarName[]>();
-  const [problem, setProblem] = useState<Problem>();
-  const [signedOut, setSignedOut] = useState(false);
+  /** Why the calendars' names couldn't be read. */
+  const [unnamed, setUnnamed] = useState<Problem>();
 
   const shownKey = `shown:${worker.id}`;
   const [own] = useState(() => ownKept({ left: () => setShown({}), known: () => setShown(read()) }));
@@ -57,8 +58,8 @@ export function useCalendar({ worker, account, days, zone }: { worker: LiveWorke
     turns.current++;
     for (const w of weeks.values()) w.stale = true;
     callDirect<{ calendars: CalendarName[] }>(worker, "calendars").then(
-      ({ calendars }) => setNames(calendars),
-      (e) => setProblem(problemOf(e)),
+      ({ calendars }) => (setNames(calendars), setUnnamed(undefined)),
+      (e) => setUnnamed(problemOf(e)),
     );
     changed();
   }, [worker, weeks]);
@@ -76,21 +77,14 @@ export function useCalendar({ worker, account, days, zone }: { worker: LiveWorke
     inflight.add(key);
     const turn = turns.current;
     try {
-      const answer = await callDirect<{ events: CalendarEvent[]; more: boolean } | null>(worker, "events", ...chunkRange(week, zone), calendar.id);
-      setSignedOut(!answer);
-      if (answer) {
-        weeks.set(key, { ...answer, stale: turn !== turns.current });
-        setProblem(undefined);
-      } else {
-        // Nothing of the account stays once it is signed out.
-        for (const k of [...weeks.keys(), key]) weeks.set(k, { ...UNKNOWN });
-      }
+      const answer = await callDirect<{ events: CalendarEvent[]; more: boolean } | null>(worker, "events", ...chunkRange(week), calendar.id);
+      if (answer) weeks.set(key, { ...answer, stale: turn !== turns.current });
+      // Nothing of the account stays once it is signed out.
+      else for (const k of [...weeks.keys(), key]) weeks.set(k, { events: [], more: false, stale: false, problem: "signed-out", unknown: true });
     } catch (e) {
       // The last events stay.
       const last = weeks.get(key);
-      weeks.set(key, { events: last?.events ?? [], more: !!last?.more, stale: turn !== turns.current, ...((!last || last.failed) && { failed: true }) });
-      const failed = problemOf(e);
-      setProblem({ ...failed, text: `Couldn’t read ${calendar.label}. ${failed.text}` });
+      weeks.set(key, { events: last?.events ?? [], more: !!last?.more, stale: turn !== turns.current, problem: problemOf(e), ...((!last || last.unknown) && { unknown: true }) });
     } finally {
       inflight.delete(key);
       changed();
@@ -111,20 +105,26 @@ export function useCalendar({ worker, account, days, zone }: { worker: LiveWorke
   const keys = visible.flatMap((week) => picked.map((c) => keyOf(c.id, week)));
   const on = keys.map((key) => weeks.get(key));
   const loading = on.some((w) => !w);
+  /** The calendars on screen that couldn't be read, each with why. */
+  const unread = picked.flatMap((c) => {
+    const why = visible.map((week) => weeks.get(keyOf(c.id, week))?.problem).find((p) => p !== undefined);
+    return why && why !== "signed-out" ? [{ label: c.label, why }] : [];
+  });
+  const problem = unread[0] ? { ...unread[0].why, text: `Couldn’t read ${unread.map((c) => c.label).join(", ")}. ${unread[0].why.text}` } : unnamed;
   return {
     calendars,
     isShown,
     toggle,
-    events: mergeEvents(on.map((w) => w?.events ?? []), zone),
+    events: mergeEvents(on.map((w) => w?.events ?? [])),
     loading,
     /** What is shown is being asked for again. */
     refreshing: !loading && (keys.some((key) => inflight.has(key)) || on.some((w) => w!.stale)),
     /** Google has more events in these weeks than it hands out at once. */
     more: on.some((w) => w?.more),
-    failed: on.some((w) => w?.failed),
+    unknown: on.some((w) => w?.unknown),
     problem,
     /** The file has no Google sign-in any more. */
-    signedOut,
+    signedOut: on.some((w) => w?.problem === "signed-out"),
     refresh,
   };
 }

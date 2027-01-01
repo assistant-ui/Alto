@@ -4,7 +4,7 @@ import { showMarks } from "alto-ui/hidden-marks";
 import { ExternalLink, MapPin, Video } from "lucide-react";
 import type { CalendarEvent } from "../backend/src/index";
 import { agendaDays, daySpan, dayStart, endMs, eventKey, joinLink, startMs, type DayKey } from "./calendar";
-import { clockRange, dayLabel, Dot, otherZone, titleOf } from "./parts";
+import { dayLabel, Dot, hoursOn, otherZone, titleOf } from "./parts";
 
 export function Agenda({
   days,
@@ -28,13 +28,13 @@ export function Agenda({
   empty: string;
   onSelect: (e: CalendarEvent) => void;
 }) {
-  const list = agendaDays(events, days, zone);
+  const list = agendaDays(events, days);
   if (!list.length)
     return <div className="flex h-full items-center justify-center px-6 text-center text-sm text-muted-foreground">{empty}</div>;
   return (
     <div className="h-full min-h-0 overflow-y-auto overscroll-contain border-t border-border pb-6">
       {list.map(({ day, events: dayEvents }) => {
-        const noon = dayStart(day, zone) + 43_200_000;
+        const noon = dayStart(day) + 43_200_000;
         return (
           <section key={day} aria-label={dayLabel(noon, zone, { weekday: "long", month: "long", day: "numeric" })}>
             <h3 className="sticky top-0 z-10 flex items-baseline gap-2 border-b border-border bg-background/95 px-4 py-2 text-13 font-semibold backdrop-blur max-md:bg-background max-md:backdrop-blur-none">
@@ -43,11 +43,11 @@ export function Agenda({
             </h3>
             <ul>
               {dayEvents.map((e) => {
-                const s = startMs(e, zone);
-                const en = endMs(e, zone);
+                const s = startMs(e);
+                const en = endMs(e);
                 const past = en < now;
                 const live = s <= now && now < en;
-                const span = e.allDay ? daySpan(e, zone) : null;
+                const span = e.allDay ? daySpan(e) : null;
                 const other = otherZone(e, zone);
                 return (
                   <li key={eventKey(e)} className="flex items-stretch border-b border-border/60">
@@ -62,7 +62,7 @@ export function Agenda({
                       )}
                     >
                       <div className="w-[7.5rem] shrink-0 pt-px text-13 text-muted-foreground tabular-nums">
-                        {span ? (span.first === span.last ? "All day" : `All day · ${dayLabel(dayStart(span.last, zone) + 43_200_000, zone, { month: "short", day: "numeric" })}`) : <WrapAtDash text={clockRange(Math.max(s, dayStart(day, zone)), en, zone)} />}
+                        {span ? (span.first === span.last ? "All day" : `All day · ${dayLabel(dayStart(span.last) + 43_200_000, zone, { month: "short", day: "numeric" })}`) : <WrapAtDash text={hoursOn(e, day, zone)} />}
                       </div>
                       <Dot hue={hues.get(e.calendar)} className="mt-1.5" />
                       <div className="min-w-0 flex-1">

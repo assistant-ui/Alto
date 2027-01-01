@@ -67,7 +67,7 @@ function useCalendarNow(events: { readonly current: readonly CalendarEvent[] }, 
       const next = Date.now();
       setNow((was) => {
         const crossed = (at: number) => at > was && at <= next;
-        const moved = dayOf(was, zone) !== dayOf(next, zone) || events.current.some((e) => [startMs(e, zone), startMs(e, zone) - JOIN_EARLY_MS, endMs(e, zone)].some(crossed));
+        const moved = dayOf(was) !== dayOf(next) || events.current.some((e) => [startMs(e), startMs(e) - JOIN_EARLY_MS, endMs(e)].some(crossed));
         return moved ? next : was;
       });
     }, LOOK_MS);
@@ -84,7 +84,7 @@ export function CalendarView({ worker, account, onAccount }: { worker: LiveWorke
   const zone = deviceZone();
   const shownEvents = useRef<readonly CalendarEvent[]>([]);
   const now = useCalendarNow(shownEvents, zone);
-  const today = dayOf(now, zone);
+  const today = dayOf(now);
   const [rootRef, width] = useWidth();
   const narrow = width < 640;
   const [picked, setPicked] = useState<View>(() => VIEWS.find((v) => v.id === kept("view"))?.id ?? "week");
@@ -133,7 +133,7 @@ export function CalendarView({ worker, account, onAccount }: { worker: LiveWorke
 
   const first = days[0]!;
   const last = days[days.length - 1]!;
-  const label = (day: string, o: Intl.DateTimeFormatOptions) => dayLabel(dayStart(day, zone) + 43_200_000, zone, o);
+  const label = (day: string, o: Intl.DateTimeFormatOptions) => dayLabel(dayStart(day) + 43_200_000, zone, o);
   const title =
     view === "day"
       ? label(first, { weekday: narrow ? "short" : "long", month: "short", day: "numeric", ...(!narrow && { year: "numeric" }) })
@@ -199,7 +199,7 @@ export function CalendarView({ worker, account, onAccount }: { worker: LiveWorke
               <DatePicker title={title} zone={zone} today={today} days={days} onPick={setAnchor} />
             </h1>
             <span title={`Times in ${zone.replace(/_/g, " ")} (this device's zone)`} className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-11 font-medium text-muted-foreground tabular-nums">
-              {zoneName(dayStart(first, zone) + 43_200_000, zone)}
+              {zoneName(dayStart(first) + 43_200_000, zone)}
             </span>
             {cal.loading && <Loader2 className="size-3.5 animate-spin text-muted-foreground" aria-label="Loading" />}
             {cal.refreshing && (
@@ -270,7 +270,7 @@ export function CalendarView({ worker, account, onAccount }: { worker: LiveWorke
                 events={cal.events}
                 hues={hues}
                 selected={open}
-                empty={cal.loading ? "Loading…" : cal.failed ? "These two weeks couldn’t be read." : "Nothing on the calendar for these two weeks."}
+                empty={cal.loading ? "Loading…" : cal.unknown ? "These two weeks couldn’t be read." : "Nothing on the calendar for these two weeks."}
                 onSelect={select}
               />
             ) : (

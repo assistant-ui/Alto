@@ -4,7 +4,7 @@ import { showMarks } from "alto-ui/hidden-marks";
 import { Check, CircleHelp, Clock, X } from "lucide-react";
 import type { CSSProperties } from "react";
 import type { Attendee, CalendarEvent } from "../backend/src/index";
-import { endMs, isZone, startMs } from "./calendar";
+import { daySpan, dayStart, endMs, isZone, startMs, type DayKey } from "./calendar";
 
 /** One formatter per zone and options, made once: making one costs far more than using it (a week draws hundreds of labels). */
 const formats = new Map<string, Intl.DateTimeFormat>();
@@ -35,11 +35,29 @@ export const dayLabel = (ms: number, zone: string, o: Intl.DateTimeFormatOptions
 /** The zone's short name at an instant: "PDT", "GMT+1". */
 export const zoneName = (ms: number, zone: string) => fmt(zone, { timeZoneName: "short" }).formatToParts(ms).find((p) => p.type === "timeZoneName")?.value ?? zone;
 
+/** A timed event's hours in the list of `day`, one of its days: one that goes on past midnight says until which day. */
+export function hoursOn(e: CalendarEvent, day: DayKey, zone: string) {
+  const [s, en] = [startMs(e), endMs(e)];
+  const { first, last } = daySpan(e);
+  if (first === last) return clockRange(s, en, zone);
+  const end = day === last ? clock(en, zone) : `${dayLabel(en, zone, { month: "short", day: "numeric" })}, ${clock(en, zone)}`;
+  return day === first ? `${clock(s, zone)} – ${end}` : `Until ${end}`;
+}
+
+/** When an event is, on the two lines of its panel: both of its days, where it has more than one. */
+export function whenOf(e: CalendarEvent, zone: string): [string, string] {
+  const long = (ms: number) => dayLabel(ms, zone, { weekday: "long", month: "long", day: "numeric" });
+  const [s, en] = [startMs(e), endMs(e)];
+  const { first, last } = daySpan(e);
+  if (e.allDay) return [first === last ? long(s) : `${long(s)} – ${long(dayStart(last))}`, "All day"];
+  return first === last ? [long(s), clockRange(s, en, zone)] : [`${long(s)}, ${clock(s, zone)} –`, `${long(en)}, ${clock(en, zone)}`];
+}
+
 /** When an event made in another zone happens there ("5:00 – 5:30 PM GMT"), or null where that is the time here anyway. */
 export function otherZone(e: CalendarEvent, zone: string) {
   if (e.allDay || !isZone(e.timeZone) || e.timeZone === zone) return null;
-  const s = startMs(e, zone);
-  const en = endMs(e, zone);
+  const s = startMs(e);
+  const en = endMs(e);
   if (clockRange(s, en, e.timeZone) === clockRange(s, en, zone)) return null;
   return `${clockRange(s, en, e.timeZone)} ${zoneName(s, e.timeZone)}`;
 }
