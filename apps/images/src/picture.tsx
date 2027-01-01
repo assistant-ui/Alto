@@ -14,12 +14,13 @@ export type Shown = { painted: Painted; strokes: readonly Stroke[]; full: Size }
 
 /**
  * The original with its strokes, and without its background where that is taken away. `mine`: the file this page put here
- * itself, which needn't come back. `working` until what is asked for is what is shown, and `slow` once that takes a moment.
+ * itself, which needn't come back. `why` it didn't open, and `reopen` reads it again. `working` until what is asked for is what is shown, and `slow` once that takes a moment.
  */
 export function usePainted(worker: LiveWorker, picture: Given | null | undefined, mine: RefObject<{ id: string; file: File } | undefined>, strokes: readonly Stroke[], cut: Cut | null, onProblem: (e: unknown) => void) {
   const [painter, setPainter] = useState<{ id: string; with: Painter }>();
   const [why, setWhy] = useState<string>();
   const [share, setShare] = useState(0);
+  const [tries, setTries] = useState(0);
   const [shown, setShown] = useState<Shown & { id: string }>();
   const [working, setWorking] = useState(false);
   const [slow, setSlow] = useState(false);
@@ -38,7 +39,7 @@ export function usePainted(worker: LiveWorker, picture: Given | null | undefined
       if (!gone) setPainter({ id: picture.id, with: new Painter(original, { w: picture.w, h: picture.h }) });
     })().catch((e) => !gone && setWhy(errorText(e)));
     return () => void (gone = true);
-  }, [id, worker]);
+  }, [id, worker, tries]);
 
   const asked = `${strokes.map((one) => one.id).join()}|${JSON.stringify(cut)}`;
   useEffect(() => {
@@ -66,7 +67,7 @@ export function usePainted(worker: LiveWorker, picture: Given | null | undefined
     };
   }, [painter, asked]);
 
-  return { shown: shown?.id === id ? shown : undefined, working, slow, why, share };
+  return { shown: shown?.id === id ? shown : undefined, working, slow, why, share, reopen: () => setTries((n) => n + 1) };
 }
 
 /** The most pixels drawn for the screen, and while a slider is dragged. */
