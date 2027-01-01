@@ -1,9 +1,12 @@
 import type { Block, Doc, Edit } from "../shared/doc";
 import { deletedLines, type Restore } from "alto-ui/table-ids";
 
-export type Step = { list: Block[]; under: EventTarget } | { block: Block; above: string[] } | { id: string; restore: Restore };
+export type Step = { list: Block[]; under: EventTarget } | { block: Block; above: string[] } | { id: string; restore: Restore } | { was: Block; is: Block };
 
-/** Consecutive deletes go back one at a time. Any other edit ends the run. */
+/** What a block is besides its words. */
+const look = (b: Block) => JSON.stringify([b.type, !!b.checked, b.marks ?? []]);
+
+/** Consecutive deletes, ticks and changes of kind or style go back one at a time. Any other edit ends the run. */
 export function afterEdit(steps: Step[], blocks: Block[], edit: Edit): Step[] {
   const previous = steps[0] && "list" in steps[0] ? [] : steps;
   const removed = edit.remove?.[0];
@@ -11,9 +14,12 @@ export function afterEdit(steps: Step[], blocks: Block[], edit: Edit): Step[] {
     const i = blocks.findIndex((b) => b.id === removed);
     if (blocks[i]) return [...previous, { block: blocks[i], above: blocks.slice(0, i).map((b) => b.id) }];
   }
-  const table = edit.put?.[0];
-  const restore = table?.rows && deletedLines.get(table.rows);
-  return restore ? [...previous, { id: table.id, restore }] : [];
+  const put = edit.put?.[0];
+  const restore = put?.rows && deletedLines.get(put.rows);
+  if (restore) return [...previous, { id: put.id, restore }];
+  const was = put && blocks.find((b) => b.id === put.id);
+  const restyled = was && edit.put!.length === 1 && !edit.place?.length && was.text === put.text && look(was) !== look(put);
+  return restyled ? [...previous, { was, is: put }] : [];
 }
 
 /** Make the inverse against the document as it is now. Someone else's edits stay. */
@@ -24,6 +30,10 @@ export function undoEdit(step: Step, blocks: Doc["blocks"]): Edit | undefined {
   } else if ("block" in step) {
     const { block, above } = step;
     if (!blocks[block.id]) return { put: [block], place: [{ id: block.id, after: above.findLast((id) => blocks[id]) ?? null }] };
+  } else if ("is" in step) {
+    const { was, is } = step;
+    const now = blocks[is.id];
+    if (now && look(now) === look(is)) return { put: [{ ...now, type: was.type, checked: was.checked, marks: was.marks }], from: [now] };
   } else {
     const now = blocks[step.id];
     const rows = now?.rows && step.restore(now.rows);

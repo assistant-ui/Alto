@@ -55,6 +55,9 @@ Undo restores consecutive deletions one at a time, most recent first, until you 
 Edits by others in the remaining cells stay. If the table is gone or Docs can no longer tell which cells
 go where, Undo leaves the document alone.
 
+Cmd+Z or Ctrl+Z also takes back ticking a to-do, or changing a block's kind or style. If somebody changed that since,
+it stays as they left it.
+
 Limits: the editor is Base's
 light stand-in, so marks are on a whole block, and there are no links or nested lists yet. A document
 holds 2000 blocks of 20,000 characters, and 2,000,000 characters in all; the page puts back an edit past a limit and
