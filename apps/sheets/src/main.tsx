@@ -34,6 +34,7 @@ import { commitFirst, composing, escapes, shortcutKey } from "alto-ui/keys";
 import { cx, Icon, IconButton, Item, Menu, Toasts, useNarrow, Waiting } from "alto-ui/kit";
 import { useCanWrite } from "alto-ui/live";
 import { keepScroll } from "alto-ui/places";
+import { saveName } from "alto-ui/save-name";
 import { RefusedWords } from "alto-ui/unsaved";
 import { useRefusedWords } from "alto-ui/use-refused-words";
 import {
@@ -954,7 +955,7 @@ function Sheet({ worker }: { worker: LiveWorker }) {
   }
 
   /** The used cells as they show, as a CSV file. */
-  function exportCsv() {
+  function exportCsv(name: string) {
     const u = used(cells);
     const rows: string[][] = [];
     if (u)
@@ -967,7 +968,7 @@ function Sheet({ worker }: { worker: LiveWorker }) {
     const url = URL.createObjectURL(new Blob(["\uFEFF", formatRows(rows, ",")], { type: "text/csv" }));
     const a = document.createElement("a");
     a.href = url;
-    a.download = "sheet.csv";
+    a.download = saveName(name.replace(/\.csv$/i, ""), ".csv", "Sheet");
     document.body.append(a);
     a.click();
     a.remove();
@@ -1351,14 +1352,14 @@ function Sheet({ worker }: { worker: LiveWorker }) {
           canEdit,
           people,
           run,
-          items: () => (
+          items: (name) => (
             <>
               {canEdit && (
                 <Item icon={Upload01Icon} onSelect={() => fileInput.current?.click()}>
                   Import CSV at {addr(sel.r1, sel.c1)}…
                 </Item>
               )}
-              <Item icon={Download01Icon} onSelect={exportCsv}>
+              <Item icon={Download01Icon} onSelect={() => exportCsv(name)}>
                 Export CSV
               </Item>
             </>
