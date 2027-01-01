@@ -2,8 +2,9 @@
 export function formatRows(rows: string[][], separator: "," | "\t"): string {
   const quote = (field: string) =>
     field.includes(separator) ||
-    /["\r\n]/.test(field) ||
-    (separator === "," && /^\s|\s$|[\t;]/.test(field))
+    /[\r\n]/.test(field) ||
+    // Between tabs, only a quote that starts a cell is read as one around it (tsv-quote.ts): others go as typed.
+    (separator === "\t" ? field.startsWith('"') : /"|^\s|\s$|[\t;]/.test(field))
       ? `"${field.replaceAll('"', '""')}"`
       : field;
   return rows
