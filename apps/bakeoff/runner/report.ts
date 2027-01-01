@@ -321,8 +321,8 @@ async function inBatches<T>(items: readonly T[], send: (batch: T[]) => Promise<u
  * run and its commits, its output, its files, its trace and its app's bundle (`appOf`), then end. Oldest first, so a
  * convert run's source is there before it. Queued and running runs stay behind, and craft runs: a copy carries none of
  * their steps, cards, checks or pictures. A run `to` has partly (a copy that stopped: still copying) is copied again
- * from the start. Run ids are kept, so a run whose id `to` has for another run (another file's history), or a convert
- * run whose source is one, isn't copied: `conflicts`. How a file's runs move to a file on another host
+ * from the start. Run ids are kept, so a run whose id `to` has for another run (another file's history), or a run that
+ * started from one's files (a convert run, or a run with a base run), isn't copied: `conflicts`. How a file's runs move to a file on another host
  * (`bakeoff-runner copy`).
  */
 export async function copyRuns(
@@ -346,9 +346,10 @@ export async function copyRuns(
       tell(`Run ${listed.id}: not copied, ${listed.id} there is another run.`);
       continue;
     }
-    if (listed.from !== undefined && conflicts.includes(listed.from)) {
+    const source = listed.from ?? (listed.base && "run" in listed.base ? listed.base.run : undefined);
+    if (source !== undefined && conflicts.includes(source)) {
       conflicts.push(listed.id);
-      tell(`Run ${listed.id}: not copied, its source run ${listed.from} wasn't.`);
+      tell(`Run ${listed.id}: not copied, its source run ${source} wasn't.`);
       continue;
     }
     if (there && !there.copying) continue;
