@@ -48,8 +48,8 @@ export function useCliLogin(worker: LiveWorker, command: string, args: readonly 
 }
 
 /** What useCliLogin answered. `before` and `children` go around the line, only where there is one. */
-export function CliLoginLine({ login, muted, before, children }: { login: CliLogin | null; muted?: string; before?: ReactNode; children?: ReactNode }) {
+export function CliLoginLine({ login, before, children }: { login: CliLogin | null; before?: ReactNode; children?: ReactNode }) {
   if (login?.failed !== undefined) return <Notice tone="problem" title="Couldn't read this file's address" action={login.retry && { label: "Try again", run: login.retry }}>{login.failed}</Notice>;
-  if (!login) return <p className={muted}>This file has no address on its host yet, so the command can't name it.</p>;
+  if (!login) return <p className="text-muted-foreground">This file has no address on its host yet, so the command can't name it.</p>;
   return <>{before}<CommandLine line={login.line} />{children}</>;
 }

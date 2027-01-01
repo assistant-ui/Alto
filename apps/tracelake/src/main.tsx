@@ -183,12 +183,13 @@ function Import({ worker }: { worker: LiveWorker }) {
   if (login === undefined) return null;
   return (
     <section aria-label="Import from your machine" className="flex flex-col gap-2 text-meta">
-      <p>Import a machine's Claude Code and Antigravity sessions: in a terminal there (Node 22.18 or newer), run</p>
-      <CliLoginLine login={login} muted="text-muted-foreground" />
-      <p className="text-muted-foreground">
-        It installs <code className="font-mono">tracelake</code> in ~/.local/bin and signs it in to this file only: open the link it prints and approve. Then run{" "}
-        <code className="font-mono">tracelake import</code> whenever you like; it sends only what's new.
-      </p>
+      <p>Import a machine's Claude Code and Antigravity sessions{login?.line ? ": in a terminal there (Node 22.18 or newer), run" : "."}</p>
+      <CliLoginLine login={login}>
+        <p className="text-muted-foreground">
+          It installs <code className="font-mono">tracelake</code> in ~/.local/bin and signs it in to this file only: open the link it prints and approve. Then run{" "}
+          <code className="font-mono">tracelake import</code> whenever you like; it sends only what's new.
+        </p>
+      </CliLoginLine>
     </section>
   );
 }

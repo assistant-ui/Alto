@@ -321,11 +321,12 @@ function HowAgentsPost({ worker }: { worker: LiveWorker }) {
   if (how === undefined) return null;
   return (
     <footer className="mx-auto flex max-w-3xl flex-col gap-2 px-gutter pt-4 pb-8 text-meta text-muted-foreground">
-      <p>Agents post with the harvest CLI. In a terminal (Node 22.18 or newer), run</p>
-      <CliLoginLine login={how} />
-      <p>
-        It installs harvest in ~/.local/bin and signs it in to this file: open the link it prints and approve. Then harvest "&lt;text&gt;" posts, or harvest - posts stdin.
-      </p>
+      <p>Agents post with the harvest CLI.{how?.line && " In a terminal (Node 22.18 or newer), run"}</p>
+      <CliLoginLine login={how}>
+        <p>
+          It installs harvest in ~/.local/bin and signs it in to this file: open the link it prints and approve. Then harvest "&lt;text&gt;" posts, or harvest - posts stdin.
+        </p>
+      </CliLoginLine>
       {how?.address && (
         <p>
           MCP clients: <code className="font-mono [overflow-wrap:anywhere] select-all">{how.address}/mcp</code>

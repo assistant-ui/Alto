@@ -82,7 +82,7 @@ function Connect({ login }: { login: ReturnType<typeof useCliLogin> }) {
   return (
     <div className={`${PANEL} my-4 text-meta`}>
       <p className="mb-2 font-medium text-body">Upload traces here from the tracehub CLI</p>
-      <CliLoginLine login={login} muted={MUTED} before={<p className="mb-2">In a terminal (Node 22.13 or newer), run</p>}>
+      <CliLoginLine login={login} before={<p className="mb-2">In a terminal (Node 22.13 or newer), run</p>}>
         <p className="mt-2">
           It installs tracehub in ~/.local/bin and sets it up for this file: sign in to GitHub, allow the CLI in the browser, and install its Git hooks. Your next push uploads the traces of its commits here.{" "}
           <code className="font-mono">tracehub upgrade</code> updates it from this app.
