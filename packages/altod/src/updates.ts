@@ -72,8 +72,8 @@ export function createUpdates(o: {
   lookup?: Lookup;
   alone: Alone;
   moves: Moves;
-  /** Stops the file's box and closes its databases. */
-  close: (id: string) => Promise<void>;
+  /** Stops the file's box and closes its databases. Whether it was open. */
+  close: (id: string) => Promise<boolean>;
   /** Throws why the file's data can't be opened. */
   check: (file: FileRow) => void;
   /** Starts the file on the build its row names, onUpgrade included. */
@@ -196,7 +196,7 @@ export function createUpdates(o: {
     if (!file || !on || store.updateUnderWay(id)) return;
     const why = waits(file, to, all);
     if (why !== undefined) return problem(file.did, id, why || undefined);
-    await o.close(id);
+    const open = await o.close(id);
     try {
       o.check(file);
     } catch (e) {
@@ -221,7 +221,10 @@ export function createUpdates(o: {
       waitsFor.delete(id);
       problem(file.did, id, undefined);
       o.log(`${id}: updated to ${labelOf(to)}`);
-      return moveCopy(id);
+      await moveCopy(id);
+      // Else one release leaves a box, a process of its own, for each of the app's files until it has idled out.
+      if (!open) await o.close(id);
+      return;
     }
     // altod is stopping, which ends a box too: the copy is put back at the next start.
     if (!on) return;

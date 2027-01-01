@@ -209,7 +209,11 @@ async function startAltod(options: StartOptions, startup: AsyncDisposableStack) 
     now,
     ...(options.lookup ? { lookup: options.lookup } : {}),
     alone,
-    close: async (id) => activeFiles.get(id)?.close(),
+    async close(id) {
+      const file = activeFiles.get(id);
+      await file?.close();
+      return file !== undefined;
+    },
     check: (file) => checkColdData(openOptions, file),
     start: startUpdated,
     changed: reread,
