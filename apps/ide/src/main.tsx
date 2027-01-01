@@ -117,6 +117,8 @@ function Project({ worker }: { worker: LiveWorker }) {
   /** The open files, as the person left them: until they open or close one, the first file alone. */
   const [tabs, setTabs] = useState<string[]>();
   const [front, setFront] = useState<string>();
+  /** The file shown until then. It stays while it is there: one added or renamed to sort ahead of it doesn't take its place. */
+  const [alone, setAlone] = useState<string>();
   const root = useMemo(() => tree(files ?? []), [files]);
   /** The dialog that names a file, or a new one. `refused`: why the project didn't take `path`. `loose`: which words go into the new one. */
   const [naming, setNaming] = useState<{ open: boolean; file?: File; path: string; refused?: string; loose?: string }>({ open: false, path: "" });
@@ -141,7 +143,9 @@ function Project({ worker }: { worker: LiveWorker }) {
 
   let first = root;
   while (!first.files.length && first.folders.length) first = first.folders[0]!;
-  const ids = tabs ?? first.files.slice(0, 1).map((f) => f.id);
+  const there = files.some((f) => f.id === alone) ? alone : first.files[0]?.id;
+  if (there !== alone) setAlone(there);
+  const ids = tabs ?? (there ? [there] : []);
   const open = ids.flatMap((id) => files.find((f) => f.id === id) ?? []);
   const current = open.find((f) => f.id === front) ?? open[0];
 
