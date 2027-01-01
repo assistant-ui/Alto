@@ -24,7 +24,7 @@ export function Crumbs({ v }: { v: Snapshot }) {
   const crumb = (label: string, to: View | undefined, drop?: { host: string; folder: string }) => {
     if (!to)
       return (
-        <span key={`here:${label}`} aria-current="page" className="truncate px-1.5 font-semibold">
+        <span key={`here:${label}`} aria-current="page" title={label} className="truncate px-1.5 font-semibold">
           {label}
         </span>
       );
