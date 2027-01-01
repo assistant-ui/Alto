@@ -4,7 +4,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { flushSync } from "react-dom";
 import { MAX_POINTS, settle, type Item, type LineItem, type Patch, type PenItem, type Settings, type Shape } from "../shared/board";
-import { R, around, boundsOf, clamp, endsOf, middle, snap, touches, turn, union, type Box, type ById, type Guide, type Pt } from "../shared/geometry";
+import { R, around, boundsOf, clamp, endsOf, holds, middle, snap, touches, turn, union, type Box, type ById, type Guide, type Pt } from "../shared/geometry";
 import type { Tool } from "./board";
 import { boardAt, K_MAX, K_MIN, type View } from "./viewport";
 import { newId, type Op } from "./ops";
@@ -36,6 +36,12 @@ function joinable(clientX: number, clientY: number, real: ById, but?: string) {
   }
   return undefined;
 }
+
+/** The item `id` for a line's end to be joined to, unless the line's other end, at `other`, is in it too: nothing of the line would show. */
+const unlessIn = (id: string | undefined, other: Pt, real: ById) => {
+  const item = id ? real.get(id) : undefined;
+  return item && !holds(item, other) ? id : undefined;
+};
 
 /** The stroke a draw gesture has made so far: its points as parts of the box around them. */
 function strokeOf(g: Extract<Gesture, { kind: "draw" }>, tool: Tool, look: Settings): PenItem {
@@ -73,8 +79,9 @@ function made(g: Extract<Gesture, { kind: "make" }>, p: Pt, e: { shiftKey: boole
       x = g.start.x + Math.cos(a) * len;
       y = g.start.y + Math.sin(a) * len;
     }
-    const to = joinable(e.clientX, e.clientY, real, g.from);
-    return { ...base, kind: "line", x: R(g.start.x), y: R(g.start.y), w: R(x - g.start.x), h: R(y - g.start.y), ...(g.from ? { from: g.from } : {}), ...(to ? { to } : {}), route: look.lineRoute, start: "none", end: tool === "arrow" ? (look.lineEnd === "none" ? "arrow" : look.lineEnd) : "none", color: look.lineColor, sw: look.strokeSize, dash: "solid" };
+    const from = unlessIn(g.from, { x, y }, real);
+    const to = unlessIn(joinable(e.clientX, e.clientY, real, g.from), g.start, real);
+    return { ...base, kind: "line", x: R(g.start.x), y: R(g.start.y), w: R(x - g.start.x), h: R(y - g.start.y), ...(from ? { from } : {}), ...(to ? { to } : {}), route: look.lineRoute, start: "none", end: tool === "arrow" ? (look.lineEnd === "none" ? "arrow" : look.lineEnd) : "none", color: look.lineColor, sw: look.strokeSize, dash: "solid" };
   }
   const usual = tool === "note" ? { w: 200, h: 200 } : tool === "text" ? { w: 240, h: Math.round(look.textSize * 1.4) + 8 } : { w: 160, h: 120 };
   let box: Box;
@@ -449,7 +456,9 @@ export function useBoardGestures({
       );
     }
     // A line's end: free where it is put, or joined to the item under it.
-    const to = joinable(e.clientX, e.clientY, real, g.line.id);
+    const [end, far] = g.which === "a" ? (["from", "to"] as const) : (["to", "from"] as const);
+    const across = real.get(g.line[far] ?? "");
+    const to = unlessIn(joinable(e.clientX, e.clientY, real, across?.id), across ? middle(across) : g.fixed, real);
     setJoining(to);
     let q = to ? p : snapped(p, free);
     if (e.shiftKey && !to) {
@@ -457,8 +466,9 @@ export function useBoardGestures({
       const len = Math.hypot(q.x - g.fixed.x, q.y - g.fixed.y);
       q = { x: g.fixed.x + Math.cos(a) * len, y: g.fixed.y + Math.sin(a) * len };
     }
-    const patch = g.which === "a" ? { x: R(q.x), y: R(q.y), w: R(g.fixed.x - q.x), h: R(g.fixed.y - q.y), from: to ?? null } : { x: R(g.fixed.x), y: R(g.fixed.y), w: R(q.x - g.fixed.x), h: R(q.y - g.fixed.y), to: to ?? null };
-    setPreview(new Map([[g.line.id, { id: g.line.id, ...patch }]]));
+    const box = g.which === "a" ? { x: R(q.x), y: R(q.y), w: R(g.fixed.x - q.x), h: R(g.fixed.y - q.y) } : { x: R(g.fixed.x), y: R(g.fixed.y), w: R(q.x - g.fixed.x), h: R(q.y - g.fixed.y) };
+    const lets = across && !unlessIn(across.id, to ? middle(real.get(to)!) : q, real);
+    setPreview(new Map([[g.line.id, { id: g.line.id, ...box, [end]: to ?? null, ...(lets ? { [far]: null } : {}) }]]));
   }
 
   // What is in hand is drawn in the frame its pointer moved in, not in a task React finds time for after it.

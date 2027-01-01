@@ -126,6 +126,15 @@ function meet(item: Exclude<Item, LineItem>, toward: Pt, route: Route): Pt {
   return turn(p, c, item.rot);
 }
 
+/** Whether `p` is in `item`, or nearer than a joined line keeps from it: a line joined to it has no way from it to there. */
+export function holds(item: Item, p: Pt): boolean {
+  const c = middle(item);
+  const t = turn(p, c, -item.rot);
+  const x = (t.x - c.x) / (item.w / 2 + GAP);
+  const y = (t.y - c.y) / (item.h / 2 + GAP);
+  return (item.kind === "shape" && item.shape === "ellipse" ? Math.hypot(x, y) : Math.max(Math.abs(x), Math.abs(y))) <= 1;
+}
+
 /** What a line's end is joined to, if it is still on the board. */
 const joined = (id: string | undefined, byId: ById) => {
   const item = id ? byId.get(id) : undefined;
