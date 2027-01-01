@@ -77,7 +77,11 @@ const triedLock = (did: string) => `alto:try:${did}`;
 const runTried = (did: string, over: AbortSignal, open: () => void): Promise<void> =>
   navigator.locks.request(triedLock(did), { mode: "shared" }, async () => {
     if (over.aborted) return open();
-    localStorage.setItem(TRIED + did, "1");
+    try {
+      localStorage.setItem(TRIED + did, "1");
+    } catch {
+      // No room for it: this window erases all the same as the copy closes. Only after a crash would something stay.
+    }
     const ended = new Promise<void>((end) => over.addEventListener("abort", () => end(), { once: true }));
     open();
     await ended;
@@ -85,10 +89,10 @@ const runTried = (did: string, over: AbortSignal, open: () => void): Promise<voi
     await new Promise((gone) => setTimeout(gone, 300));
   });
 
-/** Erases all that copies of the app to try kept on this device, with their origin, unless one runs in some window: the last one to close does it. */
-const eraseTried = (did: string): Promise<void> =>
+/** Erases all that copies of the app to try kept on this device, with their origin, unless one runs in some window: the last one to close does it. `ran`: one did in this window, marked or not. */
+const eraseTried = (did: string, ran = false): Promise<void> =>
   navigator.locks.request(triedLock(did), { ifAvailable: true }, async (alone) => {
-    if (!alone || localStorage.getItem(TRIED + did) === null) return;
+    if (!alone || (!ran && localStorage.getItem(TRIED + did) === null)) return;
     const { url, key } = await bootTarget({ id: did, key: "", bundleId: did, remote: undefined, tried: true }, ERASE_PATH);
     await eraseAt(url, did, key);
     localStorage.removeItem(TRIED + did);
@@ -107,7 +111,7 @@ export async function beginTry(did: string, over: AbortSignal): Promise<void> {
   await closing.get(did);
   await eraseTried(did).catch(() => {});
   await new Promise<void>((open) => {
-    const gone = runTried(did, over, open).then(() => eraseTried(did)).catch(() => {});
+    const gone = runTried(did, over, open).then(() => eraseTried(did, true)).catch(() => {});
     over.addEventListener("abort", () => closing.set(did, gone), { once: true });
     void gone.then(() => closing.get(did) === gone && closing.delete(did));
   });
