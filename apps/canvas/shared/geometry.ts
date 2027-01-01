@@ -141,8 +141,8 @@ const joined = (id: string | undefined, byId: ById) => {
   return item && item.kind !== "line" ? item : undefined;
 };
 
-/** Where a line between `outer` and `inner`, which is in it, meets `outer`: on its outline beyond `inner`, or across from there where `inner` covers that. */
-function meetAround(outer: Exclude<Item, LineItem>, inner: Item): Pt {
+/** Where a line between `outer` and `inner`, which is in it, meets `outer`: on its outline beyond `inner`, or across from there where a line `sw` wide would be shorter than two of its arrowheads. */
+function meetAround(outer: Exclude<Item, LineItem>, inner: Exclude<Item, LineItem>, sw: number): Pt {
   const c = middle(outer);
   const t = turn(middle(inner), c, -outer.rot);
   const dy = t.y - c.y;
@@ -151,7 +151,9 @@ function meetAround(outer: Exclude<Item, LineItem>, inner: Item): Pt {
   const y = dy / (outer.h / 2);
   const k = 1 / (outer.kind === "shape" && outer.shape === "ellipse" ? Math.hypot(x, y) : Math.max(Math.abs(x), Math.abs(y)));
   const at = (k: number) => turn({ x: c.x + dx * k, y: c.y + dy * k }, c, outer.rot);
-  return holds(inner, at(k)) ? at(-k) : at(k);
+  const near = at(k);
+  const end = meet(inner, near, "straight");
+  return Math.hypot(end.x - near.x, end.y - near.y) < 2 * headOf(sw) ? at(-k) : near;
 }
 
 /**
@@ -167,8 +169,8 @@ export function endsOf(line: LineItem, byId: ById): { a: Pt; b: Pt; flat: boolea
   if (from && to) {
     // Of two that each hold the other's middle, the larger is the one around.
     const inTo = holds(to, middle(from));
-    if (holds(from, middle(to)) && (!inTo || from.w * from.h >= to.w * to.h)) [a, from] = [meetAround(from, to), undefined];
-    else if (inTo) [b, to] = [meetAround(to, from), undefined];
+    if (holds(from, middle(to)) && (!inTo || from.w * from.h >= to.w * to.h)) [a, from] = [meetAround(from, to, line.sw), undefined];
+    else if (inTo) [b, to] = [meetAround(to, from, line.sw), undefined];
   } else if (from && holds(from, b)) from = undefined;
   else if (to && holds(to, a)) to = undefined;
   const start = from ? middle(from) : a;
@@ -202,9 +204,12 @@ export function linePath(a: Pt, b: Pt, route: Route, flat: boolean): { d: string
   return { d, intoA: { x: -into.x, y: -into.y }, intoB: into };
 }
 
+/** How long the arrowhead of a line `sw` wide is. */
+const headOf = (sw: number) => 7 + sw * 2;
+
 /** An open arrowhead at `tip`, pointing along `into`, for a line `sw` wide. */
 export function arrowPath(tip: Pt, into: Pt, sw: number): string {
-  const len = 7 + sw * 2;
+  const len = headOf(sw);
   const back = { x: tip.x - into.x * len, y: tip.y - into.y * len };
   const out = { x: -into.y * len * 0.55, y: into.x * len * 0.55 };
   return `M${R(back.x + out.x)} ${R(back.y + out.y)}L${R(tip.x)} ${R(tip.y)}L${R(back.x - out.x)} ${R(back.y - out.y)}`;
