@@ -25,7 +25,7 @@ import {
   type HiringStage,
 } from "../../shared/hiring";
 import type { HiringGithub } from "../../shared/github";
-import { afterIt, notAhead, spotOf, withHappened, type Happened, type Spot } from "../../shared/progress";
+import { afterIt, afterMove, callOf, notAhead, spotOf, type Happened, type Spot } from "../../shared/progress";
 
 type Query = (query: string, ...bindings: unknown[]) => Record<string, unknown>[];
 
@@ -79,11 +79,8 @@ const bounded = (input: CandidateInput, ours: readonly string[]): CandidateInput
 /** Which file one is, among a candidate's: its attachment, else its mail and name (two mails may each bring a resume.pdf). */
 const fileId = (f: HiringFile) => f.attachment ?? (f.mailId ? `${f.mailId}/${f.name}` : f.name);
 
-/** An offer is kept as something that happened, so that it shows in what comes after. Taken back to an open stage, it was none. */
-const offered = (c: Candidate, stage: HiringStage, at: string): Partial<Candidate> =>
-  stage === "offer" ? { happened: withHappened(c.happened, [{ at, what: "offer" }]) } : c.stage === "offer" && OPEN_STAGES.includes(stage) ? { happened: c.happened?.filter((h) => h.what !== "offer" || h.at !== c.stageAt) } : {};
 /** The only way somebody who is here comes to another stage. `at`: when they did; where they were moved since, that stays. What comes in by itself ("auto") moves nobody whom somebody put where they are. */
-const moved = (c: Candidate, stage: HiringStage, by: HiringActor, at: string) => (older(at, { at: c.stageAt }) || (by === "auto" && c.stageBy !== "auto") ? {} : { stage, stageAt: at, stageBy: by, ...offered(c, stage, at) });
+const moved = (c: Candidate, stage: HiringStage, by: HiringActor, at: string) => (older(at, { at: c.stageAt }) || (by === "auto" && c.stageBy !== "auto") ? {} : { stage, stageAt: at, stageBy: by, happened: afterMove(c, stage, at) });
 
 /** What couldn't be done, but for these: they are asked again, or done, or no longer wanted. */
 function without(refused: Candidate["refused"], ...asks: HiringAsk[]): Candidate["refused"] {
@@ -306,7 +303,7 @@ export class Store {
       stage: input.stage ?? "new",
       stageAt: at,
       stageBy: by,
-      ...(input.stage === "offer" && { happened: [{ at, what: "offer" }] }),
+      happened: afterMove({ stage: "new", stageAt: at }, input.stage ?? "new", at),
       ...(input.conversation && { conversation: input.conversation }),
       ...(input.notes && { notes: input.notes }),
       messages: message ? [message] : [],
@@ -468,21 +465,24 @@ export class Store {
   /** What happened with them (progress.ts), at once and in any order; told again, it is there once. */
   happened(key: string, more: readonly Happened[], by: HiringActor): Candidate {
     const c = this.get(key);
-    return this.#save(this.#with(c, notAhead(c.happened, more, then()), by));
+    return this.#save(this.#with(c, notAhead(more, then()), by));
   }
   #with(was: Candidate, more: readonly Happened[], by: HiringActor): Candidate {
     const { stage, stageAt, ...rest } = afterIt(was, more);
     return { ...was, ...rest, ...(stage !== was.stage && { stage, stageAt, stageBy: by }) };
   }
 
-  /** What a person asked can't be done: it no longer stands as asked, and the page says why. `at`: when they asked; one they asked since stays. */
+  /** What a person asked can't be done: it no longer stands as asked, and the page says why. An invite to the second call brought them there: without it they are at the first still. `at`: when they asked; one they asked since stays. */
   refused(key: string, what: HiringAsk, why: string, at?: string): Candidate {
     const c = this.get(key);
     const { inviteAsked, rejection } = c;
     const asked = { screen: c.screenRequestedAt, reject: rejection?.outbox ? undefined : rejection?.requestedAt, invite: inviteAsked?.at, stop: c.stopAt }[what];
     if (!asked || (at !== undefined && at !== asked)) return c;
     const off = { screen: { screenRequestedAt: undefined }, reject: { rejection: undefined }, invite: { inviteAsked: undefined, ...keepWords(inviteAsked) }, stop: { stopAt: undefined } }[what];
-    return this.#save({ ...c, ...off, refused: { ...c.refused, [what]: { why, at: new Date().toISOString() } } });
+    const now = new Date().toISOString();
+    const call = callOf(c.happened);
+    const none = what === "invite" && call.n === 2 && !call.invited && !call.booked && !call.requested;
+    return this.#save({ ...(none ? this.#with(c, [{ at: now, what: "first" }], "agent") : c), ...off, refused: { ...c.refused, [what]: { why, at: now } } });
   }
 
   // ── The Outbox, as somebody says it ──
@@ -509,21 +509,22 @@ export class Store {
   sent(key: string, outbox: string, by: HiringActor, when?: string): Candidate {
     const at = then(when);
     const c = this.get(key);
-    if (c.rejection?.outbox === outbox) return c.rejection.sentAt ? c : this.#save({ ...c, stopAt: undefined, rejection: { ...c.rejection, goesAt: undefined, sentAt: at }, ...(OPEN_STAGES.includes(c.stage) && moved(c, "rejected", by, at)) });
+    if (c.rejection?.outbox === outbox) return c.rejection.sentAt ? c : this.#save({ ...c, ...stopFor({ interview: c.interview, inviteAsked: c.inviteAsked }, c.stopAt), rejection: { ...c.rejection, goesAt: undefined, sentAt: at }, ...(OPEN_STAGES.includes(c.stage) && moved(c, "rejected", by, at)) });
     if (c.interview?.outbox !== outbox) throw no(`${outbox} is neither their rejection nor their invite here. Say which it is first: rejected or invited.`, "not-theirs");
-    return c.interview.sentAt ? c : this.#save({ ...c, stopAt: undefined, inviteWords: undefined, interview: { ...c.interview, goesAt: undefined, sentAt: at }, ...(HIRING_WAITING.has(c.stage) && moved(c, "interviewing", by, at)) });
+    return c.interview.sentAt ? c : this.#save({ ...c, ...stopFor({ rejection: c.rejection, inviteAsked: c.inviteAsked }, c.stopAt), inviteWords: undefined, interview: { ...c.interview, goesAt: undefined, sentAt: at }, ...(HIRING_WAITING.has(c.stage) && moved(c, "interviewing", by, at)) });
   }
 
-  /** An item that was theirs was taken back, or dropped, before it went: another can be asked for. None: what was asked for and never got there is off. `past`: an invite that went, and counts no more. */
+  /** An item that was theirs was taken back, or dropped, before it went: another can be asked for. None: what was asked for before the stop, and never got there, is off. `past`: an invite that went, and counts no more. */
   withdrawn(key: string, outbox?: string, past = false): Candidate {
     const { rejection, interview, inviteAsked, stopAt, ...c } = this.get(key);
     if (!outbox && !stopAt) return this.get(key);
-    const off = (r: { outbox?: string; sentAt?: string } | undefined) => !!r && r.outbox === outbox && !r.sentAt;
+    const since = (at: string | undefined) => !!at && !!stopAt && at > stopAt;
+    const off = (r: { requestedAt?: string; outbox?: string; sentAt?: string } | undefined) => !!r && r.outbox === outbox && !r.sentAt && (!!outbox || !since(r.requestedAt));
     const no = past || !off(rejection) ? rejection : undefined;
     const invite = (past && interview?.outbox === outbox) || off(interview) ? undefined : interview;
-    const asked = outbox ? inviteAsked : undefined;
+    const asked = outbox || since(inviteAsked?.at) ? inviteAsked : undefined;
     const stop = outbox && stopFor({ rejection: no, interview: invite, inviteAsked: asked }, stopAt);
-    return this.#save({ ...c, ...(no && { rejection: no }), ...(invite && { interview: invite }), ...stop, ...(outbox ? asked && { inviteAsked: asked } : keepWords(inviteAsked)) });
+    return this.#save({ ...c, ...(no && { rejection: no }), ...(invite && { interview: invite }), ...stop, ...(asked ? { inviteAsked: asked } : keepWords(inviteAsked)) });
   }
 
   // ── All of it ──

@@ -22,12 +22,13 @@ export const HAPPENED = ["asked", "answered", "ready", "first", "second", "invit
  *   offer      they got what comes after the second call. Comes with that stage by itself
  * `start`, `end`: of a requested or booked call. `ref`: what it is known by where it is from (an item, a booking).
  * `unsure`: of an over one, where only words speak of a call: it may have been none.
+ * `told`: the time it was told with, where that was still to come: `at` is when it was told then.
  */
-export type Happened = { at: string; what: (typeof HAPPENED)[number]; start?: string; end?: string; ref?: string; unsure?: true };
+export type Happened = { at: string; what: (typeof HAPPENED)[number]; start?: string; end?: string; ref?: string; unsure?: true; told?: string };
 /** The most that is kept of one candidate. */
 export const MAX_HAPPENED = 100;
 
-const sameEvent = (a: Happened, b: Happened) => a.at === b.at && a.what === b.what && a.ref === b.ref && a.start === b.start && a.end === b.end && !a.unsure === !b.unsure;
+const sameEvent = (a: Happened, b: Happened) => (a.told ?? a.at) === (b.told ?? b.at) && a.what === b.what && a.ref === b.ref && a.start === b.start && a.end === b.end && !a.unsure === !b.unsure;
 /** What happened, by its time, each once. */
 export function withHappened(list: readonly Happened[] | undefined, more: readonly Happened[]): Happened[] {
   const all = [...(list ?? [])];
@@ -35,13 +36,15 @@ export function withHappened(list: readonly Happened[] | undefined, more: readon
   return all.sort((a, b) => a.at.localeCompare(b.at) || HAPPENED.indexOf(a.what) - HAPPENED.indexOf(b.what) || (a.ref ?? "").localeCompare(b.ref ?? "") || (a.start ?? "").localeCompare(b.start ?? "")).slice(-MAX_HAPPENED);
 }
 
-/** None later than `now` (ISO): one told with a time to come would hold off every move until then. Told again, with nothing else since, it is there. */
-export const notAhead = (list: readonly Happened[] | undefined, more: readonly Happened[], now: string): Happened[] =>
-  more.flatMap((h) => {
-    if (Date.parse(h.at) <= Date.parse(now)) return [h];
-    const last = list?.at(-1);
-    return last && sameEvent({ ...last, at: h.at }, h) ? [] : [{ ...h, at: now }];
-  });
+/** None later than `now` (ISO): one told with a time to come would hold off every move until then. That time stays with it, so that it is known when it is told again. */
+export const notAhead = (more: readonly Happened[], now: string): Happened[] => more.map((h) => (Date.parse(h.at) <= Date.parse(now) ? h : { ...h, at: now, told: h.told ?? h.at }));
+
+/** What happened, once they are moved to `stage`. An offer is kept as something that happened, so that it shows in what comes after. Taken back to an open stage, it was none. */
+export function afterMove(c: Pick<Candidate, "stage" | "stageAt" | "happened">, stage: Candidate["stage"], at: string): Happened[] | undefined {
+  const back = c.stage === "offer" && stage !== "rejected" && stage !== "archived";
+  const left = back ? c.happened?.filter((h) => h.what !== "offer" || h.at !== c.stageAt) : c.happened;
+  return stage === "offer" ? withHappened(left, [{ at, what: "offer" }]) : left?.length ? left : undefined;
+}
 
 export type Place = "screening" | "first" | "second" | "decided";
 export const PLACES: readonly Place[] = ["screening", "first", "second", "decided"];
@@ -83,8 +86,9 @@ const secondSince = (happened: readonly Happened[] | undefined) => {
   const last = happened?.findLast((h) => h.what === "first" || h.what === "second");
   return last?.what === "second" ? last.at : undefined;
 };
-/** What can only happen with somebody who is past screening. */
 const PAST_SCREENING: ReadonlySet<Happened["what"]> = new Set(["first", "second", "invited", "requested", "booked", "over"]);
+/** Whether it can only happen with somebody who is past screening. A call that may have been none can with anybody. */
+const pastScreening = (h: Happened) => PAST_SCREENING.has(h.what) && !h.unsure;
 
 /**
  * What of a candidate is another once this happened, too: an invite or a call brings them from screening to the first call;
@@ -96,7 +100,7 @@ export function afterIt(c: Pick<Candidate, "stage" | "stageAt" | "interview" | "
   let { stage, stageAt, interview } = c;
   happened.forEach((h, i) => {
     if (!more.some((x) => sameEvent(x, h)) || Date.parse(h.at) < Date.parse(stageAt)) return;
-    if (PAST_SCREENING.has(h.what) && (stage === "new" || stage === "screened")) [stage, stageAt] = ["interviewing", h.at];
+    if (pastScreening(h) && (stage === "new" || stage === "screened")) [stage, stageAt] = ["interviewing", h.at];
     else if (h.what === "asked" && stage === "interviewing") {
       const call = callOf(happened.slice(0, i));
       if (call.n === 1 && !call.booked && !call.requested && !call.over) [stage, stageAt, interview] = ["screened", h.at, undefined];
