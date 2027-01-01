@@ -68,6 +68,14 @@ alto session open SESSION_ID 'https://alto-os.com/sam/trip.md' --as plan --view
 
 Open [Agents](https://alto-os.com/agents) and find the session. Check which files are open and leave **Agents can open files** off to limit it to the ones you choose. Connect the client using **MCP URL**. If it only reads tools once, use the alternate address labeled for those clients.
 
+An agent usually hears nothing of a file by itself. To have it told when something happens, connect this machine and subscribe the session to an event.
+
+```sh
+alto session connect SESSION_ID
+alto session events
+alto session subscribe plan.changed
+```
+
 Once you’re finished, close the file or end the session.
 
 ```sh

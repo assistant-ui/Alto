@@ -51,6 +51,8 @@ export interface SessionFile {
   at: number;
   tools: string[];
   events: string[];
+  /** The events of it the session hears, as <alias>.<event>. Absent on a host from before subscriptions: all of them. */
+  subscriptions?: { event: string; /** Its app's own choice, as it was opened. */ onOpen?: true }[];
 }
 
 /** A CLI's sign-in on a personal host, as a session there keeps it: the name the person gave it, its computer, since when. */
@@ -93,11 +95,6 @@ export interface AgentSessionView {
   toolAccess?: true;
   /** How many calls the session's log keeps. */
   logCount: number;
-  /**
-   * Its agent's channel: the open files' aliases it carries (channelOf); none: the session's own and every file's
-   * events. One alias as a string from a host whose kit is from before lists.
-   */
-  channel?: string[] | string;
   /** The file an app started it from (alto.agents.start, src/agents/sessions/agent-start.ts): its app and LiveWorker. */
   startedBy?: { app: string; lw: string };
   /** The session on another server that goes with this one, as this one says: it counts when that one says the same (session-pair.ts). */
@@ -203,11 +200,8 @@ async function ask<T>(where: Where, path: string, init: Init, signal: AbortSigna
   return body;
 }
 
-/** The aliases a session's channel carries, or undefined for every file's. */
-export const channelOf = (s: Pick<AgentSessionView, "channel">): string[] | undefined => (s.channel === undefined ? undefined : Array.isArray(s.channel) ? s.channel : [s.channel]);
-
 /** What is known of a session wherever it is listed: not its agents, its log's count or its files' tools, which are unknown of an unread one. */
-export type SessionBrief = Omit<AgentSessionView, "agents" | "logCount" | "files"> & { files: Omit<SessionFile, "off" | "selected" | "tools" | "readOnlyTools" | "events">[] };
+export type SessionBrief = Omit<AgentSessionView, "agents" | "logCount" | "files"> & { files: Omit<SessionFile, "off" | "selected" | "tools" | "readOnlyTools" | "events" | "subscriptions">[] };
 /** A session as listSessions has it, with where it runs. `unread`: the cloud couldn't read it just now, and it is as it was last read. */
 export type PlacedSession = ((AgentSessionView & { unread?: undefined }) | (SessionBrief & { unread: true })) & { where: Where };
 
@@ -494,8 +488,9 @@ const startedBefore = (): unknown[] => {
 export const isStartedHere = (id: string): boolean => startedHere.has(id) || startedBefore().includes(id);
 /** Whether a yes to this session's start lets this browser write to its agent: on a server, the one that asked for it, and no other. */
 export const yesLetsWrite = (hello: AgentbaseHostView["hello"], id: string): boolean => hello?.approvers !== undefined && isStartedHere(id);
-/** What the session's agent's channel carries: open files' events (their aliases), or null for the session's own and every file's. */
-export const setChannel = async (id: string, channel: string[] | null) => (await call<{ session: AgentSessionView }>(undefined, `/${id}`, { method: "PATCH", body: { channel } })).session;
+/** The session no longer hears that event of an open file (<alias>.<event>). */
+export const unsubscribe = async (where: Where, id: string, event: string, as?: string) =>
+  (await call<{ session: AgentSessionView }>(where, `/${id}/subscriptions/${encodeURIComponent(event)}`, { as, method: "DELETE" })).session;
 /** The session's agent log after `after` (a row's seq); `more` when there is more to read now. */
 export const readTrace = (id: string, after: number) => call<{ rows: TraceRow[]; more: boolean }>(undefined, `/${id}/trace?after=${after}`, { asked: "log" });
 
@@ -509,7 +504,7 @@ export function aliasFrom(name: string): string {
     .replace(/^-+|-+$/g, "")
     .slice(0, 32)
     .replace(/-+$/, "");
-  return s && !["session", "files", "wait_for_events", "file"].includes(s) ? s : "doc";
+  return s && !["session", "files", "wait_for_events", "file", "events"].includes(s) ? s : "doc";
 }
 
 /** How often the sessions are read again while something watches them, besides each host's word (onSessionsChanged). */

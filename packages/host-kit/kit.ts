@@ -149,6 +149,7 @@ export { BUILD_CHANGED, SCREEN_ONLY, screenRefusal, screenRoute } from "../proto
 // (workers/cloud/integrations/connections/custom.ts), over a CustomPlace (rows, seal, egress). A host's session opens connections
 // only unless its place has files. Kit 40: a connection's events/poll nextPollMs paces its polls (at least 1 s).
 // Kit 92: a tool call may take ten minutes, through a connection too, and serve() keeps its client waiting.
+// Kit 94: a session hears only the events it is subscribed to; one from before is subscribed to all of its files'.
 export * from "../../workers/cloud/for-hosts/sessions";
 
 /** The web shim apps run on (ALTO_SANDBOXES' default): `{key}` is an app's label. */
@@ -158,7 +159,7 @@ export const APP_SANDBOXES = ["https://{key}.apps.auiusercontent.com"] as const;
  * Bumped when the kit's API or wire changes; a host may check it. "Kit N:" in a comment is the version whose code brought
  * what it describes (git log -S on that code), not the one that first wrote it down.
  */
-export const KIT_VERSION = 93;
+export const KIT_VERSION = 94;
 
 /**
  * The cloud's deploy checks, plus one of a host's own: it refuses an app whose backend may reach any public host

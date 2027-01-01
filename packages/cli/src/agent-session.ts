@@ -11,6 +11,11 @@
  *                                                      in Alto it is in Trash for 30 days, where its person can put it back
  *   alto session connect <url|id>                     connects this machine's agent: a grant on the session for this
  *                                                      CLI, kept here (its refresh token rotates on every use)
+ *   alto session events [<id>]                       what there is to hear of the files open in it, and what it hears
+ *   alto session subscribe [<id>] <alias>.<event>     it hears that event of an open file from now on
+ *   alto session unsubscribe [<id>] <alias>.<event>   it no longer does
+ *                                                      These three go as this machine's agent, which connect made. Without
+ *                                                      an id: the one session this machine is connected to
  *   alto session headers <id>                         an access token for it, as the JSON headers harness-launcher's
  *                                                      headersCommand reads: {"Authorization":"Bearer …"}
  *   alto session login|logout --host <host>           this machine's sign-in for sessions on a personal host
@@ -204,9 +209,42 @@ async function refresh(key: string, id: string): Promise<string> {
   return out.access_token;
 }
 
+/**
+ * The session a command of this machine's agent is for, its place in the grants kept here, and the words after it: the
+ * one named, else the only one this machine is connected to.
+ */
+function agentIn(words: string[], host: string | undefined): { key: string; url: string; rest: string[] } {
+  const kept = grants();
+  const named = ID.test(words[0] ?? "") || words[0]?.startsWith("http");
+  const keys = Object.keys(kept).filter((k) => (named ? k === idOf(words[0]) || k.endsWith(` ${idOf(words[0])}`) : true) && (!host || new URL(kept[k]!.url).origin === host));
+  if (keys.length === 1) return { key: keys[0]!, url: kept[keys[0]!]!.url, rest: named ? words.slice(1) : words };
+  if (named) throw new Usage(keys.length ? "Two hosts have a session by this id: add --host <host>." : `This machine isn't connected to ${idOf(words[0])}. Run: alto session connect ${shellWord(words[0]!)}`);
+  throw new Usage(keys.length ? `This machine is connected to ${keys.length} sessions: name one first (alto session ls).` : "This machine isn't connected to a session. Run: alto session connect <url|id>");
+}
+
+/** One of the session's own tools, as this machine's agent. */
+async function agentTool(at: { key: string; url: string }, name: string, args: Record<string, unknown>): Promise<{ text: string; structured?: unknown }> {
+  const id = idOf(at.url);
+  const res = await fetch(at.url, {
+    method: "POST",
+    headers: { authorization: `Bearer ${await accessToken(at.key, id)}`, "content-type": "application/json", accept: "application/json" },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }),
+  });
+  if (res.status === 401) throw new Refused("disconnected", `${id} let this machine go (disconnected or ended). Run: ${connectHint(at.key, id)}`, 401);
+  const answer = (await res.json().catch(() => null)) as { result?: { content?: { text?: string }[]; structuredContent?: unknown; isError?: boolean }; error?: { message?: string } } | null;
+  const text = answer?.error?.message ?? answer?.result?.content?.map((c) => c.text ?? "").join("\n");
+  if (!res.ok || !answer?.result || answer.result.isError) throw new Refused("refused", text || `${new URL(at.url).origin} answered ${res.status}.`, res.status);
+  return { text: text ?? "", structured: answer.result.structuredContent };
+}
+
 export const SESSION_HELP = `  alto session ls | new [name] | open <id> <address> [--as <alias>] [--view] | close <id> <alias> | end <id>
                                   Your Alto agent sessions (in Alto's Settings, under Agents): one MCP server you
                                   connect any agent to, and the files you open in it for the agent.
+  alto session events             What there is to hear of the files open in this machine's agent's session, and what
+                                  it hears now.
+  alto session subscribe|unsubscribe <alias>.<event>
+                                  Hear an event, such as canvas.added, or no longer. With more than one session, its
+                                  id comes first.
   alto session connect <url|id>   Connect this machine's agent to a session; alto session headers <id> prints its
                                   headers (harness-launcher's headersCommand).
   alto session … --host <host>    The same on a personal host that runs agent sessions (like nomOS), after
@@ -286,6 +324,23 @@ export async function sessionCommand(argv: string[], io: Out): Promise<number> {
       io.out(`Connected this machine to ${made.url}.\nharness-launcher: "headersCommand": ${JSON.stringify(`alto session headers ${id}${at.personal ? ` --host ${shellWord(at.host)}` : ""}`)}`);
       return 0;
     }
+    case "events": {
+      const { structured } = await agentTool(agentIn(pos, flag(args, "host") ? host : undefined), "events.list", {});
+      if (json) return io.out(JSON.stringify(structured)), 0;
+      const { events } = structured as { events: { event: string; description?: string; subscribed: boolean }[] };
+      // What an app says stays on its line.
+      const line = (e: (typeof events)[number]) => `${e.subscribed ? "hears  " : "       "}${e.event}${e.description ? `  ${e.description.replace(/[\p{C}\s]+/gu, " ").trim()}` : ""}`;
+      io.out(events.length ? events.map(line).join("\n") : "No file with events is open in this session.");
+      return 0;
+    }
+    case "subscribe":
+    case "unsubscribe": {
+      const { rest, ...its } = agentIn(pos, flag(args, "host") ? host : undefined);
+      if (rest.length !== 1) throw new Usage(`Usage: alto session ${sub} [<id>] <alias>.<event>`);
+      const { text } = await agentTool(its, `events.${sub}`, { event: rest[0] });
+      io.out(json ? JSON.stringify({ event: rest[0], subscribed: sub === "subscribe" }) : text);
+      return 0;
+    }
     case "headers": {
       const id = idOf(pos[0]);
       // --host a personal host: its grant, kept under the host (a cloud site's are kept under the id alone).
@@ -295,6 +350,6 @@ export async function sessionCommand(argv: string[], io: Out): Promise<number> {
       return 0;
     }
     default:
-      throw new Usage("alto session ls | new [name] | open <id> <address> [--as <alias>] [--view] | close <id> <alias> | end <id> | connect <url|id> | headers <id> | login | logout   (each with --host <host>)");
+      throw new Usage("alto session ls | new [name] | open <id> <address> [--as <alias>] [--view] | close <id> <alias> | end <id> | connect <url|id> | events | subscribe <alias>.<event> | unsubscribe <alias>.<event> | headers <id> | login | logout   (each with --host <host>)");
   }
 }

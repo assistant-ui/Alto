@@ -28,10 +28,21 @@ An Alto agent session gives an MCP client an address where it can reach the file
 | `open <id> <address> [--as <alias>] [--view]` | Open a file by its Alto address. Use `--view` for a reviewer. |
 | `close <id> <alias>` | Remove the file from this session |
 | `connect <url-or-id>` | Connect this machine’s agent. The CLI keeps a grant for this session. |
+| `events [id]` | Show what there is to hear and what you hear now |
+| `subscribe [id] canvas.added` | Hear that event from now on |
+| `unsubscribe [id] canvas.added` | Stop hearing it |
 | `headers <id>` | Supply credentials to a local client. Never share the output. |
 | `end <id>` | Disconnect agents and close the files in this session |
 
-Use `--json` for machine-readable output on `ls` and `new`. In the browser, check the files, roles and **Agents can open files** setting. Use the session’s MCP URL in your client. [Walk through a review session](#/cli/use-several-files-with-an-agent).
+An event has one name everywhere: the file’s alias and the event, such as `canvas.added`. It works in three parts:
+
+1. **The app** may mark an event that counts from the moment its file is opened. Most mark none.
+2. **The agent** picks what else it wants to hear, with these commands or the session’s tools `events.list`, `events.subscribe` and `events.unsubscribe`.
+3. **The event arrives** under that same name. You see the list on the session’s page and can end a line there.
+
+The event commands act as this machine’s connected agent. Leave out the ID if it is connected to one session only. An agent that was away gets what it missed. The session keeps the last 1,000 events and calls, up to 16 MB, and a file usually its last 1,000 of each event. If some are gone, the agent is told so and should read the file again.
+
+Use `--json` for machine-readable output on `ls`, `new` and `events`. In the browser, check the files, roles and **Agents can open files** setting. Use the session’s MCP URL in your client. [Walk through a review session](#/cli/use-several-files-with-an-agent).
 
 A personal host can support sessions. Use `alto session login --host <host>` and approve there. Specify `--host <host>` on subsequent commands. Open the host’s files and connections from the session page in Alto. Use `alto session logout --host <host>` when finished. Some hosts’ sessions can only be managed in the browser.
 

@@ -1175,6 +1175,14 @@ export interface OpenFile {
   at: number;
   tools: { name: string; title?: unknown; description?: string; inputSchema?: unknown; outputSchema?: unknown; annotations?: Record<string, unknown>; _meta?: Record<string, unknown> }[];
   events: { name: string; description?: string; payloadSchema?: unknown }[];
+  /** Kit 94: the events of it the session hears. One opened before has every event it listed. */
+  subscriptions: Subscription[];
+}
+/** Kit 94: one event of an open file the session hears: by the file's own name for it in OpenFile, as <alias>.<event> in the view. */
+export interface Subscription {
+  event: string;
+  /** It came with the file as it was opened, by its app's word: the event type's `_meta["alto/onOpen"]`. */
+  onOpen?: true;
 }
 /** Kit 70: without `viewing`. From kit 69 the session keeps every file opened as a viewer to the tools that say readOnlyHint, by its role: a host that still sent the field drops it. */
 export interface FileToOpen {
@@ -1259,7 +1267,6 @@ export declare class SessionCore {
     agentsOpen: boolean;
     /** Kit 68. The host supports choosing tools when opening a file or connection. */
     toolAccess?: true;
-    channel?: string[];
     startedBy?: { app: string; lw: string };
     pinned?: number;
     pair?: { host: string; id: string; as?: string };
@@ -1289,6 +1296,7 @@ export declare class SessionCore {
       toolFaults: string[];
       readOnlyTools: string[];
       events: string[];
+      subscriptions: Subscription[];
     }[];
     agents: { id: string; name: string; kind: "cimd" | "dcr" | "appos"; device?: string; at: number; used: number | undefined; connected: boolean }[];
   } | null;
@@ -1304,6 +1312,8 @@ export declare class SessionCore {
    * Older pages can still send readOnly or off with was (the previous off list) outside selected mode.
    */
   setSwitches(user: string, alias: string, input: SwitchesInput): Promise<boolean | SessionRefusal>;
+  /** Kit 94: the person ends a subscription. Agents make and end them by the session's own tools (events.subscribe). `event`: <alias>.<event>. False: there is none. */
+  unsubscribe(user: string, event: string): boolean;
   rename(user: string, name: string): boolean;
   setAgentsOpen(user: string, on: boolean): boolean;
   /** Kit 57: the session on another of the person's servers that goes with this one ("cloud" or a host's name), or none. Only for their own Alto, never a CLI. */

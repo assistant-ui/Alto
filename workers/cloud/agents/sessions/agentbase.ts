@@ -1554,9 +1554,9 @@ export const errorKind = (e: unknown) => (e instanceof Error ? e.name : typeof e
 /** A session as the Agents page lists it (SessionCore.view); one that couldn't be read now as it was last read, marked `unread`. */
 type ListedSession = SessionView | (KeptSession & { unread: true });
 /** What a person's Workspace keeps of a session: its view without its agents, its log's count and its files' tools, which nothing may take from a copy. */
-export type KeptSession = Omit<SessionView, "agents" | "logCount" | "files"> & { files: Omit<SessionView["files"][number], "off" | "selected" | "tools" | "readOnlyTools" | "events">[] };
+export type KeptSession = Omit<SessionView, "agents" | "logCount" | "files"> & { files: Omit<SessionView["files"][number], "off" | "selected" | "tools" | "readOnlyTools" | "events" | "subscriptions">[] };
 
-const keptOf = ({ agents: _a, logCount: _n, files, ...v }: SessionView): KeptSession => ({ ...v, files: files.map(({ off: _o, selected: _s, tools: _t, readOnlyTools: _r, events: _e, ...f }) => f) });
+const keptOf = ({ agents: _a, logCount: _n, files, ...v }: SessionView): KeptSession => ({ ...v, files: files.map(({ off: _o, selected: _s, tools: _t, readOnlyTools: _r, events: _e, subscriptions: _u, ...f }) => f) });
 
 /**
  * Keeps a session as it was just read, in its person's Workspace: for the list to show when the session can't be read

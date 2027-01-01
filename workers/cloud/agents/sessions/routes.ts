@@ -21,13 +21,14 @@
 //                                           pinned to Alto's top bar, or not
 //   POST   /agents/<id>/files { app, lw, name?, alias?, role?, access? } | { path, alias?, role?, access? }
 //                                           opens one of their files in it (path: its address, for the CLI)
-//                                           hear: true (alto.agents.attach): open already is fine, and its agent's
-//                                           channel carries that file too
+//                                           hear: true (alto.agents.attach): open already is fine, and the
+//                                           session is subscribed to all its events
 //                                           with: <lw> (the person, in Alto: never a CLI): one the open file <lw> lists; it
 //                                           closes with that one
 //   GET    /agents/beside?app=&lw=          the files a file of theirs lists beside itself: { files: [{ id, name }] }, on
 //                                           whichever hosts, as it says: the page asks each one's own host about it
 //   DELETE /agents/<id>/files/<alias>       closes it (a file or a connection)
+//   DELETE /agents/<id>/subscriptions/<alias>.<event>   the session no longer hears that event (an agent subscribes: events.subscribe)
 //   PATCH  /agents/<id>/files/<alias> { access, was } | { refresh: true } | { readOnly?, off? with was }
 //                                           access here and on open: "all", "readOnly" or the selected names. was is the
 //                                           page's { at, readOnly, off, selected? } (just off on older pages).
@@ -74,7 +75,7 @@ import { log } from "../../platform/log";
 import { formatSecret } from "../../identity/oauth/oauth";
 import { DESKTOP_APP } from "../../../../packages/protocol/src/cloud-headers";
 import { cleanText } from "../../../../packages/protocol/src/shown-name";
-import { MAX_FILES, SESSION_APP, SESSION_ID, filesBeside, pairOf, sessionPath, startAsSent, appsOn, tooOld } from "./protocol";
+import { SESSION_APP, SESSION_ID, filesBeside, pairOf, sessionPath, startAsSent, appsOn, tooOld } from "./protocol";
 import { fileToOpen, type FileAsk } from "./open-file";
 import { askBeside } from "./agent-session";
 import { lineRoute } from "./assistant-line";
@@ -213,7 +214,7 @@ export async function agentsRoute(request: Request, path: string, user: string, 
       // The file it starts from is open, and its agent hears that file, before the agent starts.
       if (open) {
         const opened = await session(id).openFile(user, open, await handle());
-        const heard = "error" in opened ? opened : await session(id).setChannel(user, opened.file.alias);
+        const heard = "error" in opened ? opened : await session(id).hear(user, opened.file.alias);
         if (typeof heard === "object") {
           await unstarted();
           return fail(heard.error, heard.message, heard.status);
@@ -277,7 +278,7 @@ export async function agentsRoute(request: Request, path: string, user: string, 
     return restored ? await changed() : fail("no-session", "No such session in Trash.", 404);
   }
   if (rest === "" && request.method === "PATCH") {
-    const body = (await jsonBody(request)) as { name?: unknown; agentsOpen?: unknown; channel?: unknown; pinned?: unknown; pair?: unknown } | null;
+    const body = (await jsonBody(request)) as { name?: unknown; agentsOpen?: unknown; pinned?: unknown; pair?: unknown } | null;
     if (body?.pair !== undefined) {
       if (cli) return browserOnly();
       const pair = pairOf(body.pair);
@@ -288,17 +289,7 @@ export async function agentsRoute(request: Request, path: string, user: string, 
       return paired ? await changed() : fail("no-session", "No such session, or it ended.", 404);
     }
     const name = cleanText(body?.name, 80);
-    if (body?.channel !== undefined) {
-      const listed = Array.isArray(body.channel) && body.channel.length <= MAX_FILES && body.channel.every((a) => typeof a === "string");
-      if (body.channel !== null && typeof body.channel !== "string" && !listed) return fail("bad-request", "channel is a list of open files' aliases, or null.", 400);
-      // The session object may run the build before channels for a few minutes after a deploy.
-      const r = await stub.setChannel(user, body.channel as string[] | string | null).catch(() => undefined);
-      if (r === undefined) return fail("try-again", "Alto is updating: try again in a minute.", 503);
-      if (typeof r === "object") return fail(r.error, r.message, r.status);
-      if (!r) return fail("no-session", "No such session, or it ended.", 404);
-      if (!name && typeof body.agentsOpen !== "boolean" && typeof body.pinned !== "boolean") return await changed();
-    }
-    if (!name && typeof body?.agentsOpen !== "boolean" && typeof body?.pinned !== "boolean") return fail("bad-request", "Send { name }, { agentsOpen }, { pinned } or { channel }.", 400);
+    if (!name && typeof body?.agentsOpen !== "boolean" && typeof body?.pinned !== "boolean") return fail("bad-request", "Send { name }, { agentsOpen } or { pinned }.", 400);
     if (name && !(await stub.rename(user, name))) return fail("no-session", "No such session, or it ended.", 404);
     if (typeof body?.agentsOpen === "boolean" && !(await stub.setAgentsOpen(user, body.agentsOpen))) return fail("no-session", "No such session, or it ended.", 404);
     if (typeof body?.pinned === "boolean") {
@@ -386,8 +377,8 @@ export async function agentsRoute(request: Request, path: string, user: string, 
     return await changed();
   }
   /**
-   * alto.agents.attach: the file open in the session (as it is, when it is already), and its agent's channel carrying
-   * it. A session object on the build before hear (for a few minutes after a deploy) answers try-again, and a file
+   * alto.agents.attach: the file open in the session (as it is, when it is already), which is subscribed to all its
+   * events. A session object on the build before hear (for a few minutes after a deploy) answers try-again, and a file
    * opened for it closes again.
    */
   async function attach(input: NonNullable<Awaited<ReturnType<typeof fileToOpen>>>): Promise<Response> {
@@ -436,6 +427,13 @@ export async function agentsRoute(request: Request, path: string, user: string, 
     const r = await stub.setSwitches(user, decodeURIComponent(file[1]!), body);
     if (typeof r === "object") return fail(r.error, r.message, r.status);
     return r ? await changed() : fail("not-open", "Nothing is open under that alias.", 404);
+  }
+  const subscription = /^\/subscriptions\/([^/]+)$/.exec(rest);
+  if (subscription && request.method === "DELETE") {
+    // The session object may run the build before subscriptions for a few minutes after a deploy.
+    const ended = await stub.unsubscribe(user, decodeURIComponent(subscription[1]!)).catch(() => undefined);
+    if (ended === undefined) return fail("try-again", "Alto is updating: try again in a minute.", 503);
+    return ended ? await changed() : fail("not-subscribed", "This session doesn't hear that event.", 404);
   }
   if (file && request.method === "DELETE") return (await stub.closeFile(user, decodeURIComponent(file[1]!))) ? await changed() : fail("not-open", "No file is open under that alias.", 404);
   const agent = /^\/agents\/([^/]+)$/.exec(rest);

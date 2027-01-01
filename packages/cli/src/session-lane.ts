@@ -45,8 +45,8 @@ export const fileAt = (url: string): string => {
   return pathname.replace(`/actor/${hostname}-`, "/actor/");
 };
 
-/** What every file open in a session says, as the session names it. */
-const FILE_EVENT = "file.event";
+/** The stream that brings every event the session is subscribed to, each under its own name. */
+const ALL = "channel";
 /** Beside a lane's rows: the signed words of one, which the row has itself, and every row again (statewire/lane-events.ts). */
 const NOT_ROWS = new Set(["owner.words", "lane"]);
 /** Rows of different types come on streams of their own: held this long, they go on in the lane's order. */
@@ -117,7 +117,7 @@ const commandHeaders = (command: string) =>
     }),
   );
 
-/** One session's `file.event` stream, for the lanes of the files open in it. */
+/** One session's `channel` stream, for the lanes of the files open in it. */
 class SessionStream {
   readonly #url: string;
   readonly #headers: () => Promise<Record<string, string>>;
@@ -165,7 +165,7 @@ class SessionStream {
       method: "POST",
       signal,
       headers: { ...(await this.#held.headers), "content-type": "application/json", accept: "application/json, text/event-stream" },
-      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "events/stream", params: { name: FILE_EVENT, ...(this.#cursor && { cursor: this.#cursor }) } }),
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "events/stream", params: { name: ALL, ...(this.#cursor && { cursor: this.#cursor }) } }),
     });
     if (!res.ok || !res.body || !(res.headers.get("content-type") ?? "").includes("text/event-stream")) {
       if (res.status === 401) this.#held = undefined;
@@ -184,7 +184,7 @@ class SessionStream {
     }
   }
   #message(text: string) {
-    let m: { method?: string; params?: { cursor?: unknown; truncated?: unknown; data?: { event?: unknown; data?: unknown }; _meta?: { "alto/source"?: { aud?: unknown } } } };
+    let m: { method?: string; params?: { cursor?: unknown; truncated?: unknown; data?: unknown; _meta?: { "alto/source"?: { aud?: unknown; event?: unknown } } } };
     try {
       m = JSON.parse(text) as typeof m;
     } catch {
@@ -195,10 +195,10 @@ class SessionStream {
       for (const done of this.#waiting.splice(0)) done();
     }
     if (typeof m.params?.cursor === "string") this.#cursor = m.params.cursor;
-    if (m.method !== "notifications/events/event") return;
-    const { event, data } = m.params?.data ?? {};
+    if (m.method !== "notifications/events/event" || !m.params) return;
+    const data = m.params.data;
     // Its file by its address, never its alias alone: another file may be opened under that one later.
-    const aud = m.params?._meta?.["alto/source"]?.aud;
+    const { aud, event } = m.params._meta?.["alto/source"] ?? {};
     if (typeof aud !== "string" || !URL.canParse(aud) || new URL(aud).origin !== new URL(this.#url).origin) return;
     if (NOT_ROWS.has(event as string) || !Number.isSafeInteger((data as LaneRow | null)?.seq)) return;
     this.#feeds.get(fileAt(aud))?.push(data as LaneRow);

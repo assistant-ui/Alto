@@ -68,9 +68,8 @@ import {
   type Picked,
   addLine,
   WHERE_TO_ADD,
-  setChannel,
+  unsubscribe,
   endedWhy,
-  channelOf,
   type AgentbaseHostView,
   type HostSessionView,
   type SessionCall,
@@ -869,7 +868,9 @@ function StartOnHost({ host, go }: { host: AgentbaseHostView; go: (to: string) =
 function SessionPage({ id, where }: { id: string; where: Where }) {
   const [s, setS] = useState<AgentSessionView>();
   /** The session as a change answered it, which doesn't say whether it has its agent's log (`trace`): that stays so. */
-  const show = (v: AgentSessionView) => setS((was) => ({ ...(was?.trace ? { trace: true as const } : {}), ...v }));
+  const show = (v: AgentSessionView) => (changes.current++, setS((was) => ({ ...(was?.trace ? { trace: true as const } : {}), ...v })));
+  /** How many changes were shown: a read from before one would put back what it changed. */
+  const changes = useRef(0);
   const [error, setError] = useState<string>();
   /** Why it couldn't be read just now: gone once it is, and never in place of what a press came to (`error`). */
   const [readError, setReadError] = useState<string>();
@@ -932,7 +933,8 @@ function SessionPage({ id, where }: { id: string; where: Where }) {
     let dead = false;
     // The session (with its log's count) and, while the log is open, its rows refresh together.
     const load = () => {
-      void getSession(where, id).then((v) => !dead && (setS(v), setHostOut(undefined), setReadError(undefined)), (e: Error) => !dead && ((e as { code?: string }).code === SIGN_IN_ENDED ? setHostOut(where) : setReadError(e.message)));
+      const before = changes.current;
+      void getSession(where, id).then((v) => !dead && (before === changes.current && setS(v), setHostOut(undefined), setReadError(undefined)), (e: Error) => !dead && ((e as { code?: string }).code === SIGN_IN_ENDED ? setHostOut(where) : setReadError(e.message)));
       if (logOpen) {
         const after = newest.current;
         void sessionLog(where, id, after === undefined ? {} : { after }).then((l) => {
@@ -1052,12 +1054,12 @@ function SessionPage({ id, where }: { id: string; where: Where }) {
         ) : (
           <ul className={agentsRows}>
             {(mine ?? s).files.map((f) => (
-              <OpenRow key={f.alias} session={s} f={f} app={apps.get(f.app)} ended={ended} everywhere={f.kind === "connection" ? where : undefined} conns={f.kind ? conns : undefined} onRenewed={() => (setConnsRead((n) => n + 1), void act(() => setSwitches(where, id, f.alias, { refresh: true })))} onClose={() => close({ where, session: mine ?? s }, f)} onSwitch={(sw) => act(() => setSwitches(where, id, f.alias, sw))} from={openedWith(f, inBoth, whole && !ended)} place={other ? inPlace(where) : undefined}>
+              <OpenRow key={f.alias} session={s} f={f} app={apps.get(f.app)} ended={ended} everywhere={f.kind === "connection" ? where : undefined} conns={f.kind ? conns : undefined} onRenewed={() => (setConnsRead((n) => n + 1), void act(() => setSwitches(where, id, f.alias, { refresh: true })))} onClose={() => close({ where, session: mine ?? s }, f)} onSwitch={(sw) => act(() => setSwitches(where, id, f.alias, sw))} onUnsubscribe={(event) => act(() => unsubscribe(where, id, event))} from={openedWith(f, inBoth, whole && !ended)} place={other ? inPlace(where) : undefined}>
                 {f.lists && !ended && <NotOpenBeside where={where} f={f} session={s} other={other} onOpen={(beside, offered, joins, access) => openWith(() => openTicked(s, f.lw, beside, offered, joins, access), namesOf(beside))} />}
               </OpenRow>
             ))}
             {other?.session.files.map((f) => (
-              <OpenRow key={`${other.session.id} ${f.alias}`} session={other.session} f={f} app={apps.get(f.app)} ended={ended} everywhere={f.kind === "connection" ? other.where : undefined} onRenewed={again} onClose={() => close(other, f)} onSwitch={(sw) => act(async () => (await setSwitches(other.where, other.session.id, f.alias, sw, other.as), again()))} from={openedWith(f, inBoth, whole && !ended)} place={inPlace(other.where)} />
+              <OpenRow key={`${other.session.id} ${f.alias}`} session={other.session} f={f} app={apps.get(f.app)} ended={ended} everywhere={f.kind === "connection" ? other.where : undefined} onRenewed={again} onClose={() => close(other, f)} onSwitch={(sw) => act(async () => (await setSwitches(other.where, other.session.id, f.alias, sw, other.as), again()))} onUnsubscribe={(event) => act(async () => (await unsubscribe(other.where, other.session.id, event, other.as), again()))} from={openedWith(f, inBoth, whole && !ended)} place={inPlace(other.where)} />
             ))}
           </ul>
         )}
@@ -1219,7 +1221,7 @@ function SessionPage({ id, where }: { id: string; where: Where }) {
           <Suspense fallback={<p className={agentsEmpty}>Loading…</p>}>
             <AgentTranscript id={id} />
           </Suspense>
-          {onHost && !ended && <AgentChannel s={s} other={other} onChange={(aliases) => act(() => setChannel(id, aliases))} />}
+          {onHost && !ended && <OutOfReach s={s} other={other} />}
           {onHost && !ended && <SignedComposer on={{ id, host: onHost.host.id }} host={onHost.host} session={onHost.session} />}
         </section>
           ) : (
@@ -1356,50 +1358,17 @@ function SessionLogins({ where, s, logins, act }: { where: string; s: AgentSessi
 }
 
 /**
- * What a host session's agent hears (its channel): the session's own events and every open file's, or some open files'
- * (an app's alto.agents.attach adds its file). Picking a file adds it or takes it out; none left is every file's again.
- * The person's messages and the session's end reach it either way. Its computer is connected to this session alone: of
- * what is open in the one that goes with it (`other`; undefined: not read), on another server, it hears nothing.
+ * What a host session's agent can't hear or use: its computer is connected to this session alone, not to the one that
+ * goes with it (`other`; undefined: not read) on another server.
  */
-function AgentChannel({ s, other, onChange }: { s: AgentSessionView; other: Placed | null | undefined; onChange: (aliases: string[] | null) => void }) {
-  const [open, setOpen] = useState(false);
-  const button = useRef<HTMLButtonElement>(null);
-  const withEvents = s.files.filter((f) => f.events.length > 0);
-  const heard = channelOf(s);
-  const shown = heard ? heard.map((a) => s.files.find((f) => f.alias === a)?.name ?? a).join(", ") : s.pair ? "This session: your messages and every file open in Alto's cloud" : "This session: your messages, files opened and every open file's events";
+function OutOfReach({ s, other }: { s: AgentSessionView; other: Placed | null | undefined }) {
+  if (!s.pair || other === null) return null;
   const names = other ? other.session.files.map((f) => f.name) : ["what is open"];
-  const away = s.pair && other !== null ? (names.length > 4 ? `${names.slice(0, 3).join(", ")} and ${names.length - 3} more` : names.join(", ")) : "";
-  const toggle = (alias: string) => {
-    const next = heard?.includes(alias) ? heard.filter((a) => a !== alias) : [...(heard ?? []), alias];
-    onChange(next.length ? next : null);
-  };
+  if (!names.length) return null;
   return (
-    <>
-    <p className={`${agentsStatus} agents-channel`}>
-      <span>Hears</span>
-      <button ref={button} className={ghostButton} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)}>
-        {heard ? `Only ${shown}, your messages and files opened` : shown}
-        <Icon name="arrow-down-01" size={14} />
-      </button>
-      {open && (
-        <Menu label="What the agent hears" anchor={button.current} align="start" onClose={() => setOpen(false)}>
-          <MenuItem icon={heard ? undefined : "tick-02"} onClick={() => (setOpen(false), onChange(null))}>
-            This session
-          </MenuItem>
-          {withEvents.map((f) => (
-            <MenuItem key={f.alias} icon={heard?.includes(f.alias) ? "tick-02" : undefined} onClick={() => (setOpen(false), toggle(f.alias))}>
-              <Name>{f.name}</Name>
-            </MenuItem>
-          ))}
-        </Menu>
-      )}
+    <p className={agentsHint} data-away>
+      It can't hear or use {names.length > 4 ? `${names.slice(0, 3).join(", ")} and ${names.length - 3} more` : names.join(", ")} {inPlace(s.pair.host)}: its computer is connected to Alto's cloud only.
     </p>
-    {away && (
-      <p className={agentsHint} data-away>
-        It can't hear or use {away} {inPlace(s.pair!.host)}: its computer is connected to Alto's cloud only.
-      </p>
-    )}
-    </>
   );
 }
 
@@ -1840,7 +1809,7 @@ function ToolChoice({ access, onChange, opening, exceptions, viewing, disabled }
 
 /** An open file or connection: its app, role, who opened it, its tools (switches behind the chevron) and Close. */
 /** `everywhere`: the personal host a connection is on, where its limits are its own, in every session. */
-function OpenRow({ session, f, app, ended, everywhere, conns, onRenewed, onClose, onSwitch, from, place, children }: { session: AgentSessionView; f: SessionFile; app?: AppSummary; ended: boolean; everywhere?: string; conns?: SessionConnection[]; onRenewed: () => void; onClose: () => void; onSwitch: (sw: Switches) => Promise<void>; from?: string; place?: string; children?: ReactNode }) {
+function OpenRow({ session, f, app, ended, everywhere, conns, onRenewed, onClose, onSwitch, onUnsubscribe, from, place, children }: { session: AgentSessionView; f: SessionFile; app?: AppSummary; ended: boolean; everywhere?: string; conns?: SessionConnection[]; onRenewed: () => void; onClose: () => void; onSwitch: (sw: Switches) => Promise<void>; onUnsubscribe: (event: string) => Promise<void>; from?: string; place?: string; children?: ReactNode }) {
   const [tools, setTools] = useState(f.selected?.length === 0);
   const [saving, setSaving] = useState(false);
   // Disabling a control while saving drops keyboard focus. Give it back unless the person moved on.
@@ -1907,6 +1876,20 @@ function OpenRow({ session, f, app, ended, everywhere, conns, onRenewed, onClose
           </button>
         )}
       </div>
+      {!ended && !!f.subscriptions?.length && (
+        <p className={`${agentsEmpty} flex flex-wrap items-center gap-1 ml-7 mb-2`} data-hears>
+          Agent hears
+          {f.subscriptions.map(({ event, onOpen }) => (
+            <span key={event} className="agents-chip inline-flex items-center gap-1 ps-1.5 rounded-full bg-muted text-[length:11px] leading-[20px]">
+              <code className="wrap-anywhere">{event}</code>
+              {onOpen && <span className="text-muted-foreground">since it opened</span>}
+              <button className="grid place-items-center w-5 h-5 max-desk:w-8 max-desk:h-8 p-0 border-0 rounded-full [background:none] text-inherit hover:text-foreground" aria-label={`Stop hearing ${event}`} title="Stop hearing this" onClick={() => void onUnsubscribe(event)}>
+                <Icon name="cancel-01" size={10} />
+              </button>
+            </span>
+          ))}
+        </p>
+      )}
       {children}
       {tools && !ended && (
         <div className="agents-tools flex flex-col gap-1 mt-1 mr-0 mb-2.5 ml-7 text-ui wrap-anywhere" aria-busy={saving}>
@@ -1959,7 +1942,7 @@ function OpenRow({ session, f, app, ended, everywhere, conns, onRenewed, onClose
           )}
           <p className={agentsEmpty}>
             Agents call these as <code>{f.alias}.&lt;tool&gt;</code>
-            {f.events.length ? `, and hear its ${f.events.length} ${f.events.length === 1 ? "event" : "events"}` : ""}.
+            {f.events.length && f.subscriptions ? `. Of its ${f.events.length} ${f.events.length === 1 ? "event" : "events"} the agent hears what it subscribed to, and it can subscribe again to one you end` : ""}.
           </p>
           {known && (
             <p className={agentsEmpty}>

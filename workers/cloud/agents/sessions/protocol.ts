@@ -167,7 +167,7 @@ export function sessionTokenFits(claims: { iss: string; app: string; lw: string;
 }
 
 /** Names no open file may take as its alias: the session's own tools and statewire's. */
-export const RESERVED_ALIASES = new Set(["session", "files", "wait_for_events", "file"]);
+export const RESERVED_ALIASES = new Set(["session", "files", "wait_for_events", "file", "events"]);
 
 /** An alias as a person may give one: lower-case letters, digits, "-" and "_", no dots (the first dot splits a tool's name). */
 export const ALIAS = /^[a-z0-9][a-z0-9_-]{0,31}$/;
@@ -240,18 +240,14 @@ export function passedOn(f: { lw: string; connection?: string; alias: string; au
   return { data: { file: f.alias, event, data: { tooLarge: true } }, _meta: { "alto/source": { ...source, tooLarge: true } }, tooLarge: true };
 }
 
-/** What an agent is told of passedOn's fields, and of reading again (session-core.ts #readAgain). */
-const FILE_EVENT =
-  "Every open file's events, now and opened later: { file: <alias>, event, data }. _meta is the file event's own (a signature stays as signed) plus _meta[\"alto/source\"] = { file, event, id, aud, cursor?, after?, tooLarge? }. _meta[\"alto/next\"] = { tool, args? }, where the file's app gives it, is the file's own tool that reads what the event is about: call it as <alias>.<tool>. One that isn't marked as only reading (readOnlyHint) was left out. id names the file, whatever its address. cursor is the event's place in the file's own events, and after the cursor of the one before it (none on the first since the file was opened). An after that isn't the last cursor you got means you missed some: call events/poll with name \"file.event\", arguments { id, event } and cursor: the last one you got; truncated: true says some are gone. tooLarge: true (also data's only field) means the event was over 256 KB and came without its data: read what changed with the file's tools.";
-
 /** The session's own events (events/list), beside one <alias>.<event> per open file's event. */
 export const SESSION_EVENTS: Record<string, string> = {
-  "file.event": FILE_EVENT,
-  "session.file.opened": "A file was opened in the session: { file: <alias>, id, name, app, role, aud, by }. id names the file, whatever its address (alto/source's id); aud is the file's stable MCP URL, which its signed events name. by is who opened it: { kind: \"person\", name?: <their handle> } or { kind: \"agent\", name }. Its tools are <alias>.<tool>.",
+  "session.file.opened": "A file was opened in the session: { file: <alias>, id, name, app, role, aud, by }. id names the file, whatever its address (alto/source's id); aud is the file's stable MCP URL, which its signed events name. by is who opened it: { kind: \"person\", name?: <their handle> } or { kind: \"agent\", name }. Its tools are <alias>.<tool>. Of its events only those the session is subscribed to are heard (events.list).",
   "session.file.closed": "A file was closed: { file: <alias> }. Its tools are gone and none of its events follow.",
+  "session.unsubscribed": "A subscription ended: { event: <alias>.<event>, by }. by is who ended it: { kind: \"person\" } or { kind: \"agent\", name }. None of those events follow.",
   "session.ended": "The session ended: every grant on it is revoked and every file closed.",
   channel:
-    "The session's channel, as its page picks it: session.file.opened and session.ended, and either every open file's events (file.event) or one open file's (<alias>.<event>). Each comes under its own name.",
+    "All there is to hear on one stream, each under its own name: session.file.opened, session.unsubscribed and session.ended, and the open files' events the session is subscribed to (events.subscribe), now and later, as <alias>.<event> with the event's own data. _meta of those is the file event's own (a signature stays as signed) plus _meta[\"alto/source\"] = { file: <alias>, event, id, aud, cursor?, after?, tooLarge?, truncated? }. _meta[\"alto/next\"] = { tool, args? }, where the file's app gives it, is the file's own tool that reads what the event is about: call it as <alias>.<tool>. One that isn't marked as only reading (readOnlyHint) was left out. id names the file, whatever its address. cursor is the event's place in the file's own events, and after the cursor of the one before it (none on the first since the session was subscribed). An after that isn't the last cursor you got means you missed some: call events/poll with name \"file.event\", arguments { id, event } and cursor: the last one you got; truncated: true says some are gone. tooLarge: true (also data's only field) means the event was over 256 KB and came without its data: read what changed with the file's tools. truncated: true (also data's only field) means that events of that kind are gone, which the file had no more when the session asked: read its state.",
   // No arguments in it: every agent in the session hears it, and arguments can hold private text (the owner's log has them).
   "session.called": "A call the session relayed, to a file or a connection: { id, at, file: <alias>, tool, by: { name, grant }, ok, ms }. Its arguments are in the owner's log only.",
 };
@@ -280,20 +276,15 @@ export interface LaneRow {
   at: string;
 }
 
+/** What `channel` carries beside the files' events. */
+const CHANNEL = new Set(["session.file.opened", "session.unsubscribed", "session.ended"]);
+
 /**
- * A lane row as the subscription `name` sees it, or undefined when it doesn't: "file.event" and the session's events
- * by their own name; a file's event also as <alias>.<event>, with the file's own data; "channel" as the session's
- * channel (some open files' aliases, or none: every file) passes it on under the row's own name.
+ * A lane row as the subscription `name` sees it, or undefined when it doesn't: the session's events by their own name,
+ * a file's as <alias>.<event>, with the file's own data. "channel" brings each by that name of its own.
  */
-export function occurrenceFor(name: string, row: LaneRow, epoch: string, channel?: readonly string[]): { eventId: string; name: string; timestamp: string; data: unknown; _meta?: unknown } | undefined {
-  // The channel: a file opened and the end always, then the session's files or the ones it names
-  // (`channel`).
-  if (name === "channel") {
-    if (row.name === "session.file.opened" || row.name === "session.ended") return occurrenceFor(row.name, row, epoch);
-    if (row.name !== "file.event" || row.alias === null) return undefined;
-    if (channel === undefined) return occurrenceFor("file.event", row, epoch);
-    return channel.includes(row.alias) ? occurrenceFor(`${row.alias}.${row.event}`, row, epoch) : undefined;
-  }
+export function occurrenceFor(name: string, row: LaneRow, epoch: string): { eventId: string; name: string; timestamp: string; data: unknown; _meta?: unknown } | undefined {
+  if (name === "channel") return row.name === "file.event" ? occurrenceFor(`${row.alias}.${row.event}`, row, epoch) : CHANNEL.has(row.name) ? occurrenceFor(row.name, row, epoch) : undefined;
   const meta = row.meta ? (JSON.parse(row.meta) as unknown) : undefined;
   const base = { eventId: `${epoch}.${row.seq}`, name, timestamp: row.at, ...(meta !== undefined ? { _meta: meta } : {}) };
   if (row.name === name) {
@@ -462,7 +453,7 @@ function refsHold(schema: Record<string, unknown>): boolean {
 }
 
 /** A tool's `_meta` entry with its positional arguments, as toolport's command lines read it: the one entry passed on. */
-const POSITIONALS = "toolport/args";
+export const POSITIONALS = "toolport/args";
 const isPositional = (args: unknown, schema: Record<string, unknown>): boolean => {
   // The arguments as toolport reads them: a oneOf's or anyOf's over the schema's own.
   const properties: Record<string, unknown> = Object.assign({}, ...[schema, schema.oneOf, schema.anyOf].flat().map((s) => (isRecord(s) && isRecord(s.properties) ? s.properties : {})));
