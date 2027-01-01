@@ -2023,9 +2023,14 @@ const ONLY_HERE = [BROWSER];
 /** The person's conversations, their home file; signed out there is none. */
 async function start(had?: string): Promise<Started> {
   let id = had;
+  let found = had !== undefined;
   try {
     // Without a file, signed out say, Alto says over the page what it takes, with Sign in.
-    id ??= (await alto.liveFile())?.actor ?? (await alto.files.open({ kind: "Chat" }))?.ids[0];
+    if (!id) {
+      const file = await alto.liveFile();
+      found = true;
+      id = file?.actor ?? (await alto.files.open({ kind: "Chat" }))?.ids[0];
+    }
     if (!id) return { problem: "Open Chat from Alto's Home." };
     if (!had) mineIs(ownKept({ left: () => (leaves(), following.left()), known: (...had) => (look(), following.known(...had)) }));
     const opens = alto.liveWorkers.open(id);
@@ -2036,7 +2041,8 @@ async function start(had?: string): Promise<Started> {
     return { worker: await opens, first };
   } catch (e) {
     // Try again opens the same file: asking Alto for it again could show a picker, or make a second file.
-    return { problem: e instanceof CloudError && e.code === "signed-out" ? "Sign in to chat: your conversations are kept in your account." : errorText(e), retry: id && isRetryable(e) ? () => start(id) : undefined };
+    // Only a lookup that failed has neither yet, and starts over.
+    return { problem: e instanceof CloudError && e.code === "signed-out" ? "Sign in to chat: your conversations are kept in your account." : errorText(e), retry: (id || !found) && isRetryable(e) ? () => start(id) : undefined };
   }
 }
 
