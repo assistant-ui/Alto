@@ -28,4 +28,6 @@ Sign in and add each folder’s `dist/app.wbn`. Open Candidates and Shortlist on
 2. Press **Next entries**. The missing ID shows “Not found”. Choose Candidates to edit the note. Unlock it, change the text and press **Use draft**. The screen shrinks and Entries shows the edited draft. Nothing is sent.
 3. Press **Next entries** again. The other author’s entry stays text only.
 
+Try opening Entries with only Shortlist installed. You can still view Sam’s card. Add Candidates and open it once to set up its file. You can now answer without reopening Entries. If you remove Candidates after pressing **Use draft**, the edited text stays on screen.
+
 The author and agent IDs are fixtures. In an inbox, check the recorded author against the signed-in person’s own agent before calling `embedData` or `update`.
