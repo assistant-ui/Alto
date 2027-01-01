@@ -585,7 +585,7 @@ export function StartPane({ id, active, side, drawn, onPick }: { id: string; act
           {/* Its bar, in Canvas' and Pages' two groups (the kit's .bar). Beside an open panel it moves over with the page. */}
           <div
             ref={bar}
-            className="@container absolute z-1 top-[calc(var(--header-h)_+_7px)] left-[calc(8px_+_var(--nav-room))] h-8 flex items-center justify-between gap-1.5 pointer-events-none [&>*]:pointer-events-auto motion-safe:[transition:left_300ms_var(--kit-ease),right_300ms_var(--kit-ease)] [.shell:has(.panel-edge[data-sizing=drag])_&]:[transition:none]"
+            className="@container absolute z-1 top-[calc(var(--header-h)_+_7px)] left-[calc(8px_+_var(--nav-room))] h-8 flex items-center justify-between gap-1.5 pointer-events-none [&>*]:pointer-events-auto motion-safe:[transition:left_300ms_var(--kit-ease),right_300ms_var(--kit-ease)] [.shell[data-sizing=drag]_&]:[transition:none]"
             style={{ right: panels.taken + 8 }}
           >
             {/* The app, which opens its panel at the tab last looked at. */}
@@ -684,7 +684,7 @@ export function StartPane({ id, active, side, drawn, onPick }: { id: string; act
               if (!e.currentTarget.contains(at) || at.closest("button, a, input, dialog, [role=menu], .select-bar") || e.clientX >= e.currentTarget.getBoundingClientRect().left + e.currentTarget.clientWidth) return;
               marquee.onPointerDown(e);
             }}
-            className="absolute inset-0 overflow-y-auto [overscroll-behavior:contain] pt-[var(--header-h)] motion-safe:[transition:right_300ms_var(--kit-ease)] [.shell:has(.panel-edge[data-sizing=drag])_&]:[transition:none]" style={{ right: panels.taken }}>
+            className="absolute inset-0 overflow-y-auto [overscroll-behavior:contain] pt-[var(--header-h)] motion-safe:[transition:right_300ms_var(--kit-ease)] [.shell[data-sizing=drag]_&]:[transition:none]" style={{ right: panels.taken }}>
           <div className="start @container relative w-full max-w-220 my-0 mx-auto pt-14 px-4 pb-[calc(var(--corner-room)_+_var(--safe-bottom))]" aria-label={app.name} role="region">
             {failed && (
               <p className={`${errorLine} start-error text-ui [&_p]:my-2 [&_p]:mx-0`} role="alert">

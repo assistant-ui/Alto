@@ -13,6 +13,7 @@ import { devLook, panelHandle } from "../components/looks";
 import { devIcon, type DevApp } from "../developer/dev-store";
 import { say } from "../shell/panels/say";
 import { useKept } from "../platform/storage/use-kept";
+import { useSizing } from "../components/panels";
 import { closeSide } from "../shell/windows/windows";
 import { DevLogs, DevPreview, useDevApp, useDraftMenu, useLogs } from "../developer/workspace/dev-workspace";
 
@@ -26,6 +27,7 @@ export function DraftBeside({ id, tab, wide, open, onHide }: { id: string; tab: 
   /** Its part of the width the two have, as it was left on this device. */
   const [share, setShare] = useKept("alto:draft-beside", 0.5);
   const [sizing, setSizing] = useState(false);
+  useSizing(sizing ? "drag" : undefined);
   const box = useRef<HTMLDivElement>(null);
   /** Sizes it to what `to` makes of the width the two have. */
   const size = (to: (both: DOMRect) => number) => {
@@ -53,10 +55,10 @@ export function DraftBeside({ id, tab, wide, open, onHide }: { id: string; tab: 
       inert={hidden}
     >
       {wide && <style>{`.app-host .app-pane[data-app-id="${CSS.escape(tab)}"]{right:${width}}`}</style>}
-      {/* `panel-edge`: while it is dragged no app's frame takes the pointer (the shell's layout). */}
+      {/* While it is dragged no app's frame takes the pointer (useSizing). */}
       {wide && (
         <div
-          className={`panel-edge ${panelHandle} [&.panel-handle]:absolute hover:before:opacity-100 inset-y-0 left-0 cursor-col-resize touch-none`}
+          className={`${panelHandle} [&.panel-handle]:absolute hover:before:opacity-100 inset-y-0 left-0 cursor-col-resize touch-none`}
           role="separator"
           tabIndex={0}
           aria-orientation="vertical"

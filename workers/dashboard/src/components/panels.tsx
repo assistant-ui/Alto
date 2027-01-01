@@ -3,7 +3,7 @@
 // past its minimum snaps it shut. On a phone the right panel is a sheet over the page. Opening and closing ease the panel's size over
 // 200ms; reduced motion snaps. Split is one such panel beside the rest, for a split inside a panel. UnderPanel is the
 // shell's own, under its header: Alto's sidebar, flat along the window's start, and the cards at its end.
-import { createContext, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode, type Ref, type RefObject } from "react";
+import { createContext, useContext, useEffect, useInsertionEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode, type Ref, type RefObject } from "react";
 import { Group, Panel, Separator, usePanelRef, type Layout, type LayoutChangedMeta } from "react-resizable-panels";
 import { shortcutKey } from "alto-ui/keys";
 import { IconButton } from "./button";
@@ -302,6 +302,20 @@ const comes = {
   sheet: "[translate:0_0] starting:[translate:0_calc(100%_+_8px)] inert:[translate:0_calc(100%_+_8px)] motion-safe:[transition:translate_300ms_var(--kit-ease)]",
 };
 
+/**
+ * Has the shell say that an edge in it is dragged (`data-sizing` on `.shell`): what stands beside the panel keeps up with no easing, and no
+ * frame takes the pointer. Not asked there with :has(), for which Chrome styles the whole shell again each time an element is put in it or
+ * taken out. An insertion effect, so it is there before any layout effect of the same change measures the page.
+ */
+export function useSizing(how: "drag" | "snap" | undefined) {
+  useInsertionEffect(() => {
+    const shell = how && document.querySelector<HTMLElement>(".shell");
+    if (!shell) return;
+    shell.dataset.sizing = how;
+    return () => void delete shell.dataset.sizing;
+  }, [how]);
+}
+
 /** How long a panel under the header takes to come and go: as long as the page takes to make its room (the shell's `.main`). */
 const SLIDE = 300;
 
@@ -351,6 +365,8 @@ export function UnderPanel({ at = "left", sheet, floating, flat = false, clear, 
     const timer = setTimeout(() => setSnapped(false), SLIDE);
     return () => clearTimeout(timer);
   }, [snapped, open]);
+  const sizing = held ? (snapped || !open ? "snap" : "drag") : undefined;
+  useSizing(sizing);
   const resize = useRef(onWidth);
   resize.current = onWidth;
   useEffect(() => {
@@ -399,7 +415,7 @@ export function UnderPanel({ at = "left", sheet, floating, flat = false, clear, 
           aria-valuemax={max}
           // A drag of it selects no words on its way.
           onMouseDown={(e) => e.preventDefault()}
-          data-sizing={held ? (snapped || !open ? "snap" : "drag") : undefined}
+          data-sizing={sizing}
           onPointerDown={(e) => {
             if (e.button !== 0) return;
             e.currentTarget.setPointerCapture(e.pointerId);
