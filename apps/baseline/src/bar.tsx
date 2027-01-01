@@ -11,7 +11,7 @@ import { saveName } from "alto-ui/save-name";
 type Open = { file: string; text: () => string; canEdit: boolean; people: HerePerson[]; run: (work: () => Promise<unknown>) => Promise<boolean>; onCopied: () => void };
 
 export function Bar({ open }: { open?: Open }) {
-  const earlier = useEarlierChats(open?.file, "Baseline");
+  const earlier = useEarlierChats(open?.file);
   if (!open) return <FileBar />;
   const { text, onCopied, ...file } = open;
   return (

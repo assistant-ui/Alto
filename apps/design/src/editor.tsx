@@ -72,7 +72,7 @@ const shapes = [
 
 export function Editor({ importPages, views, pageScroll, layersOpen, showLayers, choose, manage, backup, worker, state, selectedIds, select, canEdit, me, people, edit, run, writing, waiting, children }: Props) {
   useDrawing(state);
-  const earlier = useEarlierChats(worker.id, "Design");
+  const earlier = useEarlierChats(worker.id);
   const { doc } = state;
   const unsaved = useUnsaved("design", worker.id);
   const narrow = useNarrow();

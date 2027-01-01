@@ -2,6 +2,7 @@
 import { alto } from "@alto-os/sdk";
 import { BubbleChatDownload01Icon } from "@hugeicons/core-free-icons";
 import { useSyncExternalStore, type ReactNode } from "react";
+import { useAppName } from "../files/app-name";
 import { AgentDots, Item, Tip } from "../kit";
 import { ownKept, type Own } from "../storage/own-kept";
 import { download } from "../storage/unsaved";
@@ -45,8 +46,9 @@ const textOf = ({ words, turns = [] }: Talk) =>
     words?.trim() && `Not sent: ${words.trim()}`,
     turns.flatMap(({ words, files = [], parts = [] }) => [`You: ${words ?? ""}`, ...files.map((f) => `[Attached: ${f.name}]`), ...parts.flatMap(({ text }) => text?.trim() || [])]).join("\n\n"),
   ].filter(Boolean);
-/** What was said there, and written and not sent, to keep: a row for the menu under the file's name, while this browser still has any. `app`: the app's name. */
-export function useEarlierChats(file: string | undefined, app: string): ReactNode {
+/** What was said there, and written and not sent, to keep: a row for the menu under the file's name, while this browser still has any. */
+export function useEarlierChats(file: string | undefined): ReactNode {
+  const app = useAppName();
   // Whose they are is known a moment later, and may change.
   own ??= ownKept({ left: tell, known: tell });
   useSyncExternalStore(follow, () => told);

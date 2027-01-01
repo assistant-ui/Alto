@@ -315,6 +315,10 @@
     width: 32px;
     padding: 0;
   }
+  /* Without its name there is nothing left in it to give way. */
+  .bar:has(> .bar-side > .registry-find) .pill-name {
+    flex: none;
+  }
   .bar:has(> .bar-side > .registry-find) .pill-name > span,
   .registry-name,
   .is-add > span {

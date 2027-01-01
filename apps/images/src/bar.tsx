@@ -55,7 +55,7 @@ type ImageBarProps = {
 
 export function ImageBar({ worker, state, picture, shown, look, size, marks, clear, canEdit, busy, touched, cropping, people, history, zoom, pins, onPins, onReplace, onOriginal, onVersion, onForget, run, say }: ImageBarProps) {
   useMinute();
-  const earlier = useEarlierChats(worker.id, "Images");
+  const earlier = useEarlierChats(worker.id);
   const [forgetting, setForgetting] = useState<string[]>();
 
   const out = (wish: Wish) => fileOf(shown!.painted, look, shown!.full, wish.marks ? marks : [], wish);

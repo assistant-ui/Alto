@@ -1,7 +1,7 @@
 // The bar: the registry by its file's name, a field to find a component, what the page adds at its end, and for a file Share.
 import { DropletIcon, Search01Icon } from "@hugeicons/core-free-icons";
 import { useEarlierChats } from "alto-ui/alto-eyes";
-import { AppName } from "alto-ui/app-name";
+import { AppName, useAppName } from "alto-ui/app-name";
 import { alto } from "@alto-os/sdk";
 import { Bar, cx, IconButton, Menu, NamePill, SharePill, TextField } from "alto-ui/kit";
 import { ThemeToggle } from "alto-ui/kit/theme";
@@ -39,14 +39,15 @@ function useName(file?: string) {
 /** `file`: its LiveWorker's id. */
 export function AppBar({ file, query, onQuery, viewOnly, onShare, children }: { file?: string; query?: string; onQuery?: (query: string) => void; viewOnly?: boolean; onShare?: () => void; children?: ReactNode }) {
   const name = useName(file);
-  const earlier = useEarlierChats(file, "Registry");
+  const earlier = useEarlierChats(file);
+  const app = useAppName();
   return (
     <Bar
       left={
         <>
           {/* It has a menu only while there are earlier chats to keep. */}
           {earlier ? (
-            <Menu label={name ?? "Registry"} width={200} trigger={<NamePill image="/icon.svg" name={name ?? "Registry"} />}>
+            <Menu label={name ?? app} width={200} trigger={<NamePill image="/icon.svg" name={name ?? app} />}>
               {earlier}
             </Menu>
           ) : (

@@ -1393,7 +1393,7 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
     if (tight && left && side) setSide(undefined);
   }, [tight, left, side]);
   const ready = useAltoReady();
-  const earlier = useEarlierChats(file, name);
+  const earlier = useEarlierChats(file);
   const show = (to: typeof side) => {
     setSide(to);
     if (to && tight) setLeft(undefined);
