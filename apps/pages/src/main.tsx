@@ -136,8 +136,8 @@ import { SUGGESTED } from "./suggested";
 import { keepCopy, type Copy } from "./kept-copy";
 import { usePrefs } from "./prefs";
 import { Settings } from "./settings";
-import { lists } from "./page-list";
-import { ancestors, keptOrder, laid, moveParents, type Listed, type Row } from "./page-tree";
+import { asShown, lists, useHeldOrder } from "./page-list";
+import { ancestors, laid, moveParents, type Listed, type Row } from "./page-tree";
 import { reach } from "./reach";
 import { unsaved } from "../../shared/sandbox/code-field";
 import { Example, type Ran } from "./example";
@@ -476,7 +476,8 @@ function Covers({ value, motion, onPick, onMotion }: { value: string; motion: bo
 }
 
 /** The field a link is typed in: Enter, or its button, sets it. */
-function LinkForm({ href, pages, onSet }: { href?: string; pages: Listed[]; onSet: (href: string) => void }) {
+function LinkForm({ href, file, onSet }: { href?: string; file: string; onSet: (href: string) => void }) {
+  const pages = (asShown(usePages(true)) ?? []).filter((p) => p.file.actor !== file);
   // A link to a page has no address to show: the page it goes to is marked among the pages under the field.
   const [text, setText] = useState(pageOf(href) || isTag(href) ? "" : (href ?? ""));
   const link = linkOf(text);
@@ -509,17 +510,12 @@ function LinkForm({ href, pages, onSet }: { href?: string; pages: Listed[]; onSe
 /**
  * The person's pages for a list of them: what was listed last on this device at once, and read again whenever `reload`
  * is called (as the list is shown). `rows`: as a list draws them. `failed`: why they couldn't be read, while there are none to show.
- * `hold`: while a list to press is open, its pages stay in the order it showed them first, so no row moves under a press.
+ * `hold`: as useHeldOrder has it.
  */
 function usePages(hold: boolean) {
   const now = useSyncExternalStore(lists.on, lists.now);
-  const [held, setHeld] = useState<Listed[]>();
-  const first = now.order ?? now.pages;
-  if (hold ? !held && first?.length : held) setHeld(hold ? first : undefined);
-  return useMemo(() => {
-    const order = hold && held ? keptOrder(now.pages, held) : now.order;
-    return { ...now, order, rows: laid({ pages: now.pages, order }), reload: lists.reload };
-  }, [now, hold, held]);
+  const order = useHeldOrder(now, hold);
+  return useMemo(() => ({ ...now, order, rows: laid({ pages: now.pages, order }), reload: lists.reload }), [now, order]);
 }
 
 /** A page's icon as it is said: its emoji, or its glyph's name. */
@@ -2602,7 +2598,7 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
                 )}
               </Pop>
               <Pop label="Link" side="bottom" focus="auto" onOpenChange={(open) => (setBusy(open), open && listed.reload())} trigger={<IconButton icon={Link02Icon} label="Link" shortcut={whole ? undefined : "mod+k"} on={!!chosen!.href} data-link />}>
-                {(close) => <LinkForm href={chosen!.href} pages={(listed.pages ?? []).filter((p) => p.file.actor !== file)} onSet={(href) => (close(), editor!.link(href))} />}
+                {(close) => <LinkForm href={chosen!.href} file={file} onSet={(href) => (close(), editor!.link(href))} />}
               </Pop>
               {chosen!.href && <IconButton icon={Unlink02Icon} label="Remove link" onClick={() => editor!.link(undefined)} />}
             </>

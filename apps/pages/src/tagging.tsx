@@ -10,6 +10,7 @@ import { linkIcon, SignMenu, type SignRow } from "alto-ui/kit/sign-menu";
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { PageMark } from "./glyphs";
 import { linkOf } from "../shared/inline";
+import { asShown, useHeldOrder } from "./page-list";
 import type { Listed } from "./page-tree";
 import { readPage } from "./reach";
 
@@ -38,7 +39,7 @@ export type TagSources = {
   members?: LiveWorkerProfile[];
   onMembers: () => void;
   onShare: () => void;
-  listed: { pages?: Listed[]; failed?: string; reload: () => void };
+  listed: { pages?: Listed[]; order?: Listed[]; failed?: string; reload: () => void };
   linkable?: { all?: Linkable[]; ask?: boolean; problem?: string };
   onLinkable: (ask: boolean) => void;
 };
@@ -56,6 +57,8 @@ export function useTags(typed: string | undefined, { file, self, members, onMemb
   const opens = useRef<Tab>("All");
   const named = <T,>(all: readonly T[], name: (one: T) => string) => findByName(all, typed!, name);
   const outside = OUTSIDE.includes(tab);
+  // Held while it is open, so the row the keys are on stays the same page as the list is read again.
+  const order = useHeldOrder(listed, typed !== undefined);
   const offers: Tag[] = typed === undefined ? [] : [
     ...named(first, (k) => k.label),
     ...named((members ?? []).filter((m) => m.name), (m) => m.name!).sort((a, b) => Number(a.id === self) - Number(b.id === self)).map((m): Tag => ({ kind: "tag", label: m.name!, icon: <Avatar name={m.name} image={m.image} size={20} />, about: m.id === self ? "You" : m.role === "viewer" ? "View only" : "Can edit", group: "People", text: `@${m.name}`, href: `person:${m.id}` })),
@@ -75,7 +78,7 @@ export function useTags(typed: string | undefined, { file, self, members, onMemb
     })),
     // Until the person was asked, what opening one of their tabs does.
     ...(linkable?.ask && (!typed || outside) ? [{ kind: "names", label: "Show your files, apps and chats", icon: FolderLibraryIcon, about: "Alto asks once", group: outside ? tab : "Files" } satisfies Tag] : []),
-    ...named((listed.pages ?? []).filter((p) => !p.byName && p.file.actor !== file), (p) => p.title || "Untitled").map((p): Tag => ({ kind: "tag", label: p.title || "Untitled", icon: <PageMark icon={p.icon} />, group: "Pages", text: p.title || "Untitled", href: `page:${p.file.actor}`, page: p })),
+    ...named((asShown({ pages: listed.pages, order }) ?? []).filter((p) => !p.byName && p.file.actor !== file), (p) => p.title || "Untitled").map((p): Tag => ({ kind: "tag", label: p.title || "Untitled", icon: <PageMark icon={p.icon} />, group: "Pages", text: p.title || "Untitled", href: `page:${p.file.actor}`, page: p })),
   ];
   const few = typed ? 6 : 3;
   const found = tab === "All" ? offers.filter((o, i) => o.group === "People" || i - offers.findIndex((x) => x.group === o.group) < few) : offers.filter((o) => o.group === tab || (tab === "Files" && !o.group));

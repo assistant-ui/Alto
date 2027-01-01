@@ -2,9 +2,10 @@ import { alto } from "@alto-os/sdk";
 import { errorText } from "alto-ui/error-text";
 import { inTime, listFrame, visibleFirst } from "alto-ui/in-time";
 import { ownKept } from "alto-ui/own-kept";
+import { useMemo, useState } from "react";
 import type { About } from "../backend/src/host";
 import type { Edit } from "../shared/doc";
-import { canMove, type Listed } from "./page-tree";
+import { canMove, keptOrder, type Listed } from "./page-tree";
 
 /**
  * The person's list as it was last read, for every list on the page: kept on this device for them alone (alto-ui/own-kept),
@@ -309,4 +310,21 @@ async function listPages(known: () => Map<string | undefined, Listed>, ready: (n
     }),
   );
   return names;
+}
+
+/** The pages as they are now, flat, in the order a list holds them in. */
+export function asShown({ pages, order }: { pages?: Listed[]; order?: Listed[] }): Listed[] | undefined {
+  const current = new Map(pages?.map((p) => [p.file.address, p]));
+  return order?.map((p) => current.get(p.file.address) ?? p) ?? pages;
+}
+
+/**
+ * The order a list draws its pages in. `hold`: while a list to press is open, its pages stay in the order it showed them
+ * first, so no row moves under a press.
+ */
+export function useHeldOrder({ pages, order }: { pages?: Listed[]; order?: Listed[] }, hold: boolean) {
+  const [held, setHeld] = useState<Listed[]>();
+  const first = order ?? pages;
+  if (hold ? !held && first?.length : held) setHeld(hold ? first : undefined);
+  return useMemo(() => (hold && held ? keptOrder(pages, held) : order), [pages, order, hold, held]);
 }
