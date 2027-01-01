@@ -301,9 +301,9 @@ function stands(c: Who, settings: Pick<HiringSettings, "agent" | "calls" | "offe
     // Where the agent sorts them, a note alone brings nobody to the person: what makes them strong does, or that the agent says so.
     const theirs = talk?.what === "ready" || !!later || (!!c.summary && (!settings.sorts || !!c.summary.proof));
     if (!theirs) return { place, turn: "agent", line: `${agent} is looking`, since: c.receivedAt };
-    const since = c.summary && !newer(talk?.at, c.summary.at) ? c.summary.at : (talk ?? later)!.at;
-    if (later && newer(later.at, since) && now - Date.parse(later.at) < LATER_MS) return { place, turn: "you", line: "you decide later", since: later.at, press: "screened", later: true };
-    return { place, turn: "you", line: "ready for you", since, press: "screened" };
+    const told = c.summary && !newer(talk?.at, c.summary.at) ? c.summary.at : talk?.at;
+    if (later && (!told || newer(later.at, told)) && now - Date.parse(later.at) < LATER_MS) return { place, turn: "you", line: "you decide later", since: later.at, press: "screened", later: true };
+    return { place, turn: "you", line: "ready for you", since: told ?? later!.at, press: "screened" };
   }
 
   const call = callOf(c.happened);
