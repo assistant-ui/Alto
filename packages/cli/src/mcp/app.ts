@@ -11,9 +11,10 @@
  *   1. the file `--<flag>` names (the flag is the `alto/files` value: `--board AUI`), taken out before the tool sees it;
  *   2. the root, for a tool only the root has;
  *   3. by the argument the command says (`routeBy`): the file whose name prefixes its value (`AUI-12`: AUI);
- *   4. for one that only reads and that every file marks `alto/across`, every file: `merge` (their answers a blank line
- *      apart, --json one object, arrays joined), `lines` (one after another, --json one list), `first` (the root, then
- *      each file, until one answers);
+ *   4. for one that only reads and that every file whose list is known marks `alto/across`, those files: `merge`
+ *      (their answers a blank line apart, --json one object, arrays joined), `lines` (one after another, --json one
+ *      list), `first` (the root, then each, until one answers). A file that can't be asked counts by its list as last
+ *      kept; with none kept it is left out and named, and a call with any value but a switch doesn't go across;
  *   5. the only file; with several, none: a usage error naming them.
  * A result's file, a link (`resource_link` on the answering file's origin) or a small one's bytes (`resource.blob`), is
  * written to a file here (this CLI's `--out` and `--force` say where, SAVE_FLAGS), never printed. Only by a command
@@ -593,10 +594,9 @@ async function spanTools(span: Span, o: SpanOptions, fresh = false): Promise<{ t
 /** The files a call goes to (`go`; none: it is for one, and the caller names it), and those whose list nobody knows here (`unread`, each with why). */
 type Across = { how: "merge" | "lines" | "first"; go: Span["parts"]; unread: { name: string; error: unknown }[] };
 /**
- * The files whose own list says that tool `name` reads and goes across in this way (`alto/across`). The tools of a span are the first file's that answers, and its word alone mustn't send what was typed to others,
- * or to itself. One file whose list says otherwise stops it for all. A file that can't be asked is taken by its list as
- * last kept. One with none kept might say otherwise, so a call that carries words (`words`) goes to nobody then, and any
- * other only to those that agree.
+ * Where a call of `name` goes across, by rule 4 at the top; `words`: it has a value but a switch. Each file's own list
+ * counts: the span's tools are the first answering file's, whose word alone mustn't send what was typed to others, or to
+ * itself: one that can't be read might say otherwise.
  */
 async function goesAcross(parts: Span["parts"], name: string, how: unknown, words: boolean, o: SpanOptions): Promise<Across | undefined> {
   if (how !== "merge" && how !== "lines" && how !== "first") return undefined;
@@ -882,7 +882,7 @@ async function runTools(command: string, span: Span, given: readonly string[], i
                 const why = toolRefusal(result)?.message ?? textOf(result);
                 if (!said.includes(why)) said.push(why);
               }
-              return toolResult({ content: [{ type: "text", text: `${said.join(" ") || "Nowhere to look."} (looked in ${places.map((p) => p.name).join(", ")})${to.unread.map((u) => ` ${u.name} couldn't be read: ${whyFailed(u.error)}`).join("")}` }], isError: true, _meta: { "toolport/error": "execution_failed" } });
+              return toolResult({ content: [{ type: "text", text: `${said.join(" ") || "Nowhere to look."} (looked in ${places.map((p) => p.name).join(", ")})` }], isError: true, _meta: { "toolport/error": "execution_failed" } });
             }
             const answers: Parameters<typeof joined>[1] = await Promise.all(to.go.map(async (p) => ({ name: p.name, ...(await once(p).then((result) => ({ result }), (error: unknown) => ({ error }))) })));
             return joined(to.how, [...answers, ...to.unread], args.json === true);
