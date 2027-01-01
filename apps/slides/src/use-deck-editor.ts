@@ -5,7 +5,7 @@ import { behind as sendBehind, onPageAway } from "alto-ui/on-page-away";
 import { atCaret, BOX, ownUndo } from "alto-ui/own-undo";
 import { kept, stretch } from "alto-ui/rebase";
 import { SentSaves } from "alto-ui/saves";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type UIEvent } from "react";
 import { flushSync } from "react-dom";
 import { StatewireSendError } from "statewire";
 import type { Commands, State } from "../backend/src/host";
@@ -52,6 +52,8 @@ export function useDeckEditor({
   const selection = useRef<[number, number]>([0, 0]);
   /** Someone else's change moved the remembered selection while the text box didn't have the focus: put back on focus. */
   const moved = useRef(false);
+  /** Where the text box was scrolled to, before what the browser does as it gets the focus. */
+  const top = useRef(0);
   /** Someone else changed the selected text: until the person picks a place, the focus isn't put in the text box again. */
   const unpicked = useRef(false);
   /**
@@ -346,6 +348,7 @@ export function useDeckEditor({
     moved.current = false;
     t.setSelectionRange(start, end);
     if (!unpicked.current) t.focus();
+    top.current = t.scrollTop;
     track();
   }, [editing]);
 
@@ -359,6 +362,13 @@ export function useDeckEditor({
     if (!moved.current) return;
     moved.current = false;
     t.setSelectionRange(...selection.current);
+    // On Tab the browser scrolled to its own caret first, at the text's end. On a click it didn't, and the line under it has to stay there.
+    if (t.scrollTop !== top.current) {
+      t.scrollTop = top.current;
+      atCaret(t, t.selectionEnd, ({ offsetTop: y, offsetHeight: h }) => {
+        if (y < t.scrollTop || y + h > t.scrollTop + t.clientHeight) t.scrollTop = y - t.clientHeight / 2;
+      });
+    }
     track();
   }
 
@@ -451,6 +461,7 @@ export function useDeckEditor({
     editor,
     onInput,
     onFocus,
+    onScroll: (e: UIEvent<HTMLTextAreaElement>) => void (top.current = e.currentTarget.scrollTop),
     // Only the person's own selection: setting the text while the focus is elsewhere moves the browser's.
     onSelect: () => document.activeElement === editor.current && track(),
     onCompositionStart: () => (composing.current = true),
