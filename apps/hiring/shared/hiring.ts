@@ -138,7 +138,7 @@ export type Candidate = {
   rejection?: { requestedAt?: string; outbox?: string; at?: string; sentAt?: string };
   /** The invite a person wrote on the page, until it is in the Outbox. */
   inviteAsked?: { at: string; to: string; subject?: string; text: string };
-  /** An invite a person wrote that wasn't filed: kept until they send another, whatever else is asked or done. */
+  /** The invite a person wrote last, once it isn't asked for any more: kept until one is sent, as it may not be filed, or be taken back. */
   inviteWords?: { subject?: string; text: string };
   /** What a person asked that couldn't be done, and why, until that is asked again or done. */
   refused?: Partial<Record<HiringAsk, { why: string; at: string }>>;

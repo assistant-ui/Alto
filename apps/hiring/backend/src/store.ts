@@ -82,8 +82,8 @@ function without(refused: Candidate["refused"], ...asks: HiringAsk[]): Candidate
   return left.length ? Object.fromEntries(left) : undefined;
 }
 
-/** The invite they wrote, as it is kept when it isn't filed. */
-const wordsOf = ({ subject, text }: NonNullable<Candidate["inviteAsked"]>) => ({ ...(subject && { subject }), text });
+/** The invite they wrote, kept until one is sent. */
+const keepWords = (asked: Candidate["inviteAsked"]) => asked && { inviteWords: { ...(asked.subject && { subject: asked.subject }), text: asked.text } };
 
 function addMessage(list: readonly HiringMessage[], m: HiringMessage): HiringMessage[] {
   if (list.some((x) => x.at === m.at && x.from === m.from && x.text === m.text)) return [...list];
@@ -384,7 +384,7 @@ export class Store {
     const c = this.get(key);
     if (c.rejection?.outbox) throw no(`A rejection for ${candidateLabel(c)} is in the Outbox already (${c.rejection.outbox}).`, "already");
     const { inviteAsked, ...rest } = c;
-    return this.#save({ ...rest, ...(inviteAsked && { inviteWords: wordsOf(inviteAsked) }), refused: without(c.refused, "reject", "invite"), rejection: { requestedAt: new Date().toISOString() } });
+    return this.#save({ ...rest, ...keepWords(inviteAsked), refused: without(c.refused, "reject", "invite"), rejection: { requestedAt: new Date().toISOString() } });
   }
 
   /** The person's newest word counts, here and in askReject: what they asked for before, and isn't in the Outbox yet, is off. An invite's words stay. */
@@ -403,7 +403,7 @@ export class Store {
     const { inviteAsked, rejection } = c;
     const asked = { screen: c.screenRequestedAt, reject: rejection?.outbox ? undefined : rejection?.requestedAt, invite: inviteAsked?.at }[what];
     if (!asked || (at !== undefined && at !== asked)) return c;
-    const off = { screen: { screenRequestedAt: undefined }, reject: { rejection: undefined }, invite: { inviteAsked: undefined, ...(inviteAsked && { inviteWords: wordsOf(inviteAsked) }) } }[what];
+    const off = { screen: { screenRequestedAt: undefined }, reject: { rejection: undefined }, invite: { inviteAsked: undefined, ...keepWords(inviteAsked) } }[what];
     return this.#save({ ...c, ...off, refused: { ...c.refused, [what]: { why, at: new Date().toISOString() } } });
   }
 
@@ -424,7 +424,7 @@ export class Store {
     const { inviteAsked, ...c } = this.get(key);
     if (c.interview?.outbox === outbox) return this.get(key);
     if (!inviteAsked && c.rejection?.requestedAt && !c.rejection.outbox) throw no(`The person wants them rejected since. Withdraw ${outbox}.`, "changed");
-    return this.#save({ ...c, refused: without(c.refused, "reject", "invite"), interview: { outbox, at: new Date().toISOString() } });
+    return this.#save({ ...c, ...keepWords(inviteAsked), refused: without(c.refused, "reject", "invite"), interview: { outbox, at: new Date().toISOString() } });
   }
 
   /** An item that was theirs went out. One that is neither their rejection nor their invite moves nobody: a no must never read as a yes. */
@@ -434,7 +434,7 @@ export class Store {
     if (c.rejection?.outbox === outbox) return c.rejection.sentAt ? c : this.#save({ ...c, rejection: { ...c.rejection, sentAt: at }, ...(OPEN_STAGES.includes(c.stage) && move("rejected")) });
     if (c.interview?.outbox !== outbox) throw no(`${outbox} is neither their rejection nor their invite here. Say which it is first: rejected or invited.`, "not-theirs");
     // Never by an invite from before they came to the stage they are in: somebody moved them back since.
-    return c.interview.sentAt ? c : this.#save({ ...c, interview: { ...c.interview, sentAt: at }, ...(HIRING_WAITING.has(c.stage) && Date.parse(at) > Date.parse(c.stageAt) && move("interviewing")) });
+    return c.interview.sentAt ? c : this.#save({ ...c, inviteWords: undefined, interview: { ...c.interview, sentAt: at }, ...(HIRING_WAITING.has(c.stage) && Date.parse(at) > Date.parse(c.stageAt) && move("interviewing")) });
   }
 
   /** An item that was theirs was taken back, or dropped, before it went: another can be asked for. */
