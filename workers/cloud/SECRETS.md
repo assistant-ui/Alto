@@ -34,7 +34,7 @@ Secrets go in on stdin: never as an argument, in a chat, a log or a file that st
 ## Steps
 
 1. **Let every object open the new one:** set it as `ALTO_AI_KEYS_SECRET_OTHER`. Wait an hour, and look for `secret-error` in the logs.
-2. **Make it the one that seals.** The first time: set `ALTO_AI_KEYS_SECRET` to it, and leave the other two. Later: set `ALTO_AI_KEYS_SECRET` to it and `ALTO_AI_KEYS_SECRET_OTHER` to the one it replaces, in one upload (`wrangler secret bulk`, JSON on stdin). In two, what the replaced one sealed can't be read in between.
+2. **Make it the one that seals.** The first time, set `ALTO_AI_KEYS_SECRET` to it and leave the other two. Later, set `ALTO_AI_KEYS_SECRET` to it and `ALTO_AI_KEYS_SECRET_OTHER` to the one it replaces in a single upload. Two uploads would leave data sealed with the previous key unreadable between them. Run `pnpm -C workers/cloud exec cf workers secrets bulk-edit --worker appos-cloud --file /dev/stdin` with a JSON merge patch on stdin. Under `secrets`, map each binding name to an object with that `name`, `type` set to `secret_text` and the new value in `text`.
 3. **Check** with an account of your own: an AI key and a connection saved before still work, and the logs show `resealed`.
 4. **Move the rest:** `move`, then `count`. It is done when `count` shows only the current secret and nothing failed, twice, a day apart.
 5. **Leave `ALTO_AI_KEYS_SECRET_OTHER` set.** Without it, two different secrets count as a mistake, and nothing opens or seals until it is back. Every secret ever used stays in the password manager for good.
