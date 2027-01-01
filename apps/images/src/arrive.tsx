@@ -34,7 +34,7 @@ type Retry = {
   finish: boolean;
 };
 type Asked = Wanted & { model: string };
-type Made = { words: string; stopping: AbortController; from?: string; missingKey?: string; retry?: Retry };
+type Made = { words: string; stopping: AbortController; from?: string; sentAs?: Partial<Look>; missingKey?: string; retry?: Retry };
 
 /**
  * What the page says at its top. One goes after a few seconds, and an equal one takes its place. `stays`: it goes only as the person closes it.
@@ -76,7 +76,7 @@ export function useArrive({ worker, state, picture, shown, whole, why, look, siz
   /** A model's picture goes in place of whichever is here when it arrives. So does a retry, unless the file may have its picture already: then a later one stays. */
   async function bring(given: File, made?: Made): Promise<boolean> {
     if (sending) return false;
-    const { from, retry } = made ?? {};
+    const { from, sentAs, retry } = made ?? {};
     const id = retry?.id ?? crypto.randomUUID();
     const now = wire.getState();
     const saw = retry?.saw ?? now?.picture?.id ?? "";
@@ -119,7 +119,7 @@ export function useArrive({ worker, state, picture, shown, whole, why, look, siz
       if (retry && (now?.picture?.id === id || inVersions(now))) return saved();
       if (file.size > MAX_BYTES) throw new Error(`${given.name} is ${formatSize(file.size)}. A picture is at most ${MAX_BYTES / PART} MB.`);
       url = URL.createObjectURL(file);
-      const finish = () => wire.commands.finish(id, size, made && !retry ? undefined : saw, from);
+      const finish = () => wire.commands.finish(id, size, made && !retry ? undefined : saw, from, sentAs);
       // The file may be ahead of the page. Only send the bytes again if it has given up the upload.
       if (checking) {
         setSending({ url, name: given.name, share: 1 });
@@ -197,9 +197,11 @@ export function useArrive({ worker, state, picture, shown, whole, why, look, siz
     setMaking({ words, ratio: `${shape.w} / ${shape.h}`, change, stop: () => stopping.abort() });
     try {
       const of = from && { picture: await sent(), size };
+      // How the model sees it: the marks on it are put on its answer from there.
+      const sentAs = from && { crop: look.crop, turn: look.turn, flip: look.flip, size: look.size };
       const { file, drawn } = await make({ words, model, shape, of }, stopping.signal);
       const missingKey = drawn && model !== CLAUDE ? modelOf(model).by : undefined;
-      return await bring(file, { words, stopping, from: from?.id, missingKey });
+      return await bring(file, { words, stopping, from: from?.id, sentAs, missingKey });
     } catch (e) {
       if (stopping.signal.aborted) return false;
       throw e;
