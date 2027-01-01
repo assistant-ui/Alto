@@ -11,7 +11,7 @@ import { Code } from "alto-ui/kit/code";
 import { useDark } from "alto-ui/kit/theme";
 import { useCanWrite } from "alto-ui/live";
 import { useOnce } from "alto-ui/once";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useStatewire } from "statewire";
 import type { Commands, State } from "../backend/src/host";
 import { EXAMPLE, svgOf, type Component } from "../shared/item";
@@ -133,6 +133,21 @@ export function Team({ worker }: { worker: LiveWorker }) {
     });
   /** The component being written: one of the file's, or a new one. */
   const [editing, setEditing] = useState<{ component?: Component; icon?: boolean }>();
+  /** Where the page was as the editor opened, and where on the screen the component to change was: others over it may be higher or lower after it. */
+  const place = useRef<{ page: number; id?: string; cell: number }>(undefined);
+  const topOf = (id?: string) => (id && document.getElementById(id)?.getBoundingClientRect().top) || 0;
+  const write = (one: { component?: Component; icon?: boolean }) => {
+    const id = one.component?.id;
+    place.current = { page: document.querySelector("main.page")!.scrollTop, id, cell: topOf(id) };
+    setEditing(one);
+  };
+  // The editor takes the page's place, and the list comes back drawn anew: it goes on from there.
+  useLayoutEffect(() => {
+    const [was, page] = [place.current, document.querySelector("main.page")];
+    if (editing || !was || !page) return;
+    page.scrollTo(0, was.page);
+    if (was.id && document.getElementById(was.id)) page.scrollBy(0, topOf(was.id) - was.cell);
+  }, [editing]);
   const say = (toast: Omit<Toast, "id">) => {
     const id = Date.now();
     setToasts([{ ...toast, id }]);
@@ -174,7 +189,7 @@ export function Team({ worker }: { worker: LiveWorker }) {
   const known = !!state;
   const ready = useAltoReady();
   useEffect(() => (known && ready ? offerComponents(() => desk.current, mode) : undefined), [known, mode, ready]);
-  // What it added comes into view: it stands last, and the page may be anywhere.
+  // What it or the editor added comes into view: it stands last, and the page may be anywhere.
   const here = !editing && !!added && !!state?.components.some((c) => c.id === added);
   useEffect(() => {
     if (!here) return;
@@ -201,7 +216,7 @@ export function Team({ worker }: { worker: LiveWorker }) {
           onTyped={(id, version) => setRan((was) => was && new Map([...was, [id, version]]))}
           onDraw={(open) => void (desk.current.open = open)}
           // A save or a remove may be answered once another one is open: that one stays.
-          onClose={() => setEditing((now) => (now === editing ? undefined : now))}
+          onClose={(made) => (setEditing((now) => (now === editing ? undefined : now)), made && setAdded(made))}
         />
         <AltoEyes />
       </>
@@ -222,7 +237,7 @@ export function Team({ worker }: { worker: LiveWorker }) {
   const others = found.filter((c) => !svgOf(c.files));
   /** A registry of icons: Alto's components aren't listed under them. */
   const onlyIcons = all.length > 0 && all.every((c) => svgOf(c.files));
-  const edit = (component: Component) => (canEdit ? () => setEditing({ component }) : undefined);
+  const edit = (component: Component) => (canEdit ? () => write({ component }) : undefined);
   return (
     <>
       <main className="page is-kit">
@@ -253,7 +268,7 @@ export function Team({ worker }: { worker: LiveWorker }) {
       <AltoEyes />
       <AppBar file={worker.id} query={query} onQuery={setQuery} viewOnly={!!state && !canEdit} onShare={share}>
         {state && canEdit && (
-          <button type="button" className="pill is-words is-add" onClick={() => setEditing({ icon: onlyIcons })}>
+          <button type="button" className="pill is-words is-add" onClick={() => write({ icon: onlyIcons })}>
             <Icon name={Add01Icon} />
             <span>{onlyIcons ? "Add icon" : "Add component"}</span>
           </button>
