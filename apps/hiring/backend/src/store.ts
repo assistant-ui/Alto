@@ -25,6 +25,7 @@ import {
   type HiringStage,
 } from "../../shared/hiring";
 import type { HiringGithub } from "../../shared/github";
+import { afterIt, spotOf, type Happened, type Spot } from "../../shared/progress";
 
 type Query = (query: string, ...bindings: unknown[]) => Record<string, unknown>[];
 
@@ -88,14 +89,14 @@ function without(refused: Candidate["refused"], ...asks: HiringAsk[]): Candidate
 }
 
 /** The only way a note lands: the request for one is done, unless it is newer, and a New candidate is screened. An older note than theirs changes nothing. */
-function noted(c: Candidate, text: string, by: HiringActor, at: string): Partial<Candidate> {
+function noted(c: Candidate, text: string, by: HiringActor, at: string, proof?: NonNullable<Candidate["summary"]>["proof"]): Partial<Candidate> {
   if (older(at, c.summary)) return {};
   const asked = c.screenRequestedAt && older(at, { at: c.screenRequestedAt }) ? c.screenRequestedAt : undefined;
-  return { summary: { text: text.trim(), by, at }, screenRequestedAt: asked, refused: without(c.refused, "screen"), ...(c.stage === "new" && moved(c, "screened", by, at)) };
+  return { summary: { text: text.trim(), by, at, ...(proof && { proof }) }, screenRequestedAt: asked, refused: without(c.refused, "screen"), ...(c.stage === "new" && moved(c, "screened", by, at)) };
 }
 
-/** The invite they wrote, kept until one is sent. */
-const keepWords = (asked: Candidate["inviteAsked"]) => asked && { inviteWords: { ...(asked.subject && { subject: asked.subject }), text: asked.text } };
+/** The invite they wrote, kept until one is sent. The file's own words are here anyway. */
+const keepWords = (asked: Candidate["inviteAsked"]) => asked && !asked.standard && { inviteWords: { ...(asked.subject && { subject: asked.subject }), text: asked.text } };
 
 /** When something was that is told now: now, unless they say. A clock that is ahead says now too, or all that comes after would be older. */
 const then = (at?: string) => (at !== undefined && Date.parse(at) < Date.now() ? at : new Date().toISOString());
@@ -350,18 +351,17 @@ export class Store {
     return this.#save({ ...c, messages: addMessage(c.messages, { at, from, text, ...rest }) });
   }
 
-  /** `from`: where they have to be for it, so that an Undo takes back its own move and nobody else's. `at`: when it was, told later: a move since then stays. */
-  stage(key: string, stage: HiringStage, by: HiringActor, { from, at }: { from?: HiringStage; at?: string } = {}): Candidate {
+  /** `at`: when it was, told later: a move since then stays. */
+  stage(key: string, stage: HiringStage, by: HiringActor, at?: string): Candidate {
     const c = this.get(key);
     if (at === undefined && c.stage === stage) return c;
-    if (from !== undefined && c.stage !== from) throw no("Somebody has moved them since", "moved");
     return this.#save({ ...c, ...moved(c, stage, by, then(at)) });
   }
 
-  summary(key: string, text: string, by: HiringActor, when?: string): Candidate {
+  summary(key: string, text: string, by: HiringActor, when?: string, proof?: NonNullable<Candidate["summary"]>["proof"]): Candidate {
     if (!text.trim()) throw no("The note is empty.", "empty");
     const c = this.get(key);
-    return this.#save({ ...c, ...noted(c, text, by, then(when)) });
+    return this.#save({ ...c, ...noted(c, text, by, then(when), proof) });
   }
 
   /** A location they had none for is filled in from it. */
@@ -379,7 +379,7 @@ export class Store {
   }
 
   setSettings(next: HiringSettings) {
-    this.#setMeta("settings", Object.fromEntries(Object.entries({ ...this.settings(), ...next }).filter(([, v]) => v?.length)));
+    this.#setMeta("settings", Object.fromEntries(Object.entries({ ...this.settings(), ...next }).filter(([, v]) => (typeof v === "string" || Array.isArray(v) ? v.length : v))));
   }
 
   /** The roles as the job pages list them now: one that isn't listed any more is closed, and kept. With an `error` and no roles, they stay as they were. */
@@ -417,59 +417,95 @@ export class Store {
   }
 
   /** The person's newest word counts, here and in askReject: what they asked for before, and isn't in the Outbox yet, is off. An invite's words stay. */
-  askInvite(key: string, text: string, subject?: string): Candidate {
-    const c = this.get(key);
+  /** `standard`: the file's own words, which the person said yes to by asking for them. */
+  #inviting(c: Candidate, { text, subject, standard }: { text: string; subject?: string; standard?: true }): Candidate {
     if (c.interview || c.inviteAsked) throw no(`${candidateLabel(c)} was invited already${c.interview ? ` (${c.interview.outbox} in the Outbox)` : ""}.`, "already");
     const { to } = interviewDraft(c, {});
     if (!to) throw no(`${candidateLabel(c)} has no mail, chat or address to reply to.`, "no-address");
     const { rejection, inviteWords: _, ...rest } = c;
-    return this.#save({ ...rest, refused: without(c.refused, "reject", "invite"), ...(rejection?.outbox && { rejection }), inviteAsked: { at: new Date().toISOString(), to, ...(subject?.trim() && { subject: subject.trim() }), text } });
+    return { ...rest, refused: without(c.refused, "reject", "invite"), ...(rejection?.outbox && { rejection }), inviteAsked: { at: new Date().toISOString(), to, ...(subject?.trim() && { subject: subject.trim() }), text, ...(standard && { standard }) } };
+  }
+
+  /** A yes: to the first call, after screening, or to the second, after the first. `words`: the person's own; without, the file's. */
+  next(key: string, words?: { text: string; subject?: string }): Candidate {
+    const was = this.get(key);
+    const second = spotOf(was) === "first";
+    const c = second ? this.#with(was, [{ at: new Date().toISOString(), what: "second" }], "person") : was;
+    const is = words ?? { ...interviewDraft(c, this.settings(), second || spotOf(c) === "second"), standard: true as const };
+    return this.#save(this.#inviting(c, is));
+  }
+
+  /** What waits to go out to them, a no or an invite, is off. Whoever has it in the Outbox takes it back, and says so (withdrawn). */
+  askStop(key: string): Candidate {
+    const c = this.get(key);
+    const waits = (c.rejection && !c.rejection.sentAt) || (c.interview && !c.interview.sentAt) || c.inviteAsked;
+    if (!waits) throw no("Nothing waits to go out to them: it may have gone already.", "already");
+    return this.#save({ ...c, refused: without(c.refused, "stop"), stopAt: new Date().toISOString() });
+  }
+
+  /** Where they belong, as a person says. */
+  put(key: string, spot: Spot): Candidate {
+    const c = this.get(key);
+    const at = new Date().toISOString();
+    if (spotOf(c) === spot) return c;
+    if (spot !== "first" && spot !== "second") return this.stage(key, spot === "screening" ? (c.summary ? "screened" : "new") : spot, "person");
+    const is = { ...c, ...(c.stage !== "interviewing" && moved(c, "interviewing", "person", at)) };
+    return this.#save(spotOf(is) === spot ? is : this.#with(is, [{ at, what: spot }], "person"));
+  }
+
+  /** What happened with them (progress.ts), at once and in any order; told again, it is there once. */
+  happened(key: string, more: readonly Happened[], by: HiringActor): Candidate {
+    return this.#save(this.#with(this.get(key), more, by));
+  }
+  #with(was: Candidate, more: readonly Happened[], by: HiringActor): Candidate {
+    const { stage, stageAt, ...rest } = afterIt(was, more);
+    return { ...was, ...rest, ...(stage !== was.stage && { stage, stageAt, stageBy: by }) };
   }
 
   /** What a person asked can't be done: it no longer stands as asked, and the page says why. `at`: when they asked; one they asked since stays. */
   refused(key: string, what: HiringAsk, why: string, at?: string): Candidate {
     const c = this.get(key);
     const { inviteAsked, rejection } = c;
-    const asked = { screen: c.screenRequestedAt, reject: rejection?.outbox ? undefined : rejection?.requestedAt, invite: inviteAsked?.at }[what];
+    const asked = { screen: c.screenRequestedAt, reject: rejection?.outbox ? undefined : rejection?.requestedAt, invite: inviteAsked?.at, stop: c.stopAt }[what];
     if (!asked || (at !== undefined && at !== asked)) return c;
-    const off = { screen: { screenRequestedAt: undefined }, reject: { rejection: undefined }, invite: { inviteAsked: undefined, ...keepWords(inviteAsked) } }[what];
+    const off = { screen: { screenRequestedAt: undefined }, reject: { rejection: undefined }, invite: { inviteAsked: undefined, ...keepWords(inviteAsked) }, stop: { stopAt: undefined } }[what];
     return this.#save({ ...c, ...off, refused: { ...c.refused, [what]: { why, at: new Date().toISOString() } } });
   }
 
   // ── The Outbox, as somebody says it ──
 
-  /** Their rejection is in the Outbox: they move to Rejected once it is sent. */
-  rejected(key: string, outbox: string, at?: string): Candidate {
+  /** Their rejection is in the Outbox: they move to Rejected once it is sent. `goesAt`: when it goes by itself; said again without, it waits for the person. */
+  rejected(key: string, outbox: string, at?: string, goesAt?: string): Candidate {
     const { interview, ...rest } = this.get(key);
     const was = rest.rejection;
-    if (was?.outbox === outbox) return this.get(key);
+    if (was?.outbox === outbox) return was.goesAt === goesAt ? this.get(key) : this.#save({ ...this.get(key), rejection: { ...was, goesAt } });
     if (rest.inviteAsked) throw no(`The person wants them invited since. Withdraw ${outbox}.`, "changed");
     // An item taken for an invite that is their rejection: that record goes.
-    return this.#save({ ...rest, refused: without(rest.refused, "reject", "invite"), ...(interview && interview.outbox !== outbox && { interview }), rejection: { ...(was?.requestedAt && { requestedAt: was.requestedAt }), outbox, at: then(at) } });
+    return this.#save({ ...rest, refused: without(rest.refused, "reject", "invite"), ...(interview && interview.outbox !== outbox && { interview }), rejection: { ...(was?.requestedAt && { requestedAt: was.requestedAt }), outbox, at: then(at), ...(goesAt && { goesAt }) } });
   }
 
-  /** Their invite is in the Outbox: they move to Interviewing once it is sent. */
-  invited(key: string, outbox: string, at?: string): Candidate {
+  /** Their invite is in the Outbox: they move to Interviewing once it is sent, and whoever sends it says with happened that they were invited. */
+  invited(key: string, outbox: string, at?: string, goesAt?: string): Candidate {
     const { inviteAsked, ...c } = this.get(key);
-    if (c.interview?.outbox === outbox) return this.get(key);
+    if (c.interview?.outbox === outbox) return c.interview.goesAt === goesAt ? this.get(key) : this.#save({ ...this.get(key), interview: { ...c.interview, goesAt } });
     if (!inviteAsked && c.rejection?.requestedAt && !c.rejection.outbox) throw no(`The person wants them rejected since. Withdraw ${outbox}.`, "changed");
-    return this.#save({ ...c, ...keepWords(inviteAsked), refused: without(c.refused, "reject", "invite"), interview: { outbox, at: then(at) } });
+    return this.#save({ ...c, ...keepWords(inviteAsked), refused: without(c.refused, "reject", "invite"), interview: { outbox, at: then(at), ...(goesAt && { goesAt }) } });
   }
 
   /** An item that was theirs went out. One that is neither their rejection nor their invite moves nobody: a no must never read as a yes. */
   sent(key: string, outbox: string, by: HiringActor, when?: string): Candidate {
     const at = then(when);
     const c = this.get(key);
-    if (c.rejection?.outbox === outbox) return c.rejection.sentAt ? c : this.#save({ ...c, rejection: { ...c.rejection, sentAt: at }, ...(OPEN_STAGES.includes(c.stage) && moved(c, "rejected", by, at)) });
+    if (c.rejection?.outbox === outbox) return c.rejection.sentAt ? c : this.#save({ ...c, stopAt: undefined, rejection: { ...c.rejection, goesAt: undefined, sentAt: at }, ...(OPEN_STAGES.includes(c.stage) && moved(c, "rejected", by, at)) });
     if (c.interview?.outbox !== outbox) throw no(`${outbox} is neither their rejection nor their invite here. Say which it is first: rejected or invited.`, "not-theirs");
-    return c.interview.sentAt ? c : this.#save({ ...c, inviteWords: undefined, interview: { ...c.interview, sentAt: at }, ...(HIRING_WAITING.has(c.stage) && moved(c, "interviewing", by, at)) });
+    return c.interview.sentAt ? c : this.#save({ ...c, stopAt: undefined, inviteWords: undefined, interview: { ...c.interview, goesAt: undefined, sentAt: at }, ...(HIRING_WAITING.has(c.stage) && moved(c, "interviewing", by, at)) });
   }
 
-  /** An item that was theirs was taken back, or dropped, before it went: another can be asked for. */
-  withdrawn(key: string, outbox: string): Candidate {
-    const { rejection, interview, ...c } = this.get(key);
-    const off = (r: { outbox?: string; sentAt?: string } | undefined) => r?.outbox === outbox && !r.sentAt;
-    return this.#save({ ...c, ...(rejection && !off(rejection) && { rejection }), ...(interview && !off(interview) && { interview }) });
+  /** An item that was theirs was taken back, or dropped, before it went: another can be asked for. None: what was asked for and never got there is off. */
+  withdrawn(key: string, outbox?: string): Candidate {
+    const { rejection, interview, inviteAsked, stopAt: _stopped, ...c } = this.get(key);
+    const off = (r: { outbox?: string; sentAt?: string } | undefined) => !!r && r.outbox === outbox && !r.sentAt;
+    return this.#save({ ...c, ...(rejection && !off(rejection) && { rejection }), ...(interview && !off(interview) && { interview }), ...(outbox ? inviteAsked && { inviteAsked } : keepWords(inviteAsked)) });
   }
 
   // ── All of it ──

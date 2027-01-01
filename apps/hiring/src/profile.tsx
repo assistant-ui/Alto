@@ -1,19 +1,8 @@
 // A candidate at a glance: where they are, how experienced, where they worked and studied, their best projects and
-// credentials, from their profile. A line on their card, a section on their page. Nothing shows without a profile.
+// credentials, from their profile, on their page. Nothing shows without a profile.
 import type { ReactNode } from "react";
 import { ArrowUpRight } from "lucide-react";
-import { experienceLine, profileLine, type HiringProfile, type Listed } from "../shared/hiring";
-
-/** On their card: location, experience, and where they work now (or the location alone before a profile). */
-export function ProfileGlance({ c }: { c: Pick<Listed, "profile" | "location"> }) {
-  const line = c.profile ? profileLine(c.profile) : c.location;
-  if (!line) return null;
-  return (
-    <span className="mt-1 truncate text-11 text-foreground/75" data-hiring-profile-line>
-      {line}
-    </span>
-  );
-}
+import { experienceLine, type HiringProfile, type Listed } from "../shared/hiring";
 
 function Row({ label, children }: { label: string; children: ReactNode }) {
   return (

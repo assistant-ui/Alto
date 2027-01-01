@@ -5,13 +5,15 @@ import { Button, cn, DropdownMenu, DropdownMenuContent, DropdownMenuItem, Dropdo
 import { errorText } from "alto-ui/error-text";
 import { showMarks } from "alto-ui/hidden-marks";
 import { ErrorLine } from "alto-ui/kit/error-line";
-import { ArrowLeft, ArrowUpRight, AtSign, Check, ChevronDown, CodeXml, FileText, Globe, Loader2, Mail, MessageSquare, Send, Sparkles, UserRound, X } from "lucide-react";
+import { ArrowLeft, ArrowUpRight, AtSign, Check, ChevronDown, CodeXml, Ellipsis, FileText, Globe, Loader2, MessageSquare, Send, Sparkles, UserRound, X } from "lucide-react";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import type { Statewire } from "statewire";
 import type { Commands, State } from "../backend/src/host";
-import { candidateLabel, HIRING_ASKS, HIRING_STAGES, interviewDraft, ownHosts, roleTitle, SOURCE_LABELS, stageLabel, type Candidate, type HiringAsk, type HiringFile, type HiringLink, type HiringMessage, type HiringSettings, type HiringSource, type HiringStage, type Listed } from "../shared/hiring";
+import { candidateLabel, HIRING_ASKS, interviewDraft, OPEN_STAGES, ownHosts, roleTitle, SOURCE_LABELS, type Candidate, type HiringAsk, type HiringFile, type HiringLink, type HiringMessage, type HiringSettings, type HiringSource, type Listed } from "../shared/hiring";
+import { placeName, spotName, spotOf, SPOTS, type Spot } from "../shared/progress";
+import { DecideButtons, Line, Proof, Stands, type Decide } from "./decide";
 import { GithubSection } from "./github";
-import { agentOf, ago, day, first, LoadingRows, Minute, NameMissing, SourceIcon, StageDot } from "./parts";
+import { agentOf, ago, day, first, LoadingRows, Minute, NameMissing, SourceIcon } from "./parts";
 import { ProfileSection } from "./profile";
 import type { Say, Undo } from "./undo";
 
@@ -23,9 +25,7 @@ const kb = (n?: number) => (n === undefined ? "" : n > 1024 * 1024 ? `${(n / 102
 
 /** Where an application that came in by itself is from, after "added <date>". */
 const ADDED_FROM: Record<HiringSource, string> = { gmail: " from your mail", outlook: " from your mail", linkedin: " from LinkedIn", beeper: " from your chats", other: "" };
-const REFUSED: Record<HiringAsk, string> = { screen: "They weren't screened.", reject: "The rejection wasn't drafted.", invite: "The invite isn't in the Outbox." };
-/** As a small button looks, for what stands in its place. */
-const IN_OUTBOX = "inline-flex h-control items-center gap-1 px-2.5 text-meta font-medium whitespace-nowrap";
+const REFUSED: Record<HiringAsk, string> = { screen: "They weren't screened.", reject: "The rejection wasn't drafted.", invite: "The invite isn't in the Outbox.", stop: "The no wasn't stopped." };
 
 /** Gives the person a file's bytes to save. Never as the type it says it has: a stranger sent it, and a browser that opens it would run it as this app. */
 async function saveFile(worker: LiveWorker, f: HiringFile) {
@@ -36,9 +36,12 @@ async function saveFile(worker: LiveWorker, f: HiringFile) {
   setTimeout(() => URL.revokeObjectURL(url), 60_000);
 }
 
-/** The invite to a 15-minute intro call, written out: the person edits it and presses Send, which gives it to the agent for the Outbox, as their words. */
+/** The invite to the call they come to, written out, with room for a line of the person's own on top. They write it and press the button, which gives it to the agent for the Outbox, as their words. */
 function InviteEditor({ c, settings, onClose, onSend }: { c: Candidate; settings: HiringSettings; onClose: () => void; onSend: (text: string, subject?: string) => Promise<unknown> }) {
-  const [fresh] = useState(() => interviewDraft(c, settings));
+  const [fresh] = useState(() => {
+    const draft = interviewDraft(c, settings, spotOf(c) !== "screening");
+    return { ...draft, text: draft.text.replace("\n\n", "\n\n\n\n") };
+  });
   // One that wasn't filed starts from their words again.
   const [draft] = useState({ ...fresh, ...c.inviteWords });
   const [subject, setSubject] = useState(draft.subject ?? "");
@@ -71,7 +74,7 @@ function InviteEditor({ c, settings, onClose, onSend }: { c: Candidate; settings
         </span>
       </p>
       {draft.subject !== undefined && <Input value={subject} onChange={(e) => setSubject(e.target.value)} aria-label="Subject" data-hiring-invite-subject />}
-      <Textarea value={text} onChange={(e) => setText(e.target.value)} aria-label="Message" className="min-h-40" data-hiring-invite-text />
+      <Textarea value={text} onChange={(e) => setText(e.target.value)} aria-label="Message" autoFocus ref={(el) => void (el && !el.dataset.placed && ((el.dataset.placed = "1"), el.setSelectionRange(text.indexOf("\n\n") + 2, text.indexOf("\n\n") + 2)))} className="min-h-64" data-hiring-invite-text />
       {error && <ErrorLine className="text-xs">{error}</ErrorLine>}
       <div className="flex items-center justify-end gap-1.5">
         {c.inviteWords && (
@@ -95,7 +98,7 @@ function InviteEditor({ c, settings, onClose, onSend }: { c: Candidate; settings
         </Button>
         <Button type="submit" size="sm" disabled={sending || !text.trim() || !draft.to} data-hiring-invite-send>
           {sending ? <Loader2 className="animate-spin" /> : <Send />}
-          Send
+          Put into the Outbox
         </Button>
       </div>
     </form>
@@ -103,11 +106,10 @@ function InviteEditor({ c, settings, onClose, onSend }: { c: Candidate; settings
 }
 
 /** `c`: the candidate as the list has them, at once. What they wrote comes after, from the file, and again whenever they change. */
-export function CandidatePage({ c, state, worker, commands, undo, say, onBack, onMove }: { c: Listed; state: State; worker: LiveWorker; commands: Statewire<State, Commands>["commands"]; undo: Undo; say: Say; onBack: () => void; onMove: (c: Listed, stage: HiringStage) => void }) {
+export function CandidatePage({ c, state, worker, commands, undo, say, onBack, onMove, decide }: { c: Listed; state: State; worker: LiveWorker; commands: Statewire<State, Commands>["commands"]; undo: Undo; say: Say; onBack: () => void; onMove: (c: Listed, spot: Spot) => void; decide: Decide }) {
   const { roles, settings } = state;
   const [whole, setWhole] = useState<Candidate>();
   const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState<"screen" | "reject" | null>(null);
   const [inviting, setInviting] = useState(false);
   const ours = useMemo(() => ownHosts(settings, roles), [settings, roles]);
   const agent = agentOf(settings);
@@ -120,24 +122,20 @@ export function CandidatePage({ c, state, worker, commands, undo, say, onBack, o
     return () => void (gone = true);
   }, [c.key, c.rev, commands]);
 
-  const act = async (what: "screen" | "reject") => {
-    setBusy(what);
+  const screen = async () => {
     try {
-      await (what === "screen" ? commands.askScreen(c.key) : commands.askReject(c.key));
-      say(what === "screen" ? `Asked ${agent} to screen ${candidateLabel(c)}` : first(`${agent} will draft a rejection for ${candidateLabel(c)} into the Outbox`, settings));
-      // The agent starts on it at once (the rejection itself waits in the Outbox).
-      undo.did(what === "screen" ? `Screen ${candidateLabel(c)}` : `Reject ${candidateLabel(c)}`);
+      await commands.askScreen(c.key);
+      say(`Asked ${agent} to screen ${candidateLabel(c)}`);
+      undo.did(`Screen ${candidateLabel(c)}`);
     } catch (e) {
       say(`Couldn't ask ${agent}. ${errorText(e)}`);
-    } finally {
-      setBusy(null);
     }
   };
   const invite = async (text: string, subject?: string) => {
-    await commands.askInvite(c.key, text, subject);
+    // A line that was left empty leaves no gap.
+    await commands.decide(c.key, "next", { text: text.replace(/\n{3,}/g, "\n\n"), ...(subject && { subject }) });
     setInviting(false);
-    const no = c.rejection?.outbox && !c.rejection.sentAt ? ` Their rejection (${c.rejection.outbox}) still waits there: cancel it.` : "";
-    say(first(`${agent} will put the invite to ${candidateLabel(c)} into the Outbox.${no}`, settings));
+    say(`The invite to ${candidateLabel(c)} waits for your OK in the Outbox`);
     undo.did(`Invite ${candidateLabel(c)}`);
   };
   /** Where the mail is that a file came with: the link its message was kept with. */
@@ -184,69 +182,62 @@ export function CandidatePage({ c, state, worker, commands, undo, say, onBack, o
             )}
           </div>
 
-          <div className="flex flex-wrap items-center gap-1.5" data-hiring-actions>
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button size="sm" variant="outline" data-hiring-move>
-                  <StageDot stage={c.stage} />
-                  {stageLabel(c.stage)}
-                  <ChevronDown className="opacity-60" />
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="start" className="w-48">
-                <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">Move to</DropdownMenuLabel>
-                {HIRING_STAGES.map((s) => (
-                  <DropdownMenuItem key={s.id} onSelect={() => onMove(c, s.id)} data-hiring-move-to={s.id}>
-                    <StageDot stage={s.id} />
-                    <span className="flex-1">{s.label}</span>
-                    {c.stage === s.id && <Check className="size-3.5" />}
-                  </DropdownMenuItem>
-                ))}
-              </DropdownMenuContent>
-            </DropdownMenu>
-            <Button size="sm" variant="secondary" onClick={() => void act("screen")} disabled={!!busy || (!!c.screenRequestedAt && !c.summary)} data-hiring-screen>
-              {busy === "screen" ? <Loader2 className="animate-spin" /> : <Sparkles />}
-              {c.screenRequestedAt && !c.summary ? "Screening requested" : c.summary ? "Screen again" : `Ask ${agent} to screen`}
-            </Button>
-            {c.interview?.outbox ? (
-              <span className={IN_OUTBOX} data-hiring-invited>
-                {c.interview.sentAt ? "Invite sent" : "Invite in Outbox"}
-                <span className="text-muted-foreground tabular-nums">{c.interview.sentAt ? day(c.interview.sentAt) : c.interview.outbox}</span>
-              </span>
-            ) : c.inviteAskedAt ? (
-              <span className="px-1 text-xs text-muted-foreground" data-hiring-invite-pending>
-                {first(agent, settings)} is putting the invite into the Outbox (<Minute>{(now) => ago(c.inviteAskedAt!, now)}</Minute>)
-              </span>
-            ) : (
-              (c.stage === "new" || c.stage === "screened" || c.stage === "interviewing") && (
-                <Button size="sm" variant="secondary" onClick={() => setInviting((x) => !x)} aria-expanded={inviting} data-hiring-interview>
-                  <Mail />
-                  Interview
-                </Button>
-              )
+          <Stands c={c} settings={settings}>
+            {(s) => (
+              <div className="flex flex-col gap-3 rounded-xl border border-foreground/[0.08] bg-card px-3.5 py-3" data-hiring-actions>
+                <div className="flex min-w-0 items-start gap-2">
+                  <div className="min-w-0 flex-1">
+                    <p className="text-xs text-muted-foreground">{placeName(s.place, settings)}</p>
+                    <Line s={s} settings={settings} className="text-15 leading-snug" />
+                  </div>
+                  <DropdownMenu>
+                    <DropdownMenuTrigger asChild>
+                      <Button size="icon-sm" variant="ghost" className="-mr-1.5 text-muted-foreground" aria-label="More to do" data-hiring-move>
+                        <Ellipsis />
+                      </Button>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="end" className="w-56">
+                      {!c.screenRequestedAt && (
+                        <DropdownMenuItem onSelect={() => void screen()} data-hiring-screen>
+                          <Sparkles />
+                          {c.summary ? "Screen again" : `Ask ${agent} to screen`}
+                        </DropdownMenuItem>
+                      )}
+                      {!settings.showOnly && s.press !== "screened" && s.press !== "called" && !c.rejection && OPEN_STAGES.includes(c.stage) && (
+                        <DropdownMenuItem onSelect={() => void decide(c, "no")} data-hiring-reject>
+                          <X />
+                          No
+                        </DropdownMenuItem>
+                      )}
+                      <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">Put them at</DropdownMenuLabel>
+                      {SPOTS.map((spot) => (
+                        <DropdownMenuItem key={spot} onSelect={() => onMove(c, spot)} data-hiring-move-to={spot}>
+                          <span className="flex-1">{spotName(spot, settings)}</span>
+                          {spotOf(c) === spot && <Check className="size-3.5" />}
+                        </DropdownMenuItem>
+                      ))}
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                </div>
+                {s.press === "screened" && <Proof c={c} />}
+                {!settings.showOnly && (s.press === "screened" || s.press === "called") && !inviting && <DecideButtons c={c} s={s} settings={settings} decide={decide} missed onWords={whole && (() => setInviting(true))} />}
+                {!settings.showOnly && s.press === "no" && (
+                  <div className="flex items-center gap-2">
+                    <Button size="sm" variant="secondary" onClick={() => void decide(c, "stop")} data-hiring-stop>
+                      Stop it
+                    </Button>
+                    <span className="text-xs text-muted-foreground">Until then nothing is sent.</span>
+                  </div>
+                )}
+              </div>
             )}
-            {c.rejection?.outbox ? (
-              <span className={IN_OUTBOX} data-hiring-rejection>
-                {c.rejection.sentAt ? "Rejection sent" : "Rejection in Outbox"}
-                <span className="text-muted-foreground tabular-nums">{c.rejection.sentAt ? day(c.rejection.sentAt) : c.rejection.outbox}</span>
-              </span>
-            ) : c.rejection?.requestedAt ? (
-              <span className="px-1 text-xs text-muted-foreground" data-hiring-rejection-pending>
-                {first(agent, settings)} is drafting a rejection (<Minute>{(now) => ago(c.rejection!.requestedAt!, now)}</Minute>)
-              </span>
-            ) : (
-              <Button size="sm" variant="destructive" onClick={() => void act("reject")} disabled={!!busy} data-hiring-reject>
-                {busy === "reject" ? <Loader2 className="animate-spin" /> : <X />}
-                Reject
-              </Button>
-            )}
-          </div>
+          </Stands>
 
           {HIRING_ASKS.map((what) => {
             const no = c.refused?.[what];
             return (
               no && (
-                <p key={what} role="status" className="-mt-3 text-xs text-pretty text-amber-700 dark:text-amber-400" data-hiring-refused={what}>
+                <p key={what} role="status" className="-mt-2 text-xs text-pretty text-amber-700 dark:text-amber-400" data-hiring-refused={what}>
                   {REFUSED[what]} {showMarks(no.why)}
                 </p>
               )
@@ -353,8 +344,7 @@ export function CandidatePage({ c, state, worker, commands, undo, say, onBack, o
           )}
 
           <p className="text-11 text-muted-foreground">
-            {stageLabel(c.stage)} since {day(c.stageAt)}
-            {c.stageBy === "agent" ? ` (${agent})` : ""} · added {day(c.createdAt)}
+            <Stands c={c} settings={settings}>{(s) => `${placeName(s.place, settings)} since ${day(s.at)}`}</Stands> · added {day(c.createdAt)}
             {c.createdBy === "auto" ? ADDED_FROM[c.source] : c.createdBy === "agent" ? ` by ${agent}` : ""}
           </p>
         </div>

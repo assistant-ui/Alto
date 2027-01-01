@@ -4,15 +4,15 @@
 import { errorText, refusedAs } from "alto-ui/error-text";
 import { composing, shortcutKey } from "alto-ui/keys";
 import { useEffect, useRef, useState } from "react";
-import type { HiringStage } from "../shared/hiring";
+import type { Spot } from "../shared/progress";
 
 const KEPT_MS = 10 * 60_000;
 const MOST = 50;
 
-type Move = { key: string; from: HiringStage; to: HiringStage };
+type Move = { key: string; from: Spot; to: Spot };
 type Entry = { label: string; at: number; move?: Move };
 type History = { done: Entry[]; undone: Entry[] };
-export type Say = (text: string, action?: { label: string; run: () => void }) => void;
+export type Say = (text: string, action?: { label: string; run: () => void }, ms?: number) => void;
 
 function read(name: string): History {
   try {
@@ -31,7 +31,7 @@ function keep(name: string, history: History) {
 
 /** `move` puts a candidate somewhere, where they are at `from` still. */
 export function useUndo(file: string, move: (m: Move) => Promise<unknown>, say: Say) {
-  const name = `hiring:undo:${file}`;
+  const name = `hiring:undo2:${file}`;
   const latest = useRef({ move, say });
   latest.current = { move, say };
   const [undo] = useState(() => {

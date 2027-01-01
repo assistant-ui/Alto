@@ -13,9 +13,10 @@
 // stopped leaves the file empty, can be started again, and its bytes go a day later. What comes in may be anybody's making,
 // so it is held to what the tools let in, and takes all that a file can have.
 import { HIRING_ASKS } from "../../shared/hiring";
+import { HAPPENED, MAX_HAPPENED } from "../../shared/progress";
 import { ID, MAX_BYTES as MAX_FILE, ROWS } from "./files";
 import { wrong, type Schema } from "./held";
-import { FIELDS, GITHUB, list, object, PROFILE_FIELDS, ROLE, SETTINGS, text, time, url, type HiringFile } from "./host";
+import { FIELDS, GITHUB, list, object, PROFILE_FIELDS, PROOF, ROLE, SETTINGS, text, time, url, type HiringFile } from "./host";
 import type { Head, One, Store } from "./store";
 
 /** The most one candidate's line has of characters: 40 files with 200,000 each, 50 messages and the rest, as JSON may write them. */
@@ -37,15 +38,17 @@ const CANDIDATE = object(
     links: list(FIELDS.links.items, 40),
     files: list(object({ name: text(300), type: text(200), size: { type: "integer", minimum: 0 }, mailId: text(500), attachment: ATTACHMENT, text: text(200_000) }, "name"), 40),
     profile: object({ ...PROFILE_FIELDS, at: AT }, "roles", "schools", "projects", "credentials", "at"),
-    summary: object({ text: summary, by: BY, at: AT }, "text", "by", "at"),
+    stopAt: AT,
+    summary: object({ text: summary, by: BY, at: AT, proof: PROOF }, "text", "by", "at"),
     stageAt: AT,
     stageBy: BY,
     screenRequestedAt: AT,
-    rejection: object({ requestedAt: AT, outbox: OUTBOX, at: AT, sentAt: AT }),
-    inviteAsked: object({ at: AT, to: text(500), subject: text(300), text: text(8000) }, "at", "to", "text"),
+    rejection: object({ requestedAt: AT, outbox: OUTBOX, at: AT, goesAt: AT, sentAt: AT }),
+    happened: list(object({ at: AT, what: { type: "string", enum: HAPPENED }, start: AT, end: AT, ref: text(200) }, "at", "what"), MAX_HAPPENED),
+    inviteAsked: object({ at: AT, to: text(500), subject: text(300), text: text(8000), standard: { type: "boolean" } }, "at", "to", "text"),
     inviteWords: object({ subject: text(300), text: text(8000) }, "text"),
     refused: object(Object.fromEntries(HIRING_ASKS.map((what) => [what, object({ why: text(200), at: AT }, "why", "at")]))),
-    interview: object({ outbox: OUTBOX, at: AT, sentAt: AT }, "outbox", "at"),
+    interview: object({ outbox: OUTBOX, at: AT, goesAt: AT, sentAt: AT }, "outbox", "at"),
     messages: list(object({ at: AT, from: { type: "string", enum: ["candidate", "person"] }, text: text(20_000), subject: text(500), mailId: text(500), link: url() }, "at", "from", "text"), 50),
     createdAt: AT,
     createdBy: BY,

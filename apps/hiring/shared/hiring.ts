@@ -1,6 +1,7 @@
 // What a candidate is, and the rules of the funnel they move through: New, Screened, Interviewing, Offer, or Rejected and
 // Archived. The file's store (backend/src/store.ts) and the page both read it. Nothing here sends anything.
 import { showMarks } from "alto-ui/hidden-marks";
+import type { Happened } from "./progress";
 
 /** Whether a person's name is there: something was given for it, and it isn't their mail address. */
 export const hasName = (name: string | undefined): name is string => !!name?.trim() && !name.includes("@");
@@ -128,22 +129,26 @@ export type Candidate = {
   /** Who they are at a glance (location, experience, roles, schools, projects, credentials), read from what they sent. */
   profile?: HiringProfile;
   /** The screening note: who they are, the signal, the fit. The agent writes it. */
-  summary?: { text: string; by: HiringActor; at: string };
+  summary?: { text: string; by: HiringActor; at: string; /** What makes them strong, in one line, and where it can be seen. */ proof?: { text: string; url?: string } };
   stage: HiringStage;
   stageAt: string;
   stageBy: HiringActor;
   /** When a person asked for a screening; cleared when the note lands. */
   screenRequestedAt?: string;
   /** When a person asked for a rejection, the Outbox item it was drafted in, and when it was sent (they're Rejected then). */
-  rejection?: { requestedAt?: string; outbox?: string; at?: string; sentAt?: string };
-  /** The invite a person wrote on the page, until it is in the Outbox. */
-  inviteAsked?: { at: string; to: string; subject?: string; text: string };
+  rejection?: { requestedAt?: string; outbox?: string; at?: string; /** When it goes out by itself, once it is approved. */ goesAt?: string; sentAt?: string };
+  /** When a person wanted what waits to go out to them, a no or an invite, stopped; until it is. */
+  stopAt?: string;
+  /** The invite a person asked for on the page, until it is in the Outbox. `standard`: in the file's own words, which they said yes to with that. Others are theirs, or changed. */
+  inviteAsked?: { at: string; to: string; subject?: string; text: string; standard?: true };
   /** The invite a person wrote last, once it isn't asked for any more: kept until one is sent, as it may not be filed, or be taken back. */
   inviteWords?: { subject?: string; text: string };
   /** What a person asked that couldn't be done, and why, until that is asked again or done. */
   refused?: Partial<Record<HiringAsk, { why: string; at: string }>>;
   /** The invite in the Outbox: its item there, and when it was sent. */
-  interview?: { outbox: string; at: string; sentAt?: string };
+  interview?: { outbox: string; at: string; /** When it goes out by itself. */ goesAt?: string; sentAt?: string };
+  /** What happened with them, by its time: where they stand comes from it (progress.ts). */
+  happened?: Happened[];
   /** Where the person and their agent talk about them: an address. */
   conversation?: string;
   notes?: string;
@@ -153,14 +158,14 @@ export type Candidate = {
 };
 
 /** What a person asks for with a candidate. */
-export const HIRING_ASKS = ["screen", "reject", "invite"] as const;
+export const HIRING_ASKS = ["screen", "reject", "invite", "stop"] as const;
 export type HiringAsk = (typeof HIRING_ASKS)[number];
 
 /** A candidate as the list has them, without what they wrote. `rev` is another one after each change. */
 export type Listed = Omit<Candidate, "messages" | "notes" | "inviteAsked" | "inviteWords"> & { inviteAskedAt?: string; rev: number };
 
-/** What is this file's own. `agent`: the agent's name. `links`: the job pages. `booking`: where an invited one picks a time. */
-export type HiringSettings = { agent?: string; links?: { label: string; url: string }[]; booking?: string; signature?: string };
+/** What is this file's own. `agent`: the agent's name. `links`: the job pages. `booking`: where an invited one picks a time. `calls`: the first and the second call; `invite`: the words that invite to it, after the greeting, and how the person signs. `offer`: what they get after it. `showOnly`: the page says where each stands and decides nothing. */
+export type HiringSettings = { agent?: string; links?: { label: string; url: string }[]; booking?: string; signature?: string; calls?: { name: string; minutes?: number; invite?: string }[]; offer?: string; showOnly?: boolean };
 
 const hostOf = (url: string) => {
   try {
@@ -187,6 +192,7 @@ const ASKS: readonly RegExp[] = [
   /\bjoin(?:ing)? (?:your|the) team\b/i,
   /\bopen to relocat/i,
   /\b(?:positions?|roles?) (?:and|or) internships?\b/i,
+  /\bhow I (?:could|can|might) (?:contribute|join|fit in|be (?:a )?part)\b/i,
 ];
 
 /** The sentence an ask is in (for chats, which have no subject), trimmed. */
@@ -264,8 +270,6 @@ export function mergeLinks(a: readonly HiringLink[], b: readonly HiringLink[]): 
   return out;
 }
 
-export const stageLabel = (s: HiringStage) => HIRING_STAGES.find((x) => x.id === s)?.label ?? s;
-
 /** A role's or bucket's title. */
 export function roleTitle(id: string, roles: readonly Pick<HiringRole, "id" | "title">[]) {
   return roles.find((r) => r.id === id)?.title ?? ROLE_BUCKETS.find((b) => b.id === id)?.title ?? id;
@@ -274,14 +278,16 @@ export function roleTitle(id: string, roles: readonly Pick<HiringRole, "id" | "t
 export const SOURCE_LABELS: Record<HiringSource, string> = { gmail: "Gmail", outlook: "Outlook", linkedin: "LinkedIn", beeper: "Chat", other: "Other" };
 
 /**
- * The invite to an intro call, written for the editor: the person changes it, then sends. `to`: how it reaches them;
- * empty where there is no mail, chat or address to reply to. `subject`: only of a mail.
+ * The invite to the call they come to (`second`: the second one), written for the editor: the person changes it, then
+ * sends. `to`: how it reaches them; empty where there is no mail, chat or address to reply to. `subject`: only of a mail.
  */
-export function interviewDraft(c: Pick<Candidate, "name" | "subject" | "aim" | "mailId" | "chatId" | "email">, { booking, signature }: HiringSettings) {
+export function interviewDraft(c: Pick<Candidate, "name" | "subject" | "aim" | "mailId" | "chatId" | "email">, { booking, signature, calls }: HiringSettings, second = false) {
+  const own = calls?.[second ? 1 : 0]?.invite;
   const when = booking ? `Pick any time that works for you here:\n${booking}` : "When would suit you?";
+  const words = second ? `Thanks for the call. I'd like to talk again. When would suit you?` : `Thanks for applying. Happy to do a quick 15-minute intro call. ${when}`;
   return {
     to: c.email ?? (c.mailId ? "their mail" : c.chatId ? "their chat" : ""),
     ...((c.mailId || (c.email && !c.chatId)) && { subject: `Re: ${(c.mailId && c.subject) || c.aim}` }),
-    text: `${greeting(c.name)}\n\nThanks for applying. Happy to do a quick 15-minute intro call. ${when}${signature ? `\n\n${signature}` : ""}`,
+    text: `${greeting(c.name)}\n\n${own ?? `${words}${signature ? `\n\n${signature}` : ""}`}`,
   };
 }

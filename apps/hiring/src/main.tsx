@@ -13,20 +13,36 @@ import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type Re
 import { useStatewire, type Statewire } from "statewire";
 import type { Commands, State } from "../backend/src/host";
 import { showApp } from "../../shared/show-app";
-import { candidateLabel, stageLabel, type HiringStage, type Listed } from "../shared/hiring";
+import { candidateLabel, type Listed } from "../shared/hiring";
+import { callsOf, offerWord, spotName, spotOf, withHappened, type Happened, type Spot } from "../shared/progress";
 import { CandidatePage } from "./candidate";
 import { List, type Filter } from "./list";
 import { agentOf } from "./parts";
+import type { Decide } from "./decide";
 import { useUndo, type Say } from "./undo";
 
 const TOAST_MS = 6000;
+/** As long as an invite can be taken back before it goes. */
+const UNDO_MS = 10_000;
 
-/** A move shows at once. */
+/** A move and a decision show at once. */
 function optimistic(draft: State, command: Statewire.Command<Commands>) {
-  if (command.method !== "stage") return;
-  const [key, stage] = command.params;
-  const c = draft.candidates.find((x) => x.key === key);
-  if (c) Object.assign(c, { stage, stageAt: new Date().toISOString(), stageBy: "person" });
+  const at = new Date().toISOString();
+  const c = draft.candidates.find((x) => x.key === command.params[0]);
+  if (!c) return;
+  const happens = (what: Happened["what"]) => (c.happened = withHappened(c.happened, [{ at, what }]));
+  if (command.method === "put") {
+    const [, spot] = command.params;
+    const call = spot === "first" || spot === "second";
+    Object.assign(c, { stage: call ? "interviewing" : spot === "screening" ? (c.summary ? "screened" : "new") : spot, stageAt: at, stageBy: "person" });
+    if (call && spotOf(c) !== spot) happens(spot);
+  } else if (command.method === "decide") {
+    const [, what] = command.params;
+    if (what === "offer") Object.assign(c, { stage: "offer", stageAt: at, stageBy: "person" });
+    else if (what === "next") (spotOf(c) === "first" && (happens("second"), (c.interview = undefined)), (c.inviteAskedAt = at));
+    else happens(what);
+  } else if (command.method === "askReject") c.rejection = { requestedAt: at };
+  else if (command.method === "askStop") c.stopAt = at;
 }
 
 /** Alto's shell moves the page with a popstate, a link and this page with a hashchange. */
@@ -46,19 +62,19 @@ const Alone = ({ children }: { children?: ReactNode }) => (
 function Hiring({ worker }: { worker: LiveWorker }) {
   const [transport] = useState(() => cloudTransport<State, Commands>(worker));
   const { state, commands, connection } = useStatewire<State | undefined, Commands>({ transport, optimistic });
-  const [filter, setFilter] = useState<Filter>({ stage: "open", role: null });
+  const [filter, setFilter] = useState<Filter>({ role: null });
   const [toasts, setToasts] = useState<Toast[]>([]);
   const top = useRef(0);
   const key = useAddress();
   // Whether this page opened the candidate: then the way back is the browser's.
   const pushed = useRef(false);
 
-  const say: Say = useCallback((text, action) => {
+  const say: Say = useCallback((text, action, ms = TOAST_MS) => {
     const toast = { id: Date.now() + Math.random(), text, ...(action && { action }) };
     setToasts([toast]);
-    setTimeout(() => setToasts((all) => all.filter((t) => t.id !== toast.id)), TOAST_MS);
+    setTimeout(() => setToasts((all) => all.filter((t) => t.id !== toast.id)), ms);
   }, []);
-  const undo = useUndo(worker.id, ({ key, from, to }) => commands.stage(key, to, from), say);
+  const undo = useUndo(worker.id, ({ key, from, to }) => commands.put(key, to, from), say);
 
   const open = (key: string) => {
     pushed.current = true;
@@ -69,14 +85,32 @@ function Hiring({ worker }: { worker: LiveWorker }) {
     else location.hash = "";
     pushed.current = false;
   };
-  const move = async (c: Listed, stage: HiringStage) => {
-    const from = c.stage;
-    if (stage === from) return;
+  const move = async (c: Listed, spot: Spot) => {
+    const from = spotOf(c);
+    if (spot === from) return;
     try {
-      await commands.stage(c.key, stage);
-      undo.moved(`${candidateLabel(c)} → ${stageLabel(stage)}`, { key: c.key, from, to: stage });
+      await commands.put(c.key, spot);
+      undo.moved(`${candidateLabel(c)} → ${spotName(spot, state!.settings)}`, { key: c.key, from, to: spot });
     } catch (e) {
       say(`Couldn't move ${candidateLabel(c)}. ${errorText(e)}`);
+    }
+  };
+  const decide: Decide = async (c, what) => {
+    const { settings } = state!;
+    const name = candidateLabel(c);
+    const from = spotOf(c);
+    const stop = (label: string) => ({ label, run: () => void decide(c, "stop") });
+    try {
+      await (what === "no" ? commands.askReject(c.key) : what === "stop" ? commands.askStop(c.key) : commands.decide(c.key, what));
+      if (what === "offer") return undo.moved(`${name} → ${offerWord(settings)}`, { key: c.key, from, to: "offer" });
+      if (what === "no") say(`No to ${name}. It doesn't go out at once`, stop("Stop it"));
+      else if (what === "next") say(`${name} is invited to ${callsOf(settings)[from === "screening" ? 0 : 1]!.name.toLowerCase()}`, stop("Undo"), UNDO_MS);
+      else if (what === "later") say(`${name} is back on top tomorrow`);
+      else if (what === "stop") say(`Stopped. Nothing goes out to ${name}`);
+      // None of these goes back with ⌘Z: what goes out has Stop, and the rest another press.
+      undo.did(name);
+    } catch (e) {
+      say(`That didn't work for ${name}. ${errorText(e)}`);
     }
   };
   const askRoles = async () => {
@@ -105,9 +139,9 @@ function Hiring({ worker }: { worker: LiveWorker }) {
   return (
     <>
       {shown ? (
-        <CandidatePage key={shown.key} c={shown} state={state} worker={worker} commands={commands} undo={undo} say={say} onBack={back} onMove={(c, stage) => void move(c, stage)} />
+        <CandidatePage key={shown.key} c={shown} state={state} worker={worker} commands={commands} undo={undo} say={say} onBack={back} onMove={(c, spot) => void move(c, spot)} decide={decide} />
       ) : (
-        <List state={state} filter={filter} setFilter={setFilter} top={top} ask={commands.github} onOpen={open} onRoles={() => void askRoles()} />
+        <List state={state} filter={filter} setFilter={setFilter} top={top} ask={commands.github} onOpen={open} decide={decide} onRoles={() => void askRoles()} />
       )}
       <Toasts connection={connection} toasts={toasts} onClose={(id) => setToasts((all) => all.filter((t) => t.id !== id))} />
     </>

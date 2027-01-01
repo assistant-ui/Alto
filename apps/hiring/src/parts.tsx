@@ -4,7 +4,7 @@ import { shortDay } from "alto-ui/by-day";
 import { cn } from "alto-ui/cn";
 import { useMinute } from "alto-ui/use-minute";
 import type { ReactNode } from "react";
-import { hasName, type Candidate, type HiringSettings, type HiringStage } from "../shared/hiring";
+import { hasName, type Candidate, type HiringSettings } from "../shared/hiring";
 
 export const day = (iso: string) => shortDay(Date.parse(iso));
 export function ago(iso: string, now: number) {
@@ -23,19 +23,6 @@ export function Minute({ children }: { children: (now: number) => ReactNode }) {
 /** The agent, as a sentence has it: by its name where the file has one. */
 export const agentOf = ({ agent }: HiringSettings) => agent ?? "your agent";
 export const first = (words: string, { agent }: HiringSettings) => (agent ? words : words[0]!.toUpperCase() + words.slice(1));
-
-const STAGE_DOT: Record<HiringStage, string> = {
-  new: "bg-sky-500",
-  screened: "bg-violet-500",
-  interviewing: "bg-amber-500",
-  offer: "bg-emerald-500",
-  rejected: "bg-foreground/25",
-  archived: "bg-foreground/15",
-};
-
-export function StageDot({ stage, className }: { stage: HiringStage; className?: string }) {
-  return <span aria-hidden className={cn("inline-block size-2 shrink-0 rounded-full", STAGE_DOT[stage] ?? "bg-foreground/20", className)} />;
-}
 
 export function SourceIcon({ c, className }: { c: Pick<Candidate, "source">; className?: string }) {
   const Icon = c.source === "linkedin" ? UserRound : c.source === "gmail" || c.source === "outlook" ? Mail : MessageSquare;
