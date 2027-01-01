@@ -600,9 +600,8 @@ export interface Person {
   web?: boolean;
 }
 export interface AuthAdapter {
-  verify(accessToken: string): Promise<Person | null>;
-  /** The person a request's Authorization names, Bearer or DPoP: a DPoP-bound token stands only with its proof. */
-  verifyRequest?(request: Request): Promise<Person | null>;
+  /** The person a request's Authorization names: a DPoP-bound token stands only with its proof. Accounts' unbound ones stand as a bearer. */
+  verifyRequest(request: Request): Promise<Person | null>;
   handle?(request: Request): Promise<Response | null>;
 }
 export interface AuthStore {
@@ -642,7 +641,7 @@ export interface Login {
   expiresAt: number;
 }
 export interface SingleUserAuth extends AuthAdapter {
-  verify(accessToken: string): Promise<(Person & { login: Login }) | null>;
+  /** `Authorization: DPoP` with its proof alone: every login is bound to its CLI's key. */
   verifyRequest(request: Request): Promise<(Person & { login: Login }) | null>;
   handle(request: Request): Promise<Response | null>;
   pending(userCode: string): Promise<{ deviceName?: string; app?: string; scopes?: AgentScope[]; expiresAt: number } | null>;
@@ -656,6 +655,7 @@ export declare function accountsAuth(config: { issuer: string; audience: string 
  * A host with one account's sign-in. It changes its store's logins one at a time within itself: make one for the store and keep it.
  * Kit 72: /device/token turns away a code nobody approved, a refresh token no login has and any other grant type before
  * it looks at the request's proof, so a host needs no check of its own in front.
+ * Kit 93: it gives a login only to a CLI that proves a key. One kept without a key has ended.
  */
 export declare function singleUserAuth(options: SingleUserOptions): SingleUserAuth;
 

@@ -70,15 +70,12 @@ export const UNCONFIRMED_OWNER = "This person's email address isn't confirmed. I
 export const UNCONFIRMED = "Confirm your email address first. Sign in again at https://alto-os.com and open the mail you get.";
 
 export interface AuthAdapter {
-  /** The person an access token names, or null for a token that isn't good here. */
-  verify(accessToken: string): Promise<Person | null>;
   /**
    * The person a request's `Authorization` names, `Bearer` or `DPoP`: a token bound to a DPoP key (`cnf.jkt`) stands
-   * only with a proof from that key for this very request, so a copied one is no use. An unbound token stands as a
-   * bearer, as old CLIs' logins are. The cloud verifies its sign-ins only this way (sharedVerify), and a personal host
-   * (singleUserAuth) its CLIs'.
+   * only with a proof from that key for this very request, so a copied one is no use. Accounts' unbound tokens stand as
+   * a bearer (accountsAuth); a personal host has none (singleUserAuth).
    */
-  verifyRequest?(request: Request): Promise<Person | null>;
+  verifyRequest(request: Request): Promise<Person | null>;
   /**
    * The provider's own routes (under /api/auth/): device login for CLIs, userinfo, keys. Null for a path that
    * isn't the provider's. A host whose routes are served elsewhere (the cloud's dashboard) leaves it out.
@@ -103,7 +100,7 @@ export async function proofKey(proof: string, method: string, urls: string[], no
 }
 
 /** assistant-ui accounts: access tokens for this host's audience, verified against accounts' key set. */
-export function accountsAuth(config: { issuer: string; audience: string | string[] }): RequestAdapter {
+export function accountsAuth(config: { issuer: string; audience: string | string[] }): AuthAdapter {
   const verifier = createVerifier({ ...config, dpopReplay });
   const person = (p: Principal | null): Person | null => {
     if (!p || p.kind !== "user" || p.actor) return null;
@@ -120,8 +117,6 @@ export function accountsAuth(config: { issuer: string; audience: string | string
     return person;
   };
   return {
-    // A bound token never stands on its own: verify refuses it.
-    verify: async (token) => person(await verifier.verify(token)),
     verifyRequest: async (request) => person(await verifier.verifyRequest(request)),
   };
 }
@@ -137,12 +132,10 @@ export class SignInUnavailable extends Error {}
  * and a verify that throws is tried once more on a new adapter, which replaces the shared one once it answered.
  * Throws SignInUnavailable when that fails too.
  */
-type RequestAdapter = AuthAdapter & Required<Pick<AuthAdapter, "verifyRequest">>;
-
-export function sharedVerify(make: () => RequestAdapter, onRetry?: (error: string) => void) {
-  let shared: RequestAdapter | undefined;
+export function sharedVerify(make: () => AuthAdapter, onRetry?: (error: string) => void) {
+  let shared: AuthAdapter | undefined;
   return async (request: Request, keep: (promise: Promise<unknown>) => void): Promise<Person | null> => {
-    const verify = (adapter: RequestAdapter) => {
+    const verify = (adapter: AuthAdapter) => {
       const verifying = adapter.verifyRequest(request);
       keep(verifying.catch(() => {}));
       return verifying;
@@ -212,11 +205,9 @@ export interface Login {
 
 export interface SingleUserAuth extends AuthAdapter {
   /**
-   * The person an access token names, with its login; null for a token that isn't good here, a login that ended, or a
-   * token bound to a key (only verifyRequest takes one, with its proof).
+   * The person a request's `Authorization: DPoP` names, with its login, its proof checked (AuthAdapter.verifyRequest): a
+   * CLI's request. Null for a token that isn't good here, or a login that ended.
    */
-  verify(accessToken: string): Promise<(Person & { login: Login }) | null>;
-  /** The person a request's `Authorization` names, with its login (AuthAdapter.verifyRequest): a CLI's request. */
   verifyRequest(request: Request): Promise<(Person & { login: Login }) | null>;
   handle(request: Request): Promise<Response | null>;
   /**
@@ -248,16 +239,14 @@ const oauthError = (status: number, error: string) => json({ error, error_descri
 type Grant = { agent: string; app: string } | { agent: string; scopes: AgentScope[] };
 type Device = { userCode: string; deviceName?: string; app?: string; scopes?: AgentScope[]; expiresAt: number; approved?: Grant };
 /**
- * A login as kept, with the key its tokens are bound to (`jkt`), if any, and its refresh tokens as hashes:
+ * A login as kept, with the key its tokens are bound to (`jkt`), and its refresh tokens as hashes:
  * `refresh`, the newest, issued when the one before it was presented; `was`, that one before, and since when: still
  * good, since nothing says yet that the answer with the newest arrived; `also`, more newest ones, each issued when
  * `was` came again; `spent`, the last few from before `was`, kept only to know one that comes back.
  * One kept before Dec 29, 2026 has `refresh` alone.
  */
-type Kept = Login & { refresh: string; jkt?: string; was?: { hash: string; at: number }; also?: string[]; spent?: string[] };
+type Kept = Login & { refresh: string; jkt: string; was?: { hash: string; at: number }; also?: string[]; spent?: string[] };
 const view = ({ refresh: _, jkt: __, was: ___, also: ____, spent: _____, ...login }: Kept): Login => login;
-/** How long a login without a key takes the refresh token before its newest: there the token alone is the sign-in. */
-const WAS_UNBOUND_MS = 2 * 60_000;
 /** The most newest refresh tokens a login has beside the first (`also`), and the most it remembers as spent. */
 const ALSO_MAX = 3;
 const SPENT_MAX = 8;
@@ -276,11 +265,9 @@ const SPENT_MAX = 8;
  * (typ at+jwt) for `origin`, ten minutes long, naming their login (`sid`), and good only while it lives; refresh
  * tokens rotate (rotate) and are kept as hashes. The same client code signs in against it as against accounts (aui-auth/cli
  * with issuer = app = the host's origin).
- * A CLI that sends a DPoP proof (RFC 9449) at /device/token gets its login bound to that key: its access tokens carry
+ * A CLI sends a DPoP proof (RFC 9449) at /device/token, and its login is bound to that key: its access tokens carry
  * `cnf.jkt` (`token_type: "DPoP"`) and stand only with a proof from the key for each request (verifyRequest), and its
- * refresh token is spent only with one. A CLI that sends none (aui-auth 0.3.0, before Dec 14, 2026) still gets an
- * unbound login, as a bearer. Remove that on Jan 14, 2027: refuse /device/token without a proof and a Bearer in
- * verifyRequest, and verify() goes with it; an unbound login then ends, and its CLI signs in again.
+ * refresh token is spent only with one. Without a proof there is no login.
  */
 export function singleUserAuth(options: SingleUserOptions): SingleUserAuth {
   const origin = new URL(options.origin).origin;
@@ -308,7 +295,8 @@ export function singleUserAuth(options: SingleUserOptions): SingleUserAuth {
 
   const live = <T extends { expiresAt: number }>(all: Record<string, T>) => Object.fromEntries(Object.entries(all).filter(([, v]) => v.expiresAt > now()));
   const devices = async () => live((await store.get<Record<string, Device>>("auth:devices")) ?? {});
-  const kept = async () => live((await store.get<Record<string, Kept>>("auth:logins")) ?? {});
+  /** The logins that live. One kept without a key, from before each had one, has ended: its CLI signs in again. */
+  const kept = async () => Object.fromEntries(Object.entries(live((await store.get<Record<string, Kept>>("auth:logins")) ?? {})).filter(([, l]) => l.jkt));
   // A change to the logins or device codes reads the whole map and writes it back, so changes take turns: else a
   // refresh that read the logins before a revoke wrote them writes the revoked login back.
   let turns: Promise<unknown> = Promise.resolve();
@@ -318,7 +306,7 @@ export function singleUserAuth(options: SingleUserOptions): SingleUserAuth {
     return done;
   };
 
-  async function accessToken(login: string, scopes: AgentScope[] = [], jkt?: string): Promise<string> {
+  async function accessToken(login: string, scopes: AgentScope[] = [], jkt: string): Promise<string> {
     const u = options.user;
     const payload = {
       iss: issuer,
@@ -330,7 +318,7 @@ export function singleUserAuth(options: SingleUserOptions): SingleUserAuth {
       sid: login,
       ...(cleanName(u.name) ? { name: cleanName(u.name) } : {}),
       ...(cleanImage(u.image) ? { picture: cleanImage(u.image) } : {}),
-      ...(jkt ? { cnf: { jkt } } : {}),
+      cnf: { jkt },
     };
     return (await signPlatformJwt(await key(), "at+jwt", payload, ACCESS_S, now())).token;
   }
@@ -351,7 +339,7 @@ export function singleUserAuth(options: SingleUserOptions): SingleUserAuth {
       return login;
     });
     if (login instanceof Response) return login;
-    return json({ access_token: await accessToken(login.id, login.scopes, login.jkt), refresh_token: refresh, token_type: login.jkt ? "DPoP" : "Bearer", expires_in: ACCESS_S });
+    return json({ access_token: await accessToken(login.id, login.scopes, login.jkt), refresh_token: refresh, token_type: "DPoP", expires_in: ACCESS_S });
   }
 
   /** Whether `hash` is one of the login's newest refresh tokens. */
@@ -364,15 +352,14 @@ export function singleUserAuth(options: SingleUserOptions): SingleUserAuth {
    * that the answer which carried the successor arrived (a host that restarts, a line that drops), so the one before
    * is taken again. All of it in one turn, and the answer only after the store took it.
    * - One of the newest (`refresh`, `also`): a new one for the login; the presented one becomes `was`, and the `was`
-   *   before it is spent. The login's days run from here, and only a newest one binds a login to a key.
+   *   before it is spent. The login's days run from here.
    * - `was`: one more newest beside those there, which stay good: another process of the same CLI may hold one. The
-   *   first that comes back decides. A login without a key takes `was` for WAS_UNBOUND_MS only.
-   * - One spent: refused. A login without a key ends with it, and no other login: there a spent token that comes back
-   *   is the one sign of a copy. A login with a key stays: only the device with the key can have sent it.
+   *   first that comes back decides.
+   * - One spent: refused, and the login stays: only the device with the key can have sent it.
    * - Any other: refused.
-   * A bound login's tokens are taken only with a proof from its key, whichever they are.
+   * They are taken only with a proof from the login's key, whichever they are.
    */
-  async function rotate(token: string, jkt: string | undefined) {
+  async function rotate(token: string, jkt: string) {
     const hash = await sha256B64(token);
     const refresh = randomId(32);
     const next = await sha256B64(refresh);
@@ -380,32 +367,26 @@ export function singleUserAuth(options: SingleUserOptions): SingleUserAuth {
       const all = await kept();
       const l = Object.values(all).find((l) => knows(l, hash));
       if (!l) return oauthError(400, "invalid_grant");
-      if (l.jkt && l.jkt !== jkt) return oauthError(400, "invalid_dpop_proof");
+      if (l.jkt !== jkt) return oauthError(400, "invalid_dpop_proof");
       let to: Kept;
       if (newest(l, hash)) {
         const spent = [...(l.spent ?? []), ...(l.was ? [l.was.hash] : [])].slice(-SPENT_MAX);
         const { also: _, ...rest } = l;
-        to = { ...rest, refresh: next, was: { hash, at: now() }, ...(spent.length ? { spent } : {}), used: now(), expiresAt: now() + REFRESH_S * 1000, ...(jkt ? { jkt } : {}) };
-      } else if (l.was?.hash === hash && (l.jkt || now() - l.was.at <= WAS_UNBOUND_MS)) {
+        to = { ...rest, refresh: next, was: { hash, at: now() }, ...(spent.length ? { spent } : {}), used: now(), expiresAt: now() + REFRESH_S * 1000 };
+      } else if (l.was?.hash === hash) {
         // The first newest is never dropped: its answer may have arrived. The later ones make room for each other.
         to = { ...l, also: [...(l.also ?? []), next].slice(-ALSO_MAX) };
-      } else {
-        if (!l.jkt) {
-          delete all[l.id];
-          await store.put("auth:logins", all);
-        }
-        return oauthError(400, "invalid_grant");
-      }
+      } else return oauthError(400, "invalid_grant");
       all[l.id] = to;
       await store.put("auth:logins", all);
       return to;
     });
     if (login instanceof Response) return login;
-    return json({ access_token: await accessToken(login.id, login.scopes, login.jkt), refresh_token: refresh, token_type: login.jkt ? "DPoP" : "Bearer", expires_in: ACCESS_S });
+    return json({ access_token: await accessToken(login.id, login.scopes, login.jkt), refresh_token: refresh, token_type: "DPoP", expires_in: ACCESS_S });
   }
 
-  /** The person a token names with its login, and the key it is bound to (`cnf.jkt`), if any. */
-  async function check(token: string): Promise<{ person: Person & { login: Login }; jkt?: string } | null> {
+  /** The person a token names with its login, and the key it is bound to (`cnf.jkt`). */
+  async function check(token: string): Promise<{ person: Person & { login: Login }; jkt: string } | null> {
     try {
       const t = now();
       const c = await verifyPlatformJwt(token, [await key()], "at+jwt", ACCESS_S, t);
@@ -415,31 +396,24 @@ export function singleUserAuth(options: SingleUserOptions): SingleUserAuth {
       const login = typeof c.sid === "string" && LOGIN_ID.test(c.sid) ? (await kept())[c.sid] : undefined;
       if (!login) return null;
       const jkt = (c.cnf as { jkt?: unknown } | undefined)?.jkt;
-      if (jkt !== undefined && (typeof jkt !== "string" || jkt !== login.jkt)) return null;
+      if (typeof jkt !== "string" || jkt !== login.jkt) return null;
       const u = options.user;
       const person = { id: u.id, ...(cleanName(u.name) ? { name: cleanName(u.name) } : {}), ...(cleanImage(u.image) ? { image: cleanImage(u.image) } : {}), login: view(login) };
-      return { person, ...(jkt ? { jkt } : {}) };
+      return { person, jkt };
     } catch {
       return null;
     }
   }
 
-  async function verify(token: string) {
-    const found = await check(token);
-    return found && !found.jkt ? found.person : null;
-  }
-
   async function verifyRequest(request: Request) {
-    const auth = /^(Bearer|DPoP)\s+(\S+)$/i.exec(request.headers.get("authorization") ?? "");
-    if (!auth) return null;
-    const found = await check(auth[2]!);
-    if (!found) return null;
-    if (auth[1]!.toLowerCase() === "bearer") return found.jkt ? null : found.person;
+    const token = /^DPoP\s+(\S+)$/i.exec(request.headers.get("authorization") ?? "")?.[1];
     const proof = request.headers.get("dpop");
-    if (!found.jkt || !proof || proof.includes(",")) return null;
+    if (!token || !proof || proof.includes(",")) return null;
+    const found = await check(token);
+    if (!found) return null;
     // The host's public origin, not the request's: a host behind a tunnel sees another.
     const at = `${origin}${new URL(request.url).pathname}`;
-    return (await proofKey(proof, request.method, [at], now(), { accessToken: auth[2]!, jkt: found.jkt })) ? found.person : null;
+    return (await proofKey(proof, request.method, [at], now(), { accessToken: token, jkt: found.jkt })) ? found.person : null;
   }
 
   const revoke = (id: string) =>
@@ -452,7 +426,6 @@ export function singleUserAuth(options: SingleUserOptions): SingleUserAuth {
     });
 
   return {
-    verify,
     verifyRequest,
     async pending(code) {
       const d = Object.values(await devices()).find((x) => x.userCode === code.trim().toUpperCase());
@@ -549,7 +522,7 @@ export function singleUserAuth(options: SingleUserOptions): SingleUserAuth {
         }
         // A proof binds the login to its key. aui-auth/cli signs it for accounts' token endpoint, which this one stands in for.
         const proof = request.headers.get("dpop");
-        const jkt = proof === null ? undefined : await proofKey(proof, "POST", [`${issuer}/oauth2/token`, `${issuer}/device/token`], now());
+        const jkt = proof === null ? null : await proofKey(proof, "POST", [`${issuer}/oauth2/token`, `${issuer}/device/token`], now());
         if (jkt === null) return oauthError(400, "invalid_dpop_proof");
         if (grant === DEVICE_GRANT) {
           const id = await sha256B64(form.get("device_code") ?? "");
@@ -561,7 +534,7 @@ export function singleUserAuth(options: SingleUserOptions): SingleUserAuth {
             if (!d.approved) return oauthError(400, "authorization_pending");
             delete all[id];
             await store.put("auth:devices", all);
-            return { id: randomId(12), ...d.approved, ...(d.deviceName ? { device: d.deviceName } : {}), at: now(), ...(jkt ? { jkt } : {}) };
+            return { id: randomId(12), ...d.approved, ...(d.deviceName ? { device: d.deviceName } : {}), at: now(), jkt };
           });
         }
         return rotate(form.get("refresh_token") ?? "", jkt);

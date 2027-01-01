@@ -10,7 +10,7 @@
  * A login with accounts is bound to a key made at login (DPoP, RFC 9449; its private half in `~/.config/aui/keys/`):
  * each request carries a proof signed for it (`deviceHeaders`), and the cloud refuses that token without one, so a
  * copied token alone is no sign-in. A personal host binds them the same way (its own provider:
- * singleUserAuth, from host kit 28). A login kept from before keys stays unbound until the next `login`.
+ * singleUserAuth, from host kit 28). An accounts login kept from before keys stays unbound until the next `login`; a personal host takes none without.
  * app tokens last an hour, so one is cached per inbox and replaced five minutes before it expires. The device access
  * token lasts ten minutes and is renewed with the refresh token, which rotates on every use; `guardRefresh` keeps a
  * renewal from ending a login it shouldn't.

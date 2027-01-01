@@ -141,7 +141,7 @@ export async function createAgents(o: { store: Store; dataDir: string; origin: s
    * as far as the proofs this host remembers, so a stranger can't fill that memory. A refresh token is the kit's to
    * judge the same way: it turns one no login has away before it looks at the proof.
    */
-  async function refused(form: URLSearchParams, proof: boolean): Promise<string | undefined> {
+  async function refused(form: URLSearchParams): Promise<string | undefined> {
     if (form.get("grant_type") === DEVICE_GRANT) {
       const deviceCode = form.get("device_code") ?? "";
       const claim = approved.get(await sha256(deviceCode));
@@ -151,8 +151,7 @@ export async function createAgents(o: { store: Store; dataDir: string; origin: s
       if (claim.until <= now()) return "expired_token";
       form.set("device_code", code);
     }
-    // singleUserAuth still takes a CLI from before logins had keys. This host never had one.
-    return proof ? undefined : "invalid_dpop_proof";
+    return undefined;
   }
 
   /** /api/auth/*: the device sign-in and who a login is (singleUserAuth), for an app login only. */
@@ -166,7 +165,7 @@ export async function createAgents(o: { store: Store; dataDir: string; origin: s
       const { pathname } = new URL(request.url);
       if (pathname === "/api/auth/device/code") return ask(form);
       const proof = request.headers.get("dpop");
-      const why = pathname === "/api/auth/device/token" ? await refused(form, proof !== null) : undefined;
+      const why = pathname === "/api/auth/device/token" ? await refused(form) : undefined;
       if (why) return oauthError(why);
       asked = new Request(request.url, { method: "POST", headers: proof === null ? {} : { dpop: proof }, body: form });
     }
