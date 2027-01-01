@@ -2,7 +2,7 @@ import type { Sql } from "@alto-os/sdk/statewire";
 import { Once } from "alto-ui/once-host";
 import { z } from "zod";
 import { pack, unpack, type Snapshot } from "../../shared/snapshot";
-import { apply, blank, readDesign, uid, type Design, type Op } from "../../shared/model";
+import { apply, blank, edited, readDesign, uid, type Design, type Op } from "../../shared/model";
 
 const name = z.string().trim().min(1).max(100);
 const pageEdit = z.discriminatedUnion("type", [
@@ -123,9 +123,8 @@ export class Store {
   private change(pages: Sheet[], page: Sheet, changes: Exclude<Change, string>) {
     const index = pages.indexOf(page);
     if (Array.isArray(changes)) {
-      const doc = this.page(page);
-      const next = apply(doc, changes);
-      if (JSON.stringify(next) === JSON.stringify(readDesign(doc))) return;
+      const next = edited(this.page(page), changes);
+      if (!next) return;
       page.slot = this.write(next);
       const shared = changes.filter((op) => op.type === "token" || op.type === "font");
       if (shared.length) for (const other of pages) {

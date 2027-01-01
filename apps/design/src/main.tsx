@@ -30,7 +30,7 @@ import { snapshot } from "./capture";
 import { fontRules } from "../shared/output";
 import { importPicture } from "./pictures";
 import { Editor } from "./editor";
-import { apply, checkSize, drawing, layers, readDesign, shownText, uid, type Design, type Op } from "../shared/model";
+import { checkSize, drawing, edited, layers, readDesign, shownText, uid, type Design, type Op } from "../shared/model";
 import { openFound, type Opened } from "../../shared/open-file";
 import { showOpened } from "../../shared/show-app";
 
@@ -44,7 +44,10 @@ function optimistic(state: Wire, command: Statewire.Command<Commands>, current?:
     : current?.slot === state.pages.find((p) => p.id === page)?.slot ? current?.doc : undefined;
   if (!doc) return;
   try {
-    state.preview = { page, doc: apply(doc, changes) };
+    const next = edited(doc, changes);
+    // The file keeps its revision for it (store.ts): counted up here, what starts before the answer would be refused.
+    if (!next) return;
+    state.preview = { page, doc: next };
     state.revision++;
     state.drawing = generated ? { page, ...drawing(request, changes) } : null;
   } catch {
