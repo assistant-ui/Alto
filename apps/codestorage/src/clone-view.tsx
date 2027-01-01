@@ -144,6 +144,16 @@ const Code_ = ({ children, label }: { children: ReactNode; label?: string }) => 
   </code>
 );
 
+/** A list that wasn't read is not an empty one. */
+const Unread = ({ children }: { children: string }) => (
+  <div role="alert" className="flex flex-wrap items-center gap-2">
+    <p className={NOTE}>{children}</p>
+    <Button variant="secondary" size="sm" onClick={() => void render()}>
+      Try again
+    </Button>
+  </div>
+);
+
 export async function cloneView(): Promise<ReactNode> {
   const title = <h2 className={PAGE_TITLE}>Clone with git</h2>;
   const bundleHint = (
@@ -173,10 +183,10 @@ export async function cloneView(): Promise<ReactNode> {
         </Box>
       </section>
     );
-  const [refs, tokens] = await Promise.all([server.refs(), server.tokens().catch(() => [] as GitToken[]), readOpenWeb()]);
+  const [refs, tokens] = await Promise.all([server.refs(), server.tokens().catch(() => undefined), readOpenWeb()]);
   // The owner also sees everyone else's tokens, by name, to revoke a person's all at once.
   const isOwner = refs.role === "owner";
-  const [people, profiles] = await Promise.all([isOwner ? server.peoplesTokens().catch(() => []) : [], isOwner && worker ? worker.profiles().catch(() => []) : []]);
+  const [people, profiles] = await Promise.all([isOwner ? server.peoplesTokens().catch(() => undefined) : [], isOwner && worker ? worker.profiles().catch(() => []) : []]);
   const nameOf = (user: string) => profiles.find((p) => p.id === user)?.name ?? "Someone";
   const url = cloneUrl();
   return (
@@ -249,7 +259,9 @@ export async function cloneView(): Promise<ReactNode> {
         </Button>
       </form>
       <FreshTokens />
-      {tokens.length ? (
+      {!tokens ? (
+        <Unread>Your tokens couldn't be read.</Unread>
+      ) : tokens.length ? (
         <ul aria-label="Git access tokens" className={cn(BOX, LIST)}>
           {tokens.map((t) => (
             <li key={t.id} className={ITEM}>
@@ -281,7 +293,13 @@ export async function cloneView(): Promise<ReactNode> {
       ) : (
         <p className={NOTE}>No tokens yet.</p>
       )}
-      {people.length > 0 && (
+      {!people && (
+        <>
+          <h3 className="mt-2 text-title">Other people's tokens</h3>
+          <Unread>Other people's tokens couldn't be read.</Unread>
+        </>
+      )}
+      {people && people.length > 0 && (
         <>
           <h3 className="mt-2 text-title">Other people's tokens</h3>
           <ul aria-label="Other people's tokens" className={cn(BOX, LIST)}>
