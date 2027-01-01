@@ -6,7 +6,8 @@ import type { Sending } from "./ask-first";
 import { clockRange, dayLabel, titleOf, whenOf } from "./parts";
 import type { CalendarInfo } from "./use-calendar";
 
-type Act = { do: "create"; make: NewEvent } | { do: "change"; to: Change } | { do: "answer"; answer: Answer; off: boolean } | { do: "remove" };
+/** `before`: how a new one was asked for already, with no answer. */
+type Act = { do: "create"; make: NewEvent; before: NewEvent[] } | { do: "change"; to: Change } | { do: "answer"; answer: Answer; off: boolean } | { do: "remove" };
 /** `event`: as it was seen; a new one, as it will be. `series`: that is the whole of it, and `one` the occurrence the person had before them; `single`: what was asked for, of that one. `form`: it comes from the panel's form, which keeps what was typed until it is done. */
 export type Plan = { calendar: CalendarInfo; event: CalendarEvent; series?: { one: CalendarEvent }; single?: Plan; form?: true; act: Act };
 

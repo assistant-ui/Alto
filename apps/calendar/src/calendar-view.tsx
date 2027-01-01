@@ -15,7 +15,7 @@ import { Badge, Bar, Confirm, IconButton, Item, Line, Menu, Notice, ScrollFade, 
 import { Toasts } from "alto-ui/kit/toasts";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ProblemButton } from "../../shared/problem-button";
-import type { Answer, CalendarEvent, SignedIn } from "../backend/src/index";
+import type { Answer, CalendarEvent, NewEvent, SignedIn } from "../backend/src/index";
 import { Agenda } from "./agenda";
 import { AllowChanges, useAllowed } from "./allow-changes";
 import { AskSend, AskWhich } from "./ask-first";
@@ -77,8 +77,8 @@ const typing = (e: KeyboardEvent) => !!(e.target as Element | null)?.closest?.("
 /** A menu or the month is open over the calendar, and has its own keys. */
 const overlaid = () => !!document.querySelector('[role="menu"], [role="dialog"], [role="alertdialog"]');
 
-/** The panel's form: a new event, by its own id, or the one that is changed, as the form opened on it, and as it is `now` where it changed meanwhile. `sentTo`: the calendar a new one may be in already, as no answer came. */
-type Writing = { id: string; event?: CalendarEvent; now?: CalendarEvent; sentTo?: CalendarInfo };
+/** The panel's form: a new event, by its own id, or the one that is changed, as the form opened on it, and as it is `now` where it changed meanwhile. `sent`: how a new one was asked for, and in which calendar, where no answer came: it may be there. */
+type Writing = { id: string; event?: CalendarEvent; now?: CalendarEvent; sent?: { calendar: CalendarInfo; asked: NewEvent[] } };
 
 export function CalendarView({ worker, accounts, onAccount }: { worker: LiveWorker; accounts: SignedIn[]; onAccount: () => void }) {
   const zone = deviceZone();
@@ -241,7 +241,8 @@ export function CalendarView({ worker, accounts, onAccount }: { worker: LiveWork
       // What was typed stays, and goes on what the event is now.
       if (now && !plan.series && writing?.event) setWriting({ ...writing, now });
       // Asked for again in another calendar, there would be two.
-      if (outcome.not === "unclear" && writing && !writing.event) setWriting({ ...writing, sentTo: plan.calendar });
+      if (outcome.not === "unclear" && plan.act.do === "create" && writing) setWriting({ ...writing, sent: { calendar: plan.calendar, asked: [...plan.act.before, plan.act.make] } });
+      if (plan.act.do === "create") return setProblem(outcome.text);
       return setProblem(now ? `${outcome.text} It is now ${inShort(now, zone)}. Save again to put your changes on it.` : outcome.text);
     }
     // The same once more: a series is read again first, and whoever is on it now is asked about again.
@@ -276,7 +277,7 @@ export function CalendarView({ worker, accounts, onAccount }: { worker: LiveWork
     // Who makes it is no guest of theirs.
     const guests = typed.guests.filter((g) => g !== calendar.account.toLowerCase());
     const make = { id: writing!.id, summary, ...time, guests, ...(zone && { timeZone: zone }), ...(location && { location }), ...(description && { description }) };
-    propose({ calendar, event: { id: make.id, calendar: calendar.key, summary: summary || "(No title)", ...time, location: location || undefined, attendees: guests.map((email) => ({ email, response: "none" })) }, form: true, act: { do: "create", make } });
+    propose({ calendar, event: { id: make.id, calendar: calendar.key, summary: summary || "(No title)", ...time, location: location || undefined, attendees: guests.map((email) => ({ email, response: "none" })) }, form: true, act: { do: "create", make, before: writing!.sent?.asked ?? [] } });
   };
 
   const onKey = useRef<(e: KeyboardEvent) => void>(undefined);
@@ -433,7 +434,7 @@ export function CalendarView({ worker, accounts, onAccount }: { worker: LiveWork
             span={writing.event ? undefined : draft}
             allDay={draft?.allDay}
             zone={zone}
-            calendars={writing.event ? undefined : writing.sentTo ? [writing.sentTo] : shownInReach.length ? shownInReach : inReach}
+            calendars={writing.event ? undefined : writing.sent ? [writing.sent.calendar] : shownInReach.length ? shownInReach : inReach}
             busy={busy}
             problem={problem}
             onSpan={(span, allDay) => setDraft({ ...span, allDay, ...(writing.event && { title: titleOf(writing.event), hue: hues.get(writing.event.calendar) }) })}

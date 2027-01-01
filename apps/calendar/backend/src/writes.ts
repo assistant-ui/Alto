@@ -21,10 +21,11 @@ export type Outcome = { event: CalendarEvent | null } | { not: "changed"; event:
 
 export interface CalendarWriter {
   /**
-   * Makes an event. One with its id may be there, from an asking whose answer never came: then that one becomes what is
-   * asked for now (isAs), with the guests said yes to. Where somebody was invited who no longer is, it stays, which is said.
+   * Makes an event. One with its id may be there, from an asking whose answer never came (`before`: each of those). Is it
+   * still as one of them asked, it becomes what is asked for now, with the guests said yes to; changed since, or with somebody
+   * invited who no longer is, it stays, which is said.
    */
-  create(account: GoogleAccount, calendar: string, event: NewEvent, tell: string[]): Promise<Outcome>;
+  create(account: GoogleAccount, calendar: string, event: NewEvent, tell: string[], before: NewEvent[]): Promise<Outcome>;
   change(account: GoogleAccount, calendar: string, seen: CalendarEvent, change: Change, tell: string[]): Promise<Outcome>;
   /** An event as it is now: a whole series, say, by its own id, with everybody on any of it (`alsoOn`). */
   event(account: GoogleAccount, calendar: string, id: string): Promise<Outcome>;
@@ -101,6 +102,11 @@ export function checkNew(e: NewEvent): NewEvent {
   // What Google takes of ids that aren't its own.
   if (typeof e.id !== "string" || !/^[a-v0-9]{16,64}$/.test(e.id) || typeof e.summary !== "string") throw new GoogleError("invalid", "This isn’t an event.");
   return { ...e, guests: addresses(e.guests ?? []) };
+}
+
+export function checkBefore(value: unknown): NewEvent[] {
+  if (!Array.isArray(value) || value.length > 50) throw new GoogleError("invalid", "This isn’t an event.");
+  return value.map(checkNew);
 }
 
 export function checkChange(c: Change): Change {

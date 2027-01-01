@@ -17,7 +17,7 @@ import { GoogleError, type GoogleAccount, type OAuthHost } from "../../../shared
 import { Accounts, type SignedIn } from "./accounts";
 import { findInvite, listCalendars, listDay, listEvents, type CalendarEvent, type CalendarName, type InviteDay } from "./google";
 import { googleWriter } from "./google-writes";
-import { addresses, checkAnswer, checkChange, checkNew, type Change, type NewEvent, type Outcome } from "./writes";
+import { addresses, checkAnswer, checkBefore, checkChange, checkNew, type Change, type NewEvent, type Outcome } from "./writes";
 import { ownerInApp, ownerMayLook, type Caller } from "../../../shared/owner-in-app";
 
 export type { SignedIn } from "./accounts";
@@ -80,9 +80,9 @@ export class Calendar extends DurableObject {
     return this.#read(account, (google) => listEvents(google, from, to, calendar));
   }
 
-  /** Makes an event on `calendar` of the account `address`. `tell`: the guests, who the person was asked about. */
-  async create(address: unknown, calendar: string, event: NewEvent, tell: unknown): Promise<Outcome> {
-    return this.#change(address, (google) => googleWriter.create(google, calendar, checkNew(event), addresses(tell)));
+  /** Makes an event on `calendar` of the account `address`. `tell`: the guests, who the person was asked about. `before`: how it was asked for already, with no answer. */
+  async create(address: unknown, calendar: string, event: NewEvent, tell: unknown, before: unknown = []): Promise<Outcome> {
+    return this.#change(address, (google) => googleWriter.create(google, calendar, checkNew(event), addresses(tell), checkBefore(before)));
   }
 
   /** Changes an event, while it still is what was `seen`. */

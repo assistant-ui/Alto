@@ -106,7 +106,7 @@ async function whileSeen(account: GoogleAccount, calendar: string, seen: Calenda
 }
 
 export const googleWriter: CalendarWriter = {
-  create: (account, calendar, e, tell) =>
+  create: (account, calendar, e, tell, before) =>
     outcome(async () => {
       checkTold(e.guests ?? [], tell);
       const body = {
@@ -125,7 +125,9 @@ export const googleWriter: CalendarWriter = {
         const path = eventPath(calendar, e.id);
         const raw = await read(account, path);
         const now = toEvent(raw, calendar, true);
-        if (isAs(now, e)) return { event: now };
+        const plain = !!now.mine && !raw.recurrence;
+        if (plain && isAs(now, e)) return { event: now };
+        if (!plain || !before.some((asked) => isAs(now, asked))) return { not: "changed", event: now, text: "This event was saved before, and changed since. Close this form and change it in the calendar." };
         const gone = guestsOf(now).filter((guest) => !tell.includes(guest));
         if (gone.length) throw new GoogleError("refused", `This event was saved before, and ${gone.join(", ")} invited to it. Close this form and change it in the calendar.`);
         const had = (Array.isArray(raw.attendees) ? raw.attendees : []) as GoogleEvent[];

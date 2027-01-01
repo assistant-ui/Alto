@@ -71,8 +71,8 @@ export function useChanges(worker: LiveWorker, { draw, readAgain }: Pick<ReturnT
     run(calendar, seen.id, whole ? undefined : changedTo(seen, to), call("change", calendar, seen, to, tell), (event) => ({ label, ...(!tell.length && event && { undo: () => change(calendar, event, opposite(seen, to), [], label, whole) }) }));
   const remove = (calendar: CalendarInfo, seen: CalendarEvent, tell: string[], label: string, whole = false): Promise<Made> =>
     run(calendar, seen.id, whole ? undefined : null, call("remove", calendar, seen, tell), () => ({ label, ...(!tell.length && { undo: () => restore(calendar, seen, label, whole) }) }));
-  const create = async (calendar: CalendarInfo, event: NewEvent, tell: string[], label: string): Promise<Made> => {
-    const outcome = await ask("create", calendar, event, tell);
+  const create = async (calendar: CalendarInfo, event: NewEvent, tell: string[], label: string, before: NewEvent[] = []): Promise<Made> => {
+    const outcome = await ask("create", calendar, event, tell, before);
     const made = "not" in outcome ? null : outcome.event;
     if (!made) return { outcome };
     draw(calendar, made.id, made)(made);
@@ -98,7 +98,7 @@ export function useChanges(worker: LiveWorker, { draw, readAgain }: Pick<ReturnT
   const carryOut = (plan: Plan, tell: string[]): Promise<Made> => {
     const { calendar, event, act, series } = plan;
     const [label] = wordsOf(plan, null);
-    if (act.do === "create") return create(calendar, act.make, tell, label);
+    if (act.do === "create") return create(calendar, act.make, tell, label, act.before);
     if (act.do === "change") return change(calendar, event, act.to, tell, label, !!series);
     if (act.do === "remove") return remove(calendar, event, tell, label, !!series);
     return answer(calendar, event, act.answer, act.off, tell, !!series, (over) => wordsOf(plan, over)[0]);
