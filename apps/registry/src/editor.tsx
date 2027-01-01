@@ -85,7 +85,7 @@ export function Editor({ component: opened, icon, components, commands, once, co
   const dark = useDark();
   const [component, setComponent] = useState(opened);
   const now = component && components.find((c) => c.id === component.id);
-  const key = `registry:edit:${file}:${component?.id ?? (icon ? "icon" : "new")}`;
+  const key = `registry:edit:${file}:${component?.id ?? "new"}`;
   const [kept] = useState(() => ownKept({ left() {}, known: () => bring.current() }));
   type Kept = { base: Draft & { version: number }; draft: Draft };
   const [left] = useState(() => kept.kept<Kept>(key));
