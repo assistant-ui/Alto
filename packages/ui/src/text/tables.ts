@@ -243,7 +243,7 @@ export function withIdsIn<B extends MaybeTable>(put: B[], from: B[], there: Read
   /** `b` with the ids its lines had in the table `was`, if the two are tables and it came without. */
   const carry = (b: B, was: B | undefined, beside?: B): B => {
     const [rows, before] = [rowsOf(b), was && rowsOf(was)];
-    return rows && before && !idsFor(rows, b.ids) ? { ...b, ids: carriedIds(rows, { rows: before, ids: was.ids! }, beside?.ids) } : withIds(b, rowsOf);
+    return rows && before && !idsFor(rows, b.ids) ? { ...b, ids: carriedIds(rows, { rows: before, ids: was!.ids! }, beside?.ids) } : withIds(b, rowsOf);
   };
   const was = new Map(from.map((b) => [b.id, carry(b, now(b.id))]));
   return { put: put.map((b) => carry(b, was.get(b.id) ?? now(b.id), now(b.id))), from: [...was.values()] };
