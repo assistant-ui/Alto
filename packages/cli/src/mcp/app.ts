@@ -342,8 +342,8 @@ export const keptOfRoot = (endpoint: string): { names: string[]; files: { name: 
   names: namesOf((readJson<{ tools?: Tool[] }>(cacheFile(endpoint), {}).tools ?? []).find((t) => typeof t._meta?.["alto/files"] === "string")),
   files: readJson<{ files?: { name: string; url: string }[] }>(cacheFile(`${endpoint}#files`), {}).files ?? [],
 });
-/** Lets go of the files kept for a root, after its list changed. */
-export const forgetFiles = (endpoint: string): void => rmSync(cacheFile(`${endpoint}#files`), { force: true });
+/** Keeps what is known of a root's files, as old: the root is asked before they are next used, and if it is away they still stand. */
+export const keepFiles = (endpoint: string, files: { name: string; url: string }[]): void => writeJson(cacheFile(`${endpoint}#files`), { at: 0, files });
 /** Whether `named` is the root: one of its names, and no file's. A file of that name comes first, so `files` is every one known. */
 export function namesRoot(named: string, names: readonly string[], files: readonly string[]): boolean {
   const same = (n: string) => n.toUpperCase() === named.toUpperCase();

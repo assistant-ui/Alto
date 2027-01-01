@@ -12,7 +12,7 @@ import { Refused, refusedByCaller, type OnWait } from "./client.ts";
 import type { BoardEntry } from "./config.ts";
 import { identityOf } from "./identity.ts";
 import { causeMessage } from "./printable.ts";
-import { forgetFiles, keptOfRoot, namesRoot } from "./mcp/app.ts";
+import { keepFiles, keptOfRoot, namesRoot } from "./mcp/app.ts";
 import { shellWord } from "./shell.ts";
 import { INBOX } from "./text.ts";
 import { personalTriage } from "./triage.ts";
@@ -23,10 +23,12 @@ export const NO_WORKSPACE = `No workspace of yours is attached here. Run: ${cmd(
 
 const endpointOf = (workspace: BoardEntry) => `${workspace.url.replace(/\/+$/, "")}/mcp`;
 const keptOf = (workspace: BoardEntry) => keptOfRoot(endpointOf(workspace));
-/** The workspace's links changed here: they are read again before they are next used. */
-export function forgetLinks(): void {
+/** The links a workspace answered with (`links`), kept for clashOf until they are read as a command's files. */
+export const keepLinks = (workspace: BoardEntry, links: readonly { prefix: string; url: string }[]): void => keepFiles(endpointOf(workspace), links.filter((l) => URL.canParse(l.url)).map((l) => ({ name: l.prefix, url: l.url })));
+/** The workspace's link of `prefix` changed here: it goes from those kept, and all are read again before they are next used. */
+export function forgetLink(prefix: string): void {
   const workspace = personalTriage();
-  if (workspace) forgetFiles(endpointOf(workspace));
+  if (workspace) keepFiles(endpointOf(workspace), keptOf(workspace).files.filter((f) => f.name.toUpperCase() !== prefix));
 }
 
 /** What is said, and nothing sent, where a prefix is one inbox attached here (`here`) and another the workspace links. */

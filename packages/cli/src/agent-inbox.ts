@@ -6,9 +6,10 @@
  * Every line is this CLI's own: an item's id, its task's key and a command made here, never an inbox's words (an item's
  * `text`) as an instruction.
  */
+import { Usage } from "./args.ts";
 import { cmd } from "./edition.ts";
 import type { Attached } from "./boards.ts";
-import { Refused, type InboxItem } from "./client.ts";
+import type { InboxItem } from "./client.ts";
 import { TASK_KEY_PATTERN } from "./protocol.ts";
 import { printable } from "./printable.ts";
 import { clip } from "./text.ts";
@@ -96,16 +97,15 @@ export async function stoppedWith(found: readonly Found[]): Promise<void> {
   await Promise.allSettled([...byBoard].map(([board, ids]) => board.client.inboxWrite({ stopped: ids })));
 }
 
-/** `alto dismiss <item> '<why>'`: on the inbox it waits on; undefined when none has it. */
+/**
+ * `alto dismiss <item> '<why>'`: on the inbox that lists it for this agent, asked first, so the why goes to no other;
+ * undefined when none does. Two that list it: refused.
+ */
 export async function dismiss(boards: readonly Attached[], id: string, why: string): Promise<Attached | undefined> {
-  for (const board of boards) {
-    try {
-      await board.client.inboxWrite({ dismiss: { id, why } });
-      return board;
-    } catch (error) {
-      if (error instanceof Refused && (error.code === "not_found" || error.status === 404)) continue;
-      throw error;
-    }
-  }
-  return undefined;
+  const { found, more, unread } = await inboxOf(boards);
+  const have = found.filter((f) => f.item.id === id);
+  if (have.length > 1) throw new Usage(`${have.map((f) => f.board.prefix).join(" and ")} both list ${id}, so nothing was sent. Handle it on its task instead:\n${have.map(itemLine).join("\n")}`);
+  if (!have.length && (unread.length || more)) throw new Error(`${id} isn't among the items your inboxes list, so nothing was sent.${more ? ` ${more} more wait that they don't list yet: handle the listed ones first.` : ""}${unread.map((u) => ` ${u.board} couldn't be read: ${unreadWhy(u)}`).join("")}`);
+  await have[0]?.board.client.inboxWrite({ dismiss: { id, why } });
+  return have[0]?.board;
 }

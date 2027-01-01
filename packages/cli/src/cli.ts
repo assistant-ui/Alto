@@ -29,7 +29,7 @@ import { TRIAGE_LANE, triageClient, personalTriage, savePersonalTriage } from ".
 import { WorkspaceClient, actorOfUrl, findWorkspace, sameInbox, workspaceText, type WorkspaceInfo } from "./workspace.ts";
 import { SESSION_ID, STAYS_IN_SESSION, sessionText, severalOpen, type OpenSession, type Session, type SessionMessage, type SessionView } from "./session.ts";
 import { findAttachment } from "./attachment.ts";
-import { NO_WORKSPACE, forgetLinks, isWorkspaceName, namesWorkspace, said } from "./places.ts";
+import { NO_WORKSPACE, forgetLink, keepLinks, isWorkspaceName, namesWorkspace, said } from "./places.ts";
 import { readSecret, redact, redactedText } from "./redact.ts";
 import { TASK_KEY_PATTERN, type Agent, type Conversation, type DocumentResponse, type LogEntry, type Message, type Step, type Task } from "./protocol.ts";
 import { DEFAULT_ROUTING, ROUTING_TEMPLATES } from "./routing.ts";
@@ -537,6 +537,7 @@ async function attachOwnWorkspace(io: Out, board: BoardEntry): Promise<void> {
   }
   if (info.kind !== "workspace") return;
   savePersonalTriage(entry);
+  keepLinks(entry, info.boards);
   const here = boards();
   const others = info.boards.filter((b) => !here[b.prefix]).map((b) => b.prefix);
   io.out(`Attached your workspace too: your sessions reach your agent.${others.length ? ` It also links ${others.join(", ")}: ${cmd("workspace")} attach attaches ${others.length === 1 ? "it" : "them"}.` : ""}`);
@@ -579,6 +580,7 @@ async function workspaceCommand(io: Out, args: Args): Promise<number> {
     }
     if (info.kind !== "workspace") throw notWorkspace();
     savePersonalTriage(entry);
+    keepLinks(entry, info.boards);
     io.out("Attached your workspace.");
     // Its inboxes: each attached here unless it is already, one failing doesn't stop the others.
     let failed = 0;
@@ -618,7 +620,7 @@ async function workspaceCommand(io: Out, args: Args): Promise<number> {
     const prefix = need(rest[0], "an inbox's prefix").toUpperCase();
     if (sub === "unlink") {
       const { changed } = await client.workspaceCommand("workspace.unlink", { prefix });
-      forgetLinks();
+      forgetLink(prefix);
       print(io, args, { ok: true, changed }, () => (changed ? `${prefix} is out of your workspace (its tasks stay where they are).` : `${prefix} wasn't in your workspace.`));
       return 0;
     }
@@ -627,7 +629,7 @@ async function workspaceCommand(io: Out, args: Args): Promise<number> {
     const actor = actorOfUrl(board.url);
     // Its prefix, URL and actor: the name is the inbox's own (apps/inbox/src/actor/workspace.ts LinkedBoard).
     const { changed, board: linked } = await client.workspaceCommand("workspace.link", { prefix, url: board.url.replace(/\/+$/, ""), ...(actor && { actor }) });
-    forgetLinks();
+    forgetLink(prefix);
     print(io, args, { ok: true, changed, board: linked }, () => (changed ? `Linked ${board.name} (${prefix}) into your workspace.` : `${board.name} (${prefix}) is in your workspace already.`));
     return 0;
   }
