@@ -4,8 +4,9 @@
 //   The CLI (cli/tracelake.ts), on the file's CLI URL with the Alto CLI's sign-in:
 //     GET  /api/files?machine=<m>                 what the file holds from that machine: { files: Held[], dropped,
 //                                                 stored, blobs }; dropped: its deleted sessions ({ agent, session })
-//     POST /api/append?machine&agent&path&offset  one zstd frame of a file's bytes past `offset` (owner, editor);
-//                                                 answers { size }; 409 { size } when offset isn't what is held;
+//     POST /api/append?machine&agent&path&offset&upload  one zstd frame of a file's bytes past `offset` (owner, editor);
+//                                                 upload only for whole files. Answers { size }. A 409 means a
+//                                                 superseded upload or a different offset ({ size }).
 //                                                 403 not-yours when another member imports that machine; 410
 //                                                 dropped when its session was deleted (the CLI skips it)
 //   The page:
@@ -92,7 +93,7 @@ export class Tracelake extends DurableObject<Env> {
         if (request.method === "DELETE") return json(await this.#store.drop(this.#blobs, q("machine"), q("agent"), q("session"), by));
         const body = new Uint8Array(await request.arrayBuffer());
         if (body.length > MAX_BODY) return json({ error: "too-big", message: "A frame is at most 1 MB." }, 413);
-        return json(await this.#store.append(this.#blobs, { machine: q("machine"), agent: q("agent"), path: q("path"), offset: q("offset") }, body, by));
+        return json(await this.#store.append(this.#blobs, { machine: q("machine"), agent: q("agent"), path: q("path"), offset: q("offset"), upload: q("upload") }, body, by));
       }
       return json({ error: "not-found", message: "No such route." }, 404);
     } catch (error) {

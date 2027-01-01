@@ -62,7 +62,7 @@ export function find(store: Store): LocalFile[] {
     } catch {
       continue;
     }
-    out.push({ agent: store.agent, path, abs, size: st.size, mtime: st.mtimeMs, session: role.session, log: path.endsWith(".jsonl"), main: role.role === "main" });
+    out.push({ agent: store.agent, path, abs, size: st.size, mtime: st.mtimeMs, session: role.session, log: role.log, main: role.role === "main" });
   }
   return out;
 }

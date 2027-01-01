@@ -58,10 +58,10 @@ const tailHash = (bytes: Uint8Array) => createHash("sha256").update(bytes).diges
 
 /**
  * What this machine last sent whole of each file that isn't a log (a SQLite store, rewritten in place), by
- * `<agent>\n<path>`: its length, modified time and SHA-256. Such a file is never appended to: an unchanged last page
+ * `<agent>\n<path>`: its upload id, length, modified time and SHA-256. Such a file is never appended to: an unchanged last page
  * doesn't say its earlier ones are unchanged, so it is sent again whole unless its bytes are the ones sent.
  */
-export type Wholes = Record<string, { size: number; mtime: number; hash: string }>;
+export type Wholes = Record<string, { upload: string; size: number; mtime: number; hash: string }>;
 
 /** Where Wholes are kept, for each Tracelake file and machine: ~/.cache/tracelake/sent.json (XDG_CACHE_HOME moves it). */
 const wholesFile = () => join(process.env.XDG_CACHE_HOME || join(homedir(), ".cache"), "tracelake", "sent.json");

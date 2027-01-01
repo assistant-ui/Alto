@@ -8,14 +8,15 @@
 //
 // It finds the agents' stores (Claude Code: $CLAUDE_CONFIG_DIR/projects or ~/.claude/projects; Antigravity CLI:
 // ~/.gemini/antigravity-cli), groups their files into sessions as @assistant-ui/trajectory's converters do, newest activity first
-// (--since: only sessions active since then), and for each file asks what the Tracelake file holds of it. A file that
+// (--since: only sessions active since then), and for each file asks what the Tracelake file holds of it. A log that
 // grew from what is held (the same last 4 KB at the held length) sends only the bytes past it; one that changed
 // otherwise is sent again whole. A file that isn't a log (a SQLite store, rewritten in place) is sent again whole
-// whenever its bytes aren't the ones this machine last sent (~/.cache/tracelake/sent.json). The bytes go as zstd frames of up to 8 MB, each one
+// unless its bytes and the upload id held match this machine's last completed upload (~/.cache/tracelake/sent.json).
+// The bytes go as zstd frames of up to 8 MB, each one
 // request under Alto's 1 MB cap, cut at line ends where the file is a log (a line is cut only when it alone doesn't
-// fit in a frame), and only up to its last complete line, so a line the agent is still writing waits for the next run. The file refuses a frame at any offset but the end of
-// what it holds, so a run that stopped partway resumes where it stopped, and running it again sends nothing new: it
-// is safe to run on a schedule; a session deleted on the page is skipped. It parses nothing: converting is the app's
+// fit in a frame), and only up to its last complete line, so a line the agent is still writing waits for the next run.
+// A stopped log resumes at the last accepted offset. Overlapping whole uploads leave the file to the last one
+// to start it. A session deleted on the page is skipped. It parses nothing: converting is the app's
 // (@assistant-ui/trajectory), so a converter fix needs no reimport. Antigravity's files are skipped while the conversation is
 // active (changed in the last 2 minutes).
 //

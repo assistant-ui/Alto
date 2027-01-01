@@ -1,5 +1,5 @@
 // Resumable frame-upload engine and Tracelake HTTP remote clients.
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { bearer, forgetToken } from "../../../packages/cli/src/auth.ts";
 import { fileFetch } from "./file-grant.ts";
 import { limitOf, nextFrame, startOf, wholeHash, type Wholes } from "./frames.ts";
@@ -10,12 +10,12 @@ const SETTLE_MS = 2 * 60_000;
 
 /** What the importer asks of the Tracelake file: its routes (backend/src/index.ts). */
 export interface Remote {
-  held(machine: string): Promise<{ files: { agent: string; path: string; size: number; tail: string }[]; dropped?: { agent: string; session: string }[]; stored: number; blobs: number }>;
+  held(machine: string): Promise<{ files: { agent: string; path: string; size: number; tail: string; upload?: string }[]; dropped?: { agent: string; session: string }[]; stored: number; blobs: number }>;
   /**
-   * Answers the size held after the frame, { offset: size held } when the file refused the offset, or { dropped } when
-   * its session was deleted from the file.
+   * Answers the size after the frame, { offset } on conflict (resume a log, yield a whole file), or { dropped }
+   * when its session was deleted.
    */
-  append(machine: string, file: LocalFile, offset: number, frame: Buffer): Promise<{ size: number } | { offset: number } | { dropped: true }>;
+  append(machine: string, file: LocalFile, offset: number, frame: Buffer, upload?: string): Promise<{ size: number } | { offset: number } | { dropped: true }>;
 }
 
 export class Full extends Error {}
@@ -76,19 +76,20 @@ export async function importAll(remote: Remote, local: LocalFile[], options: { m
       if (!file.log && start > 0) {
         // Held whole and as sent (its time, else its bytes, the same): nothing to send. Otherwise all of it again.
         const sent = wholes[key];
-        const same = start === limit && sent?.size === limit && (sent.mtime === file.mtime || sent.hash === wholeHash(file.abs, limit));
+        const same = start === limit && !!was?.upload && was.upload === sent?.upload && sent.size === limit && (sent.mtime === file.mtime || sent.hash === wholeHash(file.abs, limit));
         if (same && sent.mtime !== file.mtime) wholes[key] = { ...sent, mtime: file.mtime };
         start = same ? limit : 0;
       }
       if (start >= limit) continue;
       report.changed++;
       // The bytes of a file sent whole, as sent.
-      let whole = start === 0 && !file.log ? createHash("sha256") : undefined;
+      const upload = file.log ? undefined : randomUUID();
+      const whole = upload ? createHash("sha256") : undefined;
       for (let guard = 0; start < limit && guard < 100_000; guard++) {
         const { raw, frame, bytes } = nextFrame(file, start, limit);
         let answer;
         try {
-          answer = await remote.append(options.machine, file, start, frame);
+          answer = await remote.append(options.machine, file, start, frame, upload);
         } catch (error) {
           if (error instanceof Full) {
             report.full = error.message;
@@ -97,24 +98,21 @@ export async function importAll(remote: Remote, local: LocalFile[], options: { m
           }
           throw error;
         }
-        if ("dropped" in answer) {
-          // Deleted on the page since this run read what the file holds: skipped, and not counted as changed.
+        if ("dropped" in answer || (!file.log && "offset" in answer)) {
+          // Deleted on the page, or a whole file refused. Restarting here could make two uploads replace each other forever.
           report.changed--;
           break;
         }
         if ("offset" in answer) {
           // The file holds another length than asked after (another run, or a frame it lost): go from what it holds.
           if (answer.offset > limit) limit = limitOf(file, true);
-          // A file that isn't a log goes again whole.
-          start = file.log && answer.offset ? startOf(file, limit, { size: answer.offset, tail: await heldTail(remote, options.machine, file) }) : 0;
-          if (!file.log) whole = createHash("sha256");
+          start = answer.offset ? startOf(file, limit, { size: answer.offset, tail: await heldTail(remote, options.machine, file) }) : 0;
           continue;
         }
         start += raw;
         whole?.update(bytes);
-        if (whole && start >= limit) {
-          wholes[key] = { size: limit, mtime: file.mtime, hash: whole.digest("hex") };
-          whole = undefined;
+        if (upload && whole && start >= limit) {
+          wholes[key] = { upload, size: limit, mtime: file.mtime, hash: whole.digest("hex") };
         }
         // What the file holds now, so what is still to send (pendingRaw) counts from it, a file sent again from 0 too.
         held.set(key, { agent: file.agent, path: file.path, tail: "", ...held.get(key), size: start });
@@ -165,8 +163,9 @@ function remoteOver(call: (path: string, init?: RequestInit) => Promise<Response
       if (!res.ok) throw await fail(res);
       return (await res.json()) as Awaited<ReturnType<Remote["held"]>>;
     },
-    async append(machine, file, offset, frame) {
+    async append(machine, file, offset, frame, upload) {
       const q = new URLSearchParams({ machine, agent: file.agent, path: file.path, offset: String(offset) });
+      if (upload) q.set("upload", upload);
       const res = await call(`/api/append?${q}`, { method: "POST", headers: { "content-type": "application/zstd" }, body: new Uint8Array(frame) });
       if (res.status === 409) return { offset: Number(((await res.json()) as { size?: number }).size ?? 0) };
       if (res.status === 410) return { dropped: true };

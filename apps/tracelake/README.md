@@ -14,8 +14,9 @@ format). The raw files are the record; the trajectory is made from them each tim
   offer that (a personal host), it is the host's own CLI sign-in for the app. Then `tracelake import [--since 14d]`,
   safe on a schedule, with no one there. It finds the agents' session files (with Claude Code's sub-agent logs and saved
   tool outputs), newest sessions first, and sends each file's new bytes as zstd frames at the offset the file holds, so
-  a rerun sends nothing new and a stopped run resumes. It imports under the hostname at its first import, kept in its
-  config for each file (a Mac's hostname changes with its network); a file it hasn't imported into takes the first name
+  a stopped log import resumes. Other files travel whole. If imports overlap, only the latest to start a whole
+  file can finish it. The next import resends older whole files once to replace any overlapping frames.
+  It imports under the hostname at its first import, kept in its config for each file (a Mac's hostname changes with its network); a file it hasn't imported into takes the first name
   kept there, and one that refuses a name takes the hostname on the next run. `--machine <name>` says another.
 - **The file** (`backend/`): one blob per raw file (`env.alto.blobs`, appended frame by frame) and a row per file and
   session in its SQLite, summarized as lines arrive (title, folder, model, tokens). The page's Statewire state is the
@@ -39,7 +40,7 @@ format). The raw files are the record; the trajectory is made from them each tim
   list (titles, folders) is the same for everyone on the file.
 - **Routes** (the file's `/api`; `backend/src/index.ts`):
   - `GET /api/files?machine=<m>`: what the file holds from that machine (the CLI's resume point). Anyone on the file.
-  - `POST /api/append?machine&agent&path&offset`: one zstd frame of a file's bytes (owner and editors).
+  - `POST /api/append?machine&agent&path&offset&upload`: one zstd frame (owner and editors). For files sent whole, `upload` identifies the same upload on every frame. Logs omit it.
   - `GET /api/session?machine&agent&session`: a session's files (`key`, `path`, `size`, `stored`), and `redacted` for a viewer. Anyone on the file.
   - `GET /api/raw/<key>`: one file's blob, as zstd frames; for a viewer, its redacted text (`text/plain`), and 403 for an agent's database (`.db`, `.db-wal`: binary, so it can't be redacted). Anyone on the file.
 

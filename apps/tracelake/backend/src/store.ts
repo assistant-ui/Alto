@@ -1,8 +1,8 @@
 // Tracelake's store: agents' session files kept byte for byte, each as one blob (env.alto.blobs), and the index the
 // page lists sessions by, in the file's SQLite.
 //
-// A file arrives as zstd frames, in order, each one request (at most 1 MB, a blob part): the CLI reads only the bytes
-// past what the file already holds, compresses them, and appends. The blob is the frames one after another, which
+// A file arrives as zstd frames, in order, each one request (at most 1 MB, a blob part): the CLI resumes a log at the
+// offset held and sends other files whole. The blob is the frames one after another, which
 // decompress to the file's exact bytes (zstd reads concatenated frames as one stream). Nothing is converted on the
 // way in: the raw file is the truth, and the trajectory is made from it whenever someone reads it (@assistant-ui/trajectory).
 //
@@ -19,8 +19,8 @@
 //
 // An append at offset 0 replaces the file (a new file, or one rewritten in place, such as a SQLite store). An append
 // at any other offset must be exactly at the end of what is held, or it is refused with what is held, so a rerun
-// after a failure picks up where the file is, and two runs at once can't interleave. The blob part goes first and the
-// row after: if the LiveWorker stops between them, the blob has a frame the row doesn't count; the next append finds
+// of a log resumes. For a file sent whole, only the upload that last wrote offset 0 may continue.
+// The blob part goes first and the row after: if the LiveWorker stops between them, the blob has a frame the row doesn't count; the next append finds
 // the blob's parts and the row's frames apart, and starts that file over from 0.
 //
 // Only a machine's importer, or the Tracelake file's owner, appends under its name or deletes its sessions: another member's append is refused,
@@ -39,6 +39,8 @@ const MAX_PATH = 512;
 /** The raw bytes the row keeps of a file's end. */
 const TAIL = 4096;
 const MACHINE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+
+type AppendInput = { machine: unknown; agent: unknown; path: unknown; offset: unknown; upload: string };
 
 type Sql = (query: string, ...bindings: unknown[]) => Record<string, unknown>[];
 
@@ -82,6 +84,7 @@ interface Held {
   path: string;
   size: number;
   tail: string;
+  upload?: string;
 }
 
 /** A session's file as the page fetches it. */
@@ -131,7 +134,7 @@ function frameSize(frame: Uint8Array): number | undefined {
 
 export class Store {
   readonly #sql: Sql;
-  /** The last append of each log: two at one offset would both find it held, and both be written. */
+  /** The last append of each file: two at one offset would both find it held, and both be written. */
   readonly #appending = new Map<string, Promise<unknown>>();
   #listeners = new Set<(s: Session, deleted?: true) => void>();
   /** usage's answer, kept as rows change (#write): adding them up reads every row, and each append asks. */
@@ -142,13 +145,19 @@ export class Store {
     sql(`CREATE TABLE IF NOT EXISTS files (
       key TEXT PRIMARY KEY, machine TEXT NOT NULL, agent TEXT NOT NULL, path TEXT NOT NULL, session TEXT NOT NULL, role TEXT NOT NULL,
       size INTEGER NOT NULL, stored INTEGER NOT NULL, frames INTEGER NOT NULL, tail BLOB NOT NULL, tail_hash TEXT NOT NULL,
-      summary TEXT, carry BLOB, skip INTEGER NOT NULL DEFAULT 0, updated INTEGER NOT NULL, importer TEXT,
+      summary TEXT, carry BLOB, skip INTEGER NOT NULL DEFAULT 0, updated INTEGER NOT NULL, importer TEXT, upload TEXT,
       UNIQUE (machine, agent, path))`);
     // Files from before importers were kept (importer: who imported the file, from before machines were kept).
     try {
       sql(`SELECT importer FROM files LIMIT 0`);
     } catch {
       sql(`ALTER TABLE files ADD COLUMN importer TEXT`);
+    }
+    // Whole files from before uploads were identified are sent again once.
+    try {
+      sql(`SELECT upload FROM files LIMIT 0`);
+    } catch {
+      sql(`ALTER TABLE files ADD COLUMN upload TEXT`);
     }
     // An unfinished line an earlier version kept for the next frame: dropped, and the next frame's rest of it left out.
     // An empty carry (the frame ended on a line end) only goes: the next frame starts on a line. The column stays
@@ -179,7 +188,9 @@ export class Store {
 
   /** What the file holds from one machine: each file's size and the hash of its last raw bytes. */
   held(machine: string): Held[] {
-    return this.#sql(`SELECT agent, path, size, tail_hash FROM files WHERE machine = ? ORDER BY agent, path`, machine).map((r) => ({ agent: String(r.agent), path: String(r.path), size: Number(r.size), tail: String(r.tail_hash) }));
+    return this.#sql(`SELECT agent, path, size, tail_hash, upload FROM files WHERE machine = ? ORDER BY agent, path`, machine).map((r) => ({
+      agent: String(r.agent), path: String(r.path), size: Number(r.size), tail: String(r.tail_hash), ...(r.upload ? { upload: String(r.upload) } : {}),
+    }));
   }
 
   /** The sessions deleted from one machine: an import skips them. */
@@ -223,17 +234,15 @@ export class Store {
    * Refuses (Refusal) a frame at the wrong offset with what is held, a machine someone else imports (unless `by` is the
    * owner), a path no converter knows, and a frame that isn't one or holds too much.
    */
-  append(blobs: Blobs, input: { machine: unknown; agent: unknown; path: unknown; offset: unknown }, frame: Uint8Array, by: { user: string; owner: boolean }): Promise<{ size: number }> {
+  append(blobs: Blobs, input: AppendInput, frame: Uint8Array, by: { user: string; owner: boolean }): Promise<{ size: number }> {
     const { machine, agent, path } = input;
-    // Not a file sent whole: refused at its offset it starts over, and two in turn would each start the other over, on and on.
-    if (typeof agent !== "string" || typeof path !== "string" || !fromTable(agentFiles, agent)?.roleOf(path)?.log) return this.#append(blobs, input, frame, by);
     const file = JSON.stringify([machine, agent, path]);
     const run = (this.#appending.get(file) ?? Promise.resolve()).catch(() => {}).then(() => this.#append(blobs, input, frame, by));
     this.#appending.set(file, run);
     return run.finally(() => this.#appending.get(file) === run && this.#appending.delete(file));
   }
 
-  async #append(blobs: Blobs, input: { machine: unknown; agent: unknown; path: unknown; offset: unknown }, frame: Uint8Array, by: { user: string; owner: boolean }): Promise<{ size: number }> {
+  async #append(blobs: Blobs, input: AppendInput, frame: Uint8Array, by: { user: string; owner: boolean }): Promise<{ size: number }> {
     const now = Date.now();
     const { machine, agent, path } = input;
     const offset = Number(input.offset);
@@ -243,6 +252,8 @@ export class Store {
     const role = typeof path === "string" && path.length <= MAX_PATH ? converter.roleOf(path) : undefined;
     if (!role) throw new Refusal("bad-path", `${String(path).slice(0, 100)} isn't one of ${agent}'s session files.`, 400);
     if (!Number.isSafeInteger(offset) || offset < 0) throw new Refusal("bad-offset", "offset is the raw bytes held before this frame.", 400);
+    const upload = role.log ? null : input.upload;
+    if (!role.log && !/^[a-f0-9-]{36}$/.test(input.upload)) throw new Refusal("bad-upload", "This tracelake command is older than the file it imports into. Install it again from Tracelake's Import, then run it once more.", 400);
     const declared = frameSize(frame);
     if (declared === undefined || declared > MAX_FRAME_RAW) throw new Refusal("bad-frame", `Send one zstd frame that says its size, of at most ${MAX_FRAME_RAW} bytes.`, 400);
     let raw: Uint8Array;
@@ -262,6 +273,7 @@ export class Store {
     if (dropped()) throw refuseDropped();
     const key = `f${(await sha256(new TextEncoder().encode(`${machine}\n${agent}\n${p}`))).slice(0, 40)}`;
     let row: Record<string, unknown> | undefined = this.#sql(`SELECT * FROM files WHERE key = ?`, key)[0];
+    if (offset !== 0 && upload && row?.upload !== upload) throw new Refusal("upload", "Another upload has replaced this one or the file is missing.", 409);
     if (row && offset !== 0) {
       const blob = await blobs.head(key);
       if (!blob || blob.parts !== Number(row.frames) || blob.size !== Number(row.stored)) {
@@ -315,11 +327,11 @@ export class Store {
     }
     this.#write(
       key,
-      `INSERT INTO files (key, machine, agent, path, session, role, size, stored, frames, tail, tail_hash, summary, skip, updated)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `INSERT INTO files (key, machine, agent, path, session, role, size, stored, frames, tail, tail_hash, summary, skip, updated, upload)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT (key) DO UPDATE SET size = excluded.size, stored = excluded.stored, frames = excluded.frames, tail = excluded.tail,
-         tail_hash = excluded.tail_hash, summary = excluded.summary, skip = excluded.skip, updated = excluded.updated`,
-      key, machine, agent, p, role.session, role.role, size, put.size, put.parts, tail, tailHash, summary ? JSON.stringify(summary) : null, skip ? 1 : 0, now,
+         tail_hash = excluded.tail_hash, summary = excluded.summary, skip = excluded.skip, updated = excluded.updated, upload = excluded.upload`,
+      key, machine, agent, p, role.session, role.role, size, put.size, put.parts, tail, tailHash, summary ? JSON.stringify(summary) : null, skip ? 1 : 0, now, upload,
     );
     this.#sql(`INSERT OR IGNORE INTO machines (machine, importer) VALUES (?, ?)`, machine, importer);
     this.#refresh(machine, agent as string, role.session);
