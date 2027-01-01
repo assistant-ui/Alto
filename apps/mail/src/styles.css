@@ -164,6 +164,9 @@
 .mail-thread {
   margin-top: 32px;
 }
+.mail-thread > button {
+  margin: 8px 0 12px;
+}
 .mail-thread h3 {
   margin: 0 6px 8px;
   font: 500 14px/20px var(--font);
