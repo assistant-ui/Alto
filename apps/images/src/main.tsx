@@ -17,7 +17,7 @@ import { templateOnCard } from "alto-ui/templates";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { StatewireSendError, useStatewire } from "statewire";
-import { openAppFile } from "../../shared/open-file";
+import { showApp } from "../../shared/show-app";
 import type { Commands, State } from "../backend/src/host";
 import { drawnAs } from "../shared/agent";
 import { at, carried, markKept, measure, PLAIN, scaleOf, type Look, type Mark, type MarkEdit, type Size, type Stroke, type Thread } from "../shared/picture";
@@ -33,7 +33,7 @@ import { Marks, unitOf, Writing } from "./marks";
 import { Picture, usePainted } from "./picture";
 import { glance } from "./render";
 import { Stage, useStage } from "./stage";
-import { TemplateArt, templateNamed, type Template } from "./templates";
+import { TemplateArt, templateNamed } from "./templates";
 import { ToolDock } from "./tool-dock";
 import { editsOf, optimistic } from "./wire";
 
@@ -349,30 +349,23 @@ function Images({ worker }: { worker: LiveWorker }) {
   );
 }
 
-type Opened = { worker?: LiveWorker; problem?: string; template?: Template };
-function Page({ worker, problem, template }: Opened) {
-  if (template)
-    return (
-      <div className="on-card" style={{ background: template.tint }}>
-        <TemplateArt template={template} />
-      </div>
+// On a card of the start page, the template alone; else the file Alto opened the app on, or one the person picks.
+void templateOnCard(templateNamed).then((template) => {
+  if (!template)
+    return showApp(
+      "Images",
+      "Open an Images file from Alto's Home.",
+      (worker) => <Images worker={worker} />,
+      (why) => (
+        <>
+          <FileBar />
+          <div className="alone" role="alert">{why}</div>
+        </>
+      ),
     );
-  if (worker) return <Images worker={worker} />;
-  return (
-    <>
-      <FileBar />
-      <div className="alone" role="alert">
-        <p>{problem}</p>
-      </div>
-    </>
+  createRoot(document.getElementById("root")!).render(
+    <div className="on-card" style={{ background: template.tint }}>
+      <TemplateArt template={template} />
+    </div>,
   );
-}
-
-/** The file Alto opened the app on, or one the person picks. On a card of the start page, the template alone. */
-async function open(): Promise<Opened> {
-  const template = await templateOnCard(templateNamed);
-  if (template) return { template };
-  return openAppFile("Images", "Open an Images file from Alto's Home.");
-}
-
-void open().then((shown) => createRoot(document.getElementById("root")!).render(<Page {...shown} />));
+});

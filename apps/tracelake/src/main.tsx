@@ -9,13 +9,12 @@
 import "./styles.css";
 import { alto, CloudError, type LiveWorker, type LiveWorkerInfo } from "@alto-os/sdk";
 import { cloudTransport } from "@alto-os/sdk/statewire";
-import { CommandLine, cn } from "alto-ui";
+import { Button, CommandLine, cn } from "alto-ui";
 import { ChevronLeft, Terminal } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
-import { createRoot } from "react-dom/client";
 import { useStatewire } from "statewire";
 import { useCliLogin } from "../../shared/cli-login";
-import { openAppFile } from "../../shared/open-file";
+import { showApp } from "../../shared/show-app";
 import { openPage, usePlace as usePlaceAt } from "../../shared/place";
 import manifest from "../manifest.json";
 import type { Commands, State } from "../backend/src/host";
@@ -241,23 +240,21 @@ function Bar({ children }: { children: ReactNode }) {
   return <header className="sticky top-0 z-10 flex h-bar items-center gap-2 border-b bg-background px-gutter">{children}</header>;
 }
 
-function Page({ worker, problem }: { worker?: LiveWorker; problem?: string }) {
-  return (
+showApp(
+  "Tracelake",
+  `Open a ${NAME} file from Alto's Home.`,
+  (worker) => (
     <div className="text-body">
-      {worker ? (
-        <Tracelake worker={worker} />
-      ) : (
-        <>
-          <Bar>
-            <h1 className="text-title">{NAME}</h1>
-          </Bar>
-          <p className="py-10 text-center text-muted-foreground">{problem}</p>
-        </>
-      )}
+      <Tracelake worker={worker} />
     </div>
-  );
-}
-
-void openAppFile("Tracelake", `Open a ${NAME} file from Alto's Home.`).then((shown) =>
-  createRoot(document.getElementById("root")!).render(<Page {...shown} />),
+  ),
+  (why) => (
+    <div className="text-body">
+      <Bar>
+        <h1 className="text-title">{NAME}</h1>
+      </Bar>
+      <div className="py-10 text-center text-muted-foreground">{why}</div>
+    </div>
+  ),
+  { Button, className: "mt-4" },
 );

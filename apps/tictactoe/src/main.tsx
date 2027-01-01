@@ -12,9 +12,8 @@ import { errorText } from "alto-ui/error-text";
 import { Bar, Icon, IconButton, Toasts, Waiting, type Toast } from "alto-ui/kit";
 import { useCanWrite } from "alto-ui/live";
 import { useState } from "react";
-import { createRoot } from "react-dom/client";
 import { useStatewire, type Statewire } from "statewire";
-import { openAppFile } from "../../shared/open-file";
+import { showApp } from "../../shared/show-app";
 import { again, play, type State } from "../shared/game";
 import type { Commands } from "../backend/src/host";
 
@@ -112,16 +111,14 @@ function AppBar({ status, viewOnly, onNew }: { status?: string; viewOnly?: boole
   );
 }
 
-function Page({ worker, problem }: { worker?: LiveWorker; problem?: string }) {
-  if (worker) return <Game worker={worker} />;
-  return (
+showApp(
+  "TicTacToe",
+  "Open Tic-tac-toe from Alto's Home.",
+  (worker) => <Game worker={worker} />,
+  (why) => (
     <>
       <AppBar />
-      <div className="alone" role="alert">
-        <p>{problem}</p>
-      </div>
+      <div className="alone" role="alert">{why}</div>
     </>
-  );
-}
-
-void openAppFile("TicTacToe", "Open Tic-tac-toe from Alto's Home.").then((shown) => createRoot(document.getElementById("root")!).render(<Page {...shown} />));
+  ),
+);

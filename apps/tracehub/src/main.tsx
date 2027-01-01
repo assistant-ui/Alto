@@ -27,10 +27,9 @@ import {
   CommandLine,
   PANEL,
 } from "alto-ui";
-import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
-import { createRoot } from "react-dom/client";
+import { useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
 import { useCliLogin } from "../../shared/cli-login";
-import { openAppFile } from "../../shared/open-file";
+import { showApp } from "../../shared/show-app";
 import type { TraceDocument, TraceSession } from "../upstream/src/protocol/pages";
 import { traceDocument, type StoredTrace } from "../upstream/tracehub/src/storage/traces";
 import type { HostSummary, Person, TraceListItem } from "../shared/api";
@@ -377,11 +376,11 @@ function Host({ worker }: { worker: LiveWorker }) {
   );
 }
 
-function Start({ problem }: { problem: string }) {
+function Start({ why }: { why: ReactNode }) {
   return (
     <div className="mx-auto max-w-3xl px-gutter py-10 text-body">
       <h1 className="text-title"><AppName /></h1>
-      <p className={`py-3 ${MUTED}`}>{problem}</p>
+      <div className={`py-3 ${MUTED}`}>{why}</div>
       <Button variant="secondary" onClick={() => void newFile()}>
         New TraceHub host
       </Button>
@@ -389,4 +388,10 @@ function Start({ problem }: { problem: string }) {
   );
 }
 
-void openAppFile("Host", "Each TraceHub host is a file in Alto, on a server: make one, or open one shared with you.").then((s) => createRoot(document.getElementById("root")!).render(s.worker ? <Host worker={s.worker} /> : <Start problem={s.problem ?? ""} />));
+showApp(
+  "Host",
+  "Each TraceHub host is a file in Alto, on a server: make one, or open one shared with you.",
+  (worker) => <Host worker={worker} />,
+  (why) => <Start why={why} />,
+  { Button, className: "mt-4" },
+);

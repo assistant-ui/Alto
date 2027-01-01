@@ -13,10 +13,9 @@ import { useCanWrite, Waiting } from "alto-ui/live";
 import { keepScroll } from "alto-ui/places";
 import { Unsaved } from "alto-ui/unsaved";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { createRoot } from "react-dom/client";
 import { useStatewire } from "statewire";
 import { useKeepUnsent } from "../../shared/use-keep-unsent";
-import { openAppFile, tryAgain, type Opened } from "../../shared/open-file";
+import { showApp } from "../../shared/show-app";
 import { startOf, titleOf } from "../shared/deck";
 import type { Commands, State } from "../backend/src/host";
 import { Present, Slide } from "./present";
@@ -228,19 +227,14 @@ function Bare({ children }: { children: ReactNode }) {
   );
 }
 
-function Page({ worker, problem, retry }: Opened) {
-  if (worker) return <Deck worker={worker} />;
-  return (
+showApp(
+  "Slides",
+  "Open a deck from Alto's Home, or make one with New file.",
+  (worker) => <Deck worker={worker} />,
+  (why) => (
     <Bare>
-      <div className="py-6 text-center text-muted-foreground" role="alert">
-        <p>{problem}</p>
-        {retry && <Button variant="secondary" className="mt-4" onClick={tryAgain(retry, show)}>Try again</Button>}
-      </div>
+      <div className="py-6 text-center text-muted-foreground" role="alert">{why}</div>
     </Bare>
-  );
-}
-
-const root = createRoot(document.getElementById("root")!);
-const show = (shown: Opened) => root.render(<Page {...shown} />);
-
-void openAppFile("Slides", "Open a deck from Alto's Home, or make one with New file.").then(show);
+  ),
+  { Button, className: "mt-4" },
+);
