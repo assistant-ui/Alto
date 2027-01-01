@@ -16,7 +16,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "re
 import { createRoot } from "react-dom/client";
 import { useStatewire } from "statewire";
 import { useKeepUnsent } from "../../shared/use-keep-unsent";
-import { openAppFile } from "../../shared/open-file";
+import { openAppFile, tryAgain, type Opened } from "../../shared/open-file";
 import { startOf, titleOf } from "../shared/deck";
 import type { Commands, State } from "../backend/src/host";
 import { Present, Slide } from "./present";
@@ -228,13 +228,19 @@ function Bare({ children }: { children: ReactNode }) {
   );
 }
 
-function Page({ worker, problem }: { worker?: LiveWorker; problem?: string }) {
+function Page({ worker, problem, retry }: Opened) {
   if (worker) return <Deck worker={worker} />;
   return (
     <Bare>
-      <p className="py-6 text-center text-muted-foreground">{problem}</p>
+      <div className="py-6 text-center text-muted-foreground" role="alert">
+        <p>{problem}</p>
+        {retry && <Button variant="secondary" className="mt-4" onClick={tryAgain(retry, show)}>Try again</Button>}
+      </div>
     </Bare>
   );
 }
 
-void openAppFile("Slides", "Open a deck from Alto's Home, or make one with New file.").then((shown) => createRoot(document.getElementById("root")!).render(<Page {...shown} />));
+const root = createRoot(document.getElementById("root")!);
+const show = (shown: Opened) => root.render(<Page {...shown} />);
+
+void openAppFile("Slides", "Open a deck from Alto's Home, or make one with New file.").then(show);

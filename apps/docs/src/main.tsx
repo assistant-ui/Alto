@@ -26,7 +26,7 @@ import { createRoot } from "react-dom/client";
 import { useStatewire, type Statewire, type StatewireClient } from "statewire";
 import { cut } from "../../../packages/protocol/src/cut";
 import { isFromBefore, joinTyping, useKeepUnsent } from "../../shared/use-keep-unsent";
-import { openAppFile } from "../../shared/open-file";
+import { openAppFile, tryAgain, type Opened } from "../../shared/open-file";
 import { typedName } from "../../shared/typed-name";
 import { apply, BLOCKS, diff, MAX, readEdit, type Block, type Edit } from "../shared/doc";
 import type { Commands, State } from "../backend/src/host";
@@ -275,14 +275,19 @@ function Doc({ worker }: { worker: LiveWorker }) {
   );
 }
 
-void openAppFile("Docs", "Open a document from Alto's Home, or make one with New file.").then(({ worker, problem }) =>
-  createRoot(document.getElementById("root")!).render(
-    worker ? (
-      <Doc worker={worker} />
-    ) : (
-      <div className="os-root docs">
-        <p className="docs-problem">{problem}</p>
+function Page({ worker, problem, retry }: Opened) {
+  if (worker) return <Doc worker={worker} />;
+  return (
+    <div className="os-root docs">
+      <div className="docs-problem" role="alert">
+        <p>{problem}</p>
+        {retry && <button type="button" className="outline-btn" onClick={tryAgain(retry, show)}>Try again</button>}
       </div>
-    ),
-  ),
-);
+    </div>
+  );
+}
+
+const root = createRoot(document.getElementById("root")!);
+const show = (shown: Opened) => root.render(<Page {...shown} />);
+
+void openAppFile("Docs", "Open a document from Alto's Home, or make one with New file.").then(show);
