@@ -35,11 +35,16 @@ export function forgetLink(prefix: string): void {
 export async function readLinks(identity = identityOf(), waitMs = LINKS_MS): Promise<void> {
   const workspace = personalTriage();
   if (!workspace || keptOf(workspace).files) return;
-  const info = new WorkspaceClient(workspace, "quiet", identity).workspaceInfo().catch(() => undefined);
+  const info = new WorkspaceClient(workspace, "quiet", identity).workspaceInfo().catch((error: unknown) => {
+    noWorkspace = error instanceof Refused && error.status === 404;
+    return undefined;
+  });
   const answer = await Promise.race([info, new Promise<undefined>((done) => setTimeout(done, waitMs, undefined))]);
   if (Array.isArray(answer?.boards)) keepLinks(workspace, answer.boards);
 }
 const LINKS_MS = 5000;
+/** What is attached here as the workspace answered readLinks that it is none (404): one attached before workspaces existed. */
+let noWorkspace = false;
 
 /** What is said, and nothing sent, where a prefix is one inbox attached here (`here`) and another the workspace links. */
 export const twoInboxes = (prefix: string, here: string, linked: string): string =>
@@ -53,6 +58,7 @@ export function linkOf(prefix: string, here: string): Link {
   const workspace = personalTriage();
   if (!workspace) return { is: "one" };
   const { files } = keptOf(workspace);
+  if (!files && noWorkspace) return { is: "unknown", why: `What is attached here as your workspace is none, so it can't say which inboxes it links, and nothing was sent. Let it go: ${cmd("workspace")} detach. Then attach yours: ${cmd("workspace")} attach <url>   (its URL, from the Inbox page's Your workspace)` };
   if (!files) return { is: "unknown", why: `Your workspace hasn't said yet which inboxes it links, so ${prefix} may also be another one than the one attached here. Nothing was sent. Try again when your workspace answers (${cmd("workspace")} asks it), or let it go: ${cmd("workspace")} detach.` };
   const other = files.find((f) => f.name.toUpperCase() === prefix.toUpperCase() && !sameInbox(f.url, here));
   return other ? { is: "clash", why: twoInboxes(prefix, here, other.url) } : { is: "one" };
