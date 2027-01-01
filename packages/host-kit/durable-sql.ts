@@ -303,8 +303,8 @@ export function durableSql(db: DatabaseSync, opts: { cache?: boolean; kvIsEmpty?
   };
 }
 
-/** One statement that no turn has to be open for. VACUUM and some PRAGMAs don't work in one. */
-const NO_WRITE = /^\s*(?:SELECT|PRAGMA|EXPLAIN|VACUUM)\b[^;]*;?\s*$/i;
+/** One SELECT, which opens no turn. With a storage quota the rest is in a transaction before it gets here (sealCtx's capped, facet/storage.ts). */
+const ONE_SELECT = /^\s*SELECT\b[^;]*;?\s*$/i;
 
 /**
  * Puts the writes of one turn of the event loop in one commit, as a Durable Object does (workerd's ImplicitTxn): all that are
@@ -462,7 +462,7 @@ export function durableStorage(db: DatabaseSync, turns = writeTurns(db)) {
   return {
     sql: {
       exec(query: string, ...values: unknown[]) {
-        if (!NO_WRITE.test(query)) turns.begin();
+        if (!ONE_SELECT.test(query)) turns.begin();
         return turns.run(() => sql.exec(query, ...values));
       },
       get databaseSize() {
