@@ -94,7 +94,7 @@ export function LivePage({ of, show, scale, className, onState }: { of: string; 
   return <div ref={box} aria-hidden className={`${liveBox} ${className}`} style={{ "--k": scale } as CSSProperties} data-shown={shown || undefined} />;
 }
 
-function Frame({ widget, paused, onState }: { widget: FileWidget; paused: boolean; onState: (key: string, state: WidgetState | undefined) => void }) {
+function Frame({ widget, onState }: { widget: FileWidget; onState: (key: string, state: WidgetState | undefined) => void }) {
   const box = useRef<HTMLDivElement>(null);
   const shown = useLiveFile(box, widget.key, widget.show, (state) => onState(widget.key, state)) === "shown";
 
@@ -134,7 +134,7 @@ export function FileWidgets({ widgets, paused, onState }: { widgets: FileWidget[
     // much as it is scaled down. It comes in over the card's skeleton as a skeleton gives way (.reveal).
     <div ref={box} className="widget-frames absolute inset-0 pointer-events-none" aria-hidden>
       {widgets.map((w) => (
-        <Frame key={w.key} widget={w} paused={paused} onState={onState} />
+        <Frame key={w.key} widget={w} onState={onState} />
       ))}
     </div>
   );
