@@ -290,7 +290,7 @@ const HiringHost = resource(({ file }: { file: HiringFile }) => {
       }),
       add: held({
         description: "Adds a candidate, or brings the one by the same mail, chat or address up to date. Answers their key, and whether they are new.",
-        parameters: object({ ...FIELDS, by: { type: "string", enum: ["agent", "auto"], description: "auto for an application that came in by itself: it then never changes what somebody filled in." }, at: HAPPENED, key: { type: "string", maxLength: 12, pattern: "^HC-[1-9]\\d{0,8}$", description: "Their number, only where they are counted elsewhere: that one is brought up to date, or added, and then it has to be above all numbers given so far. Where somebody else has it, nothing is done." } }),
+        parameters: object({ ...FIELDS, by: { type: "string", enum: ["agent", "auto"], description: "auto for an application that came in by itself: it then never changes what somebody filled in." }, at: HAPPENED, key: { type: "string", maxLength: 12, pattern: "^HC-[1-9]\\d{0,8}$", description: "Their number, only where they are counted elsewhere: that one is brought up to date, or added. A number that was given before never comes back. Where somebody else has it, nothing is done." } }),
         execute: ({ by = "agent", at, key, ...input }, { caller }) => {
           const { candidate, created } = as(caller, "add", input as CandidateInput, by as HiringActor, { key, at });
           return { ...short(candidate), created };

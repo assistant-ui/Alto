@@ -78,6 +78,9 @@ const bounded = (input: CandidateInput, ours: readonly string[]): CandidateInput
 /** Which file one is, among a candidate's: its attachment, else its mail and name (two mails may each bring a resume.pdf). */
 const fileId = (f: HiringFile) => f.attachment ?? (f.mailId ? `${f.mailId}/${f.name}` : f.name);
 
+/** The only way somebody who is here comes to another stage. `at`: when they did; where they were moved since, that stays. */
+const moved = (c: Candidate, stage: HiringStage, by: HiringActor, at: string) => (older(at, { at: c.stageAt }) ? {} : { stage, stageAt: at, stageBy: by });
+
 /** What couldn't be done, but for these: they are asked again, or done, or no longer wanted. */
 function without(refused: Candidate["refused"], ...asks: HiringAsk[]): Candidate["refused"] {
   const left = Object.entries(refused ?? {}).filter(([what]) => !asks.includes(what as HiringAsk));
@@ -129,7 +132,7 @@ export class Store {
     // What a candidate is found by: "mail:" and "chat:" with their ids.
     sql(`CREATE TABLE IF NOT EXISTS hiring_refs (ref TEXT PRIMARY KEY, key TEXT NOT NULL)`);
     sql(`CREATE INDEX IF NOT EXISTS hiring_refs_key ON hiring_refs (key)`);
-    // settings, roles (when they were last read), rolesAsked, lastKey, "github:" and a key, "drop:" and an attachment whose bytes have to go, and "in:" and a blob of an import that isn't done.
+    // settings, roles (when they were last read), rolesAsked, lastKey, imported (the last number an import had), "gone:" and the key of somebody removed, "github:" and a key, "drop:" and an attachment whose bytes have to go, and "in:" and a blob that isn't all here: a file that comes in parts, or an import's.
     sql(`CREATE TABLE IF NOT EXISTS hiring_meta (k TEXT PRIMARY KEY, v TEXT NOT NULL)`);
     // What couldn't be done was once one for all asks, with the invite's words in it.
     for (const row of sql(`SELECT data FROM hiring_candidates WHERE json_extract(data, '$.refused.what') IS NOT NULL`)) {
@@ -210,8 +213,9 @@ export class Store {
   #nextKey(given?: string) {
     const last = this.#meta<number>("lastKey") ?? 0;
     const n = given === undefined ? last + 1 : Number(given.slice("HC-".length));
-    if (n <= last) throw no(`${given} isn't free: the last number given is ${last}.`, "taken");
-    this.#setMeta("lastKey", n);
+    // Those told out of their order are free still.
+    if (n <= (this.#meta<number>("imported") ?? 0) || this.#meta(`gone:HC-${n}`)) throw no(`HC-${n} was given before.`, "taken");
+    this.#setMeta("lastKey", Math.max(last, n));
     return `HC-${n}`;
   }
 
@@ -318,7 +322,7 @@ export class Store {
     if (input.conversation !== undefined && (said || !c.conversation)) c.conversation = input.conversation || undefined;
     if (input.notes !== undefined && (said || !c.notes)) c.notes = input.notes || undefined;
     if (input.summary?.trim() && (said || !c.summary) && !older(at, c.summary)) Object.assign(c, { summary: { text: input.summary.trim(), by, at }, refused: without(c.refused, "screen") });
-    if (input.stage && said && input.stage !== c.stage && !older(at, { at: c.stageAt })) Object.assign(c, { stage: input.stage, stageAt: at, stageBy: by });
+    if (input.stage && said && input.stage !== c.stage) Object.assign(c, moved(c, input.stage, by, at));
     return c;
   }
 
@@ -340,9 +344,9 @@ export class Store {
   /** `from`: where they have to be for it, so that an Undo takes back its own move and nobody else's. `at`: when it was, told later: a move since then stays. */
   stage(key: string, stage: HiringStage, by: HiringActor, { from, at }: { from?: HiringStage; at?: string } = {}): Candidate {
     const c = this.get(key);
-    if (at === undefined ? c.stage === stage : older(at, { at: c.stageAt })) return c;
+    if (at === undefined && c.stage === stage) return c;
     if (from !== undefined && c.stage !== from) throw no("Somebody has moved them since", "moved");
-    return this.#save({ ...c, stage, stageAt: then(at), stageBy: by });
+    return this.#save({ ...c, ...moved(c, stage, by, then(at)) });
   }
 
   /** A note lands: a New candidate is screened now, and the request for one is done, unless it is newer than the note. */
@@ -352,7 +356,7 @@ export class Store {
     const c = this.get(key);
     if (older(at, c.summary)) return c;
     const asked = c.screenRequestedAt && Date.parse(c.screenRequestedAt) > Date.parse(at) ? c.screenRequestedAt : undefined;
-    return this.#save({ ...c, summary: { text: text.trim(), by, at }, screenRequestedAt: asked, refused: without(c.refused, "screen"), ...(c.stage === "new" && { stage: "screened", stageAt: at, stageBy: by }) });
+    return this.#save({ ...c, summary: { text: text.trim(), by, at }, screenRequestedAt: asked, refused: without(c.refused, "screen"), ...(c.stage === "new" && moved(c, "screened", by, at)) });
   }
 
   /** A location they had none for is filled in from it. */
@@ -448,13 +452,12 @@ export class Store {
   }
 
   /** An item that was theirs went out. One that is neither their rejection nor their invite moves nobody: a no must never read as a yes. */
-  sent(key: string, outbox: string, by: HiringActor, at = new Date().toISOString()): Candidate {
+  sent(key: string, outbox: string, by: HiringActor, when?: string): Candidate {
+    const at = then(when);
     const c = this.get(key);
-    const move = (stage: HiringStage) => ({ stage, stageAt: new Date().toISOString(), stageBy: by });
-    if (c.rejection?.outbox === outbox) return c.rejection.sentAt ? c : this.#save({ ...c, rejection: { ...c.rejection, sentAt: at }, ...(OPEN_STAGES.includes(c.stage) && move("rejected")) });
+    if (c.rejection?.outbox === outbox) return c.rejection.sentAt ? c : this.#save({ ...c, rejection: { ...c.rejection, sentAt: at }, ...(OPEN_STAGES.includes(c.stage) && moved(c, "rejected", by, at)) });
     if (c.interview?.outbox !== outbox) throw no(`${outbox} is neither their rejection nor their invite here. Say which it is first: rejected or invited.`, "not-theirs");
-    // Never by an invite from before they came to the stage they are in: somebody moved them back since.
-    return c.interview.sentAt ? c : this.#save({ ...c, inviteWords: undefined, interview: { ...c.interview, sentAt: at }, ...(HIRING_WAITING.has(c.stage) && Date.parse(at) > Date.parse(c.stageAt) && move("interviewing")) });
+    return c.interview.sentAt ? c : this.#save({ ...c, inviteWords: undefined, interview: { ...c.interview, sentAt: at }, ...(HIRING_WAITING.has(c.stage) && moved(c, "interviewing", by, at)) });
   }
 
   /** An item that was theirs was taken back, or dropped, before it went: another can be asked for. */
@@ -479,7 +482,7 @@ export class Store {
   /** Nobody was ever added, and nothing was set. What an import has sent so far doesn't count. */
   empty = () => ["hiring_candidates", "hiring_roles", "hiring_refs", "hiring_meta WHERE k NOT LIKE 'in:%' AND k NOT LIKE 'drop:%'"].every((rows) => !this.#sql(`SELECT 1 FROM ${rows} LIMIT 1`).length);
 
-  /** Bytes of an import that isn't done, by their blob's key: a file somebody sent, or ROWS (files.ts). */
+  /** Bytes that aren't all here yet, by their blob's key: a file somebody sent, or an import's ROWS (files.ts). */
   coming = (blob: string) => this.#meta<Coming>(`in:${blob}`);
   setComing = (blob: string, is: Coming | undefined) => this.#setMeta(`in:${blob}`, is);
   allComing = () => this.#sql(`SELECT k, v FROM hiring_meta WHERE k LIKE 'in:%'`).map((r) => ({ blob: String(r.k).slice("in:".length), ...(JSON.parse(String(r.v)) as Coming) }));
@@ -504,6 +507,7 @@ export class Store {
     this.#setMeta("roles", rolesSync);
     this.#setMeta("rolesAsked", rolesAsked);
     this.setSettings(settings);
+    this.#setMeta("imported", lastKey);
     this.#setMeta("lastKey", Math.max(lastKey, Number(this.#sql(`SELECT max(n) AS n FROM hiring_candidates`)[0]?.n ?? 0)));
     for (const { blob } of this.allComing()) {
       this.setComing(blob, undefined);
@@ -536,6 +540,7 @@ export class Store {
     this.#sql(`DELETE FROM hiring_candidates WHERE key = ?`, c.key);
     this.#sql(`DELETE FROM hiring_refs WHERE key = ?`, c.key);
     this.#setMeta(`github:${c.key}`, undefined);
+    this.#setMeta(`gone:${c.key}`, true);
     return c.key;
   }
 }

@@ -1,5 +1,5 @@
-// All of a file at once, to keep it or to bring it into another: with its dates and who did what, which the tools, whose
-// every write is now and the agent's, can't say. For its owner in person alone (index.ts).
+// All of a file at once, to keep it or to bring it into another, whole or not at all: with what a person did, which no tool
+// says. For its owner in person alone (index.ts).
 //
 //   GET  /export               a line of JSON for the file (store.ts Head), then one for each candidate (One), and { end: <n> },
 //                              how many they were: without it, some are missing. The bytes of the files they sent go
