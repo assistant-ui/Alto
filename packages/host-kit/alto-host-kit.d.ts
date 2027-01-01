@@ -82,6 +82,8 @@ export declare function verifyStoredBundle(
   bytes: Uint8Array,
   identity: VerifiedIdentity,
 ): Promise<string>;
+/** Kit 84: the hosts an update may reach (Deployed.network) that the installed build may not: "public" for any public host; empty when it isn't wider. */
+export declare function addedHosts(installed: "public" | string[] | undefined, next: "public" | string[] | undefined): string[];
 /** Kit 41: the file at `path` in a bundle verifyStoredBundle checked (its LiveWorker module, say), or undefined. */
 export declare function bundleFile(bytes: Uint8Array, path: string): Uint8Array | undefined;
 /** Kit 47: the manifest of a bundle verifyStoredBundle checked, found as that check finds it, or undefined. */
