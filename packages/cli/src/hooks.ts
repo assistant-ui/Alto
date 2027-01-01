@@ -77,7 +77,7 @@ import { pluginKey, streamAlive } from "./listening.ts";
 import { pickLook, type Look } from "./names.ts";
 import { goodbye, lapse } from "./presence.ts";
 import { checksFor } from "./own.ts";
-import { linkOf, readLinks } from "./places.ts";
+import { clashOf, readLinks } from "./places.ts";
 import { printable } from "./printable.ts";
 import { lines, newEvents } from "./stream.ts";
 import { answerAdvice, clip, stepLine, word } from "./text.ts";
@@ -189,8 +189,8 @@ function launchTask(input: HookInput, state: SessionState | undefined, session: 
   return run ? { key: run.key, launcher, inherited: true } : { launcher };
 }
 
-/** The prefixes a key may name its inbox by: not one that means, or may mean, another inbox too (places.ts linkOf). */
-const prefixesOf = (boards: Attached[]) => boards.filter((b) => linkOf(b.prefix, b.entry.url).is === "one").map((b) => b.prefix);
+/** The prefixes a key may name its inbox by: not one that means, or may mean, another inbox too (places.ts clashOf). */
+const prefixesOf = (boards: Attached[]) => boards.filter((b) => !clashOf(b.prefix, b.entry.url)).map((b) => b.prefix);
 
 /** Agent `id`'s runs as the session knows them: the ones bound here, and any bound to it by hand, as last looked. */
 const runsOf = (state: SessionState, id: string): RunRef[] => [...(state.runs?.[id] ?? []), ...(state.handRuns?.runs[id] ?? [])];
@@ -298,7 +298,7 @@ export async function hook(event: string, input: HookInput, options: HookOptions
   if (state?.leftAt && event !== "SessionStart" && event !== "SessionEnd") return { code: 0 };
 
   // Which inbox a key names needs the workspace's links: read once on a machine that never did.
-  if (event === "UserPromptSubmit" || ((event === "PreToolUse" || event === "PostToolUse") && isAgentTool(input.tool_name))) await readLinks({ agent, session }, 2000);
+  if (event === "UserPromptSubmit" || ((event === "PreToolUse" || event === "PostToolUse") && isAgentTool(input.tool_name))) await readLinks({ identity: { agent, session }, waitMs: 2000 });
 
   switch (event) {
     case "SessionStart": {

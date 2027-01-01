@@ -17,7 +17,8 @@ import type { SessionCommandResult, SessionView } from "./session.ts";
 
 /** An inbox the workspace links (apps/inbox/src/actor/workspace.ts LinkedBoard): `name` only as last kept; the inbox's own is shown. */
 export type LinkedBoard = { prefix: string; name?: string; url: string; actor?: string; linkedAt: number };
-export type WorkspaceInfo = { kind: string; protocol: string; boards: LinkedBoard[]; head: number };
+/** `moved`, `importing`: an older build's, while the workspace goes to another host or comes from one. */
+export type WorkspaceInfo = { kind: string; protocol: string; boards: LinkedBoard[]; head: number; moved?: unknown; importing?: unknown };
 
 /** The workspace over HTTP: its own routes under `/api/workspace/` (those under `/api/triage/` are TriageClient's). */
 export class WorkspaceClient extends BoardClient {
@@ -27,7 +28,7 @@ export class WorkspaceClient extends BoardClient {
     return agentSays(this.identity.agent);
   }
 
-  workspaceInfo = () => this.request<WorkspaceInfo>("GET", "info");
+  workspaceInfo = (signal?: AbortSignal) => this.request<WorkspaceInfo>("GET", "info", undefined, false, undefined, signal);
   workspaceCommand = (command: "workspace.link" | "workspace.unlink", args: Record<string, unknown>) => this.request<{ board?: LinkedBoard; changed: boolean }>("POST", "commands", { command, args });
   /** The open session (or the one named), with its thread and tasks (session.ts). */
   session = (id?: string, rev?: number) => {

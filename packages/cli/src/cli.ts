@@ -537,7 +537,7 @@ async function attachOwnWorkspace(io: Out, board: BoardEntry): Promise<void> {
   }
   if (info.kind !== "workspace") return;
   savePersonalTriage(entry);
-  keepLinks(entry, info.boards);
+  keepLinks(entry, info);
   const here = boards();
   const others = info.boards.filter((b) => !here[b.prefix]).map((b) => b.prefix);
   io.out(`Attached your workspace too: your sessions reach your agent.${others.length ? ` It also links ${others.join(", ")}: ${cmd("workspace")} attach attaches ${others.length === 1 ? "it" : "them"}.` : ""}`);
@@ -580,7 +580,7 @@ async function workspaceCommand(io: Out, args: Args): Promise<number> {
     }
     if (info.kind !== "workspace") throw notWorkspace();
     savePersonalTriage(entry);
-    keepLinks(entry, info.boards);
+    keepLinks(entry, info);
     io.out("Attached your workspace.");
     // Its inboxes: each attached here unless it is already, one failing doesn't stop the others.
     let failed = 0;
@@ -640,7 +640,7 @@ async function workspaceCommand(io: Out, args: Args): Promise<number> {
     if (error instanceof Refused && error.status === 404) throw new Usage(`What is attached here is no workspace yet: open Your workspace in the Inbox page, then ${cmd("workspace")} attach <its URL>.`);
     throw error;
   });
-  keepLinks(workspace, info.boards);
+  keepLinks(workspace, info);
   // Each inbox by its own name now (a rename anywhere shows), read from the inbox where it is attached here; the
   // link's kept name, else its prefix, where it can't be read. A name read that the link lacks goes to it.
   const attachedHere = boards();

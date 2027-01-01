@@ -6,8 +6,8 @@
  * cwd) and, from `headers`, who calls.
  *
  * One command may span several files of one app (`Span`): a root file whose server lists the others with a tool marked
- * `_meta["alto/files"]` (its answer: `structuredContent.files`, each `{ name, url }`), and those files, each with its own
- * MCP server. `alto inbox` is a person's Inbox workspace and the inboxes it links. A tool goes to:
+ * `_meta["alto/files"]`, and those files, each with its own MCP server. The list itself is the caller's to read
+ * (`SpanOptions.files`). `alto inbox` is a person's Inbox workspace and the inboxes it links. A tool goes to:
  *   1. the file `--<flag>` names (the flag is the `alto/files` value: `--board AUI`), taken out before the tool sees it;
  *   2. the root, for a tool only the root has;
  *   3. by the argument the command says (`routeBy`): the file whose name prefixes its value (`AUI-12`: AUI);
@@ -167,6 +167,8 @@ export type SpanOptions = {
   send?: (file: McpFile) => typeof fetch;
   /** No answer's file is saved: the caller has a command of its own for that. */
   noFiles?: true;
+  /** What the root says of its files, asked anew where it was last heard longer ago than `maxAgeMs`. Never throws. */
+  files?: (maxAgeMs: number, waitMs: number) => Promise<Files>;
   /** The file a name of the root's list means, where the caller knows it by another address. */
   part?: (part: Span["parts"][number]) => Span["parts"][number];
   /** The one file a call goes to that is never asked of several (`named`: the one it names): its name, or it throws, before anything is sent. Undefined for any other call. */
@@ -187,7 +189,7 @@ export type SpanOptions = {
 const TOOLS_KEPT_MS = 10 * 60_000;
 /** How long a span whose tools couldn't be listed isn't waited for again, where there is another way (`fallback`). */
 const FAILED_KEPT_MS = 60_000;
-const cacheFile = (endpoint: string) => join(configDir(), "mcp-tools", `${createHash("sha256").update(endpoint).digest("hex").slice(0, 32)}.json`);
+export const cacheFile = (endpoint: string) => join(configDir(), "mcp-tools", `${createHash("sha256").update(endpoint).digest("hex").slice(0, 32)}.json`);
 
 type Listed = { tools: Tool[]; instructions?: string };
 
@@ -289,22 +291,23 @@ async function relayed(to: McpFile, name: unknown, args: Record<string, unknown>
   if (!t) throw new Error(`it takes no ${String(name).slice(0, 60)}`);
   return callOn(to, t, args, meta, o);
 }
-const whyFailed = (error: unknown) => (error instanceof Error ? error.message : String(error));
+export const whyFailed = (error: unknown) => (error instanceof Error ? error.message : String(error)).replace(/\.?$/, ".");
 /** Why an answer is a refusal. */
 const whyRefused = (answer: Result) => toolRefusal(answer)?.message ?? textOf(answer);
 
 type Told = { name: string; text?: string; error?: string; value?: unknown };
 /** Makes the calls a root's answer asks for (`alto/relay`: docs/contract.md). Never throws: what was asked of the root is done. */
-async function relay(asked: unknown, root: McpFile, rootTools: Tool[], meta: Record<string, unknown> | undefined, o: SpanOptions): Promise<Told[]> {
+async function relay(asked: unknown, root: McpFile, meta: Record<string, unknown> | undefined, o: SpanOptions): Promise<Told[]> {
   if (!Array.isArray(asked) || !asked.length) return [];
   // What was asked of the root is done: a list that can't be read only leaves each of these untold.
-  const listed = await partsOf(root, rootTools, { ...o, part: undefined }, true).catch((refused: unknown) => ({ refused }));
+  const files = await o.files?.(0, o.wait.ms);
+  const parts = partsOf(root, files?.list ?? [], { ...o, part: undefined });
   return Promise.all(
     (asked as { name?: unknown; url?: unknown; tool?: unknown; args?: unknown }[]).map(async (to): Promise<Told> => {
       const name = String(to?.name).slice(0, 40);
       try {
-        if (listed && "refused" in listed) throw new Error(`the list of files couldn't be read: ${whyFailed(listed.refused)}`);
-        const part = listed?.parts.find((p) => p.name === to.name && p.url === to.url);
+        if (files?.why !== undefined) throw new Error(`the list of files couldn't be read: ${whyFailed(files.why).slice(0, -1)}`);
+        const part = parts.find((p) => p.name === to.name && p.url === to.url);
         if (!part) throw new Error("it isn't one of the files listed");
         const answer = await relayed(part, to.tool, (to.args ?? {}) as Record<string, unknown>, meta, o);
         if (answer.isError) throw new Error(whyRefused(answer));
@@ -334,80 +337,32 @@ async function relayUp(asked: unknown, typed: { from: string; tool: string; args
   }
 }
 
-/** What a command may call the root, as the tool that lists its files says (`alto/root`). */
+/** The tool that lists a root's files: it says the flag that names one (`alto/files`), and what names the root (`alto/root`). */
+const listerOf = (tools: readonly Tool[]) => tools.find((t) => typeof t._meta?.["alto/files"] === "string");
 function namesOf(lister: Tool | undefined): string[] {
   const names = lister?._meta?.["alto/root"];
   return Array.isArray(names) ? names.filter((n): n is string => typeof n === "string") : [];
 }
+/** What names the root at `endpoint`, by its tools as last kept. */
+export const keptNames = (endpoint: string): string[] => namesOf(listerOf(readJson<{ tools?: Tool[] }>(cacheFile(endpoint), {}).tools ?? []));
 /** A file as a root lists it. */
 export type ListedFile = { name: string; url: string };
 /**
- * What is known here of the files a root lists, without asking it, however old: the files it last listed, that it lists
- * none, or nothing. Only a list the root gave whole is ever kept (keepFiles): its refusal, or an answer that makes no
- * sense, says nothing of its files. Whoever reads this says what it does with each.
+ * What a root says of its files. `list`: the last one it gave, however old; empty: it has none; undefined: not known.
+ * `why`: it gave none when it was just asked, in its own words. `now`: this command asked it.
  */
-export type KeptFiles = { known: "files"; files: ListedFile[] } | { known: "none" } | { known: "nothing" };
-/** What a root may be called, and its files, as last kept. */
-export const keptOfRoot = (endpoint: string): { names: string[]; files: KeptFiles } => ({
-  names: namesOf((readJson<{ tools?: Tool[] }>(cacheFile(endpoint), {}).tools ?? []).find((t) => typeof t._meta?.["alto/files"] === "string")),
-  files: keptFiles(readJson(cacheFile(`${endpoint}#files`), {})),
-});
-type FilesCache = { at?: number; files?: ListedFile[]; whole?: boolean };
-// An empty list without `whole` is a CLI's from before: it kept one for a refusal too.
-const keptFiles = ({ files, whole }: FilesCache): KeptFiles => (files?.length ? { known: "files", files } : files && whole ? { known: "none" } : { known: "nothing" });
-/**
- * Keeps the files a root listed, whole: the one writer of that list. `at` 0: as old, so that the root is asked before a
- * command goes to them, and if it is away they still stand.
- */
-export const keepFiles = (endpoint: string, files: ListedFile[], at = 0): void => writeJson(cacheFile(`${endpoint}#files`), { at, files, whole: true } satisfies FilesCache);
+export type Files = { list?: readonly ListedFile[]; why?: unknown; now?: boolean };
 /** Whether `named` is the root: one of its names, and no file's. A file of that name comes first, so `files` is every one known. */
 export function namesRoot(named: string, names: readonly string[], files: readonly string[]): boolean {
   const same = (n: string) => n.toUpperCase() === named.toUpperCase();
   return names.some(same) && !files.some(same);
 }
 
-/**
- * The files the root lists (its `alto/files` tool), kept as its tools are; with the flag that names one, and what names the
- * root. `refused`: the root answered with a refusal, or with no list, and why: that says nothing of its files, and what was
- * kept stays.
- */
-async function partsOf(root: McpFile, tools: Tool[], o: SpanOptions, fresh = false): Promise<{ parts: Span["parts"]; flag: string; names: string[] } | { refused: Error; flag: string; names: string[] } | undefined> {
-  const lister = tools.find((t) => typeof t._meta?.["alto/files"] === "string");
-  if (!lister) return undefined;
-  const flag = lister._meta!["alto/files"] as string;
-  const names = namesOf(lister);
-  const kept: FilesCache = fresh ? {} : readJson(cacheFile(`${root.endpoint}#files`), {});
-  // Kept a while, but never an empty list: a root that lists none yet may list some any moment.
-  let files = kept.files?.length && typeof kept.at === "number" && Date.now() - kept.at < TOOLS_KEPT_MS ? kept.files : undefined;
-  if (!files) {
-    const answer = await callOn(root, lister, {}, undefined, o);
-    const listed = (answer.structuredContent as { files?: unknown } | undefined)?.files;
-    if (answer.isError) {
-      const refusal = toolRefusal(answer);
-      return { flag, names, refused: refusal ? new Refused(refusal as ConstructorParameters<typeof Refused>[0]) : new Error(textOf(answer) || "The file list was refused.") };
-    }
-    if (!Array.isArray(listed) || !listed.every((f): f is ListedFile => typeof f?.name === "string" && typeof f?.url === "string" && URL.canParse(f.url))) return { flag, names, refused: new Error("The server returned an invalid list of files.") };
-    files = listed;
-    try {
-      keepFiles(root.endpoint, files, Date.now());
-    } catch {}
-  }
-  return { flag, names, parts: partsFor(root, files, o) };
-}
-
 /** The files a root listed, as a command reaches them. */
-function partsFor(root: McpFile, files: readonly ListedFile[], o: SpanOptions): Span["parts"] {
+export function partsOf(root: McpFile, files: readonly ListedFile[], o: SpanOptions): Span["parts"] {
   // A file on this machine (a dev server's) signs in as the root's member does.
   const local = (url: string) => root.dev !== undefined && isLoopback(url) && new URL(url).origin === new URL(root.url).origin;
   return files.map((f): Span["parts"][number] => ({ name: f.name, url: f.url, command: root.command, endpoint: `${f.url.replace(/\/+$/, "")}/mcp`, ...(local(f.url) && { dev: root.dev }) })).map((p) => o.part?.(p) ?? p);
-}
-
-/** Read the current links without asking any of the linked files for its tools. */
-export async function linkedFiles(root: McpFile, o: SpanOptions): Promise<Span["parts"]> {
-  const listed = await partsOf(root, (await toolsOf(root, o)).tools, o, true);
-  if (!listed) throw new Error(`${root.command} has no tool that lists its files.`);
-  if ("refused" in listed) throw listed.refused;
-  return listed.parts;
 }
 
 /** The flag that names a file (`--board AUI`, `--board=AUI`), taken out of argv: its value and the rest. */
@@ -581,27 +536,66 @@ async function writeFiles(result: Result, from: McpFile, args: Record<string, un
 }
 
 /**
- * The tools of a span: the root's, then the files' (the first one's: one app's files serve the same tools). `instructions`:
- * what the server whose tools lead says of itself, the root's, else that file's. A root's own tools stand whatever its files
- * do: `missing` is why the files' tools aren't among them. Where the root refuses its list, the one it last gave stands.
+ * What one command knows of its span: read once, and every step of it goes by this. `tools`: the root's, then the files'
+ * (the first one's: one app's files serve the same tools). `unread`: why the files' aren't among them; the root's stand
+ * all the same. `own`: the command is one the root does by itself. `instructions`: what the server whose tools lead says
+ * of itself, the root's, else that file's.
  */
-async function spanTools(span: Span, o: SpanOptions, fresh = false): Promise<{ tools: Tool[]; rootTools: Set<string>; rootNames: string[]; parts: Span["parts"]; flag?: string; instructions?: string; missing?: Missing }> {
-  const rootListed = span.root ? await toolsOf(span.root, o) : undefined;
-  const rootTools = rootListed?.tools ?? [];
-  const listed = span.root ? await partsOf(span.root, rootTools, o, fresh) : undefined;
-  const last = listed && "refused" in listed ? keptOfRoot(span.root!.endpoint).files : undefined;
-  const parts = last ? (last.known === "files" ? partsFor(span.root!, last.files, o) : []) : listed && "parts" in listed ? listed.parts : span.parts;
-  let missing: Missing | undefined = last?.known === "nothing" && listed && "refused" in listed ? { of: "list", why: listed.refused } : undefined;
+export type Reading = { span: Span; listing: boolean; own: boolean; tools: Tool[]; rootTools: Set<string>; rootNames: string[]; parts: Span["parts"]; files?: Files; flag?: string; instructions?: string; unread?: unknown };
+
+/** Whether a failure is an answer (a sign-in, a refusal, a clash: Usage), not a file that is away. */
+export const answered = (error: unknown) => error instanceof SignedOut || error instanceof Usage || !!refusalIn(error);
+
+/**
+ * Reads a span for the command line `given` (none: for its files). Its files are asked only where it isn't the root's own.
+ * With `fallback` a failure is kept a minute, so that only the first command of several waits for it.
+ */
+export async function readSpan(span: Span, o: SpanOptions, given?: readonly string[]): Promise<Reading> {
+  const failed = cacheFile(`${span.root?.endpoint ?? span.parts.map((p) => p.endpoint).join(" ")}#failed`);
+  const at = o.fallback && readJson<{ at?: number }>(failed, {}).at;
+  const keepFailed = (error: unknown) => {
+    try {
+      if (o.fallback && error !== undefined && !answered(error)) writeJson(failed, { at: Date.now() });
+    } catch {}
+  };
+  try {
+    const read = await readTools(span, typeof at === "number" && Date.now() - at < FAILED_KEPT_MS ? { ...o, wait: { ...o.wait, ms: 0 } } : o, given);
+    keepFailed(read.unread ?? read.files?.why);
+    return read;
+  } catch (error) {
+    keepFailed(error);
+    throw error;
+  }
+}
+
+async function readTools(span: Span, o: SpanOptions, given?: readonly string[]): Promise<Reading> {
+  const { root } = span;
+  // Every file is read anew for a listing.
+  const listing = given?.every((a) => a.startsWith("-")) ?? false;
+  const lead = root && (await toolsOf(root, o));
+  const rootTools = lead?.tools ?? [];
+  const names = new Set(rootTools.map((t) => t.name));
+  const lister = listerOf(rootTools);
+  const rootNames = namesOf(lister);
+  const flag = (lister?._meta?.["alto/files"] as string | undefined) ?? span.flag;
+  const { argv, named } = takeFlag(spelled(given ?? [], names), flag);
+  const t = toolNamed(argv, rootTools.filter(isCommand));
+  // The root's alone: its files may be down or signed out.
+  let alone = !!t && named === undefined && t._meta?.["alto/across"] === undefined;
+  const files = root && !alone ? await o.files?.(listing ? 0 : TOOLS_KEPT_MS, o.wait.ms) : undefined;
+  const parts = root ? partsOf(root, files?.list ?? [], o) : span.parts;
+  const own = !!t && (named === undefined || namesRoot(named, rootNames, parts.map((p) => p.name)));
+  alone ||= own && named !== undefined;
+  let unread = files?.list ? undefined : files?.why;
   const miss = (why: unknown) => {
     if (!rootTools.length) throw why;
-    missing = { of: "files", why };
+    unread = why;
   };
-  const flag = listed?.flag ?? span.flag;
   let partTools: Tool[] = [];
-  let instructions = rootListed?.instructions;
+  let instructions = lead?.instructions;
   let refusal: unknown;
-  const clear = parts.filter((p) => !p.clash);
-  if (!clear.length && parts.length) miss(new Usage(parts[0]!.clash!));
+  const clear = alone ? [] : parts.filter((p) => !p.clash);
+  if (!alone && !clear.length && parts.length) miss(new Usage(parts[0]!.clash!));
   for (const part of clear) {
     try {
       // One of several answers for them all: only the last is waited for.
@@ -615,17 +609,17 @@ async function spanTools(span: Span, o: SpanOptions, fresh = false): Promise<{ t
     }
   }
   // A tool both have (attachment.get) routes as the files' says (alto/across), the root's description and schema kept.
-  const names = new Set(rootTools.map((t) => t.name));
   const roots = rootTools.map((t) => {
     const hints = partTools.find((part) => part.name === t.name)?._meta;
     return hints ? { ...t, _meta: { ...t._meta, ...hints } } : t;
   });
   const tools = [...roots, ...partTools.filter((t) => !names.has(t.name))].filter(isCommand);
-  return { tools, rootTools: names, rootNames: listed?.names ?? [], parts, ...(flag && { flag }), ...(instructions !== undefined && { instructions }), ...(missing && { missing }) };
+  return { span, listing, own, tools, rootTools: names, rootNames, parts, ...(files && { files }), ...(flag && { flag }), ...(instructions !== undefined && { instructions }), ...(unread !== undefined && { unread }) };
 }
 
-/** Why a root's files have no tools here: its list (`list`), which it refused and never gave before, or the files themselves. */
-type Missing = { of: "list" | "files"; why: unknown };
+/** What goes with an answer by a root's list of files that it didn't give now, and why it didn't; else nothing. */
+export const asOf = ({ files, flag = "file" }: Pick<Reading, "files" | "flag">): string =>
+  files?.why === undefined ? "" : ` Your ${flag}s ${files.list ? "are as last listed: they couldn't be listed again" : "couldn't be listed"} (${whyFailed(files.why).slice(0, -1)}).`;
 
 /** The files a call goes to (`go`; none: it is for one, and the caller names it), and those whose list nobody knows here (`unread`, each with why). */
 type Across = { how: "merge" | "lines" | "first"; go: Span["parts"]; unread: { name: string; error: unknown }[] };
@@ -664,16 +658,6 @@ export function spelled(argv: readonly string[], names: Iterable<string>): strin
   return word ? [group, word, ...argv.slice(1)] : [...argv];
 }
 
-/** The root's tools alone, when the command is one of them that asks no other file: those may be down or signed out. */
-async function rootsOwn(root: McpFile, given: readonly string[], o: SpanOptions): Promise<Awaited<ReturnType<typeof spanTools>> | undefined> {
-  const { tools, instructions } = await toolsOf(root, o);
-  const t = toolNamed(spelled(given, tools.map((x) => x.name)), tools);
-  if (!t || t._meta?.["alto/across"] !== undefined || !isCommand(t)) return undefined;
-  const flag = tools.map((x) => x._meta?.["alto/files"]).find((f) => typeof f === "string") as string | undefined;
-  if (flag && given.some((a) => a === `--${flag}` || a.startsWith(`--${flag}=`))) return undefined;
-  return { tools, rootTools: new Set(tools.map((x) => x.name)), rootNames: [], parts: [], ...(instructions !== undefined && { instructions }) };
-}
-
 /** The tool a command line's first words name, the longest name first (`step done …`: step.done). */
 export function toolNamed<T extends { name: string }>(argv: readonly string[], tools: readonly T[]): T | undefined {
   const end = argv.findIndex((a) => a.startsWith("-"));
@@ -685,41 +669,14 @@ export function toolNamed<T extends { name: string }>(argv: readonly string[], t
   return undefined;
 }
 
-/**
- * The names of a span's tools; undefined when they can't be listed. `missing`: these are the root's alone, and why. With
- * `fallback` a failure is kept a minute, so that only the first command of several waits for it. Throws on sign-out or refusal.
- */
-export async function spanToolNames(span: Span, o: SpanOptions): Promise<{ names: Set<string>; missing?: Missing } | undefined> {
-  const failed = cacheFile(`${span.root?.endpoint ?? span.parts.map((p) => p.endpoint).join(" ")}#failed`);
-  const at = o.fallback && readJson<{ at?: number }>(failed, {}).at;
-  const lately = typeof at === "number" && Date.now() - at < FAILED_KEPT_MS;
-  // A clash on every file (Usage) is the caller's to settle: no file is away.
-  const answered = (error: unknown) => error instanceof SignedOut || error instanceof Usage || !!refusalIn(error);
-  const keepFailed = () => {
-    try {
-      if (o.fallback) writeJson(failed, { at: Date.now() });
-    } catch {}
-  };
-  try {
-    const { tools, missing } = await spanTools(span, lately ? { ...o, wait: { ...o.wait, ms: 0 } } : o);
-    if (missing?.of === "files" && !answered(missing.why)) keepFailed();
-    return { names: new Set(tools.map((t) => t.name)), ...(missing && { missing }) };
-  } catch (error) {
-    if (answered(error)) throw error;
-    keepFailed();
-    return undefined;
-  }
-}
-
 export class NotFound extends Usage {}
 
 /** A move can leave a copy at its destination until the source lets it go. */
-export async function fileThatHas(span: Span, tool: string, args: Record<string, unknown>, o: SpanOptions, named?: string, going?: string): Promise<{ name: string; structuredContent?: unknown } | undefined> {
-  const { parts, flag = "file", missing } = await spanTools(span, o);
-  if (missing) throw missing.why;
+export async function fileThatHas(read: Reading, tool: string, args: Record<string, unknown>, o: SpanOptions, named?: string, going?: string): Promise<{ name: string; structuredContent?: unknown } | undefined> {
+  const { parts, flag = "file" } = read;
   if (!parts.length) return undefined;
   const places = named === undefined ? parts : parts.filter((p) => p.name.toUpperCase() === named.toUpperCase());
-  if (named !== undefined && !places.length) throw new Usage(`No ${flag} ${named} here: ${parts.map((p) => p.name).join(", ") || "none"}.`);
+  if (named !== undefined && !places.length) throw new Usage(`No ${flag} ${named} here: ${parts.map((p) => p.name).join(", ") || "none"}.${asOf(read)}`);
   const asked = await Promise.all(
     places.map(async (part): Promise<{ name: string; has?: true; structuredContent?: unknown; failed?: string }> => {
       const { name } = part;
@@ -757,8 +714,9 @@ function sayRefusal({ said, status, code, message, data, next: given }: Refusal,
   return callersMistake(status!, true) ? 2 : 1;
 }
 
-/** Runs `alto <command> …` over a span of files; its exit code. `footer`: printed after the tools when it lists them. */
-export async function runSpan(command: string, span: Span, given: readonly string[], io: Out, o: SpanOptions & { footer?: string }): Promise<number> {
+type RunOptions = SpanOptions & { footer?: string; read?: Reading };
+/** Runs `alto <command> …` over a span of files; its exit code. `footer`: printed after the tools when it lists them. `read`: the span as read already. */
+export async function runSpan(command: string, span: Span, given: readonly string[], io: Out, o: RunOptions): Promise<number> {
   try {
     return await runTools(command, span, given, io, o);
   } catch (error) {
@@ -769,27 +727,23 @@ export async function runSpan(command: string, span: Span, given: readonly strin
   }
 }
 
-async function runTools(command: string, span: Span, given: readonly string[], io: Out, o: SpanOptions & { footer?: string }): Promise<number> {
-  // The root's files listed fresh when listing, else as kept; one a call names that isn't there: listed again, once.
-  const listing = !given.some((a) => !a.startsWith("-"));
-  const own = span.root && !listing ? await rootsOwn(span.root, given, o) : undefined;
-  const { tools, rootTools, rootNames, flag, instructions, ...first } = own ?? (await spanTools(span, o, listing));
-  let parts = first.parts;
-  let missing = first.missing;
-  const unlisted = () => `Your ${flag ?? "file"}s couldn't be listed: ${whyFailed(missing!.why)}`;
-  let refreshed = listing || !span.root;
+async function runTools(command: string, span: Span, given: readonly string[], io: Out, o: RunOptions): Promise<number> {
+  const { tools, rootTools, rootNames, flag, instructions, unread, listing, ...read } = o.read ?? (await readSpan(span, o, given));
+  let { files, parts } = read;
+  // One a call names that isn't listed: listed again, unless this command just was.
   const byName = async (n: string) => {
-    const wanted = n.toUpperCase();
-    const find = () => parts.find((p) => p.name.toUpperCase() === wanted);
-    const part = find();
-    if (part || refreshed) return part;
-    refreshed = true;
-    ({ parts, missing } = await spanTools(span, o, true));
+    const find = () => parts.find((p) => p.name.toUpperCase() === n.toUpperCase());
+    if (!find() && span.root && !files?.now) {
+      files = await o.files?.(0, o.wait.ms);
+      parts = partsOf(span.root, files?.list ?? [], o);
+    }
     return find();
   };
+  const here = () => parts.map((p) => p.name).join(", ") || "none";
+  const old = () => asOf({ files, flag });
   const { argv, named } = takeFlag(spelled(given, tools.map((t) => t.name)), flag);
   const root = span.root && named !== undefined && namesRoot(named, rootNames, parts.map((p) => p.name));
-  if (named !== undefined && !root && !(await byName(named))) throw new Usage(missing ? `${unlisted()} Nothing was sent.` : `No ${flag} ${named} here: ${parts.map((p) => p.name).join(", ") || "none"}.`);
+  if (named !== undefined && !root && !(await byName(named))) throw new Usage(`No ${flag} ${named} here: ${here()}.${old()} Nothing was sent.`);
 
   const route = async (t: Tool, args: Record<string, unknown>): Promise<{ one: McpFile & { name?: string } } | Across> => {
     let only: string | undefined;
@@ -800,7 +754,7 @@ async function runTools(command: string, span: Span, given: readonly string[], i
     }
     if (only !== undefined && named === undefined) {
       const part = await byName(only);
-      if (!part) throw new ToolError(`${only} isn't one of your ${flag ?? "file"}s here (${parts.map((p) => p.name).join(", ") || "none"}).`, "invalid_args");
+      if (!part) throw new ToolError(`${only} isn't one of your ${flag ?? "file"}s here (${here()}).${old()}`, "invalid_args");
       return { one: part };
     }
     if (named !== undefined) return { one: root ? span.root! : (await byName(named))! };
@@ -810,17 +764,19 @@ async function runTools(command: string, span: Span, given: readonly string[], i
     const prefix = typeof value === "string" ? /^([A-Za-z][A-Za-z0-9]*)-\d+$/.exec(value)?.[1] : undefined;
     if (prefix) {
       const part = await byName(prefix);
-      if (!part && missing) throw new ToolError(`${unlisted()} Nothing was sent.`, "invalid_args");
-      if (!part) throw new ToolError(`${value} is in no ${command} here (${parts.map((p) => p.name).join(", ") || "none"}).`, "invalid_args");
+      if (!part) throw new ToolError(`${value} is in no ${command} here (${here()}).${old()} Nothing was sent.`, "invalid_args");
       return { one: part };
     }
     const across = await goesAcross(parts, t.name, t._meta?.["alto/across"], Object.values(args).some((v) => typeof v !== "boolean"), o);
-    if (across?.go.length) return across;
-    if (roots && missing) io.err(`${unlisted()} Only ${rootNames[0] ?? command} was asked.`);
+    if (across?.go.length) {
+      if (old()) io.err(old().trim());
+      return across;
+    }
+    if (roots && unread !== undefined) io.err(`Only ${rootNames[0] ?? command} was asked, not your ${flag ?? "file"}s: ${whyFailed(unread)}`);
     if (roots) return { one: roots };
     if (parts.length === 1) return { one: parts[0]! };
-    const unread = (across?.unread ?? []).map((u) => ` ${u.name} couldn't be read: ${whyFailed(u.error)}`).join("");
-    throw new ToolError(parts.length ? `Name the ${flag ?? "file"} it is for: --${flag ?? "file"} ${parts.map((p) => p.name).join(" | ")}.${unread}` : `No ${flag ?? "file"} here to run ${t.name} on.`, "invalid_args");
+    const failed = (across?.unread ?? []).map((u) => ` ${u.name} couldn't be read: ${whyFailed(u.error)}`).join("");
+    throw new ToolError(parts.length ? `Name the ${flag ?? "file"} it is for: --${flag ?? "file"} ${parts.map((p) => p.name).join(" | ")}.${failed}` : `No ${flag ?? "file"} here to run ${t.name} on.`, "invalid_args");
   };
 
   let called = false;
@@ -906,7 +862,7 @@ async function runTools(command: string, span: Span, given: readonly string[], i
               else if (span.root && to.one !== span.root) {
                 if ((await itsOwn(to.one)).annotations?.readOnlyHint !== true) await relayUp(result._meta?.["alto/relay"], { from: to.one.name ?? command, tool: t.name, args }, span.root, ctx.meta, io, o);
               } else if (span.root) {
-                const told = await relay(result._meta?.["alto/relay"], span.root!, tools, ctx.meta, o);
+                const told = await relay(result._meta?.["alto/relay"], span.root, ctx.meta, o);
                 if (told.length) {
                   const missed = told.filter((x) => x.error !== undefined);
                   untold = missed.length > 0;
@@ -965,7 +921,8 @@ async function runTools(command: string, span: Span, given: readonly string[], i
   // A command line the tool doesn't take, refused before it was sent: what it does take.
   const wrong = code === 2 && !called ? toolNamed(argv, tools) : undefined;
   if (wrong) await runCli(kit as never, { ...cli, argv: [...wrong.name.split("."), "--help"], stdout: (line) => io.err(`\n${line}`) });
-  if (listing && missing) io.err(`${unlisted()} Their commands aren't among these.`);
+  if (listing && unread !== undefined) io.err(`Your ${flag ?? "file"}s' commands aren't among these: ${whyFailed(unread)}`);
+  else if (listing && old()) io.err(old().trim());
   if (!argv.length && o.footer) io.out(o.footer);
   return code || (untold ? 1 : 0);
 }

@@ -8,91 +8,100 @@ import { cmd } from "./edition.ts";
 import { Usage } from "./args.ts";
 import { SignedOut } from "./auth.ts";
 import { NONE, attached, sameBoardUrl, type Attached } from "./boards.ts";
-import { Refused, refusedByCaller, type OnWait } from "./client.ts";
-import type { BoardEntry } from "./config.ts";
+import { Refused, refusedByCaller, type Identity, type OnWait } from "./client.ts";
+import { readJson, writeJson, type BoardEntry } from "./config.ts";
 import { identityOf } from "./identity.ts";
 import { causeMessage } from "./printable.ts";
-import { keepFiles, keptOfRoot, namesRoot } from "./mcp/app.ts";
+import { cacheFile, keptNames, namesRoot, type Files } from "./mcp/app.ts";
 import { shellWord } from "./shell.ts";
 import { INBOX } from "./text.ts";
 import { personalTriage } from "./triage.ts";
 import { isUpdateRequired } from "./update.ts";
-import { WorkspaceClient, sameInbox } from "./workspace.ts";
+import { WorkspaceClient, sameInbox, type WorkspaceInfo } from "./workspace.ts";
 
 export const NO_WORKSPACE = `No workspace of yours is attached here. Run: ${cmd("workspace")} attach <url>   (its URL, from the Inbox page's Your workspace)`;
 
 const endpointOf = (workspace: BoardEntry) => `${workspace.url.replace(/\/+$/, "")}/mcp`;
-const keptOf = (workspace: BoardEntry) => keptOfRoot(endpointOf(workspace));
-/** Keeps the links a workspace answered with (its info), if they make sense as a whole: linkOf goes by them. */
-export function keepLinks(workspace: BoardEntry, links: unknown): void {
-  if (Array.isArray(links) && links.every((l) => typeof l?.prefix === "string" && typeof l.url === "string" && URL.canParse(l.url))) keepFiles(endpointOf(workspace), links.map((l) => ({ name: l.prefix, url: l.url })));
+
+/**
+ * What the workspace links, in one place: kept here with when it said so (`at`), and asked for by readLinks alone. Only a
+ * list it gave whole is kept: a refusal, or an answer that makes no sense, says nothing of its inboxes, and the last list
+ * stands beside the reason (Files). `whole`: an empty list without it is an older CLI's, which kept one for a refusal too.
+ */
+type KeptLinks = { at?: number; files?: NonNullable<Files["list"]>; whole?: boolean };
+const linksFile = (workspace: BoardEntry) => cacheFile(`${endpointOf(workspace)}#files`);
+/** Why the workspace gave no links when it was last asked in this process. */
+let refused: unknown;
+/** The links as last kept, however old, and why there are none newer; nothing is asked. */
+function links(): Files & { at: number } {
+  const workspace = personalTriage();
+  const { at, files, whole }: KeptLinks = workspace ? readJson(linksFile(workspace), {}) : {};
+  return { ...((files?.length || whole) && { list: files }), at: at ?? 0, ...(refused !== undefined && { why: refused }) };
 }
-/** The workspace's link of `prefix` changed here: it goes from those kept, and all are read again before they are next used. */
+const saveLinks = (workspace: BoardEntry, files: KeptLinks["files"], at: number) => writeJson(linksFile(workspace), { at, files, whole: true } satisfies KeptLinks);
+
+/** Keeps the links of a workspace's info, or says why they are none to go by: while it moves to another host, its list may be half there. */
+export function keepLinks(workspace: BoardEntry, { boards, moved, importing }: WorkspaceInfo): string | undefined {
+  if (moved || importing) return "it is moving to another host";
+  if (!Array.isArray(boards) || !boards.every((l) => typeof l?.prefix === "string" && typeof l.url === "string" && URL.canParse(l.url))) return "its answer made no sense";
+  saveLinks(workspace, boards.map((l) => ({ name: l.prefix, url: l.url })), Date.now());
+}
+/** The workspace's link of `prefix` changed here: it goes from those kept, and all are read again before a tool goes by them. */
 export function forgetLink(prefix: string): void {
   const workspace = personalTriage();
-  const kept = workspace && keptOf(workspace).files;
-  if (kept?.known === "files") keepFiles(endpointOf(workspace!), kept.files.filter((f) => f.name.toUpperCase() !== prefix));
+  const { list } = links();
+  if (workspace && list) saveLinks(workspace, list.filter((f) => f.name.toUpperCase() !== prefix), 0);
 }
-/** Reads the workspace's links where nothing is known of them, so that linkOf can tell. Never throws: it may stay unknown. */
-export async function readLinks(identity = identityOf(), waitMs = LINKS_MS): Promise<void> {
+
+/**
+ * The workspace's links, asked for where they aren't known, or were last heard `within` ms ago or longer. Within a time,
+ * none counts as not heard: the first may be linked any moment. Never throws: `why` says what it answered instead.
+ */
+export async function readLinks({ within = Infinity, waitMs = 5000, onWait = "quiet", identity = identityOf() }: { within?: number; waitMs?: number; onWait?: OnWait; identity?: Identity } = {}): Promise<Files> {
+  refused = undefined;
   const workspace = personalTriage();
-  if (!workspace || keptOf(workspace).files.known !== "nothing") return;
-  noWorkspace = false;
-  silent = "it didn't answer in time";
-  const info = new WorkspaceClient(workspace, "quiet", identity).workspaceInfo().catch((error: unknown) => {
-    noWorkspace = error instanceof Refused && error.status === 404;
-    silent = said(error).replace(/\.$/, "");
-    return undefined;
-  });
-  // Its timer goes with the answer: one left running keeps a command from ending.
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const late = new Promise<undefined>((done) => void (timer = setTimeout(done, waitMs, undefined)));
-  const answer = await Promise.race([info, late]).finally(() => clearTimeout(timer));
-  if (!answer) return;
-  silent = "its answer made no sense";
-  keepLinks(workspace, answer.boards);
+  const { list, at } = links();
+  if (!workspace || (list && (within === Infinity || (list.length && Date.now() - at < within)))) return { list };
+  // Its timer never keeps a command from ending.
+  const signal = AbortSignal.timeout(waitMs);
+  const late = new Promise<never>((_, no) => signal.addEventListener("abort", () => no(new Error("it didn't answer in time")), { once: true }));
+  try {
+    const info = await Promise.race([new WorkspaceClient(workspace, onWait, identity).workspaceInfo(signal), late]);
+    const why = keepLinks(workspace, info);
+    if (why) throw new Error(why);
+  } catch (error) {
+    refused = signal.aborted ? new Error("it didn't answer in time") : error instanceof Refused || needsAction(error) ? error : new Error(said(error));
+  }
+  return { ...links(), now: true };
 }
-const LINKS_MS = 5000;
-/** What is attached here as the workspace answered readLinks that it is none (404): one attached before workspaces existed. */
-let noWorkspace = false;
-/** Why it gave readLinks no links, in its own words. */
-let silent = "";
+
+/** What a command for an inbox says, and sends nothing, where nobody knows what the workspace links (`why`: readLinks). */
+export const notKnown = (why: unknown): Error =>
+  needsAction(why)
+    ? (why as Error)
+    : new Usage(
+        why instanceof Refused && why.status === 404
+          ? `What is attached here as your workspace is none, so it can't say which inboxes it links, and nothing was sent. Let it go: ${cmd("workspace")} detach. Then attach yours: ${cmd("workspace")} attach <url>   (its URL, from the Inbox page's Your workspace)`
+          : `Your workspace didn't say which inboxes it links${why === undefined ? "" : ` (${said(why).replace(/\.$/, "")})`}, so nobody knows here which one you mean. Nothing was sent. Try again when it answers (${cmd("workspace")} asks it), or let it go: ${cmd("workspace")} detach.`,
+      );
 
 /** What is said, and nothing sent, where a prefix is one inbox attached here (`here`) and another the workspace links. */
 export const twoInboxes = (prefix: string, here: string, linked: string): string =>
   `${prefix} is two inboxes: the one attached here (${new URL(here).host}) and the one your workspace links (${new URL(linked).host}):\n  attached: ${here}\n  linked:   ${linked}\nNothing was sent. Let the wrong one go: ${cmd("detach")} ${shellWord(prefix)} (the attached one), or ${cmd("workspace")} unlink ${shellWord(prefix)} (the linked one).`;
-/**
- * Whether a prefix means the inbox attached here (`here`) alone, by the workspace's links as last kept: "one", or why
- * nothing may be sent by it. `clash`: another inbox is linked under it. `unknown`: nothing is known
- * of its links (readLinks asks for them).
- */
-export type Link = { is: "one" } | { is: "clash" | "unknown"; why: string };
-export function linkOf(prefix: string, here: string): Link {
-  const workspace = personalTriage();
-  if (!workspace) return { is: "one" };
-  const kept = keptOf(workspace).files;
-  switch (kept.known) {
-    case "none":
-      return { is: "one" };
-    case "files": {
-      const other = kept.files.find((f) => f.name.toUpperCase() === prefix.toUpperCase() && !sameInbox(f.url, here));
-      return other ? { is: "clash", why: twoInboxes(prefix, here, other.url) } : { is: "one" };
-    }
-    case "nothing":
-      return {
-        is: "unknown",
-        why: noWorkspace
-          ? `What is attached here as your workspace is none, so it can't say which inboxes it links, and nothing was sent. Let it go: ${cmd("workspace")} detach. Then attach yours: ${cmd("workspace")} attach <url>   (its URL, from the Inbox page's Your workspace)`
-          : `Your workspace hasn't said yet which inboxes it links${silent && ` (${silent})`}, so ${prefix} may also be another one than the one attached here. Nothing was sent. Try again when your workspace answers (${cmd("workspace")} asks it), or let it go: ${cmd("workspace")} detach.`,
-      };
-  }
+/** Why nothing may be sent by a prefix to the inbox attached here (`here`), by the workspace's links as last kept: it links another under it, or nothing is known of them. None: it means this one alone. */
+export function clashOf(prefix: string, here: string): string | undefined {
+  if (!personalTriage()) return undefined;
+  const { list, why } = links();
+  if (!list) return notKnown(why).message;
+  const other = list.find((f) => f.name.toUpperCase() === prefix.toUpperCase() && !sameInbox(f.url, here));
+  return other && twoInboxes(prefix, here, other.url);
 }
 
 /**
  * What names the workspace: these three always, so that no inbox gets what was meant for it where none is attached or its
  * server lists no names, and those its server gives it (`alto/root`), as last kept.
  */
-const workspaceNames = (workspace: BoardEntry | undefined) => ["TRIAGE", INBOX, "WORKSPACE", ...(workspace ? keptOf(workspace).names : [])];
+const workspaceNames = (workspace: BoardEntry | undefined) => ["TRIAGE", INBOX, "WORKSPACE", ...(workspace ? keptNames(endpointOf(workspace)) : [])];
 
 /** Whether `name` is one of the workspace's, whatever inboxes there are: no inbox is attached under one. */
 export const isWorkspaceName = (name: string): boolean => namesRoot(name, workspaceNames(personalTriage()), []);
@@ -102,10 +111,8 @@ export const isWorkspaceName = (name: string): boolean => namesRoot(name, worksp
  * `prefixes`, or one the workspace links). Both are read as last kept, so a stream starts while the workspace is away.
  */
 export function namesWorkspace(name: string, prefixes: readonly string[]): boolean {
-  const workspace = personalTriage();
-  const kept = workspace && keptOf(workspace).files;
   // With no link known, the workspace's own names are its own: no inbox can be attached or linked under one.
-  return namesRoot(name, workspaceNames(workspace), [...prefixes, ...(kept?.known === "files" ? kept.files.map((f) => f.name) : [])]);
+  return namesRoot(name, workspaceNames(personalTriage()), [...prefixes, ...(links().list ?? []).map((f) => f.name)]);
 }
 
 /**

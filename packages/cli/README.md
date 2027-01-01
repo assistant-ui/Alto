@@ -79,7 +79,7 @@ PDF, CSV or zip keeps its name and any other file is saved as `file`, with its e
 (`src/file-name.ts`).
 
 `alto inbox` is Inbox's tools this way: your workspace (attached by `alto inbox workspace attach`, or found by
-`alto attach`) at `<workspace>/mcp`, and each inbox it links at `<board>/mcp`; with no workspace, the inboxes attached
+`alto attach`) at `<workspace>/mcp`, and each inbox it links (`src/places.ts` `readLinks` reads which) at `<board>/mcp`; with no workspace, the inboxes attached
 here (`src/mcp/board-app.ts`). A command that isn't a tool, and every command while the inboxes serve no MCP, runs in the
 Inbox module as before.
 

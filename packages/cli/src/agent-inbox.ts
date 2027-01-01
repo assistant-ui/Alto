@@ -11,7 +11,7 @@ import { cmd } from "./edition.ts";
 import type { Attached } from "./boards.ts";
 import type { InboxItem } from "./client.ts";
 import { TASK_KEY_PATTERN } from "./protocol.ts";
-import { printable } from "./printable.ts";
+import { fetchMessage, printable } from "./printable.ts";
 import { clip } from "./text.ts";
 import { isUpdateRequired, updateLine } from "./update.ts";
 
@@ -27,7 +27,7 @@ export type Found = { board: Attached; item: InboxItem };
 /** An inbox whose inbox couldn't be read, and what it answered or how it failed. */
 export type Unread = { board: string; error: unknown };
 /** Why, on one line of this CLI's own: the error may be an inbox's refusal, in its words. */
-export const unreadWhy = ({ error }: Unread): string => printable(isUpdateRequired(error) ? clip(updateLine(error), 500) : clip(error instanceof Error ? error.message : String(error), 200));
+export const unreadWhy = ({ error }: Unread): string => printable(isUpdateRequired(error) ? clip(updateLine(error), 500) : clip(fetchMessage(error), 200));
 
 /** What waits on this agent on each inbox, and the inboxes that couldn't be read. */
 export async function inboxOf(boards: readonly Attached[]): Promise<{ found: Found[]; more: number; unread: Unread[] }> {
