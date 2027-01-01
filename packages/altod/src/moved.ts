@@ -34,9 +34,16 @@ export function createMoves(o: { store: Store; lookup: Lookup; now: () => number
 
   const get = (url: string, signal?: AbortSignal | null, headers: HeadersInit = {}) => checkedGet(new URL(url), o.lookup, { signal: signal ?? AbortSignal.timeout(LIST_MS), headers });
 
+  // Only reads at or before the current clock can be recent or supersede another read.
+  const recentRead = (at: number, age: number) => {
+    const elapsed = o.now() - at;
+    return elapsed >= 0 && elapsed < age;
+  };
+  const laterRead = (at: number, than: number) => at > than && at <= o.now();
+
   /** The list as read at most `age` ago. Throws when it can't be read: that says nothing of any move. */
   function list(age: number): Promise<string> {
-    if (!last || o.now() - last.at >= (last.failed ? FAILED_AGE_MS : age)) {
+    if (!last || !recentRead(last.at, last.failed ? FAILED_AGE_MS : age)) {
       const read = { at: o.now(), failed: false, text: readList(MOVES_URL) };
       read.text.catch(() => (read.failed = true));
       last = read;
@@ -122,7 +129,7 @@ export function createMoves(o: { store: Store; lookup: Lookup; now: () => number
   /** `at`: when it was asked. Not over an answer to a later question, which may be a withdrawal; one from the future is a clock set back since. Whether it is kept. */
   function keepSaid(id: string, said: Said & { at: number }): boolean {
     const last = lastSaid(id);
-    if (last && last.at > said.at && last.at <= o.now()) return false;
+    if (last && laterRead(last.at, said.at)) return false;
     answered.set(id, said);
     try {
       store.setMeta(`publisher:${id}`, said);
@@ -147,7 +154,8 @@ export function createMoves(o: { store: Store; lookup: Lookup; now: () => number
     if (res.status >= 500 || !store.builds(store.keptDid(id)).length) return res;
     const said = await saidBy(id, res);
     // Not in the place of a question asked since, which may still wait for its answer.
-    if (keepSaid(id, { ...said, at }) && !((publishers.get(id)?.at ?? 0) > at && publishers.get(id)!.at <= o.now())) publishers.set(id, { at, answer: Promise.resolve(said) });
+    const pending = publishers.get(id);
+    if (keepSaid(id, { ...said, at }) && !(pending && laterRead(pending.at, at))) publishers.set(id, { at, answer: Promise.resolve(said) });
     return res;
   }
   /** The keys a DID lists and the lowest build it allows, as read at most `age` ago, or why that can't be read. */
@@ -156,9 +164,7 @@ export function createMoves(o: { store: Store; lookup: Lookup; now: () => number
       const unread = typeof (await last.answer) === "string";
       // Somebody who waited for the same read has asked again meanwhile.
       if (publishers.get(id) !== last) continue;
-      // Below 0 where the clock was set back since.
-      const old = o.now() - last.at;
-      if (old >= 0 && old < (unread ? Math.min(age, FAILED_AGE_MS) : age)) return last.answer;
+      if (recentRead(last.at, unread ? Math.min(age, FAILED_AGE_MS) : age)) return last.answer;
       break;
     }
     const at = o.now();
@@ -173,9 +179,9 @@ export function createMoves(o: { store: Store; lookup: Lookup; now: () => number
 
   /** What was read last of the DID that signed `build`: here, or when a build of it was kept. */
   function lastRead({ did, record: { identity } }: BuildRow): Said {
-    const kept = store.builds(did).map((b) => b.record.identity).filter((i) => i.id === identity.id).reduce((a, b) => (b.verifiedAt > a.verifiedAt ? b : a), identity);
     const said = lastSaid(identity.id);
-    return said && said.at >= kept.verifiedAt ? said : kept;
+    // Of those kept later than it was said, the last.
+    return store.builds(did).map((b) => b.record.identity).filter((i) => i.id === identity.id && laterRead(i.verifiedAt, said?.at ?? 0)).sort((a, b) => b.verifiedAt - a.verifiedAt)[0] ?? said ?? identity;
   }
 
   return {
