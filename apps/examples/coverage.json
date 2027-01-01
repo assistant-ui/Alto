@@ -1,7 +1,7 @@
 {
   "packages": [
     "@alto-os/sdk@0.0.19",
-    "@alto-os/shell@0.0.16"
+    "@alto-os/shell@0.0.17"
   ],
   "covered": {
     "@alto-os/sdk": [
