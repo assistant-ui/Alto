@@ -2,7 +2,7 @@
 import { Cancel01Icon, Delete02Icon, DragDropVerticalIcon, Image01Icon, Upload01Icon, UserIcon } from "@hugeicons/core-free-icons";
 import { ago } from "alto-ui/ago";
 import { pictureOf } from "alto-ui/attach";
-import { Avatar, Icon, IconButton, pastedFiles, Pop, Tip } from "alto-ui/kit";
+import { Avatar, Icon, IconButton, pastedFiles, Pop, Tip, TooLong } from "alto-ui/kit";
 import { BgChoice } from "alto-ui/kit/bg-choice";
 import { BACKGROUNDS, bgColors, bgGradient } from "alto-ui/kit/bg-colors";
 import { AltoLogo } from "alto-ui/kit/logos";
@@ -11,6 +11,7 @@ import { useSharedDraft, type Kept } from "alto-ui/shared-draft";
 import { useMinute } from "alto-ui/use-minute";
 import { useEffect, useRef, useState, type ClipboardEvent, type DragEvent } from "react";
 import type { State } from "../backend/src/host";
+import { MAX_CHARS } from "../shared/limits";
 import type { useMoves } from "./moves";
 
 export type Note = State["notes"][number];
@@ -111,6 +112,7 @@ export function NoteCard({ note, by, flagged, canEdit, onChange, onPicture, onLo
         readOnly={!canEdit}
         {...draft}
       />
+      <TooLong length={[...draft.value.trim()].length} most={MAX_CHARS} to="save it" />
       <footer>
         {by && <Face by={by} />}
         <time dateTime={new Date(note.at).toISOString()}>{ago(note.at)}</time>
