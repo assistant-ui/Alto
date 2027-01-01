@@ -13,17 +13,11 @@ import { NOT_FOUND } from "../answers";
 import { loadShellHtml } from "../page/shell-html";
 import { squeezedFile } from "../built";
 
-/**
- * Immutable build-number → hash map for /apps/<app>/<app>-<build>.wbn (or .swbn, from before; capped at 256 entries). Feeds list builds by
- * hash now; only a copy installed from an old feed asks by build number. Remove the route on Jan 12, 2027.
- */
-const buildHashes = new Map<string, string>();
-
-/** Where a build is served (AUI-868): a permanent move for an address by hash, a temporary one for a name. */
-export function toBundle(did: string, hash: string, permanent: boolean): Response {
+/** An app's stable bundle path, answered with where its newest build is served (AUI-868). */
+function toBundle(did: string, hash: string): Response {
   return new Response(null, {
-    status: permanent ? 301 : 302,
-    headers: { Location: bundleUrl(did, hash), "Cache-Control": permanent ? "public, max-age=31536000, immutable" : "no-cache", "Access-Control-Allow-Origin": "*" },
+    status: 302,
+    headers: { Location: bundleUrl(did, hash), "Cache-Control": "no-cache", "Access-Control-Allow-Origin": "*" },
   });
 }
 
@@ -32,11 +26,11 @@ const KNOWN_SPA_ROUTE = new RegExp(`^/(?:${PAGE_NAMES.filter((p) => p !== "apps"
 export const APP_TAB_SPA_ROUTE = /^\/apps\/(?:start-)?[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?:\/|$)/i;
 
 /** A file's address under /apps/ and Mint's /mint/, which no page of the shell has. */
-export const APP_FILE = /^\/(?:apps|mint)\/.+\.(?:json|s?wbn)$/;
+export const APP_FILE = /^\/(?:apps|mint)\/.+\.(?:json|wbn)$/;
 
 /**
  * An app's files under /apps/ from the App Store's uploads: its feed, its stable bundle
- * (the newest build), each build's own file name, and its CLI from the newest build. Every other path is a static
+ * (the newest build), and its CLI from the newest build. Every other path is a static
  * file (DID documents, icons, the catalog).
  */
 export async function appFile(request: Request, env: Env): Promise<Response> {
@@ -71,27 +65,18 @@ export async function appFile(request: Request, env: Env): Promise<Response> {
   }
   if (!file) return (await squeezedFile(request, env, pathname)) ?? env.ASSETS.fetch(request);
   if (!env.CLOUD) return NOT_FOUND();
-  let hash: string | undefined;
-  if (file.kind === "build") hash = buildHashes.get(`${file.did}#${file.build}`);
-  if (!hash) {
-    let uploads: Upload[];
-    try {
-      uploads = await env.CLOUD.storeFeed(file.did);
-    } catch (e) {
-      console.error("store feed", file.did, e instanceof Error ? e.message : String(e));
-      return Response.json({ error: "cloud-error", message: "The App Store didn't answer. Try again." }, { status: 503, headers: { "Retry-After": "2" } });
-    }
-    if (file.kind === "feed") return uploads.length || mayListNone(file.did) ? Response.json(uploadsFeed(uploads, file.did)) : NOT_FOUND();
-    const upload = file.kind === "build" ? uploads.find((u) => u.build === file.build) : uploads[0];
-    if (!upload) return NOT_FOUND();
-    if (file.kind === "cli") return (await cliFile(file.did, upload.hash, file.file)) ?? NOT_FOUND();
-    hash = upload.hash;
-    if (file.kind === "build") {
-      if (buildHashes.size >= 256) buildHashes.delete(buildHashes.keys().next().value!);
-      buildHashes.set(`${file.did}#${file.build}`, hash);
-    }
+  let uploads: Upload[];
+  try {
+    uploads = await env.CLOUD.storeFeed(file.did);
+  } catch (e) {
+    console.error("store feed", file.did, e instanceof Error ? e.message : String(e));
+    return Response.json({ error: "cloud-error", message: "The App Store didn't answer. Try again." }, { status: 503, headers: { "Retry-After": "2" } });
   }
-  return toBundle(file.did, hash, false);
+  if (file.kind === "feed") return uploads.length || mayListNone(file.did) ? Response.json(uploadsFeed(uploads, file.did)) : NOT_FOUND();
+  const newest = uploads[0];
+  if (!newest) return NOT_FOUND();
+  if (file.kind === "cli") return (await cliFile(file.did, newest.hash, file.file)) ?? NOT_FOUND();
+  return toBundle(file.did, newest.hash);
 }
 
 /**

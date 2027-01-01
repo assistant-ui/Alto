@@ -1,7 +1,7 @@
 // App Store builds uploaded to the cloud (POST /api/cloud/store/<DID>) by `pnpm app publish`.
 // The bundle's signature is the credential, and the cloud keeps the newest few
 // (AppStore.fetch at /put?publish). The dashboard serves them as the app's feed and at its file paths: the
-// stable bundle path, each build's own file name and its CLI. public/apps/ keeps only the DID documents, icons and
+// stable bundle path and its CLI. public/apps/ keeps only the DID documents, icons and
 // catalog (most icons are the apps' own, copied in by the build).
 import catalog from "./public/apps/catalog.json";
 import { normalize } from "./store";
@@ -28,10 +28,10 @@ const LISTED = [...catalog.apps, ...UNLISTED];
 const OWN_APP = /^did:web:appos\.assistant-ui\.workers\.dev:apps:([a-z0-9][a-z0-9-]{0,62})$/;
 
 /**
- * What a path in an app's folder is: its feed, its stable bundle, one build's file (`<name>-<version>-<build>.wbn`),
- * or a CLI. `own` names the folder of an app found by OWN_APP alone: it is one only if its did.json is there.
+ * What a path in an app's folder is: its feed, its stable bundle or a CLI. `own` names the folder of an app found
+ * by OWN_APP alone: it is one only if its did.json is there.
  */
-type AppFile = ({ kind: "feed" | "bundle" } | { kind: "build"; build: number } | { kind: "cli"; file: string }) & { did: string; own?: string };
+type AppFile = ({ kind: "feed" | "bundle" } | { kind: "cli"; file: string }) & { did: string; own?: string };
 
 const files = new Map<string, { did: string; kind: "feed" | "bundle" }>();
 const dirs = new Map<string, string>();
@@ -53,9 +53,7 @@ export function appFileAt(pathname: string, host?: string): AppFile | undefined 
   const p = normalize(pathname);
   const moved = host === NEW_HOST ? /^\/apps\/([a-z0-9][a-z0-9-]{0,62})\/feed\.json$/.exec(p)?.[1] : undefined;
   if (moved) return { did: newDid(moved), kind: "feed", own: moved };
-  // A listed app's bundle at .swbn too: the address before Alto bundles (AUI-846), in links and installs from before.
-  // Remove on Jan 12, 2027, with the build-number route (the Worker's buildHashes).
-  const listed = files.get(p) ?? (p.endsWith(".swbn") ? files.get(`${p.slice(0, -".swbn".length)}.wbn`) : undefined);
+  const listed = files.get(p);
   if (listed) return listed;
   const m = /^(.*)\/([^/]+)$/.exec(p);
   if (!m) return undefined;
@@ -69,10 +67,7 @@ export function appFileAt(pathname: string, host?: string): AppFile | undefined 
   }
   const app = newApp(did);
   if (name === "updates.json") return { did: (app && (keyedDid(app) ?? (movedAway(oldDid(app)) ? oldDid(app) : undefined))) ?? did, kind: "feed", own };
-  // .swbn: the address before Alto bundles (AUI-846), as above.
-  if (own && (name === `${own}.wbn` || name === `${own}.swbn`)) return { did, kind: "bundle", own };
-  const build = /-(\d{1,9})\.s?wbn$/.exec(name);
-  if (build) return { did, kind: "build", build: Number(build[1]), own };
+  if (own && name === `${own}.wbn`) return { did, kind: "bundle", own };
   // An app's CLI (manifest alto.cli): in its build, at /<command>.mjs.
   if (/^[a-z][a-z0-9-]{0,31}\.mjs$/.test(name)) return { did, kind: "cli", file: `/${name}`, own };
   return undefined;

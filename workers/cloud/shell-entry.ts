@@ -666,7 +666,7 @@ export class ShellEntry extends WorkerEntrypoint<Env> {
           ? json({ version: r.version, build: r.build, hash: r.bundleHash, did: r.did })
           : fail("not-found", "Unknown bundle.", 404);
       }
-      // GET and HEAD of a bundle by hash: the dashboard worker redirects them to BUNDLES itself (toBundle).
+      // GET and HEAD of a bundle by hash: it is at its public address alone (bundleUrl).
       if (request.method === "POST" && !m[2]) {
         const by = await this.#user(request);
         if (!by) return fail("signed-out", "Sign in to upload app backends.", 401);

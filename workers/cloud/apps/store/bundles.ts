@@ -3,7 +3,7 @@ import { DurableObject } from "cloudflare:workers";
 import { readCapped } from "../../../../packages/app-bundle/src/swbn/did-fetch";
 import { isStorePath } from "../../../dashboard/store";
 import { MANIFEST_MAX_BYTES, checkUpdateUrl, parseUpdateManifest, type UpdateEntry } from "../../../../packages/app-bundle/src/swbn/updates";
-import { BUNDLES_ORIGIN, BUNDLE_BY_HASH, bundleObject } from "../../../../packages/protocol/src/bundle-url";
+import { BUNDLES_ORIGIN, bundleObject } from "../../../../packages/protocol/src/bundle-url";
 import { ownTownFile } from "../../town";
 import { log } from "../../platform/log";
 import { type Env, shellOrigins } from "../../platform/config";
@@ -51,15 +51,15 @@ export async function getPublicWith(env: Env, raw: string, max: number, timeoutM
   const url = checkUpdateUrl(raw);
   if (typeof url === "string") throw new Error(url);
   const init: RequestInit = { redirect: "manual", signal: AbortSignal.timeout(timeoutMs) };
-  // A build the cloud keeps, at its address or the old one: from the bucket.
-  const kept = internal ? keptBundle(env, url) : undefined;
+  // A build the cloud keeps: from the bucket.
+  const kept = internal ? keptBundle(url) : undefined;
   if (kept) return readKept(env, kept, url, max);
   // The dashboard's store-only folders: through its internal entrypoint, never a public request.
   const store = internal && shellOrigins(env).includes(url.origin) && isStorePath(url.pathname);
   const res = store ? await env.STORE_FILES.fetch(new Request(url.href, init)) : await fetch(url.href, init);
   if (res.status >= 300 && res.status < 400) {
     // A store app's bundle (/apps/<app>/<app>.wbn) is its newest build's address.
-    const to = store ? keptBundle(env, new URL(res.headers.get("location") ?? "", url)) : undefined;
+    const to = store ? keptBundle(new URL(res.headers.get("location") ?? "", url)) : undefined;
     await res.body?.cancel();
     if (to) return readKept(env, to, url, max);
     throw new Error(`${url.href} redirects; redirects are not followed`);
@@ -70,17 +70,9 @@ export async function getPublicWith(env: Env, raw: string, max: number, timeoutM
   return { bytes, cacheControl: res.headers.get("cache-control") };
 }
 
-/**
- * The BUNDLES object a URL names: a build's address (bundleUrl), or its old one on a shell origin
- * (/api/cloud/bundles/<DID>/<hash>, which redirects there).
- */
-function keptBundle(env: Env, url: URL): string | undefined {
-  const m =
-    url.origin === BUNDLES_ORIGIN
-      ? /^\/([^/]+)\/((?:[0-9a-f]{64}){1,2})$/.exec(url.pathname)
-      : shellOrigins(env).includes(url.origin)
-        ? BUNDLE_BY_HASH.exec(url.pathname)
-        : null;
+/** The BUNDLES object a build's address (bundleUrl) names. */
+function keptBundle(url: URL): string | undefined {
+  const m = url.origin === BUNDLES_ORIGIN ? /^\/([^/]+)\/((?:[0-9a-f]{64}){1,2})$/.exec(url.pathname) : null;
   if (!m) return undefined;
   try {
     return bundleObject(decodeURIComponent(m[1]!), m[2]!);

@@ -1,6 +1,6 @@
 import { isStoreMember } from "../store";
 import { membersOnly, refusal } from "../members-only";
-import { BUNDLE_BY_HASH, BUNDLE_FILES, bundleUrl } from "../../../packages/protocol/src/bundle-url";
+import { BUNDLE_FILES, bundleUrl } from "../../../packages/protocol/src/bundle-url";
 import { DESKTOP_APP, PERSON_HEADER, GUEST_HEADER, UNSHARED_APPS } from "../../../packages/protocol/src/cloud-headers";
 import { cutAnswer, isRestart } from "../../cloud/runtime/runner/runner-reset";
 import { BEARER_PROTOCOL } from "../../cloud/routing";
@@ -13,7 +13,6 @@ import { sessionOf } from "./sign-in/session";
 import { cloudMade, forwardTo, isWrite, pickHeaders, SOCKET_HEADERS, setClientIp, isPageLoad, type Forward } from "./request";
 import { unread, withCookies } from "./answers";
 import { storeOnlyLatest } from "./store/store-files";
-import { toBundle } from "./store/app-files";
 import { noteRefusedSignIn } from "./sign-in/gates";
 
 /**
@@ -118,15 +117,6 @@ export async function cloud(request: Request, env: Env, ctx: Ctx, extra: Record<
       return Response.json({ error: "bad-did" }, { status: 400 });
     }
     return buildFiles(request, did, files[2]!, ctx);
-  }
-  // A build by hash: public, no session or cookies, served from the bucket.
-  const byHash = (request.method === "GET" || request.method === "HEAD") && BUNDLE_BY_HASH.exec(url.pathname);
-  if (byHash) {
-    try {
-      return toBundle(decodeURIComponent(byHash[1]!), byHash[2]!, true);
-    } catch {
-      return Response.json({ error: "bad-did" }, { status: 400 });
-    }
   }
   const write = isWrite(request);
   // A WebSocket (the shell's watch of an Agentbase host, GET /agents/hosts/<id>/watch): its handshake passes on.

@@ -133,9 +133,8 @@ export function linkManifest(html: string, path: string): string {
 
 /**
  * Where an app's manifest may be, in order: the page's link (manifestPath), then /manifest.webmanifest and
- * /manifest.json. Only for builds already installed that link none (Board 0.0.429 and before, and the did:key Board):
- * new builds are signed and minted only with the link. Remove the two
- * fallbacks on Jan 12, 2027 (AUI-843), with the did:key Board among the unlisted apps.
+ * /manifest.json: for an unsigned bundle that links none, as `alto-sdk pack` made them before @alto-os/sdk 0.0.11 and as
+ * sites still embed them. A build is signed and minted only with the link.
  */
 export function manifestPaths(html: string, primary: string): string[] {
   const linked = manifestPath(html, primary);

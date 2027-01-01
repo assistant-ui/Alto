@@ -16,12 +16,6 @@ export const bundleObject = (did: string, hash: string) => `${did}/${hash}`;
 export const bundleUrl = (did: string, hash: string) => `${BUNDLES_ORIGIN}/${encodeURIComponent(did)}/${hash}`;
 
 /**
- * A build's old address on the dashboard, /api/cloud/bundles/<DID>/<hash>: it redirects to bundleUrl. Remove on
- * Jan 12, 2027, with keptBundle's second pattern (workers/cloud/apps/store/bundles.ts): installs from before AUI-868 may store it.
- */
-export const BUNDLE_BY_HASH = /^\/api\/cloud\/bundles\/([^/]+)\/((?:[0-9a-f]{64}){1,2})$/;
-
-/**
  * Files of a build in one request, /api/cloud/bundles/<DID>/<hash>/files?at=<offset>,… on the store (AUI-913,
  * BatchRead): what a sandbox lacks of a build it updates to.
  */
