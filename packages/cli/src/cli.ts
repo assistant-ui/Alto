@@ -37,7 +37,7 @@ import { checksFor, onSite } from "./own.ts";
 import { saidBy, startOf } from "./prompts.ts";
 import { newEvents, stream } from "./stream.ts";
 import { stoppedBy } from "./wake.ts";
-import { NOT_NEEDED, SKILL_STARTED, connectPrompt, connectStart, durationMs, hearingOf, listening, pausedLine } from "./connect.ts";
+import { NOT_NEEDED, connectPrompt, connectStart, durationMs, hearingOf, listening, pausedLine } from "./connect.ts";
 import { claimPluginStream, pluginStreamAlive, streamAlive } from "./listening.ts";
 import { cmd } from "./edition.ts";
 import { joinedOf, markJoined, pluginOf, saveNamed } from "./join.ts";
@@ -189,7 +189,7 @@ Events
                                    "down"}, with why), and another when it is back ({"kind": "back"}). Not with --json.
                                    As the plugin's monitor (no --board, --from or --json): with BOARD_MONITOR=off it ends
                                    at once, and with INBOX_CHANNEL=on (alto inbox agent --channels) it waits quietly for the
-                                   session, which hears the inbox through the channel. alto inbox monitor: the same.
+                                   session, which hears the inbox through the channel.
                                    With BOARD_HEARS=off it is a copy: the same rows, and the inbox never counts it as
                                    the agent hearing it (a host's record of the lane while the agent hears it itself).
   alto inbox events [--wait <seconds>] [--since <seq>] [--board <PREFIX>] [--save]
@@ -340,10 +340,7 @@ const FLAGS: Record<string, readonly string[]> = {
   leave: [],
   // --quiet: what the plugin's monitor passed before the agent's stream had no start line; taken and ignored.
   stream: ["from", "board", "quiet", "for"],
-  // --monitor: the inbox plugin's skill runs it as it starts the plugin's monitor (AUI-489).
-  connect: ["monitor"],
-  // alto inbox stream by another name: its flags too.
-  monitor: ["from", "board", "quiet", "for"],
+  connect: [],
   events: ["wait", "since", "board", "save"],
   "mcp-headers": ["board"],
   channel: [],
@@ -1182,24 +1179,6 @@ const signInFirst = (what: string) =>
  */
 async function connect(io: Out, args: Args): Promise<number> {
   const human = !!(process.stdin.isTTY && process.stdout.isTTY);
-  // --monitor: the inbox plugin's skill (`board:connect`) runs this as it starts the plugin's monitor (AUI-489). What it
-  // prints is the skill's text, so it says everything there, its failures too, and never fails the skill (a failed
-  // command would leave the session nothing to read).
-  if (has(args, "monitor") && envHarness() === "claude-code") {
-    const said = { ...io, err: io.out };
-    try {
-      await connecting(said, args, human, true);
-      return 0;
-    } catch (error) {
-      said.out(error instanceof Error ? error.message : String(error));
-      return 0;
-    }
-  }
-  return connecting(io, args, human, false);
-}
-
-/** `alto inbox connect` itself; `fromSkill`: the plugin's skill runs it (`--monitor`), starting the plugin's monitor. */
-async function connecting(io: Out, args: Args, human: boolean, fromSkill: boolean): Promise<number> {
   const raw = args._[0];
   if (raw !== undefined && !attachedAt(raw)) {
     try {
@@ -1237,19 +1216,15 @@ async function connecting(io: Out, args: Args, human: boolean, fromSkill: boolea
   // inbox plugin's monitor or Stop hook when the plugin is in the session (its SessionStart noted it, join.ts).
   const harness = envHarness();
   const antigravity = harness === "antigravity";
-  const { wake, already, skill } = hearingOf({ harness, env: process.env, wake: state?.wake, streaming: streamAlive([agent, session]), plugin: pluginOf(session), pluginStream: pluginStreamAlive(session), fromSkill });
-  // BOARD_STREAM_FOR: a shorter window than the Monitor's, for a trial that wants to see the stream re-armed.
-  const forText = process.env.BOARD_STREAM_FOR && durationMs(process.env.BOARD_STREAM_FOR) ? process.env.BOARD_STREAM_FOR : undefined;
+  const { wake, already } = hearingOf({ harness, env: process.env, wake: state?.wake, streaming: streamAlive([agent, session]), plugin: pluginOf(session), pluginStream: pluginStreamAlive(session) });
   // It joins (AUI-489): the plugin's hooks act for it from now on, and its monitor follows the inbox once it runs.
   markJoined(session, "choice");
-  // The skill after `alto inbox connect` (it said to invoke it): on the inbox already, so one line instead of its start again.
-  const again = fromSkill && !!state && !state.leftAt && boardsHere.every((b) => (state as { boards?: string[] }).boards?.includes(b.prefix));
-  const start = await register(session, state, boardsHere, process.cwd(), harness, { wake, env: process.env, start: (served) => connectStart(served, antigravity ? antigravityHearing(streamAlive([agent, session]), `## Hearing the inbox (from ${cmd("connect")}, the inbox CLI on this machine)`) : listening(harness, already, forText, skill)) });
+  const start = await register(session, state, boardsHere, process.cwd(), harness, { wake, env: process.env, start: (served) => connectStart(served, antigravity ? antigravityHearing(streamAlive([agent, session]), `## Hearing the inbox (from ${cmd("connect")}, the inbox CLI on this machine)`) : listening(harness, already)) });
   if (!start) {
     io.err(`No attached inbox took this session's registration. ${cmd("boards")} lists them; ${cmd("agent")} register says why.`);
     return 1;
   }
-  io.out(again ? SKILL_STARTED : `This session is in the inbox now, as it runs. What follows is how to work there; its end says how you hear the inbox.\n\n${start}`);
+  io.out(`This session is in the inbox now, as it runs. What follows is how to work there; its end says how you hear the inbox.\n\n${start}`);
   return 0;
 }
 
@@ -1511,9 +1486,6 @@ async function run(command: string, args: Args, io: Out, argv: string[]): Promis
       print(io, args, { ok: true, ...r }, () => `${r.agent} left: it shows as disconnected now, and hears nothing more in this session. To come back: ${cmd("connect")}.`);
       return 0;
     }
-    // `alto inbox monitor`: the same as `alto inbox stream`, by the name of what it is for (the plugin calls `alto inbox stream`, which
-    // a CLI from before `alto inbox monitor` has too).
-    case "monitor":
     case "stream": {
       // --board TRIAGE: your workspace's lane alone, as a program that keeps its position follows it.
       const ownLane = namesWorkspace(flag(args, "board") ?? "", Object.keys(boards()));
@@ -1552,8 +1524,8 @@ async function run(command: string, args: Args, io: Out, argv: string[]): Promis
       }
       if (own && process.env.BOARD_MONITOR === "off" && !channelOff) return 0;
       // As the inbox plugin's monitor in a session that hasn't joined (join.ts, AUI-489): it waits quietly, and follows
-      // the inbox once the session joins (alto inbox connect, the plugin's skill). The installed plugin starts it with that
-      // skill; an older copy starts it with every session, and it must not end (an ended monitor is a turn).
+      // the inbox once the session joins (alto inbox connect). It starts with every session, and it must not end (an ended
+      // monitor is a turn).
       const session = own && forMs === undefined && !channelOff ? envSession() : undefined;
       if (session && !(await untilJoined(session))) return 0;
       // One plugin monitor follows the inbox per session: another that runs already keeps it, and this one waits quietly in case that one ends.
@@ -1576,8 +1548,7 @@ async function run(command: string, args: Args, io: Out, argv: string[]): Promis
           signal: controller.signal,
           json: has(args, "json"),
           // A program's stream (--json) says where each inbox starts (a host's feed takes the head from it); an agent's
-          // prints events alone. BOARD_STREAM_STARTS=1: an agent's too, for a test to tell when a lane is followed.
-          ...(process.env.BOARD_STREAM_STARTS === "1" && { starts: true }),
+          // prints events alone.
           // An npm install updates itself now (self-update.ts); a checkout waits for its owner's git pull and install.
           updated: (needed, signal) => (startUpdate({ force: true }), waitForUpdate(needed, signal)),
           ...(triage && { triage }),

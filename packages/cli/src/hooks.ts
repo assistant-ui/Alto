@@ -5,7 +5,7 @@
  *
  * The plugins call it through pluginHook: a session that hasn't joined (join.ts, AUI-489) is dormant, and every hook
  * does nothing for it (its SessionStart only notes, on this machine, that the plugin runs there). Everything below is a
- * joined session's: `alto inbox connect`, the plugin's skill, `alto inbox agent`, a named agent, a standing agent's folder.
+ * joined session's: `alto inbox connect`, `alto inbox agent`, a named agent, a standing agent's folder.
  *
  * - SessionStart: registers the session as an agent on every attached inbox; prints the guide and any adoption offers
  *   as context (again after a compact). The agent's open tasks come as its stream's first events (stream.ts `open`);
@@ -66,14 +66,14 @@ import { Refused, retryWritesUntil, servedOf } from "./client.ts";
 import { antigravityHearing, antigravityOutput, boardHookOf, type AgyHookInput } from "./antigravity.ts";
 import { agentMeta, agentTranscript, waitingOn } from "./background.ts";
 import { dropSessionState, position, sessionState, updateSessionState, type SessionState } from "./config.ts";
-import { connectStart, joinListening, joinReminder, skillOf } from "./connect.ts";
-import { autoJoin, dropPlugin, joinedOf, markJoined, namedByEnv, namedFor, pluginMonitor, pluginOf, pruneMarks, savePlugin, startedIn } from "./join.ts";
+import { connectStart } from "./connect.ts";
+import { autoJoin, dropPlugin, joinedOf, markJoined, namedByEnv, namedFor, pluginMonitor, pruneMarks, savePlugin, startedIn } from "./join.ts";
 import { cmd } from "./edition.ts";
 import { envHarness, envSession } from "./identity.ts";
 import { TRIAGE_LANE, triageClient } from "./triage.ts";
 import { TASK_KEYS_IN_TEXT, type Agent, type Harness, type Message, type Step } from "./protocol.ts";
 import { HOOKS, OUTCOME, OWNER_WORDS_LINE, fill, hookTexts, saidBy, startOf, type HookTexts, type Served, type Wake } from "./prompts.ts";
-import { pluginKey, streamAlive } from "./listening.ts";
+import { streamAlive } from "./listening.ts";
 import { pickLook, type Look } from "./names.ts";
 import { goodbye, lapse } from "./presence.ts";
 import { checksFor } from "./own.ts";
@@ -780,18 +780,8 @@ async function resumeRuns(session: string, state: SessionState, boards: Attached
  * What the plugins' hooks run (`alto inbox hook <Event>`, runHook): hook() for a session that has joined (join.ts, AUI-489),
  * and nothing for a dormant one, which registers nowhere, is told nothing and beats for no agent (one registered before
  * its join lapsed leaves its inboxes first: presence.ts lapse). Its SessionStart notes
- * on this machine that the plugin runs in the session, and when the plugin's monitor starts (`root`: the plugin's folder,
- * CLAUDE_PLUGIN_ROOT), so `alto inbox connect` can say how it hears the inbox; its SessionEnd tidies that up. A joined Claude
- * Code session whose plugin starts its monitor with a skill (the installed plugin's `board:connect`) and has no stream
- * running yet is told, in its start and its prompts, to invoke that skill (a named agent's, a standing folder's, a
- * resumed one's).
- *
- * That is decided by the plugin the session loaded, as its start noted it (AUI-498): Claude Code reads a plugin's
- * monitors and skills once, as the session starts, and the plugin's folder may hold a newer copy by a later prompt (a
- * checkout pulled, a plugin updated), whose monitor waits for a skill the session doesn't have. A session whose start
- * didn't note it (an older CLI's start) runs an older plugin's monitor, which starts with the session: nothing to say.
- * And any stream of the session's is heard already: the plugin's monitor, an older copy's (marked under the session
- * alone), a Monitor of its own, or its named agent's (BOARD_AGENT).
+ * on this machine that the plugin runs in the session, and whether the plugin has a monitor (`root`: the plugin's folder,
+ * CLAUDE_PLUGIN_ROOT), so `alto inbox connect` can say how it hears the inbox; its SessionEnd tidies that up.
  */
 export async function pluginHook(event: string, input: HookInput, options: HookOptions & { root?: string } = {}): Promise<HookResult> {
   const { root, ...rest } = options;
@@ -799,14 +789,10 @@ export async function pluginHook(event: string, input: HookInput, options: HookO
   const session = input.session_id ?? envSession(env);
   if (!session) return { code: 0 };
   const harness = options.harness ?? envHarness(env);
-  let loaded = pluginOf(session);
   // A compaction keeps what the session's start noted (the session still runs what it loaded then), or notes nothing.
   if (event === "SessionStart" && input.source !== "compact") {
-    const monitor = root ? pluginMonitor(root) : undefined;
-    const cwd = input.cwd ?? process.cwd();
-    loaded = { at: Date.now(), harness, ...(monitor && { monitor }), cwd };
     try {
-      savePlugin(session, { harness, ...(monitor && { monitor }), cwd });
+      savePlugin(session, { harness, ...(root && pluginMonitor(root) && { monitor: true as const }), cwd: input.cwd ?? process.cwd() });
     } catch {}
   }
   const joined = joinedOf(session, env, input.cwd ?? process.cwd());
@@ -823,19 +809,8 @@ export async function pluginHook(event: string, input: HookInput, options: HookO
     tidy();
     return { code: 0 };
   }
-  // Not when another monitor brings the events (BOARD_MONITOR=on, as alto inbox agent sets it), a host does (off), or
-  // the inbox channel (INBOX_CHANNEL=on).
-  const elsewhere = env.BOARD_MONITOR === "on" || env.BOARD_MONITOR === "off" || env.INBOX_CHANNEL === "on";
-  const skill = harness === "claude-code" && !elsewhere && loaded?.harness === "claude-code" ? skillOf(loaded.monitor) : undefined;
-  const hearing = !!skill && streamAlive([pluginKey(session), session, env.BOARD_AGENT]);
-  const start = skill && !hearing ? (served: (Served | undefined)[]) => connectStart(served, joinListening(skill)) : undefined;
   try {
-    const result = await hook(event, input, { ...rest, ...(start && { start }) });
-    if (!start || event !== "UserPromptSubmit") return result;
-    // Until the monitor runs, each prompt carries one line that says to start it (after any late registration's start).
-    const before = result.stdout ? (JSON.parse(result.stdout) as { hookSpecificOutput?: { additionalContext?: string } }).hookSpecificOutput?.additionalContext : undefined;
-    const additionalContext = before ? `${before}\n\n${joinReminder(skill!)}` : joinReminder(skill!);
-    return { ...result, stdout: JSON.stringify({ hookSpecificOutput: { hookEventName: "UserPromptSubmit", additionalContext } }) };
+    return await hook(event, input, rest);
   } finally {
     tidy();
   }

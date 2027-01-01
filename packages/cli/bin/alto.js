@@ -32,7 +32,7 @@ function before() {
 }
 
 /** Commands whose stderr a program reads or a harness shows, as besideCommand has them: nothing is said there. */
-const QUIET = /^(hook|stream|monitor|events|mcp|channel|headers|git-credential|session headers)( |$)/;
+const QUIET = /^(hook|stream|events|mcp|channel|headers|git-credential|session headers)( |$)/;
 
 let start;
 try {

@@ -7,8 +7,6 @@
  * isn't TOML is refused, and nothing is written.
  */
 
-/** The prefix of every inbox plugin hook's key in `hooks/list` and `hooks.state`. */
-export const BOARD_HOOK_PREFIX = "board@agentbase:";
 
 /**
  * What Codex compares `trusted_hash` with: a hook's `currentHash` up to its `/`. A newer Codex lists
@@ -173,9 +171,9 @@ const same = (a: string[], b: string[]) => a.length === b.length && a.every((p, 
 /**
  * `toml` with `trusted_hash` set for each board hook (`hashes`: key → the hash to trust, already cut at its `/`), and
  * no entry left for an inbox hook that isn't in `hashes`. Only `hooks.state` entries whose key starts with `prefix`
- * (`board@agentbase:`; the Alto CLI's plugin's `alto@alto:`) change. Running it again on its own result changes nothing.
+ * (`alto@alto:`) change. Running it again on its own result changes nothing.
  */
-export function withTrustedHooks(toml: string, hashes: Record<string, string>, prefix = BOARD_HOOK_PREFIX): string {
+export function withTrustedHooks(toml: string, hashes: Record<string, string>, prefix: string): string {
   const all = statements(toml);
   const inline = all.find((s) => s.kind === "kv" && (same(s.path, ["hooks"]) || same(s.path, ["hooks", "state"])));
   if (inline) throw new TomlError(`config.toml writes ${inline.path.join(".")} as one inline table, which can't take more entries. Write it as [hooks.state."<key>"] tables (as Codex's /hooks does), then run this again.`);

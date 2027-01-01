@@ -4,15 +4,14 @@
  * by the harness's session id, says since when and why: by itself, or by choice (`alto connect`, a registration of its
  * own). A session that said goodbye (`alto leave`) is quiet until it registers again.
  *
- * `plugins/<session>.json`: that the plugin's hooks run in the session (its SessionStart says so), the harness, and when
- * the plugin's monitor starts (its monitors.json `when`), as the session loaded it at its start. Claude Code reads a
- * plugin's monitors and skills once, as the session starts, so a later hook reads this, never the plugin's files again:
+ * `plugins/<session>.json`: that the plugin's hooks run in the session (its SessionStart says so), the harness, and
+ * whether the plugin has a monitor, as the session loaded it at its start. Claude Code reads a plugin's monitors once, as
+ * the session starts, so a later hook reads this, never the plugin's files again:
  * they may be a newer copy by then (AUI-498). `alto connect` reads it to say how the session hears the inbox.
  */
-import { existsSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs";
+import { readFileSync, readdirSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { configDir, readJson, writeJson } from "./config.ts";
-import { skillOf } from "./connect.ts";
 
 /** Named agents by working directory: a new session started there attaches as that agent. */
 type NamedFile = Record<string, { id: string; name: string; bosun?: true }>;
@@ -81,10 +80,10 @@ export function joinedOf(session: string, env: NodeJS.ProcessEnv, here: string):
 }
 
 /**
- * The inbox plugin in a session, as its SessionStart hook found it. `monitor`: when its monitor starts ("always",
- * "on-skill-invoke:<skill>"). `cwd`: the folder the session started in.
+ * The inbox plugin in a session, as its SessionStart hook found it. `monitor`: it has one, which starts with the session.
+ * `cwd`: the folder the session started in.
  */
-export type PluginHere = { at: number; harness: string; monitor?: string; cwd?: string };
+export type PluginHere = { at: number; harness: string; monitor?: true; cwd?: string };
 export const savePlugin = (session: string, here: Omit<PluginHere, "at">) => writeJson(pluginFile(session), { at: Date.now(), ...here });
 export const pluginOf = (session: string): PluginHere | undefined => readJson<PluginHere | undefined>(pluginFile(session), undefined);
 export const dropPlugin = (session: string) => rmSync(pluginFile(session), { force: true });
@@ -100,25 +99,15 @@ export const startedIn = (session: string, here: string): string => pluginOf(ses
 /** The monitor that brings a session the inbox's events, by its names in the plugin's monitors.json: `alto-events`, or `appos-events` in a copy installed before the Alto rename. */
 export const monitorNames = (): readonly string[] => ["alto-events", "appos-events"];
 
-/**
- * When the plugin at `root` starts its monitor: "always" (at the session's start, as an older copy of the plugin, or
- * `alto inbox agent`'s), or "on-skill-invoke:<skill>" (the installed plugin's: the first time that skill runs, when the
- * plugin has that skill). Undefined: no such monitor there (the Codex plugin, a plugin that can't be read, a monitor
- * that waits for a skill the plugin doesn't have and so never starts).
- */
-export function pluginMonitor(root: string): string | undefined {
+/** Whether the plugin at `root` has a monitor for the inbox's events (the Codex plugin has none). */
+export function pluginMonitor(root: string): boolean {
   try {
-    const all = JSON.parse(readFileSync(join(root, "monitors", "monitors.json"), "utf8")) as { name?: string; when?: string }[];
-    const monitor = all.find((m) => m.name !== undefined && monitorNames().includes(m.name));
-    if (!monitor) return undefined;
-    const skill = skillOf(monitor.when);
-    if (skill && !existsSync(join(root, "skills", skill.slice(skill.indexOf(":") + 1), "SKILL.md"))) return undefined;
-    return monitor.when ?? "always";
+    const all = JSON.parse(readFileSync(join(root, "monitors", "monitors.json"), "utf8")) as { name?: string }[];
+    return all.some((m) => m.name !== undefined && monitorNames().includes(m.name));
   } catch {
-    return undefined;
+    return false;
   }
 }
-
 
 /** How long a mark outlives a session that never ended (a crash): it goes at a later session's end. */
 export const MARKS_KEPT_MS = 30 * 24 * 3600_000;

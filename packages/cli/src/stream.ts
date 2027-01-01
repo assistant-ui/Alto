@@ -284,11 +284,6 @@ export async function stream(
     signal?: AbortSignal;
     write?: (line: string) => void;
     retryMs?: number;
-    /**
-     * A start line per inbox as its lane is first followed (`{ kind: "start", board, seq, head }`): a program's stream
-     * (`json`) has them unless told otherwise, an agent's never (the plugin's monitor would hand each to the agent as news).
-     */
-    starts?: boolean;
     beatMs?: number;
     maxAgeMs?: number;
     json?: boolean;
@@ -478,7 +473,7 @@ export async function stream(
                 }
                 // Each inbox's page shows whether its device is paired here (pairing.ts showPaired; throttled per machine).
                 if (!triage) void showPaired(board);
-                if (!announced && (options.starts ?? options.json)) write(JSON.stringify({ kind: "start", board: board.prefix, seq: start.seq, head: start.head }));
+                if (!announced && options.json) write(JSON.stringify({ kind: "start", board: board.prefix, seq: start.seq, head: start.head }));
                 announced = true;
                 if (ask) {
                   ask = false;

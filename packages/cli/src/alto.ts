@@ -112,7 +112,7 @@ export function takeRe(argv: string[]): { argv: string[]; re?: string } {
 }
 
 /** Run by a harness, or for as long as a session: no update starts beside them, and nothing is said (bin/alto.js QUIET has these and the quiet commands too). */
-const UNATTENDED = new Set(["hook", "stream", "monitor", "events", "channel"]);
+const UNATTENDED = new Set(["hook", "stream", "events", "channel"]);
 
 /**
  * What every command does beside its own work, Inbox's too, here alone (self-update.ts): starts the CLI's update when
@@ -146,7 +146,7 @@ export async function alto(given: string[], io: Out = std): Promise<number> {
     return 2;
   }
   const [command = "help", ...rest] = argv;
-  if (copied && command !== "hook" && command !== "stream" && command !== "monitor") io.err(`alto: copied the old Inbox CLI's settings from ${copied} (it stays as it was).`);
+  if (copied && command !== "hook" && command !== "stream") io.err(`alto: copied the old Inbox CLI's settings from ${copied} (it stays as it was).`);
   // `alto <command> --help` prints that command's part of the help and runs nothing: agents probe with it. An attached
   // file's name (its tools) and a command of alto inbox answer --help themselves. alto agent passes its arguments on to the coding
   // agent, so only its first one asks this. A -h after -- is an argument, not a question.

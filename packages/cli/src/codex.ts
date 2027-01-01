@@ -25,7 +25,6 @@ import { executable, onPath, run } from "./proc.ts";
 import { fileURLToPath } from "node:url";
 import { trustedHash, withTrustedHooks } from "./codex-toml.ts";
 
-const BOARD_PLUGIN = "board@agentbase";
 const CODEX_APP = "/Applications/Codex.app/Contents/Resources/codex";
 /** The Codex app's program on this platform: macOS only, so elsewhere there is none to look for. */
 export const codexAppOn = (platform: NodeJS.Platform = process.platform): string | undefined => (platform === "darwin" ? CODEX_APP : undefined);
@@ -140,10 +139,10 @@ async function earlierRelease(bin: string, env: NodeJS.ProcessEnv, market: strin
 
 /**
  * `root`: the marketplace's folder (the checkout's; the Alto CLI's package); `plugin`: the plugin's id there
- * (board@agentbase; the Alto CLI's alto@alto), whose hooks are the ones trusted.
+ * (alto@alto), whose hooks are the ones trusted.
  */
-export async function installCodex(options: { home?: string; cwd?: string; env?: NodeJS.ProcessEnv; root?: string; plugin?: string }): Promise<CodexInstall> {
-  const id = options.plugin ?? BOARD_PLUGIN;
+export async function installCodex(options: { home?: string; cwd?: string; env?: NodeJS.ProcessEnv; root?: string; plugin: string }): Promise<CodexInstall> {
+  const id = options.plugin;
   const env = { ...(options.env ?? process.env), ...(options.home && { CODEX_HOME: resolve(options.home) }) };
   const bin = findCodex(env);
   const root = options.root ?? checkoutRoot();

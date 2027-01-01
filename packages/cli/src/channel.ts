@@ -27,7 +27,6 @@
  */
 import { cmd } from "./edition.ts";
 import { spawn, type ChildProcess } from "node:child_process";
-import { appendFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 import { attached, boardFor, type Attached } from "./boards.ts";
 import { followLanesWith, type Identity } from "./client.ts";
@@ -156,7 +155,7 @@ type Pending = { request: string; board: Attached; key: string; step: string; su
  * needs: the terminal alone answers it. The owner's own answer on that step (an agent's or a teammate's isn't one) goes
  * back as the verdict, and the step is closed.
  */
-function relayOf(options: { identity: () => Identity | undefined; send: (message: Out) => void; log: (entry: Out) => void }) {
+function relayOf(options: { identity: () => Identity | undefined; send: (message: Out) => void }) {
   const pending = new Map<string, Pending>();
   const ownTask = ({ session }: Identity) => (session ? sessionState(session)?.runs?.[session]?.[0]?.key : undefined);
   const close = (p: Pending, reason: string, kind?: "no_longer_actionable") => p.board.client.op(p.key, [{ op: "step.close", step: p.step, ...(kind && { kind }), reason }]).catch(() => {});
@@ -166,7 +165,6 @@ function relayOf(options: { identity: () => Identity | undefined; send: (message
       const identity = options.identity();
       const key = identity?.agent ? ownTask(identity) : undefined;
       if (!identity || !key || !pairedKeys().length) {
-        options.log({ kind: "relay.skip", request: params.request_id, why: key ? "no paired device" : "no task" });
         return;
       }
       await readLinks({ identity });
@@ -178,7 +176,6 @@ function relayOf(options: { identity: () => Identity | undefined; send: (message
       const step = value.steps.find((s) => (s.data.of as { id?: string } | undefined)?.id === of);
       if (!step) return;
       pending.set(step.id, { request: params.request_id, board, key, step: step.id, summary, ...(detail && { detail }) });
-      options.log({ kind: "relay.asked", request: params.request_id, task: key, step: value.steps.indexOf(step) + 1 });
     },
     /** An outcome on a task with an approval out: its verdict when it is one of them (true: no news for the agent). */
     async outcome(brief: Brief): Promise<boolean> {
@@ -218,7 +215,6 @@ function relayOf(options: { identity: () => Identity | undefined; send: (message
           }
         }
         options.send({ jsonrpc: "2.0", method: PERMISSION, params: { request_id: p.request, behavior } });
-        options.log({ kind: "relay.verdict", request: p.request, behavior });
         await close(p, `Sent to Claude Code: ${behavior} (it applies it unless the terminal answered first).`);
       }
       return ours;
@@ -240,9 +236,7 @@ export type ChannelServer = {
 };
 
 /**
- * The server, apart from stdio: `send` writes one JSON-RPC message to Claude Code. `env`: INBOX_CHANNEL=on to follow;
- * for measuring, INBOX_CHANNEL_LOG=<file> (one JSON line per push, reply and approval) and INBOX_CHANNEL_START_MS
- * (START_MS).
+ * The server, apart from stdio: `send` writes one JSON-RPC message to Claude Code. `env`: INBOX_CHANNEL=on to follow.
  *
  * INBOX_CHANNEL_STATUS=<file> (alto inbox agent --channels sets it, AUI-474): it notes there when Claude Code started it and when
  * it pushed its first message, then, DELIVERY_WAIT_MS later, whether that message reached the session's transcript. One
@@ -255,22 +249,14 @@ export function channelServer(options: { version: string; send: (message: Out) =
   const statusFile = env.INBOX_CHANNEL_STATUS;
   let pushedOnce = false;
   let deliveryCheck: ReturnType<typeof setTimeout> | undefined;
-  const logFile = env.INBOX_CHANNEL_LOG;
-  const log = (entry: Out) => {
-    if (!logFile) return;
-    try {
-      appendFileSync(logFile, `${JSON.stringify({ at: Date.now(), ...entry })}\n`);
-    } catch {}
-  };
   const controller = new AbortController();
   let followed: Promise<void> | undefined;
-  const relay = relayOf({ identity: () => channelIdentity(env), send: options.send, log });
+  const relay = relayOf({ identity: () => channelIdentity(env), send: options.send });
   // Lines go out in the stream's order; an approval's outcome is looked at first, before the next line.
   let queue: Promise<void> = Promise.resolve();
   const send = (brief: Brief) => {
     const params = channelMessage(brief);
     options.send({ jsonrpc: "2.0", method: CHANNEL, params });
-    log({ kind: "push", seq: brief.seq, board: brief.board, type: brief.type, ...(brief.task && { task: brief.task }) });
     if (!pushedOnce && statusFile) {
       pushedOnce = true;
       noteStatus(statusFile, { pushed: Date.now() });
@@ -280,7 +266,6 @@ export function channelServer(options: { version: string; send: (message: Out) =
         if (heard === true) noteStatus(statusFile, { delivered: Date.now() });
         else if (heard === false) {
           noteStatus(statusFile, { dropped: Date.now() });
-          log({ kind: "dropped" });
           controller.abort();
         }
       }, DELIVERY_WAIT_MS);
@@ -322,7 +307,6 @@ export function channelServer(options: { version: string; send: (message: Out) =
   };
   const start = () => {
     if (!on || followed) return;
-    log({ kind: "start" });
     // The lanes this run hears through its agent's Alto session (session-lane.ts); the others as before.
     const through = sessionLanes(env);
     if (Object.keys(through).length) {
@@ -379,9 +363,8 @@ export function channelServer(options: { version: string; send: (message: Out) =
       case "notifications/initialized":
         // Claude Code registers its channel listener just after this (6 ms on the trial's machine) and drops what comes
         // before it without a word: the first lines wait well past that.
-        log({ kind: "initialized" });
         noteStatus(statusFile, { initialized: Date.now() });
-        setTimeout(start, Number(env.INBOX_CHANNEL_START_MS ?? START_MS)).unref?.();
+        setTimeout(start, START_MS).unref?.();
         return undefined;
       case "ping":
         return result({});
@@ -393,15 +376,13 @@ export function channelServer(options: { version: string; send: (message: Out) =
           if (name !== "reply") throw new Error(`Unknown tool ${name}`);
           const identity = channelIdentity(env) ?? identityOf(envSession(env), env);
           const text = await reply(request.params?.arguments ?? {}, identity);
-          log({ kind: "reply", ...(request.params?.arguments?.task && { task: request.params.arguments.task }), ...(request.params?.arguments?.session && { session: request.params.arguments.session }) });
           return result({ content: [{ type: "text", text }] });
         } catch (error) {
           return result({ content: [{ type: "text", text: error instanceof Error ? error.message : String(error) }], isError: true });
         }
       }
       case PERMISSION_REQUEST:
-        log({ kind: "relay.request", request: request.params?.request_id, tool: request.params?.tool_name });
-        if (on && request.params) await relay.request(request.params as PermissionRequest).catch((error: unknown) => log({ kind: "relay.error", error: error instanceof Error ? error.message : String(error) }));
+        if (on && request.params) await relay.request(request.params as PermissionRequest).catch(() => {});
         return undefined;
       default:
         // server/discover and the like: unknown, so Claude Code speaks the older protocol, which channels need.

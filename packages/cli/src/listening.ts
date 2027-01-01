@@ -4,7 +4,7 @@
  * reads them (a stream that runs is kept), and the Codex plugin's Stop hook: it hands a session its news as its turn ends unless a stream of its own
  * (`alto inbox codex`'s) already does. In Claude Code the plugin's monitor runs it, or the Monitor `alto inbox connect` has the agent start.
  * The plugin's monitor marks itself under `plugin:<session>` too (pluginKey), so `alto inbox connect` and the session's start
- * know the plugin's monitor runs (AUI-489: the installed plugin starts it with the `board:connect` skill).
+ * know the plugin's monitor runs (AUI-489).
  */
 import { mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
