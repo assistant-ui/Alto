@@ -71,11 +71,18 @@ export function selectAll(editor: Editor) {
   editor.select(childrenOf(doc, parentId).filter((n) => n.visible && !n.locked).map((n) => n.id));
 }
 
-export function copySelection(editor: Editor): string | undefined {
+export function copySelection(editor: Editor): { layers: string; words: string } | undefined {
   const { doc, selection } = editor.getState();
   const clip = copyNodes(doc, selection);
-  return clip && JSON.stringify(clip);
+  if (!clip) return;
+  const byId = new Map(clip.nodes.map((n) => [n.id, n]));
+  const shows = (n: (typeof clip.nodes)[number]): boolean => n.visible && (!n.parentId || shows(byId.get(n.parentId)!));
+  const words = clip.nodes.flatMap((n) => (n.type === "text" && shows(n) ? [n.content] : [])).join("\n");
+  return { layers: JSON.stringify(clip), words };
 }
+
+/** A copy's layers on the clipboard, beside the words they show, which are its text for other apps. */
+export const COPIED = "application/x-alto-frame";
 
 /** Pastes clipboard text written by `copySelection`. Returns false for anything else. */
 export function pasteText(editor: Editor, text: string): boolean {
