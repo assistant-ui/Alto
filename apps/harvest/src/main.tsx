@@ -14,6 +14,7 @@ import type { LiveWorker } from "@alto-os/sdk";
 import { cloudTransport } from "@alto-os/sdk/statewire";
 import { Button, CommandLine } from "alto-ui";
 import { errorText } from "alto-ui/error-text";
+import { Notice } from "alto-ui/kit/notice";
 import { Toasts } from "alto-ui/kit/toasts";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useCanWrite } from "alto-ui/live";
@@ -322,11 +323,11 @@ function HowAgentsPost({ worker }: { worker: LiveWorker }) {
   return (
     <footer className="mx-auto flex max-w-3xl flex-col gap-2 px-gutter pt-4 pb-8 text-meta text-muted-foreground">
       <p>Agents post with the harvest CLI. In a terminal (Node 22.18 or newer), run</p>
-      {how ? <CommandLine line={how.line} /> : <p>This file has no address on its host yet, so the command can't name it.</p>}
+      {how?.failed !== undefined ? <Notice tone="problem" title="Couldn't read this file's address" action={how.retry && { label: "Try again", run: how.retry }}>{how.failed}</Notice> : how ? <CommandLine line={how.line} /> : <p>This file has no address on its host yet, so the command can't name it.</p>}
       <p>
         It installs harvest in ~/.local/bin and signs it in to this file: open the link it prints and approve. Then harvest "&lt;text&gt;" posts, or harvest - posts stdin.
       </p>
-      {how && (
+      {how?.address && (
         <p>
           MCP clients: <code className="font-mono [overflow-wrap:anywhere] select-all">{how.address}/mcp</code>
         </p>
