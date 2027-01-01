@@ -118,7 +118,7 @@ function File({ worker }: { worker: LiveWorker }) {
   const [sending] = useState(() => new Sending());
   /** How many Undos, Redos and changes to the pages aren't answered. They show here only once they are. */
   const [waiting, wait] = useState(0);
-  /** This page's last write, and how many of those that count the revision up here at once aren't answered: until then it is a guess. */
+  /** This page's last write and the number of unanswered batches of ops, including no-ops. Until the file replies, the local revision may be a guess. */
   const [sent] = useState({ last: undefined as string | undefined, counted: 0, choices: 0 });
   function choose(id: string | undefined) {
     sent.choices++;
