@@ -185,8 +185,8 @@ const ASKS: readonly RegExp[] = [
 
 const sentences = (text: string) => text.split(/\r?\n\r?\n/).flatMap((part) => part.replace(/\s+/g, " ").trim().split(/(?<=[.!?]) /)).filter(Boolean);
 const asksIn = (text: string) => sentences(text).filter((s) => ASKS.some((r) => r.test(s)));
-/** Whether `text` has these words, as words. */
-const says = (text: string, words: string) => new RegExp(`(?<![\\p{L}\\d])${words.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\p{L}\\d])`, "iu").test(text);
+/** Whether `text` has these words, as words: "full stack" is full-stack and fullstack, too. */
+const says = (text: string, words: string) => new RegExp(`(?<![\\p{L}\\d])${words.trim().split(/[\s-]+/).map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("[\\s-]?")}(?![\\p{L}\\d])`, "iu").test(text);
 
 /**
  * Which role an ask is for. What they ask for says it first (`aim`: a subject, a line), then the sentences that ask in
