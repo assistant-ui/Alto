@@ -29,6 +29,28 @@ const ABOVE = 200;
 /** As small as a column is drawn on paper, of its size on the screen: the 13 px letters at 8 px, 6 pt. */
 const SMALLEST = 8 / 13;
 
+/** What of each cell is selected, row by row. Nothing for one cell or less, or a selection that leaves the table: the browser copies those. */
+function selectedCells(table: Element, range: Range) {
+  if (!table.contains(range.commonAncestorContainer)) return;
+  const lines = new Map<Element, string[]>();
+  let count = 0;
+  for (const cell of table.querySelectorAll("[role=columnheader], [role=cell]")) {
+    if (!range.intersectsNode(cell)) continue;
+    const part = document.createRange();
+    part.selectNodeContents(cell);
+    if (range.compareBoundaryPoints(Range.START_TO_START, part) > 0) part.setStart(range.startContainer, range.startOffset);
+    if (range.compareBoundaryPoints(Range.END_TO_END, part) < 0) part.setEnd(range.endContainer, range.endOffset);
+    const text = part.toString();
+    // Only touched: a selection that ends before a cell's first letter, or starts after its last.
+    if (!text && (cell.textContent || (range.endOffset === 0 && cell.contains(range.endContainer)))) continue;
+    const row = cell.parentElement!;
+    if (!lines.has(row)) lines.set(row, []);
+    lines.get(row)!.push(text);
+    count++;
+  }
+  return count > 1 ? [...lines.values()] : undefined;
+}
+
 /** The rows of a table's text. Quoted cells may hold the separator, line breaks and doubled quotes. Between tabs, a quote that isn't around a whole cell is a letter of it. */
 export function parse(text: string, by: string): string[][] {
   const rows: string[][] = [];
@@ -182,14 +204,18 @@ export default function Table(props: ViewerProps) {
     };
   }, []);
 
-  // Select all has only the rows drawn, and each cell on a line of its own. Its copy is every row, as they are sorted.
+  // The browser copies each cell on a line of its own, and of Select all only the rows drawn. A copy of more than one
+  // cell is tabs and lines; one that holds every drawn row is every row, as they are sorted.
   useEffect(() => {
     const onCopy = (e: ClipboardEvent) => {
       const { firstElementChild: first, lastElementChild: last } = scroller.current!.lastElementChild!;
       const chosen = getSelection();
       // Past the last row drawn, which a drag over some rows isn't.
-      if (!rows || !first || !chosen?.containsNode(first, true) || !chosen.containsNode(last!)) return;
-      e.clipboardData?.setData("text/plain", formatRows([rows[0]!, ...body], "\t"));
+      if (!rows || !first || !chosen || chosen.isCollapsed) return;
+      const whole = chosen.containsNode(first, true) && chosen.containsNode(last!);
+      const copy = whole ? [rows[0]!, ...body] : selectedCells(scroller.current!, chosen.getRangeAt(0));
+      if (!copy) return;
+      e.clipboardData?.setData("text/plain", formatRows(copy, "\t"));
       e.preventDefault();
     };
     document.addEventListener("copy", onCopy);
