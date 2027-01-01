@@ -24,8 +24,8 @@ const once = <T>(ask: () => Promise<T>) => {
   return () => (got ??= ask().catch((e) => ((got = undefined), Promise.reject(e))));
 };
 const ours = async (path: string) => {
-  const answer = await fetch(path);
-  if (!answer.ok) throw new Error("React couldn't be loaded. Try Run again.");
+  const answer = await fetch(path).catch(() => undefined);
+  if (!answer?.ok) throw new Error("React couldn't be loaded.");
   return answer;
 };
 const packages = once(async () => (await ours("/sandbox-packages.js")).text());

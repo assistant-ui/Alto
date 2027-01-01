@@ -19,12 +19,14 @@ const geist = () =>
     .then(async (answer) => `<style>@font-face { font-family: Geist; font-weight: 100 900; src: url(data:font/woff2;base64,${(new Uint8Array(await answer.arrayBuffer()) as Uint8Array & { toBase64(): string }).toBase64()}) format("woff2"); }</style>`)
     .catch(() => ((font = undefined), "")));
 
+/** Trying again changes nothing about this one. */
+const NONE = "Export a component from a .tsx file to see it here.";
 /** The component as a page: its example.tsx, or with none its first component by itself. */
 export async function pageOf(files: SandboxFile[]): Promise<string> {
   const own = files.filter((f) => f.path !== EXAMPLE);
   const example = files.find((f) => f.path === EXAMPLE)?.text.trim();
   const first = componentsOf(own)[0]?.name;
-  if (!example && !first) throw new Error("Export a component from a .tsx file to see it here.");
+  if (!example && !first) throw new Error(NONE);
   return examplePage(own, example || `<${first} />`, LOOK);
 }
 
@@ -32,6 +34,7 @@ export async function pageOf(files: SandboxFile[]): Promise<string> {
 export function View({ files, dark, title, runs, fill }: { files: SandboxFile[]; dark: boolean; title: string; runs?: number; fill?: boolean }) {
   const [html, setHtml] = useState<string>();
   const [problem, setProblem] = useState<string>();
+  const [tries, setTries] = useState(0);
   useEffect(() => {
     let gone = false;
     setProblem(undefined);
@@ -40,7 +43,7 @@ export function View({ files, dark, title, runs, fill }: { files: SandboxFile[];
       (e: unknown) => !gone && setProblem(errorText(e)),
     );
     return () => void (gone = true);
-  }, [files]);
+  }, [files, runs, tries]);
   const [height, setHeight] = useState(144);
   const box = useRef<HTMLDivElement>(null);
   const glass = useGlass();
@@ -53,6 +56,16 @@ export function View({ files, dark, title, runs, fill }: { files: SandboxFile[];
   useEffect(() => tell(), [glass]);
   // It says how high it is as it starts, so then it is there to be told. Told the same again, it does nothing.
   const tall = useCallback((said: number) => (setHeight(Math.min(480, Math.max(88, Math.ceil(said)))), tell()), []);
-  if (problem) return <p className="view-problem" role="alert">{problem}</p>;
+  if (problem)
+    return (
+      <div className="view-problem" role="alert">
+        <p>{problem}</p>
+        {problem !== NONE && (
+          <button type="button" className="outline-btn" onClick={() => setTries((n) => n + 1)}>
+            Try again
+          </button>
+        )}
+      </div>
+    );
   return html ? <div ref={box} className="view" style={{ height: fill ? "100%" : height }}><Frame className="view-frame" title={title} html={html} running runs={runs} dark={dark} onHeight={tall} /></div> : null;
 }

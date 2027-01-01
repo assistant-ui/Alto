@@ -209,6 +209,9 @@
   text-align: center;
   text-wrap: pretty;
 }
+.view-problem > .outline-btn {
+  margin-top: 12px;
+}
 /* One over the whole page, Ask Alto's corner too, and under the toasts. */
 .full {
   position: fixed;
