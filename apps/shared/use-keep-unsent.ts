@@ -4,15 +4,14 @@ import type { LiveWorker } from "@alto-os/sdk";
 import type { BlocksEdit } from "alto-ui/lay-blocks";
 import { useWordNotes } from "alto-ui/removed-words";
 import { useState } from "react";
-import type { Statewire } from "statewire";
+import type { Statewire, StatewireClient } from "statewire";
 import { KEPT_COMMAND, unstable_keepUnsent, type Join } from "../../packages/sdk/src/statewire/keep-unsent";
 
 /**
- * Whether a page before this one made the command, by when (Statewire's `optimistic` isn't told its `localMeta`). Where every
- * key is a command, the page draws none of those: the file has them in a moment, and one after the other over what it has, a
- * long stretch of typing would hold the page up.
+ * Whether a page before this one made the command. Where every key is a command, the page draws none of those: the file
+ * has them in a moment, and one after the other over what it has, a long stretch of typing would hold the page up.
  */
-export const isFromBefore = ({ ts }: { ts: number }) => ts < performance.timeOrigin;
+export const isFromBefore = ({ localMeta }: StatewireClient.OptimisticContext) => localMeta === KEPT_COMMAND;
 
 /** A file's commands for what no page after this one sends: an assistant's changes, which belong to a run that ends with the page. `invoke`: useStatewire's. */
 export const notKept = <C>(invoke: (protocol: string, method: string, params: unknown[], options: { localMeta: unknown }) => Promise<unknown>) =>

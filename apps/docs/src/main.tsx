@@ -23,7 +23,7 @@ import { cloudTransport } from "@alto-os/sdk/statewire";
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
-import { useStatewire, type Statewire } from "statewire";
+import { useStatewire, type Statewire, type StatewireClient } from "statewire";
 import { cut } from "../../../packages/protocol/src/cut";
 import { isFromBefore, joinTyping, useKeepUnsent } from "../../shared/use-keep-unsent";
 import { openAppFile } from "../../shared/open-file";
@@ -38,7 +38,7 @@ import { pasteList } from "./paste-list";
 import { afterEdit, undoEdit, type Step } from "./undo";
 
 /** This page's edits the file hasn't answered yet, made in the document as the file has it. */
-function optimistic(draft: State, command: Statewire.Command<Commands>, sent: { ts: number }) {
+function optimistic(draft: State, command: Statewire.Command<Commands>, sent: StatewireClient.OptimisticContext) {
   if (!isFromBefore(sent) && command.method === "edit") apply(draft, command.params[0]);
 }
 

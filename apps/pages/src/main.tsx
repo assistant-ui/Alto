@@ -112,7 +112,7 @@ import { oneLine } from "alto-ui/one-line";
 import { useTemplateAsked } from "alto-ui/templates";
 import { useMinute } from "alto-ui/use-minute";
 import { Fragment, lazy, Suspense, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useReducer, useRef, useState, type CSSProperties, type FormEvent, type PointerEvent as ReactPointerEvent, type ReactNode, useSyncExternalStore } from "react";
-import { useStatewire, type Statewire } from "statewire";
+import { useStatewire, type Statewire, type StatewireClient } from "statewire";
 import { isFromBefore, joinTyping, notKept, useKeepUnsent } from "../../shared/use-keep-unsent";
 import { useFirstContent } from "../../shared/first-content";
 import type { SandboxFile } from "../../shared/sandbox/files";
@@ -159,7 +159,7 @@ import { drawnAs, paper, shapeKey, type Shape } from "./wait";
 /** Who this page is open as, once the file has said (the page's root keeps it in step): a comment not yet answered is theirs. */
 const me = { user: "" };
 /** This page's edits and comments the file hasn't answered yet, made in the page as the file has it. */
-function optimistic(draft: State, command: Statewire.Command<Commands>, sent: { ts: number }) {
+function optimistic(draft: State, command: Statewire.Command<Commands>, sent: StatewireClient.OptimisticContext) {
   if (isFromBefore(sent)) return;
   if (command.method === "edit") applyWithComments(draft, command.params[0]);
   else if (command.method === "named") {
