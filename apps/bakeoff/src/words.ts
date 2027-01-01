@@ -28,7 +28,8 @@ export function baseOfText(text: string): RunBase | undefined {
   if (!t) return undefined;
   const run = /^(?:run\s*|#)?(\d+)$/i.exec(t);
   if (run) return { run: Number(run[1]) };
-  const address = /^[a-z][\w+.-]*:\/\//i.test(t) ? t : `https://${t}`;
+  // Without what a browser's address adds (?tab=readme-ov-file, #readme): git would ask the host for that page instead.
+  const address = (/^[a-z][\w+.-]*:\/\//i.test(t) ? t : `https://${t}`).replace(/[?#].*$/, "");
   if (!address.startsWith("https://") || !URL.canParse(address)) throw new Error("Start from a git repository's https address, a GitHub folder's link or a run's number.");
   const tree = GITHUB_TREE.exec(address);
   if (tree) return { url: `https://github.com/${tree[1]}/${tree[2]}`, ref: tree[3]!, ...(tree[4] && { path: decodeURIComponent(tree[4]) }) };
