@@ -14,7 +14,7 @@ import { identityOf } from "./identity.ts";
 import { causeMessage } from "./printable.ts";
 import { keptOfRoot, namesRoot } from "./mcp/app.ts";
 import { shellWord } from "./shell.ts";
-import { INBOX, isTriage } from "./text.ts";
+import { INBOX } from "./text.ts";
 import { personalTriage } from "./triage.ts";
 import { isUpdateRequired } from "./update.ts";
 
@@ -95,9 +95,9 @@ export async function placesNamed<P>(onWait: OnWait, wanted: string | undefined,
     try {
       for (const b of await linked(prefix)) if (!inboxes.some((here) => sameBoardUrl(here.entry.url, b.entry.url))) inboxes.push(b);
     } catch (error) {
-      if (needsAction(error)) throw error;
+      // An inbox attached here, or the workspace by name, is found without the links: only `strict` needs them then.
+      if (strict ? needsAction(error) : !inboxes.length && !namesRoot(prefix, workspaceNames(workspace), [])) throw error;
       if (strict) throw new Usage([`${prefix} may mean more than one place: your workspace couldn't say which inboxes it links (${said(error)}). Nothing was sent. Name the one you mean by its address:`, line("your workspace", workspace.url), ...inboxes.map(inbox)].join("\n"));
-      if (!inboxes.length && !isTriage(prefix)) throw error;
     }
   }
   // Read after the links, which brings the workspace's names up to date.
