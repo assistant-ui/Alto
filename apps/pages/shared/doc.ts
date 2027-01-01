@@ -966,9 +966,9 @@ function both(kind: Kind, from: string, mine: string, now: string): string | und
   }
 }
 
-/** The table `mine`, changed from `from`, without what can't stand beside `now` (cellsApart). Undefined where one of them is no table, or both changed its shape. */
+/** The table `mine`, changed from `from`, without what can't stand beside `now` (cellsApart): as it is where they are not three tables, or there is nothing to change. Undefined where both changed its shape, or one wrote in a row or column the other took out. */
 export function tableApart(from: Block | undefined, mine: Block, now: Block): Block | undefined {
-  if (!from || [from, mine, now].some((b) => b.kind !== "table")) return undefined;
+  if (!from || [from, mine, now].some((b) => b.kind !== "table") || mine.text === now.text) return mine;
   const cells = cellsApart(tableRows(from.text), tableRows(mine.text), tableRows(now.text));
   return cells && { ...mine, text: tableText(cells) };
 }
