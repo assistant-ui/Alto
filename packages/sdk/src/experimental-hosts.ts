@@ -120,16 +120,9 @@ class HostSocket {
   }
 }
 
-/**
- * An Alto from before Dec 30, 2026, still open in a tab, takes one call for each press, and presses within 6 s count as one:
- * until then the call is asked again. Alto since then refuses none for that. This can go Jan 15, 2027, with "no-press" in Chat.
- */
-const PRESS_AGAIN_MS = 700;
-const PRESS_TRIES = 11;
-
 /** `refused`: a refusal as the app gets it. */
 export const experimentalHosts = (ask: AskHosts, refused: (e: Refusal) => Error) => {
-  const once = (on: string, what: HostCall) =>
+  const call = (on: string, what: HostCall) =>
     new Promise<{ thread?: string }>((resolve, reject) => {
       const line = ask((m) => {
         if ("done" in m) resolve(m.done);
@@ -139,15 +132,6 @@ export const experimentalHosts = (ask: AskHosts, refused: (e: Refusal) => Error)
       });
       line.say({ ask: { on, ...what } });
     });
-  const call = async (on: string, what: HostCall, tries = PRESS_TRIES): Promise<{ thread?: string }> => {
-    try {
-      return await once(on, what);
-    } catch (e) {
-      if ((e as { code?: string }).code !== "no-press" || tries <= 1) throw e;
-      await new Promise((done) => setTimeout(done, PRESS_AGAIN_MS));
-      return call(on, what, tries - 1);
-    }
-  };
   return {
     /**
      * Starts an agent on a host with the person's first words, once they said yes in Alto's own window: its
