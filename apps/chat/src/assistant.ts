@@ -332,7 +332,7 @@ const CUT_NOTE = "[You had all of this when you read it. Only its start is kept 
 /** The most of pictures one call of the model sends along: Alto takes 4 MB in all. */
 const MAX_PICTURES = 2_500_000;
 
-/** A call's messages with only the newest pictures, attached ones and those a file's tools answered with alike, and a line in the place of each older one. */
+/** A call's messages with only the newest pictures, attached ones and those a file's tools answered with alike, and a line in the place of each older one: what a tool's author reads of it is at OfferedTool's execute (experimental-assistant.ts). */
 function newestPictures(messages: readonly LoopMessage[]): LoopMessage[] {
   let room = MAX_PICTURES;
   const lastFirst = <T, U>(all: readonly T[], of: (one: T) => U): U[] => [...all].reverse().map(of).reverse();
