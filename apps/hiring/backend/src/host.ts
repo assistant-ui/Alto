@@ -14,7 +14,7 @@ import { useEffect, useState } from "react";
 import { StatewireReject, useStatewireCommands, useStatewireState, type StatewireHost } from "statewire/host";
 import { useMcpEvent, useMcpServer } from "statewire/mcp";
 import type { HiringGithub } from "../../shared/github";
-import { HIRING_ASKS, HIRING_LEVELS, isStage, MAX_URL, OPEN_STAGES, STAGE_IDS, type Candidate, type HiringActor, type HiringAsk, type HiringProfile, type HiringRole, type HiringSettings, type HiringStage, type Listed } from "../../shared/hiring";
+import { HIRING_ASKS, HIRING_LEVELS, isStage, MAX_URL, OPEN_STAGES, STAGE_IDS, type Candidate, type HiringActor, type HiringProfile, type HiringRole, type HiringSettings, type HiringStage, type Listed } from "../../shared/hiring";
 import type { Atomic } from "../../../shared/statewire-app";
 import { wholeCommands } from "../../../shared/whole-commands";
 import type { Files } from "./files";
@@ -292,7 +292,7 @@ const HiringHost = resource(({ file }: { file: HiringFile }) => {
         description: "Adds a candidate, or brings the one by the same mail, chat or address up to date. Answers their key, and whether they are new.",
         parameters: object({ ...FIELDS, by: { type: "string", enum: ["agent", "auto"], description: "auto for an application that came in by itself: it then never changes what somebody filled in." }, at: HAPPENED, key: { type: "string", maxLength: 12, pattern: "^HC-[1-9]\\d{0,8}$", description: "Their number, only where they are counted elsewhere: that one is brought up to date, or added. A number that was given before never comes back. Where somebody else has it, nothing is done." } }),
         execute: ({ by = "agent", at, key, ...input }, { caller }) => {
-          const { candidate, created } = as(caller, "add", input as CandidateInput, by, { key, at });
+          const { candidate, created } = as(caller, "add", input, by, { key, at });
           return { ...short(candidate), created };
         },
       }),
@@ -303,7 +303,7 @@ const HiringHost = resource(({ file }: { file: HiringFile }) => {
           write(caller, key, (at) => {
             const theirs = new Set(store.get(at).files.map((f) => f.attachment));
             if (input.files?.some((f) => f.attachment && !theirs.has(f.attachment))) throw no("They have no such attachment: PUT /files/<attachment>?key= puts one on them.", "invalid");
-            return store.update(at, input as CandidateInput, "agent");
+            return store.update(at, input, "agent");
           }),
       }),
       message: held({
@@ -330,7 +330,7 @@ const HiringHost = resource(({ file }: { file: HiringFile }) => {
         description: "Moves a candidate to a stage.",
         parameters: object({ key: KEY, stage: STAGE, at: time("When it was, now unless it says: a move since then stays.") }, "key", "stage"),
         annotations: { idempotentHint: true },
-        execute: ({ key, stage, at: when }, { caller }) => write(caller, key, (at) => store.stage(at, stage as HiringStage, "agent", { at: when })),
+        execute: ({ key, stage, at: when }, { caller }) => write(caller, key, (at) => store.stage(at, stage, "agent", { at: when })),
       }),
       rejected: held({
         description: "Says that a rejection for them is in the Outbox, where the person approves it. They move to rejected once it is sent (sent).",
@@ -357,7 +357,7 @@ const HiringHost = resource(({ file }: { file: HiringFile }) => {
         description: "Says that what a person asked of you can't be done, and why: they no longer wait for it, and the page tells them. Only for what stays so: what may work later, try again.",
         parameters: object({ key: KEY, what: { type: "string", enum: HIRING_ASKS }, why: { ...text(200, "For the person, in one plain sentence."), pattern: "\\S" }, at: time("When they asked, as show has it: one they asked since stays.") }, "key", "what", "why"),
         annotations: { idempotentHint: true },
-        execute: ({ key, what, why, at: when }, { caller }) => write(caller, key, (at) => store.refused(at, what as HiringAsk, why, when)),
+        execute: ({ key, what, why, at: when }, { caller }) => write(caller, key, (at) => store.refused(at, what, why, when)),
       }),
       withdrawn: held({
         description: "Says that their rejection or invite was taken back, or dropped, before it went.",
@@ -382,7 +382,7 @@ const HiringHost = resource(({ file }: { file: HiringFile }) => {
       settings: held({
         description: "Changes what is this file's own; what is left out stays, and an empty one goes. Answers all of it.",
         parameters: object(SETTINGS),
-        execute: (next, { caller }) => as(caller, "settings", next as HiringSettings),
+        execute: (next, { caller }) => as(caller, "settings", next),
       }),
     },
     events: { asked, moved },
