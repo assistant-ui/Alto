@@ -7,6 +7,8 @@ Versions up to 0.0.10 were published as `@alto-os/host`. Those below 0.0.1 (0.0.
 
 ## Unreleased
 
+- App screens (experimental): a press that only unlocked a screen, or that didn't count because the screen had just moved or
+  wasn't all in sight, is now said on the screen's line. So is an answer Alto can't use. Before, such a press looked as if it had worked.
 - Embedded pages, file errors and app screens now hide with the panel that contains them, even if they finish loading
   after it closes. Reopening the panel shows the same content.
 - With `unstable_network: "none"`, an app opens each time someone comes back to your site, and `erase()` works then too.

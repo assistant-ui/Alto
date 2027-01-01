@@ -80,6 +80,9 @@ function styleSlot(box: HTMLElement) {
 .alto-screen .as-maker { color: var(--sub); margin-right: auto }
 .alto-screen .as-theirs { flex: none }
 .alto-screen .as-status { min-width: 72px; text-align: right; color: var(--sub) }
+.alto-screen .as-says { background: color-mix(in srgb, #2f6fed 16%, transparent) }
+.alto-screen .as-says .as-maker, .alto-screen .as-says .as-other { display: none }
+.alto-screen .as-says .as-status { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--ink); font-weight: 500 }
 .alto-screen .as-body { position: absolute; inset: 28px 0 0; overflow: hidden }
 .alto-screen .as-pages, .alto-screen .as-frame, .alto-screen .as-cover { position: absolute; inset: 0 }
 .alto-screen .as-pages, .alto-screen .as-cover { overflow-y: auto }
@@ -368,11 +371,22 @@ export function unstable_dataSlot<App extends ScreenApp, Loaded extends App = Ap
       const locked = "Locked";
       // Moving off the cover mustn't resize the button and restart its steady check.
       const status = part("span", "as-status", views ? "View" : locked);
+      status.setAttribute("role", "status");
+      // A press that did nothing in the app is always said, and stays said until one does. On the line: under or over the
+      // screen it would move what the person is about to press again.
+      let said = "";
+      const show = (text: string) => { status.textContent = said || text; };
+      const say = (text: string) => {
+        said = text;
+        line.classList.toggle("as-says", !!text);
+        show("");
+      };
+      const notDone = screen.action === "respond" ? "Not answered" : "Nothing changed";
       line.append(launch);
       // The card may say one thing and a stranger's file another.
       if (named?.theirs && !handled) line.append(part("span", "as-theirs", "Someone else's file"));
       line.append(part("span", "as-maker", maker(app)), status);
-      if (!fixed()) line.append(button("Open with…", () => refresh(true)));
+      if (!fixed()) line.append(button("Open with…", () => refresh(true), "as-quiet as-other"));
       const body = part("div", "as-body");
       box.append(line, body);
 
@@ -399,7 +413,7 @@ export function unstable_dataSlot<App extends ScreenApp, Loaded extends App = Ap
         }
         ready();
         cover?.remove();
-        status.textContent = "";
+        say(screen.action === "respond" ? "Only unlocked. Press again to answer" : "Only unlocked. Press again");
       };
       stops.add(() => clearTimeout(timer));
       const again = () => {
@@ -481,8 +495,10 @@ export function unstable_dataSlot<App extends ScreenApp, Loaded extends App = Ap
               const answer = screen.action === "respond" ? readAnswer(screen.type, data, value)?.answer : value;
               if (!answer || typeof answer !== "object" || Array.isArray(answer)) {
                 host.warn(app.id, `Alto dropped an invalid ${screen.type}/${screen.action} answer.`);
+                say(`${notDone}: that can't be used here`);
                 return;
               }
+              say("");
               const shown = json(msg.shown);
               if (msg.shown !== undefined && shown === undefined) host.warn(app.id, "Alto dropped what the card showed at the press: more than 64 KB, or not JSON.");
               post({ type: "alto:embed-answer", revision, data: answer, shown, pressed, screenType: screen.type, action: screen.action, app: { did: app.bundleId, name } });
@@ -490,24 +506,23 @@ export function unstable_dataSlot<App extends ScreenApp, Loaded extends App = Ap
           },
         };
         if (viewer && cover) {
-          cover.onpointerenter = cover.onpointerdown = cover.onfocus = () => { status.textContent = pressToUse; };
-          cover.onpointerleave = cover.onblur = () => { status.textContent = locked; };
+          cover.onpointerenter = cover.onpointerdown = cover.onfocus = () => show(pressToUse);
+          cover.onpointerleave = cover.onblur = () => show(locked);
           const reveal = (dy: number) => {
             const top = box.getBoundingClientRect().top;
             scroll(dy);
             window.setTimeout(() => {
               if (!live() || quietAt || box.getBoundingClientRect().top !== top) return;
-              status.textContent = "Scroll to see all of it";
-              window.setTimeout(() => {
-                if (!quietAt) status.textContent = cover.matches(":hover, :focus") ? pressToUse : locked;
-              }, 1600);
+              say(`${notDone}. Scroll to see all of it`);
             }, 350);
           };
           cover.onclick = (e) => {
-            if (!e.isTrusted || !live() || !loaded || !guard.check(cover, reveal)) return;
+            if (!e.isTrusted || !live() || !loaded) return;
+            // It moved just now, or isn't all in sight.
+            if (!guard.check(cover, reveal)) return say(`${notDone}. Press again`);
             cover.onpointerenter = cover.onfocus = cover.onpointerleave = cover.onblur = null;
             cover.onpointerdown = cover.onpointerup = cover.onkeydown = cover.onkeyup = cover.onclick = again;
-            status.textContent = "Unlocking…";
+            say(`Unlocking… ${notDone} yet`);
             again();
             update = undefined;
             host.used?.(app);
