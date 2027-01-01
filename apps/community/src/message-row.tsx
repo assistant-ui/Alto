@@ -72,7 +72,9 @@ export function MessageRow({ m, run, apart, name, image, me, canWrite, canReply,
   acts.current = { onReact: (emoji) => toggle(emoji, true), onReply, onThread, onEdit, onCopy, onPin, onDelete };
   // Kept from the row's first render: the page lets the welcome come in only once.
   const [revealing] = useState(reveal);
-  const body = m.deleted ? <p className="message-gone">Message deleted</p> : <Markdown text={m.text} rehype={m.mentions && [markMentions(m.mentions)]} />;
+  // The same as long as the mentions are: with another step the words are read from their Markdown again.
+  const marks = useMemo(() => m.mentions && [markMentions(m.mentions)], [m.mentions]);
+  const body = m.deleted ? <p className="message-gone">Message deleted</p> : <Markdown text={m.text} rehype={marks} />;
   const mentionsMe = !mine && m.mentions?.some((x) => x.id === me || x.id === EVERYONE);
   return (
     <li data-n={m.n} data-id={m.id} data-apart={apart || undefined} className={`message${run ? " is-run" : ""}${mentionsMe ? " is-mention" : ""}${flash ? " is-flash" : ""}`} tabIndex={-1}>
