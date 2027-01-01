@@ -45,6 +45,9 @@ export function madeThere(c: Commit): number | undefined {
   return time === undefined ? undefined : time - ((c.commit.author ?? c.commit.committer)?.timezoneOffset || 0) * 60_000;
 }
 
+/** A path's history; `cut`: PATH_WALK_MAX stopped the walk with commits left to look at, so there may be more of it. */
+export type Log = Commit[] & { cut?: true };
+
 /** A commit as a list sends it: without its raw text or signature, which the pages don't show (two thirds of the bytes). */
 export const leanCommit = (c: Commit): Commit => ({ oid: c.oid, commit: { ...c.commit, gpgsig: undefined }, payload: "" });
 
@@ -92,7 +95,7 @@ export interface LanguageBytes {
 /** How far back the counts in Activity go. */
 const ACTIVITY_MAX = 10_000;
 /** How far back a folder's rows and a path's history look for the commit that last changed them. */
-const PATH_WALK_MAX = 2000;
+export const PATH_WALK_MAX = 2000;
 /** How many files the language bar reads at most. */
 const LANGUAGE_FILES_MAX = 5000;
 /**
@@ -152,7 +155,7 @@ export interface HistoryRepo {
 }
 
 /** A branch's commits, newest first; with `path`, only those that changed it (as `git log -- path`). */
-export async function log(repo: HistoryRepo, branch: string, depth = 300, path?: string): Promise<Commit[]> {
+export async function log(repo: HistoryRepo, branch: string, depth = 300, path?: string): Promise<Log> {
   const head = await repo.head(branch);
   if (!head) return [];
   if (!path) {
@@ -162,7 +165,7 @@ export async function log(repo: HistoryRepo, branch: string, depth = 300, path?:
     for await (const c of walk(repo, head, depth)) out.push(c);
     return out;
   }
-  return repo.remember(`log2:${head}:${depth}:${path}`, async () => {
+  const got = await repo.remember(`log3:${head}:${depth}:${path}`, async () => {
     const [dir, name] = splitPath(path);
     const folder = folders(repo, dir);
     const out: Commit[] = [];
@@ -192,8 +195,12 @@ export async function log(repo: HistoryRepo, branch: string, depth = 300, path?:
       for (const p of c.commit.parent) await q.push(p);
       out.push(leanCommit(c));
     }
-    return out;
+    // One looked at already may be queued again: only another is left to look at.
+    let next = out.length < depth ? q.pop() : undefined;
+    while (next && seen.has(next.oid)) next = q.pop();
+    return { commits: out, cut: !!next };
   });
+  return got.cut ? Object.assign(got.commits, { cut: true as const }) : got.commits;
 }
 
 /**

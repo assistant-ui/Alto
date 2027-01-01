@@ -21,6 +21,7 @@ import {
   type Activity,
   type Commit,
   type CommitInfo,
+  type Log,
   type FileChange,
   type HistoryRepo,
   type LanguageBytes,
@@ -237,7 +238,7 @@ export class Repo<F extends GitFs = GitFs> {
   }
 
   /** A branch's commits, newest first; with `path`, only those that changed it (as `git log -- path`). */
-  log(branch: string, depth = 300, path?: string): Promise<Commit[]> {
+  log(branch: string, depth = 300, path?: string): Promise<Log> {
     return log(this.history, branch, depth, path);
   }
 

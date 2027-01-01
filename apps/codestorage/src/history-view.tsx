@@ -1,7 +1,7 @@
 import { Button, cn } from "alto-ui";
 import { Copy, GitCommitHorizontal, X } from "lucide-react";
 import { type ReactNode } from "react";
-import { madeBy, madeThere, type Commit } from "../shared/history";
+import { madeBy, madeThere, PATH_WALK_MAX, type Commit } from "../shared/history";
 import { Boundary } from "alto-ui/boundary";
 import { showMarks } from "alto-ui/hidden-marks";
 import { Avatar, dayOf, When, whoOf } from "./ui";
@@ -48,6 +48,7 @@ function CommitRow({ c }: { c: Commit }) {
 export async function historyView(): Promise<ReactNode> {
   if (shownCommit) return commitView(shownCommit);
   const log = await repo.log(branch, 300, historyPath);
+  const reach = `the newest ${PATH_WALK_MAX.toLocaleString("en")} commits on ${branch}`;
   const top = (
     <div className={TOOLBAR}>
       <BranchPicker />
@@ -67,7 +68,7 @@ export async function historyView(): Promise<ReactNode> {
       <div className={PAGE}>
         {top}
         <Empty>
-          <p>{historyPath ? showMarks(`No commits on ${branch} changed ${historyPath}.`) : showMarks(`No commits on ${branch} yet.`)}</p>
+          <p>{showMarks(log.cut ? `None of ${reach} changed ${historyPath}. Forge doesn't look further back.` : historyPath ? `No commits on ${branch} changed ${historyPath}.` : `No commits on ${branch} yet.`)}</p>
         </Empty>
       </div>
     );
@@ -96,6 +97,7 @@ export async function historyView(): Promise<ReactNode> {
         </div>
       ))}
       {log.length >= 300 && <p className={NOTE}>The newest 300 commits.</p>}
+      {log.cut && <p className={NOTE}>{showMarks(`Only ${reach} were looked through.`)}</p>}
     </section>
   );
 }

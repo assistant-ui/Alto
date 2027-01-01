@@ -6,7 +6,7 @@
 import { CloudError, type LiveWorker } from "@alto-os/sdk";
 import { frameFiles, runs } from "../shared/batch";
 import { MovedError, type Author, type Changes, type Entry } from "../shared/git";
-import type { Activity, Commit, CommitInfo, FileChange, LanguageBytes } from "../shared/history";
+import type { Activity, Commit, CommitInfo, FileChange, LanguageBytes, Log } from "../shared/history";
 import { PromiseMemo } from "../shared/memo";
 import { fromTable } from "alto-ui/from-table";
 
@@ -177,8 +177,11 @@ export class ServerRepo {
     await this.res(`/branch/${encodeURIComponent(name)}${tip ? `?expect=${tip}` : ""}`, { method: "DELETE" }).finally(() => this.reset());
   }
 
-  log(branch: string, depth = 300, path?: string): Promise<Commit[]> {
-    return this.json(`/log?branch=${encodeURIComponent(branch)}&depth=${depth}${path ? `&path=${encodeURIComponent(path)}` : ""}`);
+  async log(branch: string, depth = 300, path?: string): Promise<Log> {
+    const res = await this.res(`/log?branch=${encodeURIComponent(branch)}&depth=${depth}${path ? `&path=${encodeURIComponent(path)}` : ""}`);
+    const log = (await res.json()) as Log;
+    if (res.headers.has("x-history-cut")) log.cut = true;
+    return log;
   }
   lastCommits(commit: string, dir = ""): Promise<Record<string, CommitInfo>> {
     return this.kept(`/last?commit=${commit}&dir=${encodeURIComponent(dir)}`);
