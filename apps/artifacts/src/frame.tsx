@@ -9,7 +9,7 @@ import type { Page as Html } from "../backend/src/host";
 import { kindOf } from "./create";
 import type { Listed } from "./start-page";
 
-/** An artifact's HTML, asked of its file when `wanted`, and again when it is written (`version`). While a newer one comes, the one before stays. `failedAt`: the version asked for when `failed`. */
+/** An artifact's HTML, asked of its file when `wanted`, and again when it is written (`version`). While a newer one comes, the one before stays. `retry` says in `failed` that it is reading, so what showed why stays up. `failedAt`: the version asked for when `failed`. */
 export function useHtml(worker: LiveWorker | undefined, version: string | undefined, wanted = true): { html?: string; version?: string; failed?: string; failedAt?: string; retry: () => void } {
   const [got, setGot] = useState<{ html?: string; version?: string; failed?: string; failedAt?: string }>();
   const [again, setAgain] = useState(0);
@@ -22,7 +22,7 @@ export function useHtml(worker: LiveWorker | undefined, version: string | undefi
     );
     return () => void (current = false);
   }, [worker, version, wanted, again]);
-  return { ...got, retry: () => setAgain((n) => n + 1) };
+  return { ...got, retry: () => (setGot((now) => ({ ...now, failed: "Trying again…" })), setAgain((n) => n + 1)) };
 }
 
 /** What a page shows by itself: each of these, though no text is in it. A canvas is drawn by a script, so it isn't one. */
