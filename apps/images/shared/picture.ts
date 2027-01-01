@@ -59,8 +59,12 @@ export type Ink = keyof typeof INKS;
 // check (backend/src/check.ts) says what is allowed and keeps them by the same rule.
 
 export const tenth = (n: number): number => Math.round(n * 10) / 10;
-/** A color by its name or as #rrggbb. */
-export const inkOf = (color: string): string => fromTable(INKS, color) ?? color.toLowerCase();
+/** A color by its name or as #rrggbb. Nothing else is one: it goes into styles as it is, and a page shows a mark before the file has checked it. */
+export function inkOf(color: unknown): string {
+  const ink = typeof color === "string" && (fromTable(INKS, color) ?? (/^#[0-9a-f]{6}$/i.test(color) && color.toLowerCase()));
+  if (!ink) throw new Error(`A color is one of ${Object.keys(INKS).join(", ")}, or #rrggbb.`);
+  return ink;
+}
 export const strokeKept = ({ id, kind, size, points }: Stroke): Stroke => ({ id, kind, size: tenth(size), points: points.map(tenth) });
 export function markKept({ id, kind, color, size, points, text }: Mark): Mark {
   const mark = { id, kind, color: inkOf(color), size: tenth(size), points: points.map(tenth) };

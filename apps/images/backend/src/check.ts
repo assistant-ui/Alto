@@ -1,6 +1,6 @@
 // What a page or an agent may put in the file: each part checked, and refused in words a person can act on.
 import { StatewireReject } from "statewire/host";
-import { cropKept, INKS, inkOf, lookKept, markKept, MARKS, MAX_PIXELS, MAX_POINTS, MAX_SIDE, MAX_TEXT, MAX_WORDS, strokeKept, STROKES, tenth, type Color, type Cut, type Look, type Mark, type Points, type Rect, type Size, type Stroke } from "../../shared/picture";
+import { cropKept, inkOf, lookKept, markKept, MARKS, MAX_PIXELS, MAX_POINTS, MAX_SIDE, MAX_TEXT, MAX_WORDS, strokeKept, STROKES, tenth, type Color, type Cut, type Look, type Mark, type Points, type Rect, type Size, type Stroke } from "../../shared/picture";
 
 export const reject = (message: string, code: string): never => {
   throw new StatewireReject(message, { code });
@@ -19,7 +19,11 @@ function pointsOf(points: unknown, least: number, most = MAX_POINTS * 2): Points
 }
 
 function colorOf(color: unknown): string {
-  return typeof color === "string" && (Object.hasOwn(INKS, color) || /^#[0-9a-f]{6}$/i.test(color)) ? inkOf(color) : reject(`A color is one of ${Object.keys(INKS).join(", ")}, or #rrggbb.`, "invalid");
+  try {
+    return inkOf(color);
+  } catch (e) {
+    return reject((e as Error).message, "invalid");
+  }
 }
 
 export function sizeOf(size: unknown): Size {
