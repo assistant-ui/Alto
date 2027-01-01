@@ -27,7 +27,6 @@ import { channel, deleteRepo, getMeta, loadFiles } from "./store";
 import { Boundary } from "alto-ui/boundary";
 import { showMarks } from "alto-ui/hidden-marks";
 import { onNoRoom } from "alto-ui/kept";
-import { shortcutKey } from "alto-ui/keys";
 import { named } from "alto-ui/named";
 import { onPageBack } from "alto-ui/on-page-away";
 import { movedUnder, saveStaged, slot, togetherSoon } from "./changes";
@@ -170,9 +169,6 @@ onPageBack(() => {
     await render(true);
   })().catch(() => {});
 });
-
-// ⌘S held on in an editor: the first press closed it, and the browser would save the page with the next.
-addEventListener("keydown", (e: KeyboardEvent) => e.repeat && (e.metaKey || e.ctrlKey) && shortcutKey(e) === "s" && e.preventDefault());
 
 createRoot(document.getElementById("root")!).render(<Forge />);
 openRepository();
