@@ -282,8 +282,10 @@ const elevenlabs: VoiceProvider = {
     let failures = 0;
     // The last error ElevenLabs sent, for the app when it gives up.
     let lastError: string | undefined;
-    /** Set while stopping: the final commit's answer arrived. */
-    let committed: (() => void) | undefined;
+    /** Set while stopping: words came, `commit` where they are the last ones of a phrase. */
+    let answered: ((commit: boolean) => void) | undefined;
+    /** What waited went out at once as the socket opened: until about now ElevenLabs may be at it, a phrase at a time. */
+    let behindUntil = 0;
     // Between sockets up to 30 seconds of audio waits. `pendingSince` is when the oldest waiting chunk was heard.
     let pending: ArrayBuffer[] = [];
     let pendingSince: number | null = null;
@@ -307,7 +309,9 @@ const elevenlabs: VoiceProvider = {
     const canConnect = () => !ctx.over() && (draining || (!stopped && !trackEnded()));
     const connect = async () => {
       if (!canConnect()) return;
-      const res = await fetch(TOKEN_URL, { method: "POST", headers: { "xi-api-key": key } });
+      const res = await fetch(TOKEN_URL, { method: "POST", headers: { "xi-api-key": key } }).catch(() => {
+        throw new CapabilityError("provider", UNREACHED);
+      });
       if (res.status === 401 || res.status === 403)
         throw new CapabilityError("not-configured", `ElevenLabs refused the key in ${VOICE_SETTINGS} (it needs Speech to Text access).`);
       if (!res.ok) throw new CapabilityError("provider", `ElevenLabs didn't give a transcription token (${res.status}).`);
@@ -337,6 +341,7 @@ const elevenlabs: VoiceProvider = {
         openedAt = Date.now();
         offset = pendingSince ?? ctx.now();
         for (const data of pending) sendChunk(socket, data);
+        behindUntil = Date.now() + pending.length * CHUNK_S * 1000;
         pending = [];
         pendingSince = null;
       };
@@ -348,6 +353,7 @@ const elevenlabs: VoiceProvider = {
           if (text) partialStart ??= ctx.now();
           else partialStart = null;
           ctx.emit({ event: "partial", text, start: partialStart ?? ctx.now() });
+          answered?.(false);
         } else if (m.message_type === "committed_transcript_with_timestamps") {
           const words = (m.words ?? []).filter((w) => w.type === "word");
           let cur: { text: string; start: number; end: number; speaker?: number } | null = null;
@@ -369,7 +375,7 @@ const elevenlabs: VoiceProvider = {
           else if (m.text?.trim()) ctx.emit({ event: "final", text: m.text.trim(), start: partialStart ?? ctx.now(), end: ctx.now() });
           partialStart = null;
           ctx.emit({ event: "partial", text: "", start: ctx.now() });
-          committed?.();
+          answered?.(true);
         } else if (m.error) {
           console.warn("[voice] ElevenLabs:", m.message_type);
           lastError = m.error;
@@ -388,7 +394,7 @@ const elevenlabs: VoiceProvider = {
     };
     const reconnect = () =>
       (reconnecting ??= connect()
-        .catch((e: Error) => ctx.fail("provider", e instanceof CapabilityError ? e.message : UNREACHED))
+        .catch((e: Error) => ctx.fail("provider", e.message))
         .finally(() => {
           reconnecting = undefined;
         }));
@@ -427,7 +433,11 @@ const elevenlabs: VoiceProvider = {
         }
         if (s?.readyState === WebSocket.OPEN) {
           s.send(JSON.stringify({ message_type: "input_audio_chunk", audio_base_64: "", commit: true, sample_rate: SAMPLE_RATE }));
-          await within(new Promise<void>((resolve) => (committed = resolve)), STOP_WAIT_MS, undefined);
+          // One transcript, or after what waited one for each phrase in it: until none came for a while.
+          const behind = behindUntil > Date.now();
+          const limit = behindUntil + STOP_WAIT_MS;
+          const more = () => within(new Promise<boolean>((resolve) => (answered = (commit) => (behind || commit) && resolve(true))), STOP_WAIT_MS, false);
+          while ((await more()) && behind && Date.now() < limit);
         }
         s?.close();
       })());
