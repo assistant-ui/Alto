@@ -85,7 +85,7 @@ function styleSlot(box: HTMLElement) {
 .alto-screen .as-theirs { flex: none }
 .alto-screen .as-status { min-width: 72px; text-align: right; color: var(--sub) }
 .alto-screen .as-says { background: color-mix(in srgb, #2f6fed 16%, transparent) }
-.alto-screen .as-says .as-maker, .alto-screen .as-says .as-other { display: none }
+.alto-screen .as-says .as-maker { display: none }
 .alto-screen .as-says .as-status { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--ink); font-weight: 500 }
 .alto-screen .as-body { position: absolute; inset: 28px 0 0; overflow: hidden }
 .alto-screen .as-pages, .alto-screen .as-frame, .alto-screen .as-cover { position: absolute; inset: 0 }
@@ -396,7 +396,7 @@ export function unstable_dataSlot<App extends ScreenApp, Loaded extends App = Ap
       // The card may say one thing and a stranger's file another.
       if (named?.theirs && !handled) line.append(part("span", "as-theirs", "Someone else's file"));
       line.append(part("span", "as-maker", maker(app)), status);
-      if (!fixed()) line.append(button("Open with…", () => refresh(true), "as-quiet as-other"));
+      if (!fixed()) line.append(button("Open with…", () => refresh(true)));
       const body = part("div", "as-body");
       box.append(line, body);
 
@@ -424,7 +424,7 @@ export function unstable_dataSlot<App extends ScreenApp, Loaded extends App = Ap
         ready();
         if (!cover) return;
         cover.remove();
-        say(screen.action === "respond" ? "Only unlocked. Press again to answer" : "Only unlocked. Press again");
+        say("Only unlocked. Press again");
       };
       stops.add(() => clearTimeout(timer));
       const again = () => {
@@ -535,7 +535,7 @@ export function unstable_dataSlot<App extends ScreenApp, Loaded extends App = Ap
             if (!guard.check(cover, reveal)) return say(`${notDone}. Press again`);
             cover.onpointerenter = cover.onfocus = cover.onpointerleave = cover.onblur = null;
             cover.onpointerdown = cover.onpointerup = cover.onkeydown = cover.onkeyup = cover.onclick = again;
-            say(`Unlocking… ${notDone} yet`);
+            say("Unlocking…");
             again();
             update = undefined;
             host.used?.(app);
