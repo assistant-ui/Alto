@@ -475,7 +475,7 @@ export class Store {
     return { ...was, ...rest, ...(stage !== was.stage && { stage, stageAt, stageBy: by }) };
   }
 
-  /** What a person asked can't be done: it no longer stands as asked, and the page says why. Where the invite brought them to the second call, and they have none otherwise, they are at the first still. `at`: when they asked; one they asked since stays. */
+  /** What a person asked can't be done: it no longer stands as asked, and the page says why. Where the invite brought them to the second call, and they have none otherwise, they are at the first still. `at`: when they asked; one they asked since stays. A stop that came too late for what is in the Outbox still ends what they had asked for by then and never got there. */
   refused(key: string, what: HiringAsk, why: string, at?: string): Candidate {
     const c = this.get(key);
     const { inviteAsked, rejection } = c;
@@ -483,6 +483,10 @@ export class Store {
     if (!asked || (at !== undefined && at !== asked)) return c;
     const off = { screen: { screenRequestedAt: undefined }, reject: { rejection: undefined }, invite: { inviteAsked: undefined, ...keepWords(inviteAsked) }, stop: { stopAt: undefined } }[what];
     const now = new Date().toISOString();
+    if (what === "stop") {
+      if (rejection && !rejection.outbox && (rejection.requestedAt ?? "") <= asked) Object.assign(off, { rejection: undefined });
+      if (inviteAsked && inviteAsked.at <= asked) Object.assign(off, { inviteAsked: undefined, ...keepWords(inviteAsked) });
+    }
     const brought = what === "invite" && bareSecond(c.happened)?.at === asked;
     return this.#save({ ...(brought ? this.#with(c, [{ at: now, what: "first" }], "agent") : c), ...off, refused: { ...c.refused, [what]: { why, at: now } } });
   }
