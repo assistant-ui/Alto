@@ -723,23 +723,25 @@ async function startAltod(options: StartOptions, startup: AsyncDisposableStack) 
    */
   const asOwner = async (request: Request, caller: UnstableCaller = {}): Promise<Response> => {
     if (!program) throw new Error("unstable_asOwner needs unstable_owner.");
-    const { app = "", origin: from, agent, cap, host = false } = caller;
+    const { app = "", origin: from, agent, cap, screen, host = false } = caller;
     // What isn't exactly one of these is refused: read loosely, a null agent would be the owner, and the word "false" the host.
     if (cap !== undefined && cap !== "viewer") throw new Error('cap is "viewer" or left out.');
+    if (screen !== undefined && !(screen && [screen.type, screen.action, screen.hash, screen.file].every((v) => typeof v === "string"))) throw new Error("A screen has its type, action, hash and file.");
     if (typeof host !== "boolean") throw new Error("host is true, false or left out.");
     if (agent !== undefined && (typeof agent !== "string" || !AGENT_NAME.test(agent))) throw new Error("An agent's name has up to 32 lowercase letters, digits and dashes, starting with a letter.");
     if (host && agent !== undefined) throw new Error("A call is the program's own or an agent's, not both.");
+    if (screen && (host || agent !== undefined)) throw new Error("A screen's call is a page's.");
     if (from !== undefined && !(URL.canParse(from) && new URL(from).origin === from)) throw new Error(`Not a web origin: ${from}`);
     const own = new Request(atOrigin(request, origin));
     const path = new URL(own.url).pathname;
     if (path.startsWith(BUNDLES) && (own.method === "GET" || own.method === "HEAD")) return bundle(own);
-    if (!path.startsWith(`${HOST_API}/`) || ((agent ?? cap) !== undefined && !path.startsWith(`${HOST_API}/actor/`))) return fail(404, "not-found", "Not a route of this host.");
+    if (!path.startsWith(`${HOST_API}/`) || ((agent ?? cap ?? screen) !== undefined && !path.startsWith(`${HOST_API}/actor/`))) return fail(404, "not-found", "Not a route of this host.");
     own.headers.delete("origin");
     if (from !== undefined) {
       own.headers.set("origin", from);
       if (app) seenOrigin(app, from);
     }
-    return api(own, app, { ended: () => undefined, inProcess: true, agent, cap, host });
+    return api(own, app, { ended: () => undefined, inProcess: true, agent, cap, screen, host });
   };
 
   const takeFile = async ({ app, id, build: hash, home = false, created, updated }: TakenFile): Promise<void> => {

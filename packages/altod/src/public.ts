@@ -113,6 +113,12 @@ export interface UnstableCaller {
   agent?: string;
   /** "viewer": its page only shows the file (a token's own cap), so it runs as a viewer whatever the request says. */
   cap?: "viewer";
+  /**
+   * Its page is a view or locked screen of the app (a token's own screen), opened with the build `hash` on `file`, named in full
+   * (`<host>-<Class>-<key>`). The call runs as a viewer's, on that build alone (409 build-changed on another), and reaches
+   * the file's _info and the methods the screen lists.
+   */
+  screen?: { type: string; action: string; hash: string; file: string };
   /** The program's own call, never one it passes on: the app sees the roles `owner` and `host`. */
   host?: boolean;
 }

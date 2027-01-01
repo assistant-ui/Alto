@@ -393,6 +393,9 @@ const response = await altod.unstable_asOwner(new Request(url), { app });
     `/mcp` too, and can't delete one, make one or move one to a newer build.
   - `cap: "viewer"`: the call runs as a viewer's, and reaches only a file. Pass it where your token says the page only
     shows a file, whatever the request says: that page can leave `x-alto-role-cap` out.
+  - `screen`: your token says the page is a view or locked screen of the app (the kit's `DbatClaims.screen`). The call runs
+    as a viewer's, on the build the screen was opened with and no other (`409 build-changed`), and reaches only that file's
+    `_info` and the methods the screen lists.
   - `host: true`: the call is your program's own. The app sees the roles `owner` and `host`, and may trust it with more
     than its owner's page. Set it only on requests your program makes itself, never on one it passes on.
 - **`hostCall(file)`** is asked each time a file opens. What it returns answers that file's `env.alto.host.call(name,
