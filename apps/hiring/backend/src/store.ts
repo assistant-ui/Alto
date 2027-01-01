@@ -78,8 +78,8 @@ const bounded = (input: CandidateInput, ours: readonly string[]): CandidateInput
 /** Which file one is, among a candidate's: its attachment, else its mail and name (two mails may each bring a resume.pdf). */
 const fileId = (f: HiringFile) => f.attachment ?? (f.mailId ? `${f.mailId}/${f.name}` : f.name);
 
-/** The only way somebody who is here comes to another stage. `at`: when they did; where they were moved since, that stays. */
-const moved = (c: Candidate, stage: HiringStage, by: HiringActor, at: string) => (older(at, { at: c.stageAt }) ? {} : { stage, stageAt: at, stageBy: by });
+/** The only way somebody who is here comes to another stage. `at`: when they did; where they were moved since, that stays. What comes in by itself ("auto") moves nobody whom somebody put where they are. */
+const moved = (c: Candidate, stage: HiringStage, by: HiringActor, at: string) => (older(at, { at: c.stageAt }) || (by === "auto" && c.stageBy !== "auto") ? {} : { stage, stageAt: at, stageBy: by });
 
 /** What couldn't be done, but for these: they are asked again, or done, or no longer wanted. */
 function without(refused: Candidate["refused"], ...asks: HiringAsk[]): Candidate["refused"] {
