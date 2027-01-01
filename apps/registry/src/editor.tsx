@@ -85,7 +85,7 @@ export function Editor({ component: opened, icon, components, commands, once, co
   const dark = useDark();
   const [component, setComponent] = useState(opened);
   const now = component && components.find((c) => c.id === component.id);
-  const key = `registry:edit:${file}:${opened?.id ?? (icon ? "icon" : "new")}`;
+  const key = `registry:edit:${file}:${component?.id ?? (icon ? "icon" : "new")}`;
   const [kept] = useState(() => ownKept({ left() {}, known: () => bring.current() }));
   type Kept = { base: Draft & { version: number }; draft: Draft };
   const [left] = useState(() => kept.kept<Kept>(key));
@@ -100,18 +100,24 @@ export function Editor({ component: opened, icon, components, commands, once, co
   const bring = useRef(() => {});
   bring.current = () => {
     const left = dirty ? undefined : kept.kept<Kept>(key);
-    if (left) (setBase(left.base), setDraft(left.draft));
+    if (left) ((own.current = ""), setBase(left.base), setDraft(left.draft));
   };
-  useEffect(() => kept.keep(key, dirty ? { base, draft } : undefined), [dirty, base, draft]);
+  /** It goes along as the editor becomes another one's: a new one that was added, or one that somebody removed. */
+  const under = useRef(key);
+  useEffect(() => {
+    if (under.current !== key) kept.keep(under.current, undefined);
+    under.current = key;
+    kept.keep(key, dirty ? { base, draft } : undefined);
+  }, [key, dirty, base, draft]);
   const onClose = () => {
     kept.keep(key, undefined);
     closed();
   };
   /**
    * What the person last had here of their own alone, since something else wrote in it: an assistant, or somebody else's save taken in. Back at
-   * that, by Undo or by hand, it is theirs again. "" for never: it holds what no press covers, however they type on.
+   * that, by Undo or by hand, it is theirs again. "" for never: it holds what no press covers, however they type on, or it is from a page before this one, which doesn't say who wrote it.
    */
-  const own = useRef<string | undefined>(runs ? undefined : "");
+  const own = useRef<string | undefined>(runs && !left ? undefined : "");
   const others = (made: Draft, never?: boolean) => {
     own.current = never ? "" : (own.current ?? JSON.stringify(plain(latest.current)));
     setDraft(made);
