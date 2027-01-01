@@ -1,7 +1,7 @@
 // The person's assistant (agents/assistant/assistant.ts) in the shell: Alto's head, which names the app, and under it the app's home
 // file, run as its tab runs it. It stands over the pane `slot` (a floating panel or the
 // sidebar, sidebar.tsx), but isn't in it: a frame that moves in the page loads again, so this layer stays put, follows
-// the slot as it moves and sizes, and is hidden with its frame running while there is none.
+// the slot as it moves and sizes, and stays mounted when the slot goes. In WebKit, hiddenApp then stops the loaded frames drawing.
 // The head is the shell's, above the frame and never under it: the app can't draw there or cover it. Its second line says
 // what the app sees of what is in front (the glance, agents/assistant/assistant.ts), always, so no page can pass one of its own for it,
 // and has the one press that lets the assistant's agent into the file in front.
@@ -14,7 +14,7 @@ import { Menu, MenuItem } from "../../components/menu";
 import { PageSkeleton } from "../../components/skeleton-reveal";
 import { Tooltip } from "../../components/tooltip";
 import { useArmed } from "../../components/use-armed";
-import { alone, appLoading, appMessage, panelTitle } from "../../components/looks";
+import { alone, appLoading, appMessage, hiddenApp, panelTitle } from "../../components/looks";
 import { PlaceGoneNotice, usePlaceGone } from "../../apps/updates/place-gone-notice";
 import { addRoleApp } from "../../apps/catalog/catalog";
 import { CHAT_ENTRY } from "../../apps/catalog/public-apps";
@@ -261,7 +261,7 @@ export default function AssistantPanel({ assistant, glass, tab, slot, open, byPr
       ref={layer}
       // Over the floating panel, or the sidebar's card (panels.tsx UnderPanel), with its corners and on its ground: clear, so the pane's own glass
       // shows, or solid. Over an open app it is always solid: what an app draws under the panel must not show in Alto's own lines.
-      className={`assistant-panel outline-none absolute flex flex-col overflow-hidden ${glass ? "" : "bg-background"} text-ink text-body leading-body ${slot ? "" : "invisible"} ${shows ? "" : "pointer-events-none"} ${inCard ? "z-5 rounded-[16px] [--bg:var(--kit-surface)]" : "z-30 rounded-[calc(var(--radius-xl)_-_1px)]"}`}
+      className={`assistant-panel outline-none absolute flex flex-col overflow-hidden ${glass ? "" : "bg-background"} text-ink text-body leading-body ${slot ? "" : hiddenApp} ${shows ? "" : "pointer-events-none"} ${inCard ? "z-5 rounded-[16px] [--bg:var(--kit-surface)]" : "z-30 rounded-[calc(var(--radius-xl)_-_1px)]"}`}
       role="group"
       aria-label={name}
       tabIndex={-1}
@@ -293,7 +293,7 @@ export default function AssistantPanel({ assistant, glass, tab, slot, open, byPr
       </div>
       {/* The app's page: a box of its own, which clips all the frame shows, the pages of other apps it embeds too. */}
       <div className="assistant-page relative flex-1 min-h-0 overflow-hidden border-t border-t-line">
-        <div ref={box} className={`absolute inset-0 [&>iframe]:block [&>iframe]:w-full [&>iframe]:h-full [&>iframe]:[border:none] [&>iframe]:[color-scheme:light_dark] ${loaded && !error ? "" : "invisible"}`} />
+        <div ref={box} className={`absolute inset-0 [&>iframe]:block [&>iframe]:w-full [&>iframe]:h-full [&>iframe]:[border:none] [&>iframe]:[color-scheme:light_dark] ${loaded && !error ? "loaded" : "invisible"}`} />
         {place.name && loaded && !error && <PlaceGoneNotice name={place.name} onClose={place.back} />}
         {signedOut ? (
           <div className={`${alone} h-full text-balance`}>
