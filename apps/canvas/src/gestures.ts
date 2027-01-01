@@ -18,14 +18,20 @@ type Gesture =
   | { kind: "pan"; from: Pt; view: View }
   | { kind: "pinch"; dist: number; mid: Pt; view: View }
   | { kind: "move"; start: Pt; origin: readonly Item[]; box: Box; others: Box[]; moved: boolean; only?: string[] }
-  | { kind: "resize"; handle: string; item: Exclude<Item, LineItem> }
-  | { kind: "scale"; handle: string; origin: readonly Item[]; box: Box }
+  | { kind: "resize"; handle: string; offset: Pt; item: Exclude<Item, LineItem> }
+  | { kind: "scale"; handle: string; offset: Pt; origin: readonly Item[]; box: Box }
   | { kind: "rotate"; origin: readonly Item[]; center: Pt; angle: number }
   | { kind: "end"; line: LineItem; which: "a" | "b"; fixed: Pt }
   | { kind: "band"; start: Pt; kept: string[]; end?: Pt }
   | { kind: "draw"; id: string; points: Pt[]; z: number }
   | { kind: "make"; id: string; start: Pt; from?: string; z: number }
   | { kind: "erase"; ids: Set<string> };
+
+/** Where the pointer took hold relative to the edges it moves, even when the handle sits outside the box. */
+const handleOffset = (p: Pt, box: Box, handle: string): Pt => ({
+  x: p.x - (handle.includes("e") ? box.x + box.w : box.x),
+  y: p.y - (handle.includes("s") ? box.y + box.h : box.y),
+});
 
 /** The item under a point of the window that a line can be joined to. */
 function joinable(clientX: number, clientY: number, real: ById, but?: string) {
@@ -281,8 +287,12 @@ export function useBoardGestures({
           const { a, b } = endsOf(one, shown);
           return begin({ kind: "end", line: one, which: handle as "a" | "b", fixed: handle === "a" ? b : a });
         }
-        if (picked.length === 1 && one.kind !== "line") return begin({ kind: "resize", handle, item: one });
-        return begin({ kind: "scale", handle, origin: loose, box: union(boxes(picked, shown)) });
+        if (picked.length === 1 && one.kind !== "line") {
+          const offset = handleOffset(turn(p, middle(one), -one.rot), one, handle);
+          return begin({ kind: "resize", handle, offset, item: one });
+        }
+        const box = union(boxes(picked, shown));
+        return begin({ kind: "scale", handle, offset: handleOffset(p, box, handle), origin: loose, box });
       }
       const id = target.closest<HTMLElement>("[data-id]")?.dataset.id;
       const item = id ? real.get(id) : undefined;
@@ -399,7 +409,9 @@ export function useBoardGestures({
       const it = g.item;
       const c = middle(it);
       // In the item's own frame, where it is upright.
-      const q = it.rot ? turn(p, c, -it.rot) : snapped(p, free);
+      const local = turn(p, c, -it.rot);
+      const edge = { x: local.x - g.offset.x, y: local.y - g.offset.y };
+      const q = it.rot ? edge : snapped(edge, free);
       const least = it.kind === "text" ? 24 : 8;
       let { x, y } = it;
       let x2 = it.x + it.w;
@@ -425,7 +437,7 @@ export function useBoardGestures({
       // From the corner across from the one in hand, all by the same measure.
       const ax = g.handle.includes("w") ? g.box.x + g.box.w : g.box.x;
       const ay = g.handle.includes("n") ? g.box.y + g.box.h : g.box.y;
-      const s = Math.max(0.05, Math.abs(p.x - ax) / Math.max(g.box.w, 1), Math.abs(p.y - ay) / Math.max(g.box.h, 1));
+      const s = Math.max(0.05, Math.abs(p.x - g.offset.x - ax) / Math.max(g.box.w, 1), Math.abs(p.y - g.offset.y - ay) / Math.max(g.box.h, 1));
       return setPreview(
         new Map(
           g.origin.map((o): [string, Patch] => {
