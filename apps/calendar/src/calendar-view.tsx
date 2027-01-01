@@ -6,26 +6,29 @@
 // off, Esc closes it.
 //
 // Changing something asks first for an account that may only be read (allow-changes.tsx). With nobody else on an event, a
-// change is made at once and can be undone (use-changes.ts).
+// change is made at once and can be undone (use-changes.ts). Anything somebody else hears of is asked about once more, and
+// so is which of a series is meant (propose(), ask-first.tsx).
 import type { LiveWorker } from "@alto-os/sdk";
 import { Add01Icon, ArrowLeft01Icon, ArrowRight01Icon, Layers01Icon } from "@hugeicons/core-free-icons";
 import { keep, kept } from "alto-ui/kept";
 import { Badge, Bar, Confirm, IconButton, Item, Line, Menu, Notice, ScrollFade, Segments, Tip } from "alto-ui/kit";
 import { Toasts } from "alto-ui/kit/toasts";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ProblemButton } from "../../shared/problem-button";
-import type { CalendarEvent, Change, SignedIn } from "../backend/src/index";
+import type { Answer, CalendarEvent, SignedIn } from "../backend/src/index";
 import { Agenda } from "./agenda";
 import { AllowChanges, useAllowed } from "./allow-changes";
+import { AskSend, AskWhich } from "./ask-first";
 import { dayOf, dayStart, deviceZone, endMs, eventKey, JOIN_EARLY_MS, keyAction, startMs, stepAnchor, visibleDays, wallInstant, wallMinutes, type CalendarView as View } from "./calendar";
 import { DatePicker } from "./date-picker";
 import { changeOf, EventForm, timeOf, type Typed } from "./event-form";
-import { EventPanel } from "./event-panel";
+import { EventPanel, isInvited } from "./event-panel";
 import { dayLabel, Dot, titleOf, zoneName } from "./parts";
+import { hearers, inShort, ofSeries, sendingOf, whichOf, wordsOf, type Plan } from "./propose";
 import { useSwipe } from "./swipe";
 import { TimeGrid, type Draft } from "./time-grid";
-import { useCalendar, type CalendarInfo } from "./use-calendar";
-import { useChanges, type Made } from "./use-changes";
+import { useCalendar } from "./use-calendar";
+import { newId, useChanges } from "./use-changes";
 
 const VIEWS: { value: View; label: string; key: string }[] = [
   { value: "week", label: "Week", key: "W" },
@@ -74,8 +77,8 @@ const typing = (e: KeyboardEvent) => !!(e.target as Element | null)?.closest?.("
 /** A menu or the month is open over the calendar, and has its own keys. */
 const overlaid = () => !!document.querySelector('[role="menu"], [role="dialog"], [role="alertdialog"]');
 
-/** The panel's form: a new event, by its own id, or the one that is changed, as it was last seen. */
-type Writing = { id: string; event?: undefined } | { id: string; event: CalendarEvent };
+/** The panel's form: a new event, by its own id, or the one that is changed, as the form opened on it, and as it is `now` where it changed meanwhile. */
+type Writing = { id: string; event?: CalendarEvent; now?: CalendarEvent };
 
 export function CalendarView({ worker, accounts, onAccount }: { worker: LiveWorker; accounts: SignedIn[]; onAccount: () => void }) {
   const zone = deviceZone();
@@ -121,7 +124,7 @@ export function CalendarView({ worker, accounts, onAccount }: { worker: LiveWork
       opener.current = null;
     }
   }, [selected]);
-  const changes = useChanges(worker, cal.draw);
+  const changes = useChanges(worker, cal);
   const canChange = (e: CalendarEvent) => cal.canChange(e) && !cal.isPending(e);
   /** An account that may only be read, and somebody who wants to change something of it. */
   const [asking, setAsking] = useState<{ address?: string }>();
@@ -135,8 +138,9 @@ export function CalendarView({ worker, accounts, onAccount }: { worker: LiveWork
   const dirty = useRef(false);
   /** What waits for the person to give up what they typed. */
   const [leaving, setLeaving] = useState<() => void>();
-  const leave = (then: () => void) => (writing && dirty.current ? setLeaving(() => then) : then());
+  const leave = (then: () => void) => void (busy || (writing && dirty.current ? setLeaving(() => then) : then()));
   const stopWriting = () => {
+    setLeaving(undefined);
     setWriting(undefined);
     setDraft(undefined);
     setProblem(undefined);
@@ -167,8 +171,7 @@ export function CalendarView({ worker, accounts, onAccount }: { worker: LiveWork
     setOpen(null);
     setProblem(undefined);
     dirty.current = false;
-    // Google takes an id of these letters, so a new event asked for twice is made once.
-    setWriting({ id: crypto.randomUUID().replaceAll("-", "") });
+    setWriting({ id: newId() });
   };
   const newNow = () => {
     if (!canMake) return setAsking({});
@@ -183,43 +186,95 @@ export function CalendarView({ worker, accounts, onAccount }: { worker: LiveWork
     setWriting({ id: eventKey(e), event: e });
   };
 
-  /** What came of a change that was drawn at once: it is there, with its Undo, or back where it was, with the way on. */
-  const settle = ({ outcome, done }: Made, failed: string, again: (now?: CalendarEvent) => void) => {
-    if (done) return changes.didIt(done);
-    if (!("not" in outcome)) return;
-    const on = outcome.not === "unclear" ? { label: "Try again", run: () => again() } : outcome.not === "changed" ? { label: "Do it anyway", run: () => again(outcome.event) } : undefined;
-    changes.say({ problem: true, text: failed, detail: outcome.text, action: on });
+  /** The change that is being asked about: who is told (`ask` "send"), or which of a series ("which"). */
+  const [asked, setAsked] = useState<{ plan: Plan; ask: "send" | "which" }>();
+  const [askProblem, setAskProblem] = useState<string>();
+  const stopAsking = () => {
+    setAsked(undefined);
+    setAskProblem(undefined);
+    // A dragged event goes back; a form keeps its times.
+    if (!writing) setDraft(undefined);
   };
-  const change = async (calendar: CalendarInfo, seen: CalendarEvent, to: Change, label: string) =>
-    settle(await changes.change(calendar, seen, to, [], label), "Couldn’t change this event", (now) => void change(calendar, now ?? seen, to, label));
-  const move = (e: CalendarEvent, span: { start: number; end: number }) =>
-    void change(cal.calendarOf(e)!, e, { time: { ...timeOf(span, false), ...(zone && { timeZone: zone }) } }, span.start === startMs(e) ? "Event’s end moved" : "Event moved");
-  const remove = async (e: CalendarEvent) => {
-    const calendar = cal.calendarOf(e);
-    if (!calendar) return;
-    if (!cal.canChange(e)) return setAsking({ address: calendar.account });
-    setOpen(null);
-    settle(await changes.remove(calendar, e), "Couldn’t delete this event", (now) => void remove(now ? { ...now, calendar: calendar.key } : e));
+
+  /** Every change starts here: with nobody else to hear of it, and only one it can mean, it is made at once. */
+  const propose = (plan: Plan) => {
+    if (hearers(plan).length) setAsked({ plan, ask: "send" });
+    else if (plan.event.series && !plan.series) setAsked({ plan, ask: "which" });
+    else return void carryOut(plan, []);
+    const { act, event } = plan;
+    if (!writing && act.do === "change" && act.to.time && !act.to.time.allDay) setDraft({ start: Date.parse(act.to.time.start), end: Date.parse(act.to.time.end), allDay: false, title: titleOf(event), hue: hues.get(event.calendar) });
   };
-  const save = async (typed: Typed) => {
-    const event = writing!.event;
-    const calendar = event ? cal.calendarOf(event) : typed.calendar;
-    if (!calendar) return;
-    const { summary, location, description, time } = typed;
-    const to = event && changeOf(event, typed, zone);
-    if (to && !Object.keys(to).length) return stopWriting();
+  /** This one of a series, or all of them. */
+  const pick = async (all: boolean) => {
+    const { plan, ask } = asked!;
+    const one = plan.series?.one ?? plan.event;
+    const first = plan.single ?? plan;
+    if (!all) return ask === "which" ? void carryOut(first, []) : setAsked({ plan: first, ask });
     setBusy(true);
-    setProblem(undefined);
-    const { outcome, done } = to
-      ? await changes.change(calendar, event!, to)
-      : await changes.create(calendar, { id: writing!.id, summary, ...time, ...(zone && { timeZone: zone }), ...(location && { location }), ...(description && { description }) });
+    setAskProblem(undefined);
+    const outcome = await changes.seriesOf(plan.calendar, one.series!);
     setBusy(false);
+    if ("not" in outcome) return setAskProblem(outcome.text);
+    if (!outcome.event) return;
+    const whole: Plan = { ...ofSeries(first, { ...outcome.event, calendar: plan.calendar.key }), single: first };
+    // Others may be on the series that aren't on this one.
+    if (hearers(whole).length) setAsked({ plan: whole, ask: "send" });
+    else void carryOut(whole, []);
+  };
+  const carryOut = async (plan: Plan, tell: string[]) => {
+    const inForm = !!plan.form;
+    if (inForm || asked) setBusy(true);
+    setProblem(undefined);
+    if (plan.act.do === "remove" || (plan.act.do === "answer" && plan.act.off)) setOpen(null);
+    // With nobody to ask about, it is drawn where it goes: the question makes way.
+    if (!tell.length) stopAsking();
+    const { outcome, done } = await changes.carryOut(plan, tell);
+    setBusy(false);
+    stopAsking();
     if (done) {
-      stopWriting();
+      if (inForm) stopWriting();
       return changes.didIt(done);
     }
     if (!("not" in outcome)) return;
-    setProblem(outcome.text);
+    const now = outcome.not === "changed" ? { ...outcome.event, calendar: plan.calendar.key } : undefined;
+    if (inForm) {
+      // What was typed stays, and goes on what the event is now.
+      if (now && !plan.series && writing?.event) setWriting({ ...writing, now });
+      return setProblem(now ? `${outcome.text} It is now ${inShort(now, zone)}. Save again to put your changes on it.` : outcome.text);
+    }
+    // The same once more: a series is read again first, and whoever is on it now is asked about again.
+    const again = () => propose(plan.single ?? { ...plan, event: now ?? plan.event });
+    const label = outcome.not === "unclear" ? "Try again" : now ? "Do it anyway" : undefined;
+    changes.say({ problem: true, text: wordsOf(plan, null)[1], detail: outcome.text, action: label ? { label, run: again } : undefined });
+  };
+
+  const move = (e: CalendarEvent, span: { start: number; end: number }) => propose({ calendar: cal.calendarOf(e)!, event: e, act: { do: "change", to: { time: { ...timeOf(span, false), ...(zone && { timeZone: zone }) } } } });
+  /** Takes an event off: the person's own is deleted, an invitation declined with it, unless it is already. */
+  const remove = (e: CalendarEvent) => {
+    const calendar = cal.calendarOf(e);
+    if (!calendar) return;
+    if (!calendar.writes) return setAsking({ address: calendar.account });
+    propose({ calendar, event: e, act: isInvited(e) && e.response !== "declined" ? { do: "answer", answer: "declined", off: true } : { do: "remove" } });
+  };
+  const answer = (e: CalendarEvent, to: Answer) => {
+    const calendar = cal.calendarOf(e)!;
+    if (!calendar.writes) return setAsking({ address: calendar.account });
+    propose({ calendar, event: e, act: { do: "answer", answer: to, off: false } });
+  };
+  const save = (typed: Typed) => {
+    const event = writing!.event;
+    const { summary, location, description, time } = typed;
+    if (event) {
+      const to = changeOf(event, typed, zone);
+      if (!Object.keys(to).length) return stopWriting();
+      return propose({ calendar: cal.calendarOf(event)!, event: writing!.now ?? event, form: true, act: { do: "change", to } });
+    }
+    const { calendar } = typed;
+    if (!calendar) return;
+    // Who makes it is no guest of theirs.
+    const guests = typed.guests.filter((g) => g !== calendar.account.toLowerCase());
+    const make = { id: writing!.id, summary, ...time, guests, ...(zone && { timeZone: zone }), ...(location && { location }), ...(description && { description }) };
+    propose({ calendar, event: { id: make.id, calendar: calendar.key, summary: summary || "(No title)", ...time, location: location || undefined, attendees: guests.map((email) => ({ email, response: "none" })) }, form: true, act: { do: "create", make } });
   };
 
   const onKey = useRef<(e: KeyboardEvent) => void>(undefined);
@@ -227,12 +282,12 @@ export function CalendarView({ worker, accounts, onAccount }: { worker: LiveWork
     if (e.defaultPrevented || typing(e) || overlaid()) return;
     if (e.key === "Escape") return close();
     const action = keyAction(e, narrow);
-    if (!action || (action.kind === "remove" && (writing || !selected?.mine || cal.isPending(selected)))) return;
+    if (!action || (action.kind === "remove" && (writing || !selected || !(selected.mine || isInvited(selected)) || cal.isPending(selected)))) return;
     e.preventDefault();
     if (action.kind === "step") step(action.dir);
     else if (action.kind === "today") setAnchor(today);
     else if (action.kind === "new") newNow();
-    else if (action.kind === "remove") void remove(selected!);
+    else if (action.kind === "remove") remove(selected!);
     else setView(action.view);
   };
   useEffect(() => {
@@ -253,6 +308,9 @@ export function CalendarView({ worker, accounts, onAccount }: { worker: LiveWork
 
   const gridRef = useRef<HTMLDivElement>(null);
   useSwipe(gridRef, step, view !== "agenda");
+
+  const sending = useMemo(() => (asked?.ask === "send" ? sendingOf(asked.plan, zone) : undefined), [asked, zone]);
+  const which = asked?.ask === "which" ? whichOf(asked.plan) : undefined;
 
   const views = narrow ? VIEWS.filter((v) => v.value !== "week") : VIEWS;
   const zoneLabel = zone ? `Times in ${zone.replace(/_/g, " ")} (this device's zone)` : "Times in this device's time zone";
@@ -378,16 +436,18 @@ export function CalendarView({ worker, accounts, onAccount }: { worker: LiveWork
             problem={problem}
             onSpan={(span, allDay) => setDraft({ ...span, allDay, ...(writing.event && { title: titleOf(writing.event), hue: hues.get(writing.event.calendar) }) })}
             onDirty={(is) => (dirty.current = is)}
-            onSave={(typed) => void save(typed)}
+            onSave={save}
             onClose={close}
           />
         </aside>
       ) : selected && (
         <aside aria-label={selected.summary}>
           {/* Close takes the focus for a press alone: a panel that is back after stepping away has no opener. */}
-          <EventPanel key={open} event={selected} zone={zone} now={now} calendar={cal.calendars.find((c) => c.key === selected.calendar)} autoFocus={opener.current !== null} busy={cal.isPending(selected)} onEdit={() => edit(selected)} onRemove={() => void remove(selected)} onClose={close} />
+          <EventPanel key={open} event={selected} zone={zone} now={now} calendar={cal.calendars.find((c) => c.key === selected.calendar)} autoFocus={opener.current !== null} busy={cal.isPending(selected)} onEdit={() => edit(selected)} onRemove={() => remove(selected)} onAnswer={(to) => answer(selected, to)} onClose={close} />
         </aside>
       )}
+      <AskSend sending={sending} busy={busy} problem={askProblem} onPick={(all) => void pick(all)} onSend={() => void carryOut(asked!.plan, hearers(asked!.plan).map((w) => w.email))} onCancel={stopAsking} />
+      <AskWhich title={which?.title} note={askProblem ?? which?.note} busy={busy} onPick={(all) => void pick(all)} onCancel={stopAsking} />
       <AllowChanges worker={worker} accounts={accounts} asking={asking} onClose={() => setAsking(undefined)} />
       <Confirm open={!!leaving} onOpenChange={(open) => !open && setLeaving(undefined)} title="Discard what you typed?" action="Discard" about={leaving} onAction={(then) => (stopWriting(), then?.())}>
         It isn’t saved yet.

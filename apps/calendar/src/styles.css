@@ -617,3 +617,28 @@
   font-size: 12px;
   line-height: 16px;
 }
+.cal-becomes s {
+  display: block;
+  color: var(--ink-3);
+}
+.cal-becomes > span {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.cal-becomes svg {
+  flex: none;
+  color: var(--ink-3);
+}
+.cal-answers {
+  display: flex;
+  gap: 8px;
+}
+.cal-answers .outline-btn {
+  flex: 1;
+  justify-content: center;
+}
+.cal-answers .outline-btn[aria-pressed="true"] {
+  background: var(--tint);
+  color: var(--on-tint);
+}

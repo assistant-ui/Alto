@@ -47,6 +47,8 @@ export interface CalendarEvent {
   /** The video call's address. */
   meeting?: string;
   recurring?: true;
+  /** The id of the series it is an occurrence of. */
+  series?: string;
   /** Its page in Google Calendar. */
   link?: string;
   /** It is the calendar's own, and of a kind that can be changed here: not an invitation, a birthday, a booking from a mail. */
@@ -124,7 +126,8 @@ export function toEvent(e: GoogleEvent, calendar: string, writable: boolean): Ca
     }),
     ...(self && { response: responseOf(self) }),
     ...(typeof meeting === "string" && { meeting }),
-    ...(e.recurringEventId && { recurring: true }),
+    ...((e.recurringEventId || e.recurrence) && { recurring: true }),
+    ...(typeof e.recurringEventId === "string" && { series: e.recurringEventId }),
     ...(typeof e.htmlLink === "string" && e.htmlLink.startsWith("https://") && { link: e.htmlLink }),
     ...(writable && (!e.organizer || e.organizer.self === true) && !e.locked && !e.attendeesOmitted && !KEPT_BY_GOOGLE.has(e.eventType) && { mine: true }),
     ...((words.description ?? "") !== (e.description ?? "") && { descriptionCut: true }),

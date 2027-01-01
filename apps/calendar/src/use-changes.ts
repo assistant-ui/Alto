@@ -1,33 +1,38 @@
 // Changing events from the page (the backend's create, change, remove and restore): what is asked is drawn at once, goes
 // back where it was when it couldn't be done, and can be taken back (the toast's Undo, ⌘Z; ⇧⌘Z does it again) as long as
-// the page is open. What guests were told can't.
+// the page is open. What somebody else was told can't.
 import type { LiveWorker } from "@alto-os/sdk";
 import { composing, shortcutKey } from "alto-ui/keys";
 import type { Toast } from "alto-ui/kit/toasts";
 import { useEffect, useRef, useState } from "react";
 import { callDirect } from "../../shared/direct";
-import type { CalendarEvent, Change, NewEvent, Outcome } from "../backend/src/index";
+import type { Answer, CalendarEvent, Change, NewEvent, Outcome } from "../backend/src/index";
+import { wordsOf, type Plan } from "./propose";
 import type { CalendarInfo, useCalendar } from "./use-calendar";
 
 /** Something that was done. `undo` does the opposite, which can be undone in its turn. */
-type Done = { label: string; undo?: () => Promise<Made> };
+type Done = { label: string; note?: string; undo?: () => Promise<Made> };
 /** How it went, and where it was done, that. */
 export type Made = { outcome: Outcome; done?: Done };
 
 const SHOWN_MS = 8000;
-const TOLD = "The guests were told, so this can’t be undone.";
+const TOLD = "Others were told of this, so it can’t be undone.";
+const NO_TITLE = "(No title)";
+/** An id for a new event, in the letters Google takes: one that is asked for twice is made once. */
+export const newId = () => crypto.randomUUID().replaceAll("-", "");
 
 /** What puts back what `change` changes of `was`. An event's missing title is none. */
 const opposite = (was: CalendarEvent, change: Change): Change => ({
-  ...(change.summary !== undefined && { summary: was.summary === "(No title)" ? "" : was.summary }),
+  ...(change.summary !== undefined && { summary: was.summary === NO_TITLE ? "" : was.summary }),
   ...(change.location !== undefined && { location: was.location ?? "" }),
   ...(change.description !== undefined && { description: was.description ?? "" }),
+  ...(change.move && { move: { from: change.move.to, to: change.move.from } }),
   ...(change.time && { time: { start: was.allDay ? was.start : new Date(was.start).toISOString(), end: was.allDay ? was.end : new Date(was.end).toISOString(), allDay: was.allDay, timeZone: was.timeZone } }),
 });
 
-const changedTo = (e: CalendarEvent, { time, ...words }: Change): CalendarEvent => ({ ...e, ...words, ...(time && { start: time.start, end: time.end, allDay: time.allDay }), summary: words.summary === undefined ? e.summary : words.summary || "(No title)" });
+const changedTo = (e: CalendarEvent, { time, move: _, ...words }: Change): CalendarEvent => ({ ...e, ...words, ...(time && { start: time.start, end: time.end, allDay: time.allDay }), summary: words.summary === undefined ? e.summary : words.summary || NO_TITLE });
 
-export function useChanges(worker: LiveWorker, draw: ReturnType<typeof useCalendar>["draw"]) {
+export function useChanges(worker: LiveWorker, { draw, readAgain }: Pick<ReturnType<typeof useCalendar>, "draw" | "readAgain">) {
   const [toasts, setToasts] = useState<Toast[]>([]);
   const close = (id: number) => setToasts((all) => all.filter((t) => t.id !== id));
   /** One at a time: the last thing that happened. */
@@ -48,9 +53,9 @@ export function useChanges(worker: LiveWorker, draw: ReturnType<typeof useCalend
     }
   };
 
-  /** Draws what is asked for, asks, and draws what came of it. */
-  const run = async (calendar: CalendarInfo, id: string, now: CalendarEvent | null, call: () => Promise<Outcome>, done: (event: CalendarEvent | null) => Done): Promise<Made> => {
-    const over = draw(calendar, id, now);
+  /** Draws what is asked for (`now`; undefined: nothing to draw), asks, and draws what came of it. */
+  const run = async (calendar: CalendarInfo, id: string, now: CalendarEvent | null | undefined, call: () => Promise<Outcome>, done: (event: CalendarEvent | null) => Done): Promise<Made> => {
+    const over = now === undefined ? readAgain : draw(calendar, id, now);
     const outcome = await call();
     if ("not" in outcome) {
       over(outcome.not === "changed" ? outcome.event : outcome.not === "gone" ? null : undefined);
@@ -60,20 +65,46 @@ export function useChanges(worker: LiveWorker, draw: ReturnType<typeof useCalend
     return { outcome, done: done(outcome.event) };
   };
 
-  /** Each answers how it went. `tell`: the guests who hear of it, whom the person said yes to. */
-  const remove = (calendar: CalendarInfo, seen: CalendarEvent, tell: string[] = [], label = "Event deleted"): Promise<Made> =>
-    run(calendar, seen.id, null, () => ask("remove", calendar, sent(seen, calendar), tell), () => ({ label, ...(!tell.length && { undo: () => restore(calendar, seen) }) }));
-  const restore = (calendar: CalendarInfo, was: CalendarEvent): Promise<Made> =>
-    run(calendar, was.id, was, () => ask("restore", calendar, was.id), (event) => ({ label: "Event brought back", undo: () => remove(calendar, event ?? was) }));
-  const change = (calendar: CalendarInfo, seen: CalendarEvent, to: Change, tell: string[] = [], label = "Event changed"): Promise<Made> =>
-    run(calendar, seen.id, changedTo(seen, to), () => ask("change", calendar, sent(seen, calendar), to, tell), (event) => ({ label, ...(!tell.length && event && { undo: () => change(calendar, event, opposite(seen, to), [], label) }) }));
-  const create = async (calendar: CalendarInfo, event: NewEvent, tell: string[] = [], label = "Event added"): Promise<Made> => {
+  const call = (method: string, calendar: CalendarInfo, seen: CalendarEvent, ...args: unknown[]) => () => ask(method, calendar, { ...seen, calendar: calendar.id }, ...args);
+  // Each answers how it went. A series has no place of its own on the page: what became of it is read again.
+  const change = (calendar: CalendarInfo, seen: CalendarEvent, to: Change, tell: string[], label: string, whole = false): Promise<Made> =>
+    run(calendar, seen.id, whole ? undefined : changedTo(seen, to), call("change", calendar, seen, to, tell), (event) => ({ label, ...(!tell.length && event && { undo: () => change(calendar, event, opposite(seen, to), [], label, whole) }) }));
+  const remove = (calendar: CalendarInfo, seen: CalendarEvent, tell: string[], label: string, whole = false): Promise<Made> =>
+    run(calendar, seen.id, whole ? undefined : null, call("remove", calendar, seen, tell), () => ({ label, ...(!tell.length && { undo: () => restore(calendar, seen, label, whole) }) }));
+  const create = async (calendar: CalendarInfo, event: NewEvent, tell: string[], label: string): Promise<Made> => {
     const outcome = await ask("create", calendar, event, tell);
     const made = "not" in outcome ? null : outcome.event;
     if (!made) return { outcome };
     draw(calendar, made.id, made)(made);
-    return { outcome, done: { label, ...(!tell.length && { undo: () => remove(calendar, made) }) } };
+    return { outcome, done: { label, ...(!tell.length && { undo: () => remove(calendar, made, [], label) }) } };
   };
+  /**
+   * Google keeps what was deleted as "cancelled" for a while, and takes it back as "confirmed". Where it refuses that, a
+   * single event of the person's own is made anew, which is said; a series can't be from what the page knows.
+   */
+  const restore = async (calendar: CalendarInfo, was: CalendarEvent, label: string, whole: boolean): Promise<Made> => {
+    const made = await run(calendar, was.id, whole ? undefined : was, () => ask("restore", calendar, was.id), (event) => ({ label, undo: () => remove(calendar, event ?? was, [], label, whole) }));
+    if (!("not" in made.outcome) || made.outcome.not === "unclear" || made.outcome.not === "read-only") return made;
+    if (whole || !was.mine) return { outcome: { not: "refused", text: "Google didn’t bring it back. For 30 days it is in the trash in Google Calendar." } };
+    const { time } = opposite(was, { time: { start: was.start, end: was.end, allDay: was.allDay } });
+    const title = was.summary === NO_TITLE ? "" : was.summary;
+    const anew = await create(calendar, { id: newId(), summary: title, ...time!, location: was.location, description: was.description }, [], label);
+    return anew.done ? { ...anew, done: { ...anew.done, note: "Google didn’t bring it back, so it was made anew, without guests." } } : anew;
+  };
+  const answer = (calendar: CalendarInfo, seen: CalendarEvent, to: Answer, off: boolean, tell: string[], whole: boolean, label: (over: CalendarEvent | null) => string): Promise<Made> =>
+    run(calendar, seen.id, whole ? undefined : off ? null : { ...seen, response: to }, call("answer", calendar, seen, to, off, tell), (event) => ({ label: label(event) }));
+
+  /** Carries out what was asked for. `tell`: who hears of it, whom the person said yes to. */
+  const carryOut = (plan: Plan, tell: string[]): Promise<Made> => {
+    const { calendar, event, act, series } = plan;
+    const [label] = wordsOf(plan, null);
+    if (act.do === "create") return create(calendar, act.make, tell, label);
+    if (act.do === "change") return change(calendar, event, act.to, tell, label, !!series);
+    if (act.do === "remove") return remove(calendar, event, tell, label, !!series);
+    return answer(calendar, event, act.answer, act.off, tell, !!series, (over) => wordsOf(plan, over)[0]);
+  };
+  /** A whole series, by the id an occurrence has of it. */
+  const seriesOf = (calendar: CalendarInfo, id: string) => ask("event", calendar, id);
 
   // What can be undone, and then done again, the last one last.
   const history = useRef<{ undo: Done[]; redo: Done[] }>({ undo: [], redo: [] });
@@ -92,7 +123,7 @@ export function useChanges(worker: LiveWorker, draw: ReturnType<typeof useCalend
     }
     history.current[which] = history.current[which].filter((e) => e !== entry);
     history.current[back].push({ ...done, label: entry.label });
-    say({ good: true, text: `${which === "undo" ? "Undid" : "Did again"}: ${entry.label}`, action: { label: which === "undo" ? "Redo" : "Undo", run: () => void step(back) } });
+    say({ good: true, text: `${which === "undo" ? "Undid" : "Did again"}: ${entry.label}`, detail: done.note, action: { label: which === "undo" ? "Redo" : "Undo", run: () => void step(back) } });
   };
   /** Says what was done, with its Undo. */
   const didIt = (done: Done) => {
@@ -117,8 +148,6 @@ export function useChanges(worker: LiveWorker, draw: ReturnType<typeof useCalend
     return () => removeEventListener("keydown", onKey);
   }, []);
 
-  return { create, change, remove, didIt, say, toasts, close };
+  return { carryOut, seriesOf, didIt, say, toasts, close };
 }
 
-/** An event as the backend knows it: its calendar by Google's name. */
-const sent = (e: CalendarEvent, calendar: CalendarInfo): CalendarEvent => ({ ...e, calendar: calendar.id });

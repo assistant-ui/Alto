@@ -182,6 +182,7 @@ export function useCalendar({ worker, accounts, days, zone }: { worker: LiveWork
     /** A change to it is on its way. */
     isPending: (e: CalendarEvent) => drawn.get(eventKey(e))?.at === Infinity,
     draw,
+    readAgain,
     loading,
     /** What is shown is being asked for again. */
     refreshing: !loading && (keys.some((key) => inflight.has(key)) || on.some((w) => w!.stale)),

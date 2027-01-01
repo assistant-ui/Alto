@@ -11,7 +11,7 @@ import type { CalendarInfo } from "./use-calendar";
 
 /** The times as the fields have them, on this device's clock. `endDay`: an all-day event's last day. */
 type Times = { day: DayKey; from: string; endDay: DayKey; to: string; allDay: boolean };
-export type Typed = { summary: string; location: string; description: string; time: Time; calendar: CalendarInfo | undefined };
+export type Typed = { summary: string; location: string; description: string; time: Time; guests: string[]; calendar: CalendarInfo | undefined };
 
 const pad2 = (n: number) => String(n).padStart(2, "0");
 const clockOf = (ms: number) => `${pad2(Math.floor(wallMinutes(ms) / 60))}:${pad2(wallMinutes(ms) % 60)}`;
@@ -76,6 +76,7 @@ export function EventForm({ event, span, allDay, zone, calendars = [], busy, pro
     summary: event && event.summary !== NO_TITLE ? event.summary : "",
     location: event?.location ?? "",
     description: event?.description ?? "",
+    guests: "",
     times: event ? timesOfEvent(event) : { ...timesOf(span!), ...(allDay && { from: "09:00", to: "10:00", endDay: dayOf(span!.end - 1), allDay }) },
   });
   const [form, setForm] = useState(first);
@@ -96,11 +97,15 @@ export function EventForm({ event, span, allDay, zone, calendars = [], busy, pro
   const { times } = form;
   const calendar = calendars.find((c) => c.key === key);
   const backwards = spanOf(times).end < spanOf(times).start || (times.allDay && times.endDay < times.day);
+  const guests = form.guests.split(/[\s,;]+/).filter(Boolean);
+  const wrong = guests.find((g) => !/^[^\s@<>]+@[^\s@<>]+$/.test(g));
+  const [tries, setTries] = useState(0);
   const other = event && otherZone(event, zone);
   const switchId = useId();
   const save = () => {
     if (busy || backwards) return;
-    onSave({ summary: form.summary.trim(), location: form.location.trim(), description: form.description.trim(), time: timeOf(spanOf(times), times.allDay), calendar });
+    if (wrong) return setTries(tries + 1);
+    onSave({ summary: form.summary.trim(), location: form.location.trim(), description: form.description.trim(), time: timeOf(spanOf(times), times.allDay), guests: [...new Set(guests.map((g) => g.toLowerCase()))], calendar });
   };
   const time = (label: string, value: string, onChange: (value: string) => void) => (
     <label className="field cal-clock">
@@ -150,6 +155,7 @@ export function EventForm({ event, span, allDay, zone, calendars = [], busy, pro
             <ChoiceField value={key} options={calendars.map((c) => ({ value: c.key, label: c.main || calendars.every((o) => o.account === c.account) ? c.label : `${c.label} (${c.account})`, media: <Dot hue={c.hue} /> }))} onChange={(to) => (setKey(to), onDirty(true))} />
           </Field>
         )}
+        {!event && <TextField label="Guests" placeholder="Guests’ email addresses" autoComplete="off" value={form.guests} error={tries && wrong ? `“${wrong}” isn’t an email address.` : undefined} tries={tries} onChange={(e) => set({ guests: e.target.value })} />}
         <TextField label="Place" placeholder="Place or link" value={form.location} maxLength={1024} onChange={(e) => set({ location: e.target.value })} />
         {event?.descriptionCut ? (
           <p className="cal-hint">Its notes are formatted, or too long for here. Change them in Google Calendar.</p>
@@ -166,7 +172,7 @@ export function EventForm({ event, span, allDay, zone, calendars = [], busy, pro
             Cancel
           </button>
           <button type="submit" className="solid-btn" disabled={busy || backwards}>
-            {busy ? "Saving…" : event ? "Save" : "Add event"}
+            {busy ? "Saving…" : event ? "Save" : guests.length ? "Invite…" : "Add event"}
           </button>
         </div>
       </footer>

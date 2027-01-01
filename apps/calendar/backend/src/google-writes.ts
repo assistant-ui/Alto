@@ -3,7 +3,8 @@
 // requests is never written over.
 import { GoogleError, type GoogleAccount } from "../../../shared/google/account";
 import { calendarPath, ID, toEvent, type CalendarEvent, type GoogleEvent } from "./google";
-import { checkTold, guestsOf, has, same, type CalendarWriter, type Outcome, type Time } from "./writes";
+import { movedSeries } from "./series";
+import { checkTold, guestsOf, has, organizerOf, same, type CalendarWriter, type Outcome, type Time } from "./writes";
 
 function eventPath(calendar: string, id: unknown) {
   if (typeof id !== "string" || !ID.test(id) || id === "." || id === "..") throw new GoogleError("invalid", "Name an event.");
@@ -41,21 +42,28 @@ async function read(account: GoogleAccount, path: string): Promise<GoogleEvent> 
   return raw;
 }
 
+/** What may be done to an event, and who hears of it. */
+type Rule = { may: (now: CalendarEvent) => boolean; hears: (now: CalendarEvent) => string[] };
+const OWN: Rule = { may: (now) => !!now.mine, hears: guestsOf };
+const INVITED: Rule = { may: (now) => !!now.organizer && !!now.response, hears: organizerOf };
+/** An invitation that is declined goes unheard. */
+const OFF: Rule = { may: (now) => !!now.mine || (!!now.organizer && now.response === "declined"), hears: (now) => (now.mine ? guestsOf(now) : []) };
+
 /**
  * Does `work` to an event that is still what was seen. An answer of a guest's between the reading and the writing makes
  * Google refuse once: then both are done again.
  */
-async function whileSeen(account: GoogleAccount, calendar: string, seen: CalendarEvent, done: (now: CalendarEvent) => boolean, tell: string[], work: (etag: string | undefined, now: CalendarEvent) => Promise<Outcome>): Promise<Outcome> {
+async function whileSeen(account: GoogleAccount, calendar: string, seen: CalendarEvent, { may, hears }: Rule, done: (now: CalendarEvent) => boolean, tell: string[], work: (etag: string | undefined, now: CalendarEvent, raw: GoogleEvent) => Promise<Outcome>): Promise<Outcome> {
   const path = eventPath(calendar, seen?.id);
   for (let again = true; ; again = false) {
     const raw = await read(account, path);
     const now = toEvent(raw, calendar, true);
     if (done(now)) return { event: now };
-    if (!now.mine) throw new GoogleError("refused", "This event isn’t yours to change.");
+    if (!may(now)) throw new GoogleError("refused", "This event isn’t yours to change.");
     if (!same(now, seen)) return { not: "changed", event: now, text: CHANGED };
-    checkTold(guestsOf(now), tell);
+    checkTold(hears(now), tell);
     try {
-      return await work(typeof raw.etag === "string" ? raw.etag : undefined, now);
+      return await work(typeof raw.etag === "string" ? raw.etag : undefined, now, raw);
     } catch (e) {
       if (!(e instanceof GoogleError) || e.code !== "changed") throw e;
       if (!again) return { not: "changed", event: now, text: CHANGED };
@@ -85,19 +93,41 @@ export const googleWriter: CalendarWriter = {
     }),
 
   change: (account, calendar, seen, change, tell) =>
-    outcome(() =>
-      whileSeen(account, calendar, seen, (now) => has(now, change), tell, async (etag, now) => {
-        const { time, ...words } = change;
+    outcome(async () => {
+      const { move, ...rest } = change;
+      const rules = (raw: GoogleEvent): string[] => (Array.isArray(raw.recurrence) ? raw.recurrence : []);
+      /** The same change, a series' move as times of its first. */
+      const wanted = move ? { ...rest, time: movedSeries(seen, [], move).time } : rest;
+      return whileSeen(account, calendar, seen, OWN, (now) => has(now, wanted), tell, async (etag, now, raw) => {
+        const { time, ...words } = wanted;
+        const recurrence = move && movedSeries(now, rules(raw), move).recurrence;
         // It stays where it was made: a meeting in another zone keeps its clock.
-        const body = { ...words, ...(time && google(time, now.allDay ? time.timeZone : (now.timeZone ?? time.timeZone))) };
+        const body = { ...words, ...(recurrence && { recurrence }), ...(time && google(time, now.allDay ? time.timeZone : (now.timeZone ?? time.timeZone))) };
         return { event: toEvent(await account.send("PATCH", `${eventPath(calendar, now.id)}?${updates(tell)}`, body, etag), calendar, true) };
-      }),
-    ),
+      });
+    }),
+
+  event: (account, calendar, id) => outcome(async () => ({ event: toEvent(await read(account, eventPath(calendar, id)), calendar, true) })),
+
+  answer: (account, calendar, seen, answer, off, tell) =>
+    outcome(() => {
+      const takeOff = async (path: string, answered: CalendarEvent): Promise<Outcome> => {
+        if (!off) return { event: answered };
+        // The answer is out. Where it can't be taken off, it stays there, declined.
+        return account.send("DELETE", `${path}?${updates([])}`).then(() => ({ event: null }), () => ({ event: answered }));
+      };
+      return whileSeen(account, calendar, seen, INVITED, (now) => !off && now.response === answer, tell, async (etag, now, raw) => {
+        const path = eventPath(calendar, now.id);
+        if (now.response === answer) return takeOff(path, now);
+        const attendees = (raw.attendees as GoogleEvent[]).map((a) => (a.self ? { ...a, responseStatus: answer } : a));
+        return takeOff(path, toEvent(await account.send("PATCH", `${path}?${updates(tell)}`, { attendees }, etag), calendar, true));
+      });
+    }),
 
   remove: (account, calendar, seen, tell) =>
     outcome(async () => {
       try {
-        return await whileSeen(account, calendar, seen, () => false, tell, async (etag, now) => {
+        return await whileSeen(account, calendar, seen, OFF, () => false, tell, async (etag, now) => {
           await account.send("DELETE", `${eventPath(calendar, now.id)}?${updates(tell)}`, undefined, etag);
           return { event: null };
         });
@@ -111,7 +141,8 @@ export const googleWriter: CalendarWriter = {
     outcome(async () => {
       const path = eventPath(calendar, id);
       const raw = await account.get(path);
-      checkTold(guestsOf(toEvent(raw, calendar, true)), []);
+      const was = toEvent(raw, calendar, true);
+      if (was.mine) checkTold(guestsOf(was), []);
       if (raw.status !== "cancelled") return { event: toEvent(raw, calendar, true) };
       return { event: toEvent(await account.send("PATCH", `${path}?${updates([])}`, { status: "confirmed" }), calendar, true) };
     }),

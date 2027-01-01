@@ -9,20 +9,20 @@
 // file's owner gave the host. Until a sign-in, none: the page asks for it.
 //
 // The page's calls (RPC), the file's owner only and never an agent's CLI (caller().via): status(), addAccount(),
-// forgetAccount(names), calendars(account), events(from, to, calendar, account), and the changes: create, change, remove,
-// restore, each to one calendar of the account with that address. Only invite() also takes that owner in a locked screen.
+// forgetAccount(names), calendars(account), events(from, to, calendar, account), and the changes: create, change, answer,
+// remove, restore, with the event they are about as it is now (event), each to one calendar of the account with that address. Only invite() also takes that owner in a locked screen.
 import { DurableObject } from "cloudflare:workers";
 import { realTime } from "../../../../packages/protocol/src/screen-types";
 import { GoogleError, type GoogleAccount, type OAuthHost } from "../../../shared/google/account";
 import { Accounts, type SignedIn } from "./accounts";
 import { findInvite, listCalendars, listDay, listEvents, type CalendarEvent, type CalendarName, type InviteDay } from "./google";
 import { googleWriter } from "./google-writes";
-import { addresses, checkChange, checkNew, type Change, type NewEvent, type Outcome } from "./writes";
+import { addresses, checkAnswer, checkChange, checkNew, type Change, type NewEvent, type Outcome } from "./writes";
 import { ownerInApp, ownerMayLook, type Caller } from "../../../shared/owner-in-app";
 
 export type { SignedIn } from "./accounts";
 export type { Attendee, CalendarEvent, CalendarName, DayEvent, InviteDay } from "./google";
-export type { Change, NewEvent, Outcome, Time } from "./writes";
+export type { Answer, Change, NewEvent, Outcome, Time } from "./writes";
 
 type AltoHost = OAuthHost & { caller(): Caller | undefined; members(): Promise<{ owner: string }> };
 
@@ -88,6 +88,16 @@ export class Calendar extends DurableObject {
   /** Changes an event, while it still is what was `seen`. */
   async change(address: unknown, calendar: string, seen: CalendarEvent, change: Change, tell: unknown): Promise<Outcome> {
     return this.#change(address, (google) => googleWriter.change(google, calendar, seen, checkChange(change), addresses(tell)));
+  }
+
+  /** One event as it is now, by its id: a whole series, before it is changed. */
+  async event(address: unknown, calendar: string, id: string): Promise<Outcome> {
+    return this.#change(address, (google) => googleWriter.event(google, calendar, id));
+  }
+
+  /** Answers an invitation; `off`: and takes it off the calendar. `tell`: its organizer. */
+  async answer(address: unknown, calendar: string, seen: CalendarEvent, answer: unknown, off: unknown, tell: unknown): Promise<Outcome> {
+    return this.#change(address, (google) => googleWriter.answer(google, calendar, seen, checkAnswer(answer), off === true, addresses(tell)));
   }
 
   /** Takes an event off the calendar. */

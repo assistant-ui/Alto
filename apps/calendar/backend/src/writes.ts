@@ -12,8 +12,9 @@ import { NO_TITLE, type CalendarEvent } from "./google";
 export type Time = { start: string; end: string; allDay: boolean };
 /** `id`: of the page's own making, so that one asked for twice is made once. `timeZone`: where it is, for its clock. */
 export type NewEvent = Time & { id: string; summary: string; timeZone?: string; location?: string; description?: string; guests?: string[] };
-/** What of an event becomes what. `timeZone`: for an all-day one that gets a time. */
-export type Change = { summary?: string; location?: string; description?: string; time?: Time & { timeZone?: string } };
+/** What of an event becomes what. `timeZone`: for an all-day one that gets a time. `move`: for a whole series, how one occurrence of it moves, and all of them with it. */
+export type Change = { summary?: string; location?: string; description?: string; time?: Time & { timeZone?: string }; move?: { from: Time; to: Time } };
+export type Answer = "accepted" | "tentative" | "declined";
 
 /** `event`: as it is now, or null where it is gone. `not`: why nothing was done, in words for the person in `text`. */
 export type Outcome = { event: CalendarEvent | null } | { not: "changed"; event: CalendarEvent; text: string } | { not: "gone" | "refused" | "unclear" | "read-only"; text: string };
@@ -21,9 +22,13 @@ export type Outcome = { event: CalendarEvent | null } | { not: "changed"; event:
 export interface CalendarWriter {
   create(account: GoogleAccount, calendar: string, event: NewEvent, tell: string[]): Promise<Outcome>;
   change(account: GoogleAccount, calendar: string, seen: CalendarEvent, change: Change, tell: string[]): Promise<Outcome>;
-  /** Takes an event off. */
+  /** An event as it is now: a whole series, say, by its own id. */
+  event(account: GoogleAccount, calendar: string, id: string): Promise<Outcome>;
+  /** Answers an invitation, which its organizer hears of (`tell`), and with `off` takes it off the calendar too. */
+  answer(account: GoogleAccount, calendar: string, seen: CalendarEvent, answer: Answer, off: boolean, tell: string[]): Promise<Outcome>;
+  /** Takes an event off. An invitation only once it is declined, which its organizer knows then. */
   remove(account: GoogleAccount, calendar: string, seen: CalendarEvent, tell: string[]): Promise<Outcome>;
-  /** Brings back one that was taken off, where nobody is invited to it. */
+  /** Brings back one that was taken off, where nobody hears of it. */
   restore(account: GoogleAccount, calendar: string, id: string): Promise<Outcome>;
 }
 
@@ -36,9 +41,12 @@ const sameSet = (a: string[], b: string[]) => a.length === b.length && new Set([
 
 const sameTime = (a: Time, b: Time) => a.allDay === b.allDay && at(a.start) === at(b.start) && at(a.end) === at(b.end);
 
-/** Whether an event still is what was seen of it: an answer that came in meanwhile changes nothing of what is asked. */
+/** Who an answer goes to. */
+export const organizerOf = (e: CalendarEvent) => (e.organizer?.email ? [e.organizer.email.toLowerCase()] : []);
+
+/** Whether an event still is what was seen of it: an answer that came in meanwhile changes nothing of what is asked. Whom else an invitation went to is its organizer's. */
 export const same = (now: CalendarEvent, seen: CalendarEvent) =>
-  now.summary === seen.summary && sameTime(now, seen) && words(now.location) === words(seen.location) && words(now.description) === words(seen.description) && sameSet(guestsOf(now), guestsOf(seen));
+  now.summary === seen.summary && sameTime(now, seen) && words(now.location) === words(seen.location) && words(now.description) === words(seen.description) && (!!now.organizer || sameSet(guestsOf(now), guestsOf(seen)));
 
 /** Whether an event is already what the change makes of it. */
 export const has = (now: CalendarEvent, c: Change) =>
@@ -90,7 +98,16 @@ export function checkNew(e: NewEvent): NewEvent {
 export function checkChange(c: Change): Change {
   checkWords(c);
   if (c.time !== undefined) checkTime(c.time);
-  const { summary, location, description, time } = c;
+  if (c.move !== undefined) {
+    checkTime(c.move?.from);
+    checkTime(c.move.to);
+  }
+  const { summary, location, description, time, move } = c;
   // These and nothing else the page may have sent: the rest is never asked of a provider.
-  return { ...(summary !== undefined && { summary }), ...(location !== undefined && { location }), ...(description !== undefined && { description }), ...(time && { time }) };
+  return { ...(summary !== undefined && { summary }), ...(location !== undefined && { location }), ...(description !== undefined && { description }), ...(time && !move && { time }), ...(move && { move }) };
+}
+
+export function checkAnswer(value: unknown): Answer {
+  if (value !== "accepted" && value !== "tentative" && value !== "declined") throw new GoogleError("invalid", "An answer is yes, maybe or no.");
+  return value;
 }
