@@ -14,7 +14,15 @@ export interface DraftBox {
   problem?: string;
 }
 
-export function OpenForm({ defaultUrl, onOpen }: { defaultUrl: string; onOpen: (typed: string) => void }) {
+export function OpenForm({
+  defaultUrl,
+  onOpen,
+  onCancel,
+}: {
+  defaultUrl: string;
+  onOpen: (typed: string) => void;
+  onCancel?: () => void;
+}) {
   return (
     <form
       data-over-canvas
@@ -34,9 +42,16 @@ export function OpenForm({ defaultUrl, onOpen }: { defaultUrl: string; onOpen: (
         Source URL
         <Input autoFocus type="url" name="url" defaultValue={defaultUrl} placeholder="https://example.com/scenes/" required className="h-control-lg" />
       </label>
-      <Button type="submit" className="justify-self-end">
-        Open
-      </Button>
+      <div className="flex justify-end gap-1.5">
+        {onCancel && (
+          <button type="button" className="muted-btn" onClick={onCancel}>
+            Cancel
+          </button>
+        )}
+        <button type="submit" className="solid-btn">
+          Open
+        </button>
+      </div>
     </form>
   );
 }

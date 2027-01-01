@@ -64,7 +64,7 @@ const pendingLoad = new WeakMap<HTMLIFrameElement, () => void>();
 let title = "Lightbox";
 let status = "Loading…";
 let asking = false;
-/** What the open form shows: what was typed into it (kept when the source it named didn't load), else the file's URL. */
+/** The form keeps a failed URL for retry until Cancel restores the open source's URL. */
 let typedUrl = "";
 
 const pinsController = createPinsController({
@@ -365,6 +365,13 @@ function openTyped(typed: string) {
   void load(fromUrl(url), now ? undefined : keep);
 }
 
+function cancelOpen() {
+  if (!current) return;
+  asking = false;
+  typedUrl = current.url;
+  say("");
+}
+
 // --- Input on the canvas
 
 /** Uses a frame's page: it takes the pointer and the keys until Esc, or a press or focus outside it. */
@@ -424,7 +431,13 @@ function Lightbox() {
         <main className="viewport relative min-w-0 flex-1" ref={(e) => void (e && (viewport = e))}>
           {/* The canvas's own: React never draws inside it. */}
           <div className="world" ref={(e) => void (e && (world = e))} />
-          {v.asking && <OpenForm defaultUrl={typedUrl} onOpen={openTyped} />}
+          {v.asking && (
+            <OpenForm
+              defaultUrl={typedUrl}
+              onOpen={openTyped}
+              onCancel={v.registry && cancelOpen}
+            />
+          )}
           {v.draft && <Draft key={v.draft.n} d={v.draft} sending={v.sending} onSend={(comment) => void pinsController.send(comment)} onCancel={pinsController.closeDraft} />}
         </main>
         {v.panelOpen && <Pins registry={v.registry} pins={v.pins} pinsFailed={v.pinsFailed} onSelect={focusPin} />}
@@ -452,6 +465,7 @@ listenCanvas({
   onOpenDraft: pinsController.openDraft,
   onToggleCommenting: () => pinsController.setCommenting(!pinsController.isCommenting()),
   onEscape: () => {
+    if (asking) return cancelOpen();
     if (pinsController.hasDraft()) {
       if (!pinsController.keepDraft()) pinsController.closeDraft();
     } else if (using) leaveUsing();

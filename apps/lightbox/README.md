@@ -15,3 +15,7 @@ source URL (nomOS does: its release's design scenes, pins as threads to nom).
 Typed URLs and file links (`/a/<did>/<name>#d=<base64url URL>`) work too.
 Pages, `feedback` and `pins` must stay on the source's origin. Only a host's
 source gets local network access for its frames, since a link can name any host.
+
+After **Change source**, choose **Cancel** or press Esc to return to the open
+scenes without reloading them, even if the new URL failed. The next time you
+choose **Change source**, the form shows the current source's URL.
