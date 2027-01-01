@@ -31,6 +31,27 @@
     width: auto;
     min-width: 0;
   }
+  /* On a sheet narrower than .on-sheet the letters are smaller, as more lines would pass the height the shell prints. 686px: .on-sheet without its padding. */
+  .text-scroll > .code-block > pre {
+    font-size: min(12.5px, (100vw - 32px) * 12.5 / 686);
+  }
+}
+/* Alto prints a page as high as what scrolls in it on the screen, where code has fewer lines than on paper. So its words are here again, unseen, as wide as A4 with 1 cm margins. */
+.text {
+  position: relative;
+  height: 100%;
+  overflow: clip;
+}
+.on-sheet {
+  position: absolute;
+  top: 0;
+  width: 718px;
+  visibility: hidden;
+}
+.text > .on-sheet > pre {
+  max-height: none;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 /* Markdown, read: a column of text, its headings a step larger each. */
