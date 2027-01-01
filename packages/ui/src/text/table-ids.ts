@@ -14,7 +14,7 @@ export const newId = () => ++made;
 const columnsOf = (rows: string[][]) => rows[0]!.map((_, c) => rows.map((row) => row[c]!));
 const lines = (rows: string[][]) => rows.map((row) => JSON.stringify(row));
 
-export const freshIds = (rows: string[][]): Ids => ({ rows: rows.map(newId), columns: rows[0]!.map(newId) });
+export const freshIds = (rows: string[][]): Ids => ({ rows: rows.map(newId), columns: (rows[0] ?? []).map(newId) });
 
 /** The ids after a change of the table's shape made here. `act` makes that change to any table of the same shape. */
 function actedIds(ids: Ids, act: (rows: string[][]) => string[][]): Ids {
@@ -61,6 +61,7 @@ function kept(was: string[], now: string[], ids: number[]): number[] {
  * that can't be told gets a new id, and what was typed in it can't be undone there any more.
  */
 export function carriedIds(was: string[][], now: string[][], ids: Ids): Ids {
+  if (!was.length || !now.length) return freshIds(now);
   const [rows, columns] = [[lines(was), lines(now)], [lines(columnsOf(was)), lines(columnsOf(now))]] as const;
   const [tall, wide] = [was.length === now.length, was[0]!.length === now[0]!.length];
   const byRow = () => ({ rows: kept(...rows, ids.rows), columns: ids.columns });

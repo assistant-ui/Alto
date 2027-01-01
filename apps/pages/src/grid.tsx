@@ -28,7 +28,7 @@ type Keyed = Cell & { key: number };
 function keyed(text: string, was: Keyed[]): Keyed[][] {
   const rows = gridIn(text);
   const says = (cells: Cell[]) => cells.map(({ name, html }) => [name, html]);
-  const keys = was.length ? carriedIds(says(was), says(rows.flat()), { rows: was.map((cell) => cell.key), columns: [0, 1] }).rows : rows.flat().map(newId);
+  const keys = carriedIds(says(was), says(rows.flat()), { rows: was.map((cell) => cell.key), columns: [0, 1] }).rows;
   return rows.map((row) => row.map((cell) => ({ ...cell, key: keys.shift()! })));
 }
 /** A list with `gone` of it at `at` taken out, and these put there. */
