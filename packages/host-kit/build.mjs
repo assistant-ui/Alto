@@ -16,6 +16,11 @@ execFileSync(process.execPath, [join(root, "node_modules/vite/bin/vite.js"), "bu
 const types = readFileSync(join(import.meta.dirname, "alto-host-kit.d.ts"), "utf8");
 const lost = /\*\/[ \t]*\n[ \t]*\/\*\*/.exec(types);
 if (lost) throw new Error(`packages/host-kit/alto-host-kit.d.ts:${types.slice(0, lost.index).split("\n").length}: a doc comment stands right before another, apart from what it describes.`);
+// Each "Kit N" there and in kit.ts says what came with version N: a host reads KIT_VERSION to know it has that.
+const kit = readFileSync(join(import.meta.dirname, "kit.ts"), "utf8");
+const version = Number(/^export const KIT_VERSION = (\d+);$/m.exec(kit)?.[1]);
+const said = Math.max(...[...`${kit}\n${types}`.matchAll(/\bKit (\d+)\b/g)].map((m) => Number(m[1])));
+if (!(version >= said)) throw new Error(`packages/host-kit: a comment says Kit ${said}, but kit.ts KIT_VERSION is ${version}.`);
 const js = join(root, "dist-host", "alto-host-kit.js");
 const dts = join(root, "dist-host", "alto-host-kit.d.ts");
 copyFileSync(join(import.meta.dirname, "alto-host-kit.d.ts"), dts);
