@@ -32,7 +32,8 @@ export function AllowChanges({ worker, accounts, asking, onClose }: { worker: Li
   const [picked, setPicked] = useState<string>();
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string>();
-  const address = asking?.address ?? picked ?? accounts[0]?.address;
+  // The one picked may be gone since.
+  const address = asking?.address ?? (accounts.find((a) => a.address === picked) ?? accounts[0])?.address;
   const go = async (address: string) => {
     setBusy(true);
     setProblem(undefined);
@@ -68,7 +69,7 @@ export function AllowChanges({ worker, accounts, asking, onClose }: { worker: Li
             <ChoiceField value={address} options={accounts.map((a) => ({ value: a.address, label: a.address }))} onChange={setPicked} />
           </Field>
         ) : (
-          <p>So far it only reads {address}.</p>
+          address && <p>So far it only reads {address}.</p>
         )}
         <p>Google will ask whether Calendar may see, change and delete events on all of this account’s calendars. It does that only when you press for it here. Agents can’t.</p>
         {problem && <ErrorLine>{problem}</ErrorLine>}

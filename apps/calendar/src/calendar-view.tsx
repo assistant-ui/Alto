@@ -130,6 +130,8 @@ export function CalendarView({ worker, accounts, onAccount }: { worker: LiveWork
   const canChange = (e: CalendarEvent) => cal.canChange(e) && !cal.isPending(e);
   /** An account that may only be read, and somebody who wants to change something of it. */
   const [asking, setAsking] = useState<{ address?: string }>();
+  // The account can be disconnected meanwhile, in another tab: there is nothing to ask for then.
+  if (asking && !accounts.some((a) => a.address === (asking.address ?? a.address))) setAsking(undefined);
   useAllowed(worker, accounts, (good, text, detail) => changes.say({ [good ? "good" : "problem"]: true, text, detail }));
 
   const [writing, setWriting] = useState<Writing>();
