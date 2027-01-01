@@ -126,7 +126,7 @@ export function keepPlaces({ key, page, scroller }: Where): Places {
 
 /**
  * How far `box` is scrolled, down and across, for a page with one address: an update of its app or a reload draws it anew, and it goes
- * there again. Called once what `box` holds is drawn; `key` names the file. What comes later (a picture, a preview)
+ * there again, as it does after a print. Called once what `box` holds is drawn; `key` names the file. What comes later (a picture, a preview)
  * may make it long enough only then: till that, or until the person moves it, it goes on. Kept for the tab. Answers how to stop.
  */
 export function keepScroll(key: string, box: Element = document.scrollingElement!): () => void {
@@ -134,7 +134,11 @@ export function keepScroll(key: string, box: Element = document.scrollingElement
   const target = box === document.scrollingElement ? window : box;
   /** From the left and the top, until it is there. */
   let to: [number, number] | undefined;
-  let at = [0, 0];
+  let at: [number, number] = [0, 0];
+  let before = at;
+  let clampedAt = -Infinity;
+  /** `at` as a print began. */
+  let printed = at;
   let soon: ReturnType<typeof setTimeout> | undefined;
   try {
     const kept: unknown = JSON.parse(sessionStorage.getItem(name) ?? "null");
@@ -155,6 +159,8 @@ export function keepScroll(key: string, box: Element = document.scrollingElement
   const scrolled = () => {
     // On its way there, or in a frame that is hidden, which says 0.
     if (to || !box.clientHeight) return;
+    before = at;
+    clampedAt = at[1] > box.scrollHeight - box.clientHeight + 1 || at[0] > box.scrollWidth - box.clientWidth + 1 ? performance.now() : -Infinity;
     at = [box.scrollLeft, box.scrollTop];
     soon ??= setTimeout(save, 100);
   };
@@ -169,15 +175,36 @@ export function keepScroll(key: string, box: Element = document.scrollingElement
     to = undefined;
     grown.disconnect();
   };
+  // Growing the frame for paper can send a scroll just before `beforeprint`. Go back one only if the old place
+  // no longer fit, so even a single scroll to the top by the person printing counts.
+  let late: ReturnType<typeof setTimeout> | undefined;
+  const printing = () => {
+    clearTimeout(late);
+    if (performance.now() - clampedAt < 300) at = before;
+    printed = at;
+  };
+  const onScreen = () => {
+    if (!printed[0] && !printed[1]) return;
+    to = printed;
+    // The box may get its height back only after this. Where it is too short by then, it stays as near as it came.
+    grown.observe(box);
+    late = setTimeout(() => (arrived(), scrolled()), 1000);
+    go();
+  };
   const moves = ["wheel", "pointerdown", "keydown"];
   go();
   if (to) for (const child of box.children) grown.observe(child);
   target.addEventListener("scroll", scrolled, { passive: true });
   for (const type of moves) window.addEventListener(type, arrived, { capture: true, passive: true });
+  window.addEventListener("beforeprint", printing);
+  window.addEventListener("afterprint", onScreen);
   return () => {
+    clearTimeout(late);
     if (soon) save();
     grown.disconnect();
     target.removeEventListener("scroll", scrolled);
     for (const type of moves) window.removeEventListener(type, arrived, { capture: true });
+    window.removeEventListener("beforeprint", printing);
+    window.removeEventListener("afterprint", onScreen);
   };
 }
