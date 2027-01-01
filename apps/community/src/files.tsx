@@ -95,6 +95,8 @@ export function useUploads(worker: LiveWorker, discard: (id: string) => Promise<
     },
     /** Those on their message now: no longer waiting. */
     sent: (ids: string[]) => set(now.current.filter((u) => !ids.includes(u.id))),
+    /** Those of a message that wasn't taken: they wait again. */
+    back: (files: Upload[]) => files.length && set([...now.current, ...files]),
   };
 }
 

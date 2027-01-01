@@ -98,6 +98,16 @@ export function useSend({
     streams.current = now;
   }, [state.channels, state.threads]);
   const uploads = useUploads(worker, (id) => send.discard(id), problem);
+  // Refused where they may not write any more, no retry sends it: it goes back in the box, which keeps its words and says why. Once the last one on its way there is answered, so several stay in their order.
+  useEffect(() => {
+    const at = (p: Pending) => p.thread ?? p.channel;
+    const shut = pending.filter((p) => p.status === "failed" && !canPostIn(at(p)) && !pending.some((q) => q.status === "sending" && at(q) === at(p)));
+    if (!shut.length) return;
+    setPending((all) => all.filter((p) => !shut.includes(p)));
+    for (const p of shut.toReversed()) putBack(p);
+    uploads.back(shut.flatMap((p) => p.files ?? []));
+    setReturned((n) => n + 1);
+  });
   const held = uploads.uploads.some((u) => canPostIn(u.stream)) || lost.length > 0;
   useEffect(() => void (unsent.held = held), [held]);
 
