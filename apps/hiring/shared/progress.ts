@@ -3,7 +3,7 @@
 // the place, one line in words, whose turn it is, and since when. Nothing of it is typed by hand or kept.
 import type { Candidate, HiringSettings } from "./hiring";
 
-export const HAPPENED = ["asked", "answered", "ready", "first", "second", "invited", "requested", "booked", "cancelled", "over", "missed", "later"] as const;
+export const HAPPENED = ["asked", "answered", "ready", "first", "second", "invited", "requested", "booked", "cancelled", "over", "missed", "later", "offer"] as const;
 /**
  * Something that happened with a candidate, at a time.
  *   asked      they were asked a question, to screen them; also after an invite, while no time is picked. Where one is, for
@@ -19,13 +19,15 @@ export const HAPPENED = ["asked", "answered", "ready", "first", "second", "invit
  *   over       the call took place
  *   missed     its time went by without it
  *   later      a person decides about them later
+ *   offer      they got what comes after the second call. Comes with that stage by itself
  * `start`, `end`: of a requested or booked call. `ref`: what it is known by where it is from (an item, a booking).
+ * `unsure`: of an over one, where only words speak of a call: it may have been none.
  */
-export type Happened = { at: string; what: (typeof HAPPENED)[number]; start?: string; end?: string; ref?: string };
+export type Happened = { at: string; what: (typeof HAPPENED)[number]; start?: string; end?: string; ref?: string; unsure?: true };
 /** The most that is kept of one candidate. */
 export const MAX_HAPPENED = 100;
 
-const sameEvent = (a: Happened, b: Happened) => a.at === b.at && a.what === b.what && a.ref === b.ref && a.start === b.start && a.end === b.end;
+const sameEvent = (a: Happened, b: Happened) => a.at === b.at && a.what === b.what && a.ref === b.ref && a.start === b.start && a.end === b.end && !a.unsure === !b.unsure;
 /** What happened, by its time, each once. */
 export function withHappened(list: readonly Happened[] | undefined, more: readonly Happened[]): Happened[] {
   const all = [...(list ?? [])];
@@ -65,6 +67,7 @@ export function callOf(happened: readonly Happened[] | undefined): Call {
     // One that was moved leaves its old booking behind, which is no news.
     else if (h.what === "cancelled" && (!h.ref || !is?.ref || h.ref === is.ref)) calls[n] = { ...c, ...time, cancelled: h.at };
     else if (h.what === "missed") calls[n] = { ...c, ...time, missed: h.at };
+    else if (h.what === "over" && h.unsure) continue;
     else if (h.what === "over" || h.what === "later") calls[n] = { ...c, [h.what]: h.at };
     else if (h.what === "asked" && is) calls[n] = { ...c, asked: h.at };
     else if (h.what === "answered") calls[n] = { ...c, asked: undefined };
@@ -100,6 +103,45 @@ export function afterIt(c: Pick<Candidate, "stage" | "stageAt" | "interview" | "
   return { stage, stageAt, interview, happened };
 }
 
+/** How far somebody came: the furthest place, and the calls they had, oldest first. */
+export type Reached = { place: "screening" | "first" | "second" | "offer"; calls: { place: "first" | "second"; at: string; unsure?: true }[] };
+/** A call took place where somebody said so, or where its time went by before the decision and nothing says that it didn't. */
+export function reached({ stage, stageAt, happened, rejection }: Pick<Candidate, "stage" | "stageAt" | "happened" | "rejection">, now: number): Reached {
+  const calls: Reached["calls"] = [];
+  const decided = stage === "rejected" || stage === "archived" || stage === "offer" ? Date.parse(rejection?.at ?? rejection?.requestedAt ?? stageAt) : now;
+  let n: 1 | 2 = 1;
+  let offer = stage === "offer";
+  let booked: Happened | undefined;
+  const had = (at: string, unsure?: true) => {
+    const place = n === 1 ? "first" : "second";
+    const same = calls.findIndex((c) => c.place === place && Math.abs(Date.parse(c.at) - Date.parse(at)) < DAY / 2);
+    if (same < 0) calls.push({ place, at, ...(unsure && { unsure }) });
+    else if (!unsure) calls[same] = { place, at: calls[same]!.at };
+  };
+  const passed = () => {
+    if (booked?.end && Date.parse(booked.end) <= decided) had(booked.start ?? booked.end);
+    booked = undefined;
+  };
+  for (const h of happened ?? []) {
+    if (h.what === "offer") offer = true;
+    else if (h.what === "booked") {
+      // Moved after its time went by, it was had; before, it was only moved.
+      if (booked?.end && booked.end <= h.at) passed();
+      booked = h;
+    } else if (h.what === "over") {
+      had(h.start ?? booked?.start ?? h.at, h.unsure);
+      if (!h.unsure) booked = undefined;
+    } else if (h.what === "first" || h.what === "second") {
+      passed();
+      n = h.what === "first" ? 1 : 2;
+      // Invited to the same call again, or called off: it was none.
+    } else if (h.what === "cancelled" || h.what === "missed" || h.what === "invited") booked = undefined;
+  }
+  passed();
+  const sure = calls.filter((c) => !c.unsure);
+  return { place: offer ? "offer" : sure.some((c) => c.place === "second") ? "second" : sure.length ? "first" : "screening", calls };
+}
+
 const DAY = 86_400_000;
 /** Put off, they come back on top after this long. */
 export const LATER_MS = DAY;
@@ -130,6 +172,15 @@ export function placeName(place: Place, settings: Pick<HiringSettings, "calls">)
   return place === "screening" ? "Screening" : place === "decided" ? "Decided" : callsOf(settings)[place === "first" ? 0 : 1]!.name;
 }
 
+/** "after the first call, Dec 28", "after screening, maybe a call". */
+export function reachedWords(r: Reached, settings: Pick<HiringSettings, "calls" | "offer">, timeZone?: string): string {
+  if (r.place === "offer") return `after ${offerWord(settings).toLowerCase()}`;
+  const last = r.calls.findLast((c) => !c.unsure);
+  if (!last) return `after screening${r.calls.length ? ", maybe a call" : ""}`;
+  const name = placeName(last.place, settings).toLowerCase();
+  return `after ${/call$/.test(name) ? "the " : ""}${name}, ${dayWords(last.at, timeZone)}`;
+}
+
 type Who = Pick<Candidate, "stage" | "stageAt" | "summary" | "screenRequestedAt" | "rejection" | "interview" | "happened" | "receivedAt"> & { stopAt?: string; inviteAsked?: { at: string }; inviteAskedAt?: string };
 /** Where they stand, now. `timeZone`: whose clock a time is said by, the reader's own unless it is given. `dates`: no "2 days ago" or "tomorrow", for a place where the words stay. */
 export function standing(c: Who, settings: Pick<HiringSettings, "agent" | "calls" | "offer">, now: number, { timeZone, dates }: { timeZone?: string; dates?: boolean } = {}): Standing {
@@ -145,9 +196,12 @@ function stands(c: Who, settings: Pick<HiringSettings, "agent" | "calls" | "offe
   const past = (h: Happened) => Date.parse(h.end ?? h.start ?? h.at) <= now;
   const closed = (line: string, since: string): Omit<Standing, "at"> => ({ place: "decided", turn: "none", line, since });
 
-  if (c.stage === "archived") return closed("archived", c.stageAt);
   if (c.stage === "offer") return closed(offerWord(settings).toLowerCase(), c.stageAt);
-  if (c.stage === "rejected") return closed(c.rejection?.sentAt ? `no sent ${ago(c.rejection.sentAt)}` : "rejected", c.rejection?.sentAt ?? c.stageAt);
+  if (c.stage === "archived" || c.stage === "rejected") {
+    const far = reached(c, now);
+    const since = (c.stage === "rejected" && c.rejection?.sentAt) || c.stageAt;
+    return closed(far.place === "offer" ? `${offerWord(settings).toLowerCase()} ended` : `${c.stage === "rejected" ? "no" : "archived"} ${reachedWords(far, settings, timeZone)}`, since);
+  }
   const no = c.rejection;
   if (no && !no.sentAt && (no.outbox || no.requestedAt)) {
     const since = no.requestedAt ?? no.at ?? c.stageAt;

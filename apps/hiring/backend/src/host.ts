@@ -14,7 +14,7 @@ import { useEffect, useState } from "react";
 import { StatewireReject, useStatewireCommands, useStatewireState, type StatewireHost } from "statewire/host";
 import { useMcpEvent, useMcpServer } from "statewire/mcp";
 import type { HiringGithub } from "../../shared/github";
-import { HAPPENED, spotOf, SPOTS, standing, type Spot } from "../../shared/progress";
+import { HAPPENED, reached, spotOf, SPOTS, standing, type Spot } from "../../shared/progress";
 import { HIRING_ASKS, HIRING_LEVELS, MAX_URL, OPEN_STAGES, STAGE_IDS, type Candidate, type HiringActor, type HiringRole, type HiringSettings, type HiringStage, type Listed } from "../../shared/hiring";
 import type { Atomic } from "../../../shared/statewire-app";
 import { wholeCommands } from "../../../shared/whole-commands";
@@ -149,7 +149,8 @@ const INSTRUCTIONS =
 /** What the page's list shows. */
 function listed(c: Candidate, rev: number): Listed {
   const { messages: _messages, notes: _notes, inviteAsked, inviteWords: _words, ...rest } = c;
-  return { ...rest, files: c.files.map(({ text: _text, ...f }) => f), ...(inviteAsked && { inviteAskedAt: inviteAsked.at }), rev };
+  const reason = OPEN_STAGES.includes(c.stage) ? undefined : c.notes?.split("\n").find((l) => l.trim())?.trim().slice(0, 200);
+  return { ...rest, ...(reason && { reason }), files: c.files.map(({ text: _text, ...f }) => f), ...(inviteAsked && { inviteAskedAt: inviteAsked.at }), rev };
 }
 
 /** What a person waits for from the agent. */
@@ -280,7 +281,7 @@ const HiringHost = resource(({ file }: { file: HiringFile }) => {
   };
   const where = (c: Candidate) => {
     const { place, turn, since } = standing(c, store.settings(), Date.now());
-    return { place, turn, since };
+    return { place, turn, since, reached: reached(c, Date.now()) };
   };
   const short = ({ key, name, email, role, aim, stage, receivedAt }: Candidate) => ({ key, name, ...(email && { email }), role, aim, stage, receivedAt });
   /** A tool that writes one candidate. */
@@ -291,7 +292,7 @@ const HiringHost = resource(({ file }: { file: HiringFile }) => {
     instructions: INSTRUCTIONS,
     tools: {
       list: held({
-        description: "The candidates, newest first: each one's stage, where they stand (`place`, whose `turn` it is, since when), whether they are screened, and `asked`, what a person wants of you for them. Also the roles, when they were last read, `roles_asked_at` where a person wants them read again, and the file's settings.",
+        description: "The candidates, newest first: each one's stage, where they stand (`place`, whose `turn` it is, since when), how far they came (`reached`: the furthest place, and the calls they had), whether they are screened, and `asked`, what a person wants of you for them. Also the roles, when they were last read, `roles_asked_at` where a person wants them read again, and the file's settings.",
         parameters: object({ stage: { type: "string", enum: ["open", "all", ...STAGE_IDS], description: "open, the first four, unless it says." }, role: text(100) }),
         annotations: { readOnlyHint: true },
         execute: ({ stage = "open", role }, { caller }) => {
@@ -377,10 +378,10 @@ const HiringHost = resource(({ file }: { file: HiringFile }) => {
         execute: ({ key, outbox, at: when }, { caller }) => write(caller, key, (at) => store.sent(at, outbox, "agent", when)),
       }),
       happened: held({
-        description: "Says what happened with a candidate, when it did. asked: a question went to them, which brings them back to screening where they were invited and no time is picked, and where one is, asks for another time; answered: they answered it; ready: you ask no more, the person decides. invited: an invite went out; requested: they picked a time that the person has to confirm; booked: a call is at a time, and again where it was moved; cancelled; over: it took place; missed: it didn't. second: they are past the first call; first: back at it. later: the person decides later. Only what you know: never that a call took place because its time is over. Told again, it is there once.",
-        parameters: object({ key: KEY, what: { type: "string", enum: HAPPENED }, at: HAPPENED_TIME, start: time("Of a requested or booked call."), end: time("Of it, too."), ref: text(200, "What it is known by where it is from: the item, the booking.") }, "key", "what"),
+        description: "Says what happened with a candidate, when it did. asked: a question went to them, which brings them back to screening where they were invited and no time is picked, and where one is, asks for another time; answered: they answered it; ready: you ask no more, the person decides. invited: an invite went out; requested: they picked a time that the person has to confirm; booked: a call is at a time, and again where it was moved; cancelled; over: it took place; missed: it didn't. second: they are past the first call; first: back at it. later: the person decides later. offer comes by itself with that stage. Only what you know: never that a call took place because its time is over. Told again, it is there once.",
+        parameters: object({ key: KEY, what: { type: "string", enum: HAPPENED }, at: HAPPENED_TIME, start: time("Of a requested or booked call."), end: time("Of it, too."), ref: text(200, "What it is known by where it is from: the item, the booking."), unsure: { type: "boolean", description: "Of over: only words speak of a call, and it may have been none." } }, "key", "what"),
         annotations: { idempotentHint: true },
-        execute: ({ key, what, at: when, start, end, ref }, { caller }) => write(caller, key, (at) => store.happened(at, [{ at: when ?? new Date().toISOString(), what, ...(start && { start }), ...(end && { end }), ...(ref && { ref }) }], "agent")),
+        execute: ({ key, what, at: when, start, end, ref, unsure }, { caller }) => write(caller, key, (at) => store.happened(at, [{ at: when ?? new Date().toISOString(), what, ...(start && { start }), ...(end && { end }), ...(ref && { ref }), ...(unsure && { unsure }) }], "agent")),
       }),
       refused: held({
         description: "Says that what a person asked of you can't be done, and why: they no longer wait for it, and the page tells them. Only for what stays so: what may work later, try again.",

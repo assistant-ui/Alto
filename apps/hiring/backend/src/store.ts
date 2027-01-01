@@ -25,7 +25,7 @@ import {
   type HiringStage,
 } from "../../shared/hiring";
 import type { HiringGithub } from "../../shared/github";
-import { afterIt, notAhead, spotOf, type Happened, type Spot } from "../../shared/progress";
+import { afterIt, notAhead, spotOf, withHappened, type Happened, type Spot } from "../../shared/progress";
 
 type Query = (query: string, ...bindings: unknown[]) => Record<string, unknown>[];
 
@@ -358,7 +358,8 @@ export class Store {
   stage(key: string, stage: HiringStage, by: HiringActor, at?: string): Candidate {
     const c = this.get(key);
     if (at === undefined && c.stage === stage) return c;
-    return this.#save({ ...c, ...moved(c, stage, by, then(at)) });
+    const to = moved(c, stage, by, then(at));
+    return this.#save({ ...c, ...to, ...(to.stage === "offer" && { happened: withHappened(c.happened, [{ at: to.stageAt, what: "offer" }]) }) });
   }
 
   summary(key: string, text: string, by: HiringActor, when?: string, proof?: NonNullable<Candidate["summary"]>["proof"]): Candidate {

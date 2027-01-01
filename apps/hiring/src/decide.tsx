@@ -3,8 +3,8 @@ import { Button, cn } from "alto-ui";
 import { ArrowUpRight } from "lucide-react";
 import type { ReactNode } from "react";
 import { candidateLabel, type HiringSettings, type Listed } from "../shared/hiring";
-import { offerWord, standing, type Standing } from "../shared/progress";
-import { first, Minute } from "./parts";
+import { offerWord, placeName, reached, standing, type Standing } from "../shared/progress";
+import { day, first, Minute } from "./parts";
 
 export type Pressed = "next" | "offer" | "later" | "missed" | "no" | "stop";
 export type Decide = (c: Listed, what: Pressed) => Promise<void>;
@@ -54,6 +54,17 @@ export function DecideButtons({ c, s, settings, decide, missed = false, onWords 
         </span>
       ) : null}
     </div>
+  );
+}
+
+/** The calls they had, with their days. */
+export function Calls({ c, settings }: { c: Listed; settings: HiringSettings }) {
+  const { calls } = reached(c, Date.now());
+  if (!calls.length) return null;
+  return (
+    <p className="mt-1 text-xs text-muted-foreground" data-hiring-calls>
+      {calls.map((x) => `${placeName(x.place, settings)} ${x.unsure ? "maybe " : ""}${day(x.at)}`).join(" · ")}
+    </p>
   );
 }
 

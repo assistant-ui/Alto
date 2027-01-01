@@ -44,7 +44,7 @@ const CANDIDATE = object(
     stageBy: BY,
     screenRequestedAt: AT,
     rejection: object({ requestedAt: AT, outbox: OUTBOX, at: AT, goesAt: AT, sentAt: AT }),
-    happened: list(object({ at: AT, what: { type: "string", enum: HAPPENED }, start: AT, end: AT, ref: text(200) }, "at", "what"), MAX_HAPPENED),
+    happened: list(object({ at: AT, what: { type: "string", enum: HAPPENED }, start: AT, end: AT, ref: text(200), unsure: { type: "boolean" } }, "at", "what"), MAX_HAPPENED),
     inviteAsked: object({ at: AT, to: text(500), subject: text(300), text: text(8000), standard: { type: "boolean" } }, "at", "to", "text"),
     inviteWords: object({ subject: text(300), text: text(8000) }, "text"),
     refused: object(Object.fromEntries(HIRING_ASKS.map((what) => [what, object({ why: text(200), at: AT }, "why", "at")]))),

@@ -11,7 +11,7 @@ import type { Statewire } from "statewire";
 import type { Commands, State } from "../backend/src/host";
 import { candidateLabel, HIRING_ASKS, interviewDraft, OPEN_STAGES, ownHosts, roleTitle, SOURCE_LABELS, type Candidate, type HiringAsk, type HiringFile, type HiringLink, type HiringMessage, type HiringSettings, type HiringSource, type Listed } from "../shared/hiring";
 import { placeName, spotName, spotOf, SPOTS, type Spot } from "../shared/progress";
-import { DecideButtons, Line, Proof, Stands, type Decide } from "./decide";
+import { Calls, DecideButtons, Line, Proof, Stands, type Decide } from "./decide";
 import { GithubSection } from "./github";
 import { agentOf, ago, day, first, LoadingRows, Minute, NameMissing, SourceIcon } from "./parts";
 import { ProfileSection } from "./profile";
@@ -189,6 +189,8 @@ export function CandidatePage({ c, state, worker, commands, undo, say, onBack, o
                   <div className="min-w-0 flex-1">
                     <p className="text-xs text-muted-foreground">{placeName(s.place, settings)}</p>
                     <Line s={s} settings={settings} className="text-15 leading-snug" />
+                    {c.reason && <p className="mt-1 text-sm text-pretty text-foreground/80">{showMarks(c.reason)}</p>}
+                    <Calls c={c} settings={settings} />
                   </div>
                   <DropdownMenu>
                     <DropdownMenuTrigger asChild>

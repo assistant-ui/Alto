@@ -8,7 +8,7 @@ import { useMinute } from "alto-ui/use-minute";
 import { useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import type { State } from "../backend/src/host";
 import { candidateLabel, profileLine, ROLE_BUCKETS, roleTitle, type Listed } from "../shared/hiring";
-import { byTurn, callsOf, placeName, PLACES, standing, type Place, type Standing } from "../shared/progress";
+import { byTurn, callsOf, placeName, PLACES, reached, standing, type Place, type Standing } from "../shared/progress";
 import { DecideButtons, Line, Proof, type Decide } from "./decide";
 import { GithubGlance, type ReadGithub } from "./github";
 import { agentOf, ago, Minute, NameMissing } from "./parts";
@@ -138,8 +138,11 @@ const minutesOf = (place: Place, state: State) => {
 
 function Column({ place, rows, state, now, ask, onOpen, decide }: { place: Place; rows: Row[]; state: State; now: number; ask: ReadGithub; onOpen: (key: string) => void; decide: Decide }) {
   const [every, setEvery] = useState(false);
+  // Under Decided: those who had a call, or may have had one, from all of it.
+  const [called, setCalled] = useState(false);
+  const withCall = place === "decided" ? rows.filter(({ c }) => reached(c, now).calls.length) : [];
   const old = place === "decided" ? rows.filter(({ s }) => s.turn === "none" && !s.press && now - Date.parse(s.since) > RECENT_MS) : [];
-  const shown = every ? rows : rows.filter((r) => !old.includes(r));
+  const shown = called ? withCall : every ? rows : rows.filter((r) => !old.includes(r));
   const minutes = minutesOf(place, state);
   return (
     <section className="flex min-w-0 flex-col" data-hiring-column={place}>
@@ -150,6 +153,14 @@ function Column({ place, rows, state, now, ask, onOpen, decide }: { place: Place
           <span className="hidden @4xl:inline">{rows.length - old.length || ""}</span>
         </span>
       </h2>
+      {withCall.length > 0 && (
+        <div className="mb-2 flex">
+          <Chip pressed={called} onClick={() => setCalled((x) => !x)}>
+            Had a call
+            <span className="font-normal tabular-nums">{withCall.length}</span>
+          </Chip>
+        </div>
+      )}
       {shown.length ? (
         <ul className="flex flex-col gap-1.5">
           {shown.map((r) => (
@@ -159,7 +170,7 @@ function Column({ place, rows, state, now, ask, onOpen, decide }: { place: Place
       ) : (
         <p className="px-0.5 text-xs text-muted-foreground @4xl:rounded-xl @4xl:border @4xl:border-dashed border-foreground/[0.08] @4xl:px-3 @4xl:py-2.5">No one here.</p>
       )}
-      {old.length > 0 && (
+      {old.length > 0 && !called && (
         <button type="button" aria-expanded={every} onClick={() => setEvery((x) => !x)} className="mt-1.5 flex items-center gap-1 self-start rounded-md px-1 py-1.5 text-xs text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50" data-hiring-earlier>
           <ChevronRight className={cn("size-3.5 transition-transform", every && "rotate-90")} aria-hidden />
           {every ? "Only the last days" : `${old.length} earlier`}
@@ -183,6 +194,7 @@ function Card({ c, s, state, ask, onOpen, decide, placed }: Row & { state: State
         </span>
         <Line s={s} settings={state.settings} className="mt-0.5 text-sm leading-snug" />
         <NameMissing c={c} />
+        {c.reason && s.place === "decided" && <span className="mt-0.5 line-clamp-2 text-xs text-foreground/80">{showMarks(c.reason)}</span>}
         <span className="mt-1 w-full truncate text-xs text-muted-foreground">{[role, about && showMarks(about)].filter(Boolean).join(" · ")}</span>
         {you && s.place === "screening" && <GithubGlance c={c} ask={ask} />}
       </button>
