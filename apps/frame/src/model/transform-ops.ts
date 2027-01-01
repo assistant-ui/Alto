@@ -1,9 +1,24 @@
-import { invert, localMatrix, multiply, normalizeAngle, parentMatrix, positionForCenter, rotate, transformPoint, worldMatrix } from "../../shared/model/geometry";
+import { invert, localMatrix, multiply, normalizeAngle, parentMatrix, positionForCenter, rotate, transformPoint, worldMatrix, worldRotation } from "../../shared/model/geometry";
 import { childrenOf, topLevelIds } from "../../shared/model/tree";
 import type { Doc, Op, Rect, SceneNode, Vec } from "../../shared/model/types";
 
+type Box = Rect & { rotation?: number };
+
+/**
+ * A node's box around `center` once what it is in, which it is `turn` degrees off, is stretched by `sx` and `sy`. A line
+ * turns, so its ends stay where they are in the picture; any other layer can't slant, and each of its sides gets longer
+ * as a line along it would.
+ */
+function stretched(node: SceneNode, turn: number, sx: number, sy: number, center: Vec): Box {
+  const [cos, sin] = rotate(turn);
+  const width = node.width * Math.hypot(cos * sx, sin * sy);
+  const height = node.height * Math.hypot(sin * sx, cos * sy);
+  const rotation = node.type === "line" && width ? normalizeAngle(node.rotation - turn + (Math.atan2(sin * sy, cos * sx) * 180) / Math.PI) : node.rotation;
+  return { ...positionForCenter({ width, height }, center), width, height, rotation };
+}
+
 /** Sets a node's box in its parent's coordinates, scaling path points and group contents to match. */
-function setBoxOps(doc: Doc, node: SceneNode, box: Rect): Op[] {
+function setBoxOps(doc: Doc, node: SceneNode, box: Box): Op[] {
   const sx = node.width ? box.width / node.width : 1;
   const sy = node.height ? box.height / node.height : 1;
   // A side that didn't change keeps its value exactly: x + w/2 - w/2 can come back a hair off, and sent, it would undo
@@ -12,7 +27,7 @@ function setBoxOps(doc: Doc, node: SceneNode, box: Rect): Op[] {
   const props: Extract<Op, { type: "set" }> = {
     type: "set",
     id: node.id,
-    props: { x: same(box.x, node.x), y: same(box.y, node.y), width: same(box.width, node.width), height: same(box.height, node.height) },
+    props: { x: same(box.x, node.x), y: same(box.y, node.y), width: same(box.width, node.width), height: same(box.height, node.height), rotation: same(box.rotation ?? node.rotation, node.rotation) },
   };
   if (node.type === "path") {
     const s = (v: Vec): Vec => ({ x: v.x * sx, y: v.y * sy });
@@ -21,11 +36,8 @@ function setBoxOps(doc: Doc, node: SceneNode, box: Rect): Op[] {
   const ops: Op[] = [props];
   if (node.type === "group") {
     for (const child of childrenOf(doc, node.id)) {
-      const width = child.width * sx;
-      const height = child.height * sy;
-      const cx = (child.x + child.width / 2) * sx;
-      const cy = (child.y + child.height / 2) * sy;
-      ops.push(...setBoxOps(doc, child, { x: cx - width / 2, y: cy - height / 2, width, height }));
+      const center = { x: (child.x + child.width / 2) * sx, y: (child.y + child.height / 2) * sy };
+      ops.push(...setBoxOps(doc, child, stretched(child, child.rotation, sx, sy, center)));
     }
   }
   return ops;
@@ -53,9 +65,7 @@ export function scaleOps(doc: Doc, ids: readonly string[], from: Rect, to: Rect)
     const world = transformPoint(worldMatrix(doc, node), { x: node.width / 2, y: node.height / 2 });
     const mapped = { x: to.x + (world.x - from.x) * sx, y: to.y + (world.y - from.y) * sy };
     const center = transformPoint(invert(parentMatrix(doc, node)), mapped);
-    const width = node.width * Math.abs(sx);
-    const height = node.height * Math.abs(sy);
-    return setBoxOps(doc, node, { ...positionForCenter({ width, height }, center), width, height });
+    return setBoxOps(doc, node, stretched(node, worldRotation(doc, node), sx, sy, center));
   });
 }
 
