@@ -5,20 +5,54 @@ import { cx } from "./cx";
 import { AppName } from "./app-name";
 import "./tag-field.css";
 
+/** A thing that is named in a text. `at`: where its tags start there. None: it is from before they were kept, and is where the text names it. */
+export type Placed = { name: string; at?: number[] };
 /** `icon`: a drawing of it, or its own picture in an `img`. `color`: its own, where it has one. */
-export type Tag = { name: string; icon: ReactNode; color?: string };
-/** The field, which answers as a `textarea` does. A tag is as many letters as its name. */
-export type TagBox = HTMLDivElement & Pick<HTMLTextAreaElement, "value" | "selectionStart" | "selectionEnd" | "setSelectionRange">;
+export type Tag = Placed & { icon: ReactNode; color?: string };
+/** The field, which answers as a `textarea` does. A tag is as many letters as its name. `placed`: `tags` with where each is in it. */
+export type TagBox = HTMLDivElement & Pick<HTMLTextAreaElement, "value" | "selectionStart" | "selectionEnd" | "setSelectionRange"> & { placed<T extends Placed>(tags: T[]): T[] };
+/** What changed in a text: `by` letters stand where `from` to `to` were. */
+export type Edit = { from: number; to: number; by: number };
 
-/** Letters of languages written without spaces (Chinese, Japanese, Thai, Lao, Khmer, Burmese): a name ends at one, and starts after one. Korean has a space before a name, but none after it ("회의록을"). */
-const UNSPACED = ["Han", "Hira", "Kana", "Thai", "Laoo", "Khmr", "Mymr"].map((script) => `\\p{scx=${script}}`).join("");
-
-/** `text` in parts, each word or few that names one of `tags` apart, with which it is. The longest name goes first. */
-export function byTags<T extends { name: string }>(text: string, tags: T[]): (string | T)[] {
-  const names = [...new Map(tags.filter((t) => t.name).map((t) => [t.name, t])).values()].sort((a, b) => b.name.length - a.name.length);
-  if (!names.length) return [text];
+/** Where `text` names those of `tags` that don't say where they are: each word or few apart. The longest name goes first. */
+function guessed<T extends Placed>(text: string, tags: T[]): [number, T][] {
+  const names = [...new Map(tags.filter((t) => t.name && !t.at).map((t) => [t.name, t])).values()].sort((a, b) => b.name.length - a.name.length);
+  if (!names.length) return [];
   const any = names.map((t) => t.name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|");
-  return text.split(new RegExp(`(?<=^|[^\\p{L}\\p{N}]|[${UNSPACED}])(${any})(?=$|[^\\p{L}\\p{N}]|[${UNSPACED}\\p{sc=Hang}])`, "u")).map((part, i) => (i % 2 ? names.find((t) => t.name === part)! : part)).filter((part) => part !== "");
+  return [...text.matchAll(new RegExp(`(?<![\\p{L}\\p{N}])(${any})(?![\\p{L}\\p{N}])`, "gu"))].map((m) => [m.index, names.find((t) => t.name === m[0])!]);
+}
+/** `text` in parts, each tag of `tags` in it apart, with which it is. */
+export function byTags<T extends Placed>(text: string, tags: T[]): (string | T)[] {
+  const parts: (string | T)[] = [];
+  let end = 0;
+  for (const [at, tag] of [...tags.flatMap((t) => (t.at ?? []).map((at): [number, T] => [at, t])), ...guessed(text, tags)].sort(([a], [b]) => a - b)) {
+    if (at < end || !tag.name || !text.startsWith(tag.name, at)) continue;
+    parts.push(text.slice(end, at), tag);
+    end = at + tag.name.length;
+  }
+  return [...parts, text.slice(end)].filter((part) => part !== "");
+}
+/** `tags` with where each is in `text`, those too that didn't say. */
+export function placed<T extends Placed>(text: string, tags: T[]): T[] {
+  const at = new Map<T, number[]>(tags.map((t) => [t, []]));
+  let end = 0;
+  for (const part of byTags(text, tags)) {
+    if (typeof part !== "string") at.get(part)!.push(end);
+    end += typeof part === "string" ? part.length : part.name.length;
+  }
+  return tags.map((t) => ({ ...t, at: at.get(t)! }));
+}
+/** `tags` after an edit of their text: one the edit cut into is none any more. */
+export const moved = <T extends Placed>(tags: T[], { from, to, by }: Edit): T[] =>
+  tags.map((t) => ({ ...t, at: (t.at ?? []).flatMap((at) => (at + t.name.length <= from ? [at] : at >= to ? [at + by - (to - from)] : [])) }));
+/** What changed from `was` to `now`, where only the texts are known. */
+export function editOf(was: string, now: string): Edit {
+  const short = Math.min(was.length, now.length);
+  let from = 0;
+  while (from < short && was[from] === now[from]) from++;
+  let same = 0;
+  while (same < short - from && was[was.length - 1 - same] === now[now.length - 1 - same]) same++;
+  return { from, to: was.length - same, by: now.length - same - from };
 }
 
 const nameOf = (node: Node) => (node instanceof HTMLElement ? node.dataset.tag : undefined);
@@ -28,7 +62,7 @@ function textIn(node: Node, whole: boolean): string {
 }
 
 /**
- * `value`: its text; `tags`: what is a tag where the text names it. It is as tall as its text, up to what CSS allows. `label`
+ * `value`: its text; `tags`: what is a tag in it, each where it says (`at`). It is as tall as its text, up to what CSS allows. `label`
  * is for a screen reader, `placeholder` what stands in it while it is empty. `onChange` and `onSelect` get the field, and it
  * is what `box` has too: its `value` and its caret are a textarea's.
  */
@@ -61,6 +95,19 @@ export function TagField({ box, label, placeholder, value, tags, onChange, onSel
       value: { configurable: true, get: () => textIn(el, true) },
       selectionStart: { configurable: true, get: () => caret("start") },
       selectionEnd: { configurable: true, get: () => caret("end") },
+      placed: {
+        configurable: true,
+        value: <T extends Placed>(tags: T[]) =>
+          tags.map((t) => ({
+            ...t,
+            at: [...el.querySelectorAll<HTMLElement>("[data-tag]")].filter((n) => nameOf(n) === t.name).map((n) => {
+              const before = document.createRange();
+              before.setStart(el, 0);
+              before.setEndBefore(n);
+              return textIn(before.cloneContents(), false).length;
+            }),
+          })),
+      },
       setSelectionRange: { configurable: true, value: (from: number, to: number) => getSelection()!.setBaseAndExtent(...place(from), ...place(to)) },
     });
   }, []);
@@ -69,7 +116,7 @@ export function TagField({ box, label, placeholder, value, tags, onChange, onSel
   useLayoutEffect(() => {
     const el = field.current!;
     if (el.value === value) return;
-    const parts = byTags(value, tags.map(({ name }, i) => ({ name, i })));
+    const parts = byTags(value, tags.map(({ name, at }, i) => ({ name, at, i })));
     el.replaceChildren(...parts.map((part) => (typeof part === "string" ? document.createTextNode(part) : drawn.current!.children[part.i]!.cloneNode(true))));
     if (document.activeElement === el) el.setSelectionRange(value.length, value.length);
   });

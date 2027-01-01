@@ -9,7 +9,7 @@ import { plainKind } from "alto-ui/file-kinds";
 import { findByName } from "alto-ui/find";
 import { Icon, type AnyIcon } from "alto-ui/kit/icons";
 import { linkIcon, SignMenu, type SignRow } from "alto-ui/kit/sign-menu";
-import { byTags, type Tag } from "alto-ui/kit/tag-field";
+import { byTags, moved, placed, type Edit, type Placed, type Tag, type TagBox } from "alto-ui/kit/tag-field";
 import { ownPicture } from "alto-ui/own-picture";
 import { useEffect, useState, type CSSProperties } from "react";
 import type { Attached, Head, Linked, Message } from "../shared/chat";
@@ -24,21 +24,21 @@ const MAX_TALK = 60_000;
 const MAX_ICON = 20_000;
 
 /** Something linked in the words, by the name it has there. */
-export type Named = { name: string; link: Linked };
+export type Named = Placed & { link: Linked };
 /** A row: something to link, or (none) the one that has Alto ask the person. */
 export type LinkRow = SignRow & { link?: Linked };
 
 export const iconOf = (link: Linked, name: string): AnyIcon => linkIcon({ kind: link.kind, name, app: { did: "", name: "", ...link.app } });
 
 /** A link as it stands in words: its app's icon, or what it is, and its name in that icon's color. */
-export const tagOf = ({ name, link }: Named): Tag => {
+export const tagOf = ({ name, link, at }: Named): Tag => {
   const icon = ownPicture(link.icon);
-  return { name, icon: icon ? <img src={icon} alt="" /> : <Icon name={iconOf(link, name)} size={16} />, color: link.color ?? "var(--blue)" };
+  return { name, at, icon: icon ? <img src={icon} alt="" /> : <Icon name={iconOf(link, name)} size={16} />, color: link.color ?? "var(--blue)" };
 };
 
 /** The name a thing gets in `words` as it is linked: its own, the one it has there already, or, where another thing of its name is there, "Untitled (2)", or "report (2).pdf" for a plain file, which is known by its extension. */
 export function nameFor(name: string, link: Linked, words: string, named: Named[]): string {
-  const there = byTags(words, named).filter((w) => typeof w !== "string");
+  const there = named.filter((n) => n.at?.length);
   const same = there.find((n) => n.link.kind === link.kind && n.link.to === link.to);
   if (same) return same.name;
   if (!there.some((n) => n.name === name)) return name;
@@ -49,6 +49,17 @@ export function nameFor(name: string, link: Linked, words: string, named: Named[
   return numbered(i);
 }
 
+/** `named` once `edit` put the tag of `one` in the words. */
+export function withTag(named: Named[], one: Named, edit: Edit): Named[] {
+  const after = moved(named, edit);
+  const had = after.find((n) => n.name === one.name)?.at ?? [];
+  return [{ ...one, at: [...had, edit.from].sort((a, b) => a - b) }, ...after.filter((n) => n.name !== one.name)];
+}
+
+/** What goes with the words of `field`, without the space around them: what has a tag there, never what the words only name. */
+export const tagged = (field: TagBox, named: Named[]): Named[] =>
+  moved(field.placed(named), { from: 0, to: field.value.length - field.value.trimStart().length, by: 0 }).filter((n) => n.at?.length);
+
 /** Words and what they link to. */
 export type Linking = { text: string; links: Named[] };
 /**
@@ -57,18 +68,37 @@ export type Linking = { text: string; links: Named[] };
  */
 export function joined(back: Linking, now: Linking): Linking {
   let all = `${back.text}\n\n${now.text}`;
+  const links = placed(back.text, back.links).filter((n) => n.at?.length);
   const own = new Map<Named, Named>();
-  const text = byTags(now.text, now.links).map((w) => {
-    if (typeof w === "string") return w;
-    if (!own.has(w)) {
-      own.set(w, { ...w, name: nameFor(w.name, w.link, all, back.links) });
-      all += ` ${own.get(w)!.name}`;
+  let text = back.text && now.text ? `${back.text}\n\n` : back.text;
+  for (const part of byTags(now.text, now.links)) {
+    if (typeof part === "string") {
+      text += part;
+      continue;
     }
-    return own.get(w)!.name;
-  }).join("");
-  // One of a name: what the words name goes before what they named once.
-  const links = [...back.links, ...own.values(), ...now.links.filter((n) => !own.has(n))];
-  return { text: [back.text, text].filter(Boolean).join("\n\n"), links: links.filter((n, i) => links.findIndex((x) => x.name === n.name) === i) };
+    if (!own.has(part)) {
+      const name = nameFor(part.name, part.link, all, links);
+      let one = links.find((n) => n.name === name);
+      if (!one) links.push((one = { ...part, name, at: [] }));
+      own.set(part, one);
+      all += ` ${name}`;
+    }
+    const one = own.get(part)!;
+    one.at!.push(text.length);
+    text += one.name;
+  }
+  return { text, links };
+}
+/** `linking` without `text`, each time it stands in it as a paragraph or more of its own. Undefined where it doesn't. */
+export function without({ text: all, links }: Linking, text: string): Linking | undefined {
+  let rest: Linking = { text: `\n\n${all}\n\n`, links: moved(placed(all, links), { from: 0, to: 0, by: 2 }) };
+  const cut = (from: number, to: number, by = "") => void (rest = { text: rest.text.slice(0, from) + by + rest.text.slice(to), links: moved(rest.links, { from, to, by: by.length }) });
+  let at = rest.text.indexOf(`\n\n${text}\n\n`);
+  if (at < 0) return undefined;
+  for (; at >= 0; at = rest.text.indexOf(`\n\n${text}\n\n`, at)) cut(at, at + text.length + 4, "\n\n");
+  cut(rest.text.trimEnd().length, rest.text.length);
+  cut(0, rest.text.length - rest.text.trimStart().length);
+  return { ...rest, links: rest.links.filter((n) => n.at?.length) };
 }
 
 /** The color an icon is known by: the middle of its strong ones, as "rgb(…)", or "" for one in greys. By the icon. */
@@ -154,8 +184,8 @@ export const LinkMenu = ({ links, ...rest }: { links: ReturnType<typeof useLinks
 );
 
 /** A link as it goes with a message. `read`: what was said in a conversation. */
-export async function linked({ name, link }: Named, read: (chat: string) => Promise<Message[]>): Promise<Attached> {
-  if (link.kind !== "chat") return { name, type: "text", link, data: `${JSON.stringify({ [link.kind]: name, app: link.app?.name, address: link.to })}\nThe person links to this. You have its name and address and can't look inside: where they ask about what is in it, say in one plain sentence that you can't read it, and never guess from its name. An app you make can link to the address.` };
+export async function linked({ name, link, at }: Named, read: (chat: string) => Promise<Message[]>): Promise<Attached> {
+  if (link.kind !== "chat") return { name, type: "text", link, at, data: `${JSON.stringify({ [link.kind]: name, app: link.app?.name, address: link.to })}\nThe person links to this. You have its name and address and can't look inside: where they ask about what is in it, say in one plain sentence that you can't read it, and never guess from its name. An app you make can link to the address.` };
   const talk = (await read(link.to)).map((m) => (m.from === "person" ? `Person: ${[m.text, ...(m.files ?? []).map((f) => `[Attached: ${f.name}]`)].filter(Boolean).join("\n")}` : `Assistant: ${m.parts.map((p) => (p.type === "text" ? p.text : `[${p.name}]`)).join("\n")}`)).join("\n\n");
-  return { name, type: "text", link, data: `Another conversation of the person's with you, as it was when they linked it${talk.length > MAX_TALK ? ", its end" : ""}:\n\n${talk.slice(-MAX_TALK)}` };
+  return { name, type: "text", link, at, data: `Another conversation of the person's with you, as it was when they linked it${talk.length > MAX_TALK ? ", its end" : ""}:\n\n${talk.slice(-MAX_TALK)}` };
 }

@@ -23,6 +23,7 @@ import { CopyButton } from "alto-ui/kit/copy-button";
 import { ClaudeLogo, OpenaiLogo } from "alto-ui/kit/logos";
 import { Panels, usePanels } from "alto-ui/kit/panels";
 import { Float, menuKey, useAt } from "alto-ui/kit/sign-menu";
+import { editOf, moved, placed, type Edit } from "alto-ui/kit/tag-field";
 import { useCanWrite } from "alto-ui/live";
 import { saveName } from "alto-ui/save-name";
 import { useFoot } from "alto-ui/use-foot";
@@ -48,7 +49,7 @@ import { answer, CHANGES, inFileName, isCut, workedInFiles, type InFile, type Pr
 import { SAID_NO, type FrontOffer } from "../../../packages/sdk/src/experimental-assistant.ts";
 import { ACCEPT, attach } from "alto-ui/attach";
 import { fromTable } from "alto-ui/from-table";
-import { iconOf, joined, linked as linkedAs, LinkMenu, nameFor, tagOf, useLinks, type LinkRow, type Named } from "./linking";
+import { iconOf, joined, linked as linkedAs, LinkMenu, nameFor, tagged, tagOf, useLinks, without, withTag, type LinkRow, type Named } from "./linking";
 import { useHistory } from "./panel";
 import { onSaid } from "./said";
 import { BROWSER, MODES as AGENT_MODES, placesOf, providersOf, Silent, starIcon, Watch, type NewPlace, type Stars } from "./watch";
@@ -509,7 +510,7 @@ function Chats({ state, loading, commands, outbox, connection, canEdit, worker, 
     const { id, chat, box, again } = next;
     // Until its answer began, or it can't be sent or answered: no page here says meanwhile that it wasn't, or answers it too.
     const sent = hold(id);
-    note(id, { id, box, chat, text, links: own.flatMap(({ name, link }) => (link ? [{ name, link }] : [])) });
+    note(id, { id, box, chat, text, links: own.flatMap(({ name, link, at }) => (link ? [{ name, link, at }] : [])) });
     try {
       const seen = unfinished(chat);
       if (seen && !(await ended(chat, seen))) {
@@ -1490,8 +1491,8 @@ function Asked({ message, original, onLink }: { message: Extract<Message, { from
       setTimeout(() => URL.revokeObjectURL(url), 60_000);
     }).catch((e: unknown) => (page?.close(), original!.onProblem(e)));
   };
-  // A link stands in the words where they name it.
-  const words = byTags(message.text, (message.files ?? []).flatMap((f) => (f.link ? [{ name: f.name, link: f.link }] : [])));
+  // A link stands in the words where its tag was.
+  const words = byTags(message.text, (message.files ?? []).flatMap((f) => (f.link ? [{ name: f.name, link: f.link, at: f.at }] : [])));
   const apart = message.files?.filter((f) => !f.link || !words.some((w) => typeof w !== "string" && w.name === f.name));
   return (
     <li className="chat-asked">
@@ -1709,11 +1710,12 @@ const attached = new Map<string, Attached[]>();
 const holdsFiles = () => [...attached.values()].some((files) => files.length > 0);
 /** The words of a box, and what is linked in them, in place of those it had. The box shows them once it starts again. */
 function putIn(chat: string, text: string, links: Named[]) {
-  mine.keep(`text:${chat}`, text || undefined);
+  // The links first: another window reads both as the words change.
   mine.keep(`links:${chat}`, links.length ? links : undefined);
+  mine.keep(`text:${chat}`, text || undefined);
 }
 /** Puts words and files back in a box, before what is in it by now. The box shows them once it starts again. */
-function putBack(chat: string, text: string, files: Attached[], links = files.flatMap(({ name, link }): Named[] => (link ? [{ name, link }] : []))) {
+function putBack(chat: string, text: string, files: Attached[], links = files.flatMap(({ name, link, at }): Named[] => (link ? [{ name, link, at }] : []))) {
   const all = joined({ text, links }, { text: mine.kept<string>(`text:${chat}`) ?? "", links: mine.kept<Named[]>(`links:${chat}`) ?? [] });
   putIn(chat, all.text, all.links);
   const own = files.filter((f) => !f.link);
@@ -1735,15 +1737,10 @@ function takeOut(chat: string, { text, files }: Extract<Message, { from: "person
   // None where the page started again since: it keeps no files.
   const has = attached.get(chat);
   const left = has?.filter((h) => !files?.some((f) => f.name === h.name && f.data === h.data));
-  const parts = `\n\n${mine.kept<string>(`text:${chat}`) ?? ""}\n\n`.split(`\n\n${text}\n\n`);
-  if (text ? parts.length < 2 : has && left?.length === has.length) return false;
-  if (text) {
-    // What only its own words linked goes with them.
-    const rest = parts.join("\n\n").trim();
-    const links = mine.kept<Named[]>(`links:${chat}`) ?? [];
-    const named = byTags(rest, links);
-    putIn(chat, rest, links.filter((n) => named.includes(n)));
-  }
+  // What only its own words linked goes with them.
+  const rest = text ? without({ text: mine.kept<string>(`text:${chat}`) ?? "", links: mine.kept<Named[]>(`links:${chat}`) ?? [] }, text) : undefined;
+  if (text ? !rest : has && left?.length === has.length) return false;
+  if (rest) putIn(chat, rest.text, rest.links);
   if (left) attached.set(chat, left);
   return true;
 }
@@ -1806,10 +1803,21 @@ function Composer({ known, chat, empty, onWriting, running, waiting, model, gate
 }) {
   // Words not sent yet come back with the conversation, after a restart of the page too.
   const [text, setText] = useState(() => mine.kept<string>(`text:${chat}`) ?? "");
-  const type = (next: string) => (setText(next), mine.keep(`text:${chat}`, next || undefined));
+  /** `edit`: what changed in them, where that isn't the field's to say: the tags move with it. */
+  const type = (next: string, edit?: Edit) => {
+    if (edit) name(moved(now.current.named, edit));
+    now.current.text = next;
+    setText(next);
+    mine.keep(`text:${chat}`, next || undefined);
+  };
   // The same box in another tab, or what was in it before it was known whose it is.
   useEffect(() => {
-    const changed = () => (setText(mine.kept<string>(`text:${chat}`) ?? ""), setNamed(mine.kept(`links:${chat}`) ?? []));
+    const changed = () => {
+      const text = mine.kept<string>(`text:${chat}`) ?? "";
+      now.current = { text, named: placed(text, mine.kept<Named[]>(`links:${chat}`) ?? []) };
+      setText(text);
+      setNamed(now.current.named);
+    };
     changed();
     addEventListener("storage", changed);
     return () => removeEventListener("storage", changed);
@@ -1858,16 +1866,29 @@ function Composer({ known, chat, empty, onWriting, running, waiting, model, gate
   const at = Math.min(row, links.rows.length - 1);
   useEffect(() => setRow(0), [query, links.tab]);
   const offered = links.any || links.waiting;
-  /** All that was linked in this box, one of a name, also what the words name no more: an undo brings that back. */
-  const [named, setNamed] = useState<Named[]>(() => mine.kept(`links:${chat}`) ?? []);
-  const name = (next: Named[]) => (setNamed(next), mine.keep(`links:${chat}`, next.length ? next : undefined));
+  /** All that was linked in this box, one of a name, also what has no tag in it any more: an undo brings that back. Only what has one is kept. */
+  const [named, setNamed] = useState<Named[]>(() => placed(text, mine.kept<Named[]>(`links:${chat}`) ?? []));
+  const name = (next: Named[]) => {
+    now.current.named = next;
+    setNamed(next);
+    const there = next.filter((n) => n.at?.length);
+    mine.keep(`links:${chat}`, there.length ? there : undefined);
+  };
+  /** Both as they are, also for one that changes them later (dictation). */
+  const now = useRef({ text, named });
+  /** What the person did in the field: the tags are where it has them. */
+  const written = (field: TagBox) => {
+    const next = field.placed(now.current.named);
+    if (next.some((n, i) => String(n.at) !== String(now.current.named[i]!.at))) name(next);
+    sign.typed(field, offered);
+  };
   const link = ({ label, link }: LinkRow) => {
     if (!link) return links.ask();
     const own = nameFor(label, link, sign.rest, named);
-    name([{ name: own, link }, ...named.filter((n) => n.name !== own)]);
-    sign.put(`${own} `);
+    const edit = sign.put(`${own} `);
+    if (edit) name(withTag(named, { name: own, link }, edit));
   };
-  const { listening, onDictate, drop: hush } = useDictation({ into: () => box.current!, write: type, at: () => ({ host: host?.id, pick: hostPick }), mayRestart, answering, onProblem: (problem) => onProblem(new Error(problem)) });
+  const { listening, onDictate, drop: hush } = useDictation({ into: () => box.current!, write: (next) => type(next, editOf(now.current.text, next)), at: () => ({ host: host?.id, pick: hostPick }), mayRestart, answering, onProblem: (problem) => onProblem(new Error(problem)) });
   /** The conversations that are linked are being read, or Alto asks for the AI key. The box keeps its words until that is done, and can't be changed. */
   const [reading, setReading] = useState(false);
   const refocus = useRef(false);
@@ -1911,8 +1932,7 @@ function Composer({ known, chat, empty, onWriting, running, waiting, model, gate
       if (!early || !form.current) return setSending(false);
     }
     const quoted: Attached[] = quote ? [{ name: quote.label, type: "text", data: `Selected in ${quote.app.name}${quote.lines ? `, lines ${quote.lines.join(" to ")}` : ""}: ${quote.text ?? quote.label}` }] : [];
-    const words = byTags(text, named);
-    const used = named.filter((n) => words.includes(n));
+    const used = tagged(box.current!, named);
     let linked: Attached[] = [];
     if (used.length) {
       refocus.current = form.current!.contains(document.activeElement);
@@ -1972,7 +1992,7 @@ function Composer({ known, chat, empty, onWriting, running, waiting, model, gate
         docked={!empty}
         text={text}
         hints={host ? [hint] : [hint, "Type @ to link a file, app or chat"]}
-        field={<TagField box={box} label="Message" value={text} tags={host ? NO_TAGS : named.map(tagOf)} onChange={(el) => sign.typed(el, offered)} onSelect={sign.selected} onKeyDown={onKey} />}
+        field={<TagField box={box} label="Message" value={text} tags={host ? NO_TAGS : named.map(tagOf)} onChange={written} onSelect={sign.selected} onKeyDown={onKey} />}
         files={shown}
         held={!ready}
         listening={listening}

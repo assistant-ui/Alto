@@ -2,8 +2,8 @@
 // a tag in the words, and goes to Chat with them.
 import { useEffect, useRef, useState, type KeyboardEvent, type RefObject } from "react";
 import { Float, menuKey, useAt } from "alto-ui/kit/sign-menu";
-import { byTags, type TagBox } from "alto-ui/kit/tag-field";
-import { LinkMenu, nameFor, tagOf, useLinks, type LinkRow, type Named } from "../../../../../apps/chat/src/linking";
+import { editOf, moved, type TagBox } from "alto-ui/kit/tag-field";
+import { LinkMenu, nameFor, tagged, tagOf, useLinks, withTag, type LinkRow, type Named } from "../../../../../apps/chat/src/linking";
 import { linksFor } from "../../files/app-scope";
 import { CHAT_ENTRY } from "../../apps/catalog/public-apps";
 
@@ -32,22 +32,25 @@ export function useNewTabLinks(field: RefObject<TagBox | null>, words: string, o
   useEffect(() => setRow(0), [sign.query, links.tab]);
   const open = on && sign.query !== undefined;
   const offered = links.any || links.waiting;
-  /** All that was linked here, one of a name, also what the words name no more: an undo brings that back. */
-  const [named, setNamed] = useState<Named[]>([]);
+  /** All that was linked here, one of a name, also what has no tag in the words any more: an undo brings that back. `words`: those the tags are placed in. */
+  const [linked, setLinked] = useState<{ words: string; named: Named[] }>({ words, named: [] });
+  const { named } = linked;
+  // Changed by something else than the field: dictation, say.
+  if (linked.words !== words) setLinked({ words, named: moved(named, editOf(linked.words, words)) });
   const pick = ({ label, link }: LinkRow) => {
     if (!link) return;
     const name = nameFor(label, link, sign.rest, named);
-    setNamed([{ name, link }, ...named.filter((n) => n.name !== name)]);
-    sign.put(`${name} `);
+    const edit = sign.put(`${name} `);
+    if (edit) setLinked({ words: `${words.slice(0, edit.from)}${name} ${words.slice(edit.to)}`, named: withTag(named, { name, link }, edit) });
   };
   return {
     tags: named.map(tagOf),
-    /** What the words name. */
-    used: () => {
-      const there = byTags(words, named);
-      return named.filter((n) => there.includes(n));
+    /** What has a tag in the field. */
+    used: () => tagged(field.current!, named),
+    typed: (el: TagBox) => {
+      setLinked({ words: el.value, named: el.placed(named) });
+      sign.typed(el, offered);
     },
-    typed: (el: TagBox) => sign.typed(el, offered),
     selected: sign.selected,
     toggle: () => sign.toggle(offered),
     /** Whether the key was the menu's. */

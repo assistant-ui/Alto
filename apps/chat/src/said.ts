@@ -5,7 +5,7 @@
 //
 //   Chat → Alto  alto:said {}              this page takes what is said
 //   Alto → Chat  alto:said {}              it is an Alto that says it so
-//   Alto → Chat  alto:said { id, text, links }  `links`: what is linked in the words, by its name there. An Alto from
+//   Alto → Chat  alto:said { id, text, links }  `links`: what is linked in the words, by its name there, and where. An Alto from
 //                                           before Dec 29, 2026 also names a mode, which Chat no longer has: it is left out.
 //   Chat → Alto  alto:said { took: id }    it is in the box, and kept
 //
@@ -45,7 +45,7 @@ function takeAddressed() {
   addressed = [];
 }
 
-const isNamed = (n: Partial<Named> | null): n is Named => typeof n?.name === "string" && typeof n.link?.to === "string" && ["file", "app", "chat"].includes(n.link.kind);
+const isNamed = (n: Partial<Named> | null): n is Named => (n?.at === undefined || (Array.isArray(n.at) && n.at.every(Number.isInteger))) && typeof n?.name === "string" && typeof n.link?.to === "string" && ["file", "app", "chat"].includes(n.link.kind);
 
 function add(said: Said) {
   if (!waiting.some((w) => w.id === said.id)) waiting.push(said);

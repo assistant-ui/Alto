@@ -8,6 +8,7 @@ import { fileIcon } from "../files/file-icon";
 import { commitFirst, composing, escapes } from "../input/keys";
 import { Icon, type AnyIcon } from "./icons";
 import { ScrollFade } from "./scroll-fade";
+import type { Edit } from "./tag-field";
 
 /** One thing to pick. `about`: a few words at its end. `typed`: what to type in its place. `group`: the section it is in; one with none stands first, under no name. */
 export type SignRow = { kind: string; label: string; icon?: ReactNode | AnyIcon; about?: string; typed?: string; group: string; href?: string };
@@ -96,14 +97,17 @@ export function Float({ show, children }: { show: boolean; children: () => React
 /** A `textarea`, or a `TagField`. */
 type Field = HTMLElement & Pick<HTMLTextAreaElement, "value" | "selectionStart" | "setSelectionRange">;
 
+/** Whether an "@" after `before` starts a name: at the start, after a space, and after a letter of a language written without them (Chinese, Japanese, Thai, Lao, Khmer, Burmese), never within a word as in an email address. */
+const mayStart = (before: string) => /(?:^|[\s\p{scx=Han}\p{scx=Hira}\p{scx=Kana}\p{scx=Thai}\p{scx=Laoo}\p{scx=Khmr}\p{scx=Mymr}]\p{M}*)$/u.test(before);
+
 /**
- * The "@" of a text field whose `words` the app keeps: one typed after a space or at the start opens the menu, and so does
+ * The "@" of a text field whose `words` the app keeps: one typed where a name may start opens the menu, and so does
  * a button with `data-plus`, which puts one there (`toggle`) and takes it out again where nothing comes of it. `query`: what is
  * typed after it, undefined once the "@" is over. While nothing has that name the menu is only hidden: "ㅎ" is on its way to
  * "회의", and Safari may not say that it is being composed. `offered`: the menu has something to show, or waits for it. Without,
- * another "@" takes over.
+ * another "@" takes over. `onWords` gets with words that weren't typed what changed in them.
  */
-export function useAt(field: RefObject<Field | null>, words: string, onWords: (words: string) => void) {
+export function useAt(field: RefObject<Field | null>, words: string, onWords: (words: string, edit?: Edit) => void) {
   const [caret, setCaret] = useState(0);
   const [sign, setSign] = useState<{ from: number; put?: true }>();
   const after = sign && words[sign.from] === "@" && caret > sign.from ? words.slice(sign.from + 1, caret) : undefined;
@@ -119,12 +123,14 @@ export function useAt(field: RefObject<Field | null>, words: string, onWords: (w
     moved.current = undefined;
     field.current!.setSelectionRange(to, to);
   });
-  /** `text` in the place of the "@" and what was typed after it. */
+  /** `text` in the place of the "@" and what was typed after it. Answers what that changed. */
   const put = (text: string) => {
     if (!sign) return;
-    onWords(words.slice(0, sign.from) + text + words.slice(caret));
+    const edit = { from: sign.from, to: caret, by: text.length };
+    onWords(words.slice(0, sign.from) + text + words.slice(caret), edit);
     setSign(undefined);
     move(sign.from + text.length);
+    return edit;
   };
   const close = () => (sign?.put && after === "" ? put("") : setSign(undefined));
   const closing = useRef(close);
@@ -158,10 +164,9 @@ export function useAt(field: RefObject<Field | null>, words: string, onWords: (w
     toggle: (offered: boolean) => {
       if (sign && offered) return close();
       const to = Math.min(caret, words.length);
-      // Apart from the word before it: what is named within a word is no tag.
-      const gap = to && !/\s/.test(words[to - 1]!) ? " " : "";
+      const gap = mayStart(words.slice(0, to)) ? "" : " ";
       const from = to + gap.length;
-      onWords(`${words.slice(0, to)}${gap}@${words.slice(to)}`);
+      onWords(`${words.slice(0, to)}${gap}@${words.slice(to)}`, { from: to, to, by: gap.length + 1 });
       setSign({ from, put: true });
       move(from + 1);
       // With a finger the keyboard stays away: the menu is there to be pressed.
@@ -172,7 +177,7 @@ export function useAt(field: RefObject<Field | null>, words: string, onWords: (w
       moved.current = undefined;
       onWords(value);
       setCaret(to);
-      if (!(sign && offered) && value.length === words.length + 1 && value[to - 1] === "@" && (to < 2 || /\s/.test(value[to - 2]!))) setSign({ from: to - 1 });
+      if (!(sign && offered) && value.length === words.length + 1 && value[to - 1] === "@" && mayStart(value.slice(0, to - 1))) setSign({ from: to - 1 });
     },
     selected: (el: Field) => {
       const to = moved.current;
