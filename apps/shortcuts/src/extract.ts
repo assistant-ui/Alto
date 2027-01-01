@@ -201,8 +201,13 @@ export function unchecked(text: string): string[] {
 }
 
 const hyphenChars = String.raw`\u2010\u2011-`;
+// Japanese and Chinese put no space before a number, nor Korean its particle after one: a letter of theirs, with its mark,
+// is not part of the same word. A letter of another script is (“v2”, “A4”).
+const cjk = String.raw`(?=\p{L})[\p{scx=Han}\p{scx=Hiragana}\p{scx=Katakana}\p{scx=Hangul}]`;
+const wordLetter = String.raw`(?!${cjk})\p{L}`;
+const wordChar = String.raw`(?:${wordLetter}|(?<!${cjk})\p{M}|[\p{N}_])`;
 const priceSign = `[+−${hyphenChars}]`;
-const currencySymbol = String.raw`(?:(?<![\p{L}\p{N}_])[A-Z]{1,3})?\p{Sc}`;
+const currencySymbol = String.raw`(?:(?<!${wordLetter}|[\p{N}_])[A-Z]{1,3})?\p{Sc}`;
 const fractions = "¼½¾⅐⅑⅒⅓⅔⅕⅖⅗⅘⅙⅚⅛⅜⅝⅞";
 const digit = String.raw`[\d${fractions}]`;
 
@@ -305,7 +310,7 @@ const phones = [
   String.raw`0\d{2,4}${notDate}${space}\d{3,}(?:${notDate}${localSeparator}\d{2,})*`,
   String.raw`(?:1[${hyphenChars}])?\d{3}[${hyphenChars}]\d{3}[${hyphenChars}]\d{4}`,
 ];
-const phone = String.raw`${notAdding}${phones[0]}(?!\d)|${phones[1]}|(?<![\p{L}\p{N}_.]|\d,)(?:${phones[2]}|${phones[3]}(?=,\d))`;
+const phone = String.raw`${notAdding}${phones[0]}(?!\d)|${phones[1]}|(?<!${wordLetter}|[\p{N}_.]|\d,)(?:${phones[2]}|${phones[3]}(?=,\d))`;
 const wholePhone = new RegExp(`^(?:${phones.join("|")})$`);
 // Where one ends: before a last group that is an amount by the % or currency after it (“+49 30 1234567 5 €”, “… 12,50 €”,
 // “… 1 200 €”). A comma after a long group is the next value of a list, not a decimal. “+49 30 1234567 12/29” takes in the
@@ -319,7 +324,7 @@ const amountAhead = new RegExp(
   String.raw`^${phoneSeparator}*(?:\d{1,3}(?:${space}\d{3})+|\d{1,3},\d{2}(?!\d)|\d+)(?:\.\d+)*${groupEnd}${space}?[%‰\p{Sc}](?!${space}?${priceSign}?\d)`,
   "u",
 );
-const numberStart = String.raw`(?<![\p{L}\p{M}\p{N}_]|\d[.,])`;
+const numberStart = String.raw`(?<!${wordChar}|\d[.,])`;
 // Only common proper fractions join a whole number, so “365 24/7” and “10 9/10” each give two items.
 const properFractions = [2, 3, 4, 5, 6, 8, 16]
   .map((denominator) => {
@@ -371,7 +376,7 @@ const centsAfter = new RegExp(String.raw`^,\d{1,2}(?![.,:${spaceChars}]?\d)`);
 const offset = String.raw`(?:[Zz]|[+${hyphenChars}](?:[01]\d|2[0-3])(?::?[0-5]\d)?)`;
 // A comma after hh:mm:ss starts a fractional second only where a zone follows. Else the next value of a list comes after it.
 const timestamp = new RegExp(
-  String.raw`([\p{L}\p{M}\p{N}_])?(${isoDate})[Tt]((?:[\p{L}\p{M}\p{N}_+${hyphenChars}]|[:.]+(?=\w)|(?<=:\d\d:\d\d),(?!${dateStart})(?=\d+${offset}(?![\p{L}\p{N}])))*)`,
+  String.raw`(${wordChar})?(${isoDate})[Tt]((?:${wordLetter}|[\p{M}\p{N}_+${hyphenChars}]|[:.]+(?=\w)|(?<=:\d\d:\d\d),(?!${dateStart})(?=\d+${offset}(?!${wordLetter}|\p{N})))*)`,
   "gu",
 );
 const isoTime = new RegExp(String.raw`^(?:[01]\d|2[0-3]):${minutesAndSeconds}${offset}?$`);
@@ -508,6 +513,19 @@ const emailDomain = String.raw`(?:${letter()}(?:-*${letter()})*\.)+${emailSuffix
 // Periods, Markdown underscores and trailing dashes can end an address. Look past them so
 // good.co..bad.com, good.co-.com and good.co.-bad.com never yield just good.co.
 const emailEnd = String.raw`(?!_*(?:\.+_*)?(?:-[._-]*)?[\p{L}\p{M}\p{N}@])`;
+// The space that Japanese, Chinese and Korean leave out around an ASCII address: after the letters before it, and before
+// those after it. Where the letters can be part of the address (“kim영희a@…”, “홍길동2@…”, “….com日本.jp”) there is none.
+const cjkLetters = String.raw`(?:${cjk}${marks})+`;
+const asciiLocal = String.raw`[A-Za-z][\w.%+'’-]*@`;
+const domainGoesOn = String.raw`[\p{L}\p{M}\p{N}._-]*\.[\p{L}\p{N}]`;
+const addressThenLetters = new RegExp(
+  String.raw`@[A-Za-z0-9][\w.-]*\.[A-Za-z]{2,}(?=${cjk})(?:(?=${cjkLetters}${asciiLocal})|(?!${domainGoesOn}))`,
+  "gu",
+);
+const lettersThenAddress = new RegExp(
+  String.raw`${emailStart}${cjkLetters}(?=${asciiLocal}[\w.-]+(?![\p{L}\p{M}\p{N}@.-]))`,
+  "gu",
+);
 const mentionName = String.raw`${notAfter("_.@/")}@${letter("_")}(?:[.-]*${letter("_")})*`;
 const mentionLabel = String.raw`(?:${letter()}|-)+`;
 const patterns = {
@@ -517,5 +535,7 @@ const patterns = {
 };
 
 export function extract(text: string, what: Extract<Step, { kind: "extract" }>["what"]): string[] {
-  return what === "numbers" ? numbers(text) : (text.match(patterns[what]) ?? []);
+  if (what === "numbers") return numbers(text);
+  if (what === "emails") text = text.replace(addressThenLetters, "$& ").replace(lettersThenAddress, "$& ");
+  return text.match(patterns[what]) ?? [];
 }

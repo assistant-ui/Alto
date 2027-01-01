@@ -123,10 +123,17 @@ even after **Split text** by lines.
 It skips addresses with a second `@` or unsupported endings such as `person@example.com7`
 or `person@example.xn--`.
 
+Japanese and Chinese put no space before an address, and Korean writes its particle right after one. An address
+in ASCII letters is read out of such text: `メールはtaro@example.comまで` gives `taro@example.com`, and
+`메일은 kim@example.com으로` gives `kim@example.com`. Where those letters can be part of the address, as in
+`홍길동2@example.com` or `kim영희a@example.com`, it stays whole.
+
 **#Tags** and **@Mentions** keep names with combining marks intact, including `#हिन्दी`,
 `@মিতা` and `@ana@भारत.भारत`.
 
 **Numbers & prices** keeps signs in `+3.50`, `−10%`, `+€5` and `$+80`. In `2+3`, it returns `2` and `3`.
+It reads numbers next to Japanese, Chinese and Korean letters, as in `合計1200円`, but not ones joined to letters of
+other scripts, such as `iPhone15`.
 It keeps fractions (`1/2`, `1⁄2`, `⅝`) and mixed numbers (`4⅜`, `1 1/2`, `-4 3⁄4`) as written.
 It keeps ranges such as `.5–.75`, `1 1/2–2 1/2` and `2e-6–3e-4` as one item each.
 Ranges like `10%–20%` and `1‰–2‰` also stay whole. A space in `10% 20%` separates two items.
