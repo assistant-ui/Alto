@@ -330,6 +330,50 @@ those do outside altod, such as sending a message, can happen a second time.
 When restoring an older backup, a complete attachment can be read even if another attachment is missing parts.
 Restore the missing parts to their original folder and restart altod. The next attachment read migrates the recovered bytes.
 
+## Inside another program (experimental)
+
+A server that already knows its owner can run altod in its own process, in place of altod's password and sign-in pages.
+Everything named `unstable_` here changes without notice. `pnpm altod:build` builds the package's `dist/`.
+
+```ts
+import { createAltod } from "altod";
+
+const altod = await createAltod({
+  dataDir: "/srv/me/altod",
+  origin: "https://me.example.com",
+  unstable_owner: {
+    id: "u_me", // who apps see as their caller, and name in what they save: never change it
+    name: "Me",
+    hostCall: (file) => (file.app === INBOX ? (name, payload) => answer(file, name, payload) : undefined),
+  },
+});
+altod.start();
+
+// Your own door has checked who this is. `app` is what your check says, never what the request says.
+const url = `https://me.example.com/alto-host/v1/actor/${id}/api/list`;
+const response = await altod.unstable_asOwner(new Request(url), { app });
+```
+
+- **altod then has no door.** `altod.fetch` answers every request 404: there is no password, shell, app token or agent
+  sign-in of altod's. Your program has the doors, checks each request, and passes it on with `unstable_asOwner`. When a
+  sign-in ends while an answer streams, ending that answer is your program's job too.
+- **`unstable_asOwner(request, caller)`** takes the requests a shell sends a host on `/alto-host/v1`: a file's calls, its
+  deletion, a new file, a signed build (`PUT /bundles/<hash>`), the lists. Every `x-alto-*` header that says who is
+  calling is dropped. Only these two are read: `x-alto-client-hash`, the build the caller's page runs, and
+  `x-alto-role-cap: viewer`, which can only lower the role. Without the first, the call runs on the build the file has.
+  `caller` says the rest:
+  - `app`: the DID of the app whose files the call may reach. Another app's file is a 404.
+  - `origin`: the web origin your door checked. The app sees it as `Origin`, and in `env.alto.origins`.
+  - `agent`: the name of your agent it is from. The app sees `via: "cli"` and that name. An agent reaches a file, its
+    `/mcp` too, and can't delete one, make one or move one to a newer build.
+  - `host: true`: the call is your program's own. The app sees the roles `owner` and `host`, and may trust it with more
+    than its owner's page. Set it only on requests your program makes itself, never on one it passes on.
+- **`hostCall(file)`** is asked each time a file opens. What it returns answers that file's `env.alto.host.call(name,
+  payload)`; without it the file has no `env.alto.host`. Name and payload are the app's word, so check both. What you
+  return goes to the app, and what you throw only to altod's log.
+- The data folder is made at the first start. A folder that belongs to another user id, or that has files and no
+  database, is refused. Without the program, `altod passwd` gives the folder a password.
+
 ## What it doesn't do (yet)
 
 - **No live sockets.** A WebSocket upgrade is refused (501), and a request's body arrives whole; only answers stream.

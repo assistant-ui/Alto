@@ -20,6 +20,7 @@
     "dashboard:build:shell": "VITE_APP_SCREENS=1 VITE_ALTO_SANDBOX_ORIGIN='https://{key}.apps.auiusercontent.com' vite build -c workers/dashboard/vite.config.ts",
     "explore:build": "vite build -c workers/dashboard/explore/vite.config.ts",
     "host:kit": "node packages/host-kit/build.mjs",
+    "altod:build": "pnpm host:kit && vite build -c packages/altod/vite.config.ts && tsc -p packages/altod/tsconfig.build.json && node scripts/prune-types.mjs packages/altod",
     "shell:build": "vite build -c packages/shell/vite.config.ts && tsc -p packages/shell/tsconfig.build.json && node scripts/prune-types.mjs packages/shell",
     "client:build": "vite build -c packages/sdk/vite.config.ts && tsc -p packages/sdk/tsconfig.build.json && node scripts/prune-types.mjs packages/sdk",
     "cli-npm:build": "vite build -c packages/cli-npm/vite.config.ts",
