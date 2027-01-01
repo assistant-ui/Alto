@@ -418,7 +418,9 @@ export async function commit(at: string, typed?: { name: HTMLInputElement; email
       skip = !moved.size;
     }
     if (going !== at) return say(`Not committed: you went to ${going} meanwhile.`);
+    // The files may take long to go up: on another branch by now, the changes are still from where they were.
     const stop = async () => {
+      if (going !== at) return say(`Not committed: ${named([...moved.keys()])} changed on ${at} since your edit. You're on ${going} now.`, 0);
       for (const [p, oid] of moved) bases.set(p, oid);
       draftSoon();
       showAt(at, tip);
