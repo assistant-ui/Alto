@@ -131,10 +131,11 @@ export const googleWriter: CalendarWriter = {
       const { move, ...rest } = change;
       const rules = (raw: GoogleEvent): string[] => (Array.isArray(raw.recurrence) ? raw.recurrence : []);
       /** The same change, a series' move as times of its first. */
-      const wanted = move ? { ...rest, time: movedSeries(seen, [], move).time } : rest;
+      const moved = move && movedSeries(seen, move);
+      const wanted = moved ? { ...rest, time: moved.time } : rest;
       return whileSeen(account, calendar, seen, OWN, (now) => has(now, wanted), tell, async (etag, now, raw) => {
         const { time, ...words } = wanted;
-        const recurrence = move && movedSeries(now, rules(raw), move).recurrence;
+        const recurrence = moved?.rule?.(rules(raw));
         // It stays where it was made: a meeting in another zone keeps its clock.
         const body = { ...words, ...(recurrence && { recurrence }), ...(time && google(time, now.allDay ? time.timeZone : (now.timeZone ?? time.timeZone))) };
         return { event: toEvent(await account.send("PATCH", `${eventPath(calendar, now.id)}?${updates(tell)}`, body, etag), calendar, true) };
