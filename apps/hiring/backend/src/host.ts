@@ -89,6 +89,7 @@ export const FIELDS = {
   link: url("Where the person opens the message."),
   subject: text(500),
   archiveId: text(200),
+  refs: list(text(600), 100, "What their other messages are known by where they are from, as mail:<id>. One by any of them is the same person."),
   links: list(object({ kind: { type: "string", enum: ["github", "linkedin", "x", "site"] }, url: url() }, "kind", "url"), 20, "Their pages. Those in `message` are found by themselves."),
   files: list(object({ name: text(300), type: text(200), size: { type: "integer", minimum: 0 }, mailId: text(500, "The mail it came with."), attachment: text(110, "Which one, of two by the same name that were put in this file (PUT /files/<attachment>)."), text: text(200_000, "What it says, as you read it.") }, "name"), 20),
   message: text(100_000, "What they wrote, kept up to 20,000 characters."),
@@ -278,13 +279,13 @@ const HiringHost = resource(({ file }: { file: HiringFile }) => {
         },
       }),
       show: held({
-        description: "One candidate, whole: what they wrote, their files with the text somebody read, the note, `asked`, and their GitHub. `address` goes after the file's link.",
+        description: "One candidate, whole: what they wrote, their files with the text somebody read, the note, `asked`, and their GitHub. `refs`: what their messages are known by. `address` goes after the file's link.",
         parameters: ONE,
         annotations: { readOnlyHint: true },
         execute: ({ key }, { caller }) => {
           mayWrite(caller);
           const candidate = store.find(key);
-          return { candidate, asked: askedOf(candidate), github: store.github(candidate.key) ?? null, address: `#${candidate.key}` };
+          return { candidate, asked: askedOf(candidate), github: store.github(candidate.key) ?? null, refs: store.one(candidate.key)!.refs, address: `#${candidate.key}` };
         },
       }),
       add: held({

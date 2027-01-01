@@ -29,7 +29,7 @@ const OUTBOX = { type: "string", maxLength: 40, pattern: "^[A-Z]+-\\d+$" } as co
 const AT = time("");
 const ATTACHMENT = { type: "string", pattern: "^att_[\\w-]{1,100}$" } as const;
 
-const { message: _message, summary, files: _files, ...THEIRS } = FIELDS;
+const { message: _message, summary, files: _files, refs: _refs, ...THEIRS } = FIELDS;
 const CANDIDATE = object(
   {
     ...THEIRS,

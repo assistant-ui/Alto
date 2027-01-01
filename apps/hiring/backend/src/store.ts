@@ -46,6 +46,8 @@ export type CandidateInput = {
   link?: string;
   subject?: string;
   archiveId?: string;
+  /** What their later messages are known by, beside mailId and chatId. */
+  refs?: string[];
   links?: HiringLink[];
   files?: HiringFile[];
   message?: string;
@@ -193,14 +195,14 @@ export class Store {
 
   #ours = () => ownHosts(this.settings(), this.roles());
 
-  #save(c: Candidate): Candidate {
+  #save(c: Candidate, refs: readonly string[] = []): Candidate {
     this.#sql(
       `INSERT INTO hiring_candidates (key, n, email, stage, data, created_at) VALUES (?, ?, ?, ?, ?, ?)
        ON CONFLICT (key) DO UPDATE SET email = excluded.email, stage = excluded.stage, data = excluded.data`,
       c.key, Number(c.key.slice(3)), norm(c.email) ?? null, c.stage, JSON.stringify(c), c.createdAt,
     );
     // What later messages are matched by.
-    for (const ref of [c.mailId && `mail:${c.mailId}`, c.chatId && `chat:${c.chatId}`]) if (ref) this.#sql(`INSERT INTO hiring_refs (ref, key) VALUES (?, ?) ON CONFLICT (ref) DO NOTHING`, ref, c.key);
+    for (const ref of [c.mailId && `mail:${c.mailId}`, c.chatId && `chat:${c.chatId}`, ...refs]) if (ref) this.#sql(`INSERT INTO hiring_refs (ref, key) VALUES (?, ?) ON CONFLICT (ref) DO NOTHING`, ref, c.key);
     return c;
   }
 
@@ -220,7 +222,7 @@ export class Store {
 
   /** Who a message is from: the same mail or chat, else the same address. */
   #known(o: CandidateInput): Candidate | undefined {
-    const key = (o.mailId && this.#owner(`mail:${o.mailId}`)) || (o.chatId && this.#owner(`chat:${o.chatId}`));
+    const key = [o.mailId && `mail:${o.mailId}`, o.chatId && `chat:${o.chatId}`, ...(o.refs ?? [])].map((ref) => ref && this.#owner(ref)).find(Boolean);
     if (key) return this.get(key);
     const email = norm(o.email);
     const [row] = email ? this.#sql(`SELECT data FROM hiring_candidates WHERE email = ? ORDER BY n DESC LIMIT 1`, email) : [];
@@ -254,7 +256,7 @@ export class Store {
     if (was) {
       const c = this.#patched(was, input, by, at);
       if (message) c.messages = addMessage(c.messages, message);
-      return { candidate: this.#save(c), created: false };
+      return { candidate: this.#save(c, input.refs), created: false };
     }
     if (!name && !norm(input.email)) throw no("A candidate needs a name or an address.", "invalid");
     const c: Candidate = {
@@ -287,7 +289,7 @@ export class Store {
       createdAt: at,
       createdBy: by,
     };
-    return { candidate: this.#save(c), created: true };
+    return { candidate: this.#save(c, input.refs), created: true };
   }
 
   /** What came in by itself ("auto") fills in what isn't known, and never changes what somebody said. */
@@ -326,7 +328,7 @@ export class Store {
     const c = this.#patched(this.get(key), input, by, at);
     const message = this.#message(input, at);
     if (message) c.messages = addMessage(c.messages, message);
-    return this.#save(c);
+    return this.#save(c, input.refs);
   }
 
   /** One more message between them, and nothing else of them changes. */
