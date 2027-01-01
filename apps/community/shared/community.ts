@@ -174,13 +174,20 @@ const isSystemLine = (what: string): what is SystemLine => Object.hasOwn(HAPPENE
 /** What a system message says happened, or the raw text if unknown. */
 export const happened = (what: string): string => (isSystemLine(what) ? HAPPENED[what] : what);
 
-/** A message's words without their Markdown, on one line. */
-const plain = (text: string) =>
-  text
-    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
-    .replace(/[*_`~#>|]+/g, "")
-    .replace(/\s+/g, " ")
-    .trim();
+/** How much of a message a reply quotes. */
+export const QUOTE_CHARS = 140;
+
+/** What is around words to make them strong or struck through, then italic; or code, where nothing is. */
+const MARKS = [/`[^`]+`|(\*\*|~~)(?=[^\s*~])(.+?)(?<=\S)\1/gs, /`[^`]+`|(\*)(?=[^\s*])(.+?)(?<=\S)\1/gs, /`[^`]+`|(?<![\p{L}\p{N}_])(__?)(?=\S)(.+?)(?<=\S)\1(?![\p{L}\p{N}_])/gsu];
+/** One that a quote was cut after, so its end is missing. */
+const OPEN = /(?<!\S)(?:\*\*?|~~|__?)(?=[\p{L}\p{N}])/gu;
+
+/** A message's words without their Markdown, on one line. A character that marks nothing there stays: user_id, C#, 2 * 3. */
+const plain = (text: string) => {
+  const words = text.replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/^ {0,3}(?:#{1,6} |> ?|[*] )+/gm, "");
+  const bare = MARKS.reduce((all, mark) => all.replace(mark, (is: string, _, inside?: string) => inside ?? is), words);
+  return (text.length < QUOTE_CHARS ? bare : bare.replace(OPEN, "")).replace(/`+/g, "").replace(/\s+/g, " ").trim();
+};
 
 /** A message on one line, for a reply and the pinned list: its words, or that it is only files. */
 export const quoted = (q: { text: string; files?: number; deleted?: true }) => (q.deleted ? "Message deleted" : plain(q.text) || (q.files === 1 ? "1 file" : q.files ? `${q.files} files` : ""));

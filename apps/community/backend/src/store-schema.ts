@@ -1,4 +1,4 @@
-import { NEW_NAME, type Agent, type Attachment, type AuthorKind, type Category, type Channel, type Community, type Mention, type Message, type Pin, type Reaction, type State, type Thread } from "../../shared/community";
+import { NEW_NAME, QUOTE_CHARS, type Agent, type Attachment, type AuthorKind, type Category, type Channel, type Community, type Mention, type Message, type Pin, type Reaction, type State, type Thread } from "../../shared/community";
 
 export type Sql = (query: string, ...bindings: unknown[]) => Record<string, unknown>[];
 
@@ -208,9 +208,6 @@ export function fileOf(r: Record<string, unknown>) {
 
 /** A message with the one it answers, its reactions in the order they came (JSON: [[emoji, user], ...]) and its files (JSON), for messageOf. */
 export const SELECT = `SELECT m.n, m.id, m.channel, m.thread_id, m.author_kind, m.author, m.text, m.at, m.edited_at, m.reply_to, m.mentioned, m.deleted, (SELECT json_group_array(json_array(x.emoji, x.user)) FROM (SELECT emoji, user FROM reacted WHERE message = m.id ORDER BY at, rowid) x) AS reacted, (SELECT json_group_array(json_object('id', f.id, 'name', f.name, 'type', f.type, 'size', f.size, 'w', f.w, 'h', f.h)) FROM (SELECT * FROM files WHERE message = m.id ORDER BY pos) f) AS files, (SELECT count(*) FROM files WHERE message = r.id) AS r_files, r.author AS r_author, r.author_kind AS r_kind, r.text AS r_text, r.deleted AS r_deleted FROM messages m LEFT JOIN messages r ON r.id = m.reply_to`;
-
-/** How much of a message a reply quotes. */
-const QUOTE_CHARS = 140;
 
 export function messageOf(r: Record<string, unknown>): Message {
   const kind = (v: unknown): AuthorKind => (v === "agent" || v === "system" ? v : "person");
