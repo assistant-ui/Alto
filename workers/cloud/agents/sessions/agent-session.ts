@@ -355,7 +355,7 @@ export class AgentSession extends DurableObject<Env> {
     );
   }
 
-  /** The session's MCP server, for a caller AppEntry checked the token of (x-alto-session-call). */
+  /** The session's MCP server, for a caller AppEntry checked the token of (x-alto-session-call), which sends a long answer on (heldAnswer). */
   async fetch(request: Request): Promise<Response> {
     let caller: SessionCaller;
     try {
@@ -363,7 +363,7 @@ export class AgentSession extends DurableObject<Env> {
     } catch {
       return new Response(JSON.stringify({ error: "bad-call" }), { status: 400, headers: { "content-type": "application/json", "cache-control": "no-store" } });
     }
-    return this.#core.serve(request, caller);
+    return this.#core.reply(request, caller);
   }
 }
 

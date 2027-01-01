@@ -30,7 +30,7 @@ import { FILE_TOKEN_TYPE, TokenError, peekTokenType, verifyFileToken, verifyAppT
 import { NO_STORE, draftFail, fail, json } from "./answers";
 import type { AppPerson } from "./identity/accounts/people";
 import type { KeysRefusal } from "./apps/store/app-builds";
-import { sessionOfPath, sessionPath, sessionTokenFits } from "./agents/sessions/protocol";
+import { heldAnswer, sessionOfPath, sessionPath, sessionTokenFits } from "./agents/sessions/protocol";
 import { AGENT_REFUSED } from "./names";
 import { GUEST_NO_MS, askAgainAt, guestMay, isGuest, nextDay } from "./files/guests/guest-id";
 import { DAY_OVER, DRAFT_ANSWER } from "../../packages/protocol/src/guest-calls";
@@ -39,6 +39,7 @@ import { readableRedirect } from "./runtime/network/server-redirect";
 import { type Call, signedOut, withoutParams, withoutPlatformHeaders } from "./runtime/requests";
 import { type Env, LIMITS, shellOrigins } from "./platform/config";
 import { log } from "./platform/log";
+import { isRestart } from "./runtime/runner/runner-reset";
 import { platformKeys } from "./identity/keys";
 import { atAddress, forwardedHeaders, wasStreamed } from "./app-address";
 
@@ -444,7 +445,9 @@ export class AppEntry extends WorkerEntrypoint<Env> {
       if (v !== null) headers.set(k, v);
     }
     headers.set("x-alto-session-call", JSON.stringify({ user: claims.sub, grant: claims.gid, client: claims.client_id, exp: claims.exp }));
-    const res: Response = await this.ctx.exports.AgentSession.getByName(id).fetch(new Request(`https://alto-cloud.internal${asked}`, { method: request.method, headers, body }));
+    const asking: Promise<Response> = this.ctx.exports.AgentSession.getByName(id).fetch(new Request(`https://alto-cloud.internal${asked}`, { method: request.method, headers, body }));
+    // Held here and not in the session: a deploy restarts that one under a call, and its agent still hears what became of it.
+    const res = await heldAnswer(body && new TextDecoder().decode(body), h.get("accept"), asking, (e) => log("session-answer-lost", { restart: isRestart(e) }));
     if (res.headers.get(AGENT_REFUSED) !== null) {
       await res.body?.cancel().catch(() => {});
       return challenge(true);

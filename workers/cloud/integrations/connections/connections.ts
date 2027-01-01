@@ -69,6 +69,8 @@ export const CONNECT_TTL_MS = 10 * 60_000;
 const REFRESH_EARLY_MS = 5 * 60_000;
 /** How long Alto waits for the whole answer to one call through a connection. */
 export const ANSWER_MS = 120_000;
+/** The same for a tool call of an agent's, in a file or through a connection: agents wait longer, as its session tells them it still runs. */
+export const AGENT_CALL_MS = 10 * 60_000;
 /**
  * How long each request of a sign-in or its renewal may take, its answer's body too. A renewal's answer that is lost may
  * have used up the refresh token (many servers take one once), so a slow server gets a while.

@@ -5,6 +5,7 @@
 
 import { parseLiveWorkerId } from "../../../../packages/protocol/src/live-workers";
 import { cleanText } from "../../../../packages/protocol/src/shown-name";
+import { noAnswer } from "../../integrations/connections/connections";
 import { toBase64Url } from "../../../../packages/app-bundle/src/swbn/keys";
 
 /** The `app` an OAuth code, refresh token or access token names for a session (oauth.ts formatSecret, the token's `app`): never a DID. */
@@ -569,6 +570,86 @@ export function rpcAnswerOf(text: string, contentType: string | null, id: number
     if (msg && msg.id === id && ("result" in msg || "error" in msg)) return msg;
   }
   return undefined;
+}
+
+/** An SSE answer that messages are written to as they come. */
+export function sseStream(onGone: () => void) {
+  const ts = new TransformStream<Uint8Array, Uint8Array>();
+  const writer = ts.writable.getWriter();
+  const enc = new TextEncoder();
+  let open = true;
+  const gone = () => {
+    if (!open) return;
+    open = false;
+    onGone();
+  };
+  // The reader can cancel between writes.
+  writer.closed.catch(gone);
+  const write = (chunk: string) => {
+    if (!open) return;
+    writer.write(enc.encode(chunk)).catch(gone);
+  };
+  return {
+    response: new Response(ts.readable, { headers: { "content-type": "text/event-stream", "cache-control": "no-store" } }),
+    send: (msg: unknown) => write(`event: message\ndata: ${JSON.stringify(msg)}\n\n`),
+    comment: () => write(`: keepalive\n\n`),
+    close: () => {
+      if (!open) return;
+      open = false;
+      writer.close().catch(() => {});
+    },
+    get open() {
+      return open;
+    },
+  };
+}
+
+/** How long a tool call's answer is waited for before it goes on as a stream, and how often that says it still is. */
+const WAITING_MS = 10_000;
+
+/**
+ * `answer`, to an agent's `message`, as MCP's Streamable HTTP sends a long one. A tool call's that isn't there after
+ * WAITING_MS goes on as an event stream, where the client takes one: progress for the token it sent, or else a comment,
+ * every WAITING_MS, then the answer. Without that Claude Code hangs up after a minute, and others may. A tool call
+ * always gets an answer of MCP's: when `answer` fails, what ran it stopped, and it says that the call may have gone
+ * through (`lost` hears the error). Any other message's answer is passed on as it is.
+ */
+export async function heldAnswer(message: string | null, accept: string | null, answer: Promise<Response>, lost: (e: unknown) => void): Promise<Response> {
+  let call: { id?: unknown; method?: unknown; params?: { _meta?: { progressToken?: unknown } } } | null = null;
+  try {
+    call = JSON.parse(message ?? "null");
+  } catch {
+    // No message: `answer` says so.
+  }
+  if (call?.method !== "tools/call" || (typeof call.id !== "string" && typeof call.id !== "number")) return answer;
+  const unanswered = { jsonrpc: "2.0", id: call.id, result: { content: [{ type: "text", text: noAnswer("POST").message }], isError: true } };
+  const whole = answer
+    .then(async (res) => ({ text: await res.text(), status: res.status, headers: res.headers }))
+    .catch((e: unknown) => {
+      lost(e);
+      return { text: JSON.stringify(unanswered), status: 200, headers: new Headers({ "content-type": "application/json", "cache-control": "no-store" }) };
+    });
+  let late: ReturnType<typeof setTimeout> | undefined;
+  const soon = accept?.includes("text/event-stream") ? await Promise.race([whole, new Promise<undefined>((done) => (late = setTimeout(done, WAITING_MS, undefined)))]) : await whole;
+  clearTimeout(late);
+  if (soon) return new Response(soon.text, soon);
+  const token = call.params?._meta?.progressToken;
+  const out = sseStream(() => clearInterval(beat));
+  let seconds = 0;
+  const waiting = () => {
+    seconds += WAITING_MS / 1000;
+    if (typeof token !== "string" && typeof token !== "number") out.comment();
+    else out.send({ jsonrpc: "2.0", method: "notifications/progress", params: { progressToken: token, progress: seconds, message: `No answer yet, after ${seconds} s` } });
+  };
+  const beat = setInterval(waiting, WAITING_MS);
+  waiting();
+  const { id } = call;
+  void whole.then(({ text }) => {
+    clearInterval(beat);
+    out.send(rpcAnswerOf(text, null, id) ?? unanswered);
+    out.close();
+  });
+  return out.response;
 }
 
 /** The MCP protocol versions the session speaks, newest first. */

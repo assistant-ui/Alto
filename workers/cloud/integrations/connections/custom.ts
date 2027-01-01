@@ -10,6 +10,7 @@ import { randomId } from "../../b64";
 import { SESSION_APP } from "../../agents/sessions/protocol";
 import type { Kv } from "../../files/sharing/agent-grants";
 import {
+  AGENT_CALL_MS,
   ANSWER_MS,
   CONNECT_TTL_MS,
   CUSTOM,
@@ -542,7 +543,7 @@ export class CustomConnections {
       const headers = withCredential(req.url, [new URL(row.url).hostname], req.headers, token);
       if (session !== null) headers.set(MCP_SESSION, session.slice(sessionMark(by).length));
       try {
-        return await this.#place.egress(req.url, { method: req.method, headers, body: req.body, signal: AbortSignal.timeout(ANSWER_MS) });
+        return await this.#place.egress(req.url, { method: req.method, headers, body: req.body, signal: AbortSignal.timeout(caller.agent ? AGENT_CALL_MS : ANSWER_MS) });
       } catch (e) {
         if (e instanceof Refusal) throw e;
         throw noAnswer(req.method);

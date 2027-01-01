@@ -33,9 +33,9 @@ import { OAUTH, sha256B64, newSecret, type ClientKind, type Via } from "../../id
 import type { Role } from "../../../../packages/protocol/src/live-workers";
 import { cut } from "../../../../packages/protocol/src/cut";
 import { noticeText } from "../../push";
-import type { ConnectionAnswer } from "../../integrations/connections/connections";
+import { AGENT_CALL_MS, noAnswer, type ConnectionAnswer } from "../../integrations/connections/connections";
 import { AGENT_REFUSED } from "../../names";
-import { MCP_VERSIONS, SESSION_EVENTS, STATIC_SUFFIX, aliasFrom, aliasRefusal, fileId, MAX_FILES, PAIR_MARK, closesWith, listerOf, logDetail, occurrenceFor, passedOn, plainNames, rpcAnswerOf, seqOf, splitTool, textUpTo, toolFilter, everyPage, ListOver, readableTool, type EndedWhy, type LaneRow } from "./protocol";
+import { MCP_VERSIONS, SESSION_EVENTS, STATIC_SUFFIX, aliasFrom, aliasRefusal, fileId, MAX_FILES, PAIR_MARK, closesWith, listerOf, logDetail, occurrenceFor, passedOn, plainNames, rpcAnswerOf, heldAnswer, seqOf, splitTool, sseStream, textUpTo, toolFilter, everyPage, ListOver, readableTool, type EndedWhy, type LaneRow } from "./protocol";
 
 /** A Durable Object's SQLite as the session uses it (ctx.storage.sql; on Node, the host kit's durable-sql.ts). */
 export interface SessionSql {
@@ -173,6 +173,10 @@ const MAX_AVAILABLE = 500;
 const MAX_ANSWER = 4 * 1024 * 1024;
 /** How long all pages of one tool listing may take together: as long as one request through a connection may. */
 const LIST_MS = 120_000;
+/** So long a tool counts as one that only reads, as its server last said (#stillReads). */
+const READS_MS = 60_000;
+/** The calls on their way (CallRow without its id), each until it is in the log: one found as a session starts was cut off. */
+const CALLING = "calling:";
 /** Call log rows a session keeps (the newest), and for how long after it ends. */
 const LOG_KEPT = 5000;
 const LOG_AFTER_END_MS = 30 * 86400_000;
@@ -356,38 +360,6 @@ const textResult = (value: unknown, isError = false) => ({
   ...(isError ? { isError: true } : {}),
 });
 
-/** An SSE answer that messages are written to as they come. */
-function sseStream(onGone: () => void) {
-  const ts = new TransformStream<Uint8Array, Uint8Array>();
-  const writer = ts.writable.getWriter();
-  const enc = new TextEncoder();
-  let open = true;
-  const gone = () => {
-    if (!open) return;
-    open = false;
-    onGone();
-  };
-  // The reader can cancel between writes.
-  writer.closed.catch(gone);
-  const write = (chunk: string) => {
-    if (!open) return;
-    writer.write(enc.encode(chunk)).catch(gone);
-  };
-  return {
-    response: new Response(ts.readable, { headers: { "content-type": "text/event-stream", "cache-control": "no-store" } }),
-    send: (msg: unknown) => write(`event: message\ndata: ${JSON.stringify(msg)}\n\n`),
-    comment: () => write(`: keepalive\n\n`),
-    close: () => {
-      if (!open) return;
-      open = false;
-      writer.close().catch(() => {});
-    },
-    get open() {
-      return open;
-    },
-  };
-}
-
 /** JSON-RPC's "method not found". */
 const NO_METHOD = -32601;
 
@@ -408,13 +380,17 @@ export class SessionCore {
   #notifiers = new Set<{ grant: string; send(msg: unknown): void; close(): void }>();
   #readers = new Map<string, AbortController>();
   #lastCall = new Map<string, number>();
+  /** Each open file's tools as listed again for #stillReads: `of`, which open of its alias. */
+  #relisted = new Map<string, { of: number; at: number; tools: Promise<UpTool[]> }>();
 
   constructor(place: SessionPlace) {
     this.#place = place;
     this.#kv = place.kv;
     this.#sql = place.sql;
     // Only for a session somebody made: an object is reached by whatever id a request names, and one nobody made keeps nothing.
-    if (this.#meta()) this.#tables();
+    if (!this.#meta()) return;
+    this.#tables();
+    for (const [key, row] of [...this.#kv.list<Omit<CallRow, "id">>({ prefix: CALLING })]) this.#logCall(row, key);
   }
 
   #tables() {
@@ -686,6 +662,7 @@ export class SessionCore {
     const takes = closesWith(f, this.#files().filter((x) => x.alias !== f.alias));
     if (unlessLimited && takes.some((x) => !x.kind && limited(x))) return "limited";
     this.#kv.delete(`file:${alias}`);
+    this.#relisted.delete(alias);
     this.#dropSession(f);
     // Its channel carried this file: not any more, and once it carries none, the session's own and every file's again.
     const heard = channelOf(m);
@@ -753,6 +730,7 @@ export class SessionCore {
       const asking = this.#askAbout(opened);
       try {
         ({ tools, more } = await this.#listTools(opened));
+        this.#relisted.delete(alias);
         // No answer now: what it said before stays.
         about = (await asking()) ?? about;
       } catch (e) {
@@ -1290,8 +1268,8 @@ export class SessionCore {
     if (by && !this.connected(by.grant)) throw new UpstreamError("This agent was disconnected from the session.");
   }
 
-  /** One request to a file's MCP server, as its owner's agent in this session. */
-  async #upstream(f: OpenFile, message: Rpc, signal?: AbortSignal, by?: { grant: string; client: string; name: string }): Promise<Response> {
+  /** One request to a file's MCP server, as its owner's agent in this session. `sent` is called as it goes out. */
+  async #upstream(f: OpenFile, message: Rpc, signal?: AbortSignal, by?: { grant: string; client: string; name: string }, sent?: () => void): Promise<Response> {
     const files = this.#place.files;
     if (!files) throw new UpstreamError("This session opens connections only.");
     await this.#mine(f);
@@ -1307,17 +1285,21 @@ export class SessionCore {
     };
     sending();
     const m = this.#meta()!;
-    return files.upstream(f, message, { id: m.id, owner: m.owner, ...(by ? { by } : {}) }, signal, sending);
+    return files.upstream(f, message, { id: m.id, owner: m.owner, ...(by ? { by } : {}) }, signal, () => {
+      sending();
+      sent?.();
+    });
   }
 
-  /** A JSON-RPC request to a file's MCP server: its result, or an UpstreamError with its error. */
-  async #rpc(f: OpenFile, method: string, params: Record<string, unknown>, by?: { grant: string; client: string; name: string }): Promise<unknown> {
-    if (f.kind === "connection") return this.#connRpc(f, method, params, by);
-    const res = await this.#upstream(f, { jsonrpc: "2.0", id: 1, method, params }, AbortSignal.timeout(60_000), by);
+  /** A JSON-RPC request to a file's MCP server: its result, or an UpstreamError with its error. `sent` is called as it goes out. */
+  async #rpc(f: OpenFile, method: string, params: Record<string, unknown>, by?: { grant: string; client: string; name: string }, sent?: () => void): Promise<unknown> {
+    if (f.kind === "connection") return this.#connRpc(f, method, params, by, sent);
+    const call = method === "tools/call";
+    const res = await this.#upstream(f, { jsonrpc: "2.0", id: 1, method, params }, AbortSignal.timeout(call ? AGENT_CALL_MS : 60_000), by, sent);
     const text = await textUpTo(res, MAX_ANSWER);
     // Shared while it answered: others' words may be in it.
     await this.#mine(f);
-    if (text === undefined) throw new UpstreamError("The file's answer is too large.");
+    if (text === undefined) throw new UpstreamError(`The file's answer is too large.${call ? " The call itself went through." : ""}`);
     const answer = rpcAnswerOf(text, res.headers.get("content-type"), 1);
     if (!answer) {
       let refusal: { error?: string; message?: string } = {};
@@ -1332,8 +1314,8 @@ export class SessionCore {
       if (refusal.error === "not-member") throw refused(`You no longer have access to ${f.name}.`);
       if (refusal.error === "not-started") throw refused(`Open ${f.name} in Alto once first, so its app starts in the cloud.`);
       // restarting: its words are for a call that may have gone through (runner-reset.ts). Asking a file for its lists changes nothing.
-      if (refusal.error === "restarting" && method !== "tools/call") throw new UpstreamError(`${f.name} was restarting. Try again.`);
-      throw typeof refusal.message === "string" && refusal.message ? refused(refusal.message) : new UpstreamError(`${f.name} answered ${res.status}.`);
+      if (refusal.error === "restarting" && !call) throw new UpstreamError(`${f.name} was restarting. Try again.`);
+      throw typeof refusal.message === "string" && refusal.message ? refused(refusal.message) : noResult(f.name, res.status, method);
     }
     if (answer.error) throw new UpstreamError(answer.error.message ?? "The file refused the call.", answer.error.code);
     return answer.result;
@@ -1349,7 +1331,8 @@ export class SessionCore {
       body: JSON.stringify(message),
     };
     const r = await this.#place.connections.call(this.#meta()!.owner, f.connection!, request, by && { session: this.#meta()!.id, grant: by.grant });
-    if ("refused" in r) throw new UpstreamError(r.message);
+    // Those words are for a call that may have changed something: what the session asks for itself only reads.
+    if ("refused" in r) throw new UpstreamError(r.message === noAnswer("POST").message && (message as Rpc).method !== "tools/call" ? `${f.app} didn't answer in time. Try again.` : r.message);
     return r.ok;
   }
 
@@ -1380,14 +1363,15 @@ export class SessionCore {
     return ping?.status === 404 || ping?.status === 400;
   }
 
-  async #connRpc(f: OpenFile, method: string, params: Record<string, unknown>, by?: { grant: string }): Promise<unknown> {
+  async #connRpc(f: OpenFile, method: string, params: Record<string, unknown>, by?: { grant: string }, sent?: () => void): Promise<unknown> {
     await this.#mine(f);
     for (let attempt = 0; ; attempt++) {
       const kept = this.#kv.get<string>(sessionKey(f));
       const sid = kept ?? (await this.#connInit(f));
-      if (method === "tools/call" && (kept === undefined || attempt > 0)) this.#stillAllowed(f, params.name);
+      if (method === "tools/call") this.#stillAllowed(f, params.name);
       // Its own in the session, which calls at once share: a server sends each answer to whoever asked with its id.
       const id = crypto.randomUUID();
+      sent?.();
       const a = await this.#connPost(f, { jsonrpc: "2.0", id, method, params }, sid || undefined, by);
       // A session the server forgot: initialize again, once. Unless another call here did already: its session is used.
       if (sid && attempt === 0 && (a.status === 404 || (a.status === 400 && (await this.#sessionLost(f, sid))))) {
@@ -1395,7 +1379,7 @@ export class SessionCore {
         continue;
       }
       const answer = rpcAnswerOf(a.body, a.headers["content-type"] ?? null, id);
-      if (!answer) throw new UpstreamError(`${f.app} answered ${a.status}.`);
+      if (!answer) throw noResult(f.app, a.status, method);
       if (answer.error) throw new UpstreamError(answer.error.message ?? "The server refused the call.", answer.error.code);
       return answer.result;
     }
@@ -1628,6 +1612,12 @@ export class SessionCore {
 
   /** The session's MCP server, for a caller whose token the place checked (in Cloud, AppEntry: x-alto-session-call). */
   async serve(request: Request, caller: SessionCaller): Promise<Response> {
+    const message = request.method === "POST" ? await request.clone().text() : null;
+    return heldAnswer(message, request.headers.get("accept"), this.reply(request, caller), () => this.#place.log("session-answer-lost", {}));
+  }
+
+  /** serve(), its answer whole, however long it takes: for a place that sends it on by heldAnswer itself (in Cloud, AppEntry, which outlives a restart of this object). */
+  async reply(request: Request, caller: SessionCaller): Promise<Response> {
     const m = this.#live();
     const refused = () => json({ error: "invalid_token" }, 401, { [AGENT_REFUSED]: "1" });
     if (!m || caller.user !== m.owner) return refused();
@@ -1788,18 +1778,58 @@ export class SessionCore {
     if (!listed) return textResult(`${f.name} has no tool ${tool}.`, true);
     if (!visible(f).some((t) => t.name === tool)) return textResult(f.viewing && listed.annotations?.readOnlyHint !== true ? `${alias} is open to view only here, and ${tool} may change it.` : `${alias}.${tool} is off in this session.`, true);
     const started = Date.now();
+    const row = { at: started, file: alias, tool, by: { name: g.name, grant: g.id }, ok: false, ms: 0, detail: logDetail(args, noAnswer("POST").message) };
+    const key = `${CALLING}${crypto.randomUUID()}`;
+    this.#kv.put(key, row);
+    let sent = false;
     let result: unknown;
     let error: string | undefined;
     try {
-      result = await this.#rpc(f, "tools/call", { name: tool, arguments: args }, { grant: g.id, client: g.client, name: g.name });
+      if (listed.annotations?.readOnlyHint === true) await this.#stillReads(f, tool);
+      result = await this.#rpc(f, "tools/call", { name: tool, arguments: args }, { grant: g.id, client: g.client, name: g.name }, () => (sent = true));
       if ((result as { isError?: boolean } | null)?.isError) error = errorText(result);
     } catch (e) {
-      if (!(e instanceof UpstreamError)) throw e;
-      error = e.message;
-      result = textResult(e.message, true);
+      // Any other error is no refusal: the time was up, or something on the way broke off.
+      const known = e instanceof UpstreamError;
+      if (!known) this.#place.log("session-call-unanswered", { sent, connection: !!f.kind, ms: Date.now() - started });
+      error = known ? e.message : sent ? noAnswer("POST").message : `${f.name} couldn't be reached, and nothing was sent to it. Try again.`;
+      result = textResult(error, true);
     }
-    this.#logCall({ at: started, file: alias, tool, by: { name: g.name, grant: g.id }, ok: error === undefined, ms: Date.now() - started, detail: logDetail(args, error) });
-    return result;
+    this.#logCall({ ...row, ok: error === undefined, ms: Date.now() - started, detail: logDetail(args, error) }, key);
+    // A call may take minutes: what it came to is no longer for an agent disconnected since.
+    return this.connected(g.id) ? result : textResult("This agent was disconnected from the session.", true);
+  }
+
+  /**
+   * An agent was told that `tool` only reads, and perhaps may use no other: that goes by what its server says now, not
+   * when the file was opened. So the tools are listed again before such a call, at most once in READS_MS. One that no
+   * longer only reads is kept as one that writes, and this call isn't sent: its client may have let it through unasked.
+   * Nothing is taken for a reading tool here, and no new one kept: that is the person's refresh (setSwitches).
+   */
+  async #stillReads(f: OpenFile, tool: string): Promise<void> {
+    let list = this.#relisted.get(f.alias);
+    if (!list || list.of !== f.at || Date.now() - list.at > READS_MS) {
+      const asked = { of: f.at, at: Date.now(), tools: this.#listTools(f).then((l) => l.tools) };
+      this.#relisted.set(f.alias, (list = asked));
+      asked.tools.catch(() => {
+        if (this.#relisted.get(f.alias) === asked) this.#relisted.delete(f.alias);
+      });
+    }
+    const tools = await list.tools.catch((e: unknown) => {
+      throw new UpstreamError(`${noTools(f, e)} So nobody could say whether ${f.alias}.${tool} still only reads, and it wasn't called.`);
+    });
+    const reads = new Map(tools.map((t) => [t.name, t.annotations?.readOnlyHint === true]));
+    if (reads.get(tool)) return;
+    if (!reads.has(tool)) throw new UpstreamError(`${f.name} doesn't list ${tool} any more, so nothing was sent.`);
+    const now = this.#file(f.alias);
+    if (now?.at === f.at) {
+      const kept = now.tools.map((t) => (reads.get(t.name) === false ? { ...t, annotations: { ...t.annotations, readOnlyHint: false } } : t));
+      const next: OpenFile = { ...now, tools: kept };
+      this.#kv.put(`file:${f.alias}`, next);
+      this.#listChanged();
+      if (visible(next).some((t) => t.name === tool)) throw new UpstreamError(`${f.alias}.${tool} no longer only reads: its server now says that it may change something. Nothing was sent. Ask the person you work for before you call it again.`);
+    }
+    throw new UpstreamError(`${f.alias}.${tool} no longer only reads, as its server now says, and only tools that read are on here. Nothing was sent.`);
   }
 
   /**
@@ -1858,8 +1888,9 @@ export class SessionCore {
     });
   }
 
-  /** One row of the call log, and its session.called event. */
-  #logCall(row: Omit<CallRow, "id">) {
+  /** One row of the call log, and its session.called event. `key`: where the call was kept on its way (CALLING). */
+  #logCall(row: Omit<CallRow, "id">, key: string) {
+    this.#kv.delete(key);
     const { id } = this.#sql
       .exec(`INSERT INTO calls (at, file, tool, by_name, by_grant, ok, ms, detail) VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`, row.at, row.file, row.tool, row.by.name, row.by.grant, row.ok ? 1 : 0, row.ms, row.detail)
       .one() as { id: number };
@@ -2066,3 +2097,6 @@ export class UpstreamError extends Error {
 
 const refused = (message: string) => new UpstreamError(message, undefined, true);
 
+/** An answer without MCP's in it. To a tool call, only a 4xx says that it didn't run: a gateway's time-out, say, doesn't. */
+const noResult = (who: string, status: number, method: string) =>
+  new UpstreamError(`${who} answered ${status}.${method === "tools/call" && (status < 400 || status >= 500) ? " The call may have gone through: check before you try again." : ""}`);
