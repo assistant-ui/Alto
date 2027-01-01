@@ -1,7 +1,8 @@
 // The files candidates sent: each one's bytes are a blob (env.alto.blobs) under its attachment's id, and the candidate has
 // its name, type and size.
 //
-//   PUT /files/<attachment>?key=HC-7&name=<name>&type=<type>   keeps the body and puts it on the candidate. An id stands for one file for good: sent again, as after a lost answer, it is here already
+//   PUT /files/<attachment>?key=HC-7&name=<name>&type=<type>   keeps the body and puts it on the candidate. An id stands for one file for good: sent again, as after a lost answer, it is here already.
+//       A host takes 1 MB at a time: a longer one comes in parts, &at=<how many bytes went before>&of=<how many it has>, and is theirs once all of it is here
 //   GET /files/<attachment>                                    its bytes, to save
 //
 // Both are for the owner and editors. Strangers sent these files, so nothing of them is trusted: whatever one says it is,
@@ -16,8 +17,8 @@ export interface Blobs {
 }
 
 export const MAX_BYTES = 25 << 20;
-/** How long the bytes of an import that stopped stay. */
-const IMPORT_MS = 86_400_000;
+/** How long the bytes of a file or an import that stopped stay. */
+const COMING_MS = 86_400_000;
 /** The most one part of a blob holds. */
 const PART = 1 << 20;
 /** The blob of an import's rows, as they come (whole.ts). */
@@ -66,17 +67,18 @@ export class Files {
     });
   }
 
-  /** Keeps bytes of an import, after `at` of them; they are nobody's until it is done. False: it isn't `at` that came before. */
-  async take(blob: string, bytes: Uint8Array, at: number): Promise<boolean> {
+  /** Keeps bytes, after `at` of them; they are nobody's until all are here. False: it isn't `at` that came before, or it was somebody else's. */
+  async take(blob: string, bytes: Uint8Array, at: number, key?: string): Promise<boolean> {
     const blobs = this.#blobs()!;
     // A sweep may be deleting what an import before this one left by the same name.
     await this.#swept;
-    if (at && at !== this.#store.coming(blob)?.size) return false;
+    const before = this.#store.coming(blob);
+    if (at && (at !== before?.size || key !== before.key)) return false;
     this.#store.dropped(blob);
     // Cut off in between, nobody knows how much of it is there: it has to start again.
-    this.#store.setComing(blob, { at: Date.now(), size: -1 });
+    this.#store.setComing(blob, { at: Date.now(), size: -1, key });
     for (let n = 0; n < bytes.length; n += PART) await blobs.put(blob, bytes.subarray(n, n + PART), at + n ? { append: true } : {});
-    this.#store.setComing(blob, { at: Date.now(), size: at + bytes.length });
+    this.#store.setComing(blob, { at: Date.now(), size: at + bytes.length, key });
     return true;
   }
 
@@ -96,22 +98,27 @@ export class Files {
     if (!this.#store.has(key)) return gone();
     const bytes = new Uint8Array(await request.arrayBuffer());
     if (!bytes.length) return refuse(400, "empty", "That file is empty.");
-    if (bytes.length > MAX_BYTES) return refuse(413, "too-big", `A file is at most ${MAX_BYTES >> 20} MB.`);
+    const tooBig = () => refuse(413, "too-big", `A file is at most ${MAX_BYTES >> 20} MB.`);
+    if (bytes.length > MAX_BYTES) return tooBig();
+    const before = Number(q.get("at") ?? 0);
+    const size = Number(q.get("of") ?? bytes.length);
+    if (!Number.isSafeInteger(before) || before < 0 || !Number.isSafeInteger(size) || before + bytes.length > size) return refuse(400, "bad-part", "at is how many bytes went before, and of how many the file has.");
+    if (size > MAX_BYTES) return tooBig();
     const held = this.#store.holderOf(id);
-    if (held) return held.candidate.key === key && held.file.size === bytes.length ? Response.json({ attachment: id, size: bytes.length }) : refuse(409, "taken", "There is another file by this id.");
+    if (held) return held.candidate.key === key && held.file.size === size ? Response.json({ attachment: id, size }) : refuse(409, "taken", "There is another file by this id.");
     if (this.#writing.has(id)) return refuse(409, "busy", "This file is still on its way.");
     this.#writing.add(id);
     try {
-      await this.#swept;
-      // Cut off on the way, its bytes are nobody's: the next sweep takes them.
-      this.#store.toDrop(id);
-      for (let at = 0; at < bytes.length; at += PART) await blobs.put(id, bytes.subarray(at, at + PART), at ? { append: true } : {});
+      if (!(await this.take(id, bytes, before, key))) return refuse(409, "gap", "That part doesn't go on from the ones before it. Start again with at=0.");
+      const here = this.#store.has(key);
+      if (here && before + bytes.length < size) return Response.json({ attachment: id, size: before + bytes.length });
+      if (here) this.#store.update(key, { files: [{ name, ...(type && { type }), size, attachment: id }] }, "auto");
       // Removed meanwhile, with what was theirs.
-      if (!this.#store.has(key)) return gone();
-      this.#store.update(key, { files: [{ name, ...(type && { type }), size: bytes.length, attachment: id }] }, "auto");
-      this.#store.dropped(id);
+      else this.#store.toDrop(id);
+      this.#store.setComing(id, undefined);
+      if (!here) return gone();
       changed(key);
-      return Response.json({ attachment: id, size: bytes.length });
+      return Response.json({ attachment: id, size });
     } finally {
       this.#writing.delete(id);
       await this.sweep();
@@ -126,7 +133,7 @@ export class Files {
     await null;
     const blobs = this.#blobs();
     for (const { blob, at } of this.#store.allComing()) {
-      if (Date.now() - at < IMPORT_MS) continue;
+      if (Date.now() - at < COMING_MS) continue;
       this.#store.setComing(blob, undefined);
       this.#store.toDrop(blob);
     }

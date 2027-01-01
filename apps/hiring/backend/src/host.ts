@@ -7,18 +7,18 @@
 //             moved   a candidate came to another stage
 //
 // Who did something is told by the door it came in through, never by what it says: a command is a person's, a tool an
-// agent's. Nothing here sends anything to a candidate. No event has a word in it that somebody wrote.
+// agent's. What the owner decided elsewhere, a host of theirs says by a door of its own (decided). Nothing here sends anything to a candidate. No event has a word in it that somebody wrote.
 import { resource } from "@assistant-ui/tap";
 import { canWrite, statewireFile, type AltoClaims, type FileEvents, type Sql } from "@alto-os/sdk/statewire";
 import { useEffect, useState } from "react";
 import { StatewireReject, useStatewireCommands, useStatewireState, type StatewireHost } from "statewire/host";
 import { useMcpEvent, useMcpServer } from "statewire/mcp";
 import type { HiringGithub } from "../../shared/github";
-import { HIRING_ASKS, HIRING_LEVELS, isStage, MAX_URL, OPEN_STAGES, STAGE_IDS, type Candidate, type HiringAsk, type HiringProfile, type HiringRole, type HiringSettings, type HiringStage, type Listed } from "../../shared/hiring";
+import { HIRING_ASKS, HIRING_LEVELS, isStage, MAX_URL, OPEN_STAGES, STAGE_IDS, type Candidate, type HiringActor, type HiringAsk, type HiringMessage, type HiringProfile, type HiringRole, type HiringSettings, type HiringStage, type Listed } from "../../shared/hiring";
 import type { Atomic } from "../../../shared/statewire-app";
 import { wholeCommands } from "../../../shared/whole-commands";
 import type { Files } from "./files";
-import { held, UTC_DATE, UTC_TIME } from "./held";
+import { held, UTC_DATE, UTC_TIME, wrong } from "./held";
 import type { CandidateInput, Store } from "./store";
 
 export type State = { candidates: Listed[]; roles: HiringRole[]; rolesSync?: { at: string; error?: string }; settings: HiringSettings };
@@ -69,6 +69,7 @@ export const list = <I>(items: I, maxItems: number, description?: string) => ({ 
 const KEY = text(320, "Whom: HC-7, or their address or exact name.");
 const OUTBOX = { type: "string", maxLength: 40, pattern: "^[A-Z]+-\\d+$", description: "The item's name there, as OB-12." } as const;
 const STAGE = { type: "string", enum: STAGE_IDS } as const;
+const HAPPENED = time("When it was, now unless it says.");
 const ONE = object({ key: KEY }, "key");
 
 export const FIELDS = {
@@ -196,7 +197,7 @@ const HiringHost = resource(({ file }: { file: HiringFile }) => {
     stage(key: string, stage: HiringStage, from?: HiringStage) {
       mayWrite(this.caller);
       if (!isStage(stage)) throw no("There is no such stage.", "invalid");
-      change(this.caller, key, "person", () => store.stage(key, stage, "person", from));
+      change(this.caller, key, "person", () => store.stage(key, stage, "person", { from }));
     },
     askScreen(key: string) {
       mayWrite(this.caller);
@@ -225,9 +226,9 @@ const HiringHost = resource(({ file }: { file: HiringFile }) => {
 
   // The tools' own commands: the page isn't offered them.
   const agents = wholeCommands(file, ctl, {
-    add(input: CandidateInput, auto: boolean) {
+    add(input: CandidateInput, by: HiringActor, is: { key?: string; at?: string }) {
       if (input.files?.some((f) => f.attachment)) throw no("Add them first: then PUT /files/<attachment>?key= puts a file on them.", "invalid");
-      const { candidate, created } = store.add(input, auto ? "auto" : "agent");
+      const { candidate, created } = store.add(input, by, is);
       return { candidate: change(this.caller, candidate.key, "agent", () => candidate), created };
     },
     write(key: string, to: (key: string) => Candidate) {
@@ -240,8 +241,8 @@ const HiringHost = resource(({ file }: { file: HiringFile }) => {
       void file.files.sweep();
       return removed;
     },
-    roles(found: Parameters<Store["setRoles"]>[0], error?: string) {
-      const done = store.setRoles(found, error);
+    roles(found: Parameters<Store["setRoles"]>[0], error?: string, at?: string) {
+      const done = store.setRoles(found, error, at);
       state.roles = store.roles();
       state.rolesSync = store.rolesSync();
       return done;
@@ -288,9 +289,9 @@ const HiringHost = resource(({ file }: { file: HiringFile }) => {
       }),
       add: held({
         description: "Adds a candidate, or brings the one by the same mail, chat or address up to date. Answers their key, and whether they are new.",
-        parameters: object({ ...FIELDS, auto: { type: "boolean", description: "True for an application that came in by itself: it then never changes what somebody filled in." } }),
-        execute: ({ auto, ...input }, { caller }) => {
-          const { candidate, created } = as(caller, "add", input as CandidateInput, auto === true);
+        parameters: object({ ...FIELDS, by: { type: "string", enum: ["agent", "auto"], description: "auto for an application that came in by itself: it then never changes what somebody filled in." }, at: HAPPENED, key: { type: "string", maxLength: 12, pattern: "^HC-[1-9]\\d{0,8}$", description: "Their number, only where they are counted elsewhere: that one is brought up to date, or added, and then it has to be above all numbers given so far. Where somebody else has it, nothing is done." } }),
+        execute: ({ by = "agent", at, key, ...input }, { caller }) => {
+          const { candidate, created } = as(caller, "add", input as CandidateInput, by as HiringActor, { key, at });
           return { ...short(candidate), created };
         },
       }),
@@ -304,20 +305,20 @@ const HiringHost = resource(({ file }: { file: HiringFile }) => {
             return store.update(at, input as CandidateInput, "agent");
           }),
       }),
-      replied: held({
-        description: "Keeps a message that the person sent them elsewhere, in their history. It sends nothing.",
-        parameters: object({ key: KEY, text: text(20_000), at: time("When it went, now unless it says."), subject: text(300), mailId: text(500), link: url() }, "key", "text"),
-        execute: ({ key, text: words, ...rest }, { caller }) => write(caller, key, (at) => store.replied(at, words, rest)),
+      message: held({
+        description: "Keeps one more message in their history: one of theirs, or one that the person sent them elsewhere. It sends nothing. All of a mail takes the place of its first words: the same mailId and time. Their pages in it: give them with update.",
+        parameters: object({ key: KEY, from: { type: "string", enum: ["candidate", "person"] }, text: text(20_000), at: time("When it went, now unless it says."), subject: text(300), mailId: text(500), link: url() }, "key", "from", "text"),
+        execute: ({ key, from, text: words, ...rest }, { caller }) => write(caller, key, (at) => store.message(at, from as HiringMessage["from"], words, rest)),
       }),
       summary: held({
         description: "Saves your screening note, in place of the one before: who they are, the signal, the fit. Plain text. A new candidate is screened then.",
-        parameters: object({ key: KEY, text: text(4000) }, "key", "text"),
-        execute: ({ key, text: note }, { caller }) => write(caller, key, (at) => store.summary(at, note, "agent")),
+        parameters: object({ key: KEY, text: text(4000), at: HAPPENED }, "key", "text"),
+        execute: ({ key, text: note, at: when }, { caller }) => write(caller, key, (at) => store.summary(at, note, "agent", when)),
       }),
       profile: held({
         description: "Saves who they are at a glance, as you read it in what they sent, in place of the one before. Leave out what isn't there: never guess.",
-        parameters: object({ key: KEY, profile: PROFILE }, "key", "profile"),
-        execute: ({ key, profile }, { caller }) => write(caller, key, (at) => store.setProfile(at, profile as Omit<HiringProfile, "at">)),
+        parameters: object({ key: KEY, profile: PROFILE, at: HAPPENED }, "key", "profile"),
+        execute: ({ key, profile, at: when }, { caller }) => write(caller, key, (at) => store.setProfile(at, profile as Omit<HiringProfile, "at">, when)),
       }),
       github: held({
         description: "Saves their GitHub as you found it. `login` null: none was found. `how`: named by them, or found by their email. `maybe`: accounts of which only the name fits, each with why.",
@@ -326,22 +327,22 @@ const HiringHost = resource(({ file }: { file: HiringFile }) => {
       }),
       stage: held({
         description: "Moves a candidate to a stage.",
-        parameters: object({ key: KEY, stage: STAGE }, "key", "stage"),
+        parameters: object({ key: KEY, stage: STAGE, at: time("When it was, now unless it says: a move since then stays.") }, "key", "stage"),
         annotations: { idempotentHint: true },
-        execute: ({ key, stage }, { caller }) => write(caller, key, (at) => store.stage(at, stage as HiringStage, "agent")),
+        execute: ({ key, stage, at: when }, { caller }) => write(caller, key, (at) => store.stage(at, stage as HiringStage, "agent", { at: when })),
       }),
       rejected: held({
         description: "Says that a rejection for them is in the Outbox, where the person approves it. They move to rejected once it is sent (sent).",
-        parameters: object({ key: KEY, outbox: OUTBOX }, "key", "outbox"),
+        parameters: object({ key: KEY, outbox: OUTBOX, at: HAPPENED }, "key", "outbox"),
         annotations: { idempotentHint: true },
-        execute: ({ key, outbox }, { caller }) => write(caller, key, (at) => store.rejected(at, outbox)),
+        execute: ({ key, outbox, at: when }, { caller }) => write(caller, key, (at) => store.rejected(at, outbox, when)),
       }),
       invited: held({
         description: "Says that the person's invite is in the Outbox. They move to interviewing once it is sent (sent). `rejection`: one of theirs still waits there, and has to be withdrawn.",
-        parameters: object({ key: KEY, outbox: OUTBOX }, "key", "outbox"),
+        parameters: object({ key: KEY, outbox: OUTBOX, at: HAPPENED }, "key", "outbox"),
         annotations: { idempotentHint: true },
-        execute: ({ key, outbox }, { caller }) => {
-          const c = as(caller, "write", key, (at) => store.invited(at, outbox));
+        execute: ({ key, outbox, at: when }, { caller }) => {
+          const c = as(caller, "write", key, (at) => store.invited(at, outbox, when));
           return { ...short(c), ...(c.rejection?.outbox && !c.rejection.sentAt && { rejection: c.rejection.outbox }) };
         },
       }),
@@ -371,10 +372,10 @@ const HiringHost = resource(({ file }: { file: HiringFile }) => {
       }),
       roles: held({
         description: "Saves the open roles as the job pages list them now, all of them: one that is left out is closed. Without `roles`, they stay, and `error` says why they couldn't be read.",
-        parameters: object({ roles: list(object({ ...ROLE }, "id", "title", "url", "summary"), 100), error: text(300) }),
-        execute: ({ roles: found, error }, { caller }) => {
+        parameters: object({ roles: list(object({ ...ROLE }, "id", "title", "url", "summary"), 100), error: text(300), at: time("When they were read, now unless it says.") }),
+        execute: ({ roles: found, error, at }, { caller }) => {
           if (!found && !error) throw no("Give the roles, or the error.", "invalid");
-          return as(caller, "roles", found as Parameters<Store["setRoles"]>[0], error);
+          return as(caller, "roles", found as Parameters<Store["setRoles"]>[0], error, at);
         },
       }),
       settings: held({
@@ -388,5 +389,20 @@ const HiringHost = resource(({ file }: { file: HiringFile }) => {
   });
   return { state, commands, mcp };
 });
+
+const DECIDED = object({ key: { type: "string", pattern: "^HC-\\d+$" }, stage: STAGE, at: time("") }, "key", "stage", "at");
+/** POST /decided { key, stage, at }: the owner moved somebody, then and elsewhere; a move since then stays. */
+export async function decided(request: Request, { store, events, changed }: HiringFile): Promise<Response> {
+  const body = (await request.json().catch(() => null)) as { key: string; stage: HiringStage; at: string } | null;
+  const why = request.method === "POST" ? wrong(DECIDED, body, "input") : "POST it";
+  if (why) return Response.json({ error: "invalid", message: `Nothing was done: ${why}.` }, { status: 400 });
+  const { key, stage, at } = body!;
+  if (!store.has(key)) return Response.json({ error: "not-found", message: "That candidate isn't in this file." }, { status: 404 });
+  const was = store.get(key).stage;
+  const c = store.stage(key, stage, "person", { at });
+  changed(key);
+  if (c.stage !== was) events.emit("moved", { key, stage: c.stage, by: "person" }, undefined, { tool: "show", args: { key } });
+  return Response.json({ stage: c.stage, at: c.stageAt });
+}
 
 export const hiringHost = (file: HiringFile, env: unknown, sql: Sql): ((request: Request) => Promise<Response>) => statewireFile(() => HiringHost({ file }), env, sql);

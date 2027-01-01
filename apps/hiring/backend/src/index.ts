@@ -4,12 +4,13 @@
 //   /mcp     agents
 //   /files/  the files candidates sent
 //   /export, /import   all of it, for its owner in person (whole.ts)
+//   /decided           a stage its owner in person moved somebody to elsewhere, as a host of theirs says it (host.ts)
 //
 // Applicants' names, addresses and words are in here, so all of them are the owner's and editors' alone: a viewer gets nothing.
 import { canWrite, fileEvents } from "@alto-os/sdk/statewire";
 import { statewireApp } from "../../../shared/statewire-app";
 import { Files, type Blobs } from "./files";
-import { hiringHost, type HiringFile } from "./host";
+import { decided, hiringHost, type HiringFile } from "./host";
 import { Store } from "./store";
 import { exported, imported } from "./whole";
 
@@ -48,6 +49,7 @@ export const Hiring = statewireApp(
         if (!byOwner(env, request)) return refuse("owner-only", "Only the file's owner takes all of it out or brings it in, and no agent for them.");
         return pathname === "/export" ? exported(request, kept.store) : imported(request, file);
       }
+      if (pathname === "/decided") return byOwner(env, request) ? decided(request, file) : refuse("owner-only", "Only the file's owner says what they decided, and no agent for them.");
       if (pathname !== "/mcp" && !fromPage(env, request)) return refuse("page-only", "Only the app's page comes in here. Agents use the file's MCP server (/mcp).");
       return serve(request);
     };

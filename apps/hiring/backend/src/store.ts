@@ -55,8 +55,8 @@ export type CandidateInput = {
   conversation?: string;
 };
 
-/** `at`: when the last of it came, in ms. */
-type Coming = { at: number; size: number };
+/** `at`: when the last of it came, in ms. `key`: whose file it will be. */
+type Coming = { at: number; size: number; key?: string };
 
 /** What a file has beside its candidates, as /export answers it and an import takes it (whole.ts). `hiring`: of which form the export is. */
 export type Head = { hiring: 1; roles: HiringRole[]; rolesSync?: { at: string; error?: string }; rolesAsked?: string; settings: HiringSettings; lastKey: number };
@@ -85,7 +85,15 @@ function without(refused: Candidate["refused"], ...asks: HiringAsk[]): Candidate
 /** The invite they wrote, kept until one is sent. */
 const keepWords = (asked: Candidate["inviteAsked"]) => asked && { inviteWords: { ...(asked.subject && { subject: asked.subject }), text: asked.text } };
 
+/** When something was that is told now: now, unless they say. A clock that is ahead says now too, or all that comes after would be older. */
+const then = (at?: string) => (at !== undefined && Date.parse(at) < Date.now() ? at : new Date().toISOString());
+/** Told later, and something newer is here already: that stays. */
+const older = (at: string, is: { at: string } | undefined) => !!is && Date.parse(at) < Date.parse(is.at);
+
 function addMessage(list: readonly HiringMessage[], m: HiringMessage): HiringMessage[] {
+  // A mail's first words come before all of it: the longer of the two is the message.
+  const first = m.mailId ? list.find((x) => x.mailId === m.mailId && x.at === m.at && x.from === m.from) : undefined;
+  if (first) return first.text.length >= m.text.length ? [...list] : list.map((x) => (x === first ? { ...x, ...m } : x));
   if (list.some((x) => x.at === m.at && x.from === m.from && x.text === m.text)) return [...list];
   return [...list, m].sort((a, b) => a.at.localeCompare(b.at)).slice(-MAX_MESSAGES);
 }
@@ -196,9 +204,11 @@ export class Store {
     return c;
   }
 
-  /** The next one: never one given before, a removed candidate's neither. */
-  #nextKey() {
-    const n = (this.#meta<number>("lastKey") ?? 0) + 1;
+  /** The next one, or `given` by who counts them elsewhere: never one given before, a removed candidate's neither. */
+  #nextKey(given?: string) {
+    const last = this.#meta<number>("lastKey") ?? 0;
+    const n = given === undefined ? last + 1 : Number(given.slice("HC-".length));
+    if (n <= last) throw no(`${given} isn't free: the last number given is ${last}.`, "taken");
     this.#setMeta("lastKey", n);
     return `HC-${n}`;
   }
@@ -232,21 +242,23 @@ export class Store {
     return hit.id;
   }
 
-  /** Adds a candidate, or, where the same mail, chat or address is here, brings that one up to date. */
-  add(sent: CandidateInput, by: HiringActor): { candidate: Candidate; created: boolean } {
+  /** Adds a candidate, or, where the same mail, chat or address is here, brings that one up to date. `key`: their number elsewhere. Somebody else who has it here stays as they are. */
+  add(sent: CandidateInput, by: HiringActor, { key, at: when }: { key?: string; at?: string } = {}): { candidate: Candidate; created: boolean } {
+    const at = then(when);
     const input = { ...bounded(sent, this.#ours()), role: this.#role(sent.role) };
     const name = clean(input.name, 120);
-    const at = new Date().toISOString();
-    const was = this.#known(input);
+    const was = key === undefined ? this.#known(input) : this.has(key) ? this.get(key) : undefined;
+    const same = (a: string | undefined, b: string | undefined) => a !== undefined && a === b;
+    if (key && was && !(same(when, was.createdAt) || same(input.mailId, was.mailId) || same(input.chatId, was.chatId) || same(norm(input.email), norm(was.email)))) throw no(`${key} is somebody else here.`, "taken");
     const message = this.#message(input, at);
     if (was) {
-      const c = this.#patched(was, input, by);
+      const c = this.#patched(was, input, by, at);
       if (message) c.messages = addMessage(c.messages, message);
       return { candidate: this.#save(c), created: false };
     }
     if (!name && !norm(input.email)) throw no("A candidate needs a name or an address.", "invalid");
     const c: Candidate = {
-      key: this.#nextKey(),
+      key: this.#nextKey(key),
       name,
       ...(norm(input.email) && { email: norm(input.email) }),
       ...(input.contact && { contact: clean(input.contact, 200) }),
@@ -279,7 +291,7 @@ export class Store {
   }
 
   /** What came in by itself ("auto") fills in what isn't known, and never changes what somebody said. */
-  #patched(was: Candidate, input: CandidateInput, by: HiringActor): Candidate {
+  #patched(was: Candidate, input: CandidateInput, by: HiringActor, at: string): Candidate {
     const c: Candidate = { ...was };
     const said = by !== "auto";
     if (input.name?.trim() && said) c.name = clean(input.name, 120);
@@ -303,46 +315,50 @@ export class Store {
     if (input.files?.length) c.files = mergeFiles(c.files, input.files);
     if (input.conversation !== undefined && (said || !c.conversation)) c.conversation = input.conversation || undefined;
     if (input.notes !== undefined && (said || !c.notes)) c.notes = input.notes || undefined;
-    const at = new Date().toISOString();
-    if (input.summary?.trim() && (said || !c.summary)) Object.assign(c, { summary: { text: input.summary.trim(), by, at }, refused: without(c.refused, "screen") });
-    if (input.stage && said && input.stage !== c.stage) Object.assign(c, { stage: input.stage, stageAt: at, stageBy: by });
+    if (input.summary?.trim() && (said || !c.summary) && !older(at, c.summary)) Object.assign(c, { summary: { text: input.summary.trim(), by, at }, refused: without(c.refused, "screen") });
+    if (input.stage && said && input.stage !== c.stage && !older(at, { at: c.stageAt })) Object.assign(c, { stage: input.stage, stageAt: at, stageBy: by });
     return c;
   }
 
   update(key: string, sent: CandidateInput, by: HiringActor): Candidate {
     const input = { ...bounded(sent, this.#ours()), role: this.#role(sent.role) };
-    const c = this.#patched(this.get(key), input, by);
-    const message = this.#message(input, new Date().toISOString());
+    const at = new Date().toISOString();
+    const c = this.#patched(this.get(key), input, by, at);
+    const message = this.#message(input, at);
     if (message) c.messages = addMessage(c.messages, message);
     return this.#save(c);
   }
 
-  /** A reply to them, which somebody sent elsewhere. */
-  replied(key: string, text: string, { at = new Date().toISOString(), ...rest }: Partial<Pick<HiringMessage, "at" | "subject" | "mailId" | "link">>): Candidate {
+  /** One more message between them, and nothing else of them changes. */
+  message(key: string, from: HiringMessage["from"], text: string, { at = new Date().toISOString(), ...rest }: Partial<Pick<HiringMessage, "at" | "subject" | "mailId" | "link">>): Candidate {
     const c = this.get(key);
-    return this.#save({ ...c, messages: addMessage(c.messages, { at, from: "person", text, ...rest }) });
+    return this.#save({ ...c, messages: addMessage(c.messages, { at, from, text, ...rest }) });
   }
 
-  /** `from`: where they have to be for it, so that an Undo takes back its own move and nobody else's. */
-  stage(key: string, stage: HiringStage, by: HiringActor, from?: HiringStage): Candidate {
+  /** `from`: where they have to be for it, so that an Undo takes back its own move and nobody else's. `at`: when it was, told later: a move since then stays. */
+  stage(key: string, stage: HiringStage, by: HiringActor, { from, at }: { from?: HiringStage; at?: string } = {}): Candidate {
     const c = this.get(key);
-    if (c.stage === stage) return c;
+    if (at === undefined ? c.stage === stage : older(at, { at: c.stageAt })) return c;
     if (from !== undefined && c.stage !== from) throw no("Somebody has moved them since", "moved");
-    return this.#save({ ...c, stage, stageAt: new Date().toISOString(), stageBy: by });
+    return this.#save({ ...c, stage, stageAt: then(at), stageBy: by });
   }
 
-  /** A note lands: a New candidate is screened now, and the request for one is done. */
-  summary(key: string, text: string, by: HiringActor): Candidate {
+  /** A note lands: a New candidate is screened now, and the request for one is done, unless it is newer than the note. */
+  summary(key: string, text: string, by: HiringActor, when?: string): Candidate {
     if (!text.trim()) throw no("The note is empty.", "empty");
-    const at = new Date().toISOString();
+    const at = then(when);
     const c = this.get(key);
-    return this.#save({ ...c, summary: { text: text.trim(), by, at }, screenRequestedAt: undefined, refused: without(c.refused, "screen"), ...(c.stage === "new" && { stage: "screened", stageAt: at, stageBy: by }) });
+    if (older(at, c.summary)) return c;
+    const asked = c.screenRequestedAt && Date.parse(c.screenRequestedAt) > Date.parse(at) ? c.screenRequestedAt : undefined;
+    return this.#save({ ...c, summary: { text: text.trim(), by, at }, screenRequestedAt: asked, refused: without(c.refused, "screen"), ...(c.stage === "new" && { stage: "screened", stageAt: at, stageBy: by }) });
   }
 
   /** A location they had none for is filled in from it. */
-  setProfile(key: string, profile: Omit<HiringProfile, "at">): Candidate {
+  setProfile(key: string, profile: Omit<HiringProfile, "at">, when?: string): Candidate {
+    const at = then(when);
     const c = this.get(key);
-    return this.#save({ ...c, profile: { ...profile, at: new Date().toISOString() }, ...(!c.location && profile.location && { location: profile.location }) });
+    if (older(at, c.profile)) return c;
+    return this.#save({ ...c, profile: { ...profile, at }, ...(!c.location && profile.location && { location: profile.location }) });
   }
 
   setGithub(key: string, found: HiringGithub): Candidate {
@@ -356,8 +372,9 @@ export class Store {
   }
 
   /** The roles as the job pages list them now: one that isn't listed any more is closed, and kept. With an `error` and no roles, they stay as they were. */
-  setRoles(listed: Omit<HiringRole, "open" | "firstSeenAt" | "syncedAt">[] | undefined, error?: string) {
-    const at = new Date().toISOString();
+  setRoles(listed: Omit<HiringRole, "open" | "firstSeenAt" | "syncedAt">[] | undefined, error?: string, when?: string) {
+    const at = then(when);
+    if (older(at, this.rolesSync())) return { added: [], closed: [] };
     const before = new Map(this.roles().map((r) => [r.id, r]));
     for (const r of listed ?? [])
       this.#sql(`INSERT INTO hiring_roles (id, data, open, first_at) VALUES (?, ?, 1, ?) ON CONFLICT (id) DO UPDATE SET data = excluded.data, open = 1`, r.id, JSON.stringify({ ...r, syncedAt: at }), before.get(r.id)?.firstSeenAt ?? at);
@@ -365,7 +382,8 @@ export class Store {
     const closed = [...before.values()].filter((r) => r.open && !now.has(r.id)).map((r) => r.id);
     for (const id of closed) this.#sql(`UPDATE hiring_roles SET open = 0 WHERE id = ?`, id);
     this.#setMeta("roles", { at, ...(error && { error }) });
-    this.#setMeta("rolesAsked", undefined);
+    const asked = this.rolesAsked();
+    if (asked && !older(at, { at: asked })) this.#setMeta("rolesAsked", undefined);
     return { added: (listed ?? []).filter((r) => !before.get(r.id)?.open).map((r) => r.id), closed };
   }
 
@@ -410,21 +428,21 @@ export class Store {
   // ── The Outbox, as somebody says it ──
 
   /** Their rejection is in the Outbox: they move to Rejected once it is sent. */
-  rejected(key: string, outbox: string): Candidate {
+  rejected(key: string, outbox: string, at?: string): Candidate {
     const { interview, ...rest } = this.get(key);
     const was = rest.rejection;
     if (was?.outbox === outbox) return this.get(key);
     if (rest.inviteAsked) throw no(`The person wants them invited since. Withdraw ${outbox}.`, "changed");
     // An item taken for an invite that is their rejection: that record goes.
-    return this.#save({ ...rest, refused: without(rest.refused, "reject", "invite"), ...(interview && interview.outbox !== outbox && { interview }), rejection: { ...(was?.requestedAt && { requestedAt: was.requestedAt }), outbox, at: new Date().toISOString() } });
+    return this.#save({ ...rest, refused: without(rest.refused, "reject", "invite"), ...(interview && interview.outbox !== outbox && { interview }), rejection: { ...(was?.requestedAt && { requestedAt: was.requestedAt }), outbox, at: then(at) } });
   }
 
   /** Their invite is in the Outbox: they move to Interviewing once it is sent. */
-  invited(key: string, outbox: string): Candidate {
+  invited(key: string, outbox: string, at?: string): Candidate {
     const { inviteAsked, ...c } = this.get(key);
     if (c.interview?.outbox === outbox) return this.get(key);
     if (!inviteAsked && c.rejection?.requestedAt && !c.rejection.outbox) throw no(`The person wants them rejected since. Withdraw ${outbox}.`, "changed");
-    return this.#save({ ...c, ...keepWords(inviteAsked), refused: without(c.refused, "reject", "invite"), interview: { outbox, at: new Date().toISOString() } });
+    return this.#save({ ...c, ...keepWords(inviteAsked), refused: without(c.refused, "reject", "invite"), interview: { outbox, at: then(at) } });
   }
 
   /** An item that was theirs went out. One that is neither their rejection nor their invite moves nobody: a no must never read as a yes. */
@@ -512,6 +530,7 @@ export class Store {
   remove(key: string): string {
     const c = this.get(key);
     for (const f of c.files) if (f.attachment) this.toDrop(f.attachment);
+    for (const { blob, key: whose } of this.allComing()) if (whose === c.key) (this.setComing(blob, undefined), this.toDrop(blob));
     this.#sql(`DELETE FROM hiring_candidates WHERE key = ?`, c.key);
     this.#sql(`DELETE FROM hiring_refs WHERE key = ?`, c.key);
     this.#setMeta(`github:${c.key}`, undefined);
