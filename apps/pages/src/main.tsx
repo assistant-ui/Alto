@@ -107,7 +107,7 @@ import { useMarquee } from "alto-ui/marquee";
 import { keepScroll } from "alto-ui/places";
 import { newFile } from "alto-ui/new-file";
 import { saveName } from "alto-ui/save-name";
-import { Sending } from "alto-ui/on-page-away";
+import { onPageBack, Sending } from "alto-ui/on-page-away";
 import { oneLine } from "alto-ui/one-line";
 import { useTemplateAsked } from "alto-ui/templates";
 import { useMinute } from "alto-ui/use-minute";
@@ -582,6 +582,11 @@ function MoveParents({ rows, page, move }: { rows: Row[]; page: Listed; move: (p
 function PageList({ here, onMake, onChange, say }: { here: string; onMake: (edit: Edit) => void; onChange: (actor: string, edit: Edit) => Promise<unknown>; say: (text: string, problem?: boolean) => void }) {
   const { pages, rows, failed, reload } = usePages();
   useEffect(reload, [reload]);
+  useEffect(() => onPageBack(lists.refresh), []);
+  // Even adding at the end moves every row up on a phone, where the sheet grows from the bottom.
+  const [pressed, setPressed] = useState<Row[]>();
+  const release = () => setPressed(undefined);
+  if (pressed && !pages) release();
   if (!pages && failed)
     return (
       <div className="alone page-list-none" role="alert">
@@ -610,7 +615,16 @@ function PageList({ here, onMake, onChange, say }: { here: string; onMake: (edit
     </Menu>
   );
   const row = (p: Row, depth: number) => (
-    <div key={p.file.address} ref={listRow} data-list-address={p.file.address} style={{ paddingLeft: depth * 16 }}>
+    <div
+      key={p.file.actor ?? p.file.address}
+      ref={listRow}
+      data-list-address={p.file.address}
+      style={{ paddingLeft: depth * 16 }}
+      onPointerDown={() => setPressed(shown)}
+      onPointerUp={release}
+      onPointerCancel={release}
+      onPointerLeave={release}
+    >
       <SidebarItem
         icon={p.icon ? undefined : File01Icon}
         media={p.icon ? <PageMark icon={p.icon} /> : undefined}
@@ -622,7 +636,8 @@ function PageList({ here, onMake, onChange, say }: { here: string; onMake: (edit
       </SidebarItem>
     </div>
   );
-  const pinned = rows.filter((p) => p.top);
+  const shown = pressed ?? rows;
+  const pinned = shown.filter((p) => p.top);
   return (
     <SkeletonReveal
       loading={!pages}
@@ -643,7 +658,7 @@ function PageList({ here, onMake, onChange, say }: { here: string; onMake: (edit
         </SidebarSection>
       )}
       <SidebarSection label="All pages">
-        <div className="page-rows">{rows.map((p) => row(p, p.depth))}</div>
+        <div className="page-rows">{shown.map((p) => row(p, p.depth))}</div>
       </SidebarSection>
     </SkeletonReveal>
   );

@@ -156,6 +156,11 @@ block's words are inline Markdown (`shared/doc.ts` says how).
   If the name after `html grid` exceeds 80 UTF-16 code units,
   Pages stops the Markdown import or plain-text paste and shows which line
   to edit. An emoji can count as more than one unit.
+- **Pages panel.** When you return to the window or tab, the open panel
+  picks up pages renamed, added or deleted elsewhere. New pages appear
+  last under their parent. Reopen the panel to sort by recency again.
+  If a changed page hasn't answered yet, **Move under** waits to offer
+  it as a parent.
 - **Subpages and links.** A page can be inside another (its `parent`), and a
   link can go to another of the person's pages (`page:<file id>`). Markdown
   links can have balanced parentheses in the address, as in

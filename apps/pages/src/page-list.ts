@@ -17,10 +17,10 @@ export const lists = (() => {
   let pending: Promise<Listed[]> | undefined;
   /** The pages still to be asked what they are, by their files: every one while it is undefined. What a dropped read didn't hear, the next asks. */
   let due: Set<string> | undefined;
-  /** Whether the read under way started as one of every page, not as the one after an edit. */
+  /** Whether the read under way started as one of every page. */
   let everyone = false;
   let moving = new Set<string>();
-  /** A list was asked for, and what it brought went with a sign-out: it is read again once somebody is there. */
+  /** If anyone requested the list, read it again when the next account is known. */
   let asked = false;
   let lost = false;
   const showing = new Set<() => void>();
@@ -35,9 +35,17 @@ export const lists = (() => {
     due = undefined;
     read();
   };
-  /** Lists the files, and asks the pages that are due and those no list has had. */
-  const read = () => {
+  /** Keep the rows in place on return, with new ones last. The next normal read sorts by recency again. */
+  const refresh = () => {
+    finishFrame?.();
+    everyone = false;
+    const shown = now.order ?? now.pages;
+    read(shown && new Map(shown.map((p, i) => [p.file.actor ?? p.file.address, i])));
+  };
+  /** Lists the files, and asks the pages that are due, new or changed. */
+  const read = (places?: Map<string, number>) => {
     asked = true;
+    if (lost && !own.who()) return;
     const answers = new Map<string, Listed>();
     const publish = () => {
       if (pending !== reading || !now.pages || !answers.size) return;
@@ -60,16 +68,24 @@ export const lists = (() => {
       (files) => {
         if (pending !== reading) return;
         due = new Set(files.flatMap((p) => (p.byName === "waiting" ? [p.file.actor!] : [])));
-        const pages = asLast(files, now.pages);
+        const pages = asLast(files, now.pages, places);
         // Read again before the last read was done, as an edit has it: the rows stay where they are held.
         const held = new Map(now.order?.map((p) => [p.file.actor, p]));
-        const order = now.order ? inOrder(files.map((p) => ({ ...((p.file.actor && held.get(p.file.actor)) || p), file: p.file }))) : pages;
+        const order = now.order
+          ? inOrder(
+              files.map((p) => ({
+                ...((p.file.actor && held.get(p.file.actor)) || p),
+                file: p.file,
+              })),
+              places,
+            )
+          : pages;
         show({ pages, order });
         return pages;
       },
       (page) => {
         if (pending !== reading) return;
-        due?.delete(page.file.actor!);
+        if (!page.byName) due?.delete(page.file.actor!);
         answers.set(page.file.actor!, page);
         frame.soon();
       },
@@ -81,7 +97,7 @@ export const lists = (() => {
         pending = undefined;
         frame.stop();
         finishFrame = undefined;
-        const pages = asLast(asked, now.pages);
+        const pages = asLast(asked, now.pages, places);
         own.keep(LISTED, pages);
         show({ pages });
       },
@@ -129,14 +145,14 @@ export const lists = (() => {
       pending = undefined;
       due = undefined;
       moving = new Set();
-      lost = asked;
+      lost = true;
       finishFrame?.();
       finishFrame = undefined;
       show({});
     },
     known(before, had) {
       // Each time: after a sign-out nobody is there first, and then who signs in.
-      if (lost) changed();
+      if (lost && asked) changed();
       // Read already, before it was known whose it is: that is the later one, with a page that couldn't be asked as they had it before.
       if (had.has(LISTED)) {
         const read = had.get(LISTED) as Listed[];
@@ -157,27 +173,48 @@ export const lists = (() => {
   } catch {
     // Storage blocked: nothing was kept.
   }
-  return { now: () => now, on: (fn: () => void) => (showing.add(fn), () => void showing.delete(fn)), reload, update };
+  return {
+    now: () => now,
+    on: (fn: () => void) => (showing.add(fn), () => void showing.delete(fn)),
+    reload,
+    refresh,
+    update,
+  };
 })();
 /** A list as it is kept: each page with its file. */
 const whole = (list: unknown): list is Listed[] => Array.isArray(list) && list.every((p) => typeof p?.file?.address === "string");
 /** A page's row after an edit the page took. */
 const edited = (p: Listed, edit: Pick<Edit, "parent" | "pinned">): Listed => ({ ...p, ...edit, ...(p.byName && { said: { ...p.said, ...edit } }) });
+const unchanged = (a: Listed["file"], b: Listed["file"]) =>
+  a.name === b.name && a.updatedAt === b.updatedAt;
 /**
- * A read's pages in a list's order, the early names too: pinned first, then the one opened or changed last. One that couldn't be asked is as
- * `last` had it, with its file as it is now: a slow page keeps its icon, its pin and its place. Only one no list has had yet is
- * by its file's name, and stays one that wasn't asked. It keeps what an edit said of it.
+ * Keep the last icon and pin while a page answers. An unchanged page keeps its title too, and what an edit said of it.
+ * On return, `places` holds the order the person saw. Otherwise pins come first, then the page opened or changed last.
  */
-function asLast(read: Listed[], last: Listed[] | undefined): Listed[] {
+function asLast(
+  read: Listed[],
+  last: Listed[] | undefined,
+  places?: Map<string, number>,
+): Listed[] {
   const had = new Map(last?.map((l) => [l.file.actor, l]));
   const pages = read.map((p): Listed => {
     const was = p.byName ? had.get(p.file.actor) : undefined;
     if (!was) return p;
-    return edited({ ...(was.byName ? p : was), file: p.file }, { ...was.said, ...p.said });
+    // A changed page may now be under the one being moved. Keep its place but leave it disabled as a parent.
+    if (!unchanged(was.file, p.file))
+      return { ...p, icon: was.icon, pinned: was.pinned, parent: was.parent };
+    return edited(
+      { ...was, file: p.file, ...(was.byName && { byName: p.byName }) },
+      { ...was.said, ...p.said },
+    );
   });
-  return inOrder(pages);
+  return inOrder(pages, places);
 }
-function inOrder(pages: Listed[]): Listed[] {
+function inOrder(pages: Listed[], places?: Map<string, number>): Listed[] {
+  if (places) {
+    const place = (p: Listed) => places.get(p.file.actor ?? p.file.address) ?? places.size;
+    return pages.sort((a, b) => place(a) - place(b));
+  }
   const at = (p: Listed) => p.file.openedAt ?? p.file.updatedAt ?? 0;
   return pages.sort((a, b) => Number(b.pinned) - Number(a.pinned) || at(b) - at(a) || a.title.localeCompare(b.title));
 }
@@ -191,7 +228,15 @@ async function listPages(known: () => Map<string | undefined, Listed>, ready: (n
   const had = known();
   const names = files.map((file): Listed => {
     const was = had.get(file.actor);
-    return was ? { ...was, file } : { file, title: file.name, icon: "", pinned: false, parent: "", ...(file.actor && { byName: "waiting" as const }) };
+    if (was && unchanged(was.file, file)) return { ...was, file };
+    return {
+      file,
+      title: file.name,
+      icon: "",
+      pinned: false,
+      parent: "",
+      ...(file.actor && { byName: "waiting" as const }),
+    };
   });
   const rows = ready(names);
   if (!rows) return [];
