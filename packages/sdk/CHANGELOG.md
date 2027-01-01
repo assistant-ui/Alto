@@ -6,7 +6,7 @@ Versions below 0.0.1 (0.0.50 and down) were published as `@assistant-ui/appos`, 
 0.0.1 still had `appos()`, `withAppOS` (with `AppOSPluginOptions` and `AppOSNextOptions`) and the `appos:` messages,
 `x-appos-*` headers and `/__appos/` paths; 0.0.2 renamed them.
 
-## Unreleased
+## 0.0.20
 
 - An app whose host has nobody signed in says "You aren't signed in to Alto here. Sign in to go on." in the error
   `login_required`, in place of "Sign in to your Alto host first." Your app needs a new build for this.
