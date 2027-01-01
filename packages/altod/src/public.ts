@@ -56,7 +56,8 @@ export interface UnstableOwner {
   name: string;
   /**
    * What answers a file's env.alto.host.call(name, payload), asked once each time the file opens. Undefined: the file has
-   * no env.alto.host. `name` and `payload` are the app's word. The app gets what it returns (JSON); what it throws goes to
+   * no env.alto.host. `name` and `payload` are the app's word, and
+   * nothing says whose call set it off: a viewer's or an agent's can. The app gets what it returns (JSON); what it throws goes to
    * altod's log alone.
    */
   hostCall?: (file: HostedFile) => ((name: string, payload: unknown) => unknown) | undefined;
@@ -70,6 +71,8 @@ export interface UnstableCaller {
   origin?: string;
   /** The owner's agent it is from: 1 to 32 lowercase letters, digits and dashes. The app sees via "cli" and this name. */
   agent?: string;
+  /** "viewer": its page only shows the file (a token's own cap), so it runs as a viewer whatever the request says. */
+  cap?: "viewer";
   /** The program's own call, never one it passes on: the app sees the roles `owner` and `host`. */
   host?: boolean;
 }

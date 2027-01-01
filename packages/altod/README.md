@@ -366,10 +366,13 @@ const response = await altod.unstable_asOwner(new Request(url), { app });
   - `origin`: the web origin your door checked. The app sees it as `Origin`, and in `env.alto.origins`.
   - `agent`: the name of your agent it is from. The app sees `via: "cli"` and that name. An agent reaches a file, its
     `/mcp` too, and can't delete one, make one or move one to a newer build.
+  - `cap: "viewer"`: the call runs as a viewer's, and reaches only a file. Pass it where your token says the page only
+    shows a file, whatever the request says: that page can leave `x-alto-role-cap` out.
   - `host: true`: the call is your program's own. The app sees the roles `owner` and `host`, and may trust it with more
     than its owner's page. Set it only on requests your program makes itself, never on one it passes on.
 - **`hostCall(file)`** is asked each time a file opens. What it returns answers that file's `env.alto.host.call(name,
-  payload)`; without it the file has no `env.alto.host`. Name and payload are the app's word, so check both. What you
+  payload)`; without it the file has no `env.alto.host`. Name and payload are the app's word, so check both. A viewer's
+  or an agent's call can set off a host call too, and altod doesn't say whose it was: never take one as the person's wish. What you
   return goes to the app, and what you throw only to altod's log.
 - The data folder is made at the first start. A folder that belongs to another user id, or that has files and no
   database, is refused. Without the program, `altod passwd` gives the folder a password.
