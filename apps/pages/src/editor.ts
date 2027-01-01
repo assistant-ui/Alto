@@ -179,6 +179,19 @@ function readTable(table: HTMLTableElement) {
   return { node: new TableNode("table", tableText(rows.map((row) => Array.from({ length: wide }, (_, c) => row[c] ?? "")))) };
 }
 
+/**
+ * Code with empty lines as VS Code copies it: a <div> a line and a bare <br> for an empty one, in a monospace
+ * `white-space: pre` <div>. Lexical's own reading adds a line break for each run of those <br>s, so the lines are read here.
+ */
+function readCodeLines(div: HTMLDivElement) {
+  const { fontFamily, whiteSpace } = div.style;
+  const lines = [...div.childNodes];
+  if (!/monospace/i.test(fontFamily) || !whiteSpace.startsWith("pre")) return null;
+  if (!lines.some((line) => line.nodeName === "BR") || !lines.every((line) => line.nodeName === "BR" || (line instanceof HTMLDivElement && [...line.children].every((c) => c.nodeName === "SPAN")))) return null;
+  const text = lines.map((line) => (line.nodeName === "BR" ? "" : line.textContent)).join("\n");
+  return { priority: 2 as const, conversion: () => ({ node: $createCodeNode(), after: () => $inline([{ text, marks: 0 }]) }) };
+}
+
 /** Whether a copy, a cut or a drag is being written to the clipboard. */
 let copying = false;
 /**
@@ -194,6 +207,7 @@ class TableNode extends DecoratorNode<null> {
   }
   static importDOM(): DOMConversionMap<any> {
     return {
+      div: readCodeLines,
       table: () => ({ conversion: readTable }),
       img: (img: HTMLImageElement) => (isInline(img) ? { conversion: () => ({ node: new TableNode("media", img.src) }) } : null),
     };
