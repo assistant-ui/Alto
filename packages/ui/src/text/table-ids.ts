@@ -11,7 +11,7 @@ export type TableIds = { of: string[][]; now: Ids; next: { of: string; now: Ids 
 let made = 0;
 /** An id nothing else on the page has. */
 export const newId = () => ++made;
-const columnsOf = (rows: string[][]) => rows[0]!.map((_, c) => rows.map((row) => row[c]!));
+const columnsOf = (rows: string[][]) => (rows[0] ?? []).map((_, c) => rows.map((row) => row[c]!));
 const lines = (rows: string[][]) => rows.map((row) => JSON.stringify(row));
 
 export const freshIds = (rows: string[][]): Ids => ({ rows: rows.map(newId), columns: (rows[0] ?? []).map(newId) });
@@ -58,15 +58,15 @@ function kept(was: string[], now: string[], ids: number[]): number[] {
 
 /**
  * The ids once the table `was` is `now`, by somebody else's change. Only the texts tell what went where: a row or column
- * that can't be told gets a new id, and what was typed in it can't be undone there any more.
+ * that can't be told gets a new id, and what was typed in it can't be undone there any more. Either table may be empty.
  */
 export function carriedIds(was: string[][], now: string[][], ids: Ids): Ids {
-  if (!was.length || !now.length) return freshIds(now);
   const [rows, columns] = [[lines(was), lines(now)], [lines(columnsOf(was)), lines(columnsOf(now))]] as const;
-  const [tall, wide] = [was.length === now.length, was[0]!.length === now[0]!.length];
+  const [tall, wide] = [was.length === now.length, was[0]?.length === now[0]?.length];
   const byRow = () => ({ rows: kept(...rows, ids.rows), columns: ids.columns });
   const byColumn = () => ({ rows: ids.rows, columns: kept(...columns, ids.columns) });
-  if (!tall || !wide) return wide ? byRow() : tall ? byColumn() : freshIds(now);
+  const told = () => ({ rows: kept(...rows, ids.rows), columns: kept(...columns, ids.columns) });
+  if (!tall || !wide) return wide ? byRow() : tall ? byColumn() : told();
   const cells = now.flat();
   // Words changed in one cell: nothing moves without two that change.
   if (was.flat().filter((cell, i) => cell !== cells[i]).length < 2) return ids;
@@ -77,7 +77,7 @@ export function carriedIds(was: string[][], now: string[][], ids: Ids): Ids {
     const to = movedCell(was, now, { r, c });
     return to?.r === r && to.c === c;
   };
-  return was.every((_, r) => stays(r, 0)) && was[0]!.every((_, c) => stays(0, c)) ? ids : freshIds(now);
+  return was.every((_, r) => stays(r, 0)) && was[0]!.every((_, c) => stays(0, c)) ? ids : told();
 }
 
 /** The ids of `rows` as they are drawn now. `local`: they are so by an action made here (actedRows) or its Undo. */
