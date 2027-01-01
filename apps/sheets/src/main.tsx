@@ -1213,6 +1213,8 @@ function Sheet({ worker }: { worker: LiveWorker }) {
     const edit = editingRef.current;
     const spot = edit && referenceSpot(edit);
     if (edit && spot) {
+      // The formula's own cell, seen beside the bar it is typed in, is none it can read.
+      if (p.r === active.r && p.c === active.c) return;
       point(edit, spot, shift && edit.pointing ? edit.pointing.anchor : p, p);
       pointingDrag.current = true;
       return;
@@ -1237,8 +1239,9 @@ function Sheet({ worker }: { worker: LiveWorker }) {
   function tapCell(p: Pos) {
     const edit = editingRef.current;
     const spot = edit && referenceSpot(edit);
-    if (edit && spot) return point(edit, spot, p, p);
-    if (p.r === active.r && p.c === active.c && !edit && canEdit) return startEdit();
+    const same = p.r === active.r && p.c === active.c;
+    if (edit && spot) return same ? undefined : point(edit, spot, p, p);
+    if (same && !edit && canEdit) return startEdit();
     if (!commit()) return;
     select(p, false, false);
     focusGrid();
