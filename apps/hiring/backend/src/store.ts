@@ -25,7 +25,7 @@ import {
   type HiringStage,
 } from "../../shared/hiring";
 import type { HiringGithub } from "../../shared/github";
-import { afterIt, afterMove, notAhead, spotOf, type Happened, type Spot } from "../../shared/progress";
+import { afterIt, afterMove, bareSecond, notAhead, spotOf, type Happened, type Spot } from "../../shared/progress";
 
 type Query = (query: string, ...bindings: unknown[]) => Record<string, unknown>[];
 
@@ -483,11 +483,7 @@ export class Store {
     if (!asked || (at !== undefined && at !== asked)) return c;
     const off = { screen: { screenRequestedAt: undefined }, reject: { rejection: undefined }, invite: { inviteAsked: undefined, ...keepWords(inviteAsked) }, stop: { stopAt: undefined } }[what];
     const now = new Date().toISOString();
-    const moves = (c.happened ?? []).findLastIndex((h) => h.what === "first" || h.what === "second");
-    const last = c.happened?.[moves];
-    // Somebody has got the second call another way since: a booking, or an invite by hand.
-    const since = c.happened?.slice(moves + 1).some((h) => ["invited", "requested", "booked", "over"].includes(h.what) && !h.unsure);
-    const brought = what === "invite" && last?.what === "second" && last.at === asked && !since;
+    const brought = what === "invite" && bareSecond(c.happened)?.at === asked;
     return this.#save({ ...(brought ? this.#with(c, [{ at: now, what: "first" }], "agent") : c), ...off, refused: { ...c.refused, [what]: { why, at: now } } });
   }
 

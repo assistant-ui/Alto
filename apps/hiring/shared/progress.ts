@@ -81,6 +81,12 @@ export function callOf(happened: readonly Happened[] | undefined): Call {
   }
   return calls[n];
 }
+/** The move to the second call, where nothing of that call stands since: no invite, no time and no call. It can be taken back then. */
+export function bareSecond(happened: readonly Happened[] | undefined): Happened | undefined {
+  const moves = (happened ?? []).findLastIndex((h) => h.what === "first" || h.what === "second");
+  const call = callOf(happened?.slice(moves));
+  return moves < 0 || call.n === 1 || call.invited || call.requested || call.booked || call.over ? undefined : happened![moves];
+}
 /** The round they came to last, when that was the second: an invite from before it was to the first. */
 const secondSince = (happened: readonly Happened[] | undefined) => {
   const last = happened?.findLast((h) => h.what === "first" || h.what === "second");
