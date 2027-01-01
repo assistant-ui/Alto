@@ -282,9 +282,11 @@ export function parsePins(raw: unknown): PinState[] {
   });
 }
 
-/** The pins of each scene, in the registry's order, newest first in each. */
-export function pinsByScene(scenes: Scene[], pins: PinState[]): { scene: Scene; pins: PinState[] }[] {
-  return scenes
+/** The pins of each scene, in the registry's order, newest first in each; then those of scenes it no longer lists, by id. */
+export function pinsByScene(scenes: Scene[], pins: PinState[]): { scene: Pick<Scene, "id" | "title" | "surface">; pins: PinState[] }[] {
+  const listed = new Set(scenes.map((s) => s.id));
+  const gone = [...new Set(pins.map((p) => p.scene))].filter((id) => !listed.has(id));
+  return [...scenes, ...gone.map((id) => ({ id, title: id, surface: "Not on the canvas" }))]
     .map((scene) => ({ scene, pins: pins.filter((p) => p.scene === scene.id).sort((a, b) => (b.at ?? "").localeCompare(a.at ?? "")) }))
     .filter((g) => g.pins.length);
 }

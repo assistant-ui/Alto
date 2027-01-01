@@ -403,6 +403,9 @@ setInterval(() => document.visibilityState === "visible" && pinsController.isPan
 // --- The page
 
 function focusPin(p: PinState) {
+  const gone = "That pin's scene isn't on the canvas now.";
+  if (!current?.registry.scenes.some((s) => s.id === p.scene)) return say(gone);
+  if (status === gone) say("");
   const id = frameId(p.scene, p.device, p.scheme);
   // A pin on a scheme the canvas hides shows both, so its frame is there to go to.
   if (!frames.some((x) => x.id === id) && !schemes.includes(p.scheme)) setSchemes(["light", "dark"]);
