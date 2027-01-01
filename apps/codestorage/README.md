@@ -70,7 +70,8 @@ in 1 MB parts (`backend/sqlfs.ts`), written through isomorphic-git
   contributors); folders with breadcrumbs; files with line numbers,
   highlighting, Raw, Copy and their history; edits, uploads and deletes
   collected as changes, one commit (kept on this device; a commit stops once, naming them,
-  if a commit since changed a path under them). Commits by day, with diffs. Branches.
+  if a commit since changed a path under them). A first commit stops if a push
+  started the repository on another branch. Commits by day, with diffs. Branches.
   Insights: commits over time, contributors, languages (`src/insights.tsx`).
   Clone (the URL with Copy, Make clonable, tokens), Repositories. If a temporary
   error interrupts a background refresh, Repositories keeps both lists as they

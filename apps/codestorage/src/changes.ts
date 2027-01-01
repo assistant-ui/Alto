@@ -387,6 +387,8 @@ export async function commit(at: string, typed?: { name: HTMLInputElement; email
   }
   // As it is at the press: what is typed from here on is for the next one.
   const said = message;
+  const staged = new Map(changes);
+  const on = new Map(bases);
   const by = own.who();
   const words = (sent = new SentWords(oneLine(said)));
   committing = true;
@@ -404,9 +406,7 @@ export async function commit(at: string, typed?: { name: HTMLInputElement; email
       // Not moved (an editor is open on it): the page stays as it is.
       return void (branch === at || (await render()));
     }
-    const staged = new Map(changes);
-    let moved = await movedUnder(tip, staged);
-    const on = new Map(bases);
+    let moved = await movedUnder(tip, staged, on);
     const blobs = new Map(moved.size ? [] : await Promise.all([...staged].map(async ([p, data]) => [p, data && (await blobId(data))] as const)));
     let skip = !!tip && !moved.size && [...blobs].every(([p, blob]) => on.get(p) === blob);
     // Nothing to commit, as far as the page knows: somebody may have taken it back since.
