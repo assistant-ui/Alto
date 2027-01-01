@@ -84,6 +84,8 @@ export function frameAccess({ liveFile, embed, onAccess, onRestart, startNow, po
     // The person's role in a LiveWorker, as each answer from it says, or none once one finds them not on
     // it (revoked, or they left elsewhere): the page hears each change (alto.onAccess).
     if (access.liveWorker && (access.role || access.state === "not-member")) heard(access.liveWorker, access.role ?? null);
+    // An app that lets no viewer in says no to the very call that finds the role changed. Nothing is wrong with the file.
+    if (access.state === "refused") return;
     // And the shell says what's wrong over the frame (AppView): signed out, the wrong account, no answer.
     // Only about the file's own LiveWorkers and one it would make (an app that only lists files signed out says nothing); any
     // answer clears signed out and unreachable, and only one from the file's clears not a member and missing, or

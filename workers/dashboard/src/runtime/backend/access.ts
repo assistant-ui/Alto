@@ -17,7 +17,8 @@ export async function aiRefusedSince(did: string, since: string): Promise<string
 export interface Access {
   /** The daily allowance for a guest draft ran out. */
   day?: true;
-  state: "ok" | "signed-out" | "unreachable" | "no-answer" | "not-member" | "missing";
+  /** "refused": the app itself said no to this call, which says nothing of the file but the person's role in it. */
+  state: "ok" | "refused" | "signed-out" | "unreachable" | "no-answer" | "not-member" | "missing";
   liveWorker?: string;
   role?: Role;
   server?: true;
@@ -35,12 +36,12 @@ export async function accessOf(res: Response, path: string): Promise<Access | un
   const server = path.startsWith("/server/");
   const making = /^\/actors\/[^/?]/.test(path);
   const at = (state: Access["state"]): Access => ({ state, ...(liveWorker && { liveWorker }), ...(server && { server: true as const }), ...(making && { making: true as const }) });
-  if (res.ok || res.status === 101) {
-    const role = res.headers.get(ROLE_HEADER);
-    return isRole(role) && liveWorker ? { ...at("ok"), role } : at("ok");
-  }
+  const role = res.headers.get(ROLE_HEADER);
+  const inIt = isRole(role) && liveWorker ? { role } : undefined;
+  if (res.ok || res.status === 101) return { ...at("ok"), ...inIt };
+  const refused = inIt && { ...at("refused"), ...inIt };
   if (res.status === 429 && liveWorker && ((await res.clone().json().catch(() => null)) as { error?: string } | null)?.error === DRAFT_ANSWER.day) return { ...at("ok"), day: true };
-  if (res.status !== 401 && res.status !== 403 && res.status !== 404 && res.status < 500) return undefined;
+  if (res.status !== 401 && res.status !== 403 && res.status !== 404 && res.status < 500) return refused;
   const err = (await res.clone().json().catch(() => null)) as { error?: string } | null;
   if (res.status === 401 && err?.error === "signed-out") return at("signed-out");
   if (res.status === 503 && err?.error === "unreachable") return at("unreachable");
@@ -49,7 +50,7 @@ export async function accessOf(res: Response, path: string): Promise<Access | un
   if (res.status >= 500 && !readRefusal(res.status, err).answered && err?.error !== "no-host" && liveWorker) return at("no-answer");
   if (res.status === 403 && err?.error === "not-member" && liveWorker) return at("not-member");
   if (res.status === 404 && err?.error === "no-actor" && liveWorker) return at("missing");
-  return undefined;
+  return refused;
 }
 
 /** One of the app's own calls, made straight to its host (@alto-os/sdk ownCall): what its answer said. */
