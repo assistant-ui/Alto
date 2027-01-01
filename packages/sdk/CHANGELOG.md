@@ -154,11 +154,15 @@ Versions below 0.0.1 (0.0.50 and down) were published as `@assistant-ui/appos`, 
   of them for an app, and drops the oldest first. Your app's server still gets none. `cookieStore.set()` is as before:
   browsers refuse or drop most of what it sets there, so use `document.cookie`. This holds for every app, whatever version
   it is built with, and needs no new build.
-- In Alto, a link to another program (`vscode:`, `slack:`, `sms:`, `webcal:`) goes to that program, as one with `mailto:`
-  or `tel:` does, and your app stays. Before, in Chrome the app was gone, and in Firefox and Safari nothing happened. A
-  script that goes to such an address (`location.href = "mailto:…"`, `window.open(…, "_self")`) does the same after a
-  press, in every browser with `window.navigation` but Firefox, where it still does nothing: use a link there. Without a
-  press nothing opens, and the app stays. A `blob:` address that a script goes to opens in a new tab, where the browser
+- On the web, Alto now asks the browser to open links to other programs (`vscode:`, `slack:`, `sms:`, `webcal:`) in a
+  new tab, as it did for `mailto:` and `tel:`. Your app stays and the browser decides whether to pass the address to an
+  installed program. Before, in Chrome the app was gone, and in Firefox and Safari nothing happened. A script that goes
+  to such an address (`location.href = "mailto:…"`, `window.open(…, "_self")`) does the same after a press in browsers
+  with `window.navigation` except Firefox. In Firefox the script opens nothing, so use a link. Without a press nothing
+  opens, and the app stays.
+  Apart from web links, the iPhone app and the Mac preview still ask the system to open only `mailto:`, `tel:`, `sms:`,
+  `facetime:` and `maps:` links. They ignore `vscode:`, `slack:` and `webcal:`.
+  On the web, a `blob:` address that a script goes to opens in a new tab, where the browser
   saves or shows the file, and so does a link to one without `download` in Chrome and Firefox. On a site that embeds your
   app, only a link to another program changes, and only in Chrome: the app stays there too, whatever the site's
   `frame-src` names. A link your app handles itself stays its own. This holds for every app, whatever version it is built

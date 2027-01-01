@@ -128,9 +128,13 @@ For permission-aware examples, see [AI and voice](05-ai-and-permissions.md) and 
 
 ## Open a link
 
-Use an ordinary [link](#/app-sdk/window-and-navigation) for a fixed address. In Alto, a click on `<a href="https://example.org/tickets">Tickets</a>` opens the site in a new tab, and so does a form the person sends to another site, or a press whose script sets `location.href` to one. The app stays where it was. A link to one of your app’s own pages that opens in a new tab, such as one with `target="_blank"`, opens the same file on that page. A link to another program, such as a `mailto:`, `tel:` or `vscode:` one, opens that program if the person has it, and so does a press whose script sets `location.href` to one, except in Firefox.
+Use an ordinary [link](#/app-sdk/window-and-navigation) for a fixed address. In Alto on the web, a click on `<a href="https://example.org/tickets">Tickets</a>` opens the site in a new tab, and so does a form the person sends to another site, or a press whose script sets `location.href` to one. The app stays where it was. A link to one of your app’s own pages that opens in a new tab, such as one with `target="_blank"`, opens the same file on that page.
 
-For an address you compute, prepare it before the click. Given a button with `id="tickets"` and an empty `<p role="status"></p>`, try this.
+For a link to another program, such as `mailto:`, `vscode:`, `slack:` or `webcal:`, Alto asks the browser to open the address in a new tab. The browser decides whether to pass it to an installed program. Setting `location.href` on a press does the same in browsers with `window.navigation` except Firefox. In Firefox the script opens nothing, so use a link.
+
+Apart from web links, the iPhone app and the Mac preview ask the system to open only `mailto:`, `tel:`, `sms:`, `facetime:` and `maps:` links. They ignore `vscode:`, `slack:` and `webcal:`.
+
+For an HTTPS address you compute, prepare it before the click. Given a button with `id="tickets"` and an empty `<p role="status"></p>`, try this.
 
 ```js
 import { alto } from "@alto-os/sdk";
