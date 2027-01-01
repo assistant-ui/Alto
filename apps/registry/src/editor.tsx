@@ -206,8 +206,8 @@ export function Editor({ component: opened, icon, components, commands, once, co
         if (!up.current || now.length >= SANDBOX.files || now.some((f) => f.path === file.path)) return;
         setDraft((d) => ({ ...d, files: d.files.toSpliced(at, 0, file) }));
         return () => {
-          // Written in since (by the assistant, say), it stays.
-          if (!up.current || !latest.current.files.some((f) => f.path === file.path && f.text === file.text)) return;
+          // Written in since (by the assistant, say), or the last one by now, it stays.
+          if (!up.current || latest.current.files.length < 2 || !latest.current.files.some((f) => f.path === file.path && f.text === file.text)) return;
           setDraft((d) => ({ ...d, files: d.files.filter((f) => f.path !== file.path) }));
           return back;
         };
