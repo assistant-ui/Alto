@@ -45,8 +45,18 @@ type GooglePage<Status> = {
     put(id: string, status: Status): Promise<void>;
     clear(worker: LiveWorker): Promise<unknown>;
   };
+  /** For an app that reads several accounts: those its backend says are signed in, each under the names of its sign-ins. */
+  several?: {
+    of: (status: Status) => { accounts: GoogleSignedIn[]; waiting?: string };
+    /** The name to sign another one in under. */
+    add: (worker: LiveWorker) => Promise<string>;
+    /** These were signed out. */
+    forget: (worker: LiveWorker, names: string[]) => Promise<unknown>;
+  };
   content: (worker: LiveWorker, status: Status, onSettings: () => void) => ReactElement | null;
 };
+/** An account, and the names its sign-ins are kept under (OAuthClient's `account`; "" for the one without). */
+type GoogleSignedIn = { names: string[]; address: string; problem?: string };
 
 export async function openGoogleApp<Status>(page: GooglePage<Status>) {
   const { app } = page.words;
@@ -85,7 +95,7 @@ function Message({ text, action }: { text: string; action?: Action }) {
 }
 
 function App<Status>({ worker, page }: { worker: LiveWorker; page: GooglePage<Status> }) {
-  const { client, words, description, kept } = page;
+  const { client, words, description, kept, several } = page;
   const [status, setStatus] = useState<Status>();
   const [problem, setProblem] = useState<Problem>();
   const [settings, setSettings] = useState(false);
@@ -114,10 +124,77 @@ function App<Status>({ worker, page }: { worker: LiveWorker; page: GooglePage<St
       <main className="google-page">
         <div className="google-setup">
           <p>{description}</p>
-          <GoogleSetup worker={worker} client={client} words={words} account={status && page.account(status)} problem={problem?.text} onChange={refresh} onSignedOut={kept && (() => kept.clear(worker))} />
+          {several && status && several.of(status).accounts.length > 0 ? (
+            <GoogleAccounts worker={worker} client={client} words={words} {...several.of(status)} several={several} problem={problem?.text} onChange={refresh} />
+          ) : (
+            <GoogleSetup worker={worker} client={client} words={words} account={status && page.account(status)} problem={problem?.text} onChange={refresh} onSignedOut={kept && (() => kept.clear(worker))} />
+          )}
         </div>
       </main>
     </>
+  );
+}
+
+const under = (client: GoogleClient, name: string): GoogleClient => (name ? { ...client, account: name } : client);
+
+/** The accounts signed in, each with its way out, and the way to one more. */
+function GoogleAccounts({ worker, client, words, accounts, waiting, several, problem: backendProblem, onChange }: {
+  worker: LiveWorker;
+  client: GoogleClient;
+  words: GoogleWords;
+  accounts: GoogleSignedIn[];
+  waiting?: string;
+  several: Pick<NonNullable<GooglePage<unknown>["several"]>, "add" | "forget">;
+  problem?: string;
+  onChange: () => void;
+}) {
+  const [problem, setProblem] = useState<string>();
+  const [busy, setBusy] = useState(false);
+  // How the last try to add one ended is told here, once.
+  useEffect(() => {
+    if (waiting === undefined) return;
+    worker.oauth(under(client, waiting)).then((state) => state.status === "signed-out" && state.error && setProblem(LAST_TRY[state.error](words, !!state.forgetClient)), () => {});
+  }, [worker, client, words, waiting]);
+  const step = (work: () => Promise<unknown>) => {
+    setBusy(true);
+    setProblem(undefined);
+    void work()
+      .catch((e) => !(e instanceof CloudError && e.code === "declined") && setProblem(errorText(e)))
+      .finally(() => (setBusy(false), onChange()));
+  };
+  const signOut = async ({ names }: GoogleSignedIn) => {
+    for (const name of names) {
+      const state = await worker.oauth(under(client, name));
+      if (state.status !== "needs-client") await state.signOut?.();
+    }
+    await several.forget(worker, names);
+  };
+  const add = async () => {
+    const name = await several.add(worker);
+    // Google would go on with the account it knows from the last time.
+    const state = await worker.oauth({ ...under(client, name), params: { ...client.params, prompt: "select_account consent" } });
+    if (state.status === "signed-out") await state.signIn();
+  };
+  const said = problem ?? backendProblem;
+  return (
+    <div className="card">
+      {accounts.map((account) => (
+        <div key={account.address} className="google-account">
+          <p>
+            Reading {account.address} ({words.service}, read-only).
+            {account.problem && <> {account.problem}</>}
+          </p>
+          <button className="tb is-danger" disabled={busy} aria-label={`Disconnect ${account.address}`} onClick={() => step(() => signOut(account))}>
+            Disconnect
+          </button>
+        </div>
+      ))}
+      <button className="muted-btn" disabled={busy} onClick={() => step(add)}>
+        <Icon name={GoogleLogo} />
+        Add another account
+      </button>
+      {said && <ErrorLine>{said}</ErrorLine>}
+    </div>
   );
 }
 

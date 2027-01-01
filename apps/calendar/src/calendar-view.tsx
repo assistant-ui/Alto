@@ -1,4 +1,4 @@
-// The calendar: the account's events in the device's time zone, which the header names. Week (the one it opens on), day
+// The calendar: the events of the Google accounts signed in, in the device's time zone, which the header names. Week (the one it opens on), day
 // and agenda; a phone, or a narrow page, has day and agenda.
 //
 // Swipe the grid sideways, or scroll sideways on a trackpad, for the day or week before or after. Press the date for a
@@ -22,8 +22,8 @@ import { cn } from "alto-ui/cn";
 import { keep, kept } from "alto-ui/kept";
 import "alto-ui/kit/mark-space";
 import { ChevronLeft, ChevronRight, Layers, Loader2 } from "lucide-react";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import type { CalendarEvent } from "../backend/src/index";
+import { Fragment, useEffect, useLayoutEffect, useRef, useState } from "react";
+import type { CalendarEvent, SignedIn } from "../backend/src/index";
 import { Agenda } from "./agenda";
 import { dayOf, dayStart, deviceZone, endMs, eventKey, JOIN_EARLY_MS, keyAction, startMs, stepAnchor, visibleDays, type CalendarView as View } from "./calendar";
 import { DatePicker } from "./date-picker";
@@ -80,7 +80,7 @@ const typing = (e: KeyboardEvent) => !!(e.target as Element | null)?.closest?.("
 /** A menu or the month is open over the calendar, and has its own keys. */
 const overlaid = () => !!document.querySelector('[role="menu"], [role="dialog"]');
 
-export function CalendarView({ worker, account, onAccount }: { worker: LiveWorker; account: string; onAccount: () => void }) {
+export function CalendarView({ worker, accounts, onAccount }: { worker: LiveWorker; accounts: SignedIn[]; onAccount: () => void }) {
   const zone = deviceZone();
   const shownEvents = useRef<readonly CalendarEvent[]>([]);
   const now = useCalendarNow(shownEvents, zone);
@@ -105,10 +105,10 @@ export function CalendarView({ worker, account, onAccount }: { worker: LiveWorke
   const days = visibleDays(view, anchor);
   const step = (dir: 1 | -1) => setAnchor((a) => stepAnchor(view, a, dir));
 
-  const cal = useCalendar({ worker, account, days, zone });
+  const cal = useCalendar({ worker, accounts, days, zone });
   shownEvents.current = cal.events;
-  const shown = cal.calendars.filter((c) => cal.isShown(c.id));
-  const hues = new Map(cal.calendars.map((c) => [c.id, c.hue]));
+  const shown = cal.calendars.filter(cal.isShown);
+  const hues = new Map(cal.calendars.map((c) => [c.key, c.hue]));
   const [open, setOpen] = useState<string | null>(null);
   const selected = open === null ? undefined : cal.events.find((e) => eventKey(e) === open);
   const select = (e: CalendarEvent) => setOpen(eventKey(e));
@@ -176,15 +176,21 @@ export function CalendarView({ worker, account, onAccount }: { worker: LiveWorke
           <TooltipContent>Calendars</TooltipContent>
         </Tooltip>
         <DropdownMenuContent align="end" className="w-72">
-          <DropdownMenuLabel className="truncate text-xs font-medium text-muted-foreground">{account}</DropdownMenuLabel>
-          {cal.calendars.map((c, i) => (
-            <DropdownMenuCheckboxItem key={c.id} checked={cal.isShown(c.id)} onCheckedChange={(on) => cal.toggle(c.id, on)} onSelect={(e) => e.preventDefault()}>
-              <Dot hue={c.hue} />
-              <span className="truncate">{i === 0 ? "Main calendar" : c.name}</span>
-            </DropdownMenuCheckboxItem>
+          {accounts.map(({ address }) => (
+            <Fragment key={address}>
+              <DropdownMenuLabel className="truncate text-xs font-medium text-muted-foreground">{address}</DropdownMenuLabel>
+              {cal.calendars
+                .filter((c) => c.account === address)
+                .map((c) => (
+                  <DropdownMenuCheckboxItem key={c.key} checked={cal.isShown(c)} onCheckedChange={(on) => cal.toggle(c.key, on)} onSelect={(e) => e.preventDefault()}>
+                    <Dot hue={c.hue} />
+                    <span className="truncate">{c.main ? "Main calendar" : c.label}</span>
+                  </DropdownMenuCheckboxItem>
+                ))}
+              <DropdownMenuSeparator />
+            </Fragment>
           ))}
-          <DropdownMenuSeparator />
-          <DropdownMenuItem onSelect={onAccount}>Google account…</DropdownMenuItem>
+          <DropdownMenuItem onSelect={onAccount}>Google accounts…</DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
     </>
@@ -242,7 +248,7 @@ export function CalendarView({ worker, account, onAccount }: { worker: LiveWorke
               {shown.length > 1 && (
                 <div data-legend className="flex min-w-0 flex-1 flex-nowrap items-center gap-x-2.5 overflow-x-auto whitespace-nowrap [scrollbar-width:none]">
                   {shown.map((c) => (
-                    <button key={c.id} onClick={() => cal.toggle(c.id, false)} title={`Hide ${c.label}`} className="flex shrink-0 items-center gap-1 hover:text-foreground">
+                    <button key={c.key} onClick={() => cal.toggle(c.key, false)} title={`Hide ${c.label}${c.main ? "" : ` (${c.account})`}`} className="flex shrink-0 items-center gap-1 hover:text-foreground">
                       <Dot hue={c.hue} className="size-2" />
                       <span className="max-w-32 truncate">{c.label}</span>
                     </button>
@@ -251,14 +257,15 @@ export function CalendarView({ worker, account, onAccount }: { worker: LiveWorke
               )}
             </div>
           )}
-          {cal.signedOut ? (
+          {cal.signedOut.length > 0 && (
             <div role="alert" className="mx-3 mb-2 flex items-center gap-2 rounded-lg bg-muted px-3 py-2 text-sm">
-              <span className="min-w-0 flex-1">Google’s sign-in has ended.</span>
+              <span className="min-w-0 flex-1 break-words">Google’s sign-in for {cal.signedOut.join(", ")} has ended.</span>
               <Button variant="outline" size="sm" onClick={onAccount}>
                 Sign in to Google
               </Button>
             </div>
-          ) : cal.problem && (
+          )}
+          {cal.problem && (
             <div role="alert" className="mx-3 mb-2 flex items-center gap-2 rounded-lg bg-destructive/10 px-3 py-2 text-sm text-destructive">
               <span className="min-w-0 flex-1 break-words">{cal.problem.text}</span>
               <Button variant="outline" size="sm" onClick={cal.refresh}>
@@ -277,7 +284,7 @@ export function CalendarView({ worker, account, onAccount }: { worker: LiveWorke
                 events={cal.events}
                 hues={hues}
                 selected={open}
-                empty={cal.loading ? "Loading…" : cal.unknown ? "These two weeks couldn’t be read." : "Nothing on the calendar for these two weeks."}
+                empty={cal.loading ? "Loading…" : cal.problem || cal.signedOut.length ? "A calendar couldn’t be read." : "Nothing on the calendar for these two weeks."}
                 onSelect={select}
               />
             ) : (
@@ -287,7 +294,7 @@ export function CalendarView({ worker, account, onAccount }: { worker: LiveWorke
         </div>
         {selected && (
           <aside aria-label={selected.summary} className="min-w-0 flex-1 border-border bg-background @3xl:w-[380px] @3xl:flex-none @3xl:shrink-0 @3xl:border-l @5xl:w-[420px]">
-            <EventPanel key={open} event={selected} zone={zone} now={now} calendar={cal.calendars.find((c) => c.id === selected.calendar)} onClose={close} />
+            <EventPanel key={open} event={selected} zone={zone} now={now} calendar={cal.calendars.find((c) => c.key === selected.calendar)} onClose={close} />
           </aside>
         )}
       </div>

@@ -167,11 +167,16 @@ export const chunkRange = (week: DayKey) => [new Date(dayStart(week)).toISOStrin
 /** One event among those of several calendars: on two of them, it is there twice. */
 export const eventKey = (e: Pick<CalendarEvent, "calendar" | "id">) => `${e.calendar}|${e.id}`;
 
-/** Events from several chunks (and calendars) once each, in start order. */
+/** Events from several chunks and calendars once each, in start order. A meeting on several is the first one's. */
 export function mergeEvents(lists: CalendarEvent[][]): CalendarEvent[] {
   const byId = new Map<string, CalendarEvent>();
   for (const list of lists) for (const e of list) byId.set(eventKey(e), e);
-  return [...byId.values()].sort((a, b) => startMs(a) - startMs(b) || endMs(b) - endMs(a));
+  const meetings = new Map<string, CalendarEvent>();
+  for (const [key, e] of byId) {
+    const meeting = e.uid ? `${e.uid}|${startMs(e)}` : key;
+    if (!meetings.has(meeting)) meetings.set(meeting, e);
+  }
+  return [...meetings.values()].sort((a, b) => startMs(a) - startMs(b) || endMs(b) - endMs(a));
 }
 
 // ---- Where an event sits

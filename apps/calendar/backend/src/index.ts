@@ -7,14 +7,16 @@
 // token. The Google OAuth client is the publisher's (its secrets GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET) or the one the
 // file's owner gave the host. Until a sign-in, none: the page asks for it.
 //
-// The page's calls (RPC), the file's owner only and never an agent's CLI (caller().via): status(), calendars(),
-// events(from, to, calendar). Only invite() also takes that owner in a locked screen.
+// The page's calls (RPC), the file's owner only and never an agent's CLI (caller().via): status(), addAccount(),
+// forgetAccount(names), calendars(account), events(from, to, calendar, account). Only invite() also takes that owner in a locked screen.
 import { DurableObject } from "cloudflare:workers";
 import { realTime } from "../../../../packages/protocol/src/screen-types";
-import { GoogleAccount, GoogleError, type OAuthHost } from "../../../shared/google/account";
-import { GOOGLE_CALENDAR, getInvite, listCalendars, listDay, listEvents, type CalendarEvent, type CalendarName, type InviteDay } from "./google";
+import { GoogleError, type OAuthHost } from "../../../shared/google/account";
+import { Accounts, type SignedIn } from "./accounts";
+import { getInvite, listCalendars, listDay, listEvents, type CalendarEvent, type CalendarName, type InviteDay } from "./google";
 import { ownerInApp, ownerMayLook, type Caller } from "../../../shared/owner-in-app";
 
+export type { SignedIn } from "./accounts";
 export type { Attendee, CalendarEvent, CalendarName, DayEvent, InviteDay } from "./google";
 
 type AltoHost = OAuthHost & { caller(): Caller | undefined; members(): Promise<{ owner: string }> };
@@ -31,28 +33,37 @@ export class Calendar extends DurableObject {
     if (!ownerInApp(this.#alto?.caller())) throw new GoogleError("forbidden", "Only this file's owner reads its calendar, in the Calendar app.");
   }
 
-  #google() {
-    return new GoogleAccount(GOOGLE_CALENDAR, this.#alto);
-  }
+  #accounts = new Accounts(this.ctx.storage.sql as never, () => this.#alto);
 
-  /** Who is signed in, when someone is. */
-  async status(): Promise<{ account?: string }> {
+  /** Who is signed in, and a name that waits for an account (addAccount), if one does. */
+  async status(): Promise<{ accounts: SignedIn[]; waiting?: string }> {
     this.#person();
-    const account = await this.#google().account();
-    return account ? { account } : {};
+    return this.#accounts.list();
   }
 
-  /** The account's calendars, as Google Calendar lists them, the primary one first. */
-  async calendars(): Promise<{ calendars: CalendarName[] }> {
+  /** The name for the page to sign another account in under. */
+  async addAccount(): Promise<{ name: string }> {
     this.#person();
-    return { calendars: await listCalendars(this.#google()) };
+    return { name: await this.#accounts.add() };
   }
 
-  /** One calendar's events from `from` to `to` (RFC 3339), at most 250; `more` when Google has more. Null: nobody is signed in to Google. */
-  async events(from: unknown, to: unknown, calendar: unknown): Promise<{ events: CalendarEvent[]; more: boolean } | null> {
+  /** The page signed these names out. */
+  forgetAccount(names: unknown): void {
+    this.#person();
+    this.#accounts.forget(names);
+  }
+
+  /** An account's calendars, as Google Calendar lists them, the primary one first. */
+  async calendars(account: unknown): Promise<{ calendars: CalendarName[] }> {
+    this.#person();
+    return { calendars: await listCalendars(await this.#accounts.open(account)) };
+  }
+
+  /** The events of one of an account's calendars from `from` to `to` (RFC 3339), at most 250; `more` when Google has more. Null: the account is signed out. */
+  async events(from: unknown, to: unknown, calendar: unknown, account: unknown): Promise<{ events: CalendarEvent[]; more: boolean } | null> {
     this.#person();
     try {
-      return await listEvents(this.#google(), from, to, calendar);
+      return await listEvents(await this.#accounts.open(account), from, to, calendar);
     } catch (e) {
       if (e instanceof GoogleError && e.code === "signed-out") return null;
       throw e;
@@ -76,8 +87,8 @@ export class Calendar extends DurableObject {
     }
 
     // The file's OAuth handle can give a viewer a token too. Only use it after checking who they are.
-    const google = this.#google();
     try {
+      const google = await this.#accounts.first();
       const { occurrenceId, ...invite } = await getInvite(google, id, at);
       // A moved invite needs a new window from the browser. Don't send the old day's calendar along with it.
       if (invite.state === "found" && !invite.event.allDay) {

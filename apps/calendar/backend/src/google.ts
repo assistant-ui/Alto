@@ -28,6 +28,8 @@ export type Attendee = Person & { response: Response; self?: true; organizer?: t
 export interface CalendarEvent {
   /** Google's, which an event on two calendars has on both. */
   id: string;
+  /** The meeting's own, which every copy of it has, in whichever calendar. */
+  uid?: string;
   calendar: string;
   summary: string;
   start: string;
@@ -100,6 +102,7 @@ function toEvent(e: GoogleEvent, calendar: string): CalendarEvent {
   const meeting = e.hangoutLink ?? entries.find((p) => p?.entryPointType === "video")?.uri;
   return {
     id: String(e.id),
+    ...(typeof e.iCalUID === "string" && { uid: e.iCalUID }),
     calendar,
     ...slot(e),
     ...details(e),
