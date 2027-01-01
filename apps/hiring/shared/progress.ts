@@ -32,6 +32,14 @@ export function withHappened(list: readonly Happened[] | undefined, more: readon
   return all.sort((a, b) => a.at.localeCompare(b.at) || HAPPENED.indexOf(a.what) - HAPPENED.indexOf(b.what) || (a.ref ?? "").localeCompare(b.ref ?? "") || (a.start ?? "").localeCompare(b.start ?? "")).slice(-MAX_HAPPENED);
 }
 
+/** None later than `now` (ISO): one told with a time to come would hold off every move until then. Told again, the last of its kind stands. */
+export const notAhead = (list: readonly Happened[] | undefined, more: readonly Happened[], now: string): Happened[] =>
+  more.flatMap((h) => {
+    if (Date.parse(h.at) <= Date.parse(now)) return [h];
+    const last = list?.findLast((x) => x.what === h.what);
+    return last && sameEvent({ ...last, at: h.at }, h) ? [] : [{ ...h, at: now }];
+  });
+
 export type Place = "screening" | "first" | "second" | "decided";
 export const PLACES: readonly Place[] = ["screening", "first", "second", "decided"];
 /** Whose turn it is: a person's here, the agent's, the candidate's, or nobody's, as it goes by itself or is done. */

@@ -25,7 +25,7 @@ import {
   type HiringStage,
 } from "../../shared/hiring";
 import type { HiringGithub } from "../../shared/github";
-import { afterIt, spotOf, type Happened, type Spot } from "../../shared/progress";
+import { afterIt, notAhead, spotOf, type Happened, type Spot } from "../../shared/progress";
 
 type Query = (query: string, ...bindings: unknown[]) => Record<string, unknown>[];
 
@@ -94,6 +94,9 @@ function noted(c: Candidate, text: string, by: HiringActor, at: string, proof?: 
   const asked = c.screenRequestedAt && older(at, { at: c.screenRequestedAt }) ? c.screenRequestedAt : undefined;
   return { summary: { text: text.trim(), by, at, ...(proof && { proof }) }, screenRequestedAt: asked, refused: without(c.refused, "screen"), ...(c.stage === "new" && moved(c, "screened", by, at)) };
 }
+
+/** A stop stands for what still waits in the Outbox, not for what a person asks after it. */
+const stopFor = (waits: { outbox?: string; sentAt?: string } | undefined, stopAt: string | undefined) => (stopAt && waits?.outbox && !waits.sentAt ? { stopAt } : {});
 
 /** The invite they wrote, kept until one is sent. The file's own words are here anyway. */
 const keepWords = (asked: Candidate["inviteAsked"]) => asked && !asked.standard && { inviteWords: { ...(asked.subject && { subject: asked.subject }), text: asked.text } };
@@ -413,8 +416,7 @@ export class Store {
     const c = this.get(key);
     if (c.rejection?.outbox) throw no(`A rejection for ${candidateLabel(c)} is in the Outbox already (${c.rejection.outbox}).`, "already");
     const { inviteAsked, stopAt, ...rest } = c;
-    // A stop stands only for an invite that still waits there, not for this.
-    return this.#save({ ...rest, ...(stopAt && c.interview && !c.interview.sentAt && { stopAt }), ...keepWords(inviteAsked), refused: without(c.refused, "reject", "invite"), rejection: { requestedAt: new Date().toISOString() } });
+    return this.#save({ ...rest, ...stopFor(c.interview, stopAt), ...keepWords(inviteAsked), refused: without(c.refused, "reject", "invite"), rejection: { requestedAt: new Date().toISOString() } });
   }
 
   /** The person's newest word counts, here and in askReject: what they asked for before, and isn't in the Outbox yet, is off. An invite's words stay. */
@@ -424,8 +426,8 @@ export class Store {
     if (waits || c.inviteAsked) throw no(`${candidateLabel(c)} was invited already${waits && c.interview ? ` (${c.interview.outbox} in the Outbox)` : ""}.`, "already");
     const { to } = interviewDraft(c, {});
     if (!to) throw no(`${candidateLabel(c)} has no mail, chat or address to reply to.`, "no-address");
-    const { rejection, inviteWords: _, ...rest } = c;
-    return { ...rest, refused: without(c.refused, "reject", "invite"), ...(rejection?.outbox && { rejection }), inviteAsked: { at: new Date().toISOString(), to, ...(subject?.trim() && { subject: subject.trim() }), text, ...(standard && { standard }) } };
+    const { rejection, stopAt, inviteWords: _, ...rest } = c;
+    return { ...rest, refused: without(c.refused, "reject", "invite"), ...(rejection?.outbox && { rejection }), ...stopFor(rejection, stopAt), inviteAsked: { at: new Date().toISOString(), to, ...(subject?.trim() && { subject: subject.trim() }), text, ...(standard && { standard }) } };
   }
 
   /** A yes: to the first call, after screening, or to the second, after the first. `words`: the person's own; without, the file's. */
@@ -457,8 +459,8 @@ export class Store {
 
   /** What happened with them (progress.ts), at once and in any order; told again, it is there once. */
   happened(key: string, more: readonly Happened[], by: HiringActor): Candidate {
-    // One told with a time to come would hold off every move until then.
-    return this.#save(this.#with(this.get(key), more.map((h) => ({ ...h, at: then(h.at) })), by));
+    const c = this.get(key);
+    return this.#save(this.#with(c, notAhead(c.happened, more, then()), by));
   }
   #with(was: Candidate, more: readonly Happened[], by: HiringActor): Candidate {
     const { stage, stageAt, ...rest } = afterIt(was, more);
@@ -504,12 +506,13 @@ export class Store {
     return c.interview.sentAt ? c : this.#save({ ...c, stopAt: undefined, inviteWords: undefined, interview: { ...c.interview, goesAt: undefined, sentAt: at }, ...(HIRING_WAITING.has(c.stage) && moved(c, "interviewing", by, at)) });
   }
 
-  /** An item that was theirs was taken back, or dropped, before it went: another can be asked for. None: what was asked for and never got there is off. */
-  withdrawn(key: string, outbox?: string): Candidate {
+  /** An item that was theirs was taken back, or dropped, before it went: another can be asked for. None: what was asked for and never got there is off. `past`: an invite that went, and counts no more. */
+  withdrawn(key: string, outbox?: string, past = false): Candidate {
     if (!outbox && !this.get(key).stopAt) return this.get(key);
-    const { rejection, interview, inviteAsked, stopAt: _stopped, ...c } = this.get(key);
+    const { rejection, interview, inviteAsked, stopAt, ...c } = this.get(key);
     const off = (r: { outbox?: string; sentAt?: string } | undefined) => !!r && r.outbox === outbox && !r.sentAt;
-    return this.#save({ ...c, ...(rejection && !off(rejection) && { rejection }), ...(interview && !off(interview) && { interview }), ...(outbox ? inviteAsked && { inviteAsked } : keepWords(inviteAsked)) });
+    const over = past && interview?.outbox === outbox;
+    return this.#save({ ...c, ...(rejection && !off(rejection) && { rejection }), ...(interview && !off(interview) && !over && { interview }), ...(past && stopAt && { stopAt }), ...(outbox ? inviteAsked && { inviteAsked } : keepWords(inviteAsked)) });
   }
 
   // ── All of it ──

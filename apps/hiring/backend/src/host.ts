@@ -389,10 +389,10 @@ const HiringHost = resource(({ file }: { file: HiringFile }) => {
         execute: ({ key, what, why, at: when }, { caller }) => write(caller, key, (at) => store.refused(at, what, why, when)),
       }),
       withdrawn: held({
-        description: "Says that their rejection or invite was taken back, or dropped, before it went. Without `outbox`: what the person asked for and stopped before it was there.",
-        parameters: object({ key: KEY, outbox: OUTBOX }, "key"),
+        description: "Says that their rejection or invite was taken back, or dropped, before it went. Without `outbox`: what the person asked for and stopped before it was there. `past`: their invite did go, and counts no more, as they were asked something since, or it was never theirs.",
+        parameters: object({ key: KEY, outbox: OUTBOX, past: { type: "boolean" } }, "key"),
         annotations: { idempotentHint: true },
-        execute: ({ key, outbox }, { caller }) => write(caller, key, (at) => store.withdrawn(at, outbox)),
+        execute: ({ key, outbox, past }, { caller }) => write(caller, key, (at) => store.withdrawn(at, outbox, past)),
       }),
       remove: held({
         description: "Takes out somebody who is no candidate after all, as a vendor or a recruiter, with all that is kept of them and their files. For good.",
