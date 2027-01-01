@@ -56,6 +56,8 @@ export interface LiveFile {
    * (files/create.ts begunInstead). It is theirs alone, with what its page keeps of it here: shown and made only while they are signed in.
    */
   unmade?: true | "untouched";
+  /** No record's: what a copy of the app to try runs on, made for that frame alone (InstalledApp.tried). */
+  tried?: true;
   /** Of one New began while the cloud couldn't be asked: what its create was sent under, if it went out at all, so that the one at its first change finds a file that made (makeBegun); and the folder picked for it. Gone once it is made. */
   once?: string;
   folder?: string;

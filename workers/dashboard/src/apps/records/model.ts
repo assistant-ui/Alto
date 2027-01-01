@@ -93,7 +93,7 @@ export interface InstalledApp {
   movesIn?: true;
   /** No record's: this is a copy of the app to try (sandboxFile), which runs on an origin of its own (runtime/sandbox/origins.ts bootTarget), erased as it closes. */
   tried?: true;
-  /** The signed manifest's alto.needsAccount: with movesIn, it makes no new file on this device (files/create.ts keepsFilesOnHosts). */
+  /** The signed manifest's alto.needsAccount: with movesIn, it makes no new file on this device (files/picker/picker.ts keepsFilesOnHosts). */
   needsAccount?: true;
   /** The signed manifest's alto.connections: what the app uses through Alto. */
   connections?: ConnectionsInfo;

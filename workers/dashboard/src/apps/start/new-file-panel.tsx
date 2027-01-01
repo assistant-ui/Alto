@@ -12,14 +12,13 @@ import { MenuItem } from "../../components/menu";
 import { PanelCover, panelRows, panelFoot } from "../../shell/panels/page-panels";
 import type { InstalledApp } from "../records/model";
 import { startsAsDraft } from "../../files/drafts/drafts";
-import { keepsFilesOnHosts } from "../../files/create";
 import { beginsInPage } from "../../files/drafts/guest-files";
 import { isUnread, useAccount } from "../../account/session";
 import { DRAFT_LASTS } from "../../lib/guest";
 import type { NewFileAt } from "../../files/create";
 import { isServerHost } from "../../runtime/live-workers/hosts";
 import { CLOUD } from "../../../../../packages/protocol/src/live-workers";
-import { lastPlace } from "../../files/picker/picker";
+import { lastPlace, keepsFilesOnHosts } from "../../files/picker/picker";
 import { DEVICE, hostInSentence, hostLabel } from "../../files/location";
 import { AppCover, CardPage } from "./cards";
 

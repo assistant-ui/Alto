@@ -12,14 +12,14 @@ import { findLiveWorkerLiveFile, liveFilesOf, hiddenLiveWorkers, type LiveFile }
 import { untouched } from "../livefile/blank";
 import { newLiveFile } from "../livefile/create";
 import { rememberHome } from "../livefile/hosts";
-import { firstClass } from "../picker/picker";
+import { firstClass, keepsFilesOnHosts } from "../picker/picker";
 import { getTabs } from "../../shell/tabs/tabs";
 import { startId } from "../../shell/tabs/tab-ids";
 import { looksUp } from "../../platform/telemetry/timing-watch";
 import { homeFiles } from "../listing/entries";
 import { liveFileForLiveWorker, openHomeFile } from "./open-file";
 import { beginsInPage } from "../drafts/guest-files";
-import { keepsFilesOnHosts, newFile } from "../create";
+import { newFile } from "../create";
 import { knownTrash } from "../trash/entries";
 import { askHosts, hostOf, homeAt, goWithout, wentWithout, sayOther } from "./hosts";
 

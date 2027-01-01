@@ -7,7 +7,7 @@ import { cleanText } from "../../../../../packages/protocol/src/shown-name";
 import { getLiveFile, liveFilesOf, type LiveFile } from "../../files/livefile/records";
 import { liveFileTitle } from "../../files/livefile/names";
 import { openApp } from "../../files/opening/open-app";
-import { sandboxed, sandboxFile } from "../../files/picker/picker";
+import { sandboxed, sandboxFile, keepsFilesOnHosts } from "../../files/picker/picker";
 import { liveFileToOpen, listedApp } from "../../files/library";
 import { openedOther, OTHER } from "../../apps/catalog/other-apps";
 import { isBrowseApp } from "../../apps/catalog/public-apps";
@@ -30,7 +30,6 @@ import { launch, type LaunchHandlers, type AccessProblem, type LaunchOptions } f
 import { fileShown } from "../../files/opening/open-file";
 import { liveWorkerLink } from "../../files/sharing/links";
 import { openPage } from "../../../../../packages/shell/src/external-link";
-import { keepsFilesOnHosts } from "../../files/create";
 import { brokerHelloFor } from "../dbat/remote";
 import { onShellHost } from "../../../../../packages/protocol/src/file-host";
 import { beginsInPage } from "../../files/drafts/guest-files";

@@ -72,7 +72,7 @@ export async function newTryFile(app: InstalledApp): Promise<{ file: LiveFile; e
   const open = new Promise<void>((done) => (release = done));
   const held = navigator.locks?.request(lockOf(id), () => open).catch(() => {});
   return {
-    file: { id: crypto.randomUUID(), app: app.id, did: app.bundleId, kind: "cloud", actor: id, title: TITLE, from: "new", createdAt: made.at },
+    file: { id: crypto.randomUUID(), tried: true, app: app.id, did: app.bundleId, kind: "cloud", actor: id, title: TITLE, from: "new", createdAt: made.at },
     end() {
       release();
       // Offline, say: it is deleted when Alto next starts here.

@@ -9,7 +9,7 @@ import { dropCloudTreeCache } from "./listing/cloud-cache";
 import { createLiveFile, mustBeHere, newLiveFile } from "./livefile/create";
 import { liveFileTitle } from "./livefile/names";
 import { liveFilesOf, updateLiveFile, type LiveFile } from "./livefile/records";
-import { canMakeOnHosts, classesOf, createFile, lastPlace, newHosts, newOnHost, rememberPlace, firstClass } from "./picker/picker";
+import { canMakeOnHosts, keepsFilesOnHosts, classesOf, createFile, lastPlace, newHosts, newOnHost, rememberPlace, firstClass } from "./picker/picker";
 import { noteDraft, startsAsDraft, takeBlank } from "./drafts/drafts";
 import { startId } from "../shell/tabs/tab-ids";
 import { looksUp } from "../platform/telemetry/timing-watch";
@@ -19,13 +19,6 @@ import { beginsInPage } from "./drafts/guest-files";
 import { nameKey } from "../../../../packages/protocol/src/file-names";
 import { newOnce } from "./move-to-host";
 import { quotedName } from "../../../../packages/protocol/src/shown-name";
-
-/**
- * Whether the app has nowhere to keep a file without an account: its files are LiveWorkers, and it moves none in that
- * its frame kept on this device (alto.movesIn), or only those from before (alto.needsAccount), so a new file there would hold nothing. Signed out, such an app opens on its
- * start page, which says so (apps/start/start-pane.tsx).
- */
-export const keepsFilesOnHosts = (app: InstalledApp): boolean => !app.remote && (!app.movesIn || !!app.needsAccount) && !!firstClass(app);
 
 /**
  * Whether the cloud was never asked for a new file, so made none: who is signed in, or the app's token, couldn't be read, or

@@ -17,9 +17,8 @@ import { CLOUD, parseLiveWorkerId } from "../../../../../packages/protocol/src/l
 import { liveWorkerHost } from "../live-workers/hosts";
 import { fileAppErrorReport, fileAppPerfReport, fileShellCount } from "../../platform/telemetry/error-filing";
 import { getLiveFile, type LiveFile } from "../../files/livefile/records";
-import { keepsFilesOnHosts } from "../../files/create";
 import { saveTab } from "../../files/drafts/drafts";
-import { noHosts, SANDBOX_ID } from "../../files/picker/picker";
+import { noHosts, keepsFilesOnHosts } from "../../files/picker/picker";
 import { PERMISSIONS } from "../../files/permissions-key";
 import { isExploreApp } from "../../apps/catalog/public-apps";
 import { onStoreShown, toldTo } from "../../apps/catalog/store-shown";
@@ -116,7 +115,7 @@ function clickedIn(iframe: HTMLIFrameElement): boolean {
  */
 function pageAddress(app: InstalledApp, file: LiveFile | undefined, url: URL): string | undefined {
   const page = cleanAppPath(url.pathname + url.search + url.hash);
-  if (!file || file.id === SANDBOX_ID || page === undefined) return undefined;
+  if (!file || file.tried || page === undefined) return undefined;
   // One that isn't a tab here may be kept nowhere (a file another app shows): its LiveWorker's id opens it all the same.
   const id = file.actor && !getTabs().includes(file.id) ? encodeURIComponent(file.actor) : file.id;
   // A file's address alone is the file on the page it was last on. A slash after its id is the app's first page.
@@ -286,7 +285,7 @@ export function launch(
   { startPath, persist = true, covers = false, liveFile, embed, picture = false, untouched = false, front, early, paints = false, hold, looked = () => document.visibilityState === "visible", seen: shows = Promise.resolve(), known, markSpace, keptCopy }: LaunchOptions = {},
 ): () => void {
   // The one way every copy to try runs: as the app on an origin of its own, with nothing of it in the app's record.
-  const tried = liveFile?.id === SANDBOX_ID;
+  const tried = !!liveFile?.tried;
   if (tried) {
     app = { ...app, tried: true, sandbox: undefined };
     persist = false;
