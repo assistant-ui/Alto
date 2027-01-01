@@ -50,7 +50,7 @@ function FrameLabels({ doc, viewport, selection }: { doc: Doc; viewport: Viewpor
 function Handles({ doc, selection, viewport }: { doc: Doc; selection: readonly string[]; viewport: Viewport }) {
   const readOnly = useEditorState((s) => s.readOnly);
   const frame = selectionFrame(doc, selection);
-  if (!frame || frame.node?.locked) return null;
+  if (!frame) return null;
   const m = multiply(screenMatrix(viewport), frame.matrix);
   const toScreen = (h: Vec) => transformPoint(m, { x: h.x * frame.width, y: h.y * frame.height });
   const rotation = matrixRotation(frame.matrix);
