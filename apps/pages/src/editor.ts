@@ -798,7 +798,7 @@ export interface EditorOptions {
  */
 const back = ({ from = [], ...edit }: Edit): Edit => {
   const all = [...from, ...(edit.put?.filter((b) => !from.some((f) => f.id === b.id)) ?? [])];
-  return { ...edit, ...(all.length && { from: all }), ...(edit.put?.length && { undoes: true }) };
+  return { ...edit, ...(all.length && { from: all }) };
 };
 
 export class Editor {

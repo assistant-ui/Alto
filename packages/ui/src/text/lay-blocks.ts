@@ -12,8 +12,8 @@ export interface Blocks<B extends { id: string }> {
   words(b: B): string | undefined;
   /** `b` with other words. */
   reworded(b: B, words: string): B;
-  /** What a block says in `mine` and in `now`, each changed from `from`, as one block with both. Undefined where both changed the same. `undoes`: as the edit's. */
-  both(from: B, mine: B, now: B, undoes?: boolean): B | undefined;
+  /** What a block says in `mine` and in `now`, each changed from `from`, as one block with both. Undefined where both changed the same. */
+  both(from: B, mine: B, now: B): B | undefined;
   /** What a block says, as text: "" where it says nothing. */
   says(b: B): string;
   same(a: B, b: B): boolean;
@@ -22,21 +22,15 @@ export interface Blocks<B extends { id: string }> {
   /** The most blocks a document holds. */
   most: number;
 }
-export type BlocksEdit<B> = { put?: B[]; place?: { id: string; after: string | null }[]; remove?: string[]; from?: B[]; /** Undo or Redo made it: a row or column that it puts in a table was there before, and may have stayed for what somebody wrote in it. */ undoes?: true };
+export type BlocksEdit<B> = { put?: B[]; place?: { id: string; after: string | null }[]; remove?: string[]; from?: B[] };
 
-/** Whether all of `words` is in `text` still, with more around it or in one place in it. */
-function holdsAll(words: string, text: string): boolean {
-  if (text.length < words.length || text.includes(words)) return text.length >= words.length;
-  const { from, to } = stretch(words, text);
-  return from === to;
-}
-/** How much two lines of cells (rows, or columns) say the same: their cells with words, and a little for empty ones. -1 for two that are two different ones. Without `look`, a cell written in since counts for nothing: to look for that takes long. */
-function alike(a: string[], b: string[], look = true): number {
+/** How much two lines of cells (rows, or columns) say the same: their cells with words, and a little for empty ones. -1 for two that are two different ones. */
+function alike(a: string[], b: string[]): number {
   const rest = [...b];
   const both = a.filter((cell) => rest.includes(cell) && rest.splice(rest.indexOf(cell), 1));
   const words = both.filter(Boolean).length;
-  // One cell of it may be written in right now: what it said is still in it.
-  const near = look && a.some((cell) => cell && !both.includes(cell) && rest.some((other) => other && (holdsAll(cell, other) || holdsAll(other, cell))));
+  // One cell of it may be written in right now: it starts or ends as it did.
+  const near = a.some((cell, i) => cell && b[i] && cell !== b[i] && (b[i]!.includes(cell) || cell.includes(b[i]!)));
   if (!words && !near && a.some(Boolean) && b.some(Boolean)) return -1;
   return words + (near ? 0.5 : 0) + (both.length - words) / 100;
 }
@@ -48,17 +42,11 @@ function moved(before: string[][], after: string[][]): (line: number) => number 
   const changed = stretch(before.map((l) => JSON.stringify(l)), after.map((l) => JSON.stringify(l)));
   const asTheyWere = before.length === after.length ? before.map((_, i) => i) : undefined;
   if (asTheyWere && changed.to - changed.from < 2) return (i) => i;
-  const [was, now] = [before.slice(changed.from, changed.to), after.slice(changed.from, changed.toB)];
-  const [m, n] = [was.length, now.length];
-  // Most lines are told by the cells nobody wrote in. Only the others are looked at closer.
-  const plain = was.map((a) => now.map((b) => alike(a, b, false)));
-  const told = (line: string[], scores: number[]) => Math.max(...scores) > line.filter(Boolean).length / 2;
-  const [known, knownB] = [was.map((a, i) => told(a, plain[i]!)), now.map((b, j) => told(b, plain.map((scores) => scores[j]!)))];
-  const score = plain.map((scores, i) => scores.map((s, j) => (known[i] || knownB[j] ? s : alike(was[i]!, now[j]!))));
-  const pair = (i: number, j: number) => score[i]![j]!;
-  const worth = (to: number[]) => was.reduce((sum, _, i) => sum + (to[changed.from + i]! < 0 ? 0 : pair(i, to[changed.from + i]! - changed.from)), 0);
+  const worth = (to: number[]) => to.reduce((sum, t, i) => sum + (t < 0 ? 0 : alike(before[i]!, after[t]!)), 0);
   // Put in and taken out, in any places: the best way to pair the lines in their order.
+  const [m, n] = [changed.to - changed.from, changed.toB - changed.from];
   const best = Array.from({ length: m + 1 }, () => new Float64Array(n + 1));
+  const pair = (i: number, j: number) => alike(before[changed.from + i]!, after[changed.from + j]!);
   for (let i = m - 1; i >= 0; i--)
     for (let j = n - 1; j >= 0; j--) {
       const p = pair(i, j);
@@ -71,18 +59,13 @@ function moved(before: string[][], after: string[][]): (line: number) => number 
     else if (best[i + 1]![j]! >= best[i]![j + 1]!) i++;
     else j++;
   }
-  // One that moved besides: past the ones in their order, where all of its words are.
-  for (let i = changed.from; i < changed.to; i++) {
-    const words = before[i]!.filter((cell) => cell.trim());
-    if (inOrder[i]! < 0 && words.length) inOrder[i] = after.findIndex((line, to) => !inOrder.includes(to) && words.every((cell) => line.some((there) => holdsAll(cell, there))));
-  }
   const ways = asTheyWere ? [asTheyWere, inOrder] : [inOrder];
   // One line moved: the ones between where it was and where it is went up or down by one.
   if (asTheyWere)
     for (const down of [true, false])
       ways.push(asTheyWere.map((i) => (i < changed.from || i >= changed.to ? i : down ? (i === changed.from ? changed.to - 1 : i - 1) : i === changed.to - 1 ? changed.from : i + 1)));
   const to = ways.reduce((a, b) => (worth(b) > worth(a) + 1e-9 ? b : a));
-  return (i) => (i < changed.from || i >= changed.to || (to[i]! >= 0 && pair(i - changed.from, to[i]! - changed.from) >= 0) ? to[i]! : -1);
+  return (i) => (to[i]! >= 0 && alike(before[i]!, after[to[i]!]!) >= 0 ? to[i]! : -1);
 }
 const turned = (rows: string[][]) => (rows[0] ?? []).map((_, c) => rows.map((row) => row[c] ?? ""));
 /** Where a table's cell is once somebody else made its rows `now`. Undefined where it is gone. */
@@ -91,9 +74,9 @@ export function movedCell(was: string[][], now: string[][], { r, c }: { r: numbe
   return to.r < 0 || to.c < 0 ? undefined : to;
 }
 
-/** A table's cells, changed twice from `was`, as one table with both: laidCells. `undoes`: `a` is made by Undo or Redo. */
-export function bothCells(was: string[][], a: string[][], b: string[][], undoes = false): string[][] | undefined {
-  return laidCells([was, a, b], undoes)?.out;
+/** A table's cells, changed twice from `was`, as one table with both: laidCells. Undefined where one of the two is another table altogether. */
+export function bothCells(was: string[][], a: string[][], b: string[][]): string[][] | undefined {
+  return laidCells(was, a, b)?.out;
 }
 /**
  * `mine`, changed from `was`, without what can't stand beside `now`: a cell in which both changed the same words says what it did in
@@ -101,7 +84,7 @@ export function bothCells(was: string[][], a: string[][], b: string[][], undoes 
  * that the other took out: for an Undo, which leaves what somebody else has changed since as it is.
  */
 export function cellsApart(was: string[][], mine: string[][], now: string[][]): string[][] | undefined {
-  const laid = laidCells([was, mine, now]);
+  const laid = laidCells(was, mine, now);
   if (!laid?.sure) return undefined;
   const out = mine.map((row) => [...row]);
   for (const { r, c } of laid.clash) {
@@ -118,10 +101,9 @@ type Line = { was: number; at: [number, number] };
 type Side = { lines: string[][]; to: number[]; across: number[] };
 /**
  * The lines of two tables changed from `was`, in one order. One that only one of them has is new there, or the other took
- * it out: then it goes, unless somebody wrote in it meanwhile. It stays with their words, where it was. One that the first
- * brings back (`undoes`) is the one that stayed so there, which has all of its words: a new one that reads alike is another.
+ * it out: then it goes, unless somebody wrote in it meanwhile. It stays with their words, where it was.
  */
-function laidLines(was: string[][], sides: [Side, Side], undoes: boolean): Line[] {
+function laidLines(was: string[][], sides: [Side, Side]): Line[] {
   const wrote = ({ lines, across }: Side, line: number, from: number) =>
     lines[line]!.some((cell, i) => cell.trim() && cell !== (was[from]![across.indexOf(i)] ?? ""));
   const stayed = sides[0].to.filter((line) => line >= 0);
@@ -138,19 +120,6 @@ function laidLines(was: string[][], sides: [Side, Side], undoes: boolean): Line[
     one.at[o] = there;
     all.push(one);
   }
-  // What stayed of a line that comes back: new to the table it went from. An empty one is only looked for right where it goes.
-  const back = (i: number) => {
-    if (!undoes) return -1;
-    const [mine, now] = sides;
-    const here = all.slice(next).findIndex((one) => one.was >= 0);
-    return all.findIndex((one, k) => {
-      if (one.was >= 0 || one.at[o] >= 0) return false;
-      const [a, b] = o ? [one.at[0], i] : [i, one.at[1]];
-      const cells = mine.across.flatMap((c, at) => (c < 0 || now.across[at]! < 0 ? [] : [[mine.lines[a]![c]!, now.lines[b]![now.across[at]!]!] as const]));
-      if (!cells.some(([cell]) => cell.trim()) && (k < next || (here >= 0 && k >= next + here))) return false;
-      return cells.every(([cell, there]) => there.includes(cell) || putInto(cell, there));
-    });
-  };
   let next = 0;
   for (const i of sides[o]!.lines.keys()) {
     const from = sides[o]!.to.indexOf(i);
@@ -160,20 +129,13 @@ function laidLines(was: string[][], sides: [Side, Side], undoes: boolean): Line[
       continue;
     }
     if (from >= 0 && !wrote(sides[o]!, i, from)) continue;
-    const stayed = from < 0 ? back(i) : -1;
-    // Else new here: one of its own, however much it reads like one that the other put in there.
-    if (stayed < 0) all.splice(next++, 0, line(o, i, from));
-    else {
-      all[stayed]!.at[o] = i;
-      next = stayed + 1;
-    }
+    // New here: one of its own, however much it reads like one that the other put in there.
+    all.splice(next++, 0, line(o, i, from));
   }
   return all.length ? all : [{ was: -1, at: [-1, -1] }];
 }
 /** What a cell says where two wrote in it, `mine` and `there`, each changed from `was`. `clash`: both changed the same words, and both versions stand in it. */
-function laidCell(was: string | undefined, mine: string, there: string): { text: string; clash?: true } {
-  // In one that came back to where it had stayed (laidLines): what it says there has all of it.
-  if (was === undefined) return { text: there };
+function laidCell(was: string, mine: string, there: string): { text: string; clash?: true } {
   // Two who began in one empty cell wrote two things: a space keeps them apart, the one who writes now first, so the caret stays with its words. The spaces they typed stay: the next key is changed from the words as they are.
   if (beganTwice(was, mine, there, true)) return { text: `${mine} ${there}` };
   if (mine === was || mine === there) return { text: there };
@@ -192,7 +154,7 @@ const squared = (rows: string[][]) => {
  * Both changes: each row and column that either put in, moved or wrote in, and the cells of `was` in which they are to the same words (`clash`).
  * `sure`: one of them has every cell where it was, and neither changed one that the other took out.
  */
-function laidCells(tables: [was: string[][], a: string[][], b: string[][]], undoes = false): { out: string[][]; clash: { r: number; c: number }[]; sure: boolean } | undefined {
+function laidCells(...tables: [was: string[][], a: string[][], b: string[][]]): { out: string[][]; clash: { r: number; c: number }[]; sure: boolean } | undefined {
   const [was, ...both] = tables.map(squared) as typeof tables;
   const columns = turned(was);
   const sides = both.map((rows) => {
@@ -200,14 +162,16 @@ function laidCells(tables: [was: string[][], a: string[][], b: string[][]], undo
     const [row, column] = [moved(was, rows), moved(columns, across)];
     return { rows, across, row: was.map((_, r) => row(r)), column: columns.map((_, c) => column(c)) };
   });
-  const rows = laidLines(was, sides.map(({ rows, row, column }) => ({ lines: rows, to: row, across: column })) as [Side, Side], undoes);
-  const wide = laidLines(columns, sides.map(({ across, row, column }) => ({ lines: across, to: column, across: row })) as [Side, Side], undoes);
+  const gone = (to: number[]) => to.every((line) => line < 0);
+  if (was.length && columns.length && sides.some(({ row, column }) => gone(row) && gone(column))) return undefined;
+  const rows = laidLines(was, sides.map(({ rows, row, column }) => ({ lines: rows, to: row, across: column })) as [Side, Side]);
+  const wide = laidLines(columns, sides.map(({ across, row, column }) => ({ lines: across, to: column, across: row })) as [Side, Side]);
   const clash: { r: number; c: number }[] = [];
   const out = rows.map((r) =>
     wide.map((c) => {
       const [mine, there] = sides.map((side, i) => side.rows[r.at[i]!]?.[c.at[i]!]);
       if (mine === undefined || there === undefined) return mine ?? there ?? "";
-      const laid = laidCell(was[r.was]?.[c.was], mine, there);
+      const laid = laidCell(was[r.was]![c.was]!, mine, there);
       if (laid.clash) clash.push({ r: r.was, c: c.was });
       return laid.text;
     }),
@@ -445,7 +409,7 @@ export function layBlocks<B extends { id: string }>(doc: { blocks: Record<string
     const begun = !!now && !!then && beganTwice(of.says(then), of.words(b) ?? "", of.words(now) ?? "", true);
     // A table that is `b` already may have a letter in one of its cells that is two people's.
     const alike = !!now && of.same(now, b);
-    const both = !now || !then || of.same(now, then) || (alike && of.words(b) !== undefined && !begun) ? b : begun ? undefined : (of.both(then, b, now, edit.undoes) ?? (alike ? b : undefined));
+    const both = !now || !then || of.same(now, then) || (alike && of.words(b) !== undefined && !begun) ? b : begun ? undefined : (of.both(then, b, now) ?? (alike ? b : undefined));
     // Copied before `b` takes its place, a table's rows too: in a file's state `now` and all in it is that place, whatever it holds.
     const beside = now && (JSON.parse(JSON.stringify(now)) as B);
     set(both ?? b);

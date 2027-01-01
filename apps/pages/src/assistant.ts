@@ -150,7 +150,6 @@ const ASKED: { [K in keyof Required<Edit>]: (to: Required<Edit>[K], before: Page
   },
   // Not in an edit of its own (ownEdit).
   from: () => ({ lines: [], loses: false }),
-  undoes: () => ({ lines: [], loses: false }),
   words: () => ({ lines: [], loses: false }),
   filesFrom: () => ({ lines: [], loses: false }),
   titleFrom: () => ({ lines: [], loses: false }),
