@@ -290,7 +290,8 @@ export class Store {
       ...(input.conversation && { conversation: input.conversation }),
       ...(input.notes && { notes: input.notes }),
       messages: message ? [message] : [],
-      createdAt: at,
+      // As they have it where they are counted, whatever this clock says: it tells two people by one number apart.
+      createdAt: (key && when) || at,
       createdBy: by,
     };
     return { candidate: this.#save(c, input.refs), created: true };
