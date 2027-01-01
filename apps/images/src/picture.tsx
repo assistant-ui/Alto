@@ -15,7 +15,7 @@ export type Shown = { painted: Painted; strokes: readonly Stroke[]; full: Size }
 /**
  * The original with its strokes, and without its background where that is taken away. `mine`: the file this page put here
  * itself, which needn't come back. `why` it didn't open, and `reopen` reads it again. `working` until what is asked for is what is shown, and `slow` once that takes a moment.
- * `whole` waits for that: what leaves the page is never from before the last step.
+ * `whole`: the picture with all that is asked for now, once that is painted, whatever is asked for after it: for what leaves the page.
  */
 export function usePainted(worker: LiveWorker, picture: Given | null | undefined, mine: RefObject<{ id: string; file: File } | undefined>, strokes: readonly Stroke[], cut: Cut | null, onProblem: (e: unknown) => void) {
   const [painter, setPainter] = useState<{ id: string; with: Painter }>();
@@ -27,10 +27,6 @@ export function usePainted(worker: LiveWorker, picture: Given | null | undefined
   const [slow, setSlow] = useState(false);
   const problem = useRef(onProblem);
   problem.current = onProblem;
-  /** The last that was asked for, until it is shown, and what is shown then. */
-  const last = useRef<Promise<void>>(undefined);
-  const is = useRef(shown);
-  const show = (next: Shown & { id: string }) => setShown((is.current = next));
 
   const id = picture?.id;
   useEffect(() => {
@@ -54,14 +50,14 @@ export function usePainted(worker: LiveWorker, picture: Given | null | undefined
     setWorking(true);
     const late = setTimeout(() => setSlow(true), 300);
     const { with: made } = painter;
-    last.current = made
+    made
       .paint(strokes, cut)
-      .then((painted) => void (!gone && painted && show({ id, painted, strokes, full: made.full })))
+      .then((painted) => !gone && painted && setShown({ id, painted, strokes, full: made.full }))
       .catch((e) => {
         if (gone) return;
         problem.current(e);
         // What there is stays in sight, and with nothing yet that is the original.
-        show(is.current?.id === id ? { ...is.current, strokes } : { id, painted: { picture: made.original, key: "original" }, strokes, full: made.full });
+        setShown((was) => (was?.id === id ? { ...was, strokes } : { id, painted: { picture: made.original, key: "original" }, strokes, full: made.full }));
       })
       .finally(() => {
         clearTimeout(late);
@@ -74,12 +70,12 @@ export function usePainted(worker: LiveWorker, picture: Given | null | undefined
     };
   }, [painter, id, asked]);
 
+  const now = shown?.id === id ? shown : undefined;
   const whole = async (): Promise<Shown> => {
-    for (let asked; asked !== last.current; ) await (asked = last.current);
-    if (!is.current || is.current.id !== id) throw new Error("Another picture is shown here now.");
-    return is.current;
+    const painted = working && painter?.id === id && (await painter!.with.whole());
+    return painted ? { painted, strokes, full: painter!.with.full } : now!;
   };
-  return { shown: shown?.id === id ? shown : undefined, whole, working, slow, why, share, reopen: () => setTries((n) => n + 1) };
+  return { shown: now, whole, working, slow, why, share, reopen: () => setTries((n) => n + 1) };
 }
 
 /** The most pixels drawn for the screen, and while a slider is dragged. */

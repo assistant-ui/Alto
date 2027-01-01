@@ -27,6 +27,8 @@ function brush(ctx: CanvasRenderingContext2D, stroke: Stroke, style: string | Ca
 
 /** `plain`, `gone`: of the background that was taken away (cutOut). */
 export type Painted = { picture: Drawn; key: string; plain?: boolean; gone?: number };
+/** What was asked of a Painter. `stays`: somebody waits for it, so it is finished whatever is asked for after it. */
+type Asked = { stays?: true; painted?: Promise<Painted | undefined> };
 
 /** One original with its strokes and without its background. It keeps what it made, so that one more stroke is only that stroke. */
 export class Painter {
@@ -38,7 +40,7 @@ export class Painter {
   #cut: { key: string; canvas: HTMLCanvasElement; plain?: boolean; gone?: number } | undefined;
   #brushed: { key: string; ids: string[]; canvas: HTMLCanvasElement } | undefined;
   #turn: Promise<unknown> = Promise.resolve();
-  #asked = 0;
+  #last: Asked | undefined;
 
   constructor(original: ImageBitmap, full: Size) {
     this.#original = original;
@@ -50,15 +52,20 @@ export class Painter {
 
   /** One at a time. Undefined when it was asked for something else meanwhile. */
   paint(strokes: readonly Stroke[], cut: Cut | null): Promise<Painted | undefined> {
-    const mine = ++this.#asked;
-    const next = this.#turn.then(() => (mine === this.#asked ? this.#paint(strokes, cut, () => mine === this.#asked) : undefined));
-    this.#turn = next.catch(() => {});
-    return next;
+    const mine: Asked = (this.#last = {});
+    const wanted = () => mine.stays || mine === this.#last;
+    mine.painted = this.#turn.then(() => (wanted() ? this.#paint(strokes, cut, wanted) : undefined));
+    this.#turn = mine.painted.catch(() => {});
+    return mine.painted;
   }
-
+  /** What it was asked for last, for whoever waits for that. */
+  whole(): Promise<Painted | undefined> | undefined {
+    if (this.#last) this.#last.stays = true;
+    return this.#last?.painted;
+  }
   /** What it was asked for isn't wanted any more: the worker is free for what is. */
   stop() {
-    this.#asked++;
+    this.#last = undefined;
   }
 
   async #paint(strokes: readonly Stroke[], cut: Cut | null, wanted: () => boolean): Promise<Painted | undefined> {

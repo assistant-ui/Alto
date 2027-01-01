@@ -31,7 +31,7 @@ type ImageBarProps = {
   state: State | undefined;
   picture: State["picture"] | undefined;
   shown: Shown | undefined;
-  /** The same with the last step in it, once that is painted. */
+  /** The same with the last step in it, once that is painted. Asked for at the press. */
   whole: () => Promise<Shown>;
   look: Look;
   size: Size;
@@ -65,9 +65,9 @@ export function ImageBar({ worker, state, picture, shown, whole, look, size, mar
     return fileOf(painted, look, full, wish.marks ? marks : [], wish);
   };
   const download = async (wish: Wish) => {
-    const files = await alto.files.list().catch(() => []);
+    const [blob, files] = await Promise.all([out(wish), alto.files.list().catch(() => [])]);
     const name = files.find((one) => one.actor === worker.id)?.name ?? bare(picture!.name);
-    saved(await out(wish), saveName(name, wish.kind === "jpeg" ? ".jpg" : `.${wish.kind}`, "Picture"));
+    saved(blob, saveName(name, wish.kind === "jpeg" ? ".jpg" : `.${wish.kind}`, "Picture"));
   };
   const copy = async (wish: Pick<Wish, "by" | "marks">) => {
     try {
