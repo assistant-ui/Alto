@@ -7,7 +7,9 @@
  * `BOARD_SESSION_LANES` in the channel's environment turns it on, for that run alone: a JSON list of sessions, each
  * `{ url, headersCommand, compare? }`: its MCP URL and the command that prints its headers (`alto session headers …`).
  * What is attached here on a session's host goes through it, anything else is read as before. A row is an inbox's when
- * the session says it comes from that inbox's file (`alto/source`).
+ * the session says it comes from that inbox's file (`alto/source`). The lane is every row, and a session hears only what
+ * it is subscribed to, so it is subscribed to the rest of each inbox's rows as the run first connects to it. What the
+ * person ends after that stays ended until the next run, and comes from the inbox itself.
  *
  * A session can lose a row without a word, and bring the ones after it: a row too large for it, one event type's stream
  * down, its name taken back, more than it keeps while nobody listened. So what it brings never moves the lane's place.
@@ -45,6 +47,12 @@ export const fileAt = (url: string): string => {
   return pathname.replace(`/actor/${hostname}-`, "/actor/");
 };
 
+/** The app a file's path names (fileAt: …/app/<its DID>/actor/…). */
+const appAt = (path: string): string | undefined => {
+  const app = /\/app\/([^/]+)\/actor\//.exec(path)?.[1];
+  return app && decodeURIComponent(app);
+};
+
 /** The stream that brings every event the session is subscribed to, each under its own name. */
 const ALL = "channel";
 /** Beside a lane's rows: the signed words of one, which the row has itself, and every row again (statewire/lane-events.ts). */
@@ -58,6 +66,8 @@ const READY_MS = 15_000;
 /** A session's headers are used this long before its command runs again. */
 const HEADERS_MS = 60_000;
 const RETRY_MAX_MS = 30_000;
+/** How long one of the session's own tools may take. */
+const TOOL_MS = 15_000;
 
 /** One lane as a session brings it. */
 class Feed {
@@ -123,6 +133,8 @@ class SessionStream {
   readonly #headers: () => Promise<Record<string, string>>;
   readonly #fetch: typeof fetch;
   readonly #feeds = new Map<string, Feed>();
+  /** The events this run has found or made the session subscribed to: one that ends later isn't asked for again. */
+  readonly #heard = new Set<string>();
   #cursor: string | undefined;
   #held: { at: number; headers: Promise<Record<string, string>> } | undefined;
   #waiting: (() => void)[] = [];
@@ -161,12 +173,9 @@ class SessionStream {
       this.#held = { at: Date.now(), headers: this.#headers() };
       this.#held.headers.catch(() => (this.#held = undefined));
     }
-    const res = await this.#fetch(this.#url, {
-      method: "POST",
-      signal,
-      headers: { ...(await this.#held.headers), "content-type": "application/json", accept: "application/json, text/event-stream" },
-      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "events/stream", params: { name: ALL, ...(this.#cursor && { cursor: this.#cursor }) } }),
-    });
+    // What it couldn't subscribe to comes from the inbox itself, and is tried again at the next connection.
+    await this.#subscribe(signal).catch(() => {});
+    const res = await this.#post("events/stream", { name: ALL, ...(this.#cursor && { cursor: this.#cursor }) }, signal, "application/json, text/event-stream");
     if (!res.ok || !res.body || !(res.headers.get("content-type") ?? "").includes("text/event-stream")) {
       if (res.status === 401) this.#held = undefined;
       await res.body?.cancel().catch(() => {});
@@ -182,6 +191,37 @@ class SessionStream {
         if (data) this.#message(data);
       }
     }
+  }
+  async #post(method: string, params: unknown, signal: AbortSignal, accept: string): Promise<Response> {
+    return this.#fetch(this.#url, {
+      method: "POST",
+      signal,
+      headers: { ...(await this.#held!.headers), "content-type": "application/json", accept },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
+    });
+  }
+  /** One of the session's own tools: its answer's data, or its refusal thrown. */
+  async #tool(name: string, args: Record<string, unknown>, signal: AbortSignal): Promise<unknown> {
+    const res = await this.#post("tools/call", { name, arguments: args }, AbortSignal.any([signal, AbortSignal.timeout(TOOL_MS)]), "application/json");
+    const { result } = (await res.json()) as { result?: { isError?: boolean; structuredContent?: unknown } };
+    if (!result || result.isError) throw new Error(`the session refused ${name}`);
+    return result.structuredContent;
+  }
+  /** Subscribes the session to every row of the inboxes open in it, each event once a run. The files of any other app stay as they are. */
+  async #subscribe(signal: AbortSignal) {
+    const { files } = (await this.#tool("files.list", {}, signal)) as { files: { alias: string; app: string; events: string[]; subscriptions: string[] }[] };
+    const apps = new Set([...this.#feeds.keys()].map(appAt));
+    await Promise.allSettled(
+      files.map(async ({ alias, app, events, subscriptions }) => {
+        if (!apps.has(app)) return;
+        for (const event of subscriptions) this.#heard.add(event);
+        for (const event of events) {
+          if (NOT_ROWS.has(event.slice(alias.length + 1)) || this.#heard.has(event)) continue;
+          await this.#tool("events.subscribe", { event }, signal);
+          this.#heard.add(event);
+        }
+      }),
+    );
   }
   #message(text: string) {
     let m: { method?: string; params?: { cursor?: unknown; truncated?: unknown; data?: unknown; _meta?: { "alto/source"?: { aud?: unknown; event?: unknown } } } };
