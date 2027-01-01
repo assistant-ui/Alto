@@ -73,8 +73,50 @@ function redraw() {
     const unknown = !folders.length && !!stateOf(index, host);
     if (!unknown && !folders.some((f) => f.id === folder)) view = { level: "host", host, folder: "" };
   }
+  if (place?.row?.isConnected) place.i = rows().indexOf(place.row);
   shown = snapshot();
   for (const r of redraws) r();
+  if (place) requestAnimationFrame(keepPlace);
+}
+
+// --- The keyboard's place in the pane. Every row that goes, goes with a redraw, so that is where it is kept.
+
+/** A thing in the pane, or one in Trash, which has buttons of its own. */
+const rows = () => [...document.querySelectorAll<HTMLElement>("#pane [role=option], #pane [data-trashed]")];
+/** Where the keyboard last stood: the row, the how manieth it is, and which of a trashed one's buttons. None while it, or a mouse, is elsewhere. */
+let place: { row?: HTMLElement; i: number; button: number; view: string } | undefined;
+
+function notePlace() {
+  const at = document.activeElement as HTMLElement | null;
+  // A dialog or a menu has it for a while, and a row that went leaves it nowhere.
+  if (!at || at === document.body || at.closest("[role=dialog], [role=menu]")) return;
+  const row = at.closest<HTMLElement>("#pane [role=option], #pane [data-trashed]") ?? undefined;
+  // Not for a mouse: it would draw a ring nobody asked for.
+  place = at.matches(":focus-visible") && (row || at.id === "pane") ? { row, i: row ? rows().indexOf(row) : 0, button: row ? [...row.querySelectorAll("button")].indexOf(at as HTMLButtonElement) : 0, view: JSON.stringify(view) } : undefined;
+}
+window.addEventListener("focusin", notePlace);
+window.addEventListener("keydown", notePlace, true);
+window.addEventListener("pointerdown", () => void (place = undefined), true);
+
+/**
+ * Puts the keyboard back once its row is gone: on the selected row, else the one now in its place, in another folder the
+ * first, and with no rows the pane, from where Backspace still goes up.
+ */
+function keepPlace() {
+  // Unless the person has gone on to something else, here or in Alto's page. A menu that's closing has it a moment yet.
+  const left = document.activeElement;
+  if (!place || !document.hasFocus() || (left !== document.body && left?.id !== "pane" && !left?.closest("[role=menu][data-state=closed]"))) return;
+  const now = rows();
+  // "Show in folder" goes with its file selected already. A search marks its top result, whatever was picked.
+  const picked = !query && now.find((r) => r.dataset.selected === "true");
+  const row = picked || (JSON.stringify(view) === place.view ? now[Math.min(place.i, now.length - 1)] : now[0]);
+  if (row) return (row.dataset.trashed === undefined ? row : row.querySelectorAll("button")[Math.max(0, place.button)])?.focus();
+  const pane = document.getElementById("pane");
+  if (!pane || left === pane) return;
+  // Only now: a click on its blank part is no place.
+  pane.tabIndex = -1;
+  pane.addEventListener("blur", () => pane.removeAttribute("tabindex"), { once: true });
+  pane.focus();
 }
 
 export const getShown = () => shown;
@@ -137,33 +179,6 @@ export function closeMenu() {
 
 // --- What each thing does.
 
-const options = () => [...document.querySelectorAll<HTMLElement>("#pane [role=option]")];
-
-/**
- * Called as the keyboard goes into a row or deletes it, which takes the row away, or Alto's question takes the keyboard, and
- * before a new listing, which may not have the row any more. What it returns, called once that's done, puts it back: on the
- * selected row, else where it stood, in another folder on the first, and with no rows on the pane, from where Backspace still goes up.
- */
-function keepPlace() {
-  const at = document.activeElement as HTMLElement | null;
-  // Not for a mouse: it would draw a ring nobody asked for.
-  const from = at?.matches(":focus-visible") ? (at.closest("[role=menu]") ? menu?.back : at) : null;
-  const row = from?.closest<HTMLElement>("[role=option]");
-  if (!row && !from?.closest("#pane")) return () => {};
-  const i = row ? options().indexOf(row) : 0;
-  const was = JSON.stringify(view);
-  return () =>
-    requestAnimationFrame(() => {
-      // Unless the person has gone on to something else, here or in Alto's page. A menu that's closing has it a moment yet.
-      const left = document.activeElement;
-      if (!document.hasFocus() || (left !== document.body && left?.id !== "pane" && !left?.closest("[role=menu][data-state=closed]"))) return;
-      const now = options();
-      // "Show in folder" goes with its file selected already. A search marks its top result, whatever was picked.
-      const picked = !query && now.find((r) => r.dataset.selected === "true");
-      (picked || (JSON.stringify(view) === was ? now[Math.min(i, now.length - 1)] : now[0]) || document.getElementById("pane"))?.focus();
-    });
-}
-
 export async function run(fn: () => Promise<unknown>, failing: string) {
   try {
     await fn();
@@ -198,16 +213,14 @@ async function moveFile(f: IndexedFile) {
 
 /** Deletes a file. Alto asks first, saying what Delete does to it (Trash, for good, or only off this view); a no changes nothing. */
 async function deleteFile(f: IndexedFile) {
-  const back = keepPlace();
   try {
     await alto.files.delete(f.key, { from: f.title });
     say("");
   } catch (e) {
-    if (e instanceof CloudError && e.code === "cancelled") return void back();
+    if (e instanceof CloudError && e.code === "cancelled") return redraw();
     say(`Couldn't delete ${f.title}: ${errorText(e)}`);
   }
   await load();
-  back();
 }
 
 /** Copies a file's address; it opens for whoever the file is shared with. Where the clipboard is refused, it shows it. */
@@ -284,10 +297,7 @@ export function folderItems(host: string, d: IndexedFolder): Item[] {
     {
       label: "Delete",
       danger: true,
-      run: () => {
-        const back = keepPlace();
-        void run(() => alto.files.folders.delete(host, d.id), `Couldn't delete ${d.name}`).then(back);
-      },
+      run: () => void run(() => alto.files.folders.delete(host, d.id), `Couldn't delete ${d.name}`),
     },
   ];
 }
@@ -325,14 +335,12 @@ export async function emptyTrash() {
 }
 
 export function go(next: View) {
-  const back = keepPlace();
   view = next;
   selected = "";
   query = "";
   if (menu?.open) menu = { ...menu, open: false };
   if (next.level === "trash") void loadTrash();
   redraw();
-  back();
 }
 
 export function up() {
@@ -386,9 +394,7 @@ export async function load() {
       listStatus = e instanceof CloudError && e.code === "forbidden" ? "Only the Files app from the App Store can list your files." : `Couldn't list your files: ${errorText(e)}`;
     }
     if (status === "Loading…") status = "";
-    const back = keepPlace();
     redraw();
-    back();
   })();
   await loading;
   loading = undefined;

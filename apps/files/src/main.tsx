@@ -133,7 +133,8 @@ function Trash({ v }: { v: Snapshot }) {
     // The shell says who gets in again, in no SDK type.
     const again = sharesAgain([t as BackTo]);
     return (
-      <div key={t.key} className="grid min-h-row grid-cols-[1.5rem_minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1.5 rounded-control px-2 py-1.5 max-sm:grid-cols-[1.5rem_minmax(0,1fr)]">
+      // A held Enter doesn't go on to the next one's button.
+      <div key={t.key} data-trashed="" onKeyDown={(e) => e.repeat && e.key === "Enter" && e.preventDefault()} className="grid min-h-row grid-cols-[1.5rem_minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1.5 rounded-control px-2 py-1.5 max-sm:grid-cols-[1.5rem_minmax(0,1fr)]">
         <AppIcon name={t.app.name} icon={t.app.icon} />
         <span className="grid min-w-0">
           <span className="truncate text-13 font-medium">{t.title}</span>
@@ -187,8 +188,6 @@ function Pane({ v, found }: { v: Snapshot; found?: Found }) {
   return (
     <div
       id="pane"
-      // With no rows, the keyboard is on it (keepPlace).
-      tabIndex={-1}
       // Trash's rows are not options: they have buttons of their own.
       {...(level !== "trash" && { role: "listbox", "aria-label": level === "hosts" ? "Hosts" : level === "found" ? "Files found" : "Files" })}
       data-layout={level === "trash" ? "trash" : v.layout}
