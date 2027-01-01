@@ -207,7 +207,17 @@ export default function Pdf({ reader, name, onReady, onFail }: ViewerProps) {
                 find(query.current, "next");
               }}
             >
-              <input aria-label="Find in this PDF" placeholder="Find" onChange={(e) => find(e.target.value)} />
+              <input
+                aria-label="Find in this PDF"
+                placeholder="Find"
+                onChange={(e) => find(e.target.value)}
+                onKeyDown={(e) => {
+                  // Enter alone submits the form, which goes on; with Shift it goes back, as in ConversationSearch.
+                  if (e.key !== "Enter" || !e.shiftKey || composing(e)) return;
+                  e.preventDefault();
+                  if (found?.total) find(query.current, "previous");
+                }}
+              />
               {found && query.current && <span className="field-unit">{found.total ? `${found.current} of ${found.total}` : "None"}</span>}
               <IconButton icon={ArrowUp01Icon} label="Previous" side="top" disabled={!found?.total} onClick={() => find(query.current, "previous")} />
               <IconButton type="submit" icon={ArrowDown01Icon} label="Next" side="top" disabled={!found?.total} />
