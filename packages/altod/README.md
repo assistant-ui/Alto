@@ -189,7 +189,10 @@ Anything else is refused at `start`, before altod serves.
     wait meanwhile. Open streams end, and their pages connect again.
   - If the build doesn't start on the file, its `onUpgrade` included, altod puts the copy and the build before it back and
     doesn't try that build on the file again, for a shell that runs it neither. What the app did outside its file by then,
-    such as a request it sent, can't be undone. If altod stops in the middle, its next start puts the copy back.
+    such as a request it sent, can't be undone. What is no fault of the build's, such as a full disk, too little
+    `--storage-mb`, a limit of its box or every box in use, is undone in the same way and tried again later, less and less
+    often, at most 6 hours apart, and after altod starts again. Each such try runs `onUpgrade` again, with what it does outside
+    the file, and closes the file and its open streams for as long as it takes. If altod stops in the middle, its next start puts the copy back.
   - A build whose backend may reach hosts the file's own build may not waits for you: open the file in Alto to take it.
   - altod keeps the builds its files run or may go back to, and the newest one each feed lists. Others go an hour after a
     shell last asked for them; a shell that still runs one sends it again.

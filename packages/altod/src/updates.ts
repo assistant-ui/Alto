@@ -24,6 +24,8 @@ const BUNDLE_MS = 60_000;
 const COPY_MS = 14 * 24 * 60 * 60_000;
 /** How long a build no file needs stays after a shell last asked for it. */
 const BUILD_IDLE_MS = 60 * 60_000;
+/** The longest until what failed for no fault of the build's is tried again: each try copies the file, or fetches the build. */
+const AGAIN_MS = 6 * 60 * 60_000;
 
 /** A file's folders as they were before its last update. */
 const copyDir = (dataDir: string, id: string) => join(dataDir, "updates", id);
@@ -36,8 +38,11 @@ const copy = (from: string, to: string) => cp(from, to, { recursive: true, verba
 const messageOf = (e: unknown) => (e instanceof Error ? e.message : String(e));
 const labelOf = (build: BuildRow) => releaseLabel(releaseOf(build.record));
 
-/** How a file's start on a build went: undefined when it started. `busy`: no fault of the build's, so it is tried again later. */
-export type NotStarted = { why: string; busy?: boolean };
+/**
+ * Why a file didn't start on a build. `bad`: the build's own code failed, so it would again, and it isn't tried on that
+ * file any more. Whatever else it was (no room, a limit, every box in use), this host may have it another time.
+ */
+export type NotStarted = { why: string; bad: boolean };
 
 export function createUpdates(o: {
   store: Store;
@@ -68,8 +73,20 @@ export function createUpdates(o: {
   let stopping = new AbortController();
   /** What was last said of an app or a file, until it is over: each is said once. */
   const said = new Map<string, string>();
-  /** A build that isn't what its feed says, by app: not fetched again while the feed lists it. */
-  const refused = new Map<string, { entry: string; why: unknown }>();
+  /** The build that failed last, by file (its start) or by app (its bundle), and when it is tried again. altod's end forgets them. */
+  const held = new Map<string, { build: string; why: unknown; tries: number; until: number }>();
+  const everyMs = o.everyMs ?? FOLLOW_MS;
+  const heldBack = (about: string, build: string) => {
+    const last = held.get(about);
+    return last?.build === build && o.now() < last.until ? last : undefined;
+  };
+  /** Holds a build back: for good when it is `bad`, else twice as long each time. Whether it failed here before. */
+  function holdBack(about: string, build: string, why: unknown, bad: boolean): boolean {
+    const last = held.get(about);
+    const tries = last?.build === build ? last.tries + 1 : 0;
+    held.set(about, { build, why, tries, until: bad ? Infinity : o.now() + Math.min(everyMs * 2 ** tries, AGAIN_MS) });
+    return tries > 0;
+  }
 
   function problem(app: string, id: string | undefined, message: string | undefined) {
     const about = id ?? app;
@@ -112,17 +129,18 @@ export function createUpdates(o: {
 
   async function keep(app: string, entry: UpdateEntry): Promise<BuildRow> {
     const key = `${entry.build ?? ""}:${entry.hash ?? entry.src}`;
-    const before = refused.get(app);
-    if (before?.entry === key) throw before.why;
+    const before = heldBack(app, key);
+    if (before) throw before.why;
     const bytes = await get(entry.src, MAX_BUNDLE_BYTES, BUNDLE_MS);
     try {
       const build = await keepBundle({ store, dataDir, now: o.now(), ...(o.lookup ? { lookup: o.lookup } : {}) }, app, entry.hash ?? (await bytesHash(bytes)), bytes);
       if (!sameRelease(releaseOf(build.record), entry)) throw new DeployError(`its feed lists ${releaseLabel(entry)}, but that bundle is ${labelOf(build)}.`, "wrong-build", 422);
       o.log(`kept ${app} ${labelOf(build)}, from its feed`);
-      refused.delete(app);
+      held.delete(app);
       return build;
     } catch (e) {
-      if (e instanceof DeployError) refused.set(app, { entry: key, why: e });
+      // A check that couldn't be made (503) is no refusal, and the keys a DID lists may change; the bundle's bytes never do.
+      holdBack(app, key, e, e instanceof DeployError && e.status !== 503 && e.code !== "identity");
       throw e;
     }
   }
@@ -133,7 +151,7 @@ export function createUpdates(o: {
     // One that never ran starts on the build of the shell that made it.
     if (!running || !file.ran || !releaseLess(releaseOf(running.record), releaseOf(to.record))) return "";
     // Said when it failed.
-    if (file.failed === to.hash) return said.get(file.id) ?? "";
+    if (file.failed === to.hash || heldBack(file.id, to.hash)) return said.get(file.id) ?? "";
     if (!to.record.backend?.classes.includes(file.className)) return `version ${labelOf(to)} of its app has no class ${file.className}, so it stays on ${labelOf(running)}.`;
     const hosts = all ? [] : addedHosts(running.record.network, to.record.network);
     if (hosts.length) return `version ${labelOf(to)} of its app also reaches ${hostsText(hosts)}. Open the file in Alto to take it.`;
@@ -164,23 +182,30 @@ export function createUpdates(o: {
       await rename(making, copyDir(dataDir, id));
     } catch (e) {
       await removeFolder(making);
-      return problem(file.did, id, `it stays on its build, as it couldn't be copied before the update: ${messageOf(e)}`);
+      return later(file, to, `it couldn't be copied first: ${messageOf(e)}`);
     }
     if (!on || !store.file(id)) return;
     store.beginUpdate(file, to.hash, o.now());
     let failed = await o.start(id);
     // Deleted meanwhile: its deletion waits for this to end.
     if (!store.file(id)) return;
-    if (failed && !failed.busy && on) failed = await o.start(id);
+    if (failed?.bad && on) failed = await o.start(id);
     if (!failed) {
       store.endUpdate(id);
+      held.delete(id);
       problem(file.did, id, undefined);
       return o.log(`${id}: updated to ${labelOf(to)}`);
     }
     // altod is stopping, which ends a box too: the copy is put back at the next start.
     if (!on) return;
-    await putBack(id, failed.busy ? undefined : to.hash);
-    if (!failed.busy) problem(file.did, id, `version ${labelOf(to)} of its app didn't start on it, so it is back as it was before: ${failed.why}`);
+    await putBack(id, failed.bad ? to.hash : undefined);
+    if (failed.bad) problem(file.did, id, `version ${labelOf(to)} of its app didn't start on it, so it is back as it was before: ${failed.why}`);
+    else later(file, to, failed.why);
+  }
+
+  /** Said once for each build: what differs from try to try, such as the memory it took, is no news. */
+  function later(file: FileRow, to: BuildRow, why: string) {
+    if (!holdBack(file.id, to.hash, why, false)) problem(file.did, file.id, `it can't be updated to version ${labelOf(to)} of its app for now, so it stays as it was. altod tries again later: ${why}`);
   }
 
   /**
@@ -253,7 +278,7 @@ export function createUpdates(o: {
     pruneBuilds({ store, dataDir }, app, listed, o.buildIdleMs ?? BUILD_IDLE_MS).catch((e: unknown) => o.log(`${app}: could not remove a build no file needs: ${messageOf(e)}`));
 
   function next(ms: number) {
-    if (on) timer = setTimeout(() => (round = follow().catch((e: unknown) => o.log(`could not look for updates: ${messageOf(e)}`)).then(() => next(o.everyMs ?? FOLLOW_MS))), ms).unref();
+    if (on) timer = setTimeout(() => (round = follow().catch((e: unknown) => o.log(`could not look for updates: ${messageOf(e)}`)).then(() => next(everyMs))), ms).unref();
   }
 
   return {
@@ -289,6 +314,7 @@ export function createUpdates(o: {
     /** What an update kept of a file that is going. */
     async forget(id: string) {
       said.delete(id);
+      held.delete(id);
       await removeFolder(copyDir(dataDir, id));
       await removeFolder(copyDir(dataDir, id) + MAKING);
     },

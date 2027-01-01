@@ -574,7 +574,7 @@ function openFile(o: FilesOptions) {
             if (e.code === "handler-error") logBoxError(e, attachWake);
             else if (attachWake) onStop(e, attachWake);
             else live.dead = true;
-            throw forCaller(e);
+            throw blamed(e, forCaller(e));
           });
         // Each wrapper attaches lazily. Order just those calls so a slow attach can't undo a later addition.
         let attaching: Promise<unknown> = Promise.resolve();
@@ -624,7 +624,7 @@ function openFile(o: FilesOptions) {
             // Every call runs the update first, so there's no removing something, as the box says to. Nor is the box's
             // limit (updateRoom) the one the owner set.
             const why = STORAGE_FULL.test(messageOf(e)) ? `the update needs more room than this host gives it. Start altod with a higher --storage-mb (it's ${o.storageBytes / 1024 / 1024} now).` : messageOf(forCaller(e));
-            throw new FileError("upgrade-failed", `This file's onUpgrade(${version}, ${record.version}) failed: ${why}`, 503);
+            throw blamed(e, new FileError("upgrade-failed", `This file's onUpgrade(${version}, ${record.version}) failed: ${why}`, 503));
           } finally {
             // The hook can commit before throwing, and the call that started it may stay open.
             sawCommits("after onUpgrade()");
@@ -668,7 +668,7 @@ function openFile(o: FilesOptions) {
           ? e
           : new SandboxError("start-failed", messageOf(e), { cause: e });
       logBoxError(error, wakeDetail.getStore());
-      return forCaller(error);
+      return blamed(error, forCaller(error));
     };
     /** The last start that failed. */
     let failed: { build: string; at: number; why: StartFailed } | undefined;
@@ -849,7 +849,7 @@ function openFile(o: FilesOptions) {
         await withWorker(async () => {});
         return new Response(null, { status: 204 });
       } catch (e) {
-        return answer(e, "start-failed", 500);
+        return Response.json({ message: messageOf(e), bad: e instanceof Error && buildsFault.has(e) }, { status: 503 });
       }
     });
     app.post("/control/wake", async () => {
@@ -949,6 +949,23 @@ export const boxLog = ({ message, sentence, lastLines }: SandboxError) => (lastL
 
 /** A write over the storage quota, which the app let through: it has the platform's code (the cloud's storage-full). */
 const STORAGE_FULL = /^storage-full: (.*)/;
+
+/** What an app's own error says when this host, not its code, failed: no room in its storage or on the disk, or altod's words for its own trouble. */
+const HOSTS_OWN = /storage-full|database or disk is full|disk I\/O error|altod couldn't read or write|This host couldn't answer/;
+/** Whether a start failed by what the build's own code threw, and not by a limit, a full disk or the computer. */
+function buildsOwn(e: unknown): boolean {
+  // Said of what the box threw, before it was put in a caller's words.
+  if (e instanceof Error && buildsFault.has(e)) return true;
+  if (e instanceof SandboxError && (!e.thrown || e.cause)) return false;
+  return !(e instanceof Error && "syscall" in e) && !HOSTS_OWN.test(e instanceof SandboxError ? e.thrown!.message : messageOf(e));
+}
+/** The errors callers hear of starts that failed by the build's own code, which would fail again. */
+const buildsFault = new WeakSet<Error>();
+/** `heard`, what the caller hears of `e`, with whose fault it was kept for the update that asks. */
+function blamed<T>(e: unknown, heard: T): T {
+  if (heard instanceof Error && buildsOwn(e)) buildsFault.add(heard);
+  return heard;
+}
 
 /** What the shell gets for a call that failed: the app's own error, the box's end, or the file's. */
 function answer(e: unknown, appCode: string, appStatus: number): Response {

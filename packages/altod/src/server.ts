@@ -60,7 +60,7 @@ import { fileBuilds } from "./file-builds.ts";
 import { fileMinute, holdFolder, openStore, type FileRow } from "./store.ts";
 import { checkPlace, storePath } from "./data-folder.ts";
 import { LinkedBoxDatabase } from "./sqlite-pages.ts";
-import { createUpdates } from "./updates.ts";
+import { createUpdates, type NotStarted } from "./updates.ts";
 import { createWakes, type NotWoken, type WakeDetail } from "./wakes.ts";
 
 /** What the published options leave out (index.ts): for `altod start`, and for trying altod. */
@@ -322,11 +322,12 @@ async function startAltod(options: StartOptions, startup: AsyncDisposableStack) 
   }
 
   /** An update's start of a file on its new build, while every other call waits. */
-  async function startUpdated(id: string) {
+  async function startUpdated(id: string): Promise<NotStarted | undefined> {
     const res = await sendToFile(id, new Request(`${INTERNAL}/${id}/control/start`, { method: "POST" }), { ended: () => undefined });
     if (res.ok) return;
-    const { message } = (await res.json().catch(() => ({}))) as { message?: string };
-    return { why: message ?? `its box answered ${res.status}.`, busy: res.headers.get(REFUSAL_HEADER) === CAPACITY_REFUSAL };
+    if (res.headers.get(REFUSAL_HEADER) === CAPACITY_REFUSAL) return { why: `all ${maxBoxes} box slots are in use (--max-boxes).`, bad: false };
+    const { message, bad } = (await res.json().catch(() => ({}))) as { message?: string; bad?: boolean };
+    return { why: message ?? `its box answered ${res.status}.`, bad: bad === true };
   }
 
   /** Every call to a file. One whose answer breaks off midway says so in the file's log. */
