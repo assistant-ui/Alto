@@ -27,7 +27,8 @@ import { dbatToken, shellIsHome } from "../page/backend-direct.ts";
 import { getHello } from "../page/hello.ts";
 import { CloudError } from "../page/cloud-error.ts";
 import { type LiveWorker } from "../page/live-workers.ts";
-import { ask, fromShell } from "../page/shell-ask.ts";
+import { tellKeepsUnsent } from "../page/keeps-unsent.ts";
+import { fromShell } from "../page/shell-ask.ts";
 
 /** The pages of one person that each keep theirs for one file. One more keeps it in the page only. */
 const PLACES = 4;
@@ -149,19 +150,6 @@ function toKeep(value: string, join?: Join): string {
 }
 
 /**
- * Tells Alto's shell, once, that this app keeps unsent commands here for the person (alto:keeps-unsent): it then looks at
- * what the app keeps before they sign out, which it does for no other app. A command waits from when it is made until its
- * answer, so this is said with the first change a page makes, not only once the line is gone. Said again with the next that waits where the
- * shell didn't take it: one from before it knew, which signs out without that look, as it always did.
- */
-let told = false;
-function tell() {
-  if (told) return;
-  told = true;
-  ask("alto:keeps-unsent", {}).catch(() => void (told = false));
-}
-
-/**
  * How many commands Statewire's record `value` holds that the file hasn't answered, with the refusals no page has been
  * told of yet: what Alto names to the person before they sign out (the erase page's unsentOf). One where it can't be read.
  */
@@ -202,7 +190,7 @@ function backendOf(liveWorker: LiveWorker, join?: Join): Backend {
         here = null;
       }
       // Said again by the page that takes it over: the shell may be another than the one that heard it first.
-      if (here && waiting(here)) tell();
+      if (here && waiting(here)) tellKeepsUnsent();
       return here;
     },
     async setItem(_, value) {
@@ -212,7 +200,7 @@ function backendOf(liveWorker: LiveWorker, join?: Join): Backend {
       try {
         const keeps = toKeep(value, join);
         const waits = waiting(keeps);
-        if (waits) tell();
+        if (waits) tellKeepsUnsent();
         localStorage.setItem(key, JSON.stringify({ at: Date.now(), from: heldFrom(), waits, value: keeps }));
       } catch {
         // Full or blocked: an older copy would lack what was sent since, so none stays.

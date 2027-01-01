@@ -9,7 +9,7 @@ import { AltoLogo } from "alto-ui/kit/logos";
 import { useDark } from "alto-ui/kit/theme";
 import { useSharedDraft, type Kept } from "alto-ui/shared-draft";
 import { useMinute } from "alto-ui/use-minute";
-import type { UnsavedWords } from "alto-ui/use-unsaved";
+import type { UnsavedWords } from "../../shared/use-unsaved";
 import { useEffect, useMemo, useRef, useState, type ClipboardEvent, type DragEvent } from "react";
 import type { State } from "../backend/src/host";
 import { MAX_CHARS } from "../shared/limits";

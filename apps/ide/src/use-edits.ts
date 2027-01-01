@@ -4,7 +4,7 @@ import { errorText } from "alto-ui/error-text";
 import { withEnds } from "alto-ui/line-hunks";
 import { mergeLines } from "alto-ui/merge-lines";
 import { behind } from "alto-ui/on-page-away";
-import { wordsLeft } from "alto-ui/words-left";
+import { wordsLeft } from "../../shared/words-left";
 import { useRef, useState } from "react";
 import { StatewireSendError } from "statewire";
 import type { Stale } from "../backend/src/host";
@@ -16,7 +16,7 @@ export const refusal = (e: unknown) => (e instanceof StatewireSendError ? (e.fai
 /** What is typed in a file: over `base`, its text at `version`. `clash`: someone else changed the same lines since. `refused`: why the project didn't take it, in its words, until it does. */
 export type Edit = { text: string; base: string; version: string; clash?: boolean; refused?: string };
 
-/** What a page leaves that the project may not have (alto-ui/words-left): what was typed in each file, and the texts of its writes that weren't answered; the new files; and the words that no file has. */
+/** What a page leaves that the project may not have (apps/shared/words-left.ts): what was typed in each file, and the texts of its writes that weren't answered; the new files; and the words that no file has. */
 type Left = { typed: Record<string, Edit & { path: string; unsure: string[] }>; coming: [id: string, path: string, text: string][]; loose: [id: string, text: string][] };
 
 export interface Writes {
@@ -168,10 +168,13 @@ export function useEdits(project: Writes) {
         }
         if (file.text === edit.text) continue;
         const now = typed[id];
-        if (now) put(id, { ...now, text: mergeLines(edit.base, edit.text, now.text, true).text });
+        const over = now?.base ?? file.text;
+        // What is there may be a write of that page's whose answer was lost: the typing is over it then.
+        const from = sent.includes(over) ? over : edit.base;
+        if (now) put(id, { ...now, text: mergeLines(from, edit.text, now.text, true).text });
         else {
           unsure.set(id, new Set(sent));
-          put(id, sent.includes(file.text) ? { text: edit.text, base: file.text, version: file.version } : { text: edit.text, base: edit.base, version: edit.version });
+          put(id, { text: edit.text, base: from, version: from === file.text ? file.version : edit.version });
         }
         void send(id);
       }

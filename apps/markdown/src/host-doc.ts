@@ -9,7 +9,7 @@ import { mergeLines } from "alto-ui/merge-lines";
 import { rebase } from "alto-ui/rebase";
 import { isRetryable } from "alto-ui/retry";
 import { changedFrom, type Left, SentSaves } from "alto-ui/saves";
-import { wordsLeft } from "alto-ui/words-left";
+import { wordsLeft } from "../../shared/words-left";
 import { channel, deleteDoc, loadDoc } from "./store";
 
 /** What the LiveWorker says it has: `text` with `rev`, and the last save of this page it took (none said: one from before it counted them). */
@@ -41,7 +41,7 @@ export interface HostPage {
   id: () => string;
   text: () => string;
   setText: (next: string) => void;
-  applyText: (next: string, base: string, theirs: string) => void;
+  applyText: (next: string, base?: string, theirs?: string) => void;
   setEditing: (on: boolean) => void;
   say: (next: string, ms?: number) => void;
   waits: () => boolean;

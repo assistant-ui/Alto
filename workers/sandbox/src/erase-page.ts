@@ -27,7 +27,7 @@
 //   page   -> parent  alto:erase-step { step } as it goes (erase-copy.ts EraseStep), the one the parent names if it
 //                      gives up waiting
 //   page   -> parent  alto:erased, or alto:error { message, code }
-import { allKey, BEGUN_CHANNEL, COPIES, KEPT, NOBODY, OWN, UNSENT_COMMANDS, UNSENT_MS, unsentKey } from "../../../packages/ui/src/storage/kept-names";
+import { allKey, BEGUN_CHANNEL, COPIES, KEPT, NOBODY, OWN, UNSAVED, UNSENT_COMMANDS, UNSENT_MS, unsentKey, WORDS_LEFT } from "../../../packages/ui/src/storage/kept-names";
 import { noteSignedOut } from "../../../packages/ui/src/storage/signed-out";
 import { SALT_RE } from "../../../packages/app-bundle/src/swbn/identity";
 import { originLabel } from "./config";
@@ -77,7 +77,8 @@ addEventListener("message", (event) => {
 
 /**
  * Those of `files` that a page kept something of here that its file doesn't have: what it did while the file was still to be
- * made (alto-ui/begun), by the file's id, and the commands its file never answered (packages/sdk/src/statewire/keep-unsent.ts), by its LiveWorker's, of any person: all of theirs goes as one signs out. What nothing reads any more
+ * made (alto-ui/begun), by the file's id, and the commands its file never answered (packages/sdk/src/statewire/keep-unsent.ts), by its LiveWorker's, and the words
+ * it has yet to get or refused (apps/shared/words-left.ts, use-unsaved), of any person: all of theirs goes as one signs out. What nothing reads any more
  * (UNSENT_MS) isn't kept.
  */
 function unsentOf(files: unknown): string[] {
@@ -92,7 +93,8 @@ function unsentOf(files: unknown): string[] {
     }
   };
   const commands = (file: string) => (key: string) => key.startsWith(KEPT + OWN) && !key.startsWith(KEPT + NOBODY) && key.includes(` ${UNSENT_COMMANDS}${file}:`);
-  return files.filter((file): file is string => typeof file === "string" && !!file && keys.some((key) => (key.startsWith(unsentKey(file)) || commands(file)(key)) && kept(key)));
+  const words = (file: string) => (key: string) => key.startsWith(KEPT + OWN) && !key.startsWith(KEPT + NOBODY) && (key.includes(` ${WORDS_LEFT}${file}:`) || key.includes(`${UNSAVED}${file}:`));
+  return files.filter((file): file is string => typeof file === "string" && !!file && keys.some((key) => words(file)(key) || ((key.startsWith(unsentKey(file)) || commands(file)(key)) && kept(key))));
 }
 
 /** When what is under `key` was written, and since when its page had it (signed-out.ts), which one from before that doesn't say. */

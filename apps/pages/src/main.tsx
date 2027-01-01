@@ -107,7 +107,7 @@ import { onPageBack, Sending } from "alto-ui/on-page-away";
 import { oneLine } from "alto-ui/one-line";
 import { useTemplateAsked } from "alto-ui/templates";
 import { useMinute } from "alto-ui/use-minute";
-import { useUnsaved } from "alto-ui/use-unsaved";
+import { useUnsaved } from "../../shared/use-unsaved";
 import { Fragment, lazy, Suspense, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useReducer, useRef, useState, type CSSProperties, type FormEvent, type PointerEvent as ReactPointerEvent, type ReactNode, useSyncExternalStore } from "react";
 import { useStatewire, type Statewire, type StatewireClient } from "statewire";
 import { isFromBefore, joinTyping, notKept, useKeepUnsent } from "../../shared/use-keep-unsent";
@@ -1574,7 +1574,7 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
   const there = useRef(state.files);
   there.current = state.files;
   /** What was typed in them that the page refuses. */
-  const words = useUnsaved(`pages:code:${file}:`);
+  const words = useUnsaved("pages", file);
   /** Saves what was typed in one of its files, over `from`. */
   const retype = async (path: string, text: string, from: string) => {
     if (taken.has(path) && !(path in there.current)) return true;

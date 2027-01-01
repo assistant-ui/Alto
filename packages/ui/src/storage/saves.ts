@@ -13,7 +13,7 @@ const apart = (text: string, other: string): Apart => {
 };
 const joined = (text: string, [from, to, put]: Apart) => text.slice(0, from) + put + text.slice(to);
 
-/** What a page typed that its file may not have, for the page after it (alto-ui/words-left): `text`, the text it was changed `from`, and the saves of `page` that nobody answered. */
+/** What a page typed that its file may not have, for the page after it (apps/shared/words-left.ts): `text`, the text it was changed `from`, and the saves of `page` that nobody answered. */
 export type Left = { text: string; from: Apart; page: string; sent: [n: number, text: Apart][]; at: number };
 /** The file remembers a page's saves for a week (saves-host). Later its 0 doesn't say that none came. */
 const KNOWN_MS = 6 * 86_400_000;

@@ -13,7 +13,7 @@ import { saveName } from "../text/save-name"
  * `why`: the file's words, a sentence, for a write it refused. Not for one whose answer was lost, which may be saved
  * (carriedOut). `text`: all of it as it is here. `name`: what the download is called. `next`: the next
  * change is another try, for somebody who can make one, while no try is on its way by itself. `kept`: the browser keeps them
- * for the next page (alto-ui/words-left). `onClose`: for changes that can't be saved any more, which stay until the person puts them away.
+ * for the next page (apps/shared/words-left.ts). `onClose`: for changes that can't be saved any more, which stay until the person puts them away.
  */
 export function Unsaved({ why, text, name, next, kept, onClose }: { why: string; text: () => string; name: string; next?: boolean; kept?: boolean; onClose?: () => void }) {
   const [copied, setCopied] = useState<"Copied" | "Couldn't copy">()

@@ -20,6 +20,12 @@ export const UNSENT_MS = 24 * 3600_000;
  * refusals nobody has been told of yet. Kept as long as UNSENT_MS.
  */
 export const UNSENT_COMMANDS = "unsent-commands:";
+/**
+ * Before a file's LiveWorker, in the names of the words an app keeps for a person until that file has them: all a page
+ * typed (apps/shared/words-left.ts), and with the app before it what a field's file refused (apps/shared/use-unsaved.ts). Alto names the file before they sign out.
+ */
+export const WORDS_LEFT = "words-left:";
+export const UNSAVED = ":unsaved:";
 /** The same, of `file` alone. */
 export const unsentKey = (file: string): string => `${UNSENT}${file}:`;
 /** In the tab alone: all that was on `file`, a draft made without an account (`useBegun`). */

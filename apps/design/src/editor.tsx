@@ -16,7 +16,7 @@ import { Canvas, elementOf } from "./canvas";
 import { snapshot } from "./capture";
 import { LayerList, type LibrarySection } from "./layers";
 import { useDrawing } from "./drawing";
-import { useUnsaved } from "alto-ui/use-unsaved";
+import { useUnsaved } from "../../shared/use-unsaved";
 import { Inspector } from "./inspector";
 import { boxAround, isFree, keepPlaces } from "./keep-place";
 import { Library } from "./library";
@@ -74,7 +74,7 @@ export function Editor({ importPages, views, pageScroll, layersOpen, showLayers,
   useDrawing(state);
   const earlier = useEarlierChats(worker.id, "Design");
   const { doc } = state;
-  const unsaved = useUnsaved(`design:unsaved:${worker.id}:${state.page}:`);
+  const unsaved = useUnsaved("design", worker.id);
   const narrow = useNarrow();
   const [width, resize] = useState(innerWidth);
   const [right, showRight] = useState(false);
@@ -413,7 +413,7 @@ export function Editor({ importPages, views, pageScroll, layersOpen, showLayers,
     </div>}
     {left && <LayerList pageScroll={pageScroll} pages={state.pages} page={state.page} revision={state.revision} manage={canEdit ? manage : undefined}
       choose={(id) => { if (narrow) showLayers(false); choose(id); }} doc={doc} chosen={ids} width={leftRoom ? leftRoom - 16 : 264} size={setLeft} pick={reveal} edit={canEdit ? moving : undefined} close={() => showLayers(false)} library={library} insert={(node) => void add([node])} />}
-    {properties && selected && <Inspector unsaved={unsaved} asked={asked} node={selected} doc={doc} edit={edit} editTo={editTo} select={reveal}
+    {properties && selected && <Inspector unsaved={unsaved} page={state.page} asked={asked} node={selected} doc={doc} edit={edit} editTo={editTo} select={reveal}
       selected={chosen} canEdit={canEdit} lock={lock} width={rightRoom ? rightRoom - 16 : 296} size={setRight}
       group={() => void regroup(group)} ungroup={() => void regroup(ungroup)} picture={() => chooseImage(selected)}
       savePng={() => void run(png)} code={() => open({ kind: "code" })} close={() => inspect(false)} duplicate={copy} remove={askRemove} library={library} />}

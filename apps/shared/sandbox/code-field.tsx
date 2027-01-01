@@ -4,7 +4,7 @@ import { languageOf, readerOf, readTo, runsOf, type Colors } from "alto-ui/code-
 import { useRefusedCaret } from "alto-ui/refused-caret";
 import { useSharedDraft } from "alto-ui/shared-draft";
 import { codeKey, useCodeText } from "alto-ui/use-code-text";
-import type { UnsavedWords } from "alto-ui/use-unsaved";
+import type { UnsavedWords } from "../use-unsaved";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
 
 /** A text with its colors, as far as they are known. */

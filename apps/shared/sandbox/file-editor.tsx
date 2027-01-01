@@ -4,7 +4,7 @@ import { FilesSplit, type FilesAt } from "alto-ui/kit/code-files";
 import { FolderIcon, KindIcon } from "alto-ui/kit/file-kind";
 import { keep, kept } from "alto-ui/kept";
 import { escapes } from "alto-ui/keys";
-import type { UnsavedWords } from "alto-ui/use-unsaved";
+import type { UnsavedWords } from "../use-unsaved";
 import { useRef, useState, type KeyboardEvent } from "react";
 import { pathProblem, SANDBOX, type SandboxFile } from "./files";
 import { CodeField, SharedCode, unsaved } from "./code-field";
