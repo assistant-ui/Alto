@@ -36,10 +36,12 @@
   text-decoration: none;
   white-space: nowrap;
 }
-.outline-btn:not(:disabled):is(:hover, :focus-visible) {
+/* The keyboard goes to an aria-disabled one too, so that one still shows where it is. */
+.outline-btn:not(:disabled, [aria-disabled="true"]):hover,
+.outline-btn:not(:disabled):focus-visible {
   background: var(--kit-hover);
 }
-.outline-btn:disabled {
+.outline-btn:is(:disabled, [aria-disabled="true"]) {
   color: var(--kit-ink-4);
   cursor: default;
 }

@@ -913,13 +913,6 @@ button.page-icon:is(:hover, :focus-visible, [data-open]) {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.outline-btn[aria-disabled] {
-  color: var(--ink-4);
-  cursor: default;
-}
-.outline-btn[aria-disabled]:is(:hover, :focus-visible) {
-  background: none;
-}
 .outline-btn.is-danger {
   color: var(--danger);
 }
