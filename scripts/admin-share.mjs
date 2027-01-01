@@ -13,6 +13,7 @@
 // The sign-in is the CLIs' (node apps/mint/cli/mint.ts login); MINT_HOST points it at another Alto, a dev server's.
 import { parseArgs } from "node:util";
 import { mintHeaders, MINT_HOST } from "../packages/cli/dev/mint-client.ts";
+import { fetchMessage, saidLine } from "../packages/cli/src/printable.ts";
 
 const die = (text) => {
   console.error(text);
@@ -25,7 +26,15 @@ async function cloud(path, body) {
   const method = body ? "POST" : "GET";
   const auth = await mintHeaders(MINT_HOST, method, url).catch((error) => die(error.message));
   const headers = { ...auth, ...(body ? { "content-type": "application/json" } : {}) };
-  const res = await fetch(url, { method, headers, ...(body ? { body: JSON.stringify(body) } : {}) });
+  const res = await fetch(url, {
+    method,
+    headers,
+    ...(body ? { body: JSON.stringify(body) } : {}),
+  }).catch((error) => {
+    // Node puts connection errors in the cause. A header error can quote the bearer token.
+    if (!error.cause) die("Couldn't send the request to Alto. Check MINT_HOST and your sign-in.");
+    return die(`Alto didn't answer (${saidLine(fetchMessage(error))}).`);
+  });
   const answer = (await res.json().catch(() => null));
   return res.ok ? answer : die(answer?.message ?? `Alto answered ${res.status}.`);
 }
