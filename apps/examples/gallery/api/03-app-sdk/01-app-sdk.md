@@ -110,14 +110,14 @@ List the LiveWorker methods the screen needs while viewing or locked in `calls`.
 
 Use up to 16 method names, each starting with a letter and containing up to 64 ASCII letters, digits or underscores. Lifecycle and platform methods are reserved. The plugin checks names against the LiveWorker when it can read the class. In the local app stub, open a respond or edit page with `?role=viewer` to try it locked.
 
-For your own data shape, use `{ html: "compose.html", input: message, output: draft }`. The optional `output` describes the answer. Use any Standard Schema that provides JSON Schema for draft 2020-12, such as Zod 4. The plugin reads the schemas from the config and bundles the JSON under `_alto/screens/`. It never runs your page. In the page, import just the type.
+For your own data shape, use `{ html: "compose.html", input: message, output: draft }`. The optional `output` describes the answer. Use any Standard Schema that provides JSON Schema for draft 2020-12, such as Zod 4. The plugin reads the schemas from the config and bundles the JSON under `_alto/screens/`. It never runs your page. In the page, import just the type. Use `z.input`, since the data arrives as it was sent, without the schema’s defaults or transforms.
 
 ```ts
 import { alto } from "@alto-os/sdk";
 import type { z } from "zod";
 import type { message } from "./schemas.ts";
 
-alto.onData<z.infer<typeof message>>(data => showDraft(data));
+alto.onData<z.input<typeof message>>(data => showDraft(data));
 ```
 
 Apps without the plugin can write `alto.screens` by hand as an array of `{ path, title, type, action, calls? }` or `{ path, title, input, output?, calls? }` entries, with a URL path for the page and bundled JSON file paths for the schemas. Alto ignores screens at the reserved path `/__alto` or anywhere under it.
