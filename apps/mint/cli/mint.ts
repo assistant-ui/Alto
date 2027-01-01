@@ -56,6 +56,7 @@ import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { basename, join, relative, resolve } from "node:path";
 import { signIn, SignedOut } from "../../../packages/cli/src/auth.ts";
+import { fetchMessage } from "../../../packages/cli/src/printable.ts";
 import { shellWord } from "../../../packages/cli/src/shell.ts";
 import { DEFAULT_SITE } from "../../../packages/cli/src/site.ts";
 import { MINT_HOST as HOST, MintRefused, MintUnreachable, mintHeaders, signWithMint, type MintSigned } from "../../../packages/cli/dev/mint-client.ts";
@@ -148,18 +149,30 @@ async function signedIn(method: string, to: string): Promise<Record<string, stri
   }
 }
 
-async function cloud(path: string, init: RequestInit): Promise<any> {
+/** What a change that got no answer says. It isn't sent again: it may be done all the same. */
+const UNSURE = " It isn't clear whether this went through: look before you run it again.";
+
+/** `unsure`: added when Alto's answer doesn't come, for a call that changes something. */
+async function cloud(path: string, init: RequestInit, unsure = ""): Promise<any> {
   const headers = new Headers(init.headers);
   const to = `${HOST}/api/cloud/cli/mint/${path}`;
   for (const [k, v] of Object.entries(await signedIn(init.method ?? "GET", to))) headers.set(k, v);
-  const res = await fetch(to, { ...init, headers });
+  const res = await fetch(to, { ...init, headers }).catch((e: unknown) => die(`Alto didn't answer (${fetchMessage(e)}).${unsure}`));
   const body = (await res.json().catch(() => null)) as any;
-  if (!res.ok) die(body?.message ?? `Alto answered ${res.status}.`);
+  if (!res.ok && body?.message) die(body.message);
+  // No words of Alto's: a gateway's page, or an answer cut off. A 4xx was refused before anything was done.
+  if (res.ok && !body) die(`Alto's answer didn't arrive whole.${unsure}`);
+  if (!res.ok) die(`Alto answered ${res.status}.${res.status >= 500 || res.status === 408 ? unsure : ""}`);
   return body;
 }
 
-const call = (op: string, input: Record<string, unknown> = {}) =>
-  cloud("call", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ op, input }) });
+const READS = ["store", "apps", "app", "key-challenge"];
+
+function call(op: string, input: Record<string, unknown> = {}) {
+  // The cloud's rollback goes to the build listed before the current one, so a second puts back the one just left.
+  const unsure = READS.includes(op) ? "" : op === "rollback" ? `${UNSURE} mint deploys ${shellWord(String(input.app))} says what is in production now: another rollback would put back the build you left.` : UNSURE;
+  return cloud("call", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ op, input }) }, unsure);
+}
 
 /** The build to deploy, and the name it suggests for the app. Dies for one whose alto.mcpListing won't do. */
 function buildAt(target: string): { bytes: Uint8Array; from: string; folder: string } {
@@ -234,7 +247,7 @@ async function main() {
       const q = new URLSearchParams({ app });
       if (typeof flags.note === "string") q.set("note", flags.note);
       if (typeof flags.store === "string") q.set("store", flags.store);
-      const answer = await cloud(`deploy?${q}`, { method: "POST", headers: { "content-type": "application/octet-stream" }, body: bytes as BodyInit });
+      const answer = await cloud(`deploy?${q}`, { method: "POST", headers: { "content-type": "application/octet-stream" }, body: bytes as BodyInit }, UNSURE);
       const d = answer.deployment;
       return out(answer, () => {
         say(`Deployed ${app} ${built(d)} from ${from}: ${d.id}`);
