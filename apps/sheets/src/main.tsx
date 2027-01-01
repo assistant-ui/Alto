@@ -1041,6 +1041,8 @@ function Sheet({ worker }: { worker: LiveWorker }) {
     // What the grid leaves to the browser goes to it at once: ⌘C, ⌘X and ⌘V, which come back as copy, cut and paste
     // (refused with a line while rows are on their way), and its own shortcuts.
     if ((e.metaKey || e.ctrlKey) && !e.altKey && !["z", "y", "b", "a"].includes(shortcutKey(e))) return gridKey(e);
+    // Bold turns once for a key that is held.
+    if (e.repeat && (e.metaKey || e.ctrlKey) && !e.altKey && shortcutKey(e) === "b") return e.preventDefault();
     // This page's rows are on their way: the key waits for them, behind what was done before it.
     if (hold({ do: "key", key: { key: e.key, code: e.code, keyCode: e.keyCode, shiftKey: e.shiftKey, metaKey: e.metaKey, ctrlKey: e.ctrlKey, altKey: e.altKey, preventDefault: () => undefined } })) return e.preventDefault();
     gridKey(e);
