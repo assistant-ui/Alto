@@ -4,6 +4,7 @@ import type { CommitObject, ReadCommitResult, TreeEntry } from "isomorphic-git";
 import { asText } from "./content";
 import { isVendored, languageFor } from "./languages";
 import { OBJECT_COST } from "./pack-format";
+import { entryIn, namesChanged } from "./tree";
 
 export interface FileChange {
   path: string;
@@ -119,10 +120,10 @@ export const unlessFatal = <T>(e: unknown, missing: T): T => {
   return missing;
 };
 
-/** A folder of one commit's tree: its own tree id and each entry's mode and id, by name. */
+/** A folder of one commit's tree: its own tree id and its bytes (tree.ts). */
 interface FolderAt {
   oid: string;
-  entries: Map<string, string>;
+  bytes: Uint8Array;
 }
 
 const infoOf = (c: Commit): CommitInfo => {
@@ -149,7 +150,7 @@ export interface HistoryRepo {
   readCommit(oid: string): Promise<Commit>;
   readBlob(oid: string): Promise<Uint8Array>;
   tree(oid: string): Promise<{ oid: string; tree: TreeEntry[] }>;
-  folder(from: string, dir: string): Promise<{ oid: string; tree: TreeEntry[] } | undefined>;
+  folder(from: string, dir: string): Promise<FolderAt | undefined>;
   known<T>(key: string): Promise<T | undefined>;
   remember<T>(key: string, make: () => Promise<T>): Promise<T>;
 }
@@ -167,7 +168,13 @@ export async function log(repo: HistoryRepo, branch: string, depth = 300, path?:
   }
   const got = await repo.remember(`log3:${head}:${depth}:${path}`, async () => {
     const [dir, name] = splitPath(path);
-    const folder = folders(repo, dir);
+    /** What it is in each commit looked at, kept without the folder it is in. */
+    const entries = new Map<string, Promise<string | undefined>>();
+    const entry = (oid: string) => {
+      let got = entries.get(oid);
+      if (!got) entries.set(oid, (got = repo.folder(oid, dir).then((at) => at && entryIn(at.bytes, name)).catch((e: unknown) => unlessFatal(e, undefined))));
+      return got;
+    };
     const out: Commit[] = [];
     // The commits whose history the path's comes from: past a parent it's the same in, only that parent (git's
     // history simplification), so a merge that kept one side's version never credits the other side's.
@@ -180,8 +187,8 @@ export async function log(repo: HistoryRepo, branch: string, depth = 300, path?:
       if (!c) break;
       if (seen.has(c.oid)) continue;
       seen.add(c.oid);
-      const mine = (await folder(c.oid))?.entries.get(name);
-      const parents = await Promise.all(c.commit.parent.map(async (p) => (await folder(p))?.entries.get(name)));
+      const mine = await entry(c.oid);
+      const parents = await Promise.all(c.commit.parent.map(entry));
       // Not there, nor in any parent (a first commit without it): nothing to go on to.
       if (mine === undefined && parents.every((p) => p === undefined)) {
         if (c.commit.parent.length) await q.push(c.commit.parent[0]);
@@ -219,12 +226,14 @@ export function lastCommits(repo: HistoryRepo, commit: string, dir = ""): Promis
       let before = await folder(found.after[0].commit.parent[0]);
       for (const c of found.after) {
         const mine = await folder(c.oid);
-        if (mine && mine.oid !== before?.oid) for (const [name, e] of mine.entries) if (before?.entries.get(name) !== e) out[name] = infoOf(c);
+        if (mine && mine.oid !== before?.oid) for (const name of changed(mine, before)) out[name] = infoOf(c);
         before = mine;
       }
-      return Object.fromEntries(Object.entries(out).filter(([name]) => before?.entries.has(name)));
+      const there = new Set(before && changed(before));
+      return Object.fromEntries(Object.entries(out).filter(([name]) => there.has(name)));
     }
-    const left = new Set((await folder(commit))?.entries.keys());
+    const top = await folder(commit);
+    const left = new Set(top && changed(top));
     // With no prototype: a file may be named __proto__.
     const out: Record<string, CommitInfo> = Object.create(null);
     // Each commit's names still looked for in it: past a parent an entry is the same in, only that parent (git's
@@ -233,18 +242,18 @@ export function lastCommits(repo: HistoryRepo, commit: string, dir = ""): Promis
     // skew between commits), so none is skipped.
     const live = new Map<string, Set<string>>();
     const q = queue(repo);
-    const pass = async (oid: string, names: Iterable<string>) => {
-      const got = live.get(oid) ?? new Set<string>();
-      for (const n of names) if (left.has(n)) got.add(n);
-      if (!got.size) return;
-      live.set(oid, got);
+    const pass = async (oid: string, names: Set<string>) => {
+      if (!names.size) return;
+      const got = live.get(oid);
+      if (got) for (const n of names) got.add(n);
+      else live.set(oid, names);
       await q.push(oid);
     };
-    await pass(commit, left);
+    await pass(commit, new Set(left));
     for (let n = 0; n < PATH_WALK_MAX && left.size; n++) {
       const c = q.pop();
       if (!c) break;
-      const names = live.get(c.oid);
+      let names = live.get(c.oid);
       live.delete(c.oid);
       if (!names) continue;
       const mine = await folder(c.oid);
@@ -256,15 +265,14 @@ export function lastCommits(repo: HistoryRepo, commit: string, dir = ""): Promis
         await pass(c.commit.parent[sameFolder], names);
         continue;
       }
+      // Each goes on to the first parent it is the same in. Only those that changed are gone through: most of a folder didn't.
+      for (const [i, p] of parents.entries()) {
+        const differ = new Set<string>();
+        for (const name of changed(mine, p)) if (names.delete(name)) differ.add(name);
+        await pass(c.commit.parent[i], names);
+        names = differ;
+      }
       for (const name of names) {
-        if (!left.has(name)) continue;
-        const e = mine.entries.get(name);
-        if (e === undefined) continue;
-        const same = parents.findIndex((p) => p?.entries.get(name) === e);
-        if (same >= 0) {
-          await pass(c.commit.parent[same], [name]);
-          continue;
-        }
         out[name] = infoOf(c);
         left.delete(name);
       }
@@ -417,19 +425,28 @@ function queue(repo: HistoryRepo) {
   };
 }
 
-/** `dir` in any commit's tree, read once per commit for one walk. */
+/** The names in the folder `mine` that are another file or folder in `before`, or not there. */
+const changed = (mine: FolderAt, before?: FolderAt) => namesChanged(mine.bytes, before?.bytes ?? new Uint8Array());
+
+/** How much of the folders read a walk keeps: every commit's of a folder of 1,000 files would be past a Worker's memory. */
+const FOLDERS_KEPT = 8 * 1024 * 1024;
+
+/** `dir` in any commit's tree, for one walk: those read last are kept, as a commit's own comes soon after it was read as a parent's. */
 function folders(repo: HistoryRepo, dir: string): (commit: string) => Promise<FolderAt | undefined> {
-  const seen = new Map<string, Promise<FolderAt | undefined>>();
-  return (commit) => {
-    let got = seen.get(commit);
-    if (!got) {
-      got = repo
-        .folder(commit, dir)
-        .then((at) => at && { oid: at.oid, entries: new Map(at.tree.map((e) => [e.path, `${e.mode} ${e.oid}`])) })
-        .catch((e: unknown) => unlessFatal(e, undefined));
-      seen.set(commit, got);
+  const seen = new Map<string, FolderAt | undefined>();
+  let kept = 0;
+  return async (commit) => {
+    if (seen.has(commit)) return seen.get(commit);
+    const at = await repo.folder(commit, dir).catch((e: unknown) => unlessFatal(e, undefined));
+    if (seen.has(commit)) return at;
+    seen.set(commit, at);
+    kept += at?.bytes.length ?? 0;
+    for (const [old, was] of seen) {
+      if (kept <= FOLDERS_KEPT) break;
+      seen.delete(old);
+      kept -= was?.bytes.length ?? 0;
     }
-    return got;
+    return at;
   };
 }
 

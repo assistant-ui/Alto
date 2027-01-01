@@ -28,6 +28,63 @@ const compare = (a: Uint8Array, b: Uint8Array) => {
   return a.length - b.length;
 };
 
+/** Where the entry that starts at `at` ends: its mode and name have no NUL, and its id has 20 bytes. */
+function endOf(bytes: Uint8Array, at: number): number {
+  const nul = bytes.indexOf(0, at);
+  if (nul < 0 || nul + 21 > bytes.length) throw new Error("A folder of this repository is damaged.");
+  return nul + 21;
+}
+/** Where its mode starts: some tools wrote a folder's as 040000. */
+const modeOf = (bytes: Uint8Array, at: number) => {
+  while (bytes[at] === 0x30) at++;
+  return at;
+};
+const nameOf = (bytes: Uint8Array, at: number, end: number) => bytes.subarray(bytes.indexOf(0x20, at) + 1, end - 21);
+/** Its name as git sorts it: a folder's (the one mode that begins with a 4) as if it ended in a slash. */
+const keyOf = (bytes: Uint8Array, at: number, end: number) => {
+  const name = nameOf(bytes, at, end);
+  return bytes[modeOf(bytes, at)] === 0x34 ? Uint8Array.of(...name, 0x2f) : name;
+};
+
+/**
+ * The names whose entry in the folder `mine` isn't in `other`, both a tree's bytes. Nothing is made of the entries they share:
+ * a walk of the history compares a folder of thousands of files with itself a commit earlier, thousands of times.
+ */
+export function namesChanged(mine: Uint8Array, other: Uint8Array): string[] {
+  const out: string[] = [];
+  for (let i = 0, j = 0; i < mine.length; ) {
+    const end = endOf(mine, i);
+    let [a, b] = [modeOf(mine, i), modeOf(other, j)];
+    while (a < end && mine[a] === other[b]) (a++, b++);
+    if (a === end) {
+      [i, j] = [end, b];
+      continue;
+    }
+    const otherEnd = j < other.length ? endOf(other, j) : undefined;
+    const by = otherEnd === undefined ? -1 : compare(keyOf(mine, i, end), keyOf(other, j, otherEnd));
+    if (by <= 0) {
+      out.push(text.decode(nameOf(mine, i, end)));
+      i = end;
+    }
+    if (by >= 0) j = otherEnd!;
+  }
+  return out;
+}
+
+/** The mode and id of `name` in a tree's bytes, to compare with another's; undefined when it isn't there. */
+export function entryIn(bytes: Uint8Array, name: string): string | undefined {
+  const want = new TextEncoder().encode(name);
+  // One that isn't UTF-8 is known by what it was read as (readTree).
+  const lossy = name.includes("\uFFFD");
+  for (let at = 0; at < bytes.length; ) {
+    const end = endOf(bytes, at);
+    const its = nameOf(bytes, at, end);
+    if (lossy ? text.decode(its) === name : its.length === want.length && !compare(its, want)) return `${text.decode(bytes.subarray(modeOf(bytes, at), its.byteOffset - bytes.byteOffset))}${hexOf(bytes, end - 20)}`;
+    at = end;
+  }
+  return undefined;
+}
+
 /** The entries as a tree's bytes, in git's order: by their names' bytes, a folder's as if it ended in a slash. */
 export function treeBytes(entries: readonly TreeEntry[]): Uint8Array {
   const enc = new TextEncoder();

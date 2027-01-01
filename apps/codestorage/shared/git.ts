@@ -323,13 +323,18 @@ export class Repo<F extends GitFs = GitFs> {
     }
   }
 
-  /** The tree `oid` is, or the one of the commit it is: its id and entries (tree.ts). */
-  private async tree(oid: string): Promise<{ oid: string; tree: TreeEntry[] }> {
+  /** The tree `oid` is, or the one of the commit it is: its id and bytes. */
+  private async rawTree(oid: string): Promise<{ oid: string; bytes: Uint8Array }> {
     const { type, bytes } = await this.readObject(oid);
     const of = type === "commit" ? treeOf(bytes) : undefined;
-    if (of) return this.tree(of);
+    if (of) return this.rawTree(of);
     if (type !== "tree") throw new Error(`${oid} is a ${type}, not a folder.`);
-    return { oid, tree: readTree(bytes) };
+    return { oid, bytes };
+  }
+  /** The same with its entries (tree.ts). */
+  private async tree(oid: string): Promise<{ oid: string; tree: TreeEntry[] }> {
+    const at = await this.rawTree(oid);
+    return { oid: at.oid, tree: readTree(at.bytes) };
   }
 
   /** What `path` is in the tree or commit `from`: undefined when nothing is there. */
@@ -361,16 +366,16 @@ export class Repo<F extends GitFs = GitFs> {
   }
 
   /** The folder `dir` ("" is the root) of a tree or commit; undefined when it has none there. */
-  private async folder(from: string, dir: string): Promise<{ oid: string; tree: TreeEntry[] } | undefined> {
-    if (!dir) return this.tree(from);
+  private async folder(from: string, dir: string): Promise<{ oid: string; bytes: Uint8Array } | undefined> {
+    if (!dir) return this.rawTree(from);
     const at = await this.entryAt(from, dir);
-    return at?.type === "tree" ? this.tree(at.oid) : undefined;
+    return at?.type === "tree" ? this.rawTree(at.oid) : undefined;
   }
 
   /** A folder of a commit's tree ("" is the root), folders first; empty when there is none. One that can't be read throws: it isn't empty. */
   async list(commit: string, dir = ""): Promise<Entry[]> {
-    const { tree } = (await this.folder(commit, dir)) ?? { tree: [] };
-    return tree.map((e) => ({ name: e.path, path: dir ? `${dir}/${e.path}` : e.path, type: e.type, oid: e.oid, mode: e.mode })).sort(byKind);
+    const at = await this.folder(commit, dir);
+    return (at ? readTree(at.bytes) : []).map((e) => ({ name: e.path, path: dir ? `${dir}/${e.path}` : e.path, type: e.type, oid: e.oid, mode: e.mode })).sort(byKind);
   }
 
   /** A file of a commit; undefined when the commit has none at `path`. */
