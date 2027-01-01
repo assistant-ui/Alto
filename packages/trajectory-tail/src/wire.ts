@@ -3,6 +3,7 @@
 //       tree,                                  the trajectory's node (its model, status, totals), its children the steps
 //                                              after the sealed chunks (the tail), each a step node, kept as they change
 //       chunks: [{ key, from, to, digest }],   its sealed steps: 64 at a time, each a keyed document
+//                                              (a long log's last ones first, the earlier ones put before them after)
 //       ingest: { bytes, lines, at } }
 //   Keyed documents  ["<trajectory id>", "<n>"] → { steps: StepNode[] }: chunk n, steps from..to-1. A client includes
 //                    the ones it shows (include / exclude). A sealed chunk is mounted again whole when one of its steps'

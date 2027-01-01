@@ -108,7 +108,8 @@ function App() {
       const row = onScreen('[data-slot="trajectory-transcript-call"]') ?? onScreen("ol > li");
       before.current = { height: el.scrollHeight, top: el.scrollTop, ...(row && { row, rowTop: row.getBoundingClientRect().top }) };
     }
-    setShown((n) => n + CHUNKS_SHOWN);
+    // Not past those there are: one that comes later, above these, would push them down.
+    setShown((n) => n + Math.min(CHUNKS_SHOWN, live.current.hidden));
   };
   // Near the top, the next earlier chunks load, one batch at a time (not while one is on its way), until the start.
   // Read when it's needed, not when the page last drew: the draw that lands a batch still has it on its way.
@@ -148,6 +149,12 @@ function App() {
       loadEarlier();
     }
   }, [view]);
+  // The host converts a long session's end first: its earlier chunks can come when the page is at its top already.
+  const more = hidden > 0;
+  useEffect(() => {
+    const el = scroller();
+    if (more && el && nearTop(el)) loadEarlier();
+  }, [more]);
 
   const lastAt = info?.end ? Date.parse(info.end) : NaN;
   const status = view?.status === "running" && Date.now() - lastAt > INTERRUPTED_MS ? "interrupted" : view?.status;
