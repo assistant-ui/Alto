@@ -18,7 +18,7 @@ import { HIRING_LEVELS, isStage, MAX_URL, OPEN_STAGES, STAGE_IDS, type Candidate
 import type { Atomic } from "../../../shared/statewire-app";
 import { wholeCommands } from "../../../shared/whole-commands";
 import type { Files } from "./files";
-import { held } from "./held";
+import { held, UTC_DATE, UTC_TIME } from "./held";
 import type { CandidateInput, Store } from "./store";
 
 export type State = { candidates: Listed[]; roles: HiringRole[]; rolesSync?: { at: string; error?: string }; settings: HiringSettings };
@@ -56,7 +56,13 @@ const no = (message: string, code: string) => new StatewireReject(message, { cod
 export const text = (maxLength: number, description?: string) => ({ type: "string", maxLength, ...(description && { description }) }) as const;
 const WEB = "^https?://[^\\s]+$";
 export const url = (description?: string) => ({ type: "string", maxLength: MAX_URL, pattern: WEB, ...(description && { description }) }) as const;
-export const time = (description: string) => ({ type: "string", maxLength: 40, pattern: "^\\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\\d|3[01])T([01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(\\.\\d+)?Z$", description: `${description} In UTC, as 2027-01-31T09:00:00Z.` }) as const;
+export const time = (description: string) =>
+  ({
+    type: "string",
+    maxLength: 40,
+    pattern: UTC_TIME,
+    description: `${description} In UTC, as 2027-01-31T09:00:00Z.`,
+  }) as const;
 export const object = <P extends Record<string, unknown>, R extends (keyof P & string)[]>(properties: P, ...required: R) => ({ type: "object", properties, required, additionalProperties: false }) as const;
 export const list = <I>(items: I, maxItems: number, description?: string) => ({ type: "array", items, maxItems, ...(description && { description }) }) as const;
 
@@ -104,7 +110,11 @@ const PROFILE = object(PROFILE_FIELDS, "roles", "schools", "projects", "credenti
 
 export const GRAPH = object(
   {
-    login: text(39), name: text(200), url: url(), total: { type: "integer", minimum: 0 }, start: { type: "string", maxLength: 10, pattern: "^\\d{4}-\\d\\d-\\d\\d$", description: "The first day." },
+    login: text(39),
+    name: text(200),
+    url: url(),
+    total: { type: "integer", minimum: 0 },
+    start: { type: "string", maxLength: 10, pattern: UTC_DATE, description: "The first day." },
     levels: { type: "string", maxLength: 380, pattern: "^[0-4]*$", description: "A digit for each day, oldest first: 0 for none to 4." }, counts: list({ type: "integer", minimum: 0 }, 380, "How many on each day."),
     languages: list(text(60), 3), repos: list(object({ name: text(200), stars: { type: "integer", minimum: 0 }, url: url(), about: text(300) }, "name", "stars", "url"), 5), at: time("When it was read."),
   },

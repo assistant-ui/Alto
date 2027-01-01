@@ -3,6 +3,10 @@
 import { StatewireReject } from "statewire/host";
 import { tool } from "statewire/mcp";
 
+export const UTC_DATE = "^\\d{4}-\\d\\d-\\d\\d$";
+export const UTC_TIME =
+  "^\\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\\d|3[01])T([01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(\\.\\d+)?Z$";
+
 export type Schema = {
   type?: string | readonly string[];
   enum?: readonly unknown[];
@@ -27,6 +31,13 @@ export function wrong(schema: Schema, v: unknown, at: string): string | undefine
   if (typeof v === "string") {
     if (v.length > (schema.maxLength ?? Infinity)) return `${at} is at most ${schema.maxLength} characters`;
     if (schema.pattern && !new RegExp(schema.pattern).test(v)) return `${at} has to look like ${schema.pattern}`;
+    if (schema.pattern === UTC_DATE || schema.pattern === UTC_TIME) {
+      // Date rolls February 30 into March. Compare just the UTC day so fractional seconds keep their precision.
+      const day = v.slice(0, 10);
+      const date = new Date(day);
+      if (Number.isNaN(date.getTime()) || date.toISOString().slice(0, 10) !== day)
+        return `${at} needs a valid calendar date`;
+    }
   }
   if (typeof v === "number" && !(v >= (schema.minimum ?? -Infinity) && v <= (schema.maximum ?? Infinity))) return `${at} is out of range`;
   if (Array.isArray(v)) {
