@@ -16,7 +16,7 @@ export async function currentFile(): Promise<Pick<LiveFile, "id"> & Partial<Pick
   }
 }
 
-/** The file's LiveWorker, or why there is none. `retry` opens the same file again, where that may work. */
+/** The file's LiveWorker, or why there is none. `retry`, where that may work, opens the same file again, or looks it up again where that failed. */
 export type Opened = { worker?: LiveWorker; problem?: string; retry?: () => Promise<Opened> };
 
 export async function openAppFile(
