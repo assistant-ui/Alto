@@ -19,9 +19,22 @@ export async function currentFile(): Promise<Pick<LiveFile, "id"> & Partial<Pick
 /** The file's LiveWorker, or why there is none. `retry` opens the same file again, where that may work. */
 export type Opened = { worker?: LiveWorker; problem?: string; retry?: () => Promise<Opened> };
 
-export async function openAppFile(
+export function openAppFile(
   kind: string,
   missing = "Open this app from Alto's Home.",
+): Promise<Opened> {
+  return openFound(kind, missing, (e) => `Open this app from Alto. (${errorText(e)})`);
+}
+
+/**
+ * Asks Alto for this frame's file of `kind` and opens it with `open`; `missing` and `said` word having none and a
+ * failure to get one.
+ */
+export async function openFound(
+  kind: string,
+  missing: string,
+  said: (e: unknown) => string,
+  open: (id: string) => Promise<Opened> = openById,
 ): Promise<Opened> {
   let id: string | undefined;
   let found = false;
@@ -31,10 +44,10 @@ export async function openAppFile(
     id = file?.actor ?? (await alto.files.open({ kind }))?.ids[0];
   } catch (e) {
     // Only a failed lookup runs it all again: nothing was picked or made yet.
-    return { problem: `Open this app from Alto. (${errorText(e)})`, retry: !found && isRetryable(e) ? () => openAppFile(kind, missing) : undefined };
+    return { problem: said(e), retry: !found && isRetryable(e) ? () => openFound(kind, missing, said, open) : undefined };
   }
   if (!id) return { problem: missing };
-  return openById(id);
+  return open(id);
 }
 
 /**

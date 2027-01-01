@@ -39,7 +39,7 @@ import { StreamView } from "./stream";
 import { openDrafts, unsent, type Answered } from "./unsent";
 import { useMentions } from "./use-mentions";
 import { useSend } from "./use-send";
-import { openById, type Opened } from "../../shared/open-file";
+import { openById, openFound, type Opened } from "../../shared/open-file";
 import { showOpened } from "../../shared/show-app";
 
 export type Send = { [K in keyof Commands]: (...args: Parameters<Commands[K]>) => Promise<Awaited<ReturnType<Commands[K]>>> };
@@ -456,15 +456,8 @@ function Alone({ children }: { children: string }) {
 const said = (e: unknown) => (e instanceof CloudError && e.code === "signed-out" ? "Sign in to open a community: it lives in your account, with its members." : errorText(e));
 
 /** The community Alto opened the app on, or one picked or made in Alto's file sheet. */
-async function start(): Promise<Opened> {
-  let id: string | undefined;
-  try {
-    id = (await alto.liveFile())?.actor ?? (await alto.files.open({ kind: "Community" }))?.ids[0];
-  } catch (e) {
-    return { problem: said(e) };
-  }
-  if (!id) return { problem: "Open a community from Alto's Home." };
-  return openById(id, said);
+function start(): Promise<Opened> {
+  return openFound("Community", "Open a community from Alto's Home.", said, (id) => openById(id, said));
 }
 
 showOpened(
