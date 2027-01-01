@@ -75,7 +75,7 @@ import { log } from "../../platform/log";
 import { formatSecret } from "../../identity/oauth/oauth";
 import { DESKTOP_APP } from "../../../../packages/protocol/src/cloud-headers";
 import { cleanText } from "../../../../packages/protocol/src/shown-name";
-import { SESSION_APP, SESSION_ID, filesBeside, pairOf, sessionPath, startAsSent, appsOn, tooOld } from "./protocol";
+import { SESSION_APP, SESSION_ID, filesBeside, pairOf, sessionLabel, sessionPath, startAsSent, appsOn, tooOld } from "./protocol";
 import { fileToOpen, type FileAsk } from "./open-file";
 import { askBeside } from "./agent-session";
 import { lineRoute } from "./assistant-line";
@@ -87,9 +87,6 @@ const SWITCHES = new Set(["access", "readOnly", "off", "was", "refresh"]);
 
 /** A command's name, made by the page that signed it. */
 const COMMAND_ID = /^[A-Za-z0-9_-]{10,64}$/;
-
-/** The default name of a session: "Session, Dec 15", the day in the caller's time zone. */
-const defaultName = (tz: unknown) => `Session, ${new Date().toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: zone(tz) ?? "America/Los_Angeles" })}`;
 
 export async function agentsRoute(request: Request, path: string, user: string, cli: boolean, deps: { origin: string; exports: CloudExports; env: { ALTO_HOST_OWNERS?: string; ALTO_ASSISTANT_HOSTS?: string }; signedOut: () => Promise<boolean> }): Promise<Response> {
   const { exports, origin } = deps;
@@ -178,7 +175,7 @@ export async function agentsRoute(request: Request, path: string, user: string, 
     }
     if (request.method === "POST") {
       const body = (await jsonBody(request)) as Record<string, unknown> | null;
-      const name = cleanText(body?.name, 80) ?? defaultName(body?.tz);
+      const name = cleanText(body?.name, 80) ?? sessionLabel(Date.now(), undefined, zone(body?.tz));
       // On one of their Agentbase hosts: checked, and the host online, before the session is made.
       // Or it goes on in a conversation that ended there (`resume`).
       const goesOn = body?.host === undefined || body.resume === undefined ? undefined : hostResumeOf(body);
