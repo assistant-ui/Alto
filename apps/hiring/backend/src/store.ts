@@ -1,0 +1,433 @@
+// The file's candidates, roles and settings, in its SQLite. Candidates have keys HC-1, HC-2… The same mail, chat or address
+// again is the same person, brought up to date. Nothing here sends anything: the Outbox is another app's, and its items are
+// only kept by their names, as somebody says them (rejected, invited, sent, withdrawn).
+import { StatewireReject } from "statewire/host";
+import {
+  askLine,
+  candidateLabel,
+  HIRING_WAITING,
+  interviewDraft,
+  linksIn,
+  mergeLinks,
+  OPEN_STAGES,
+  ownHosts,
+  ROLE_BUCKETS,
+  roleFor,
+  type Candidate,
+  type HiringActor,
+  type HiringFile,
+  type HiringLink,
+  type HiringMessage,
+  type HiringProfile,
+  type HiringRole,
+  type HiringSettings,
+  type HiringSource,
+  type HiringStage,
+} from "../../shared/hiring";
+import type { HiringGithub } from "../../shared/github";
+
+type Query = (query: string, ...bindings: unknown[]) => Record<string, unknown>[];
+
+/** What can be given of a candidate. `message`: what they wrote. */
+export type CandidateInput = {
+  name?: string;
+  email?: string;
+  contact?: string;
+  role?: string;
+  aim?: string;
+  source?: HiringSource;
+  account?: string;
+  location?: string;
+  mailLink?: string;
+  receivedAt?: string;
+  mailId?: string;
+  chatId?: string;
+  network?: string;
+  link?: string;
+  subject?: string;
+  archiveId?: string;
+  links?: HiringLink[];
+  files?: HiringFile[];
+  message?: string;
+  stage?: HiringStage;
+  summary?: string;
+  notes?: string;
+  conversation?: string;
+};
+
+const MAX_TEXT = 20_000;
+const MAX_MESSAGES = 50;
+const MAX_LINKS = 20;
+const MAX_FILES = 40;
+
+const no = (message: string, code: string) => new StatewireReject(message, { code });
+const clean = (s: string | undefined, max = 300) => (s ?? "").replace(/\s+/g, " ").trim().slice(0, max);
+const norm = (email: string | undefined) => email?.trim().toLowerCase() || undefined;
+/** Which file one is, among a candidate's: its attachment, else its mail and name (two mails may each bring a resume.pdf). */
+const fileId = (f: HiringFile) => f.attachment ?? (f.mailId ? `${f.mailId}/${f.name}` : f.name);
+
+function addMessage(list: readonly HiringMessage[], m: HiringMessage): HiringMessage[] {
+  if (list.some((x) => x.at === m.at && x.from === m.from && x.text === m.text)) return [...list];
+  return [...list, m].sort((a, b) => a.at.localeCompare(b.at)).slice(-MAX_MESSAGES);
+}
+
+/** One list of both: a file is what fileId says, or, by name, one kept without where it came from. */
+function mergeFiles(a: readonly HiringFile[], b: readonly HiringFile[]): HiringFile[] {
+  const out = a.map((f) => ({ ...f }));
+  const placed = (x: HiringFile) => !!(x.attachment ?? x.mailId);
+  for (const f of b) {
+    const same = out.find((x) => fileId(x) === fileId(f)) ?? out.find((x) => x.name === f.name && !(placed(x) && placed(f)));
+    if (same) Object.assign(same, { ...f, ...(f.text === undefined && same.text !== undefined && { text: same.text }) });
+    else out.push({ ...f });
+  }
+  if (out.length > MAX_FILES) throw no(`A candidate has at most ${MAX_FILES} files.`, "full");
+  return out;
+}
+
+export class Store {
+  readonly #sql: Query;
+
+  constructor(sql: Query) {
+    this.#sql = sql;
+    sql(`CREATE TABLE IF NOT EXISTS hiring_roles (id TEXT PRIMARY KEY, data TEXT NOT NULL, open INTEGER NOT NULL DEFAULT 1, first_at TEXT NOT NULL)`);
+    sql(`CREATE TABLE IF NOT EXISTS hiring_candidates (key TEXT PRIMARY KEY, n INTEGER NOT NULL, email TEXT, stage TEXT NOT NULL, data TEXT NOT NULL, created_at TEXT NOT NULL)`);
+    sql(`CREATE INDEX IF NOT EXISTS hiring_candidates_email ON hiring_candidates (email)`);
+    // What a candidate is found by: "mail:" and "chat:" with their ids.
+    sql(`CREATE TABLE IF NOT EXISTS hiring_refs (ref TEXT PRIMARY KEY, key TEXT NOT NULL)`);
+    sql(`CREATE INDEX IF NOT EXISTS hiring_refs_key ON hiring_refs (key)`);
+    // settings, roles (when they were last read), rolesAsked, lastKey, "github:" and a key, and "drop:" and an attachment whose bytes have to go.
+    sql(`CREATE TABLE IF NOT EXISTS hiring_meta (k TEXT PRIMARY KEY, v TEXT NOT NULL)`);
+  }
+
+  // ── Reading ──
+
+  #row(key: string) {
+    return this.#sql(`SELECT data FROM hiring_candidates WHERE key = ?`, key.trim().toUpperCase())[0];
+  }
+  #parse = (row: Record<string, unknown>) => JSON.parse(String(row.data)) as Candidate;
+
+  has(key: string) {
+    return !!this.#row(key);
+  }
+
+  get(key: string): Candidate {
+    const row = typeof key === "string" ? this.#row(key) : undefined;
+    if (!row) throw no("That candidate isn't in this file.", "not-found");
+    return this.#parse(row);
+  }
+
+  /** By key, address or exact name. */
+  find(ref: string): Candidate {
+    const k = ref.trim();
+    if (/^HC-\d+$/i.test(k)) return this.get(k);
+    const byEmail = this.#sql(`SELECT data FROM hiring_candidates WHERE email = ?`, norm(k) ?? "");
+    if (byEmail.length === 1) return this.#parse(byEmail[0]!);
+    const byName = this.all().filter((c) => c.name.toLowerCase() === k.toLowerCase());
+    if (byName.length === 1) return byName[0]!;
+    if (byName.length > 1) throw no(`That is more than one candidate: ${byName.map((c) => c.key).join(", ")}.`, "ambiguous");
+    throw no("That candidate isn't in this file.", "not-found");
+  }
+
+  all(): Candidate[] {
+    return this.#sql(`SELECT data FROM hiring_candidates ORDER BY n`).map(this.#parse);
+  }
+
+  roles(): HiringRole[] {
+    return this.#sql(`SELECT data, open, first_at FROM hiring_roles`)
+      .map((r) => ({ ...(JSON.parse(String(r.data)) as HiringRole), open: !!r.open, firstSeenAt: String(r.first_at) }))
+      .sort((a, b) => Number(b.open) - Number(a.open) || a.title.localeCompare(b.title));
+  }
+
+  #meta<T>(k: string): T | undefined {
+    const [row] = this.#sql(`SELECT v FROM hiring_meta WHERE k = ?`, k);
+    return row && (JSON.parse(String(row.v)) as T);
+  }
+  #setMeta(k: string, v: unknown) {
+    if (v === undefined) this.#sql(`DELETE FROM hiring_meta WHERE k = ?`, k);
+    else this.#sql(`INSERT INTO hiring_meta (k, v) VALUES (?, ?) ON CONFLICT (k) DO UPDATE SET v = excluded.v`, k, JSON.stringify(v));
+  }
+
+  settings = (): HiringSettings => this.#meta<HiringSettings>("settings") ?? {};
+  rolesSync = () => this.#meta<{ at: string; error?: string }>("roles");
+  rolesAsked = () => this.#meta<string>("rolesAsked");
+  github = (key: string) => this.#meta<HiringGithub>(`github:${key}`);
+
+  // ── Writing ──
+
+  #ours = () => ownHosts(this.settings(), this.roles());
+
+  #save(c: Candidate): Candidate {
+    this.#sql(
+      `INSERT INTO hiring_candidates (key, n, email, stage, data, created_at) VALUES (?, ?, ?, ?, ?, ?)
+       ON CONFLICT (key) DO UPDATE SET email = excluded.email, stage = excluded.stage, data = excluded.data`,
+      c.key, Number(c.key.slice(3)), norm(c.email) ?? null, c.stage, JSON.stringify(c), c.createdAt,
+    );
+    // What later messages are matched by.
+    for (const ref of [c.mailId && `mail:${c.mailId}`, c.chatId && `chat:${c.chatId}`]) if (ref) this.#sql(`INSERT INTO hiring_refs (ref, key) VALUES (?, ?) ON CONFLICT (ref) DO NOTHING`, ref, c.key);
+    return c;
+  }
+
+  /** The next one: never one given before, a removed candidate's neither. */
+  #nextKey() {
+    const n = (this.#meta<number>("lastKey") ?? 0) + 1;
+    this.#setMeta("lastKey", n);
+    return `HC-${n}`;
+  }
+
+  #owner(ref: string): string | undefined {
+    const key = this.#sql(`SELECT key FROM hiring_refs WHERE ref = ?`, ref)[0]?.key;
+    return key === undefined ? undefined : String(key);
+  }
+
+  /** Who a message is from: the same mail or chat, else the same address. */
+  #known(o: CandidateInput): Candidate | undefined {
+    const key = (o.mailId && this.#owner(`mail:${o.mailId}`)) || (o.chatId && this.#owner(`chat:${o.chatId}`));
+    if (key) return this.get(key);
+    const email = norm(o.email);
+    const [row] = email ? this.#sql(`SELECT data FROM hiring_candidates WHERE email = ? ORDER BY n DESC LIMIT 1`, email) : [];
+    return row && this.#parse(row);
+  }
+
+  #message(input: CandidateInput, at: string): HiringMessage | undefined {
+    if (!input.message?.trim()) return undefined;
+    return { at: input.receivedAt ?? at, from: "candidate", text: input.message.slice(0, MAX_TEXT), ...(input.subject && { subject: clean(input.subject) }), ...(input.mailId && { mailId: input.mailId }), ...(input.link && { link: input.link }) };
+  }
+
+  /** A role as somebody names it: a listed one's id or title, or a bucket. */
+  #role(role: string | undefined): string | undefined {
+    if (!role) return undefined;
+    const r = role.trim().toLowerCase();
+    const roles = this.roles();
+    const hit = roles.find((x) => x.id === r || x.title.toLowerCase() === r) ?? ROLE_BUCKETS.find((b) => b.id === r);
+    if (!hit) throw no(`There is no such role. The roles are ${[...roles, ...ROLE_BUCKETS].map((x) => x.id).join(", ")}.`, "invalid");
+    return hit.id;
+  }
+
+  /** Adds a candidate, or, where the same mail, chat or address is here, brings that one up to date. */
+  add(sent: CandidateInput, by: HiringActor): { candidate: Candidate; created: boolean } {
+    const input = { ...sent, role: this.#role(sent.role) };
+    const name = clean(input.name, 120);
+    const at = new Date().toISOString();
+    const was = this.#known(input);
+    const message = this.#message(input, at);
+    if (was) {
+      const c = this.#patched(was, input, by);
+      if (message) c.messages = addMessage(c.messages, message);
+      return { candidate: this.#save(c), created: false };
+    }
+    if (!name && !norm(input.email)) throw no("A candidate needs a name or an address.", "invalid");
+    const text = `${input.subject ?? ""}\n${input.aim ?? ""}\n${input.message ?? ""}`;
+    const c: Candidate = {
+      key: this.#nextKey(),
+      name,
+      ...(norm(input.email) && { email: norm(input.email) }),
+      ...(input.contact && { contact: clean(input.contact, 200) }),
+      role: input.role ?? roleFor(text, this.roles()),
+      aim: clean(input.aim ?? input.subject ?? (input.message ? askLine(input.message) : ""), 200) || "Asked about a role",
+      source: input.source ?? (input.mailId?.startsWith("microsoft") ? "outlook" : input.mailId ? "gmail" : input.chatId ? "beeper" : "other"),
+      ...(input.account && { account: input.account }),
+      ...(input.location?.trim() && { location: clean(input.location, 120) }),
+      ...(input.mailLink && { mailLink: input.mailLink }),
+      receivedAt: input.receivedAt ?? at,
+      ...(input.mailId && { mailId: input.mailId }),
+      ...(input.chatId && { chatId: input.chatId }),
+      ...(input.network && { network: input.network }),
+      ...(input.link && { link: input.link }),
+      ...(input.subject && { subject: clean(input.subject) }),
+      ...(input.archiveId && { archiveId: input.archiveId }),
+      links: mergeLinks(input.links ?? [], linksIn(input.message ?? "", this.#ours())).slice(0, MAX_LINKS),
+      files: mergeFiles([], input.files ?? []),
+      ...(input.summary?.trim() && { summary: { text: input.summary.trim(), by, at } }),
+      stage: input.stage ?? "new",
+      stageAt: at,
+      stageBy: by,
+      ...(input.conversation && { conversation: input.conversation }),
+      ...(input.notes && { notes: input.notes }),
+      messages: message ? [message] : [],
+      createdAt: at,
+      createdBy: by,
+    };
+    return { candidate: this.#save(c), created: true };
+  }
+
+  /** What came in by itself ("auto") fills in what isn't known, and never changes what somebody said. */
+  #patched(was: Candidate, input: CandidateInput, by: HiringActor): Candidate {
+    const c: Candidate = { ...was };
+    const said = by !== "auto";
+    if (input.name?.trim() && said) c.name = clean(input.name, 120);
+    if (input.email && (!c.email || said)) c.email = norm(input.email);
+    if (input.contact !== undefined && (said || !c.contact)) c.contact = clean(input.contact, 200) || undefined;
+    if (input.role && said) c.role = input.role;
+    if (input.aim && said) c.aim = clean(input.aim, 200);
+    if (input.source && said) c.source = input.source;
+    if (input.account && !c.account) c.account = input.account;
+    if (input.location !== undefined && (said || !c.location)) c.location = clean(input.location, 120) || undefined;
+    if (input.mailLink && (!c.mailLink || said)) c.mailLink = input.mailLink;
+    if (input.receivedAt && said) c.receivedAt = input.receivedAt;
+    if (input.mailId && !c.mailId) c.mailId = input.mailId;
+    if (input.chatId && !c.chatId) c.chatId = input.chatId;
+    if (input.network && (!c.network || said)) c.network = input.network;
+    if (input.link && (!c.link || said)) c.link = input.link;
+    if (input.subject && !c.subject) c.subject = clean(input.subject);
+    // The first message's own: another mail's id beside this one's would mix up their files.
+    if (input.archiveId && !c.archiveId && (!input.mailId || input.mailId === c.mailId)) c.archiveId = input.archiveId;
+    if (input.links?.length || input.message) c.links = mergeLinks(c.links, [...(input.links ?? []), ...linksIn(input.message ?? "", this.#ours())]).slice(0, MAX_LINKS);
+    if (input.files?.length) c.files = mergeFiles(c.files, input.files);
+    if (input.conversation !== undefined && (said || !c.conversation)) c.conversation = input.conversation || undefined;
+    if (input.notes !== undefined && (said || !c.notes)) c.notes = input.notes || undefined;
+    const at = new Date().toISOString();
+    if (input.summary?.trim() && (said || !c.summary)) c.summary = { text: input.summary.trim(), by, at };
+    if (input.stage && said && input.stage !== c.stage) Object.assign(c, { stage: input.stage, stageAt: at, stageBy: by });
+    return c;
+  }
+
+  update(key: string, sent: CandidateInput, by: HiringActor): Candidate {
+    const c = this.#patched(this.get(key), { ...sent, role: this.#role(sent.role) }, by);
+    const message = this.#message(sent, new Date().toISOString());
+    if (message) c.messages = addMessage(c.messages, message);
+    return this.#save(c);
+  }
+
+  /** A reply to them, which somebody sent elsewhere. */
+  replied(key: string, text: string, { at = new Date().toISOString(), ...rest }: Partial<Pick<HiringMessage, "at" | "subject" | "mailId" | "link">>): Candidate {
+    const c = this.get(key);
+    return this.#save({ ...c, messages: addMessage(c.messages, { at, from: "person", text, ...rest }) });
+  }
+
+  /** `from`: where they have to be for it, so that an Undo takes back its own move and nobody else's. */
+  stage(key: string, stage: HiringStage, by: HiringActor, from?: HiringStage): Candidate {
+    const c = this.get(key);
+    if (c.stage === stage) return c;
+    if (from !== undefined && c.stage !== from) throw no("Somebody has moved them since", "moved");
+    return this.#save({ ...c, stage, stageAt: new Date().toISOString(), stageBy: by });
+  }
+
+  /** A note lands: a New candidate is screened now, and the request for one is done. */
+  summary(key: string, text: string, by: HiringActor): Candidate {
+    if (!text.trim()) throw no("The note is empty.", "empty");
+    const at = new Date().toISOString();
+    const c = this.get(key);
+    return this.#save({ ...c, summary: { text: text.trim(), by, at }, screenRequestedAt: undefined, ...(c.stage === "new" && { stage: "screened", stageAt: at, stageBy: by }) });
+  }
+
+  /** A location they had none for is filled in from it. */
+  setProfile(key: string, profile: Omit<HiringProfile, "at">): Candidate {
+    const c = this.get(key);
+    return this.#save({ ...c, profile: { ...profile, at: new Date().toISOString() }, ...(!c.location && profile.location && { location: profile.location }) });
+  }
+
+  setGithub(key: string, found: HiringGithub): Candidate {
+    const c = this.get(key);
+    this.#setMeta(`github:${c.key}`, found);
+    return c;
+  }
+
+  setSettings(next: HiringSettings) {
+    this.#setMeta("settings", Object.fromEntries(Object.entries({ ...this.settings(), ...next }).filter(([, v]) => v?.length)));
+  }
+
+  /** The roles as the job pages list them now: one that isn't listed any more is closed, and kept. With an `error` and no roles, they stay as they were. */
+  setRoles(listed: Omit<HiringRole, "open" | "firstSeenAt" | "syncedAt">[] | undefined, error?: string) {
+    const at = new Date().toISOString();
+    const before = new Map(this.roles().map((r) => [r.id, r]));
+    for (const r of listed ?? [])
+      this.#sql(`INSERT INTO hiring_roles (id, data, open, first_at) VALUES (?, ?, 1, ?) ON CONFLICT (id) DO UPDATE SET data = excluded.data, open = 1`, r.id, JSON.stringify({ ...r, syncedAt: at }), before.get(r.id)?.firstSeenAt ?? at);
+    const now = new Set((listed ?? [...before.values()].filter((r) => r.open)).map((r) => r.id));
+    const closed = [...before.values()].filter((r) => r.open && !now.has(r.id)).map((r) => r.id);
+    for (const id of closed) this.#sql(`UPDATE hiring_roles SET open = 0 WHERE id = ?`, id);
+    this.#setMeta("roles", { at, ...(error && { error }) });
+    this.#setMeta("rolesAsked", undefined);
+    return { added: (listed ?? []).filter((r) => !before.get(r.id)?.open).map((r) => r.id), closed };
+  }
+
+  // ── What a person asks of the agent ──
+
+  askRoles() {
+    this.#setMeta("rolesAsked", new Date().toISOString());
+  }
+
+  askScreen(key: string): Candidate {
+    return this.#save({ ...this.get(key), screenRequestedAt: new Date().toISOString() });
+  }
+
+  askReject(key: string): Candidate {
+    const c = this.get(key);
+    if (c.rejection?.outbox) throw no(`A rejection for ${candidateLabel(c)} is in the Outbox already (${c.rejection.outbox}).`, "already");
+    const { inviteAsked: _, ...rest } = c;
+    return this.#save({ ...rest, rejection: { requestedAt: new Date().toISOString() } });
+  }
+
+  /** The person's newest word counts, here and in askReject: what they asked for before, and isn't in the Outbox yet, is off. */
+  askInvite(key: string, text: string, subject?: string): Candidate {
+    const c = this.get(key);
+    if (c.interview || c.inviteAsked) throw no(`${candidateLabel(c)} was invited already${c.interview ? ` (${c.interview.outbox} in the Outbox)` : ""}.`, "already");
+    const { to } = interviewDraft(c, {});
+    if (!to) throw no(`${candidateLabel(c)} has no mail, chat or address to reply to.`, "no-address");
+    const { rejection, ...rest } = c;
+    return this.#save({ ...rest, ...(rejection?.outbox && { rejection }), inviteAsked: { at: new Date().toISOString(), to, ...(subject?.trim() && { subject: subject.trim() }), text } });
+  }
+
+  // ── The Outbox, as somebody says it ──
+
+  /** Their rejection is in the Outbox: they move to Rejected once it is sent. */
+  rejected(key: string, outbox: string): Candidate {
+    const { interview, ...rest } = this.get(key);
+    const was = rest.rejection;
+    if (was?.outbox === outbox) return this.get(key);
+    if (rest.inviteAsked) throw no(`The person wants them invited since. Withdraw ${outbox}.`, "changed");
+    // An item taken for an invite that is their rejection: that record goes.
+    return this.#save({ ...rest, ...(interview && interview.outbox !== outbox && { interview }), rejection: { ...(was?.requestedAt && { requestedAt: was.requestedAt }), outbox, at: new Date().toISOString() } });
+  }
+
+  /** Their invite is in the Outbox: they move to Interviewing once it is sent. */
+  invited(key: string, outbox: string): Candidate {
+    const { inviteAsked, ...c } = this.get(key);
+    if (c.interview?.outbox === outbox) return this.get(key);
+    if (!inviteAsked && c.rejection?.requestedAt && !c.rejection.outbox) throw no(`The person wants them rejected since. Withdraw ${outbox}.`, "changed");
+    return this.#save({ ...c, interview: { outbox, at: new Date().toISOString() } });
+  }
+
+  /** An item that was theirs went out. One that is neither their rejection nor their invite moves nobody: a no must never read as a yes. */
+  sent(key: string, outbox: string, by: HiringActor, at = new Date().toISOString()): Candidate {
+    const c = this.get(key);
+    const move = (stage: HiringStage) => ({ stage, stageAt: new Date().toISOString(), stageBy: by });
+    if (c.rejection?.outbox === outbox) return c.rejection.sentAt ? c : this.#save({ ...c, rejection: { ...c.rejection, sentAt: at }, ...(OPEN_STAGES.includes(c.stage) && move("rejected")) });
+    if (c.interview?.outbox !== outbox) throw no(`${outbox} is neither their rejection nor their invite here. Say which it is first: rejected or invited.`, "not-theirs");
+    // Never by an invite from before they came to the stage they are in: somebody moved them back since.
+    return c.interview.sentAt ? c : this.#save({ ...c, interview: { ...c.interview, sentAt: at }, ...(HIRING_WAITING.has(c.stage) && Date.parse(at) > Date.parse(c.stageAt) && move("interviewing")) });
+  }
+
+  /** An item that was theirs was taken back, or dropped, before it went: another can be asked for. */
+  withdrawn(key: string, outbox: string): Candidate {
+    const { rejection, interview, ...c } = this.get(key);
+    const off = (r: { outbox?: string; sentAt?: string } | undefined) => r?.outbox === outbox && !r.sentAt;
+    return this.#save({ ...c, ...(rejection && !off(rejection) && { rejection }), ...(interview && !off(interview) && { interview }) });
+  }
+
+  // ── Files and removal ──
+
+  /** Whose file it is. */
+  holderOf(attachment: string): { candidate: Candidate; file: HiringFile } | undefined {
+    for (const row of this.#sql(`SELECT data FROM hiring_candidates WHERE instr(data, ?) > 0`, JSON.stringify(attachment))) {
+      const candidate = this.#parse(row);
+      const file = candidate.files.find((f) => f.attachment === attachment);
+      if (file) return { candidate, file };
+    }
+    return undefined;
+  }
+
+  /** Bytes that have to go, unless a candidate has them by then. */
+  toDrop = (attachment: string) => this.#setMeta(`drop:${attachment}`, true);
+  dropped = (attachment: string) => this.#setMeta(`drop:${attachment}`, undefined);
+  drops = () => this.#sql(`SELECT k FROM hiring_meta WHERE k LIKE 'drop:%'`).map((r) => String(r.k).slice("drop:".length));
+
+  /** Everything kept of them goes, but that their key was given. */
+  remove(key: string): string {
+    const c = this.get(key);
+    for (const f of c.files) if (f.attachment) this.toDrop(f.attachment);
+    this.#sql(`DELETE FROM hiring_candidates WHERE key = ?`, c.key);
+    this.#sql(`DELETE FROM hiring_refs WHERE key = ?`, c.key);
+    this.#setMeta(`github:${c.key}`, undefined);
+    return c.key;
+  }
+}

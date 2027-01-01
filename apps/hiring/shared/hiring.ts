@@ -1,0 +1,281 @@
+// What a candidate is, and the rules of the funnel they move through: New, Screened, Interviewing, Offer, or Rejected and
+// Archived. The file's store (backend/src/store.ts) and the page both read it. Nothing here sends anything.
+import { showMarks } from "alto-ui/hidden-marks";
+
+/** Whether a person's name is there: something was given for it, and it isn't their mail address. */
+export const hasName = (name: string | undefined): name is string => !!name?.trim() && !name.includes("@");
+/** "Hi Jane,", or "Hi," when no name is there or its first word isn't their first name ("Doe, Jane", "Dr. Jane Doe"). */
+const greeting = (name: string | undefined) => {
+  const first = hasName(name) && !name.includes(",") ? name.trim().split(/\s+/)[0]! : "";
+  return first && !first.endsWith(".") ? `Hi ${first},` : "Hi,";
+};
+/** How a candidate reads anywhere but in a message to them: their name, else their address. */
+export const candidateLabel = (c: { name?: string; email?: string }) => showMarks(c.name || c.email || "No name");
+
+export type HiringStage = "new" | "screened" | "interviewing" | "offer" | "rejected" | "archived";
+
+export const HIRING_STAGES: readonly { id: HiringStage; label: string; open: boolean }[] = [
+  { id: "new", label: "New", open: true },
+  { id: "screened", label: "Screened", open: true },
+  { id: "interviewing", label: "Interviewing", open: true },
+  { id: "offer", label: "Offer", open: true },
+  { id: "rejected", label: "Rejected", open: false },
+  { id: "archived", label: "Archived", open: false },
+];
+export const STAGE_IDS = HIRING_STAGES.map((s) => s.id);
+export const OPEN_STAGES: readonly HiringStage[] = HIRING_STAGES.filter((s) => s.open).map((s) => s.id);
+/** The stages a candidate waits on a person's decision in. */
+export const HIRING_WAITING: ReadonlySet<HiringStage> = new Set(["new", "screened"]);
+export const isStage = (s: unknown): s is HiringStage => typeof s === "string" && (STAGE_IDS as string[]).includes(s);
+/** Who did something: a person on the page, an agent through the file's tools, or nobody (an application that came in by itself). */
+export type HiringActor = "person" | "agent" | "auto";
+
+export type HiringRole = {
+  id: string;
+  title: string;
+  url: string;
+  summary: string;
+  location?: string;
+  type?: string;
+  comp?: string;
+  /** Still listed when the roles were last read. */
+  open: boolean;
+  firstSeenAt: string;
+  syncedAt: string;
+};
+
+/** What a candidate can be aiming at besides a listed role. */
+export const ROLE_BUCKETS: readonly { id: string; title: string }[] = [
+  { id: "internship", title: "Internship" },
+  { id: "general", title: "Open application" },
+];
+
+export type HiringLinkKind = "github" | "linkedin" | "x" | "site";
+export type HiringLink = { kind: HiringLinkKind; url: string };
+
+/** A file they sent (a resume). `attachment`: its bytes are in this file (backend/src/files.ts). `mailId`: the mail it came with. */
+export type HiringFile = { name: string; type?: string; size?: number; mailId?: string; attachment?: string; text?: string };
+
+/** How far along they are, read from their roles: a student or intern, then junior through staff and up. */
+export const HIRING_LEVELS = ["Student", "Junior", "Mid-level", "Senior", "Staff+"] as const;
+export type HiringLevel = (typeof HIRING_LEVELS)[number];
+
+/** Who they are at a glance, read from what they sent. Every field may be missing; nothing is guessed. */
+export type HiringProfile = {
+  /** "City, Country", or just the country. */
+  location?: string;
+  level?: HiringLevel;
+  /** Professional years (full-time equivalent), when their roles say. */
+  years?: number;
+  /** Where they've worked, newest first (at most 3). */
+  roles: { org: string; title?: string }[];
+  /** Where they studied, newest first (at most 2). */
+  schools: { name: string; degree?: string }[];
+  /** Their best work: a GitHub repository or a site or demo they sent, each with a line on what it is (at most 4). */
+  projects: { name: string; url?: string; about: string }[];
+  /** Degrees aside: certifications, awards, publications (at most 5). */
+  credentials: string[];
+  at: string;
+};
+
+/** "Junior · ~1 yr", "Senior · 8 yrs", "Student", "~2 yrs"; empty when neither is known. */
+export function experienceLine(p: Pick<HiringProfile, "level" | "years">) {
+  const y = p.years;
+  const years = y === undefined ? "" : y < 1 ? "<1 yr" : `${Number.isInteger(y) ? "" : "~"}${Math.round(y)} ${Math.round(y) === 1 ? "yr" : "yrs"}`;
+  return [p.level, years].filter(Boolean).join(" · ");
+}
+
+/** The card's line: where they are, how experienced, and where they work now (or studied). */
+export function profileLine(p: HiringProfile) {
+  const now = p.roles[0] ? `${p.roles[0].title ? `${p.roles[0].title} at ` : ""}${p.roles[0].org}` : p.schools[0]?.name;
+  return [p.location, experienceLine(p), now].filter(Boolean).join(" · ");
+}
+
+/** One message in the conversation: theirs, or a reply. */
+export type HiringMessage = { at: string; from: "candidate" | "person"; text: string; subject?: string; mailId?: string; link?: string };
+
+export type HiringSource = "gmail" | "outlook" | "linkedin" | "beeper" | "other";
+
+export type Candidate = {
+  /** HC-1, HC-2… */
+  key: string;
+  name: string;
+  email?: string;
+  /** A phone, a handle, or the chat it came in (LinkedIn). */
+  contact?: string;
+  /** A listed role's id, or a bucket (internship, general). */
+  role: string;
+  /** What they asked for, in their words (a subject line, a sentence). */
+  aim: string;
+  source: HiringSource;
+  /** The account it reached, or the chat network's name. */
+  account?: string;
+  /** Where they are (a city, a country), when known: their mail, resume or profile says so. */
+  location?: string;
+  /** The first message in Gmail or Outlook itself. */
+  mailLink?: string;
+  receivedAt: string;
+  /** The first message: its mail id and its link, or the chat it came in and the chat's network (a reply's channel). */
+  mailId?: string;
+  chatId?: string;
+  network?: string;
+  link?: string;
+  subject?: string;
+  /** The first message's id in an archive of whoever brings them in. */
+  archiveId?: string;
+  links: HiringLink[];
+  files: HiringFile[];
+  /** Who they are at a glance (location, experience, roles, schools, projects, credentials), read from what they sent. */
+  profile?: HiringProfile;
+  /** The screening note: who they are, the signal, the fit. The agent writes it. */
+  summary?: { text: string; by: HiringActor; at: string };
+  stage: HiringStage;
+  stageAt: string;
+  stageBy: HiringActor;
+  /** When a person asked for a screening; cleared when the note lands. */
+  screenRequestedAt?: string;
+  /** When a person asked for a rejection, the Outbox item it was drafted in, and when it was sent (they're Rejected then). */
+  rejection?: { requestedAt?: string; outbox?: string; at?: string; sentAt?: string };
+  /** The invite a person wrote on the page, until it is in the Outbox. */
+  inviteAsked?: { at: string; to: string; subject?: string; text: string };
+  /** The invite in the Outbox: its item there, and when it was sent. */
+  interview?: { outbox: string; at: string; sentAt?: string };
+  /** Where the person and their agent talk about them: an address. */
+  conversation?: string;
+  notes?: string;
+  messages: HiringMessage[];
+  createdAt: string;
+  createdBy: HiringActor;
+};
+
+/** A candidate as the list has them, without what they wrote. `rev` is another one after each change. */
+export type Listed = Omit<Candidate, "messages" | "notes" | "inviteAsked"> & { inviteAskedAt?: string; rev: number };
+
+/** What is this file's own. `agent`: the agent's name. `links`: the job pages. `booking`: where an invited one picks a time. */
+export type HiringSettings = { agent?: string; links?: { label: string; url: string }[]; booking?: string; signature?: string };
+
+const hostOf = (url: string) => {
+  try {
+    return new URL(url).hostname.toLowerCase().replace(/^www\./, "");
+  } catch {
+    return "";
+  }
+};
+/** The hosts of our own pages, which are never a candidate's. */
+export const ownHosts = (settings: HiringSettings, roles: readonly Pick<HiringRole, "url">[]) => [...new Set([...(settings.links ?? []), ...roles, { url: settings.booking ?? "" }].map(({ url }) => hostOf(url)).filter(Boolean))];
+
+/** Someone asking for a job, an internship or a role, in their own words. */
+const ASKS: readonly RegExp[] = [
+  /\binternships?\b/i,
+  /\b(?:job )?application (?:for|to)\b/i,
+  /\bapplying (?:for|to)\b/i,
+  /\b(?:my|attached(?: is)?(?: my)?|the) (?:resume|résumé|cv)\b/i,
+  /\b(?:resume|résumé|cv) (?:is )?attached\b/i,
+  /\b(?:any|open|current) (?:roles?|positions?|openings?|opportunit(?:y|ies))\b/i,
+  /\b(?:are|r) (?:you|u|y'?all|you guys) (?:currently |still )?hiring\b/i,
+  /\bconsider(?:ed)?(?: me)? for\b/i,
+  /\b(?:looking|seeking|searching) for (?:a |an )?(?:[\w-]+ ){0,3}(?:roles?|jobs?|positions?|internships?|opportunit(?:y|ies))\b/i,
+  /\b(?:seeking|seek) (?:a |an )?(?:[\w-]+ ){0,3}(?:roles?|jobs?|positions?|internships?)\b/i,
+  /\bjoin(?:ing)? (?:your|the) team\b/i,
+  /\bopen to relocat/i,
+  /\b(?:positions?|roles?) (?:and|or) internships?\b/i,
+];
+
+/** Which role an ask is for: a listed role when its words say so, an internship, else an open application. */
+export function roleFor(text: string, roles: readonly Pick<HiringRole, "id" | "title" | "open">[]): string {
+  const has = (id: string) => roles.some((r) => r.id === id && r.open);
+  if (/\bintern(?:ship)?s?\b/i.test(text)) return "internship";
+  if (has("developer-relations") && /\b(?:dev ?rel|developer relations|developer advoca|community)\b/i.test(text)) return "developer-relations";
+  if (has("design-engineer") && /\b(?:design engineer|designer|design|ui\/ux|ux)\b/i.test(text)) return "design-engineer";
+  if (has("software-engineer") && /\b(?:engineer(?:ing)?|developer|swe|full[- ]?stack|front[- ]?end|back[- ]?end|ml|ai|software)\b/i.test(text)) return "software-engineer";
+  // A role named by its title.
+  for (const r of roles) if (r.open && text.toLowerCase().includes(r.title.toLowerCase())) return r.id;
+  return "general";
+}
+
+/** The sentence an ask is in (for chats, which have no subject), trimmed. */
+export function askLine(text: string): string {
+  const sentences = text.replace(/\s+/g, " ").split(/(?<=[.!?])\s+/);
+  const hit = sentences.find((s) => ASKS.some((r) => r.test(s))) ?? sentences[0] ?? "";
+  return hit.length > 140 ? `${hit.slice(0, 139).trimEnd()}…` : hit;
+}
+
+const SKIP_HOSTS = /(?:^|\.)(?:google\.com|gmail\.com|googleusercontent\.com|outlook\.com|live\.com|office\.com|microsoft\.com|aka\.ms|calendly\.com|cal\.com|zoom\.us|w3\.org|schema\.org|gstatic\.com|apple\.com|icloud\.com)$/i;
+
+/** A Google redirect's target (`google.com/url?q=…`), else the link as is. */
+function unwrap(url: string) {
+  try {
+    const u = new URL(url);
+    if (/(?:^|\.)google\.com$/.test(u.hostname) && u.pathname === "/url") return u.searchParams.get("q") ?? url;
+  } catch {}
+  return url;
+}
+
+/** GitHub, LinkedIn, X and personal sites they linked to (bare `github.com/x` too), at most 8, each once, and none of `ours` (hosts). */
+export function linksIn(text: string, ours: readonly string[] = []): HiringLink[] {
+  const found: HiringLink[] = [];
+  const seen = new Set<string>();
+  const raw = text.match(/\b(?:https?:\/\/)?(?:www\.)?[a-z0-9][a-z0-9-]*(?:\.[a-z0-9-]+)*\.(?:com|io|dev|me|ai|app|co|org|net|in|sh|xyz|tech|site|page|so|vercel\.app|github\.io)(?:\/[^\s<>()"'\],]*)?/gi) ?? [];
+  for (const r of raw) {
+    let url = unwrap(r.replace(/[.,;:!?)\]]+$/, ""));
+    if (!/^https?:\/\//i.test(url)) url = `https://${url}`;
+    let u: URL;
+    try {
+      u = new URL(url);
+    } catch {
+      continue;
+    }
+    const host = u.hostname.replace(/^www\./, "").toLowerCase();
+    if (r.includes("@") || /@/.test(text.slice(Math.max(0, text.indexOf(r) - 1), text.indexOf(r)))) continue;
+    let kind: HiringLinkKind;
+    if (host === "github.com") {
+      if (!/^\/[\w.-]+/.test(u.pathname)) continue;
+      kind = "github";
+    } else if (host.endsWith("linkedin.com")) {
+      if (!/^\/(?:in|pub)\//.test(u.pathname)) continue;
+      kind = "linkedin";
+    } else if (host === "x.com" || host === "twitter.com") {
+      if (!/^\/\w+/.test(u.pathname)) continue;
+      kind = "x";
+    } else {
+      if (SKIP_HOSTS.test(host) || ours.some((o) => host === o || host.endsWith(`.${o}`)) || /\.(?:png|jpe?g|gif|svg|pdf)$/i.test(u.pathname)) continue;
+      kind = "site";
+    }
+    const clean = `https://${host}${u.pathname.replace(/\/+$/, "")}${kind === "site" ? u.search : ""}`;
+    const id = clean.toLowerCase();
+    if (seen.has(id)) continue;
+    seen.add(id);
+    found.push({ kind, url: clean });
+    if (found.length >= 8) break;
+  }
+  return found;
+}
+
+/** Links merged: new ones after the ones kept, each once. */
+export function mergeLinks(a: readonly HiringLink[], b: readonly HiringLink[]): HiringLink[] {
+  const out = [...a];
+  for (const l of b) if (!out.some((x) => x.url.toLowerCase() === l.url.toLowerCase())) out.push(l);
+  return out;
+}
+
+export const stageLabel = (s: HiringStage) => HIRING_STAGES.find((x) => x.id === s)?.label ?? s;
+
+/** A role's or bucket's title. */
+export function roleTitle(id: string, roles: readonly Pick<HiringRole, "id" | "title">[]) {
+  return roles.find((r) => r.id === id)?.title ?? ROLE_BUCKETS.find((b) => b.id === id)?.title ?? id;
+}
+
+export const SOURCE_LABELS: Record<HiringSource, string> = { gmail: "Gmail", outlook: "Outlook", linkedin: "LinkedIn", beeper: "Chat", other: "Other" };
+
+/**
+ * The invite to an intro call, written for the editor: the person changes it, then sends. `to`: how it reaches them;
+ * empty where there is no mail, chat or address to reply to. `subject`: only of a mail.
+ */
+export function interviewDraft(c: Pick<Candidate, "name" | "subject" | "aim" | "mailId" | "chatId" | "email">, { booking, signature }: HiringSettings) {
+  const when = booking ? `Pick any time that works for you here:\n${booking}` : "When would suit you?";
+  return {
+    to: c.email ?? (c.mailId ? "their mail" : c.chatId ? "their chat" : ""),
+    ...((c.mailId || (c.email && !c.chatId)) && { subject: `Re: ${(c.mailId && c.subject) || c.aim}` }),
+    text: `${greeting(c.name)}\n\nThanks for applying. Happy to do a quick 15-minute intro call. ${when}${signature ? `\n\n${signature}` : ""}`,
+  };
+}
