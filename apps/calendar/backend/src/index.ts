@@ -7,15 +7,15 @@
 // token. The Google OAuth client is the publisher's (its secrets GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET) or the one the
 // file's owner gave the host. Until a sign-in, none: the page asks for it.
 //
-// The page's calls (RPC), the file's owner only and never an agent's CLI (caller().via): status(), events(from, to),
-// event(id). Only invite() also takes that owner in a locked screen.
+// The page's calls (RPC), the file's owner only and never an agent's CLI (caller().via): status(), calendars(),
+// events(from, to, calendar). Only invite() also takes that owner in a locked screen.
 import { DurableObject } from "cloudflare:workers";
 import { realTime } from "../../../../packages/protocol/src/screen-types";
 import { GoogleAccount, GoogleError, type OAuthHost } from "../../../shared/google/account";
-import { GOOGLE_CALENDAR, getEvent, getInvite, listDay, listEvents, type CalendarEvent, type InviteDay } from "./google";
+import { GOOGLE_CALENDAR, getInvite, listCalendars, listDay, listEvents, type CalendarEvent, type CalendarName, type InviteDay } from "./google";
 import { ownerInApp, ownerMayLook, type Caller } from "../../../shared/owner-in-app";
 
-export type { CalendarEvent, DayEvent, InviteDay } from "./google";
+export type { Attendee, CalendarEvent, CalendarName, DayEvent, InviteDay } from "./google";
 
 type AltoHost = OAuthHost & { caller(): Caller | undefined; members(): Promise<{ owner: string }> };
 
@@ -42,16 +42,21 @@ export class Calendar extends DurableObject {
     return account ? { account } : {};
   }
 
-  /** The primary calendar's events from `from` to `to` (RFC 3339), at most 250; `more` when Google has more. */
-  async events(from: unknown, to: unknown): Promise<{ events: CalendarEvent[]; more: boolean }> {
+  /** The account's calendars, as Google Calendar lists them, the primary one first. */
+  async calendars(): Promise<{ calendars: CalendarName[] }> {
     this.#person();
-    return listEvents(this.#google(), from, to);
+    return { calendars: await listCalendars(this.#google()) };
   }
 
-  /** One event read again, whole; null when Google no longer has it or it was cancelled. */
-  async event(id: unknown): Promise<{ event: CalendarEvent | null }> {
+  /** One calendar's events from `from` to `to` (RFC 3339), at most 250; `more` when Google has more. Null: nobody is signed in to Google. */
+  async events(from: unknown, to: unknown, calendar: unknown): Promise<{ events: CalendarEvent[]; more: boolean } | null> {
     this.#person();
-    return { event: await getEvent(this.#google(), id) };
+    try {
+      return await listEvents(this.#google(), from, to, calendar);
+    } catch (e) {
+      if (e instanceof GoogleError && e.code === "signed-out") return null;
+      throw e;
+    }
   }
 
   /** The browser supplies the local day boundaries as instants. Null means Google needs a sign-in. */

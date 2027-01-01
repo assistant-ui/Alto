@@ -3,11 +3,6 @@
 @import "alto-ui/kit/shared.css";
 @import "alto-ui/kit/toasts.css";
 
-@theme inline {
-  /* A size between Tailwind's, beside alto-ui's text-11 and text-13. */
-  --text-15: 15px;
-}
-
 html,
 body,
 #root {

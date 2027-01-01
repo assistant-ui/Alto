@@ -19,6 +19,7 @@
      cn knows they're sizes. */
   --text-11: 11px;
   --text-13: 13px;
+  --text-15: 15px;
   /*
    * The layout tokens: one set for every screen, so margins, bars, rows and type line up across them. Values live in
    * :root below (some change on a phone or under a finger); these names make them utilities: px-gutter, h-bar,
