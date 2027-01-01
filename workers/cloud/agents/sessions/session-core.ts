@@ -289,7 +289,9 @@ interface UpEvent {
   name: string;
   description?: string;
   payloadSchema?: unknown;
-  /** As listed: what its server says of the event type (ON_OPEN). */
+}
+/** One as its server lists it, with what it says of the event type (ON_OPEN): that isn't kept. */
+interface ListedEvent extends UpEvent {
   _meta?: Record<string, unknown>;
 }
 
@@ -655,10 +657,10 @@ export class SessionCore {
    * any other answer is none. A refusal in words, Alto's (the file was deleted) or the app's (its owner let
    * nobody in yet), is passed on as it is.
    */
-  async #askEvents(f: OpenFile, so = "it isn't open in this session"): Promise<UpEvent[]> {
-    let answer: { events?: UpEvent[] };
+  async #askEvents(f: OpenFile, so = "it isn't open in this session"): Promise<ListedEvent[]> {
+    let answer: { events?: ListedEvent[] };
     try {
-      answer = (await this.#rpc(f, "events/list", {})) as { events?: UpEvent[] };
+      answer = (await this.#rpc(f, "events/list", {})) as { events?: ListedEvent[] };
     } catch (e) {
       if (f.kind || (e instanceof UpstreamError && e.code === NO_METHOD)) return [];
       throw e instanceof UpstreamError && e.refused ? e : new UpstreamError(`${f.name} didn't answer, so ${so}. Try again.`);
