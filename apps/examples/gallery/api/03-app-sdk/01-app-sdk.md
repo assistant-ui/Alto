@@ -157,7 +157,7 @@ screen.update(candidate); // replaces the whole value, up to 64 KB of JSON
 // Call screen.remove() when the slot goes away.
 ```
 
-`app` is an optional suggestion. Alto asks even for a single match. If no installed app offers the requested action, Alto offers viewers. It remembers the choice on this device for this account, showing app, type and action actually opened. A viewer choice leaves the person free to choose an editor later. The chosen app gets the data and may keep it. Only an answer reveals its `{ did, name }` to the showing app.
+`app` is an optional suggestion. Alto asks even for a single match. If no installed app offers the requested action, Alto offers viewers and `onUnavailable` runs: no answer will come, so offer your own way to answer. It remembers the choice on this device for this account, showing app, type and action actually opened. A viewer choice leaves the person free to choose an editor later. The chosen app gets the data and may keep it. Only an answer reveals its `{ did, name }` to the showing app.
 
 ### Open a screen on a file
 

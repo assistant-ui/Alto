@@ -607,6 +607,8 @@ export function dataSlot<App extends ScreenApp, Loaded extends App = App>(host: 
         if (!apps.length && action !== "view") {
           action = "view";
           apps = free.filter(a => screenFor(a, name, action));
+          // Viewers at most: no answer comes from here, and the page around it offers its own way.
+          post({ type: "alto:embed-unavailable", revision });
         }
         if (opened && opened !== action) asking = true;
         opened = action;
