@@ -280,6 +280,7 @@
 }
 .editor-words {
   display: grid;
+  align-items: start;
   grid-column: 1 / -1;
   grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
   gap: 12px;
