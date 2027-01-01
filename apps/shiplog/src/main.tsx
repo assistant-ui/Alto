@@ -76,7 +76,8 @@ function App() {
   const [person, setPerson] = useState("");
   const [order, setOrder] = useState<Order>("newest");
 
-  // Run again by Try again: the index keeps where a sync stopped, so it goes on from there.
+  // Try again reopens the file. Owners and editors resume the backfill after the last page they saved.
+  // A viewer starts again from the file's saved index.
   const run = useCallback(() => {
     setProblem(undefined);
     openIndex()

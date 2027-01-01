@@ -1,8 +1,9 @@
 // Keeping the index (the home file's LiveWorker) up to date with GitHub. On open: the commits since
 // the head it was last brought up to (`top`), from GitHub's compare, which also has the commits of branches merged
 // since, however old; then the backfill, one page further back at a time, until the repository's first commit. The
-// backfill pages the list from the head it began at, so a push meanwhile doesn't shift its pages. Everything is kept as
-// it comes and `top` moves only once all that's new is kept, so a sync cut short goes on from there next time.
+// backfill pages the list from the head it began at, so a push meanwhile doesn't shift its pages. Owners and editors
+// save each batch and can resume an interrupted backfill after the last saved page. `top` advances only once all new
+// commits are saved. A viewer sees new commits without saving them or the backfill cursor.
 import { merge, type Commit } from "./commits.ts";
 
 export const PER_PAGE = 100;
@@ -31,7 +32,8 @@ export type IndexState = Partial<Pick<Index, "top" | "cursor" | "done">> & { res
 
 export interface IndexStore {
   index(): Promise<Index>;
-  /** Keeps `commits` and the state given, replacing the index on reset. Answers the repository's commit count. */
+  /** For an owner or editor, saves `commits` and the given state (replacing the repository's index on reset)
+   * and returns the repository's indexed commit count. For a viewer, saves nothing and returns `commits.length`. */
   add(commits: Commit[], state?: IndexState): Promise<number>;
 }
 
