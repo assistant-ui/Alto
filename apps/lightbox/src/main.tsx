@@ -48,7 +48,7 @@ const KEEP = 24;
 let opened: Opened | undefined;
 /** What is open: the URL it was opened with, the source there (a signed one renews) and its registry. Set in one step as its scenes are drawn, so that a comment on them goes to the server they came from. */
 let current: { url: string; source: Source; registry: Registry } | undefined;
-/** Loads begun: only the last one opens anything. */
+/** Loads begun, and cancels: only a load that is still the last opens anything. */
 let loads = 0;
 let schemes: Scheme[] = readSchemes();
 let sections: Section[] = [];
@@ -367,6 +367,7 @@ function openTyped(typed: string) {
 
 function cancelOpen() {
   if (!current) return;
+  loads++;
   asking = false;
   typedUrl = current.url;
   say("");
