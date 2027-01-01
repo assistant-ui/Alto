@@ -31,12 +31,13 @@ async function cloud(path, body) {
     headers,
     ...(body ? { body: JSON.stringify(body) } : {}),
   }).catch((error) => {
-    // Node puts connection errors in the cause. A header error can quote the bearer token.
+    // Node puts connection errors in the cause. An error without one can quote MINT_HOST, a password in it included.
     if (!error.cause) die("Couldn't send the request to Alto. Check MINT_HOST and your sign-in.");
     return die(`Alto didn't answer (${saidLine(fetchMessage(error))}).`);
   });
-  const answer = (await res.json().catch(() => null));
-  return res.ok ? answer : die(answer?.message ?? `Alto answered ${res.status}.`);
+  const answer = await res.json().catch(() => null);
+  if (!res.ok) die(answer?.message ?? `Alto answered ${res.status}.`);
+  return answer ?? die("Alto's answer didn't arrive whole.");
 }
 
 const { values, positionals } = parseArgs({ allowPositionals: true, options: { as: { type: "string" }, reason: { type: "string" }, before: { type: "string" } } });

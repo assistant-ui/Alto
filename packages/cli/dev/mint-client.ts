@@ -22,7 +22,7 @@ const WHOLE_MAX = 30 * 1024 * 1024;
 /** Parts sent at once. */
 const AT_ONCE = 4;
 
-/** Mint couldn't be asked, or couldn't say: the network, a 5xx, or a sign-in that couldn't be renewed. */
+/** Mint couldn't be asked, or couldn't say: the network, a 5xx, a sign-in that couldn't be renewed, or a MINT_TOKEN that isn't a token. */
 export class MintUnreachable extends Error {}
 /** Mint answered no: not signed in, no key for the app, a build that wouldn't run. */
 export class MintRefused extends Error {
@@ -48,10 +48,15 @@ export interface MintSigned {
 /**
  * The sign-in's headers for one request: MINT_TOKEN's as a bearer to MINT_HOST alone (whoever calls, the token goes to no
  * other host), else this machine's device login for `host` (throws SignedOut; MintUnreachable for a renewal that failed
- * with the login still good).
+ * with the login still good, or a MINT_TOKEN that can't be a header, which the error never quotes).
  */
 export async function mintHeaders(host: string, method: string, url: string): Promise<Record<string, string>> {
-  if (process.env.MINT_TOKEN && new URL(url).origin === new URL(MINT_HOST).origin) return { authorization: `Bearer ${process.env.MINT_TOKEN}` };
+  if (process.env.MINT_TOKEN && new URL(url).origin === new URL(MINT_HOST).origin) {
+    // A secret read from a file often ends in a line break.
+    const token = process.env.MINT_TOKEN.trim();
+    if (!/^[\x21-\x7e]+$/.test(token)) throw new MintUnreachable("MINT_TOKEN isn't a token: it's blank, or has a space, a line break or a non-ASCII character in it. The request wasn't sent.");
+    return { authorization: `Bearer ${token}` };
+  }
   try {
     return await deviceHeaders(host, method, url);
   } catch (e) {
