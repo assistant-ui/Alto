@@ -126,16 +126,16 @@ function Traces({ worker, host, owner, repo }: { worker: LiveWorker; host: HostS
   const [traces, setTraces] = useState<TraceListItem[]>();
   const [problem, setProblem] = useState<string>();
   const [tries, setTries] = useState(0);
-  /** The owner's delete waiting for a yes: one trace, or "all" of the repository's. */
-  const [asked, setAsked] = useState<TraceListItem | "all">();
+  /** The owner's delete waiting for a yes: one trace, or all that were listed as they pressed Delete all. */
+  const [asked, setAsked] = useState<TraceListItem | TraceListItem[]>();
   const [deleteProblem, setDeleteProblem] = useState<string>();
   const readable = host.repos.find((r) => r.owner === owner && r.repo === repo)?.readable ?? true;
-  async function remove(which: TraceListItem | "all") {
+  async function remove(which: TraceListItem | TraceListItem[]) {
     setDeleteProblem(undefined);
     try {
-      if (which === "all") {
+      if (Array.isArray(which)) {
         // Those the question counted. One uploaded since stays, and the list read again shows it.
-        await read(worker, `/repos/${owner}/${repo}/traces`, { method: "DELETE", body: JSON.stringify({ traces: traces?.map((t) => t.traceId) }) });
+        await read(worker, `/repos/${owner}/${repo}/traces`, { method: "DELETE", body: JSON.stringify({ traces: which.map((t) => t.traceId) }) });
         setTraces(undefined);
         setProblem(undefined);
         return setTries((n) => n + 1);
@@ -170,7 +170,7 @@ function Traces({ worker, host, owner, repo }: { worker: LiveWorker; host: HostS
           <span className="flex-1">
             {readable ? "As this file's owner, you can delete any trace here, whoever uploaded it, to make room." : `You have no write access to ${owner}/${repo} on GitHub: as this file's owner, you can delete its traces but not read them.`}
           </span>
-          <Button variant="destructive" size="sm" onClick={() => setAsked("all")}>
+          <Button variant="destructive" size="sm" onClick={() => setAsked(traces)}>
             Delete all
           </Button>
         </div>
@@ -205,10 +205,10 @@ function Traces({ worker, host, owner, repo }: { worker: LiveWorker; host: HostS
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>
-              {asked !== "all" ? "Delete this trace?" : traces.length === 1 ? `Delete the only trace of ${owner}/${repo}?` : `Delete all ${traces.length} traces of ${owner}/${repo}?`}
+              {!Array.isArray(asked) ? "Delete this trace?" : asked.length === 1 ? `Delete the only trace of ${owner}/${repo}?` : `Delete all ${asked.length} traces of ${owner}/${repo}?`}
             </AlertDialogTitle>
             <AlertDialogDescription>
-              {asked === "all" && traces.length > 1
+              {Array.isArray(asked) && asked.length > 1
                 ? "This deletes every session of these traces, whoever uploaded them, and frees their space. You can't undo this, but uploaders can upload them again."
                 : "This deletes every session of this trace, whoever uploaded it, and frees its space. You can't undo this, but uploaders can upload it again."}
             </AlertDialogDescription>
