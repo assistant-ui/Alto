@@ -2,7 +2,7 @@
 import { errorText } from "alto-ui/error-text";
 import { StatewireSendError, type Statewire } from "statewire";
 import type { Commands } from "../backend/src/host";
-import { addrAfter, asChange, bounds, inputAfter, movesSince, parseRange, sameCell, type Cell, type Cells, type Changes, type Mend, type Moves, type Range, type Snapshot } from "../shared/sheet";
+import { addrAfter, asChange, bounds, DEFAULT_WIDTH, inputAfter, movesSince, parseRange, sameCell, type Cell, type Cells, type Changes, type Mend, type Moves, type Range, type Snapshot } from "../shared/sheet";
 
 /**
  * One change, as its command's answer describes it. `n` is the sheet's count of row moves the step's addresses are
@@ -15,14 +15,17 @@ import { addrAfter, asChange, bounds, inputAfter, movesSince, parseRange, sameCe
  *            them, and made again by putting those rows back
  *   delete   rows deleted from `row`, with their cells (`gone`) and the formulas that read them (`mend`), which go
  *            back together
+ *   width    a column's width before and after; left as it is if someone resized the column since
  */
 export type Step =
   | { kind: "cells"; before: Snapshot; after: Snapshot; n: number }
   | { kind: "sort"; range: string; before: Snapshot; rows: Cells; n: number }
   | { kind: "insert"; row: number; count: number; n: number; mend?: Mend }
-  | { kind: "delete"; row: number; count: number; gone: Cells; mend: Mend; n: number };
+  | { kind: "delete"; row: number; count: number; gone: Cells; mend: Mend; n: number }
+  | { kind: "width"; column: string; before: number; after: number };
 
 type Send = Statewire.CommandsProxy<Commands>;
+type Sheet = { cells: Cells; moves: Moves; widths: Record<string, number> };
 
 /** A replay to send: `run` sends its one command and answers the change's step as it is then (none for a sort undone, which leaves the list), and `select` is what it changes, to show. */
 type Replay = { run: (commands: Send) => Promise<Step | undefined>; select?: Range };
@@ -31,7 +34,11 @@ type Replay = { run: (commands: Send) => Promise<Step | undefined>; select?: Ran
  * How to take `step` back (`back`) or make it again, on the sheet as the page has it; or the sentence why there is
  * nothing to do. The file can still refuse the command: the step then stays where it is.
  */
-function replaying(step: Step, back: boolean, sheet: { cells: Cells; moves: Moves }): Replay | { problem: string } {
+function replaying(step: Step, back: boolean, sheet: Sheet): Replay | { problem: string } {
+  if (step.kind === "width") {
+    if ((sheet.widths[step.column] ?? DEFAULT_WIDTH) !== (back ? step.after : step.before)) return { problem: `That column was resized since, so there's nothing of yours to ${back ? "undo" : "redo"} there.` };
+    return { run: (commands) => commands.setWidth(step.column, back ? step.before : step.after).then(() => step) };
+  }
   const seen = sheet.moves.n;
   if (step.kind === "cells") {
     const since = movesSince(sheet.moves, step.n);
@@ -84,7 +91,7 @@ const UNDO_STEPS = 100;
 /** The page as a press needs it, once its turn comes. */
 type Page = {
   commands: Send;
-  getState: () => { cells: Cells; moves: Moves } | undefined;
+  getState: () => Sheet | undefined;
   selectRange: (g: Range) => void;
   setProblem: (problem: string) => void;
 };

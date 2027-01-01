@@ -6,7 +6,7 @@ import type { Step } from "./history";
 
 const ROWS_WAIT = 5000;
 export const GONE = "The rows you picked were deleted or moved apart meanwhile, so what you did last wasn't done.";
-type RowStep = Exclude<Step, { kind: "cells" }>;
+type RowStep = Exclude<Step, { kind: "cells" | "width" }>;
 /**
  * Rows on their way. `col`: where the selection goes on the rows put in or deleted; without it, it stays where it is.
  * `next`: the rows another change waits to be made on, as they were at `n` row moves.
