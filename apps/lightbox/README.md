@@ -17,5 +17,6 @@ Pages, `feedback` and `pins` must stay on the source's origin. Only a host's
 source gets local network access for its frames, since a link can name any host.
 
 After **Change source**, choose **Cancel** or press Esc to return to the open
-scenes without reloading them, even if the new URL failed. The next time you
-choose **Change source**, the form shows the current source's URL.
+scenes without reloading them, even if the new URL failed or is still loading.
+The next time you choose **Change source**, the form shows the current source's
+URL.
