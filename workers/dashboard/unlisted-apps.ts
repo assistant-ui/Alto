@@ -17,10 +17,3 @@ export const UNLISTED = [
   // The Inbox of assistant-ui.com took its place (Dec 31, 2026). Its last build says it is closed; its files keep their threads.
   { id: "did:web:alto-os.com:apps:inbox", name: "Old Inbox", feed: "inbox/feed.json", bundle: "inbox/inbox.wbn" },
 ];
-
-/**
- * Apps whose release was taken back, by their DID: nobody can add one, and its feed lists no build, so a copy that is
- * installed keeps the one it has. The DID document and the key stay, and the app goes on under them: take it off this
- * list before its next release.
- */
-export const WITHDRAWN: ReadonlySet<string> = new Set(["did:web:alto-os.com:apps:hiring"]);

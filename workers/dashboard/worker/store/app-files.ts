@@ -3,7 +3,6 @@ import { isLandingPage } from "../../members-only";
 import { PAGE_NAMES } from "../../../../packages/protocol/src/shell-pages";
 import { NEW_HOST, newDid, oldDocument, servedOnNew } from "../../app-moves";
 import { appFileAt, mayListNone, uploadsFeed, type Upload } from "../../store-uploads";
-import { WITHDRAWN } from "../../unlisted-apps";
 import { bundleUrl } from "../../../../packages/protocol/src/bundle-url";
 import { cachedResponse } from "../../../../packages/protocol/src/cached-asset";
 import { HttpRangeSource, RangeBundle, readHead } from "../../../../packages/app-bundle/src/swbn/range";
@@ -71,7 +70,6 @@ export async function appFile(request: Request, env: Env): Promise<Response> {
     }
   }
   if (!file) return (await squeezedFile(request, env, pathname)) ?? env.ASSETS.fetch(request);
-  if (WITHDRAWN.has(file.did)) return file.kind === "feed" ? Response.json(uploadsFeed([], file.did)) : NOT_FOUND();
   if (!env.CLOUD) return NOT_FOUND();
   let hash: string | undefined;
   if (file.kind === "build") hash = buildHashes.get(`${file.did}#${file.build}`);
