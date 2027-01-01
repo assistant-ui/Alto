@@ -146,6 +146,11 @@ function RunForm({ client, from, gone: removed }: { client: Client; from?: Run; 
       return worth && (typed || JSON.stringify(all) !== JSON.stringify(untouched)) ? all : undefined;
     });
   }
+  // A test that starts from a run is offered where that run is: in any other file it can't start.
+  const tests = (Object.keys(TESTS) as Test[]).filter((id) => {
+    const base = TESTS[id].base;
+    return !base || !("run" in base) || client.state?.runs.some((r) => r.id === base.run);
+  });
   const on: RunsOn = "local";
   const [problem, setProblem] = useState<string>();
   const box = useRef<HTMLTextAreaElement>(null);
@@ -285,7 +290,7 @@ function RunForm({ client, from, gone: removed }: { client: Client; from?: Run; 
       {gone && <p className="px-1 text-meta text-muted-foreground">{`No runner runs ${AGENTS[agent] ?? agent} now: pick an agent.`}</p>}
       {!prompt && job === "build" && (
         <ul aria-label="Tests" className="flex flex-wrap gap-2">
-          {(Object.keys(TESTS) as Test[]).map((id) => (
+          {tests.map((id) => (
             <li key={id}>
               <button
                 type="button"

@@ -37,8 +37,8 @@ own trace read as a trajectory, or for a run without one, its log made into one.
   Install path: does an agent set the product up the way our docs say when the prompt names that path? Its
   assistant-ui chat starts from Run 68 (create-next-app's app, dependencies installed) with a prompt naming
   `npx assistant-ui@latest setup --unattended` and OpenAI. Discoverability: the bare prompt ("build me a small chat
-  with assistant-ui") in an empty repository: does it find that path alone? The composer offers both while it's empty;
-  `start` with `test` and no prompt runs one (`alto bakeoff start --test install`, `--test discover`). Runs have no
+  with assistant-ui") in an empty repository: does it find that path alone? The composer offers both while it's empty
+  (Install path only in a file that has Run 68); `start` with `test` and no prompt runs one (`alto bakeoff start --test install`, `--test discover`). Runs have no
   model API key, so an install-path run ends when the app builds.
 - **A base** (`runner/base.sh`): a repository base is untrusted like any run's files. It is fetched in a container of
   the run's own, behind its firewall, as `node` with no capabilities and no token, under the same 5-minute timer: git

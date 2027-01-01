@@ -196,7 +196,9 @@ const BakeoffHost = resource((file: BakeoffFile) => {
       // A test with no prompt is the test itself: its prompt, and its base unless another is given.
       if (test != null && prompt == null) {
         prompt = TESTS[test].prompt;
-        base ??= TESTS[test].base;
+        const own = TESTS[test].base;
+        if (base == null && own && "run" in own && !file.runs.get(own.run)) return reject(`The ${test} test starts from run ${own.run}, which isn't in this file: give it a base.`, "not-found");
+        base ??= own;
       }
       if (prompt == null) return reject("Write a prompt, or name a test.", "empty");
       text(prompt, LIMITS.prompt, "A prompt");
