@@ -38,7 +38,7 @@ function merged(base: Draft, mine: Draft, theirs: Draft): { draft: Draft; clash:
     return mine[key];
   };
   const text = (files: SandboxFile[], path: string) => files.find((f) => f.path === path)?.text;
-  const files = [...new Set([...mine.files, ...theirs.files].map((f) => f.path))].flatMap((path): SandboxFile[] => {
+  const files = [...new Set([...theirs.files, ...mine.files].map((f) => f.path))].flatMap((path): SandboxFile[] => {
     const [was, own, other] = [text(base.files, path), text(mine.files, path), text(theirs.files, path)];
     if (own === other) return own === undefined ? [] : [{ path, text: own }];
     if (own === was) return other === undefined ? [] : [{ path, text: other }];
