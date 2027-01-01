@@ -31,7 +31,8 @@ export const signInAgain = (worker: LiveWorker, address: string) => ask(worker, 
 export function AllowChanges({ worker, accounts, asking, onClose }: { worker: LiveWorker; accounts: SignedIn[]; asking: { address?: string } | undefined; onClose: () => void }) {
   const [picked, setPicked] = useState<string>();
   const [busy, setBusy] = useState(false);
-  const [problem, setProblem] = useState<string>();
+  /** What went wrong, for what was asked then: another asking starts without it. */
+  const [problem, setProblem] = useState<{ asking: typeof asking; text: string }>();
   // The one picked may be gone since.
   const address = asking?.address ?? (accounts.find((a) => a.address === picked) ?? accounts[0])?.address;
   const go = async (address: string) => {
@@ -41,7 +42,7 @@ export function AllowChanges({ worker, accounts, asking, onClose }: { worker: Li
       await ask(worker, address);
     } catch (e) {
       // "scope": a host that gives this app less than it asks for.
-      if (!(e instanceof CloudError && e.code === "declined")) setProblem(e instanceof CloudError && e.code === "scope" ? "This file’s host lets Calendar only read." : errorText(e));
+      if (!(e instanceof CloudError && e.code === "declined")) setProblem({ asking, text: e instanceof CloudError && e.code === "scope" ? "This file’s host lets Calendar only read." : errorText(e) });
     } finally {
       setBusy(false);
     }
@@ -49,7 +50,7 @@ export function AllowChanges({ worker, accounts, asking, onClose }: { worker: Li
   return (
     <Dialog
       open={!!asking}
-      onOpenChange={(open) => !open && (setProblem(undefined), onClose())}
+      onOpenChange={(open) => !open && onClose()}
       title="Let Calendar change events?"
       foot={
         <>
@@ -72,7 +73,7 @@ export function AllowChanges({ worker, accounts, asking, onClose }: { worker: Li
           address && <p>So far it only reads {address}.</p>
         )}
         <p>Google will ask whether Calendar may see, change and delete events on all of this account’s calendars. It does that only when you press for it here. Agents can’t.</p>
-        {problem && <ErrorLine>{problem}</ErrorLine>}
+        {problem && problem.asking === asking && <ErrorLine>{problem.text}</ErrorLine>}
       </div>
     </Dialog>
   );
