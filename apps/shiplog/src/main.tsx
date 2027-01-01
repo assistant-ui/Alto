@@ -9,6 +9,7 @@ import { Button, Select } from "alto-ui";
 import { ago } from "alto-ui/ago";
 import { errorText } from "alto-ui/error-text";
 import { ErrorLine } from "alto-ui/kit/error-line";
+import { canWrite } from "alto-ui/live";
 import { useMinute } from "alto-ui/use-minute";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { createRoot } from "react-dom/client";
@@ -47,7 +48,9 @@ const fileIndex = (worker: LiveWorker): IndexStore => ({
     }
     return index;
   },
-  add: (commits, state) => worker.call<number>("add", INDEX_KEY, commits, state),
+  // A viewer may not add to the index (backend/index.ts): what's new from GitHub shows without being kept.
+  add: async (commits, state) =>
+    canWrite(worker.roles) ? worker.call<number>("add", INDEX_KEY, commits, state) : commits.length,
 });
 
 function problemText(e: unknown): string {
