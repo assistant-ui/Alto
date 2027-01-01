@@ -6,7 +6,7 @@
 // workerd, AUI-449), it runs every statement in a query where node:sqlite runs the first alone, it hands back BLOBs as
 // ArrayBuffer where node:sqlite hands back Uint8Array, its errors name SQLite's code in their message, and its cursor is
 // read once, by next(), iteration, raw(), toArray() or one(). durableStorage is a ctx.storage: that sql, a kv and
-// transactionSync. durableCtx is the ctx around it.
+// transactionSync, with the writes of one turn in one commit (writeTurns). durableCtx is the ctx around it.
 import { constants, type DatabaseSync, type SQLInputValue, type StatementSync } from "node:sqlite";
 import { isAnyArrayBuffer } from "node:util/types";
 import { Deserializer, Serializer } from "node:v8";
@@ -196,9 +196,13 @@ function boundValue(value: unknown): SQLInputValue {
 
 const PLATFORM = /^_cf_/i;
 const RENAMED_TO_PLATFORM = /\brename\s+to\s*["'`[]?_cf_/i;
-/** Whether what SQLite is asked to allow is the platform's, as the cloud refuses it: a table, index, view or trigger of its, the journal's mode, or whether deleted rows are overwritten (box-entry.ts). */
+/**
+ * Whether what SQLite is asked to allow is the platform's, as the cloud refuses it: a table, index, view or trigger of its,
+ * a transaction begun or ended in SQL, how commits reach the disk, or whether deleted rows are overwritten (box-entry.ts).
+ */
 function isPlatforms(query: string, action: number, [first, second]: (string | null)[]): boolean {
-  if (action === constants.SQLITE_PRAGMA) return ["journal_mode", "secure_delete"].includes(first?.toLowerCase() ?? "");
+  if (action === constants.SQLITE_TRANSACTION || action === constants.SQLITE_SAVEPOINT) return true;
+  if (action === constants.SQLITE_PRAGMA) return ["journal_mode", "synchronous", "fullfsync", "secure_delete"].includes(first?.toLowerCase() ?? "");
   // ANALYZE and REINDEX go over every table, and the cloud lets them.
   if (action === constants.SQLITE_ANALYZE || action === constants.SQLITE_REINDEX) return false;
   // SQLite says what table is altered, not its new name.
@@ -299,6 +303,68 @@ export function durableSql(db: DatabaseSync, opts: { cache?: boolean; kvIsEmpty?
   };
 }
 
+/** One statement that no turn has to be open for. VACUUM and some PRAGMAs don't work in one. */
+const NO_WRITE = /^\s*(?:SELECT|PRAGMA|EXPLAIN|VACUUM)\b[^;]*;?\s*$/i;
+
+/**
+ * Puts the writes of one turn of the event loop in one commit, as a Durable Object does (workerd's ImplicitTxn): all that are
+ * made with only settled promises awaited between them. A wait for a timer, a fetch or the host ends the turn, and what was
+ * written by then is kept, also if the app throws. If a turn can't be kept, all of it is lost and nothing works after it, as
+ * what the app holds in memory is no longer what the database has: `onLost` ends the app, and its next start reads the database.
+ */
+export function writeTurns(db: DatabaseSync, onLost: (why: Error) => void = () => {}) {
+  let turn: PromiseWithResolvers<void> | undefined;
+  let lost: Error | undefined;
+  const lose = (why: unknown) => {
+    lost = why as Error;
+    turn?.reject(lost);
+    turn = undefined;
+    onLost(lost);
+  };
+  const commit = (ending: typeof turn) => {
+    if (!ending || turn !== ending) return;
+    try {
+      naming(() => db.exec("COMMIT"));
+      turn = undefined;
+      ending.resolve();
+    } catch (e) {
+      if (db.isTransaction) db.exec("ROLLBACK");
+      lose(e);
+    }
+  };
+  return {
+    /** Opens the turn's transaction, before a write. Whether this write is its first. */
+    begin(): boolean {
+      if (lost) throw lost;
+      if (turn || db.isTransaction) return false;
+      naming(() => db.exec("BEGIN"));
+      const begun = (turn = Promise.withResolvers<void>());
+      begun.promise.catch(() => {});
+      // Node runs a tick once no promise is left to settle, so this is the turn's end.
+      queueMicrotask(() => process.nextTick(commit, begun));
+      return true;
+    },
+    /** Takes the turn's writes back, for the one that was its first. A commit without changes would count as one in the file's header, which a host reads to know the file changed. */
+    undo() {
+      db.exec("ROLLBACK");
+      turn?.resolve();
+      turn = undefined;
+    },
+    /** Runs what reads or writes. SQLite itself undoes the whole turn on some errors: a full disk, OR ROLLBACK. */
+    run<T>(fn: () => T): T {
+      if (lost) throw lost;
+      try {
+        return fn();
+      } catch (e) {
+        if (turn && !db.isTransaction) lose(e);
+        throw e;
+      }
+    },
+    /** Settles once all that was written by now is kept. Nothing that tells of it goes out before. */
+    kept: (): Promise<void> => (lost ? Promise.reject(lost) : (turn?.promise ?? Promise.resolve())),
+  };
+}
+
 function decode<T>(bytes: Uint8Array): T {
   const d = new Deserializer(bytes);
   d.readHeader();
@@ -352,13 +418,13 @@ class ListIterator<T> extends StorageIterator<[string, T]> {
 }
 
 /**
- * `db` as a Durable Object's `ctx.storage`: its sql, its synchronous kv and transactionSync, which nests. The kv is kept
+ * `db` as a Durable Object's `ctx.storage`: its sql, its synchronous kv and transactionSync, which nests, in the turns of `turns`. The kv is kept
  * in `db`, in workerd's own table for it (_cf_KV), made at the first put, as there: an app that drops every table it finds
  * finds none it may not drop. A value is structured-cloned in V8's own format, as workerd keeps it (not Node's, which
  * writes a typed array its own way), so a Date or a Uint8Array comes back as one, and the file's kv reads the same in
  * workerd.
  */
-export function durableStorage(db: DatabaseSync) {
+export function durableStorage(db: DatabaseSync, turns = writeTurns(db)) {
   const encode = (value: unknown) => {
     const s = new Serializer();
     s.writeHeader();
@@ -384,22 +450,31 @@ export function durableStorage(db: DatabaseSync) {
     return (statements ??= prepare());
   };
   let activeList: WeakRef<ListIterator<unknown>> | undefined;
+  const sql = durableSql(db, {
+    // Hosts used to make the table for every file. An app that never used the kv and reads or drops every table it finds
+    // may do so with that one, if it is empty: the next put makes it again.
+    kvIsEmpty() {
+      if (!made.get() || db.prepare("SELECT 1 FROM _cf_KV LIMIT 1").get()) return false;
+      committed = false;
+      return true;
+    },
+  });
   return {
-    sql: durableSql(db, {
-      // Hosts used to make the table for every file. An app that never used the kv and reads or drops every table it finds
-      // may do so with that one, if it is empty: the next put makes it again.
-      kvIsEmpty() {
-        if (!made.get() || db.prepare("SELECT 1 FROM _cf_KV LIMIT 1").get()) return false;
-        committed = false;
-        return true;
+    sql: {
+      exec(query: string, ...values: unknown[]) {
+        if (!NO_WRITE.test(query)) turns.begin();
+        return turns.run(() => sql.exec(query, ...values));
       },
-    }),
+      get databaseSize() {
+        return sql.databaseSize;
+      },
+    },
     // Each key becomes text first, as in workerd: 7 is "7", and a Symbol throws. Bound as it is, 7 would be kept as "7.0"
     // and an object taken for named parameters.
     kv: {
       get: <T>(k: string) => {
         const key = `${k}`;
-        const row = kept()?.get.get(key) as { value: Uint8Array } | undefined;
+        const row = turns.run(() => kept()?.get.get(key)) as { value: Uint8Array } | undefined;
         return row ? decode<T>(row.value) : undefined;
       },
       list<T = unknown>(options?: KvListOptions): StorageIterator<[string, T]> {
@@ -441,33 +516,41 @@ export function durableStorage(db: DatabaseSync) {
       },
       put(k: string, v: unknown) {
         const row = [`${k}`, encode(v)] as const;
-        let table = kept();
-        if (!table) {
-          db.exec("CREATE TABLE _cf_KV (key TEXT PRIMARY KEY, value BLOB) WITHOUT ROWID");
-          table = kept()!;
-        }
-        table.put.run(...row);
+        turns.begin();
+        turns.run(() => {
+          let table = kept();
+          if (!table) {
+            db.exec("CREATE TABLE _cf_KV (key TEXT PRIMARY KEY, value BLOB) WITHOUT ROWID");
+            table = kept()!;
+          }
+          table.put.run(...row);
+        });
       },
       delete(k: string) {
         const key = `${k}`;
-        return Number(kept()?.remove.run(key).changes ?? 0) > 0;
+        turns.begin();
+        return turns.run(() => Number(kept()?.remove.run(key).changes ?? 0) > 0);
       },
     },
     // A savepoint, so one inside another rolls back only its own writes when it throws, as a Durable Object's does.
-    // The outermost one rolls the whole transaction back rather than releasing it, which would commit (and count as a
-    // change in the file's SQLite header, which a host reads to know the file changed).
+    // The turn's earlier writes stay.
     transactionSync<T>(fn: () => T): T {
-      const outer = !db.isTransaction;
-      db.exec("SAVEPOINT transaction_sync");
-      try {
-        const out = fn();
-        naming(() => db.exec("RELEASE transaction_sync"));
-        return out;
-      } catch (e) {
-        // SQLite may have rolled it all back itself (a full disk, OR ROLLBACK): the error is that one, not a second rollback's.
-        if (db.isTransaction) db.exec(outer ? "ROLLBACK" : "ROLLBACK TO transaction_sync; RELEASE transaction_sync");
-        throw e;
-      }
+      const first = turns.begin();
+      return turns.run(() => {
+        db.exec("SAVEPOINT transaction_sync");
+        try {
+          const out = fn();
+          naming(() => db.exec("RELEASE transaction_sync"));
+          return out;
+        } catch (e) {
+          // SQLite may have rolled it all back itself (run): the error is that one, not a second rollback's.
+          if (db.isTransaction) {
+            if (first) turns.undo();
+            else db.exec("ROLLBACK TO transaction_sync; RELEASE transaction_sync");
+          }
+          throw e;
+        }
+      });
     },
   };
 }

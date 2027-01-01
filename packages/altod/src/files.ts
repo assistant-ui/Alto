@@ -409,9 +409,7 @@ function openFile(o: FilesOptions) {
     };
     /**
      * Before an answer goes out: what the call wrote is on the disk by then, or said in the log not to be. SQLite in the box
-     * syncs each commit, but not the end of its journal, nor on a Mac the drive's cache. Once for each call that wrote, as an
-     * app may make a thousand small commits in one and each would take 20 ms. What that leaves open, on a Mac alone: a power cut
-     * within a commit, whose journal the drive may not have kept when it had begun to keep the pages.
+     * syncs each commit, but on a Mac the end of its journal only as far as the drive's cache: the commit could be undone.
      */
     const kept = (when: string) => {
       sawCommits(when);

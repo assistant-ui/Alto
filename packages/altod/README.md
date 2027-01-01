@@ -177,8 +177,11 @@ Anything else is refused at `start`, before altod serves.
     full file can be cleaned up. Attachments have separate limits of 10,000 blobs and 1 GB in total per file.
   - Of `ctx`, a LiveWorker here has `storage`, with its `sql`, `kv` and `transactionSync()`. The cloud's other methods,
     such as `ctx.waitUntil()` and `ctx.storage.get()`, fail with an error that says only the cloud has them.
-  - Group writes with `ctx.storage.transactionSync()`. A raw `BEGIN` fails, and a raw `SAVEPOINT` ends with its
-    `exec()` call. The cloud refuses both.
+  - Writes with nothing but settled promises awaited between them are kept together or not at all, as in the cloud: a
+    crash leaves no half of them. A wait for a timer, a `fetch()` or `env.alto` splits them. What an app answers or sends goes
+    out once they are kept. If they can't be (a full disk, `INSERT OR ROLLBACK`), the call fails, the box ends and the next call
+    starts it again.
+  - To undo some of them on an error, use `ctx.storage.transactionSync()`. A raw `BEGIN` or `SAVEPOINT` fails, as in the cloud.
 - **Streams answers.** A body reaches the caller as the app writes it, so Statewire's HTTP transport stays live
   through the shell. An open stream can outlast a call's time limit, and its box makes it on a tenth of a core. A stream ends,
   in an error, at its first chunk after the sign-in it was opened with ends: `altod revoke` or `passwd`, or for an
@@ -316,17 +319,17 @@ some bytes. The remaining parts stay on disk. Restore the missing or damaged par
 
 **After a power cut** or a crash of the whole computer, a host still has all it answered for: what an app saved in a call,
 a schedule, an attachment, a new file, a deletion, a new password, a sign-in, a sign-out. altod answers only once that is on
-the disk. On a Mac that includes the drive's own cache, which takes 5 to 10 ms more for each call that writes, and longer for
+the disk. On a Mac that includes the drive's own cache, which takes about 15 ms for each call that writes, and longer for
 an attachment or a schedule. What an app writes outside a call, as while it streams an answer, is sure once its next call is
 answered. An update that was cut off is undone at the next start.
-Keep backups all the same: a drive can lose what it said it kept, and on a Mac a cut in the very moment an app writes can damage
-that file's database.
+Keep backups all the same: a drive can lose what it said it kept.
 
 **To back up a host, stop altod and copy its whole data folder (`--data`). To restore it, stop altod and put the copy in
 the folder's place.** Each part holds what no other does:
 
 - `altod.sqlite` (`apposd.sqlite` in an older folder): the owner, the sign-ins, the list of files and the builds' records.
-- `boxes/<id>/`: what the app saved in the file, in `liveworker.sqlite`.
+- `boxes/<id>/`: what the app saved in the file, in `liveworker.sqlite`. Its `sqlite-tmp` is for SQLite's temporary files,
+  which `--storage-mb` doesn't count, and is empty once the box has ended.
 - `host/<id>/`: `host.sqlite` (the file's schedules, its attachments' index and which build its data is from),
   `blobs/` (the attachments' bytes) and `seal-key`, without which the app can't read what it sealed. Restore
   `host.sqlite` and `blobs/` together, from the same copy. A schedule that was pending in the backup is pending again,
