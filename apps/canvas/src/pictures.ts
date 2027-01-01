@@ -27,11 +27,14 @@ export async function pictureOf(file: Blob, max = MAX_IMAGE_CHARS): Promise<Pict
     img.src = url;
     await img.decode().catch(() => Promise.reject(new Error(NO_PICTURE)));
     const { naturalWidth: w, naturalHeight: h } = img;
+    if (!w || !h) throw new Error(NO_PICTURE);
     if (KEPT.test(file.type)) {
       const data = await read(file);
       if (data.length <= max) return { data, w, h };
     }
-    for (let longest = Math.min(LONGEST, Math.max(w, h)); longest >= 64; longest = Math.round(longest * 0.75)) {
+    // No smaller than 64, but one that is smaller itself is drawn as it is.
+    const least = Math.min(64, Math.max(w, h));
+    for (let longest = Math.min(LONGEST, Math.max(w, h)); longest >= least; longest = Math.floor(longest * 0.75)) {
       const k = longest / Math.max(w, h);
       const canvas = document.createElement("canvas");
       canvas.width = Math.max(1, Math.round(w * k));
