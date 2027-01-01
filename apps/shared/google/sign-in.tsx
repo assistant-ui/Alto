@@ -9,6 +9,7 @@ import { GoogleLogo } from "alto-ui/kit/logos";
 import { useCallback, useEffect, useRef, useState, type ReactElement, type ReactNode } from "react";
 import { callDirect, problemOf, type Problem } from "../direct";
 import { openAppFile } from "../open-file";
+import { ProblemButton } from "../problem-button";
 import "./sign-in.css";
 
 /** How the app says what it reads. */
@@ -129,7 +130,7 @@ function App<Status>({ worker, page }: { worker: LiveWorker; page: GooglePage<St
         <div className="google-setup">
           <p>{description}</p>
           {several && status && several.of(status).accounts.length > 0 ? (
-            <GoogleAccounts worker={worker} client={client} words={words} {...several.of(status)} several={several} problem={problem?.text} onChange={refresh} />
+            <GoogleAccounts worker={worker} client={client} words={words} {...several.of(status)} several={several} problem={problem} onChange={refresh} />
           ) : (
             <GoogleSetup worker={worker} client={client} words={words} account={status && page.account(status)} problem={problem?.text} onChange={refresh} onSignedOut={kept && (() => kept.clear(worker))} />
           )}
@@ -149,7 +150,7 @@ function GoogleAccounts({ worker, client, words, accounts, waiting, several, pro
   accounts: GoogleSignedIn[];
   waiting?: string;
   several: Pick<NonNullable<GooglePage<unknown>["several"]>, "add" | "forget">;
-  problem?: string;
+  problem?: Problem;
   onChange: () => void;
 }) {
   const [problem, setProblem] = useState<string>();
@@ -179,7 +180,6 @@ function GoogleAccounts({ worker, client, words, accounts, waiting, several, pro
     const state = await worker.oauth({ ...under(client, name), params: { ...client.params, prompt: "select_account consent" } });
     if (state.status === "signed-out") await state.signIn();
   };
-  const said = problem ?? backendProblem;
   return (
     <div className="card">
       {accounts.map((account) => (
@@ -197,7 +197,13 @@ function GoogleAccounts({ worker, client, words, accounts, waiting, several, pro
         <Icon name={GoogleLogo} />
         Add another account
       </button>
-      {said && <ErrorLine>{said}</ErrorLine>}
+      {problem && problem !== backendProblem?.text && <ErrorLine>{problem}</ErrorLine>}
+      {backendProblem && (
+        <>
+          <ErrorLine>{backendProblem.text}</ErrorLine>
+          <ProblemButton problem={backendProblem} disabled={busy} onRetry={onChange} />
+        </>
+      )}
     </div>
   );
 }
