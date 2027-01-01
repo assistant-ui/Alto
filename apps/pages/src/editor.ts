@@ -1421,13 +1421,13 @@ export class Editor {
 
   /**
    * Takes a step back, or makes it `again`, and puts it on the other list. `now`: the page as it is, and its answer the page
-   * with that done beside the blocks. A table changed again since in the same place would be there twice, or as it is: its cells that
+   * with that done beside the blocks. A table changed again since in the same place would be there twice, as it is, or with both words in one cell: its cells that
    * were stay as they are, or all of it where it has other rows or columns too, a line says so, and the step is without them from then on.
    */
   #turn(step: Step, again: boolean, now = this.#opts.page()): Page {
     const { put, from } = this.#turned(step, again).change;
     const apart = (b: Block) => tableApart(from?.find((was) => was.id === b.id), b, this.#block(b.id)!);
-    const isTwice = (b: Block) => !apart(b) || edited(this.blocks, { put: [b], from }).length > this.blocks.length;
+    const isTwice = (b: Block) => apart(b)?.text !== b.text || edited(this.blocks, { put: [b], from }).length > this.blocks.length;
     const twice = put?.filter((b) => SOLIDS.includes(b.kind) && this.#block(b.id) && isTwice(b));
     if (twice?.length) {
       const some = twice.flatMap((b) => apart(b) ?? []).filter((b) => !isTwice(b));

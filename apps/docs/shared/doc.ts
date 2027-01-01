@@ -1,7 +1,7 @@
 // A Docs file's document, for both sides: the file keeps it and the page lays its own edits over it until the
 // file has them. A document is a title and blocks in an order. Every change is an Edit, which names
 // blocks by id: two people's edits to different blocks both stay, and so do their edits to different words of one block.
-// Where both changed the same words, both versions stand, one below the other (alto-ui/lay-blocks).
+// Where both changed the same words, both versions stand, one below the other, or in a table side by side in their cell (alto-ui/lay-blocks).
 import { bothCells, eitherWay, layBlocks, overfills, type Blocks } from "alto-ui/lay-blocks";
 import { markOf } from "alto-ui/as-seen";
 import { layLine } from "alto-ui/lay";
@@ -138,7 +138,7 @@ export const BLOCKS: Blocks<Block> = {
     const more = eitherWay(from, mine, now);
     if (mine.rows || now.rows) {
       const rows = from.rows && mine.rows && now.rows && bothCells(from.rows, mine.rows, now.rows);
-      return rows?.every((row) => row.every((cell) => cell.length <= MAX.cell)) ? { ...more, rows } : undefined;
+      return rows && rows.length <= MAX.rows && rows.every((row) => row.length <= MAX.columns && row.every((cell) => cell.length <= MAX.cell)) ? { ...more, rows } : undefined;
     }
     if (mine.type !== now.type && (mine.type === "divider" || now.type === "divider")) return undefined;
     const laid = rebase(from.text ?? "", mine.text ?? "", now.text ?? "");
