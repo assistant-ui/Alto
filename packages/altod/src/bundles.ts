@@ -46,6 +46,7 @@ export async function runnableBuild(o: BundleStore, hash: string): Promise<Build
 export async function keptBuild(o: BundleStore, hash: string): Promise<BuildRow | undefined> {
   const build = await runnableBuild(o, hash);
   if (!build) return;
+  asked.set(bundlePath(o.dataDir, hash), performance.now());
   try {
     if (await recoverBundle(o.dataDir, build, "bundle")) return build;
     await access(join(o.dataDir, "builds"), constants.W_OK | constants.X_OK);
@@ -54,6 +55,24 @@ export async function keptBuild(o: BundleStore, hash: string): Promise<BuildRow 
   } catch {
     // It can't be written now, or a read failed in a way that can pass: neither keeps a good module from running.
     return build;
+  }
+}
+
+/** When a shell last ran or sent each build, in this process. */
+const asked = new Map<string, number>();
+
+/**
+ * Removes the app's builds that no file needs (store.dropBuild), but for `listed`, its feed's newest, and those a shell
+ * asked for in the last `idleMs`, which may be about to make a file of one. A shell that runs one sends it again.
+ */
+export async function pruneBuilds(o: BundleStore, did: string, listed: string | undefined, idleMs: number): Promise<void> {
+  for (const { hash } of o.store.builds(did)) {
+    const path = bundlePath(o.dataDir, hash);
+    // Since this process started, for one it wasn't asked for: that may have been just before.
+    if (hash === listed || performance.now() - (asked.get(path) ?? 0) < idleMs || !o.store.dropBuild(hash)) continue;
+    asked.delete(path);
+    names.delete(hash);
+    for (const ext of ["js", "wbn", "swbn"]) await rm(join(o.dataDir, "builds", `${hash}.${ext}`), { force: true });
   }
 }
 
@@ -304,6 +323,7 @@ export async function keepBundle(
   hash: string,
   bytes: Uint8Array,
 ): Promise<BuildRow> {
+  asked.set(bundlePath(o.dataDir, hash), performance.now());
   const kept = o.store.build(hash);
   if (kept && kept.did !== did) throw new DeployError("That bundle is another app's.", "wrong-app", 422);
   if (kept && (await recoverBundle(o.dataDir, kept))) return kept;

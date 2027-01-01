@@ -179,7 +179,7 @@ function initializeStore(db: DatabaseSync, onLog?: FileLog) {
     CREATE TRIGGER IF NOT EXISTS queue_file_deletion AFTER DELETE ON files BEGIN
       INSERT INTO file_deletions (id, did) VALUES (OLD.id, OLD.did);
     END;
-    CREATE TABLE IF NOT EXISTS file_updates (id TEXT PRIMARY KEY, build TEXT NOT NULL, ran TEXT, ran_mark TEXT);
+    CREATE TABLE IF NOT EXISTS file_updates (id TEXT PRIMARY KEY, build TEXT NOT NULL, ran TEXT, ran_mark TEXT, at INTEGER NOT NULL, done INTEGER NOT NULL DEFAULT 0);
     CREATE TABLE IF NOT EXISTS reports (n INTEGER PRIMARY KEY, did TEXT NOT NULL, at INTEGER NOT NULL, code TEXT NOT NULL, message TEXT NOT NULL, route TEXT, count INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS sessions (id TEXT PRIMARY KEY, secret TEXT NOT NULL, created INTEGER NOT NULL, expires INTEGER NOT NULL);
   `);
@@ -289,6 +289,16 @@ function initializeStore(db: DatabaseSync, onLog?: FileLog) {
     builds(did: string): BuildRow[] {
       return db.prepare("SELECT * FROM builds WHERE did = ?").all(did).map(buildOf);
     },
+    /** The apps with a build here. */
+    buildApps: (): string[] => db.prepare("SELECT DISTINCT did FROM builds").all().map((r) => r.did as string),
+    /** Forgets a build unless a file runs it, last ran it, may go back to it or didn't start on it. Whether it did. */
+    dropBuild: (hash: string): boolean =>
+      db
+        .prepare(
+          `DELETE FROM builds WHERE hash = ?1 AND NOT EXISTS (SELECT 1 FROM files WHERE ?1 IN (build, ran, failed))
+           AND NOT EXISTS (SELECT 1 FROM file_updates WHERE ?1 IN (build, ran))`,
+        )
+        .run(hash).changes === 1,
     build(hash: string): BuildRow | undefined {
       const r = db.prepare("SELECT * FROM builds WHERE hash = ?").get(hash);
       return r ? buildOf(r) : undefined;
@@ -352,34 +362,42 @@ function initializeStore(db: DatabaseSync, onLog?: FileLog) {
     setRan(id: string, ran: string, mark: string) {
       db.prepare("UPDATE files SET ran = ?, ran_mark = ? WHERE id = ?").run(ran, mark, id);
     },
-    /** Moves a file to `build`, noting what it ran: until endUpdate or undoUpdate, only the update's own start reaches it. */
-    beginUpdate({ id, build: from, ran, ranMark }: FileRow, build: string) {
+    /**
+     * Moves a file to `build`, noting what it ran: until endUpdate or undoUpdate, only the update's own start reaches it.
+     * The note then stays beside the copy of its folders (updates.ts), which is of that build, until dropUpdate.
+     */
+    beginUpdate({ id, build: from, ran, ranMark }: FileRow, build: string, at: number) {
       transaction(db, () => {
-        db.prepare("INSERT OR REPLACE INTO file_updates (id, build, ran, ran_mark) VALUES (?, ?, ?, ?)").run(id, from, ran, ranMark);
+        db.prepare("INSERT OR REPLACE INTO file_updates (id, build, ran, ran_mark, at) VALUES (?, ?, ?, ?, ?)").run(id, from, ran, ranMark, at);
         this.setBuild(id, build);
       });
     },
     endUpdate(id: string) {
+      db.prepare("UPDATE file_updates SET done = 1 WHERE id = ?").run(id);
+    },
+    dropUpdate(id: string) {
       db.prepare("DELETE FROM file_updates WHERE id = ?").run(id);
     },
+    /** The files whose last update went well before `at`, or any. */
+    updatesDone: (at = Number.MAX_SAFE_INTEGER): string[] => db.prepare("SELECT id FROM file_updates WHERE done = 1 AND at < ?").all(at).map((r) => r.id as string),
     /** The file's row as it was before the update. `failed`: the build that didn't start on it. */
     undoUpdate(id: string, failed?: string) {
       transaction(db, () => {
-        db.prepare("UPDATE files SET (build, ran, ran_mark) = (SELECT build, ran, ran_mark FROM file_updates WHERE id = files.id), failed = coalesce(?, failed) WHERE id = ? AND id IN (SELECT id FROM file_updates)").run(failed ?? null, id);
-        this.endUpdate(id);
+        db.prepare("UPDATE files SET (build, ran, ran_mark) = (SELECT build, ran, ran_mark FROM file_updates WHERE id = files.id), failed = coalesce(?, failed) WHERE id = ? AND id IN (SELECT id FROM file_updates WHERE done = 0)").run(failed ?? null, id);
+        this.dropUpdate(id);
       });
     },
     updatesUnderWay(): string[] {
-      return db.prepare("SELECT id FROM file_updates").all().map((r) => r.id as string);
+      return db.prepare("SELECT id FROM file_updates WHERE done = 0").all().map((r) => r.id as string);
     },
-    updateUnderWay: (id: string): boolean => db.prepare("SELECT 1 FROM file_updates WHERE id = ?").get(id) !== undefined,
+    updateUnderWay: (id: string): boolean => db.prepare("SELECT 1 FROM file_updates WHERE id = ? AND done = 0").get(id) !== undefined,
     touch,
     /** Takes a file's row away and leaves its folders: past the trigger, which would have them removed. */
     dropFile(id: string) {
       transaction(db, () => {
         db.prepare("DELETE FROM files WHERE id = ?").run(id);
         db.prepare("DELETE FROM file_deletions WHERE id = ?").run(id);
-        this.endUpdate(id);
+        this.dropUpdate(id);
       });
       pendingEdits.delete(id);
     },
@@ -408,7 +426,7 @@ function initializeStore(db: DatabaseSync, onLog?: FileLog) {
       // The box may have reported a last edit as it stopped, after the row went away.
       pendingEdits.delete(id);
       db.prepare("DELETE FROM file_deletions WHERE id = ?").run(id);
-      this.endUpdate(id);
+      this.dropUpdate(id);
     },
 
     addReports(did: string, at: number, reports: ErrorReport[]) {

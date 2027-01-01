@@ -184,12 +184,15 @@ Anything else is refused at `start`, before altod serves.
   that has a file here: the one the app's DID document names, else its build's `alto.update`. It fetches the newest build
   the feed lists, checks it as one a shell sends, and moves each file of the app that has run to it. Feeds and builds are
   read from public https addresses only.
-  - The file's folders are copied to `updates/<id>/` first, and that copy stays until the next update. Calls to the file
+  - The file's folders are copied to `updates/<id>/` first, and that copy stays for 14 days, or until the next
+    update or the file's deletion. Calls to the file
     wait meanwhile. Open streams end, and their pages connect again.
   - If the build doesn't start on the file, its `onUpgrade` included, altod puts the copy and the build before it back and
     doesn't try that build on the file again, for a shell that runs it neither. What the app did outside its file by then,
     such as a request it sent, can't be undone. If altod stops in the middle, its next start puts the copy back.
   - A build whose backend may reach hosts the file's own build may not waits for you: open the file in Alto to take it.
+  - altod keeps the builds its files run or may go back to, and the newest one each feed lists. Others go an hour after a
+    shell last asked for them; a shell that still runs one sends it again.
   - The log says once why a file isn't on its app's newest build.
   - An app that has moved to another DID isn't followed: its new builds are signed as the other one.
 - **Hands each app a token of its own** (the spec's "App tokens", with the kit's broker and record). An app's frame
@@ -282,7 +285,7 @@ the folder's place.** Each part holds what no other does:
   `blobs/` (the attachments' bytes) and `seal-key`, without which the app can't read what it sealed. Restore
   `host.sqlite` and `blobs/` together, from the same copy. A schedule that was pending in the backup is pending again,
   and runs at the next start if it is past due.
-- `updates/<id>/`: a file's two folders (`box` and `host`) as they were before its last update.
+- `updates/<id>/`: a file's two folders (`box` and `host`) as they were before its last update, for 14 days.
 - `builds/`: the apps' code. Without it, a file opens again once a shell sends its build, or a newer one.
 
 If an existing host's database (`altod.sqlite` or, on older hosts, `apposd.sqlite`) is shorter than 512 bytes,

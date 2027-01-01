@@ -8,7 +8,7 @@ import { constants, existsSync } from "node:fs";
 import { cp, mkdir, readdir, rename } from "node:fs/promises";
 import { join } from "node:path";
 import type { Alone } from "./alone.ts";
-import { keepBundle, runnableBuild } from "./bundles.ts";
+import { keepBundle, pruneBuilds, runnableBuild } from "./bundles.ts";
 import { checkedGet, type Lookup } from "./egress.ts";
 import { boxDir, hostDir, removeFolder } from "./file-database.ts";
 import { readBytes } from "./http.ts";
@@ -20,6 +20,10 @@ import { releaseLabel, sameRelease } from "../../app-bundle/src/swbn/release.ts"
 const FOLLOW_MS = 10 * 60_000;
 const FEED_MS = 10_000;
 const BUNDLE_MS = 60_000;
+/** How long the copy from before an update that went well stays: what people deleted since is still in it. */
+const COPY_MS = 14 * 24 * 60 * 60_000;
+/** How long a build no file needs stays after a shell last asked for it. */
+const BUILD_IDLE_MS = 60 * 60_000;
 
 /** A file's folders as they were before its last update. */
 const copyDir = (dataDir: string, id: string) => join(dataDir, "updates", id);
@@ -53,11 +57,14 @@ export function createUpdates(o: {
   onProblem: UnstableOwner["onUpdateProblem"];
   log: (line: string) => void;
   everyMs?: number | undefined;
+  buildIdleMs?: number | undefined;
 }) {
   const { store, dataDir, alone } = o;
   let on = false;
   let timer: NodeJS.Timeout | undefined;
   let round: Promise<void> = Promise.resolve();
+  /** The newest build each app's feed listed when it was last read. */
+  const listed = new Map<string, string>();
   let stopping = new AbortController();
   /** What was last said of an app or a file, until it is over: each is said once. */
   const said = new Map<string, string>();
@@ -160,7 +167,7 @@ export function createUpdates(o: {
       return problem(file.did, id, `it stays on its build, as it couldn't be copied before the update: ${messageOf(e)}`);
     }
     if (!on || !store.file(id)) return;
-    store.beginUpdate(file, to.hash);
+    store.beginUpdate(file, to.hash, o.now());
     let failed = await o.start(id);
     // Deleted meanwhile: its deletion waits for this to end.
     if (!store.file(id)) return;
@@ -184,7 +191,7 @@ export function createUpdates(o: {
     await o.close(id);
     if (!["box", "host"].every((part) => existsSync(join(copyDir(dataDir, id), part)))) {
       // What is there is all there is.
-      store.endUpdate(id);
+      store.dropUpdate(id);
       throw new Error(`its copy from before the update is gone from ${copyDir(dataDir, id)}, so it stays as the update left it.`);
     }
     for (const [part, to] of [["box", boxDir(dataDir, id)], ["host", hostDir(dataDir, id)]] as const) {
@@ -193,26 +200,35 @@ export function createUpdates(o: {
       await copy(from, to);
     }
     store.undoUpdate(id, failed);
+    await removeFolder(copyDir(dataDir, id));
     await o.changed(id);
   }
 
   async function follow(): Promise<void> {
     for (const id of store.updatesUnderWay()) if (on) await alone.run(id, () => putBack(id)).catch((e: unknown) => o.log(`${id}: could not undo its update: ${messageOf(e)}`));
+    for (const id of store.updatesDone(o.now() - COPY_MS)) if (on) await alone.run(id, () => dropCopy(id)).catch((e: unknown) => o.log(`${id}: could not remove the copy from before its last update: ${messageOf(e)}`));
     const apps = Map.groupBy(store.files(), (f) => f.did);
+    for (const app of store.buildApps()) if (!apps.has(app)) await prune(app, undefined);
     for (const [app, files] of apps) {
       if (!on) return;
       let to: BuildRow | undefined;
       let all = false;
       try {
         const mode = o.mode?.(app) ?? "same-hosts";
-        if (mode === "none") continue;
+        if (mode === "none") {
+          await prune(app, undefined);
+          continue;
+        }
         if (mode !== "all" && mode !== "same-hosts") throw new Error(`unstable_owner.updates answered ${JSON.stringify(mode)}.`);
         all = mode === "all";
         to = await newest(app);
         if (to && !(await runnableBuild({ store, dataDir }, to.hash))) throw new Error(`the files of its build ${labelOf(to)} are gone from this host.`);
+        if (to) listed.set(app, to.hash);
         problem(app, undefined, undefined);
       } catch (e) {
         if (on) problem(app, undefined, `its files stay on their builds, as its newest one couldn't be read: ${messageOf(e)}`);
+        // A bundle can be kept and then refused, for another release than its feed says.
+        await prune(app, listed.get(app));
         continue;
       }
       for (const { id } of to ? files : []) {
@@ -223,8 +239,18 @@ export function createUpdates(o: {
         if (why !== undefined) problem(app, id, why || undefined);
         else await alone.run(id, () => moveFile(id, to!, all)).catch((e: unknown) => problem(app, id, `its update failed: ${messageOf(e)}`));
       }
+      await prune(app, to?.hash);
     }
   }
+
+  async function dropCopy(id: string) {
+    if (store.updateUnderWay(id)) return;
+    await removeFolder(copyDir(dataDir, id));
+    store.dropUpdate(id);
+  }
+
+  const prune = (app: string, listed: string | undefined) =>
+    pruneBuilds({ store, dataDir }, app, listed, o.buildIdleMs ?? BUILD_IDLE_MS).catch((e: unknown) => o.log(`${app}: could not remove a build no file needs: ${messageOf(e)}`));
 
   function next(ms: number) {
     if (on) timer = setTimeout(() => (round = follow().catch((e: unknown) => o.log(`could not look for updates: ${messageOf(e)}`)).then(() => next(o.everyMs ?? FOLLOW_MS))), ms).unref();
@@ -234,7 +260,9 @@ export function createUpdates(o: {
     /** Before the host serves: an update that altod's end cut off is undone, and tried again in the next round. */
     async settle() {
       const kept = join(dataDir, "updates");
-      for (const name of existsSync(kept) ? await readdir(kept) : []) if (name.endsWith(MAKING)) await removeFolder(join(kept, name));
+      // A copy that was being made, or that no update names: of no use to anyone.
+      const named = new Set([...store.updatesUnderWay(), ...store.updatesDone()]);
+      for (const name of existsSync(kept) ? await readdir(kept) : []) if (!named.has(name)) await removeFolder(join(kept, name));
       for (const id of store.updatesUnderWay()) {
         try {
           await putBack(id);

@@ -69,6 +69,7 @@ interface StartOptions extends AltodOptions {
   checkBoxes?: (limits: BoxLimits) => Promise<void>;
   sweepIntervalMs?: number;
   followMs?: number;
+  buildIdleMs?: number;
   lookup?: Lookup;
   now?: () => number;
 }
@@ -210,6 +211,7 @@ async function startAltod(options: StartOptions, startup: AsyncDisposableStack) 
     onProblem: program?.onUpdateProblem,
     log,
     everyMs: options.followMs,
+    buildIdleMs: options.buildIdleMs,
   });
   /** Takes a file out of what runs: its box, its wakes and what altod notes of it while it runs. */
   async function stopFile(id: string) {
