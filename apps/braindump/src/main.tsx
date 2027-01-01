@@ -142,6 +142,7 @@ function Dump({ file, state, commands, outbox, canEdit = true, unkept: stays }: 
     const saw = newest.current?.outputs.map((o) => o.id) ?? [];
     const heard = sync.heard.current;
     if (!(await confirm({ title: "Clear this dump?", text: "The text and what Format made of it can't come back.", action: "Clear" }))) return;
+    setProblem(undefined);
     if (sync.latest.current && sync.heard.current !== heard) {
       const why = "Somebody changed the dump since, so it stays.";
       setProblem(why);
