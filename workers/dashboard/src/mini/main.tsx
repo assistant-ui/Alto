@@ -13,6 +13,7 @@ import { finishSignOut, watchSignOut } from "../account/sign-in/sign-out";
 import { onSigningOut, signingOutFor, signOutNoted } from "../account/sign-in/signing-out";
 import { backInTab } from "../account/back";
 import { tellArrived } from "../account/sign-in/arrived";
+import { watchEarlyRenewal } from "../account/early-renewal";
 import { personHere } from "../account/person-here";
 import { fileShellError, tellEntryTries, watchShellErrors } from "../platform/telemetry/error-filing";
 import { reportMessage } from "../../../../packages/protocol/src/error-reports";
@@ -400,6 +401,7 @@ function start() {
     onSignIn((now) => now === "signing-out" && askServerNext());
     // The server looks at the sign-in, as it would before a page: this one may be the browser's own copy.
     void tellArrived().catch(() => {});
+    watchEarlyRenewal();
   });
   // Once the app is there, or can't be: what nobody waits for.
   const later = () => {

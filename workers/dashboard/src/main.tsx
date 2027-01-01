@@ -38,6 +38,7 @@ import { readGuestDrafts } from "./files/drafts/guest-files";
 import { signOutNoted } from "./account/sign-in/signing-out";
 import { whoseUnsentStays } from "./account/sign-in/ended";
 import { tellArrived } from "./account/sign-in/arrived";
+import { watchEarlyRenewal } from "./account/early-renewal";
 import { showHome } from "./shell/home/first-picture";
 import { syncAi } from "./runtime/capabilities/ai-account";
 import { fileShellError, tellEntryTries, watchShellErrors } from "./platform/telemetry/error-filing";
@@ -438,6 +439,7 @@ function start() {
       else if (a.status === "signed-out") setTimeout(() => void readGuestDrafts().catch(() => {}), 3_000);
     });
     void tellArrived().catch(() => {});
+    watchEarlyRenewal();
     // What an app was tried on, left by a window that went without closing it.
     if (tryFiles().length) void import("./files/trying/try-files").then((m) => m.sweepTryFiles()).catch(() => {});
     if (Object.keys(localStorage).some((key) => key.startsWith("alto:tried:"))) void import("./runtime/sandbox/erase").then((m) => m.sweepTried()).catch(() => {});

@@ -44,7 +44,7 @@ import { DISCORD_INVITE } from "../cloud/integrations/discord";
 import type { Env, Ctx } from "./worker/env";
 import { isFilesPath, isSecretsPath, isHookPath, isAgentbasePath, isStoreUploadPath, hook, fromMint, agentbase, cli, address, sessionMcp, files, secrets } from "./worker/programs";
 import { ALTO_ORIGIN, ALTO_ORIGINS, movedTo, APPS_SRC, sandboxesOf } from "./worker/origins";
-import { signInReady, issuerOf, sessionOf, names, authRoute, hasTokenCookie } from "./worker/sign-in/session";
+import { signInReady, issuerOf, sessionOf, names, authRoute, hasTokenCookie, renewEarly } from "./worker/sign-in/session";
 import { isWrite, isPageLoad, CLOUD_MADE } from "./worker/request";
 import { appAnswer, withCookies } from "./worker/answers";
 import { storeFile, storeUpload } from "./worker/store/store-files";
@@ -172,7 +172,7 @@ async function answer(request: Request, env: Env, ctx: Ctx): Promise<Response> {
       : null;
     // Joining Alto's Discord, for its gate.
     const discord = handoff ? null : await discordAuthRoute(request, { cloud: env.CLOUD, session: () => sessionOf(request, env, ctx) });
-    res = handoff ?? discord ?? (pathname === "/api/auth/arrived" && request.method === "GET" ? await arrived(request, env, ctx) : null) ?? beforeSignIn(request, env, hasTokenCookie(request, names(request, env))) ?? (await authRoute(request, env, ctx)) ?? new Response("Not found\n", { status: 404 });
+    res = handoff ?? discord ?? (pathname === "/api/auth/arrived" && request.method === "GET" ? await arrived(request, env, ctx) : null) ?? (pathname === "/api/auth/renew" && request.method === "POST" ? await renewEarly(request, env, ctx) : null) ?? beforeSignIn(request, env, hasTokenCookie(request, names(request, env))) ?? (await authRoute(request, env, ctx)) ?? new Response("Not found\n", { status: 404 });
   } else if (pathname === "/api/cloud/cli" || pathname.startsWith("/api/cloud/cli/")) {
     res = appAnswer(await cli(request, env));
     if (res.status === 101) return res;
