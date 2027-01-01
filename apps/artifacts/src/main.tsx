@@ -134,11 +134,9 @@ function OneArtifact({ worker }: { worker: LiveWorker }) {
           <div className="alone" role={page.busy ? "status" : "alert"}>
             {page.busy && <span className="spin" />}
             <p>{detail}</p>
-            {!page.busy && (
-              <button type="button" className="outline-btn" onClick={page.retry}>
-                Try again
-              </button>
-            )}
+            <button type="button" className="outline-btn" onClick={page.retry}>
+              Try again
+            </button>
           </div>
         ) : (
           <SkeletonReveal loading={page.html === undefined} skeleton={<Skeleton width="100%" height="100%" radius={0} />}>
