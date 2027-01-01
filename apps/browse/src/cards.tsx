@@ -1,6 +1,7 @@
+import { type FileIndex } from "@alto-os/sdk";
 import { ago } from "alto-ui/ago";
 import { Icon, ScrollFade, Skeleton, SkeletonReveal } from "alto-ui/kit";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { memo, useEffect, useRef, useState, type ReactNode } from "react";
 import { radioKeys } from "alto-ui/keys";
 import { daysLeft, isDraft, pathTo } from "alto-ui/files";
 import { useMinute } from "alto-ui/use-minute";
@@ -157,8 +158,7 @@ function OnCard({ address, on, setOn, onRoom }: { address: string; on: boolean; 
 }
 
 /** A file's sheet: its page's place pulses until the file is on it, as it is now. Its app's icon stands where there is none to see. */
-function Sheet({ entry }: { entry: Extract<Entry, { kind: "file" | "trashed" }> }) {
-  const index = useBrowse().index!;
+const Sheet = memo(function Sheet({ entry, index }: { entry: Extract<Entry, { kind: "file" | "trashed" }>; index: FileIndex }) {
   const address = entry.kind === "file" ? picturedAt(index, entry.file) : undefined;
   const [on, setOn] = useState(false);
   const [room, setRoom] = useState(true);
@@ -175,17 +175,15 @@ function Sheet({ entry }: { entry: Extract<Entry, { kind: "file" | "trashed" }> 
       {address && <OnCard address={address} on={on} setOn={setOn} onRoom={setRoom} />}
     </span>
   );
-}
+});
 
 /** Where a file is, in a picture and its folders, that it is shared, and when it was last opened: under its name. */
-function CardLine({ entry }: { entry: Extract<Entry, { kind: "file" }> }) {
+const CardLine = memo(function CardLine({ entry, index, gathered, where }: { entry: Extract<Entry, { kind: "file" }>; index: FileIndex; gathered: boolean; where?: string }) {
   useMinute();
-  const b = useBrowse();
-  const index = b.index!;
   const { file } = entry;
   const draft = isDraft(file);
-  const folders = b.gathered && !draft ? pathTo(index, file.host, file.folder ?? "").map((d) => d.name).join(" › ") : "";
-  const words = [draft && "Draft", b.namesakes?.get(entry.id) ?? folders, file.at !== undefined && ago(file.at)].filter(Boolean).join(" · ");
+  const folders = gathered && !draft ? pathTo(index, file.host, file.folder ?? "").map((d) => d.name).join(" › ") : "";
+  const words = [draft && "Draft", where ?? folders, file.at !== undefined && ago(file.at)].filter(Boolean).join(" · ");
   return (
     <span className="big-line">
       {!draft && (
@@ -197,7 +195,7 @@ function CardLine({ entry }: { entry: Extract<Entry, { kind: "file" }> }) {
       {words && <span>{words}</span>}
     </span>
   );
-}
+});
 
 /** As a start page's: the file fills its card, as it is now, over its name and where it is, with Pin and More on it under the pointer. In Trash, where none runs, it is its app's icon alone, and so is an app being made: Alto draws only its own. */
 function Card({ entry, lead }: { entry: Entry; lead: boolean }) {
@@ -207,7 +205,7 @@ function Card({ entry, lead }: { entry: Entry; lead: boolean }) {
   return (
     <div ref={option} className="tile big" {...useOption(entry, lead)}>
       <span className="big-ground">
-        {"file" in entry ? <Sheet entry={entry} /> : <Glyph entry={entry} size={40} />}
+        {"file" in entry ? <Sheet entry={entry} index={b.index!} /> : <Glyph entry={entry} size={40} />}
         <span className="big-tools">
           {entry.kind === "file" && pinsIn(b.index!) && (
             <span {...APART}>
@@ -220,7 +218,7 @@ function Card({ entry, lead }: { entry: Entry; lead: boolean }) {
       <span className="big-name">
         <Name entry={entry} />
       </span>
-      {entry.kind === "file" ? <CardLine entry={entry} /> : <span className="big-line">{entry.kind === "trashed" ? `${daysLeft(entry.file.purgeAt)} left` : `Draft · ${openedOf(entry)}`}</span>}
+      {entry.kind === "file" ? <CardLine entry={entry} index={b.index!} gathered={b.gathered} where={b.namesakes?.get(entry.id)} /> : <span className="big-line">{entry.kind === "trashed" ? `${daysLeft(entry.file.purgeAt)} left` : `Draft · ${openedOf(entry)}`}</span>}
     </div>
   );
 }

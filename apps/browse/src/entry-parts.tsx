@@ -195,16 +195,19 @@ export function endOf(index: FileIndex, entry: Entry): string {
   return holder ? whereIs(index, holder) : "";
 }
 
-const whereOf = (b: Browse, entry: Entry) => {
+/** What the page has to do with what is said of a thing. */
+type Listed = Pick<Browse, "index" | "gathered">;
+
+const whereOf = (b: Listed, entry: Entry) => {
   const at = b.gathered && holderOf(b.index!, entry);
   return at ? whereIs(b.index!, at) : undefined;
 };
 
 /** What a thing is, or where it is in a place that gathers them. */
-export const whatOf = (b: Browse, entry: Entry) => (b.gathered && entry.kind === "app" ? "Applications" : entry.kind === "draft" && entry.draft.added ? "In your apps" : (whereOf(b, entry) ?? kindOf(entry)));
+export const whatOf = (b: Listed, entry: Entry) => (b.gathered && entry.kind === "app" ? "Applications" : entry.kind === "draft" && entry.draft.added ? "In your apps" : (whereOf(b, entry) ?? kindOf(entry)));
 
 /** The same in one line, where there are no columns: in the list, a table with little room, and the gallery. */
-export const lineOf = (b: Browse, entry: Entry): string => [whatOf(b, entry), sizeOf(b.index!, entry), openedOf(entry), entry.kind === "trashed" && `${daysLeft(entry.file.purgeAt)} left`].filter(Boolean).join(" · ");
+export const lineOf = (b: Listed, entry: Entry): string => [whatOf(b, entry), sizeOf(b.index!, entry), openedOf(entry), entry.kind === "trashed" && `${daysLeft(entry.file.purgeAt)} left`].filter(Boolean).join(" · ");
 
 /** For a control in a row, or over the rows: what happens in it or in its menu bubbles through here, and is no press on the row or beside it. */
 export const APART: HTMLAttributes<HTMLElement> = {

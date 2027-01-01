@@ -213,16 +213,30 @@ export interface Choices extends Pick<Facet, "by" | "label"> {
 /** What there is to choose from among these. */
 export function choicesIn(facets: Facet[], entries: Entry[]): Choices[] {
   return facets.map(({ by, label, of, order }) => {
-    const values = new Map<string, Choice>();
-    let missing = false;
-    for (const entry of entries) {
-      const said = of(entry);
-      if (!said.length) missing = true;
-      for (const choice of said) values.set(choice.value, choice);
-    }
-    const choices = [...values.values()];
-    choices.sort((a, b) => (order ? order.indexOf(a.value) - order.indexOf(b.value) : byName(a.label, b.label)));
-    return { by, label, choices, tells: choices.length > 1 || (choices.length === 1 && missing) };
+    let made: Pick<Choices, "choices" | "tells"> | undefined;
+    // Once it is looked at: they are most of what the page has to work out at each press, for a menu that is seldom open.
+    const make = () => {
+      const values = new Map<string, Choice>();
+      let missing = false;
+      for (const entry of entries) {
+        const said = of(entry);
+        if (!said.length) missing = true;
+        for (const choice of said) values.set(choice.value, choice);
+      }
+      const choices = [...values.values()];
+      choices.sort((a, b) => (order ? order.indexOf(a.value) - order.indexOf(b.value) : byName(a.label, b.label)));
+      return { choices, tells: choices.length > 1 || (choices.length === 1 && missing) };
+    };
+    return {
+      by,
+      label,
+      get choices() {
+        return (made ??= make()).choices;
+      },
+      get tells() {
+        return (made ??= make()).tells;
+      },
+    };
   });
 }
 

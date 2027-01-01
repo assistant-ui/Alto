@@ -1,5 +1,6 @@
 import { ScrollFade } from "alto-ui/kit";
 import { daysLeft } from "alto-ui/files";
+import { memo } from "react";
 import { placeName, type Entry } from "./files";
 import { useBrowse } from "./browse-context";
 import { Glyph, Name, SharedMark } from "./entry-parts";
@@ -11,15 +12,24 @@ export function Tile({ entry, lead }: { entry: Entry; lead: boolean }) {
   const where = entry.kind === "trashed" ? `${daysLeft(entry.file.purgeAt)} left` : namesake;
   return (
     <div className="tile" {...useOption(entry, lead)}>
+      <OnTile entry={entry} where={where} />
+    </div>
+  );
+}
+
+/** What is on a tile: apart from the tile, which each selection draws again, with thousands of others. */
+const OnTile = memo(function OnTile({ entry, where }: { entry: Entry; where?: string }) {
+  return (
+    <>
       <Glyph entry={entry} size={48} />
       <span className="tile-name">
         <Name entry={entry} />
       </span>
       {where && <span className="tile-where">{where}</span>}
       <SharedMark entry={entry} brief />
-    </div>
+    </>
   );
-}
+});
 
 export function Tiles() {
   const b = useBrowse();
