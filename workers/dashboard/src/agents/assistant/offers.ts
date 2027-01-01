@@ -22,7 +22,7 @@ import { plainly } from "../../lib/plainly";
 import { OWN_ASSISTANT, isAltoApp } from "../../../../../packages/app-bundle/src/app-roles";
 import { loadAccount, personNow } from "../../account/session";
 import { assistantRole, type Front } from "./assistant";
-import { CANT_CHECK, mayLose, mayMake, mayWorkIn, noteCopy, noteDeleted, type ShownLoss } from "./file-access";
+import { CANT_CHECK, mayLose, mayMake, mayWorkIn, noteCopy, noteDeleted, whyNot, type ShownLoss } from "./file-access";
 
 const TOOLS_MAX = 16;
 /** How deep a schema goes. */
@@ -358,7 +358,7 @@ export function frameUses(front: Front | undefined, app: InstalledApp, post: (m:
   const other = async (id: string, does: (signal: AbortSignal) => Promise<string | undefined>) => {
     const stop = new AbortController();
     others.set(id, stop);
-    const no = app.bundleId === OWN_ASSISTANT ? await does(stop.signal).catch(() => CANT_CHECK) : CANT_CHECK;
+    const no = app.bundleId === OWN_ASSISTANT ? await does(stop.signal).catch(whyNot) : CANT_CHECK;
     others.delete(id);
     say(no ? { done: id, error: { code: "denied", message: no } } : { done: id });
   };

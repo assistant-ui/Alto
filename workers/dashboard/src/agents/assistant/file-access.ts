@@ -5,6 +5,7 @@
 import { SAID_NO, type AssistantTool, type Loss } from "../../../../../packages/sdk/src/experimental-assistant";
 import type { AssistantAsk, AssistantGrants, AssistantMay } from "../../../../cloud/agents/assistant-files";
 import { accountResource } from "../../account/account-resource";
+import { RefusalError } from "../../platform/cloud/refusal";
 import { getLiveFile } from "../../files/livefile/records";
 import { liveFileTitle } from "../../files/livefile/names";
 import { plainly } from "../../lib/plainly";
@@ -20,6 +21,8 @@ export const onFileGrantsChanged = kept.onChanged;
 export const forgetFileGrant = (what: { file: string } | { app: string }): Promise<unknown> => kept.change("", { method: "DELETE", body: JSON.stringify(what) }, (now) => !("file" in what ? now.files[what.file] : now.apps[what.app]));
 
 export const CANT_CHECK = "Alto can't check right now whether the person allows this. They can try again in a moment.";
+/** Why a step that the account didn't answer with a yes or a question may not go: the cloud's own words where the assistant is stopped for everybody. */
+export const whyNot = (e: unknown): string => (e instanceof RefusalError && e.code === "stopped" ? e.message : CANT_CHECK);
 const ASKED = "The person was asked about such a step already for this message. Say what else you would do, and go on once they write again.";
 
 /** What the person pressed: this file, always in its app, or this file and the way back to those read before. */
@@ -93,8 +96,8 @@ export async function mayWorkIn({ app, file, tools }: AppOffer, turn: Turn, tool
     if (!how) return refused(said, signal);
     // They may have taken a while: it still has to stand.
     return "ok" in (await post(call)) ? undefined : CANT_CHECK;
-  } catch {
-    return CANT_CHECK;
+  } catch (e) {
+    return whyNot(e);
   }
 }
 

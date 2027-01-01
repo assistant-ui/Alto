@@ -316,8 +316,9 @@ export function decideDraft(kept: Pick<AssistantFiles, "talk" | "putChat">, chat
  * ("draft" { chat, said?, named? }), or it was copied ("copied" { from, to }); each with `worked`, the assistant's word that the conversation
  * (the one copied from) has worked in files, and "copied" with `toWorked` for the one copied to. "deleted" { chat } takes its record
  * away. DELETE { file } or { app } takes a yes back.
+ * `stopped`: the emergency stop is set (ALTO_ASSISTANT_STOP), and no call may go and no app be made or changed, for anybody. Each such step asks here first, so it holds from the next one, in open pages too.
  */
-export async function assistantFilesRoute(request: Request, user: string, exports: CloudExports, readBody: () => Promise<Record<string, unknown>>): Promise<Response> {
+export async function assistantFilesRoute(request: Request, user: string, exports: CloudExports, readBody: () => Promise<Record<string, unknown>>, stopped: boolean): Promise<Response> {
   const workspace = exports.Workspace.getByName(user);
   if (request.method === "GET") return json(await workspace.assistantGrants());
   let body: Record<string, unknown>;
@@ -343,6 +344,7 @@ export async function assistantFilesRoute(request: Request, user: string, export
   }
   // An answer without the names it was shown allows nothing.
   const names = (v: unknown): string[] => (Array.isArray(v) ? v.filter((id: unknown): id is string => typeof id === "string").slice(0, READS_MAX + 2) : []);
+  if (stopped && (body.do === "may" || body.do === "draft")) return fail("stopped", "Alto's assistant can't work in files and apps at the moment, for anybody. We stopped it while we look into a problem.", 403);
   if (body.do === "draft") return json(await workspace.assistantDraft(chat, body.said === true ? names(body.named) : undefined, body.worked === true));
   const { app, file, how } = body;
   if (body.do !== "may" || typeof app !== "string" || !parseDid(app) || typeof file !== "string" || (how !== undefined && how !== "file" && how !== "always" && how !== "on")) return fail("bad-request", "Name the app and the file.", 400);
