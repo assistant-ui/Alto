@@ -1,5 +1,8 @@
 // What an answer of /api/cloud/* that isn't ok says, and what to say when none came, here for everyone who asks there.
+import { brokeOff } from "../../../../../packages/protocol/src/cloud-answer";
 import { ShellError } from "../telemetry/shell-error";
+
+export { brokeOff };
 
 /**
  * Whether the cloud said no on purpose, or gave no answer: accounts or the cloud out of reach, cut off by a deploy,
@@ -15,13 +18,6 @@ export const saidNo = (status: number): boolean => (status < 500 ? status !== 40
  */
 export const noneHere = (status: number, error?: unknown): boolean =>
   typeof error === "string" ? error === "no-cloud" || error === "sign-in-not-configured" : (status >= 200 && status < 300) || status === 404;
-
-/**
- * Whether an answer says nothing of what became of a call: its server broke off under it (a deploy: cutAnswer; an error
- * of the cloud's own; a proxy's page). A change may be in all the same.
- */
-export const brokeOff = (status: number, body: { error?: unknown } | null | undefined): boolean =>
-  status >= 500 && (!body?.error || body.error === "restarting" || body.error === "cloud-error");
 
 /** Whether a change that failed with `e` may be in all the same: the connection was lost, or its server broke off under it. */
 export const lostAnswer = (e: unknown): boolean => e instanceof TypeError || (e instanceof ShellError && "lost" in e && e.lost === true);

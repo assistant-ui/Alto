@@ -13,7 +13,8 @@
 //   mint deploys <app>                 an app's deploys, newest first
 //   mint promote <app> <deploy id>     put a deploy in production: everyone who has the app gets it on their next
 //                                      update check. An older one is a rollback (Mint signs it again as a new build).
-//   mint rollback <app>                production goes back to the build before
+//   mint rollback <app>                production goes back to the build before. If the outcome is unclear, check
+//                                      mint deploys <app> first. A second rollback can undo the first.
 //   mint unlist <app>                  take it off your store's page and empty its feed: nobody new gets it, and
 //                                      installed copies keep the build they run (its DID document stays)
 //   mint relist <app>                  offer it again, at production
@@ -64,6 +65,7 @@ import { packFiles } from "../../../packages/app-bundle/src/pack.ts";
 import { innerBundle } from "../../../packages/app-bundle/src/swbn/integrity.ts";
 import { bundleMcpListingError } from "../../../packages/app-bundle/src/swbn/mcp-listing.ts";
 import { isBuildOutput, packedFolder, packNotes } from "../../../packages/app-bundle/src/pack-walk.ts";
+import { brokeOff } from "../../../packages/protocol/src/cloud-answer.ts";
 // @ts-expect-error: plain JS, no types
 import { crashText, logFailure } from "../../../packages/cli/bin/failure-log.js";
 
@@ -159,10 +161,12 @@ async function cloud(path: string, init: RequestInit, unsure = ""): Promise<any>
   for (const [k, v] of Object.entries(await signedIn(init.method ?? "GET", to))) headers.set(k, v);
   const res = await fetch(to, { ...init, headers }).catch((e: unknown) => die(`Alto didn't answer (${fetchMessage(e)}).${unsure}`));
   const body = (await res.json().catch(() => null)) as any;
-  if (!res.ok && body?.message) die(body.message);
-  // No words of Alto's: a gateway's page, or an answer cut off. A 4xx was refused before anything was done.
-  if (res.ok && !body) die(`Alto's answer didn't arrive whole.${unsure}`);
-  if (!res.ok) die(`Alto answered ${res.status}.${res.status >= 500 || res.status === 408 ? unsure : ""}`);
+  if (!res.ok) {
+    // The cloud can say "Try again" after a change has already gone through.
+    if (body?.message && !brokeOff(res.status, body)) die(body.message);
+    die(`Alto answered ${res.status}.${res.status >= 500 || res.status === 408 ? unsure : ""}`);
+  }
+  if (!body) die(`Alto's answer didn't arrive whole.${unsure}`);
   return body;
 }
 
