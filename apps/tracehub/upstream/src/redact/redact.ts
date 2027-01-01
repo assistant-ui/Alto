@@ -1,4 +1,4 @@
-// A copy of assistant-ui/tracehub src/redact/redact.ts at c03cbf7318ce9a5c0817aaa8ff2ef10cb4f3df5c: change it there, then pnpm tracehub:sync.
+// A copy of assistant-ui/tracehub src/redact/redact.ts at 7847917cb763821e5adc1e8e2c760ea8d21a64d6: change it there, then pnpm tracehub:sync.
 // A redacted span becomes a placeholder that says what it was, never its
 // value: `[secret:github-token]`, `[email:@example.com]`, `[phone]`.
 export function placeholder(type: string): string {
@@ -32,7 +32,117 @@ export interface Finding {
 
 interface Detector {
   type: string;
-  run(text: string, opts: RedactOptions, hit: () => void): string;
+  run(text: Text, opts: RedactOptions, hit: () => void): Text;
+}
+
+// An escape written out in a text: of a URL (`%3D`), of a string or of JSON
+// (`\\n`, `\\"`, `\\x3d`, `\\u003d`), once or several times over (`%253D`,
+// `\\\\n`), and a terminal's colour code.
+const ESCAPE =
+  // eslint-disable-next-line no-control-regex
+  /(?:\u001b|(?<!\\)\\+(?:u001b|x1b|033|e))\[[0-9;]*m|%(?:25)*([0-9a-f]{2})|(?<!\\)\\+(?:x([0-9a-f]{2})|u([0-9a-f]{4})|([nrt"'/]))/gi;
+const ESCAPED: Record<string, string> = { n: "\n", r: "\r", t: "\t" };
+
+// A text as the detectors see it: as it is written or, `unescaped`, with each
+// written-out escape as the one character it stands for. What they replace is
+// cut out of the text as it is written, by position, and the escapes around it
+// stay: so no detector has to know about escapes.
+class Text {
+  readonly written: string;
+  private readonly seen: string;
+  // Where each character of `seen`, and its end, is in `written`; none when
+  // they are the same.
+  private readonly at: Int32Array | undefined;
+
+  private constructor(written: string, seen = written, at?: Int32Array) {
+    this.written = written;
+    this.seen = seen;
+    this.at = at;
+  }
+
+  static of(written: string): Text {
+    return new Text(written);
+  }
+
+  // Undefined for a text without escapes.
+  static unescaped(written: string): Text | undefined {
+    const at = new Int32Array(written.length + 1);
+    let seen = "";
+    let from = 0;
+    const copy = (to: number) => {
+      for (let k = from; k < to; k++) at[seen.length + k - from] = k;
+      seen += written.slice(from, to);
+    };
+    for (const m of written.matchAll(ESCAPE)) {
+      copy(m.index);
+      at[seen.length] = m.index;
+      const code = m[1] ?? m[2] ?? m[3];
+      seen += code
+        ? String.fromCharCode(parseInt(code, 16))
+        : m[4]
+          ? (ESCAPED[m[4].toLowerCase()] ?? m[4])
+          : " ";
+      from = m.index + m[0].length;
+    }
+    if (!from) return undefined;
+    copy(written.length);
+    at[seen.length] = written.length;
+    return new Text(written, seen, at.subarray(0, seen.length + 1));
+  }
+
+  slice(from: number, to: number): string {
+    return this.seen.slice(from, to);
+  }
+
+  // As String.replace with a global pattern and a function.
+  replace(
+    re: RegExp,
+    by: (match: string, ...args: any[]) => string, // eslint-disable-line @typescript-eslint/no-explicit-any
+  ): Text {
+    const at = this.at;
+    if (!at) {
+      const written = this.written.replace(re, by);
+      return written === this.written ? this : Text.of(written);
+    }
+    let written = "";
+    let seen = "";
+    const places: Int32Array[] = [];
+    let from = 0;
+    const copy = (to: number) => {
+      const shift = written.length - at[from]!;
+      places.push(at.subarray(from, to).map((p) => p + shift));
+      seen += this.seen.slice(from, to);
+      written += this.written.slice(at[from], at[to]);
+    };
+    for (const m of this.seen.matchAll(re)) {
+      const out = by(...(m as unknown as [string]), m.index, this.seen);
+      if (out === m[0]) continue;
+      // What a detector keeps of its match (a name, a domain) stays as it
+      // is written.
+      let kept = 0;
+      const end = Math.min(m[0].length, out.length);
+      while (kept < end && m[0][kept] === out[kept]) kept++;
+      let tail = 0;
+      while (kept + tail < end && m[0].at(-1 - tail) === out.at(-1 - tail))
+        tail++;
+      copy(m.index + kept);
+      const put = out.slice(kept, out.length - tail);
+      places.push(Int32Array.from(put, (_, k) => written.length + k));
+      seen += put;
+      written += put;
+      from = m.index + m[0].length - tail;
+    }
+    if (!places.length) return this;
+    copy(this.seen.length);
+    places.push(Int32Array.of(written.length));
+    const all = new Int32Array(seen.length + 1);
+    let k = 0;
+    for (const p of places) {
+      all.set(p, k);
+      k += p.length;
+    }
+    return new Text(written, seen, all);
+  }
 }
 
 const ENTROPY_THRESHOLD = 3.8;
@@ -53,19 +163,6 @@ function whole(type: string, re: RegExp, as = placeholder(type)): Detector {
         return as;
       }),
   };
-}
-
-// A key known by its start. It may begin where a word does, and right after an
-// escape whose last letter would hide that: a URL's (`%3DAKIA…`), or a line
-// break or character in JSON within JSON (`\\nAKIA…`).
-function key(type: string, re: RegExp): Detector {
-  return whole(
-    type,
-    new RegExp(
-      `(?:\\b|(?<=%[0-9A-Fa-f]{2}|\\\\[nrt]|\\\\u[0-9A-Fa-f]{4}))(?:${re.source})`,
-      re.flags,
-    ),
-  );
 }
 
 function keepPrefix(
@@ -174,6 +271,9 @@ const NO_PERSON = /^(?:git|no-?reply|donotreply|do-not-reply)$/i;
 const STREET_ADDRESS =
   /\b\d{1,6}[A-Za-z]?(?:-\d{1,4})?\s+(?:[NSEW]\.?\s+)?(?:[A-Z][A-Za-z'-]*\s+){1,4}(?:Street|St|Avenue|Ave|Road|Rd|Boulevard|Blvd|Lane|Ln|Drive|Dr|Court|Ct|Place|Pl|Terrace|Way|Parkway|Pkwy|Highway|Hwy|Square|Sq|Circle|Cir|Crescent|Close|Mews|Strasse|Straße)\b\.?(?:,?\s+(?:Apt|Apartment|Suite|Ste|Unit|Floor|Fl|#)\.?\s*[A-Za-z0-9-]+)?/g;
 
+// `scheme://user:` with a password after it.
+const URL_USER = /[a-z0-9+.-]:\/\/[^/:@]*:(?!\d{1,5}[/?#])(?=.)/i;
+
 const DETECTORS: Detector[] = [
   {
     type: "deny_list",
@@ -189,57 +289,83 @@ const DETECTORS: Detector[] = [
       return out;
     },
   },
-  // The password runs to the last `@` (it may hold `/` and `@`), unless it
-  // is a port and path (`host:3000/@user`). The scheme, a cookie's name and
-  // a key's name are bounded, and a PEM block with no end runs to the end in
-  // the same match: each start then reads a bounded stretch, so a long run
-  // that almost matches costs its length, not its square.
-  keepPrefix(
-    "url_credentials",
-    /(\b[a-z][a-z0-9+.-]{0,63}:\/\/[^\s/:@"'`]{0,256}:)(?!\d{1,5}[/?#])[^\s"'`]{1,8192}(?=@)/gi,
-  ),
+  // The password runs to the last `@` of its word (it may hold `/` and `@`),
+  // unless it is a port and path (`host:3000/@user`). Each word is read once,
+  // however long: a cloud database's token runs to thousands of characters.
+  {
+    type: "url_credentials",
+    run: (text, _opts, hit) =>
+      text.replace(/[^\s"'`]+/g, (word) => {
+        const at = word.lastIndexOf("@");
+        const start = URL_USER.exec(word.slice(0, Math.max(0, at)));
+        if (!start) return word;
+        const from = start.index + start[0].length;
+        if (isPlaceholder(word.slice(from, at))) return word;
+        hit();
+        return `${word.slice(0, from)}${placeholder("url_credentials")}${word.slice(at)}`;
+      }),
+  },
+  // A cookie's name and a key's name are bounded, and a PEM block with no end
+  // runs to the end in the same match: each start then reads a bounded
+  // stretch, so a long run that almost matches costs its length, not its
+  // square.
   whole(
     "pem_block",
     /-----BEGIN [A-Z ]+-----(?:[\s\S]*?-----END [A-Z ]+-----|[\s\S]*$)/g,
   ),
-  key("anthropic_key", /sk-ant-[A-Za-z0-9_-]{8,}\b/g),
-  key("openai_key", /sk-[A-Za-z0-9_-]{8,}\b/g),
-  key("stripe_key", /[sr]k_(?:live|test)_[A-Za-z0-9]{8,}\b/g),
-  key("webhook_secret", /whsec_[A-Za-z0-9]{8,}\b/g),
-  key("github_token", /gh[pousr]_[A-Za-z0-9]{20,}\b/g),
-  key("github_token", /github_pat_[A-Za-z0-9_]{20,}\b/g),
-  key("gitlab_token", /glpat-[A-Za-z0-9_-]{16,}\b/g),
-  key("aws_key", /(?:AKIA|ASIA)[0-9A-Z]{16}\b/g),
-  key("slack_token", /xox[abpr]-[A-Za-z0-9-]{10,}\b/g),
-  key("google_api_key", /AIza[0-9A-Za-z_-]{30,}\b/g),
+  whole("anthropic_key", /\bsk-ant-[A-Za-z0-9_-]{8,}\b/g),
+  whole("openai_key", /\bsk-[A-Za-z0-9_-]{8,}\b/g),
+  whole("stripe_key", /\b[sr]k_(?:live|test)_[A-Za-z0-9]{8,}\b/g),
+  whole("webhook_secret", /\bwhsec_[A-Za-z0-9]{8,}\b/g),
+  whole("github_token", /\bgh[pousr]_[A-Za-z0-9]{20,}\b/g),
+  whole("github_token", /\bgithub_pat_[A-Za-z0-9_]{20,}\b/g),
+  whole("gitlab_token", /\bglpat-[A-Za-z0-9_-]{16,}\b/g),
+  whole("aws_key", /\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/g),
+  whole("slack_token", /\bxox[abpr]-[A-Za-z0-9-]{10,}\b/g),
+  whole("google_api_key", /\bAIza[0-9A-Za-z_-]{30,}\b/g),
   // What Google AI Studio makes since May 2026: about 50 characters after the
   // dot, a length Google doesn't document.
-  key("google_api_key", /AQ\.[A-Za-z0-9_-]{30,}/g),
+  whole("google_api_key", /\bAQ\.[A-Za-z0-9_-]{30,}/g),
   // A user's or, with one more letter (`ya29.c.`), a service account's.
-  key("google_oauth_token", /ya29\.(?:[a-z]\.)?[A-Za-z0-9_-]{20,}/g),
-  key("neon_key", /npg_[A-Za-z0-9]{8,}\b/g),
-  key("pat_token", /pat_[A-Za-z0-9_-]{16,}\b/g),
-  key("square_token", /sq0[a-z]{3}-[A-Za-z0-9_-]{16,}\b/g),
-  key("dotted_token", /token\.[A-Za-z0-9_-]{20,}\b/g),
-  key("npm_token", /npm_[A-Za-z0-9]{36}\b/g),
-  key("huggingface_token", /hf_[A-Za-z0-9]{30,}\b/g),
-  key("pypi_token", /pypi-[A-Za-z0-9_-]{50,}/g),
-  key("sendgrid_key", /SG\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}/g),
-  key("linear_key", /lin_(?:api|oauth)_[A-Za-z0-9]{20,}\b/g),
-  key("shopify_token", /shp(?:at|ss|ca|pa)_[a-fA-F0-9]{32}\b/g),
-  key("doppler_token", /dp\.(?:st|ct|sa|scim|audit|pt)\.[A-Za-z0-9_-]{20,}/g),
-  key("sentry_token", /sntr[ysu]_[A-Za-z0-9_=+/.-]{20,}/g),
-  key("age_secret_key", /AGE-SECRET-KEY-1[0-9A-Z]{58}\b/g),
-  key("telegram_bot_token", /\d{8,10}:AA[A-Za-z0-9_-]{33}\b/g),
-  key(
+  whole("google_oauth_token", /\bya29\.(?:[a-z]\.)?[A-Za-z0-9_-]{20,}/g),
+  whole("neon_key", /\bnpg_[A-Za-z0-9]{8,}\b/g),
+  whole("pat_token", /\bpat_[A-Za-z0-9_-]{16,}\b/g),
+  whole("square_token", /\bsq0[a-z]{3}-[A-Za-z0-9_-]{16,}\b/g),
+  whole("dotted_token", /\btoken\.[A-Za-z0-9_-]{20,}\b/g),
+  whole("npm_token", /\bnpm_[A-Za-z0-9]{36}\b/g),
+  whole("huggingface_token", /\bhf_[A-Za-z0-9]{30,}\b/g),
+  whole("pypi_token", /\bpypi-[A-Za-z0-9_-]{50,}/g),
+  whole("sendgrid_key", /\bSG\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}/g),
+  whole("linear_key", /\blin_(?:api|oauth)_[A-Za-z0-9]{20,}\b/g),
+  whole("shopify_token", /\bshp(?:at|ss|ca|pa)_[a-fA-F0-9]{32}\b/g),
+  whole(
+    "doppler_token",
+    /\bdp\.(?:st|ct|sa|scim|audit|pt)\.[A-Za-z0-9_-]{20,}/g,
+  ),
+  whole("sentry_token", /\bsntr[ysu]_[A-Za-z0-9_=+/.-]{20,}/g),
+  whole("age_secret_key", /\bAGE-SECRET-KEY-1[0-9A-Z]{58}\b/g),
+  whole("telegram_bot_token", /\b\d{8,10}:AA[A-Za-z0-9_-]{33}\b/g),
+  whole(
     "slack_webhook",
-    /https:\/\/hooks\.slack\.com\/(?:services|workflows|triggers)\/[A-Za-z0-9/_-]+/g,
+    /\bhttps:\/\/hooks\.slack\.com\/(?:services|workflows|triggers)\/[A-Za-z0-9/_-]+/g,
   ),
-  key(
+  whole(
     "discord_webhook",
-    /https:\/\/(?:ptb\.|canary\.)?discord(?:app)?\.com\/api\/webhooks\/\d+\/[A-Za-z0-9_-]+/g,
+    /\bhttps:\/\/(?:ptb\.|canary\.)?discord(?:app)?\.com\/api\/webhooks\/\d+\/[A-Za-z0-9_-]+/g,
   ),
-  key("jwt", /eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}(?:\.[A-Za-z0-9_-]*)?/g),
+  // From the `eyJ` in its first part. That part is read once, from its start,
+  // however often it says `eyJ`.
+  {
+    type: "jwt",
+    run: (text, _opts, hit) =>
+      text.replace(
+        /(?<![\w-])(?=[\w-]*?\beyJ[\w-]{10})[\w-]+\.[\w-]{10,}(?:\.[\w-]*)?/g,
+        (m) => {
+          hit();
+          return m.slice(0, m.search(/\beyJ[\w-]{10}/)) + placeholder("jwt");
+        },
+      ),
+  },
   keepPrefix(
     "authorization_header",
     /(\bauthorization\s*[:=]\s*)(?:(?:bearer|basic|token)\s+)?\S+/gi,
@@ -440,9 +566,15 @@ export function redactText(
   opts: RedactOptions = {},
 ): { text: string; findings: Finding[] } {
   const counts: FindingCounts = new Map();
+  // Once over the text as it is written, then over what its escapes say: the
+  // second pass can only add to what the first one hides.
   let out = text;
-  for (const detector of DETECTORS) {
-    out = detector.run(out, opts, () => addFinding(counts, detector.type));
+  for (const view of [Text.of, Text.unescaped]) {
+    let seen = view(out);
+    if (!seen) continue;
+    for (const detector of DETECTORS)
+      seen = detector.run(seen, opts, () => addFinding(counts, detector.type));
+    out = seen.written;
   }
   if (opts.homeDir) out = rewriteHome(out, opts.homeDir);
   return { text: out, findings: findingsOf(counts) };

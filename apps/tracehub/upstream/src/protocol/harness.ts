@@ -1,4 +1,4 @@
-// A copy of assistant-ui/tracehub src/protocol/harness.ts at c03cbf7318ce9a5c0817aaa8ff2ef10cb4f3df5c: change it there, then pnpm tracehub:sync.
+// A copy of assistant-ui/tracehub src/protocol/harness.ts at 7847917cb763821e5adc1e8e2c760ea8d21a64d6: change it there, then pnpm tracehub:sync.
 // Text an agent's harness wrote into the user's side of a session: a CI
 // event, a task notification, a reminder, a command's output. It is not
 // what the person typed, so it reads as the system's. A message counts

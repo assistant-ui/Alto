@@ -1,4 +1,4 @@
-// A copy of assistant-ui/tracehub tracehub/src/storage/keys.ts at c03cbf7318ce9a5c0817aaa8ff2ef10cb4f3df5c: change it there, then pnpm tracehub:sync.
+// A copy of assistant-ui/tracehub tracehub/src/storage/keys.ts at 7847917cb763821e5adc1e8e2c760ea8d21a64d6: change it there, then pnpm tracehub:sync.
 // Where things are in the bucket.
 //
 //   <owner>/<repo>/traces/<trace id>/<name>          a session's trace at a
