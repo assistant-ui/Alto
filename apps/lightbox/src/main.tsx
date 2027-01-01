@@ -403,10 +403,11 @@ setInterval(() => document.visibilityState === "visible" && pinsController.isPan
 // --- The page
 
 function focusPin(p: PinState) {
-  const gone = "That pin's scene isn't on the canvas now.";
-  if (!current?.registry.scenes.some((s) => s.id === p.scene)) return say(gone);
-  if (status === gone) say("");
+  const gone = "That pin's frame isn't on the canvas now.";
   const id = frameId(p.scene, p.device, p.scheme);
+  // Looked for with both schemes shown: the source may have dropped the scene, or its device or scheme.
+  if (!layout(current?.registry.scenes ?? [], ["light", "dark"]).some((s) => s.frames.some((x) => x.id === id))) return say(gone);
+  if (status === gone) say("");
   // A pin on a scheme the canvas hides shows both, so its frame is there to go to.
   if (!frames.some((x) => x.id === id) && !schemes.includes(p.scheme)) setSchemes(["light", "dark"]);
   const f = frames.find((x) => x.id === id);
