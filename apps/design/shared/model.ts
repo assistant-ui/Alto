@@ -214,7 +214,7 @@ export function drawing(request: string, ops: Op[]) {
   return { request, added, changed };
 }
 
-const batch = z.array(op).min(1).max(200);
+const batch = z.array(op).min(1).max(400);
 export function usage(doc: Design) {
   return {
     layers: layers(doc.boards).length,

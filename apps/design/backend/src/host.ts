@@ -248,7 +248,7 @@ const host = resource((store: Store) => {
         execute: ({ page, revision, ids }, { caller }) => commands.as(caller).edit(revision, duplicate(doc(page), ids), uid(), true, page),
       }),
       apply: tool({
-        description: 'One undoable batch of up to 200 edits. Each is {type:"style",id,style}, {type:"set",id,fields}, {type:"move",id,parent,index}, {type:"remove",id}, {type:"insert",parent,node}, {type:"token",key,value}, {type:"data",values}, {type:"convert",id,kind:"text"|"button"|"input"} or {type:"font",family,weight:"500",value:"data:font/woff2;base64,..."} (null to remove). A node matches get_tree. Optional request is a stable retry ID. Returns inserted IDs and revision.',
+        description: 'One undoable batch of up to 400 edits. Each is {type:"style",id,style}, {type:"set",id,fields}, {type:"move",id,parent,index} (one with position absolute keeps its left and top, which then count from the new parent: send a style with it), {type:"remove",id}, {type:"insert",parent,node}, {type:"token",key,value}, {type:"data",values}, {type:"convert",id,kind:"text"|"button"|"input"} or {type:"font",family,weight:"500",value:"data:font/woff2;base64,..."} (null to remove). A node matches get_tree. Optional request is a stable retry ID. Returns inserted IDs and revision.',
         parameters: { type: "object", properties: { page, revision, ops: { type: "array", items: { type: "object", additionalProperties: true } }, request: { type: "string" } }, required: ["revision", "ops"], additionalProperties: false },
         annotations: { destructiveHint: true },
         execute: ({ page, revision, ops, request }, { caller }) => commands.as(caller).edit(revision, ops as Op[], request ?? uid(), true, page),
