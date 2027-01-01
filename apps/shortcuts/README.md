@@ -217,6 +217,8 @@ supplied for that run. The examples use no AI.
 
 Each person has one Shortcuts library in Home. Owners and editors can change shortcuts. Viewers can
 run and export them. Statewire shows changes across tabs, and edits to different fields combine.
+If another editor changes what's in a step's row, its open add menu, options menu or choice list
+closes. Check the step and reopen the menu to continue.
 
 The note, the title and the text in steps save when you pause typing or leave the field. **Run** and
 **Export shortcut** use the words in the editor immediately. If someone else changed the same field while

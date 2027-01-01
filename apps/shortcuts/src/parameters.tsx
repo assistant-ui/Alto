@@ -64,12 +64,14 @@ export function Field({
 
 export function Parameter({
   step,
+  stepKey,
   change,
   type,
   save,
   editable,
 }: {
   step: Step;
+  stepKey: string;
   change: (step: Step) => void;
   type: (step: Step) => void;
   save: Typing["save"];
@@ -79,6 +81,7 @@ export function Parameter({
     case "split":
       return (
         <Choice
+          key={stepKey}
           label="Split by"
           editable={editable}
           options={{ commas: "Commas & lines", lines: "New lines", semicolons: "Semicolons & lines" }}
@@ -89,6 +92,7 @@ export function Parameter({
     case "unique":
       return (
         <Choice
+          key={stepKey}
           label="Compare items"
           editable={editable}
           options={{ ignore: "Ignore case", exact: "Match case" }}
@@ -99,6 +103,7 @@ export function Parameter({
     case "sort":
       return (
         <Choice
+          key={stepKey}
           label="Sort order"
           editable={editable}
           options={{ asc: "A to Z", desc: "Z to A" }}
@@ -109,6 +114,7 @@ export function Parameter({
     case "extract":
       return (
         <Choice
+          key={stepKey}
           label="What to extract"
           editable={editable}
           options={{ emails: "Email addresses", tags: "#Tags", mentions: "@Mentions", numbers: "Numbers & prices" }}
@@ -120,6 +126,7 @@ export function Parameter({
       return (
         <div className="panel-two">
           <Choice
+            key={stepKey}
             label="Which items"
             editable={editable}
             options={{ first: "First", last: "Last" }}
@@ -137,6 +144,7 @@ export function Parameter({
       return (
         <div className="panel-two">
           <Choice
+            key={stepKey}
             label="Keep or remove"
             editable={editable}
             options={{ keep: "Keep items with", remove: "Remove items with" }}
