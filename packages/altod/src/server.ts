@@ -722,7 +722,7 @@ async function startAltod(options: StartOptions, startup: AsyncDisposableStack) 
       if (refused) return refused;
       try {
         await moves.accept(app, bytes);
-        const build = await keepBundle({ store, dataDir, now: now(), heard: moves.heard, ...(options.lookup ? { lookup: options.lookup } : {}) }, app, hash, bytes);
+        const build = await keepBundle({ store, dataDir, now: now(), document: moves.document }, app, hash, bytes);
         log(`kept ${app} ${build.record.version}${build.record.build !== undefined ? ` (${build.record.build})` : ""}`);
         return json({ hash, version: build.record.version, ...(build.record.build !== undefined ? { build: build.record.build } : {}) }, 201);
       } catch (e) {

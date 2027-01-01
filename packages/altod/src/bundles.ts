@@ -5,14 +5,12 @@ import { createHash, randomBytes } from "node:crypto";
 import { constants, lstatSync, openAsBlob, statSync, type Stats } from "node:fs";
 import { access, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { checkedGet, systemLookup, type Lookup } from "./egress.ts";
 import {
   BUNDLE_HASH,
   DeployError,
   MAX_BUNDLE_BYTES,
   bundleFile,
   bundleManifest,
-  fetchDidDocument,
   labelForId,
   verifyDeploy,
   verifyStoredBundle,
@@ -321,7 +319,7 @@ function moduleOf(bytes: Uint8Array, record: BuildRow["record"]): Uint8Array | u
 }
 
 export async function keepBundle(
-  o: { store: Store; dataDir: string; now: number; lookup?: Lookup; heard: (identity: BuildRow["record"]["identity"], at: number) => void },
+  o: { store: Store; dataDir: string; now: number; document: (url: string) => Promise<Response> },
   did: string,
   hash: string,
   bytes: Uint8Array,
@@ -331,16 +329,12 @@ export async function keepBundle(
   if (kept && kept.did !== did) throw new DeployError("That bundle is another app's.", "wrong-app", 422);
   if (kept && (await recoverBundle(o.dataDir, kept))) return kept;
 
-  const lookup = o.lookup ?? systemLookup;
   // No `previous`, as in the cloud: a build older than another kept one is kept too, for a shell that is behind. What a
   // file may run is gate's and start's to say.
   const { record: checked, bundle: signed } = await verifyDeploy(bytes, undefined, {
     now: o.now,
-    // A did:web app's DID document (asked as /__alto/did?id=<did>), fetched from its publisher at a public address only.
-    fetcher: (url) =>
-      fetchDidDocument(new URL(url, "https://did.invalid"), (href, init) =>
-        checkedGet(new URL(href), lookup, { signal: init?.signal ?? null, headers: init?.headers ?? {} }),
-      ),
+    // A did:web app's DID document (asked as /__alto/did?id=<did>).
+    fetcher: o.document,
   });
   // Signed as a DID the app moved to, it is kept under the app's first here, where its files are.
   const record = o.store.didsOf(did).includes(checked.did) && checked.did !== did ? { ...checked, did, label: await labelForId(did) } : checked;
@@ -348,7 +342,6 @@ export async function keepBundle(
   if (record.did !== did) throw new DeployError(`That bundle is ${record.did}, not ${did}, the app this request is for.`, "wrong-app", 422);
   if (!record.backend) throw new DeployError("That app has no LiveWorkers (alto.actors), so it has nothing to run here.", "no-backend", 422);
 
-  o.heard(record.identity, o.now);
   const current = kept ?? o.store.build(hash);
   // One that is kept is sent again for the files that run it, and none of them has another to run.
   if (!current) checkFloor(record, record.identity.floor);

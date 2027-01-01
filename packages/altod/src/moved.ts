@@ -19,7 +19,7 @@ const CALL_AGE_MS = 60_000;
 const ROUND_AGE_MS = 60 * 60_000;
 /** How soon a list that couldn't be read is asked for again. */
 const FAILED_AGE_MS = 10_000;
-/** How old a publisher's word on a build may be when a new file is made on it, as the shell's own (KEYS_RECHECK_MS). */
+/** How old a publisher's word on a build may be when a new file is made on it, or a page or the feed moves a file to it, as the shell's own (KEYS_RECHECK_MS). */
 const PUBLISHER_AGE_MS = 10 * 60_000;
 /** The most moves of one app followed at once, as the cloud does. */
 const MOST_MOVES = 16;
@@ -32,7 +32,7 @@ export function createMoves(o: { store: Store; lookup: Lookup; now: () => number
   const said = new Map<string, string>();
   let last: { at: number; failed: boolean; text: Promise<string> } | undefined;
 
-  const get = (url: string, signal?: AbortSignal | null) => checkedGet(new URL(url), o.lookup, { signal: signal ?? AbortSignal.timeout(LIST_MS) });
+  const get = (url: string, signal?: AbortSignal | null, headers: HeadersInit = {}) => checkedGet(new URL(url), o.lookup, { signal: signal ?? AbortSignal.timeout(LIST_MS), headers });
 
   /** The list as read at most `age` ago. Throws when it can't be read: that says nothing of any move. */
   function list(age: number): Promise<string> {
@@ -53,7 +53,6 @@ export function createMoves(o: { store: Store; lookup: Lookup; now: () => number
     return text;
   }
 
-  const askDocument = (did: string) => fetchDidDocument(new URL(`https://did.invalid/__alto/did?id=${encodeURIComponent(did)}`), (href, init) => get(href, init?.signal));
   async function didDocument(did: string): Promise<unknown> {
     const res = await askDocument(did);
     if (!res.ok) throw new Error(`the DID document of ${did} couldn't be read (${res.status}).`);
@@ -105,7 +104,7 @@ export function createMoves(o: { store: Store; lookup: Lookup; now: () => number
   }
 
   type Said = { keys: string[]; floor?: number };
-  /** The last read of each DID's document, and when: a new file asks at most once in PUBLISHER_AGE_MS. */
+  /** The last read of each DID's document, and when: new files and moves of a page's or the feed's ask at most once in PUBLISHER_AGE_MS. */
   const publishers = new Map<string, { at: number; answer: Promise<Said | string> }>();
   /** The last read that answered: a later one that can't be made must not bring a withdrawn build back, nor altod's end (store.meta). */
   const answered = new Map<string, Said & { at: number }>();
@@ -132,6 +131,25 @@ export function createMoves(o: { store: Store; lookup: Lookup; now: () => number
     }
     return true;
   }
+  /** What an answer says. No document is an answer too: nobody stands behind the app. */
+  async function saidBy(id: string, res: Response): Promise<Said> {
+    const doc: unknown = res.ok ? await res.clone().json() : undefined;
+    const floor = buildFloorFromDidDocument(doc, id);
+    return { keys: keysFromDidDocument(doc, id), ...(floor !== undefined ? { floor } : {}) };
+  }
+  /**
+   * A DID's document, asked of its publisher at a public address only. Everything here that reads one reads it here, so what it
+   * says of an app with builds here is kept, whatever the asker then decides.
+   */
+  async function askDocument(id: string): Promise<Response> {
+    const at = o.now();
+    const res = await fetchDidDocument(new URL(`https://did.invalid/__alto/did?id=${encodeURIComponent(id)}`), (href, init) => get(href, init?.signal, init?.headers));
+    if (res.status >= 500 || !store.builds(store.keptDid(id)).length) return res;
+    const said = await saidBy(id, res);
+    // Not in the place of a question asked since, which may still wait for its answer.
+    if (keepSaid(id, { ...said, at }) && !((publishers.get(id)?.at ?? 0) > at && publishers.get(id)!.at <= o.now())) publishers.set(id, { at, answer: Promise.resolve(said) });
+    return res;
+  }
   /** The keys a DID lists and the lowest build it allows, as read at most `age` ago, or why that can't be read. */
   async function publisherSays(id: string, age: number): Promise<Said | string> {
     for (let last; (last = publishers.get(id)); ) {
@@ -147,13 +165,7 @@ export function createMoves(o: { store: Store; lookup: Lookup; now: () => number
     const answer = (async () => {
       const res = await askDocument(id).catch((e: unknown) => String((e as Error)?.message ?? e));
       if (typeof res === "string") return res;
-      if (res.status >= 500) return String(res.status);
-      // No document is an answer too: nobody stands behind the app.
-      const doc: unknown = res.ok ? await res.json() : undefined;
-      const floor = buildFloorFromDidDocument(doc, id);
-      const said = { keys: keysFromDidDocument(doc, id), ...(floor !== undefined ? { floor } : {}) };
-      keepSaid(id, { ...said, at });
-      return said;
+      return res.status >= 500 ? String(res.status) : saidBy(id, res);
     })();
     publishers.set(id, { at, answer });
     return answer;
@@ -190,12 +202,8 @@ export function createMoves(o: { store: Store; lookup: Lookup; now: () => number
       if (recent) said.set(`allow ${id}`, unread);
       return { build: allowed, unread };
     },
-    /** What a bundle's check has just read of its DID, kept as an answer, whether that bundle is then taken or not. `at`: when that check began. */
-    heard({ id, method, keys, floor }: BuildRow["record"]["identity"], at: number): void {
-      if (method === "key") return;
-      const said = { keys, ...(floor !== undefined ? { floor } : {}) };
-      if (keepSaid(id, { ...said, at })) publishers.set(id, { at, answer: Promise.resolve(said) });
-    },
+    /** A DID's document for a bundle's check (verifyDeploy's fetcher): what it says is kept, whether that bundle is then taken or not. */
+    document: (url: string): Promise<Response> => askDocument(new URL(url, "https://did.invalid").searchParams.get("id") ?? ""),
     /**
      * The DID an app is kept under here, or undefined when that can't be told now: Alto's list is out of reach, or names a
      * move from an app with files here that doesn't check out. `makes`: the call may keep something new, so the list is read again.
