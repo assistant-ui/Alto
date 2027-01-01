@@ -650,7 +650,7 @@ export interface SingleUserAuth extends AuthAdapter {
   revoke(id: string): Promise<boolean>;
   revokeAll(): Promise<void>;
 }
-export declare function accountsAuth(config: { issuer: string; audience: string | string[] }): AuthAdapter;
+export declare function accountsAuth(config: { issuer: string; audience: string | string[]; fetch?: typeof fetch }): AuthAdapter;
 /**
  * A host with one account's sign-in. It changes its store's logins one at a time within itself: make one for the store and keep it.
  * Kit 72: /device/token turns away a code nobody approved, a refresh token no login has and any other grant type before
