@@ -37,7 +37,7 @@ function joinable(clientX: number, clientY: number, real: ById, but?: string) {
   return undefined;
 }
 
-/** The item `id` for a line's end to be joined to, unless the line's other end, at `other`, is in it too: nothing of the line would show. */
+/** The item `id` for a line's end to be joined to, unless the line's other end, at `other`, is in it too: such a line stays as it is put. */
 const unlessIn = (id: string | undefined, other: Pt, real: ById) => {
   const item = id ? real.get(id) : undefined;
   return item && !holds(item, other) ? id : undefined;

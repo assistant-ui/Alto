@@ -141,16 +141,39 @@ const joined = (id: string | undefined, byId: ById) => {
   return item && item.kind !== "line" ? item : undefined;
 };
 
+/** Where a line between `outer` and `inner`, which is in it, meets `outer`: on its outline beyond `inner`, or across from there where `inner` covers that. */
+function meetAround(outer: Exclude<Item, LineItem>, inner: Item): Pt {
+  const c = middle(outer);
+  const t = turn(middle(inner), c, -outer.rot);
+  const dy = t.y - c.y;
+  const dx = t.x - c.x || (dy ? 0 : 1);
+  const x = dx / (outer.w / 2);
+  const y = dy / (outer.h / 2);
+  const k = 1 / (outer.kind === "shape" && outer.shape === "ellipse" ? Math.hypot(x, y) : Math.max(Math.abs(x), Math.abs(y)));
+  const at = (k: number) => turn({ x: c.x + dx * k, y: c.y + dy * k }, c, outer.rot);
+  return holds(inner, at(k)) ? at(-k) : at(k);
+}
+
 /**
- * A line's two ends as they are now: where it was put, or where it meets what it is joined to. `flat`: an elbow or a
- * curve leaves sideways, judged between the middles of what it joins, so it leaves an item by the side it meets it at.
+ * A line's two ends as they are now: where it was put, or where it meets what it is joined to. One joined to an item that
+ * holds its other end stays where it was put, or is on the item's outline when the other is joined to an item in there.
+ * `flat`: an elbow or a curve leaves sideways, judged as its ends are (meet), so it leaves an item by the side it meets it at.
  */
 export function endsOf(line: LineItem, byId: ById): { a: Pt; b: Pt; flat: boolean } {
-  const from = joined(line.from, byId);
-  const to = joined(line.to, byId);
-  const a = { x: line.x, y: line.y };
-  const b = { x: line.x + line.w, y: line.y + line.h };
-  return { a: from ? meet(from, to ? middle(to) : b, line.route) : a, b: to ? meet(to, from ? middle(from) : a, line.route) : b, flat: sideways(from ? middle(from) : a, to ? middle(to) : b) };
+  let from = joined(line.from, byId);
+  let to = joined(line.to, byId);
+  let a = { x: line.x, y: line.y };
+  let b = { x: line.x + line.w, y: line.y + line.h };
+  if (from && to) {
+    // Of two that each hold the other's middle, the larger is the one around.
+    const inTo = holds(to, middle(from));
+    if (holds(from, middle(to)) && (!inTo || from.w * from.h >= to.w * to.h)) [a, from] = [meetAround(from, to), undefined];
+    else if (inTo) [b, to] = [meetAround(to, from), undefined];
+  } else if (from && holds(from, b)) from = undefined;
+  else if (to && holds(to, a)) to = undefined;
+  const start = from ? middle(from) : a;
+  const end = to ? middle(to) : b;
+  return { a: from ? meet(from, end, line.route) : a, b: to ? meet(to, start, line.route) : b, flat: sideways(start, end) };
 }
 
 /** Where a line is, as its ends are now: what is kept of it, for when what it is joined to is gone. */
