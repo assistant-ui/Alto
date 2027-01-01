@@ -90,31 +90,29 @@ button.pill[aria-disabled="true"] {
   background: var(--kit-hover);
 }
 /*
- * A finger has 6px more to press all around what is drawn, 40px in all, but toward another button only halfway there, so no
- * press near one's edge is the other's. (A fresh one's dot is its ::after.)
+ * In a pill a finger has 6px more to press all around what is drawn, 40px in all, but toward another button only halfway
+ * there, so no press near one's edge is the other's. Nowhere else: what is above or under a button there, such as in a
+ * grid of them, would lose its edge. It is the ::before, as a dot on a button is its ::after.
  */
 @media (pointer: coarse) {
-  :where(.ib) {
+  :where(.pill > .ib) {
     position: relative;
   }
-  :not(.tip) ~ .ib {
+  .pill > :not(.tip) ~ .ib {
     --reach-start: -1px;
   }
-  .ib:has(~ :not(.tip)) {
+  .pill > .ib:has(~ :not(.tip)) {
     --reach-end: -1px;
   }
-  /* In a row that scrolls sideways it would be more to scroll. */
-  .scroll-fade.is-x .ib {
-    --reach: 0px;
-    --reach-start: 0px;
-    --reach-end: 0px;
-  }
-  .ib:not(.is-fresh)::after,
-  .ib.is-fresh::before {
+  .pill > .ib::before {
     content: "";
     position: absolute;
-    inset-block: var(--reach, -6px);
+    inset-block: -6px;
     inset-inline: var(--reach-start, -6px) var(--reach-end, -6px);
+  }
+  /* In a row that scrolls sideways it would be more to scroll. */
+  .scroll-fade.is-x .pill > .ib::before {
+    content: none;
   }
 }
 /* What an icon button does, in the browser's top layer. */

@@ -119,6 +119,7 @@ hr.separator {
   :is(.ib, .send)[aria-label]::before {
     content: attr(aria-label);
     position: fixed;
+    inset: auto;
     z-index: 40;
     position-anchor: --named;
     position-area: block-end;

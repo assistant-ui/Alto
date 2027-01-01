@@ -68,13 +68,6 @@
   flex-direction: column;
   height: auto;
 }
-/* The zoom buttons stack, so their touch targets split the 2px gap vertically. */
-.map-controls .ib:has(~ .ib)::after {
-  inset-block-end: -1px;
-}
-.map-controls .ib ~ .ib::after {
-  inset-block-start: -1px;
-}
 /* The compass folds away when the map faces north, with the gap under it. */
 .map-controls > .fold:not([data-open]) {
   margin-bottom: -8px;

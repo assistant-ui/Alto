@@ -26,7 +26,7 @@ function sharesLocks(): boolean {
   return !!above?.length && [...above].every((origin) => origin === location.origin);
 }
 
-/** How long the first address is waited for: one an embed just left (React mounts twice) is free in a moment. */
+/** How long the first address is waited for while somebody has it: one an embed just left, in this page or the one before it, is free in a moment. */
 const LEFT_MS = 200;
 
 /**
@@ -38,7 +38,17 @@ export async function claimSealed(label: string): Promise<{ label: string; free:
   if (!navigator.locks) throw new EmbedError("network-not-limited", "This page can't keep two copies of an app apart (it has no Web Locks), so the app isn't opened.");
   if (!sharesLocks()) throw new EmbedError("framed", "This page is in a frame of another site, where unstable_network can't keep two copies of an app apart, so the app isn't opened. Open this page by itself.");
   for (let nth = 0; nth < MOST; nth++) {
-    const free = await take(lockName(label, nth), nth ? { ifAvailable: true } : { signal: AbortSignal.timeout(LEFT_MS) });
+    const name = lockName(label, nth);
+    // The browser's own word first, with no clock on it. Even for an address nobody has, it can take a second right after the browser's start, and
+    // a page loaded ahead (prerendered) gets it only once it is shown. At the next address the app would open as if all it stored was gone.
+    let free = await take(name, { ifAvailable: true });
+    if (!free && !nth) {
+      // The wait ends with the answer to a question asked LEFT_MS from now: answers come in order, so a lock given by then is here first.
+      const over = new AbortController();
+      const stop = () => over.abort();
+      setTimeout(() => void navigator.locks.query().then(stop, stop), LEFT_MS);
+      free = await take(name, { signal: over.signal });
+    }
     if (free) return { label: sealedLabel(label, nth), free };
   }
   throw new EmbedError("too-many", `This site has ${MOST} copies of this app open already, in all its tabs together, and unstable_network keeps each apart. One more opens once one of them is closed.`);

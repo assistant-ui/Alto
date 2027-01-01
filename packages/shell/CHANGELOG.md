@@ -12,6 +12,11 @@ Versions up to 0.0.10 were published as `@alto-os/host`. Those below 0.0.1 (0.0.
   seconds, until the site's data was cleared. A later visit that can't check the browser, offline for example, now gets
   `network-not-checked`. And an app can no longer reach other servers through a service worker that it registers itself.
   All of this is in Alto's sandbox and needs no new version.
+- With `unstable_network: "none"`, an app no longer opens empty now and then, as if everything the person did in it was gone.
+  When the browser was slow to say that no other copy was open, the app got the storage of a second copy, and the next visit
+  had the old data again. That happened on a busy device, for example right after the browser was started, and each time in a
+  page that Chrome had loaded ahead (prerendering). What someone did in such an empty app stays in the second copy's storage.
+  It can still happen when a page loaded ahead replaces one that has the app open and is busy for over 0.2 seconds as it goes.
 
 ## 0.0.17
 
