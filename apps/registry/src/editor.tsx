@@ -115,14 +115,15 @@ export function Editor({ component: opened, icon, components, commands, once, co
     others(both.draft, true);
     return both;
   };
+  const [saving, setSaving] = useState(false);
   /** A remove was refused for what somebody else saved: that is shown once it is here, so another press removes what was seen. */
   const [stays, setStays] = useState(false);
+  // With nothing unsaved here, what somebody else saves shows as it comes. Not under the question to remove: they haven't seen it.
   useEffect(() => {
-    if (!stays || !now || now.version === base.version) return;
+    if (!now || now.version <= base.version || (!stays && (dirty || saving || asking))) return;
     setStays(false);
     if (takeIn(now).clash) say({ text: "Somebody else changed the same lines, so it stays", detail: "Yours are kept here. Look it over before you save.", problem: true });
-  }, [stays, now, base]);
-  const [saving, setSaving] = useState(false);
+  }, [stays, now, base, dirty, saving, asking]);
   // Somebody removed it: what is here stays, and is a new one's from now on. Not while a save or a remove from here is out.
   const gone = !!component && !now && !saving;
   useEffect(() => {
