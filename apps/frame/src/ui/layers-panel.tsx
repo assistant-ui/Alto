@@ -150,9 +150,9 @@ export function LayersPanel() {
                   dragged.current = [];
                   setDrop(null);
                 }}
-                className={`group relative flex h-7 cursor-default items-center gap-1 pr-1 text-[12px] outline-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-mark ${
+                className={`group relative flex h-7 cursor-default items-center gap-1 pr-1 text-[12px] focus-visible:-outline-offset-2 ${
                   selected ? "bg-mark-soft" : "hover:bg-hover"
-                } ${zone === "into" ? "outline-2 -outline-offset-2 outline-solid outline-mark" : ""} ${node.visible ? "" : "text-dim"}`}
+                } ${zone === "into" ? "outline-2 -outline-offset-2 outline-mark" : ""} ${node.visible ? "" : "text-dim"}`}
                 style={{ paddingLeft: 4 + depth * 12 }}
               >
                 {zone === "above" && <span className="absolute inset-x-0 top-0 h-0.5 bg-mark" />}

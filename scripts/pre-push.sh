@@ -163,6 +163,11 @@ while read -r _ local_sha remote_ref remote_sha; do
   # The kit's tokens and toasts as the shell shares them: named, never pasted as values; every toast class in
   # toasts.css; both dark blocks of shared.css alike.
   node scripts/checks/check-kit-tokens.mjs || status=1
+  # No outline beside outline-none in one class list: outline-none sets the style that outline-2 and the like read, also
+  # behind focus-visible:, so none is ever drawn, and the keyboard's focus doesn't show.
+  raw=$(search -nE "(^|[[:space:]\"'\`])outline-none([[:space:]\"'\`]|$)" 'apps/*.tsx' 'packages/*.tsx' 'workers/*.tsx') || status=1
+  raw=$(printf '%s\n' "$raw" | grep -E "[[:space:]\"'\`:]outline(-[0-9]+)?([[:space:]\"'\`]|$)" | grep -vE 'outline-(solid|dashed|dotted|double)')
+  refuse_matches "$raw" "pre-push: outline-none keeps the outline beside it from being drawn; take one of them out:"
   # No Tailwind utility written against a template's ${…} or after its }: Tailwind never makes one it can't read as a word.
   node scripts/checks/check-class-words.mjs || status=1
   # Every app the catalog lists, and those the App Store doesn't show (unlisted-apps.ts), still parses as a DID: an app whose DID
