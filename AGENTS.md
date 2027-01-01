@@ -10,7 +10,7 @@
 - No tests in the repo (Simon, AUI-852): write a test locally to check your work if it helps, but never commit it. Review and telemetry catch what's left.
 - A breaking change moves its callers in the same change.
 - Eventual correctness: Async review of code changes and prod telemetry flag problems. Bugs, mistakes, build errors, type errors get filed as GitHub issues and agents fix the issues forward.
-- One-way doors (public API, data people own, npm releases other than 0.0.x patches) wait for a person. Everything else ships.
+- One-way doors (a public API many people already use, data people own, npm releases other than 0.0.x patches) wait for a person. Everything else ships; a new API ships first as highly experimental and is corrected afterwards.
 - If the person you work for is a code owner of everything you changed (`.github/CODEOWNERS`), push to main with `pnpm land`. Otherwise open a PR.
 
 ## Notes for coding agents
