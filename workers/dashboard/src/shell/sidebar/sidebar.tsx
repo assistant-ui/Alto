@@ -1,4 +1,4 @@
-import { Suspense, lazy, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { Suspense, lazy, useEffect, useRef, useState, useSyncExternalStore, type CSSProperties } from "react";
 import { LazyPart } from "../../components/error-boundary";
 import { UnderPanel, useIsMobile } from "../../components/panels";
 import { AltoFace } from "../../components/alto-face";
@@ -96,7 +96,7 @@ export function ChatPanel(props: Parameters<typeof ChatPane>[0]) {
     </LazyPart>
   );
 }
-function ChatPane({ sidebar, appUnder, tab }: { sidebar: ReturnType<typeof useSidebar>; /** An app is under the floating panel. */ appUnder: boolean; /** The tab in front, for the assistant. */ tab: string | undefined }) {
+function ChatPane({ sidebar, atEnd, appUnder, tab }: { sidebar: ReturnType<typeof useSidebar>; /** What the floating panel keeps clear of (--beside). */ atEnd: CSSProperties; /** An app is under the floating panel. */ appUnder: boolean; /** The tab in front, for the assistant. */ tab: string | undefined }) {
   const { open, panel, setPanel, popup, phone, byPress, width, setWidth, close, dock } = sidebar;
   useEffect(() => {
     if (!open) byPress.current = false;
@@ -126,7 +126,8 @@ function ChatPane({ sidebar, appUnder, tab }: { sidebar: ReturnType<typeof useSi
         // over it is clear (AssistantPanel's `glass`). Its 520px is cut to what fits
         // under the header.
         <div
-          className="chat-float fixed right-[calc(var(--beside)_+_var(--more)_+_max(4px,var(--safe-right)))] bottom-[calc(62px_+_var(--safe-bottom))] z-30 flex flex-col w-[min(380px,calc(100vw_-_32px))] h-130 max-h-[calc(100dvh_-_var(--header-h)_-_100px_-_var(--safe-bottom))] overflow-hidden border border-[color-mix(in_srgb,var(--border)_70%,transparent)] rounded-xl bg-[color-mix(in_srgb,var(--bg)_58%,transparent)] [-webkit-backdrop-filter:blur(28px)_saturate(1.8)] [backdrop-filter:blur(28px)_saturate(1.8)] [box-shadow:0_8px_28px_rgb(0_0_0_/_0.12)] [animation:chat-float-in_150ms_ease-out] motion-safe:[transition:right_300ms_var(--kit-ease)] [.shell[data-sizing=drag]_&]:[transition:none] max-desk:right-4 max-desk:max-h-[calc(100dvh_-_var(--header-h)_-_200px)] motion-reduce:[animation:none]!"
+          className="chat-float fixed right-[calc(var(--beside)_+_max(4px,var(--safe-right)))] bottom-[calc(62px_+_var(--safe-bottom))] z-30 flex flex-col w-[min(380px,calc(100vw_-_32px))] h-130 max-h-[calc(100dvh_-_var(--header-h)_-_100px_-_var(--safe-bottom))] overflow-hidden border border-[color-mix(in_srgb,var(--border)_70%,transparent)] rounded-xl bg-[color-mix(in_srgb,var(--bg)_58%,transparent)] [-webkit-backdrop-filter:blur(28px)_saturate(1.8)] [backdrop-filter:blur(28px)_saturate(1.8)] [box-shadow:0_8px_28px_rgb(0_0_0_/_0.12)] [animation:chat-float-in_150ms_ease-out] motion-safe:[transition:right_300ms_var(--kit-ease)] [.shell[data-sizing=drag]_&]:[transition:none] max-desk:right-4 max-desk:max-h-[calc(100dvh_-_var(--header-h)_-_200px)] motion-reduce:[animation:none]!"
+          style={atEnd}
           role="dialog"
           aria-label={label}
           ref={setSlot}

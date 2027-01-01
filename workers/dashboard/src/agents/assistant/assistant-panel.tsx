@@ -53,9 +53,9 @@ function follow(slot: HTMLElement, layer: HTMLElement): () => void {
   const sizes = new ResizeObserver(place);
   sizes.observe(slot);
   sizes.observe(document.documentElement);
-  // And the shell's: a panel that opens beside the page moves the floating one over (layout.tsx --beside), at its own size.
+  // And where it is put: a panel that opens beside the page moves the floating one over (layout.tsx --beside), at its own size.
   const moves = new MutationObserver(come);
-  moves.observe(slot.closest(".shell")!, { attributeFilter: ["style"] });
+  moves.observe(slot, { attributeFilter: ["style"] });
   return () => {
     moves.disconnect();
     slot.removeEventListener("transitionrun", come);

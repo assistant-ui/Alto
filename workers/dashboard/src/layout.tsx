@@ -446,6 +446,8 @@ export function Layout() {
   const [pageBeside, setPageBeside] = useState<PanePanels>({ taken: 0, sheet: false });
   const besidePage = useMemo(() => (place && !allTabs ? { place, tell: setPageBeside } : undefined), [place, allTabs]);
   const onPane = !!active && isPagePane(active) && !side && !panePanels.frame;
+  /** The room the page's panels and More take at its end, which the assistant in the corner and its floating panel keep clear of. Theirs alone (--beside): on .shell, each pixel of a drag would have everything in it styled again. */
+  const atEnd = { "--beside": `${(onPane ? panePanels.taken : pageBeside.taken) + (more.open && !sidebar.phone ? moreWidth + 16 : 0)}px` } as CSSProperties;
   /** An app is under the chat's floating panel, and under what the shell says: the one in front, beside it, or a draft's page or an app `alto dev` serves, which have no tab. */
   const appUnder = (inApp && !onPane) || location.pathname.startsWith("/dev/");
   // With the sidebar shut, the window's first buttons (.nav-bar) are over the page while the header is put away, where Customize is at the other end. An app has its own bar there, so over one they come and go with the header.
@@ -488,7 +490,7 @@ export function Layout() {
   return (
     <AddMenu value={add.acts}>
     <NavOpen value={nav.open || nav.peek || nav.sheet}>
-    <div style={{ "--bar-h": barH, "--header-h": barHides ? "0px" : barH, "--nav-room": navOnPage ? `${navRoom}px` : "0px", "--beside": `${onPane ? panePanels.taken : pageBeside.taken}px`, "--more": `${more.open && !sidebar.phone ? moreWidth + 16 : 0}px` } as CSSProperties} className={`shell fixed top-[var(--vv-top,0px)] left-0 right-0 h-[var(--vv-height,100dvh)] flex flex-col overflow-hidden bg-background [--bar-surface:var(--kit-surface)] [--bar-shadow:var(--kit-shadow-pill)] [--bar-icon:var(--kit-icon)] [--bar-hover:var(--kit-hover)] [--bar-press:var(--kit-press)] data-sizing:[&_iframe]:pointer-events-none ${barPeek === "in" ? "[&_iframe]:pointer-events-none" : ""} ${inApp ? " in-app" : ""}`}>
+    <div style={{ "--bar-h": barH, "--header-h": barHides ? "0px" : barH, "--nav-room": navOnPage ? `${navRoom}px` : "0px" } as CSSProperties} className={`shell fixed top-[var(--vv-top,0px)] left-0 right-0 h-[var(--vv-height,100dvh)] flex flex-col overflow-hidden bg-background [--bar-surface:var(--kit-surface)] [--bar-shadow:var(--kit-shadow-pill)] [--bar-icon:var(--kit-icon)] [--bar-hover:var(--kit-hover)] [--bar-press:var(--kit-press)] data-sizing:[&_iframe]:pointer-events-none ${barPeek === "in" ? "[&_iframe]:pointer-events-none" : ""} ${inApp ? " in-app" : ""}`}>
         {/* The sidebar that goes places is the window's start, from its top to its foot. The header is the top of what is beside it, over the page and the panels that open at its end, the assistant's last. */}
         {/* Behind Home, a new tab's page and an app's start page, the whole window: the panels beside the page are over it too. */}
         {(onHome || (active && isPagePane(active) && !panePanels.frame)) && <Wallpaper />}
@@ -669,11 +671,11 @@ export function Layout() {
           <NavPanel nav={nav} search={searchButton} onHome={onHome} onNew={newTab} onPage={goPage} />
         </LazyPart>
         <div className="contents" inert={nav.sheet}>
-          <ChatPanel sidebar={sidebar} appUnder={appUnder} tab={active ?? draftAt(location.pathname) ?? page} />
+          <ChatPanel sidebar={sidebar} atEnd={atEnd} appUnder={appUnder} tab={active ?? draftAt(location.pathname) ?? page} />
         </div>
       {/* The assistant in the bottom right corner of the shell's own pages, a new tab's and a start page among them, Alto's eyes or the app's icon, as high as the person's pill, which opens the app in its small panel over it. Not over an open app, nor while the panel is docked. */}
       {(!inApp || onPane) && !thisMac && !sidebar.panel && !allTabs && !(sidebar.phone && moreSheet) && !pageBeside.sheet && !(onPane && panePanels.sheet) && (
-        <div className="chat-face fixed flex right-[calc(16px_+_var(--beside)_+_var(--more))] motion-safe:[transition:right_300ms_var(--kit-ease)] [.shell[data-sizing=drag]_&]:[transition:none] bottom-[calc(18px_+_var(--safe-bottom))] z-30" inert={nav.sheet}>
+        <div className="chat-face fixed flex right-[calc(16px_+_var(--beside))] motion-safe:[transition:right_300ms_var(--kit-ease)] [.shell[data-sizing=drag]_&]:[transition:none] bottom-[calc(18px_+_var(--safe-bottom))] z-30" style={atEnd} inert={nav.sheet}>
           {/* Beside it: over it is the panel. */}
           <Tooltip
             side="left"
