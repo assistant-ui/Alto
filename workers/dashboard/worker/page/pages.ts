@@ -94,7 +94,7 @@ export async function shellFile(request: Request, env: Env, ctx: Ctx): Promise<R
     const res = await appFile(request, env);
     if (!(res.headers.get("Content-Type") ?? "").startsWith("text/html")) return res;
   }
-  // A browser whose sign-in passed all below, not long ago (PASSED_COOKIE): the page and its scripts go out at once, and
+  // A browser whose sign-in passed all below before (PASSED_COOKIE): the page and its scripts go out at once, and
   // the page has it all looked at again (arrived). A guest gets the same ones, and every call to the cloud is checked by itself.
   // Not a link to a cloud file: signed out by now, they get the gate's page there.
   if (read && !membersOnly(env) && signInReady(env) && passed(request) && hasTokenCookie(request, names(request, env)) && !(isPageLoad(request) && sharedFilePage(request, env))) {
