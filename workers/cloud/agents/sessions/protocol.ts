@@ -510,6 +510,7 @@ export async function textUpTo(res: Response, max: number, signal?: AbortSignal)
   let text = "";
   // Cancelled, a read that waits says it is done: the signal tells that from an end.
   const stop = () => void reader.cancel().catch(() => {});
+  if (signal?.aborted) stop();
   signal?.addEventListener("abort", stop, { once: true });
   for (let n = 0; ; ) {
     signal?.throwIfAborted();
@@ -595,6 +596,17 @@ export function sseStream(onGone: () => void) {
   };
 }
 
+/** The MCP message in `text` when it calls a tool and wants an answer. */
+export function toolCallOf(text: string | null): { id: string | number; params?: { _meta?: { progressToken?: unknown } } } | undefined {
+  try {
+    const call = JSON.parse(text ?? "null") as { id?: unknown; method?: unknown; params?: { _meta?: { progressToken?: unknown } } } | null;
+    if (call?.method === "tools/call" && (typeof call.id === "string" || typeof call.id === "number")) return { id: call.id, params: call.params };
+  } catch {
+    // No message: what it is sent to says so.
+  }
+  return undefined;
+}
+
 /** How long a tool call's answer is waited for before it goes on as a stream, and how often that says it still is. */
 const WAITING_MS = 10_000;
 
@@ -606,13 +618,8 @@ const WAITING_MS = 10_000;
  * through (`lost` hears the error). Any other message's answer is passed on as it is.
  */
 export async function heldAnswer(message: string | null, accept: string | null, answer: Promise<Response>, lost: (e: unknown) => void): Promise<Response> {
-  let call: { id?: unknown; method?: unknown; params?: { _meta?: { progressToken?: unknown } } } | null = null;
-  try {
-    call = JSON.parse(message ?? "null");
-  } catch {
-    // No message: `answer` says so.
-  }
-  if (call?.method !== "tools/call" || (typeof call.id !== "string" && typeof call.id !== "number")) return answer;
+  const call = toolCallOf(message);
+  if (!call) return answer;
   const unanswered = { jsonrpc: "2.0", id: call.id, result: { content: [{ type: "text", text: noAnswer("POST").message }], isError: true } };
   const whole = answer
     .then(async (res) => ({ text: await res.text(), status: res.status, headers: res.headers }))

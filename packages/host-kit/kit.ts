@@ -153,7 +153,8 @@ export { BUILD_CHANGED, SCREEN_ONLY, screenRefusal, screenRoute } from "../proto
 // Kit 96: a caller that only reads, or calls no connection's tool, is held to it (SessionCaller.only).
 export * from "../../workers/cloud/for-hosts/sessions";
 // Kit 95: a file's own tool calls, for a host agents call directly: how long one may run, and its answer kept alive.
-export { heldAnswer, rpcAnswerOf } from "../../workers/cloud/agents/sessions/protocol";
+// Kit 97: textUpTo and toolCallOf. Look there before writing a helper in altod for what the cloud does too.
+export { heldAnswer, rpcAnswerOf, textUpTo, toolCallOf } from "../../workers/cloud/agents/sessions/protocol";
 export { AGENT_CALL_MS, MAX_ANSWER } from "../../workers/cloud/integrations/connections/connections";
 
 /** The web shim apps run on (ALTO_SANDBOXES' default): `{key}` is an app's label. */
@@ -163,7 +164,7 @@ export const APP_SANDBOXES = ["https://{key}.apps.auiusercontent.com"] as const;
  * Bumped when the kit's API or wire changes; a host may check it. "Kit N:" in a comment is the version whose code brought
  * what it describes (git log -S on that code), not the one that first wrote it down.
  */
-export const KIT_VERSION = 96;
+export const KIT_VERSION = 97;
 
 /**
  * The cloud's deploy checks, plus one of a host's own: it refuses an app whose backend may reach any public host

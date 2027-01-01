@@ -961,6 +961,10 @@ export declare const MAX_ANSWER: number;
  * `lost` the error.
  */
 export declare function heldAnswer(message: string | null, accept: string | null, answer: Promise<Response>, lost: (e: unknown) => void): Promise<Response>;
+/** Kit 97: an answer's text of at most `max` bytes, undefined past that. Throws once `signal` aborts. Either cancels the answer. */
+export declare function textUpTo(res: Response, max: number, signal?: AbortSignal): Promise<string | undefined>;
+/** Kit 97: the MCP message in `text` when it calls a tool and wants an answer. */
+export declare function toolCallOf(text: string | null): { id: string | number; params?: { _meta?: { progressToken?: unknown } } } | undefined;
 /** Kit 95: the JSON-RPC answer with `id` in an MCP server's response body, JSON or an event stream. */
 export declare function rpcAnswerOf(text: string, contentType: string | null, id: number | string): { result?: unknown; error?: { code?: number; message?: string } } | undefined;
 

@@ -80,33 +80,6 @@ export function boxRequests(maxBoxes: number, callFile: (id: string, request: Re
   return { toApp, fromBoxes };
 }
 
-/** An answer's text, of at most `max` bytes and until `signal` aborts: past either it throws, and the box sends no more. */
-export async function textWithin(res: Response, max: number, signal: AbortSignal): Promise<string> {
-  const reader = res.body?.getReader();
-  if (!reader) return "";
-  const stop = () => void reader.cancel(signal.reason).catch(() => {});
-  signal.addEventListener("abort", stop, { once: true });
-  const decoder = new TextDecoder();
-  let text = "";
-  let size = 0;
-  try {
-    for (;;) {
-      signal.throwIfAborted();
-      const { done, value } = await reader.read();
-      signal.throwIfAborted();
-      if (done) return text + decoder.decode();
-      size += value.byteLength;
-      if (size > max) throw new Error(`the answer was over ${max / 1024 / 1024} MB`);
-      text += decoder.decode(value, { stream: true });
-    }
-  } catch (e) {
-    void reader.cancel(e).catch(() => {});
-    throw e;
-  } finally {
-    signal.removeEventListener("abort", stop);
-  }
-}
-
 /**
  * The app's answer to a `method` call, while the sign-in or app token the call came with lasts (`altod revoke` or
  * `passwd`, from any process, or the token's expiry). Ended by now, a read gets the refusal. Any other call may have

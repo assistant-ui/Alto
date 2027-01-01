@@ -9,7 +9,7 @@ import { SandboxError } from "@assistant-ui/pinboard/sandbox";
 import { Hono } from "hono";
 import { createAlone } from "./alone.ts";
 import { createAgents, signInEnded } from "./agents.ts";
-import { boxRequests, INTERNAL, SIGN_IN_ENDED, textWithin, whileValid, type Caller } from "./box-requests.ts";
+import { boxRequests, INTERNAL, SIGN_IN_ENDED, whileValid, type Caller } from "./box-requests.ts";
 import { buildName, bundleForDownload, keepBundle, keptBuild, runnableBuild } from "./bundles.ts";
 import { altodCommand } from "./commands.ts";
 import { withPlainCookies } from "./cookies.ts";
@@ -53,6 +53,8 @@ import {
   readErrorReports,
   rpcAnswerOf,
   shellOnlyCall,
+  textUpTo,
+  toolCallOf,
   withAppCors,
   type DbatClaims,
 } from "./kit.ts";
@@ -95,15 +97,6 @@ const REPORTS_BYTES = 256 * 1024;
 const WAKES_AT_ONCE = 4;
 const USER_ID = /^[A-Za-z0-9._:-]{1,128}$/;
 const CLASS_RE = /^[A-Z][A-Za-z0-9_]{0,63}$/;
-/** The id of an MCP message that calls a tool, or undefined for any other. */
-function toolCallOf(message: string): { id: string | number } | undefined {
-  try {
-    const { method, id } = (JSON.parse(message) ?? {}) as { method?: unknown; id?: unknown };
-    return method === "tools/call" && (typeof id === "string" || typeof id === "number") ? { id } : undefined;
-  } catch {
-    return undefined;
-  }
-}
 /** Where kept builds are, each at <hash>.wbn. */
 const BUNDLES = "/apps/";
 /** The door for an app's own calls, with its app token (the spec: `/api/cloud/app/v1/…` on every host). */
@@ -666,7 +659,11 @@ async function startAltod(options: StartOptions, startup: AsyncDisposableStack) 
     let held = false;
     let begun: Response | undefined;
     const whole = send(again, { ...by, callMs }).then(async (res) => {
-      if (held) return Response.json(rpcAnswerOf(await textWithin(res, MAX_ANSWER, over.signal), res.headers.get("content-type"), call.id) ?? null);
+      if (held) {
+        const text = await textUpTo(res, MAX_ANSWER, over.signal);
+        if (text === undefined) throw new Error(`the answer was over ${MAX_ANSWER / 1024 / 1024} MB`);
+        return Response.json(rpcAnswerOf(text, res.headers.get("content-type"), call.id) ?? null);
+      }
       begun = res;
       return new Response();
     });
