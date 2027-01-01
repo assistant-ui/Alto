@@ -25,7 +25,9 @@ An app can learn your name, picture and handle when you add it or interact with 
 
 **Before you start, use a separate browser profile.** Other people who use the same profile can see work you keep on this device.
 
-Signing out clears the chats that Pages, Design, Baseline and Registry kept here [from before](../02-projects/02-pages-comments.md#ask-alto-to-edit-the-page), even if you closed those apps earlier, and also what they kept under another host’s sign-in. Leave Alto open for a moment after you sign out so it can finish. If you close it right away, or an app can’t be reached, Alto clears the rest the next time it opens in this browser. Someone who signs in with a different account won’t see them.
+Pages, Design, Registry, Baseline and Images have [assistants of their own](../03-ai-and-agents/01-ask-alto.md#which-assistant-am-i-using). Their chats and unsent drafts stay in this browser for each file. They don’t appear in Chat or on your other devices.
+
+Signing out clears the chats and drafts these apps kept here while you were signed in, even if you closed the apps earlier. It also clears what they kept under another host’s sign-in. Leave Alto open for a moment after you sign out so it can finish. If you close it right away, or an app can’t be reached, Alto clears the rest the next time it opens in this browser. Someone who signs in with a different account won’t see them. Conversations in Chat stay in your account.
 
 If your sign-in ends without you signing out, because it ran out or you ended the session from another device, nothing is cleared at that moment. The clean-up happens when an Alto page next opens in that browser. Copies of files go at once. What you wrote and didn’t send stays for a day, so it’s still there if you sign in again in that browser, and is removed after that. It goes sooner if someone else signs out in that browser or opens the same app there.
 

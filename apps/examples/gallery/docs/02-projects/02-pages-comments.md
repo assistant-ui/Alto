@@ -22,9 +22,9 @@ Once you’ve agreed on an entrance, update the sentence. Choose **Resolve** in 
 
 ## Ask Alto to edit the page
 
-Choose **Ask Alto**, the eyes at the bottom right of the page, or press **⌘.** on Mac or **Ctrl+.** elsewhere. On a phone, choose the face beside **+** in Alto’s top bar. [Alto’s assistant](../03-ai-and-agents/01-ask-alto.md) opens beside the page. If you own the page or can edit it, try *Change the title to Saturday walk in the rain.*
+When [Chat can work in the open file](../03-ai-and-agents/01-ask-alto.md#work-in-the-open-file), choose **Ask Alto**, the eyes at the bottom right of the page, or press **⌘.** on Mac or **Ctrl+.** elsewhere. On a phone, choose the face beside **+** in Alto’s top bar. If you own the page or can edit it, try *Change the title to Saturday walk in the rain.*
 
-The first time, Alto asks whether the assistant may work in this file. Choose **This file** to allow it, or **Not now** to leave the page alone. After that it can make changes straight away, and coauthors see them. Alto asks again before it takes away much of what is written. Viewers can ask questions but can’t make edits.
+The first time, Alto asks whether Chat may work in this file. Choose **This file** to allow it, or **Not now** to leave the page alone. After that it can make changes straight away, and coauthors see them. Alto asks again before it takes away much of what is written. Viewers can ask questions but can’t make edits.
 
 Select some words to show what you mean by *this*. A question changes nothing.
 
@@ -32,9 +32,11 @@ Choose **Undo** under a marked change to take back the last answer's edits. If s
 
 **Before you send**, check the comments too. Even if you select just one line, your [AI provider](../03-ai-and-agents/03-ai-and-voice.md) can receive the whole page, including code files and other people’s comments and replies. Resolving a thread leaves it available to the assistant.
 
-Your provider bills you. The conversation stays in your account, with what the assistant read, until you [delete it](../03-ai-and-agents/01-ask-alto.md#stop-a-reply-or-delete-a-conversation). Sharing a page doesn’t include the conversation.
+Your provider bills you. A conversation with Chat stays in your account, with what Chat read, until you [delete it](../03-ai-and-agents/01-ask-alto.md#stop-a-reply-or-delete-a-conversation). Sharing a page doesn’t include the conversation.
 
-**Chats from before.** Pages used to have an assistant of its own, whose chats stayed in your browser. If this browser still has some, choose **Download earlier chats** at the top of the page to keep them as a text file.
+**Ask Pages** opens Pages’ own assistant when Chat isn’t ready to work in this file. Its chats for this page stay [in this browser](../04-help/02-your-data.md#leave-a-shared-computer). To stop its AI calls, open [Settings → App permissions](../03-ai-and-agents/02-app-permissions.md#change-your-answer), find **Pages** and choose **Turn off** beside **AI**. Chat has its own permission.
+
+When Chat is ready, look for **Download earlier chats** at the top of the page. It appears if this browser still has chats or unsent text from **Ask Pages**. Choose it to save them as a text file.
 
 ## Save a copy of the writing
 

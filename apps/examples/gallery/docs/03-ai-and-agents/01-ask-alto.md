@@ -35,17 +35,13 @@ Chat works out from your words what to do. There is nothing to pick first.
 
 ## Work in the open file
 
-In [Pages](../02-projects/02-pages-comments.md#ask-alto-to-edit-the-page), Design, Baseline and Registry, Chat can work in the file you have open. Ask about it, or say what to write or change there.
+In [Pages](../02-projects/02-pages-comments.md#ask-alto-to-edit-the-page), Design, Baseline and Registry, Chat can work in the file you have open. You need to be signed in, with Chat as your assistant and work in files enabled for your account. Ask about the file, or say what to write or change there.
 
 The first time, Alto asks you. **This file** allows it in this one, **Always in Pages** in all your files of that app that nobody else can open, and **Not now** leaves the file alone. Alto asks about a shared file by itself. Chat can do there what you can: where you can only view, it only reads. Alto asks again before Chat takes away much of what is written, and before a conversation that read one file goes on to another.
 
 To take a yes back, open **Settings → App permissions**. What Chat already read stays in the conversation until you delete it.
 
-Chat needs you signed in.
-
-Baseline has an assistant of its own beside Chat. There, use **Options → Permissions** to choose when it asks before a change. **Full access** chosen while signed out applies only to that page. It won’t carry over to someone who signs in later.
-
-If the assistant reads a file but stops without answering, you’ll see “The model ended without an answer.” Choose **Go on** to keep the steps it took and ask it to continue. **Try again** starts the answer over and can repeat earlier changes.
+If Chat reads a file but stops without answering, you’ll see “The model ended without an answer.” Choose **Go on** to keep the steps it took and ask it to continue. **Try again** starts the answer over and can repeat earlier changes.
 
 ## Stop a reply or delete a conversation
 
@@ -55,13 +51,21 @@ Each conversation in the list has a menu, **More**, and an open one has the same
 
 To delete a conversation, choose **Delete** and read the confirmation. The conversation goes away across devices. A draft you made in it stays in **Library**.
 
-To change which app opens with the eyes or the face, use **Settings → Roles → Assistant**. Check what the new assistant can see before switching.
+To change which app opens with the keyboard shortcut or the face in Alto’s top bar, use **Settings → Roles → Assistant**. Check what the new assistant can see before switching.
 
 ## Which assistant am I using?
+
+In **Pages**, **Design** and **Registry**, the eyes say **Ask Alto** when Chat is ready to [work in the open file](#work-in-the-open-file). Otherwise they open the app’s own assistant, such as **Ask Pages**. If it’s already answering when Chat becomes ready, it finishes first.
+
+Baseline has an assistant of its own beside Chat. There, use **Options → Permissions** to choose when it asks before a change. **Full access** chosen while signed out applies only to that page. It won’t carry over to someone who signs in later.
+
+**Images** shows **Ask Images** when you have a picture open and aren’t cropping it.
+
+Each app’s own assistant keeps its chats for that file in this browser. [Signing out](../04-help/02-your-data.md#leave-a-shared-computer) clears the chats it kept for your account. Conversations with Chat stay in your account.
 
 | Where you started | Who bills you | How to stop it |
 | --- | --- | --- |
 | Chat in Alto | Your API provider. [Alto’s limits](03-ai-and-voice.md#control-spending) apply only with the built-in service. | In [App permissions](02-app-permissions.md#change-your-answer), turn off AI for Chat. |
-| The assistant in Images | Your AI provider | Turn off **AI** for **Images** in **App permissions**. Chat keeps its own permission. |
+| The app’s own assistant in Pages, Design, Registry, Baseline or Images | Your AI provider | In **Settings → App permissions**, find that app and choose **Turn off** beside **AI**. Chat has its own permission. |
 | [Your own assistant on one file](06-connect-an-agent.md) | Your assistant’s plan, outside Alto’s limits | In **Share → Connected agents**, [revoke access](06-connect-an-agent.md#revoke-access). |
 | [A coding agent on your Mac](05-agents.md) | Your coding agent’s plan, outside Alto’s limits | In the session, use [More → End session…](05-agents.md#stop-work). |
