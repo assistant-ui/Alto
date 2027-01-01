@@ -13,7 +13,7 @@ import { MoveNotes } from "alto-ui/move-notes";
 import { ArrowUpRight, GitPullRequest, Trash2 } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
-import { ALTO_TOKEN, isUnavailable, routeGithubThroughAlto } from "./github";
+import { aborted, ALTO_TOKEN, isUnavailable, routeGithubThroughAlto } from "./github";
 import { MOVE_WORDS, moveOf, newer, openStore, sameRef, type Saved, type Store } from "./store";
 import { fetchPr, parsePrRef, type PrRef } from "../vendor/src/github";
 import { Markdown } from "../vendor/web/src/markdown";
@@ -180,7 +180,7 @@ function App({ store }: { store: Store }) {
     const { signal } = controller;
     const log = (line: string) => setLog((prev) => [...prev, line]);
     // Through Alto's GitHub alone. With none to offer, Connect GitHub shows (and Alto's own notice).
-    const read = async () => {
+    const readPr = async () => {
       try {
         return await fetchPr(ref, ALTO_TOKEN, signal);
       } catch (e) {
@@ -191,12 +191,25 @@ function App({ store }: { store: Store }) {
       }
     };
     try {
+      // The list isn't read yet: a summary that is there opens, and isn't paid for again.
+      if (!read && !again) {
+        log("Reading your summaries…");
+        const list = await Promise.race([store.summaries(), aborted(signal)]).catch((e: unknown) => {
+          throw new Error(`${name} wasn't summarized, as your summaries couldn't be read: ${errorText(e)}`);
+        });
+        heard(list);
+        const found = list.find((s) => sameRef(s.ref, name));
+        if (found) {
+          setShown(found);
+          return;
+        }
+      }
       // Start all three on submit. Only the first bash command has to wait for the interpreter.
       log(`Reading ${name} from GitHub…`);
       const shell = import("just-bash");
       // A missing interpreter would turn every command into another failed tool result for the model.
       void shell.catch(() => controller.abort(new Error("Couldn't finish loading. Check your connection and try again.")));
-      const [pr, { runAgent }] = await Promise.all([read(), import("./agent")]);
+      const [pr, { runAgent }] = await Promise.all([readPr(), import("./agent")]);
       signal.throwIfAborted();
       if (!pr) return;
       log(`Read ${Object.keys(pr.files).length} files. Claude is exploring the PR.`);
