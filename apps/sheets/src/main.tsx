@@ -364,6 +364,8 @@ function Sheet({ worker }: { worker: LiveWorker }) {
   const [read, setRead] = useState<string>();
   /** Whether row 1 names the columns, so a sort of the whole table leaves it there. */
   const [header, setHeader] = useState(true);
+  /** Whether a sort leaves what it takes for totals: each time the menu opens, yes. */
+  const [leave, setLeave] = useState(true);
   const [resizing, setResizing] = useState<{ c: number; w: number }>();
   const [view, setView] = useState({ top: 0, height: 800 });
   const scroller = useRef<HTMLDivElement>(null);
@@ -758,7 +760,7 @@ function Sheet({ worker }: { worker: LiveWorker }) {
 
   function sort(descending: boolean) {
     if (hold({ do: "sort", descending }, true) || !commit()) return;
-    const g = sortArea(cells, sel, active.c, header)?.g;
+    const g = sortArea(cells, sel, active.c, header, leave)?.g;
     if (!g || !canEdit || !Object.keys(sorting(cells, g, active.c, descending)).length) return;
     track(sendSort(g, active.c, descending));
   }
@@ -1410,14 +1412,17 @@ function Sheet({ worker }: { worker: LiveWorker }) {
                 width={228}
                 align="end"
                 refocus={gridFocus}
-                onOpenChange={opens("sort")}
+                onOpenChange={(open) => {
+                  opens("sort")(open);
+                  if (open) setLeave(true);
+                }}
                 trigger={
                   <button type="button" className="ib" aria-label="Sort">
                     <Icon name={SortByDown02Icon} />
                   </button>
                 }
               >
-                <SortItems cells={cells} sel={sel} col={active.c} header={header} onSort={sort} />
+                <SortItems cells={cells} sel={sel} col={active.c} header={header} leave={leave} setLeave={setLeave} onSort={sort} />
                 {!picksRows(sel) && (
                   <Item checked={header} keepOpen onSelect={() => setHeader(!header)}>
                     Row 1 is a header
@@ -1603,8 +1608,10 @@ function Sheet({ worker }: { worker: LiveWorker }) {
 const rowsText = (g: Range) => (g.r1 === g.r2 ? `Row ${g.r1 + 1}` : `Rows ${g.r1 + 1}–${g.r2 + 1}`);
 
 /** What the sort menu would move, and the two ways: worked out from every cell, so only here, which is drawn while the menu is open. */
-function SortItems({ cells, sel, col, header, onSort }: { cells: Cells; sel: Range; col: number; header: boolean; onSort: (descending: boolean) => void }) {
-  const area = sortArea(cells, sel, col, header);
+function SortItems({ cells, sel, col, header, leave, setLeave, onSort }: { cells: Cells; sel: Range; col: number; header: boolean; leave: boolean; setLeave: (leave: boolean) => void; onSort: (descending: boolean) => void }) {
+  const all = sortArea(cells, sel, col, header, false);
+  const less = sortArea(cells, sel, col, header);
+  const area = leave ? less : all;
   return (
     <>
       <div className="menu-label">{area ? sortLabel(area.g, area.totals, col) : header ? "Nothing to sort under row 1 yet" : "Nothing to sort yet"}</div>
@@ -1614,6 +1621,11 @@ function SortItems({ cells, sel, col, header, onSort }: { cells: Cells; sel: Ran
       <Item disabled={!area} onSelect={() => onSort(true)}>
         Z to A, largest first
       </Item>
+      {all && all.g.r2 !== less?.g.r2 && (
+        <Item checked={!leave} keepOpen onSelect={() => setLeave(!leave)}>
+          Sort the totals too
+        </Item>
+      )}
     </>
   );
 }

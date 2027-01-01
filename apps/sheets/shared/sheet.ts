@@ -2208,11 +2208,12 @@ export const picksRows = (sel: Range) => sel.r2 > sel.r1 && !(sel.r1 === 0 && se
  * What a sort by column `col` moves for the selection `sel`: whole rows of its table, so each row's cells stay
  * together. The table is the columns beside the selection that have something in the rows sorted, out to an empty
  * column on each side; whole rows selected are the whole width. A selection of more than one row sorts those rows.
- * One cell, or whole columns, sorts the table's rows, but not row 1 when that is its `header`, nor its totals: the first
- * row that adds up the rows above it, such as =SUM(B2:B9), and every row under it (a tax, a grand total, a note) stay
- * where they are (`totals` says how many rows that keeps). Undefined for fewer than two rows.
+ * One cell, or whole columns, sorts the table's rows, but not row 1 when that is its `header`, nor, with `leave`, its
+ * totals: the first row with a formula that adds up rows above it from the first one on, such as =SUM(B2:B9), and every
+ * row under it (a tax, a grand total, a note). That is a guess, so it is a narrow one, a formula filled down a column is
+ * data, and the menu says which rows stay and takes them in too. `totals`: how many they are. Undefined for fewer than two rows.
  */
-export function sortArea(cells: Cells, sel: Range, col: number, header = true): { g: Range; totals: number } | undefined {
+export function sortArea(cells: Cells, sel: Range, col: number, header = true, leave = true): { g: Range; totals: number } | undefined {
   const picked = picksRows(sel);
   // Where there is something to read: a cell with only bold or a format joins no table, beside it or under it.
   const where = new Columns(Object.keys(cells).filter((key) => cells[key]!.input));
@@ -2233,40 +2234,31 @@ export function sortArea(cells: Cells, sel: Range, col: number, header = true): 
     grew = was[0] !== c1 || was[1] !== c2 || was[2] !== r2;
   }
   let totals = 0;
-  if (!picked) {
-    // The last row that a formula in row `r` adds up from the first one sorted: in a range (addedUp), or cell by cell
-    // (=B2+B3+B4). What it reads beside the table, such as prices it looks up, is none of its rows.
-    const sumsTo = (input: string, r: number): number | undefined => {
-      const inTable = (g: Range) => g.c1 <= c2 && g.c2 >= c1;
-      const first = (g: Range) => inTable(g) && g.r1 <= r1 && g.r2 >= r1;
+  if (!picked && leave) {
+    const inTable = (g: Range) => g.c1 <= c2 && g.c2 >= c1;
+    const first = (g: Range) => inTable(g) && g.r1 <= r1 && g.r2 >= r1;
+    // In a range (addedUp), or cell by cell (=B2+B3+B4). What it reads beside the table, such as prices, is none of its rows.
+    const addsUp = (input: string, r: number) => {
+      if (addedUp(input, r).some(first)) return true;
       const read = reads(input).map(({ g }) => g);
-      const above = read.filter(inTable);
-      if (!above.some(first)) return undefined;
-      const ranges = addedUp(input, r).filter(first);
-      const last = Math.max(...(ranges.length ? ranges : above).map((g) => g.r2));
-      return ranges.length || (last > r1 && read.every((g) => g.r2 < r)) ? last : undefined;
+      return read.some(first) && read.every((g) => g.r2 < r) && read.some((g) => inTable(g) && g.r2 > r1);
     };
-    // Filled down a column, it is data: the same formula then stands in one of the rows it adds up, as a row's share of a
-    // fixed range does, or the sum of the rows before. Where what it adds up grows from one to the next, two of them are also
-    // in rows that follow each other: a subtotal of all so far, under each part of a list, is a total.
-    const filled = new Map<string, { rows: Set<number>; adds: { r: number; to: number }[] }>();
+    // Each formula once for its column, written as it would be in the last row, with the rows it is in. Two that follow each
+    // other are filled down, and data; a subtotal and, further down, the total may be alike too.
+    const formulas = new Map<string, { input: string; rows: Set<number> }>();
     for (const [key, { input }] of Object.entries(cells)) {
       const p = isFormula(input) ? parseAddr(key) : undefined;
       if (!p || p.c < c1 || p.c > c2 || p.r < r1) continue;
-      // Written as it would be in the last row, it is the same in each.
       const as = `${p.c} ${shift(input, r2 - p.r, 0)}`;
-      const same = filled.get(as) ?? { rows: new Set(), adds: [] };
-      filled.set(as, same);
-      same.rows.add(p.r);
-      const to = sumsTo(input, p.r);
-      if (to !== undefined) same.adds.push({ r: p.r, to });
+      const same = formulas.get(as);
+      if (same) same.rows.add(p.r);
+      else formulas.set(as, { input, rows: new Set([p.r]) });
     }
     let end = r2 + 1;
-    for (const { rows, adds } of filled.values()) {
-      if (!adds.length) continue;
-      const within = Math.min(...rows) <= Math.max(...adds.map(({ to }) => to));
-      const fixed = adds.every(({ to }) => to === adds[0]!.to);
-      if (!within || !(fixed || [...rows].some((r) => rows.has(r + 1)))) end = Math.min(end, ...adds.map(({ r }) => r));
+    for (const { input, rows } of formulas.values()) {
+      const r = Math.min(...rows);
+      const at = [...rows][0]!;
+      if (r < end && ![...rows].some((row) => rows.has(row + 1)) && addsUp(shift(input, r - at, 0), r)) end = r;
     }
     totals = r2 + 1 - end;
     r2 = end - 1;
