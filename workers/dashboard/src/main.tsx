@@ -56,7 +56,7 @@ import { STORE_PATH } from "./shell/tabs/tab-ids";
 import { ownPage } from "./mini/apps";
 import { KEY_PATH } from "./account/key-ask";
 import { backInTab } from "./account/back";
-import { draftsGone, leftDrafts } from "./account/sign-in/sign-in";
+import { draftsGone, draftsAtSignIn } from "./account/sign-in/sign-in";
 
 // The dev server's shell says so in the browser's tab.
 if (import.meta.env.DEV) document.title += " dev";
@@ -343,7 +343,7 @@ if (location.pathname.startsWith(KEY_PATH)) {
 }
 // Not in the page of an app by itself: what that loads later may share a file with this one.
 else if (!ownPage()) {
-  const drafts = leftDrafts();
+  const drafts = draftsAtSignIn();
   // Before anything reads whose the files are, or asks who signed in. Alto starts all the same where this device doesn't answer.
   if (drafts.length) void Promise.race([draftsGone(drafts).then(beginAgain).catch(sayFailed), new Promise((late) => setTimeout(late, 3_000))]).then(start);
   else start();

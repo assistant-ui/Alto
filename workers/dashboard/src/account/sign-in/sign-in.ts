@@ -136,12 +136,12 @@ function marked(url: URL, pressed: boolean): string {
 
 /** The drafts made without an account that have a page open here, whichever is in front, each by its file with the LiveWorker it is (GuestDraft). */
 export const draftPages = new Map<string, string>();
-const LEFT_DRAFTS = "alto:drafts-at-sign-in";
-type LeftDrafts = [file: string, actor: string][];
+const DRAFTS_AT_SIGN_IN = "alto:drafts-at-sign-in";
+type DraftsAtSignIn = [file: string, actor: string][];
 /** Those a page of this tab had as it left for a sign-in, whether that was finished or not: what was on them is still in this tab. */
-export function leftDrafts(): LeftDrafts {
+export function draftsAtSignIn(): DraftsAtSignIn {
   try {
-    const kept: unknown = JSON.parse(sessionStorage.getItem(LEFT_DRAFTS) ?? "[]");
+    const kept: unknown = JSON.parse(sessionStorage.getItem(DRAFTS_AT_SIGN_IN) ?? "[]");
     return Array.isArray(kept) ? kept : [];
   } catch {
     return [];
@@ -153,12 +153,12 @@ const DRAFTS_MS = 2_000;
  * Those of them that the cloud doesn't have any more: their page may never have heard of it, as after days asleep. Without
  * an answer none, as each may still be there: the next page of this tab asks again.
  */
-export async function draftsGone(drafts: LeftDrafts): Promise<LeftDrafts> {
+export async function draftsGone(drafts: DraftsAtSignIn): Promise<DraftsAtSignIn> {
   const there = await fetch("/api/cloud/guest", { cache: "no-store", signal: AbortSignal.timeout(DRAFTS_MS) })
     .then(async (res) => (res.ok ? (((await res.json()) as GuestDrafts)?.drafts ?? []) : undefined))
     .catch(() => undefined);
   if (!there) return [];
-  sessionStorage.removeItem(LEFT_DRAFTS);
+  sessionStorage.removeItem(DRAFTS_AT_SIGN_IN);
   return drafts.filter(([, actor]) => !there.some((d) => d.id === actor));
 }
 
@@ -220,7 +220,7 @@ function leaveToSignIn(path: string, pressed: boolean) {
   if (!step) besideOver();
   try {
     // Also when there are none, so that none of an earlier sign-in stays. A page with no apps (the Discord question) is on the way, and leaves it.
-    if (looks) sessionStorage.setItem(LEFT_DRAFTS, JSON.stringify([...draftPages] satisfies LeftDrafts));
+    if (looks) sessionStorage.setItem(DRAFTS_AT_SIGN_IN, JSON.stringify([...draftPages] satisfies DraftsAtSignIn));
   } catch {
     /* blocked */
   }
