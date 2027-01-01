@@ -94,7 +94,7 @@ export interface LanguageBytes {
 
 /** How far back the counts in Activity go. */
 const ACTIVITY_MAX = 10_000;
-/** How far back a folder's rows and a path's history look for the commit that last changed them. */
+/** How many commits a folder's rows and a path's history look through. Not the newest ones: at a merge, a side the path doesn't come from is passed over. */
 export const PATH_WALK_MAX = 2000;
 /** How many files the language bar reads at most. */
 const LANGUAGE_FILES_MAX = 5000;

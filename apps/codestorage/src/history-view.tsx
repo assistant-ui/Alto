@@ -48,7 +48,7 @@ function CommitRow({ c }: { c: Commit }) {
 export async function historyView(): Promise<ReactNode> {
   if (shownCommit) return commitView(shownCommit);
   const log = await repo.log(branch, 300, historyPath);
-  const reach = `the newest ${PATH_WALK_MAX.toLocaleString("en")} commits on ${branch}`;
+  const walked = `Forge looked through ${PATH_WALK_MAX.toLocaleString("en")} commits on ${branch}`;
   const top = (
     <div className={TOOLBAR}>
       <BranchPicker />
@@ -68,7 +68,7 @@ export async function historyView(): Promise<ReactNode> {
       <div className={PAGE}>
         {top}
         <Empty>
-          <p>{showMarks(log.cut ? `None of ${reach} changed ${historyPath}. Forge doesn't look further back.` : historyPath ? `No commits on ${branch} changed ${historyPath}.` : `No commits on ${branch} yet.`)}</p>
+          <p>{showMarks(log.cut ? `${walked}, and none changed ${historyPath}. Older changes may be missing.` : historyPath ? `No commits on ${branch} changed ${historyPath}.` : `No commits on ${branch} yet.`)}</p>
         </Empty>
       </div>
     );
@@ -97,7 +97,7 @@ export async function historyView(): Promise<ReactNode> {
         </div>
       ))}
       {log.length >= 300 && <p className={NOTE}>The newest 300 commits.</p>}
-      {log.cut && <p className={NOTE}>{showMarks(`Only ${reach} were looked through.`)}</p>}
+      {log.cut && <p className={NOTE}>{showMarks(`${walked} and stopped there. Older changes may be missing.`)}</p>}
     </section>
   );
 }
