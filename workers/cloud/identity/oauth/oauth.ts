@@ -253,19 +253,6 @@ export const ALTO_CLIENTS: Readonly<Record<string, ClientInfo>> = {
     alto_via: "git",
   },
   /**
-   * The git helper's id before the Alto rename: helpers from before it sign in as it, and every helper refreshes the
-   * grants it holds under the id they were made for (~/.config/alto/git/), so it stays while any such grant does.
-   */
-  "appos-git": {
-    client_id: "appos-git",
-    client_name: "git",
-    redirect_uris: ["http://127.0.0.1/callback"],
-    grant_types: ["authorization_code", "refresh_token"],
-    kind: "appos",
-    native: true,
-    alto_via: "git",
-  },
-  /**
    * An app's own command-line tool (apps/tracelake/cli/file-grant.ts signInToFile): it signs in to one
    * file with the device grant, so the person approves on Alto's page from any device, and an agent with no browser
    * or terminal can ask. It names the program and the machine as `device_name`, which the page shows as the CLI's own
