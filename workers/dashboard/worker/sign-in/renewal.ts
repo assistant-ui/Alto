@@ -34,7 +34,7 @@ export type RenewalStore = {
 export type TokenNames = TokenCookieNames;
 
 const isTokenName = (name: string, names: TokenNames) => name === names.accessToken || name === names.refreshToken;
-const REFRESH_COOKIE_SECONDS = 14 * 24 * 60 * 60;
+export const REFRESH_COOKIE_SECONDS = 14 * 24 * 60 * 60;
 
 type Prepared = {
   /** The request to resolve the session from (its cookies may be replaced). */
