@@ -8,7 +8,7 @@ import { textFromStdin } from "./stdin-text.ts";
 import { SignedOut, auth, bearer, hostOf, isLoopback, loginCommand, saveToken, signIn, signIns, signInAt, userName } from "./auth.ts";
 import { NONE, anyAttached, attached, boardFor, boardLine, boardsFor, fullKey, sameBoardUrl, type Attached } from "./boards.ts";
 import { BoardClient, LOOK_WAIT_MS, Refused, agentAt, agentSays, refusedByCaller, type TaskRead } from "./client.ts";
-import { boards, configDir, dropSessionState, forgetPositions, position, readJson, saveBoards, sessionState, updateSessionState, type BoardEntry } from "./config.ts";
+import { boards, configDir, dropSessionState, forgetPositions, identityAs, position, readJson, saveBoards, sessionState, updateSessionState, type BoardEntry } from "./config.ts";
 import { register, registerWith, runHook } from "./hooks.ts";
 import { shellFlag, shellWord } from "./shell.ts";
 import { envHarness, envSession, identityOf } from "./identity.ts";
@@ -1242,7 +1242,7 @@ async function agentCommand(io: Out, args: Args): Promise<number | void> {
     for (const board of all) {
       const agent = await registerAgent(board, { session, name, named: named ?? (previous?.kind === "named" ? previous.agent : undefined), bosun });
       // Registered again after `alto inbox leave`: here again (leftAt goes).
-      if (session) updateSessionState(session, (now) => ({ ...(now ?? previous), leftAt: undefined, agent: agent.id, name: agent.name, kind: agent.kind, harness: agent.harness, ...(agent.bosun && { bosun: true }) }));
+      if (session) updateSessionState(session, (now) => ({ ...(now ?? previous), leftAt: undefined, ...identityAs(agent) }));
       if (session && named) markAs(session, named);
       io.out(has(args, "json") ? JSON.stringify({ ok: true, board: board.prefix, agent }) : `Registered on ${board.prefix} as ${agent.name} (${agent.kind} agent ${agent.id}${agent.bosun ? ", gets Bosun events" : ""}).`);
     }

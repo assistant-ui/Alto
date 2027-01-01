@@ -65,7 +65,7 @@ import { anyAttached, attached, type Attached } from "./boards.ts";
 import { Refused, retryWritesUntil, servedOf } from "./client.ts";
 import { antigravityHearing, antigravityOutput, boardHookOf, type AgyHookInput } from "./antigravity.ts";
 import { agentMeta, agentTranscript, waitingOn } from "./background.ts";
-import { dropSessionState, position, sessionState, updateSessionState, type SessionState } from "./config.ts";
+import { dropSessionState, identityAs, position, sessionState, updateSessionState, type SessionState } from "./config.ts";
 import { connectStart } from "./connect.ts";
 import { dropPlugin, keepMark, leftAlone, markedAs, namedByEnv, pluginMonitor, pruneMarks, savePlugin } from "./join.ts";
 import { cmd } from "./edition.ts";
@@ -584,7 +584,7 @@ export async function register(session: string, state: SessionState | undefined,
   // ones kept before, if any (textsOf asks again when a hook needs them).
   updateSessionState(session, (now) => {
     const { leftAt: _left, ...was } = now ?? state ?? {};
-    return { ...was, agent: first.id, name: first.name, kind: first.kind, harness, ...(first.bosun && { bosun: true as const }), ...(look && { icon: look.icon, color: look.color }), ...(launch && { launch }), lastBeatAt: late ? 0 : Date.now(), waiting: false, wake, boards: tried, ...(hooks && { prompts: hooks }) };
+    return { ...was, ...identityAs(first), harness, ...(look && { icon: look.icon, color: look.color }), ...(launch && { launch }), lastBeatAt: late ? 0 : Date.now(), waiting: false, wake, boards: tried, ...(hooks && { prompts: hooks }) };
   });
   keepMark(session);
   // Its start: the guide once and the session on each inbox, as the inboxes serve it, or the CLI's own copy of the guide.

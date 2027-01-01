@@ -27,7 +27,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import type { HookFields } from "./hooks.ts";
-import type { Harness } from "./protocol.ts";
+import type { Agent, Harness } from "./protocol.ts";
 
 export const configDir = () => {
   if (process.env.ALTO_CONFIG_DIR) return process.env.ALTO_CONFIG_DIR;
@@ -130,6 +130,8 @@ export function saveOpenedIn(prefix: string, agent: string, session: string): vo
 }
 
 type SessionIdentity = { agent: string; name: string; kind: "session" | "named"; harness: Harness; bosun?: true };
+/** Whom an inbox registered a session as, for its state: all of it, so that nothing of whom it was before stays. */
+export const identityAs = (agent: Agent): SessionIdentity => ({ agent: agent.id, name: agent.name, kind: agent.kind, harness: agent.harness, bosun: agent.bosun });
 /**
  * `icon`, `color`: the look its first registration picked (names.ts), the same on every inbox. `launch`: the `alto inbox
  * agent` that started its harness (BOARD_LAUNCH), which says its goodbye once the harness exits. `leftAt`: it said
