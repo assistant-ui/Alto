@@ -106,7 +106,8 @@ import { bundleBatch, cacheStorageBytes, checkedBundleUrl, DEV_ORIGINS, primeScr
 //
 // On a sealed copy's address (sealed.ts) only alto:open, alto:load, alto:load-url and alto:erase are taken, and the first
 // three run nothing until this page has seen the browser hold it to its address: else alto:error with code
-// "network-not-limited" (the browser doesn't) or "network-not-checked" (it couldn't look: offline, or too slow). It can't read a publisher's DID document there, so alto:open and alto:load bring it along,
+// "network-not-limited" (the browser doesn't) or "network-not-checked" (it couldn't look: offline, or too slow). The service worker
+// says the latter in this page's place when it couldn't look (sw.ts sealed). It can't read a publisher's DID document there, so alto:open and alto:load bring it along,
 // `publisher: { url, status, body }`, as the parent read it. That check is then the parent's word: the site picks the app it
 // embeds, and what runs there reaches nobody. Bundles come whole (alto:load), never by a URL.
 //

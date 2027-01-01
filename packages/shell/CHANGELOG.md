@@ -5,6 +5,14 @@ Versions up to 0.0.10 were published as `@alto-os/host`. Those below 0.0.1 (0.0.
 `/__appos/` paths. Their entries below use Alto's names for the same things. 0.0.1 still had `<AppOSApp>`
 (`AppOSAppProps`) and the `appos:` messages, `x-appos-*` headers and `/__appos/` paths; 0.0.2 renamed them.
 
+## Unreleased
+
+- With `unstable_network: "none"`, an app opens each time someone comes back to your site, and `erase()` works then too.
+  In Chrome, each visit after a minute away, or after the browser was started again, ended in `no-sandbox` after 15
+  seconds, until the site's data was cleared. A later visit that can't check the browser, offline for example, now gets
+  `network-not-checked`. And an app can no longer reach other servers through a service worker that it registers itself.
+  All of this is in Alto's sandbox and needs no new version.
+
 ## 0.0.17
 
 Nothing in this package changed. This version is for hosts that build their parts from the commit a version came from: there,
