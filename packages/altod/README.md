@@ -282,6 +282,10 @@ A tool call may run for ten minutes, as in Alto Cloud. After ten seconds altod t
 keeps waiting. Past ten minutes altod stops the file's box: the call fails, and pages open on the file reconnect. An update
 of the file waits up to `--call-ms` for the call and then cuts it off; its deletion does so at once. Anything else an agent asks has `--call-ms` too.
 
+One agent's tool calls run in at most a quarter of `--max-boxes` files at once (8 of 32, and always in one), so that
+other files keep their turn. A call to one more file waits up to `--call-ms` for another to end, and is then told that it
+didn't run. A call ends once its answer has been read to the end or cancelled.
+
 ### Recovering an upgrade
 
 The build a file's data is from is noted in the file's own host-side `host.sqlite`, and `altod.sqlite` has it too. An app

@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { createWorker } from "@assistant-ui/pinboard";
 import { SandboxError } from "@assistant-ui/pinboard/sandbox";
 import { Hono } from "hono";
+import { createAgentFiles } from "./agent-files.ts";
 import { createAlone } from "./alone.ts";
 import { createAgents, signInEnded } from "./agents.ts";
 import { boxRequests, INTERNAL, SIGN_IN_ENDED, whileValid, type Caller } from "./box-requests.ts";
@@ -193,6 +194,8 @@ async function startAltod(options: StartOptions, startup: AsyncDisposableStack) 
   const deletions = new Map<string, Promise<void>>();
   const unarmed = new Set<string>();
   const alone = createAlone(limits.callMs);
+  const agentFilesAtOnce = Math.max(1, Math.floor(maxBoxes / 4));
+  const agentFiles = createAgentFiles(agentFilesAtOnce, limits.callMs);
   const restores: FilesOptions["restores"] = new Map();
   const wakes = createWakes({
     now,
@@ -631,7 +634,7 @@ async function startAltod(options: StartOptions, startup: AsyncDisposableStack) 
     if (isUpgrade(request)) return noSockets();
     const gone = await runsOwnBuild(file);
     if (gone) return gone;
-    const res = await toolCall(request, by, (asked, caller) => toApp(asked, file.id, rest, RPC_BYTES, caller));
+    const res = await toolCall(request, file.id, by, (asked, caller) => toApp(asked, file.id, rest, RPC_BYTES, caller));
     // The app's answer on this host's own origin sets no cookie there, and nothing keeps it (the cloud's sealAnswer).
     res.headers.delete("set-cookie");
     res.headers.set("cache-control", "no-store");
@@ -642,8 +645,9 @@ async function startAltod(options: StartOptions, startup: AsyncDisposableStack) 
   /**
    * `send`s an MCP message to the app. A tool call may run as long as in the cloud, and its answer goes on as the cloud's
    * (heldAnswer) once the client has waited ten seconds for it to begin. One that begins sooner passes as it comes.
+   * An agent's waits first while its others run in as many files as one agent gets, and is told so if that doesn't end.
    */
-  async function toolCall(request: Request, by: Caller, send: (request: Request, by: Caller) => Promise<Response>): Promise<Response> {
+  async function toolCall(request: Request, id: string, by: Caller, send: (request: Request, by: Caller) => Promise<Response>): Promise<Response> {
     if (request.method !== "POST") return send(request, by);
     const bytes = await readBytes(request, RPC_BYTES);
     if (!bytes) return fail(413, "too-big", "Request bodies are capped at 1 MB.");
@@ -655,19 +659,38 @@ async function startAltod(options: StartOptions, startup: AsyncDisposableStack) 
     const callMs = Math.max(AGENT_CALL_MS, limits.callMs);
     // The end of the call's time, or of the client's wait.
     const over = new AbortController();
-    const timer = setTimeout(() => over.abort(new Error("the call's time was over")), callMs);
     let held = false;
     let begun: Response | undefined;
-    const whole = send(again, { ...by, callMs }).then(async (res) => {
-      if (held) {
-        const text = await textUpTo(res, MAX_ANSWER, over.signal);
-        if (text === undefined) throw new Error(`the answer was over ${MAX_ANSWER / 1024 / 1024} MB`);
-        return Response.json(rpcAnswerOf(text, res.headers.get("content-type"), call.id) ?? null);
+    const run = async () => {
+      const ended = by.agent ? await agentFiles.begin(by.agent, id) : () => {};
+      if (!ended) {
+        const text = `Your tool calls already run in ${agentFilesAtOnce} files here, as many at once as one agent gets. This one didn't run: try it again once another has ended.`;
+        return Response.json({ jsonrpc: "2.0", id: call.id, result: { content: [{ type: "text", text }], isError: true } });
       }
-      begun = res;
-      return new Response();
-    });
-    void whole.catch(() => {}).finally(() => clearTimeout(timer));
+      const timer = setTimeout(() => over.abort(new Error("the call's time was over")), callMs);
+      try {
+        // Its client can leave while it waits: then it doesn't run.
+        over.signal.throwIfAborted();
+        request.signal.throwIfAborted();
+        const res = await send(again, { ...by, callMs });
+        if (held) {
+          const text = await textUpTo(res, MAX_ANSWER, over.signal);
+          if (text === undefined) throw new Error(`the answer was over ${MAX_ANSWER / 1024 / 1024} MB`);
+          return Response.json(rpcAnswerOf(text, res.headers.get("content-type"), call.id) ?? null);
+        }
+        if (res.body) {
+          // It runs until its answer has ended.
+          const { readable, writable } = new TransformStream<Uint8Array, Uint8Array>();
+          void res.body.pipeTo(writable).catch(() => {}).finally(ended);
+          begun = new Response(readable, res);
+        } else begun = res;
+        return new Response();
+      } finally {
+        clearTimeout(timer);
+        if (!begun?.body) ended();
+      }
+    };
+    const whole = run();
     const waited = await heldAnswer(message, headers.get("accept"), whole, (e) => log(`an agent's tool call had no answer: ${printable(e instanceof Error ? e.message : String(e))}`));
     held = true;
     if (begun) return begun;
