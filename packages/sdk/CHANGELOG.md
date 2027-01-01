@@ -8,6 +8,9 @@ Versions below 0.0.1 (0.0.50 and down) were published as `@assistant-ui/appos`, 
 
 ## 0.0.20
 
+- If your app has `statewire`, update it to 0.38.16 together with the SDK. npm refuses this version beside an older one.
+- Experimental: an app screen that only views, or that is locked, calls only the LiveWorker methods listed in its `calls`,
+  and gets a 403 for any other. List what it calls there, then build again.
 - An app whose host has nobody signed in says "You aren't signed in to Alto here. Sign in to go on." in the error
   `login_required`, in place of "Sign in to your Alto host first." Your app needs a new build for this.
 - Experimental: it may change or go at any time. `unstable_useMcpEvent` from `@alto-os/sdk/statewire/mcp`: Statewire's own with `onOpen`. In an agent session an agent now
