@@ -9,7 +9,8 @@
 // Who did something is told by the door it came in through, never by what it says: a command is a person's, a tool an
 // agent's. What the owner decided elsewhere, a host of theirs says by a door of its own (decided). Nothing here sends anything to a candidate. No event has a word in it that somebody wrote.
 import { resource } from "@assistant-ui/tap";
-import { canWrite, statewireFile, useMcpEvent, type AltoClaims, type FileEvents, type Sql } from "@alto-os/sdk/statewire";
+import { canWrite, statewireFile, type AltoClaims, type FileEvents, type Sql } from "@alto-os/sdk/statewire";
+import { useMcpEvent } from "@alto-os/sdk/statewire/mcp";
 import { useEffect, useState } from "react";
 import { StatewireReject, useStatewireCommands, useStatewireState, type StatewireHost } from "statewire/host";
 import { useMcpServer } from "statewire/mcp";

@@ -49,7 +49,7 @@ An agent on one of a person’s hosts never gets an event’s data unasked, sinc
 In an agent session, an agent hears only the events the session is subscribed to, which the agent chooses. If one of your events is what an agent opens the file for, such as a person asking it for something, give it `onOpen: true`, with the SDK’s `useMcpEvent` (experimental). Opening the file in a session then subscribes the session to it. Alto reads the mark at that moment only, for up to five events per file.
 
 ```js
-import { useMcpEvent } from "@alto-os/sdk/statewire";
+import { useMcpEvent } from "@alto-os/sdk/statewire/mcp";
 
 const asked = useMcpEvent({ description: "Somebody asked this agent.", onOpen: true });
 ```

@@ -97,7 +97,7 @@ Put it under the category Explore lists it in for the team, by what it is for: `
   nothing else. After moving where data lives, or changing how the app shows something, reread the MCP server's instructions and every tool's description for
   what they say about it.
 - In an agent session an agent hears only the events it subscribed to. Mark the few it opens your file for, such as a person asking it
-  for something, with `onOpen: true` in `useMcpEvent` from `@alto-os/sdk/statewire`: opening the file subscribes it. Five a file at most.
+  for something, with `onOpen: true` in `useMcpEvent` from `@alto-os/sdk/statewire/mcp`: opening the file subscribes it. Five a file at most.
 - An event an agent should act on names the tool that reads it: `events.emit(name, data, this.caller, { tool: "show", args: { key } })`.
   An agent on a host hears an event's name and an id, never its text, and gets that tool as the command to run. The tool
   is named with one of these words alone, or the agent may get no command: `inbox`, `waiting`, `show`, `thread`, `read`, `get`,

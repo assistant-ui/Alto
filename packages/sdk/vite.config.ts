@@ -22,6 +22,8 @@ export default defineConfig({
         pack: here("./src/pack.ts"),
         // Statewire for Alto apps: statewireFile for the backend, cloudTransport for the page. statewire is a peer.
         statewire: here("./src/statewire.ts"),
+        // Its MCP events, which need @modelcontextprotocol/server: apart, so that only an app with agent tools does.
+        "statewire-mcp": here("./src/statewire-mcp.ts"),
         // The alto-sdk bin (Node).
         "alto-sdk": here("./src/cli.ts"),
         // The Vite plugin (Node), which packs a `vite build`'s output with pack().

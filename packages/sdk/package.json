@@ -18,7 +18,8 @@
     "./vite": "./src/vite.ts",
     "./next": "./src/next/adapter.ts",
     "./pack": "./src/pack.ts",
-    "./statewire": "./src/statewire.ts"
+    "./statewire": "./src/statewire.ts",
+    "./statewire/mcp": "./src/statewire-mcp.ts"
   },
   "publishConfig": {
     "bin": {
@@ -44,6 +45,10 @@
       "./statewire": {
         "types": "./dist/types/packages/sdk/src/statewire.d.ts",
         "default": "./dist/statewire.js"
+      },
+      "./statewire/mcp": {
+        "types": "./dist/types/packages/sdk/src/statewire-mcp.d.ts",
+        "default": "./dist/statewire-mcp.js"
       }
     }
   },
