@@ -50,7 +50,7 @@ export function Crumbs({ v }: { v: Snapshot }) {
     else {
       const at = view.host;
       const path = v.index ? pathTo(v.index, at, view.folder) : [];
-      parts.push(crumb(host?.label ?? at, path.length ? { level: "host", host: at, folder: "" } : undefined, { host: at, folder: "" }));
+      parts.push(crumb(host?.label ?? at, v.index && view.folder ? { level: "host", host: at, folder: "" } : undefined, { host: at, folder: "" }));
       path.forEach((p, i) => parts.push(sep(i + 1), crumb(p.name, i < path.length - 1 ? { level: "host", host: at, folder: p.id } : undefined, { host: at, folder: p.id })));
     }
   }

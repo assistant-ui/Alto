@@ -2,7 +2,7 @@
 import { alto, CloudError, type FileIndex, type IndexedFile, type IndexedFolder, type TrashedFile } from "@alto-os/sdk";
 import { copyText } from "alto-ui";
 import { errorText } from "alto-ui/error-text";
-import { canMove, canRename, canShare, goesForGood, isDraft, ownsFile, withoutTrashed } from "alto-ui/files";
+import { canMove, canRename, canShare, goesForGood, isDraft, ownsFile, stateOf, withoutTrashed } from "alto-ui/files";
 import { fileSearch, moveTargets, type SortBy } from "./group";
 
 export type View = { level: "hosts" } | { level: "host"; host: string; folder: string } | { level: "trash"; host: string };
@@ -68,7 +68,10 @@ function redraw() {
   if (view.level !== "hosts" && index && !hostOf(view.host)) view = { level: "hosts" };
   if (view.level === "host" && index && view.folder) {
     const { host, folder } = view;
-    if (!index.folders.some((f) => f.host === host && f.id === folder)) view = { level: "host", host, folder: "" };
+    const folders = index.folders.filter((f) => f.host === host);
+    // No folders from a host that didn't answer says nothing of this one: it stays open, for when the host is back.
+    const unknown = !folders.length && !!stateOf(index, host);
+    if (!unknown && !folders.some((f) => f.id === folder)) view = { level: "host", host, folder: "" };
   }
   shown = snapshot();
   for (const r of redraws) r();
