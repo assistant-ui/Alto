@@ -128,6 +128,8 @@ const optionsFor = (io: Out, waitMs = WRITE_RETRY_MS): SpanOptions => ({
   send: (file) => sendTo(io, file),
   upload: (file, files) => clientFor(io, file).withUploads(files, async (ids) => ids),
   noFiles: true,
+  // Every tool of an inbox that has a `key` means a task's.
+  routeBy: "key",
   part: attachedFirst,
   hint: (code) => (Object.hasOwn(NEXT, code) && !NEXT[code]!.includes("KEY") ? NEXT[code] : undefined),
 });

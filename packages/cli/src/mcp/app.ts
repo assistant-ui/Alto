@@ -10,7 +10,8 @@
  * MCP server. `alto inbox` is a person's Inbox workspace and the inboxes it links. A tool goes to:
  *   1. the file `--<flag>` names (the flag is the `alto/files` value: `--board AUI`), taken out before the tool sees it;
  *   2. the root, for a tool only the root has;
- *   3. for a tool marked `alto/routeBy: "<arg>"`, the file whose name prefixes that argument's value (`AUI-12`: AUI);
+ *   3. by the argument the command says (`routeBy`), else the tool (`alto/routeBy: "<arg>"`): the file whose name prefixes
+ *      that argument's value (`AUI-12`: AUI);
  *   4. for one that only reads and that every file marks `alto/across`, every file: `merge` (their answers a blank line
  *      apart, --json one object, arrays joined), `lines` (one after another, --json one list), `first` (the root, then
  *      each file, until one answers);
@@ -167,6 +168,8 @@ export type SpanOptions = {
   part?: (part: Span["parts"][number]) => Span["parts"][number];
   /** The one file a call goes to that is never asked of several (`named`: the one it names): its name, or it throws, before anything is sent. Undefined for any other call. */
   alone?: (tool: string, args: Record<string, unknown>, named?: string) => Promise<string | undefined>;
+  /** The argument whose prefix names a call's file, where the command knows it itself: no file's list says another (`alto/routeBy`). */
+  routeBy?: string;
   /** What to do about a refusal of this code, for one that doesn't say (`next`). */
   hint?: (code: string) => string | undefined;
   /** Files are uploaded to the one file before the call so it takes their ids in `uploaded`. */
@@ -583,11 +586,11 @@ async function spanTools(span: Span, o: SpanOptions, fresh = false): Promise<{ t
 /**
  * Whether every file says that its tool `name` reads and goes across in this way (`alto/across`). The tools of a span are
  * the first file's that answers, and its word alone mustn't send what was typed to the others, or to itself. A file that
- * can't be asked is taken by its list as last kept; one never listed here says nothing.
+ * can't be asked is taken by its list as last kept; one never listed here counts as no.
  */
 async function allSay(parts: Span["parts"], name: string, across: unknown, o: SpanOptions): Promise<boolean> {
   const lists = await Promise.all(parts.map((p) => toolsOf(p, { ...o, wait: { ...o.wait, ms: 0 } }).then((l) => l.tools, () => readJson<{ tools?: Tool[] }>(cacheFile(p.endpoint), {}).tools)));
-  return lists.every((tools) => !tools || tools.some((t) => t.name === name && t._meta?.["alto/across"] === across && t.annotations?.readOnlyHint === true));
+  return lists.every((tools) => !!tools?.some((t) => t.name === name && t._meta?.["alto/across"] === across && t.annotations?.readOnlyHint === true));
 }
 
 /** A tool that other programs call (`alto/hook`: a hook or a command of this CLI's, `alto/relayed`: relay) is no command. */
@@ -735,7 +738,7 @@ async function runTools(command: string, span: Span, given: readonly string[], i
     const declared = t._meta?.["alto/across"];
     const across = declared !== undefined && (await allSay(parts, t.name, declared, o)) ? declared : undefined;
     if (span.root && rootTools.has(t.name) && across !== "first") return { one: span.root };
-    const by = t._meta?.["alto/routeBy"];
+    const by = o.routeBy ?? t._meta?.["alto/routeBy"];
     const value = typeof by === "string" ? args[by] : undefined;
     const prefix = typeof value === "string" ? /^([A-Za-z][A-Za-z0-9]*)-\d+$/.exec(value)?.[1] : undefined;
     if (prefix) {
