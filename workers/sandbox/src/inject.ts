@@ -8,6 +8,7 @@ import { downloadsScript } from "./downloads.ts";
 import { atLinkClick } from "./link-click.ts";
 import { keepaliveScript } from "./keepalive.ts";
 import { hideWorkerScript } from "./hide-worker.ts";
+import { keepMargins } from "./observer-margins.ts";
 import type { EmptyMessage } from "../../../packages/protocol/src/empty-reason.ts";
 import { postToShell } from "../../../packages/protocol/src/shell-requests.ts";
 
@@ -41,7 +42,7 @@ import { postToShell } from "../../../packages/protocol/src/shell-requests.ts";
  * as this one. That parent is this app's own running page, never a shell, so the agent does nothing there: no logs,
  * no path, no keys, nothing from above. Only the app's top page talks to Alto.
  */
-function altoAgent(parent: string | null, cleanPath: typeof appPath, tokenKey: string, slowSpots: typeof watchSlowSpots, pageReports: typeof watchPageReports, use: typeof watchUse, blank: typeof watchBlank, linkClick: typeof atLinkClick, sendToShell: typeof postToShell) {
+function altoAgent(parent: string | null, cleanPath: typeof appPath, tokenKey: string, slowSpots: typeof watchSlowSpots, pageReports: typeof watchPageReports, use: typeof watchUse, blank: typeof watchBlank, linkClick: typeof atLinkClick, sendToShell: typeof postToShell, margins: typeof keepMargins) {
   if (window.parent === window) return;
   try {
     // Throws for a parent on any other origin. Checked before the frame's name, which the parent chooses.
@@ -857,6 +858,9 @@ function altoAgent(parent: string | null, cleanPath: typeof appPath, tokenKey: s
   new MutationObserver(measure).observe(document, { childList: true, subtree: true });
   for (const type of ["input", "resize"]) window.addEventListener(type, measure, { capture: true, passive: true });
   measure();
+  // The margins of the app's IntersectionObservers, which browsers leave out in a frame (observer-margins.ts). Another
+  // site may give this one any size and place, so there they stay out.
+  if (inAlto) margins(wrongParent);
   // The service worker found this build gone from its host (tellingGone): the shell moves the app to its newest.
   // Whether this build's cold open streamed short (sw.ts keeps it till a page takes it): asked on load, and when the
   // worker says it just did. The page that takes it reports it, with a fixed code and words, so the count is how many
@@ -1104,7 +1108,7 @@ function hideFileDialogs() {
  * dialogs from the app.
  */
 export function agentSource(parent: string | null, companion?: string): string {
-  const agent = `(${altoAgent.toString()})(${JSON.stringify(parent)}, (raw) => (${checkAppPath.toString()})(raw, ${JSON.stringify(RESERVED_PREFIX)}), ${JSON.stringify(FRAME_TOKEN_KEY)}, ${watchSlowSpots.toString()}, ${watchPageReports.toString()}, ${watchUse.toString()}, ${watchBlank.toString()}, ${atLinkClick.toString()}, ${postToShell.toString()});`;
+  const agent = `(${altoAgent.toString()})(${JSON.stringify(parent)}, (raw) => (${checkAppPath.toString()})(raw, ${JSON.stringify(RESERVED_PREFIX)}), ${JSON.stringify(FRAME_TOKEN_KEY)}, ${watchSlowSpots.toString()}, ${watchPageReports.toString()}, ${watchUse.toString()}, ${watchBlank.toString()}, ${atLinkClick.toString()}, ${postToShell.toString()}, ${keepMargins.toString()});`;
   // After the agent, which throws on a page it stops: that page answers nobody.
   const responder = companion ? `(${companionResponder.toString()})(${JSON.stringify(companion)}, ${JSON.stringify(COMPANION_PATH)});` : "";
   return keepaliveScript() + hideWorkerScript() + `(${hideFileDialogs.toString()})();` + agent + downloadsScript() + responder;

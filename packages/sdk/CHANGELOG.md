@@ -118,6 +118,13 @@ Versions below 0.0.1 (0.0.50 and down) were published as `@assistant-ui/appos`, 
   an app that looked for them got a `SecurityError` at each press and could neither save nor open a file. Now it takes
   the way it has for browsers without them, such as a link with `download` or an `<input type="file">`. In a tab of its
   own, an app keeps them. This holds for every app, whatever version it is built with, and needs no new build.
+- The `rootMargin` of an `IntersectionObserver` without a `root` counts in Alto as on your app's own site. Before, browsers
+  left it out, as they do in any frame of another site: a list of contents marked the wrong section, a feed loaded more
+  only once its very end was in view, and a header never heard that it was stuck. It counts where Alto shows your app
+  itself, as in a tab or the side window. In a widget on Home, in another app and on a site (`embedApp`) it is still left
+  out, so that what waits to be seen waits there too. So it is with `root: null`, for an app that wants the browser's own
+  viewport, and beside `scrollMargin`, `trackVisibility` or `delay`. This holds for every app, whatever version it is built
+  with, and needs no new build.
 
 ## 0.0.19
 
