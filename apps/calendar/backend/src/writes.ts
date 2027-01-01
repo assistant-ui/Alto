@@ -53,11 +53,11 @@ export const organizerOf = (e: CalendarEvent) => (e.organizer?.email ? [e.organi
 export const same = (now: CalendarEvent, seen: CalendarEvent) =>
   now.summary === seen.summary && sameTime(now, seen) && words(now.location) === words(seen.location) && words(now.description) === words(seen.description) && (!!now.organizer || sameSet(guestsOf(now), guestsOf(seen)));
 
-/** Whether an event is already what the change makes of it. */
-export const has = (now: CalendarEvent, c: Change) =>
+/** An edit retry checks only the requested fields, using the full saved notes when the edit includes them. */
+export const has = (now: CalendarEvent, rawDescription: string | undefined, c: Change) =>
   (c.summary === undefined || now.summary === (c.summary || NO_TITLE)) &&
   (c.location === undefined || words(now.location) === words(c.location)) &&
-  (c.description === undefined || words(now.description) === words(c.description)) &&
+  (c.description === undefined || (rawDescription ?? "") === c.description) &&
   (!c.time || sameTime(now, c.time));
 
 /** A creation retry compares the notes as saved. The page's text can lose formatting or the end of a long note. */

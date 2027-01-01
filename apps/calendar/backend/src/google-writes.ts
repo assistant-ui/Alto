@@ -87,12 +87,12 @@ const OFF: Rule = { may: (now) => !!now.mine || (!!now.organizer && now.response
  * Does `work` to an event that is still what was seen. An answer of a guest's between the reading and the writing makes
  * Google refuse once: then both are done again.
  */
-async function whileSeen(account: GoogleAccount, calendar: string, seen: CalendarEvent, { may, hears }: Rule, done: (now: CalendarEvent) => boolean, tell: string[], work: (etag: string | undefined, now: CalendarEvent, raw: GoogleEvent) => Promise<Outcome>): Promise<Outcome> {
+async function whileSeen(account: GoogleAccount, calendar: string, seen: CalendarEvent, { may, hears }: Rule, done: (now: CalendarEvent, raw: GoogleEvent) => boolean, tell: string[], work: (etag: string | undefined, now: CalendarEvent, raw: GoogleEvent) => Promise<Outcome>): Promise<Outcome> {
   const path = eventPath(calendar, seen?.id);
   for (let again = true; ; again = false) {
     const raw = await read(account, path);
     const now = await whole(account, calendar, raw);
-    if (done(now)) return { event: now };
+    if (done(now, raw)) return { event: now };
     if (!may(now)) throw new GoogleError("refused", "This event isn’t yours to change.");
     if (!same(now, seen)) return { not: "changed", event: now, text: CHANGED };
     checkTold(hears(now), tell);
@@ -145,7 +145,7 @@ export const googleWriter: CalendarWriter = {
       /** The same change, a series' move as times of its first. */
       const moved = move && movedSeries(seen, move);
       const wanted: Omit<Change, "move"> = moved ? { ...rest, time: moved.time } : rest;
-      return whileSeen(account, calendar, seen, OWN, (now) => has(now, wanted), tell, async (etag, now, raw) => {
+      return whileSeen(account, calendar, seen, OWN, (now, raw) => has(now, raw.description, wanted), tell, async (etag, now, raw) => {
         const { time, ...words } = wanted;
         const recurrence = moved?.rule?.(rules(raw));
         // It stays where it was made: a meeting in another zone keeps its clock.
