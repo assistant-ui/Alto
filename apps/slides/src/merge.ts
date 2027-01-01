@@ -100,6 +100,16 @@ export function slideAfter(was: string[], now: string[], at: number): number {
   return at + shift;
 }
 
+/** Whether the change from `was` to `now` only took out the slide that the caret is in, maybe with others, and put nothing in. */
+export function slideGone(was: string, now: string, caret: number) {
+  const { from, toB } = stretch(was, now);
+  if (toB > from) return false;
+  const [before, after] = [split(was), split(now).map((s) => s.text)];
+  const at = before.findLastIndex((s) => s.from <= caret);
+  const texts = before.map((s) => s.text);
+  return at >= 0 && !after.includes(texts[at]!) && hunksOf(texts, after).some((h) => h.from <= at && at < h.to && h.fromB === h.toB);
+}
+
 /** Whether slides of `was` are inside another one in `now`: a code block somebody is typing takes in those after it, up to the next fence, until they close it. */
 export const swallowed = (was: string[], now: string[]) =>
   now.some(

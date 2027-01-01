@@ -10,7 +10,7 @@ import { flushSync } from "react-dom";
 import { StatewireSendError } from "statewire";
 import type { Commands, State } from "../backend/src/host";
 import { lf, slideAt, split } from "../shared/deck";
-import { conflicts, inMoved, lineRanges, rebase, restore, shiftRanges, type Range } from "./merge";
+import { conflicts, inMoved, lineRanges, rebase, restore, shiftRanges, slideGone, type Range } from "./merge";
 
 const SAVE_MS = 400;
 
@@ -299,11 +299,12 @@ export function useDeckEditor({
     if (was === boxText && !move) return;
     const range: [number, number] | undefined =
       move && start === end ? [move(start), move(end)] : kept(was, boxText, start, end);
-    // The selected text changed under it: typing goes nowhere until the person picks again.
-    const lostRange = !range;
+    const deleted = seen && start === end && document.activeElement === t && slideGone(was, boxText, start);
+    // The selected text changed under it, or the slide went: typing goes nowhere until the person picks again.
+    const lostRange = !range || deleted;
     if (lostRange) {
       unpicked.current = true;
-      setProblem("Someone else changed the text you had selected. Select it again.");
+      setProblem(deleted ? "Someone else deleted the slide you were in. Click where you want to write." : "Someone else changed the text you had selected. Select it again.");
     }
     const [from, to] = range ?? [Math.min(start, boxText.length), Math.min(start, boxText.length)];
     const longer = t && seen ? t.scrollHeight - seen.height : 0;
