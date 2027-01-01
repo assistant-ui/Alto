@@ -19,11 +19,11 @@ import { alto, CloudError, LiveWorker, type LiveFile } from "@alto-os/sdk";
 import { useEffect, useRef, useState } from "react";
 import { errorText } from "../text/error-text";
 import type { Connection, Toast } from "../kit/toasts";
-import { device, forgetAll, leaveIn, leftOf, PARTS, tab, TELL_MS, unsentKeys, useQueue, type LeftSent, type Sent } from "./begun-queue";
+import { device, forgetAll, leaveIn, tab, TELL_MS, unsentKeys, useQueue, type LeftSent, type Sends, type Sent } from "./begun-queue";
 import { allKey, BEGUN_CHANNEL } from "./kept-names";
 import { onPageBack } from "./on-page-away";
 
-export { forgetAll, leftOf, PARTS, useQueue, type LeftSent, type Sent };
+export { forgetAll, leftOf, PARTS, Queued, useQueue, type LeftSent, type Sends, type Sent } from "./begun-queue";
 
 /** Whether Alto says that this file isn't made yet and starts in the page. */
 export const startsHere = (file: LiveFile | undefined): file is LiveFile => !!file && !file.actor && !!file.unmade;
@@ -166,8 +166,6 @@ export function beginning(file: LiveFile, name: string): Begun {
   };
 }
 
-type Sends = Record<string, (...args: never[]) => Promise<unknown>>;
-
 /** Whether `on` has been true for TELL_MS without a break. */
 function useLasting(on: boolean): boolean {
   const [lasts, setLasts] = useState(false);
@@ -203,7 +201,7 @@ export function useBegun<S, C>({ begun, queue: { queue, refused }, connection, c
   whole: () => Sent[];
   draft?: boolean;
   getState: () => S | undefined;
-}): { send: C; connection: Connection; note?: Toast; onCloseNote: (id: number) => void } {
+}): { send: Sends<C>; connection: Connection; note?: Toast; onCloseNote: (id: number) => void } {
   const [, heard] = useState(0);
   const [closed, setClosed] = useState(false);
   /** Since when what waits did, as the person closed that note: it is back with the next that waits so long. */
@@ -212,7 +210,7 @@ export function useBegun<S, C>({ begun, queue: { queue, refused }, connection, c
   const connected = connection.status === "connected";
   /** The file was reached: from here on its page is a live file's as any other. */
   const [arrived, setArrived] = useState(!begun);
-  const [send] = useState(() => queue && (new Proxy({}, { get: (_, method) => (...params: unknown[]) => queue.send(String(method), params) }) as Sends as C));
+  const [send] = useState(() => queue && (new Proxy({}, { get: (_, method) => (...params: unknown[]) => queue.send(String(method), params) }) as Sends<C>));
   useEffect(() => queue?.wire((method, params) => invoke("default", method, params), canEdit && (connected || (!arrived && connection.status !== "stopped")), getState, () => void worker.info().catch(() => {})));
   useEffect(() => {
     if (!queue || !restore.length) return;
@@ -296,7 +294,7 @@ export function useBegun<S, C>({ begun, queue: { queue, refused }, connection, c
   }, [queue]);
   const onCloseNote = (id: number) => (id === NOTE ? (setClosed(true), setClosedWait(queue?.waits)) : id === SAID && setClosedRefusal(refused));
   const said = refused !== undefined && refused !== closedRefusal ? { id: SAID, problem: true, text: errorText(refused) } : undefined;
-  if (!queue || !send) return { send: commands, connection, onCloseNote };
+  if (!queue || !send) return { send: commands as Sends<C>, connection, onCloseNote };
   if (begun && !arrived && !begun.made()) {
     return {
       send,

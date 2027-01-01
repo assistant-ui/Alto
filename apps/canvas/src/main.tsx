@@ -15,7 +15,7 @@ import { cloudTransport } from "@alto-os/sdk/statewire";
 import { useLiveBoard } from "../../shared/use-live-board";
 import { useAppName } from "alto-ui/app-name";
 import { refusedAs } from "alto-ui/error-text";
-import type { Sent } from "alto-ui/begun";
+import { Queued, type Sent } from "alto-ui/begun";
 import { shownInside, useProfiles } from "alto-ui/here";
 import { templateOnCard } from "alto-ui/templates";
 import { Bar, Icon, Skeleton, SkeletonReveal, Waiting } from "alto-ui/kit";
@@ -232,11 +232,16 @@ function wholeOf({ items, settings }: State, images: Record<string, string>): Se
 function withPictures(commands: Send, dataOf: (id: string) => string | undefined): Send {
   /** What each add still has to put on the board, by id: what is removed meanwhile (an Undo) isn't added again. */
   const adding = new Set<Set<string>>();
-  const add = async (items: Item[], wanted: Set<string>): Promise<unknown> => {
+  /** A picture's add may be refused, so it is over only once the file has answered, also where it waits in a queue (alto-ui/begun). */
+  const put = async (items: Item[]) => {
+    const answer = await commands.add(items);
+    if (answer instanceof Queued && items.some((item) => item.kind === "image")) await answer.answer;
+  };
+  const add = async (items: Item[], wanted: Set<string>): Promise<void> => {
     const left = items.filter((item) => wanted.has(item.id));
     if (!left.length) return;
     try {
-      return await commands.add(left);
+      return await put(left);
     } catch (e) {
       if (refusedAs(e) !== "no-image") throw e;
     }
@@ -245,7 +250,7 @@ function withPictures(commands: Send, dataOf: (id: string) => string | undefined
       const data = dataOf(one.image);
       if (!data) throw new Error("This board no longer has that picture, so it can't come back. Add it again if you still have it.");
       await commands.image(one.image, data);
-      return wanted.has(one.id) ? commands.add(left) : undefined;
+      return wanted.has(one.id) ? put(left) : undefined;
     }
     // One that can't come back keeps none of the others away, and is said at the end.
     const refused: unknown[] = [];
@@ -274,7 +279,7 @@ function withPictures(commands: Send, dataOf: (id: string) => string | undefined
 }
 /** `commands`, the first of which puts what the board started with into its file before it. */
 const sowing = (commands: Send, first: State, sown: { current: boolean }): Send => {
-  const after = <A extends unknown[]>(send: (...args: A) => Promise<unknown>) => (...args: A) => {
+  const after = <A extends unknown[], R>(send: (...args: A) => Promise<R>) => (...args: A) => {
     if (!sown.current) {
       sown.current = true;
       // One the file refuses is said by the change that comes after it.
@@ -285,11 +290,12 @@ const sowing = (commands: Send, first: State, sown: { current: boolean }): Send 
   return { add: after(commands.add), change: after(commands.change), remove: after(commands.remove), settings: after(commands.settings), image: after(commands.image) };
 };
 
-const nothing = async () => null;
+const nothing = async () => undefined;
+const noPicture = async () => null;
 /** A template as the board it makes, for a card of it on Alto's start page: only to look at, and no file's. */
 function TemplateBoard({ items }: { items: Item[] }) {
   const [state] = useState<State>(() => ({ items, settings: DEFAULTS }));
-  return <Board state={state} send={{ add: nothing, change: nothing, remove: nothing, settings: nothing, image: nothing }} canEdit={false} connection={HERE} pictures={nothing} keepPicture={nothing} onShare={nothing} />;
+  return <Board state={state} send={{ add: nothing, change: nothing, remove: nothing, settings: nothing, image: nothing }} canEdit={false} connection={HERE} pictures={noPicture} keepPicture={nothing} onShare={nothing} />;
 }
 
 type Other = { link: LiveText } | { template: Item[] };

@@ -2,6 +2,7 @@
 // is drawn is the board's state with this person's gesture in hand laid over it (a drag, a stroke half drawn); a
 // gesture becomes commands only when it is let go, as one step of undo. The bar, the tools, what is over the
 // selection and the settings are their own files, and get what they need from here.
+import type { Queued } from "alto-ui/begun";
 import { errorText } from "alto-ui/error-text";
 import { composing, shortcutKey } from "alto-ui/keys";
 import { Confirm, pastedFiles, Toasts, useNarrow, type Connection, type Toast } from "alto-ui/kit";
@@ -30,8 +31,8 @@ import { useEvent } from "./use-event";
 import { K_MAX, K_MIN, useBoardViewport, useCaretInSight } from "./viewport";
 import { hasWords, useBoardWords } from "./words";
 
-/** The board's commands, as the page sends them: the file's, or this browser's own. */
-export type Send = { [K in keyof Commands]: (...args: Parameters<Commands[K]>) => Promise<unknown> };
+/** The board's commands, as the page sends them: the file's, or this browser's own, whose answer may say less. */
+export type Send = { [K in keyof Commands]: (...args: Parameters<Commands[K]>) => Promise<Partial<ReturnType<Commands[K]>> | Queued | void> };
 export type Tool = "select" | "hand" | "pen" | "marker" | "eraser" | "shape" | "line" | "arrow" | "text" | "note";
 
 /** A board in this browser has no connection to lose. */

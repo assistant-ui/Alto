@@ -72,8 +72,10 @@ export const QUEUE = {
     const patches = change.map((thing) => Object.fromEntries(Object.entries(thing).map(([key, value]) => [key, value ?? null])) as Patch);
     const settings = patches.find(({ id }) => id === SETTINGS);
     const rest = patches.filter(({ id }) => id !== SETTINGS);
+    // A picture alone: where the file has let go of its data it refuses the whole add.
+    const [pictures, others] = [add.filter(({ kind }) => kind === "image"), add.filter(({ kind }) => kind !== "image")];
     return [
-      ...(add.length ? [{ method: "add", params: [add] }] : []),
+      ...[others, ...pictures.map((one) => [one])].flatMap((some) => (some.length ? [{ method: "add", params: [some] }] : [])),
       ...(rest.length ? [{ method: "change", params: [rest, words(rest.flatMap(({ id, text }) => (text === undefined ? [] : [id])))] }] : []),
       ...(settings ? [{ method: "settings", params: [Object.fromEntries(Object.entries(settings).filter(([key]) => key !== "id"))] }] : []),
       ...(remove.length ? [{ method: "remove", params: [remove, words(remove)] }] : []),

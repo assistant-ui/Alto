@@ -91,6 +91,35 @@ const CHANGED = new Set(["not-found", "no-room", "changed"]);
 /** Until this long the person isn't told: most waits are over sooner. */
 export const TELL_MS = 10_000;
 
+/**
+ * What a command answers that waits in the queue: the file has neither taken nor refused it yet, so whatever depends on that
+ * asks for `answer`. Its refusal is then the asker's to deal with; of one nobody asked about, the page says so.
+ */
+export class Queued {
+  /** What of it still waits: its parts, or what they were made into since. */
+  readonly waits: Set<Sent>;
+  asked = false;
+  private readonly settled: Promise<unknown>;
+  private settle!: (answer: unknown) => void;
+  refuse!: (e: unknown) => void;
+  constructor(parts: readonly Sent[]) {
+    this.waits = new Set(parts);
+    this.settled = new Promise((resolve, reject) => ((this.settle = resolve), (this.refuse = reject)));
+    this.settled.catch(() => {});
+  }
+  /** The file's answer, once it has taken all of it; rejects with the first refusal. */
+  get answer(): Promise<unknown> {
+    this.asked = true;
+    return this.settled;
+  }
+  /** `one` needs no answer any more: the file took it, or it was made into others. */
+  took(one: Sent, answer?: unknown) {
+    if (this.waits.delete(one) && !this.waits.size) this.settle(answer);
+  }
+}
+/** What `C`'s commands answer through a queue: the file's answer, or that they wait. */
+export type Sends<C> = { [K in keyof C]: C[K] extends (...args: infer A) => Promise<infer R> ? (...args: A) => Promise<R | Queued> : never };
+
 /** `apply`: as the page's optimistic fold does. It and the file take a command twice. */
 interface QueueOf<S> extends Things<S> {
   /** A command in parts, each small enough to go at once (PARTS). */
@@ -129,6 +158,8 @@ class Queue<S> {
   began: number;
   /** When each was done; one made anew of others, as the oldest that changes the same things. One without a time is as old as can be. */
   private at = new WeakMap<Sent, number>();
+  /** Whose each is, for its answer. */
+  private asks = new Map<Sent, Set<Queued>>();
   /** Tells this page's part of what is kept from another's. */
   readonly page = Math.random().toString(36).slice(2);
   /** The page is going, or out of sight, where a phone may end it without a word: keeps what the queue has, again after each change to it (words that were still being typed, or a command the file took). */
@@ -211,17 +242,25 @@ class Queue<S> {
     const old = this.sent.filter((one) => !since.includes(one));
     this.sent = [old, since].flatMap((some) => (some.length ? this.timed(some, make(some)) : []));
   }
-  /** `sent`, made of `from`, with their times. */
+  /** `sent`, made of `from`, with their times, and for whoever waits for those. */
   private timed(from: readonly Sent[], sent: Sent[]): Sent[] {
-    const was = from.map((one) => ({ at: this.when(one), ids: this.of.touches(one) }));
+    const was = from.map((one) => ({ at: this.when(one), ids: this.of.touches(one), asks: this.asks.get(one) }));
     for (const one of sent) {
       if (this.at.has(one)) continue;
       const ids = this.of.touches(one);
       const same = was.filter((old) => old.ids.some((id) => ids.includes(id)));
+      const asks = new Set(same.flatMap((old) => [...(old.asks ?? [])]));
+      for (const ask of asks) ask.waits.add(one);
+      this.asks.set(one, asks);
       // One of a thing that none of them named (words laid beside another's): of any of them.
       this.at.set(one, Math.min(...(same.length ? same : was).map((old) => old.at)));
     }
+    for (const one of from) if (!sent.includes(one)) this.took(one);
     return sent;
+  }
+  private took(one: Sent, answer?: unknown) {
+    for (const ask of this.asks.get(one) ?? []) ask.took(one, answer);
+    this.asks.delete(one);
   }
   drop() {
     leaveIn(device, this.key, []);
@@ -259,7 +298,7 @@ class Queue<S> {
       void this.next();
     }, ms);
   }
-  /** Answers with the file's answer when the command goes at once; else that it is in the queue, which is on the page and kept. */
+  /** Answers with the file's answer when the command goes at once; else that it is in the queue (Queued), which is on the page and kept. */
   send(method: string, params: unknown[]): Promise<unknown> {
     return this.add({ method, params, at: Date.now() });
   }
@@ -282,15 +321,17 @@ class Queue<S> {
         if (thing) this.now?.set(id, thing);
       }
     }
-    for (const part of parts) this.at.set(part, at);
+    const queued = new Queued(parts);
+    for (const part of parts) (this.at.set(part, at), this.asks.set(part, new Set([queued])));
     this.sent.push(...parts);
     // Room may come of it, and what waits for room is tried again.
     if (this.full && this.of.past(parts[0]!, [])) this.unpause();
     this.tell();
-    // Whoever sent it alone hears of a refusal; of one from the queue the page says so.
-    return this.next(first && parts.length === 1) ?? Promise.resolve(undefined);
+    // Whoever sent it alone hears of a refusal at once.
+    return this.next(first && parts.length === 1 ? queued : undefined) ?? Promise.resolve(queued);
   }
-  private next(direct = false): Promise<unknown> | undefined {
+  /** `direct`: the command that goes at once, which its sender waits for. */
+  private next(direct?: Queued): Promise<unknown> | undefined {
     if (this.busy || this.paused || !this.ready || !this.sent.length) return undefined;
     if (this.gap && this.now) {
       this.gap = false;
@@ -299,7 +340,10 @@ class Queue<S> {
         const ids = new Set(some.flatMap((one) => this.of.touches(one)));
         const made = since(this.of, some, new Map([...this.before].filter(([id]) => ids.has(id))), this.now!);
         lost ||= made.lost;
-        return made.sent.flatMap((one) => this.of.parts(one));
+        return made.sent.flatMap((one) => {
+          const parts = this.of.parts(one);
+          return parts.length > 1 ? parts : [one];
+        });
       });
       if (this.heldNext) for (const one of this.sent) this.held.add(one);
       this.heldNext = false;
@@ -319,7 +363,7 @@ class Queue<S> {
     return this.invoke(sent.method, sent.params).then(
       (answer) => {
         if (!direct && this.of.undone?.(sent, answer) && this.holdAgain(sent)) return undefined;
-        this.done();
+        this.done(answer);
         return answer;
       },
       (e: unknown) => {
@@ -335,9 +379,11 @@ class Queue<S> {
         else if (why === "unavailable" || why === "guest-fast" || carriedOut(e) !== undefined) this.pause(AGAIN_MS);
         else if (!direct && CHANGED.has(why ?? "") && this.holdAgain(sent)) return undefined;
         else {
+          const asks = [...(this.asks.get(sent) ?? [])];
+          for (const ask of asks) ask.refuse(e);
           this.done();
           if (direct) throw e;
-          this.refused(e);
+          if (!asks.length || asks.some((ask) => !ask.asked)) this.refused(e);
           return undefined;
         }
         this.waits ??= Date.now();
@@ -345,7 +391,7 @@ class Queue<S> {
         this.keeps();
         this.tell();
         setTimeout(this.changed, TELL_MS);
-        return undefined;
+        return direct;
       },
     );
   }
@@ -371,10 +417,11 @@ class Queue<S> {
     }
     for (const id of ids) if (!waits.has(id)) this.before.delete(id);
   }
-  private done() {
+  private done(answer?: unknown) {
     this.busy = false;
     this.full = false;
     const [went, ...rest] = this.sent;
+    this.took(went!, answer);
     this.sent = rest;
     this.went(went!);
     if (!this.sent.length) this.waits = undefined;
