@@ -47,6 +47,7 @@ const NON_WIRE_STRINGS = new Set([
   "alto:files",
   "alto:navigation",
   "alto:running:",
+  "alto:tried:",
   "alto:version",
 ]);
 
@@ -258,7 +259,7 @@ function countPackageExports(pkgDir: string, docDir: string) {
   const docs = readMarkdownDir(join(API_DIR, docDir));
   const documented = extractBackticked(docs, /^[A-Za-z_$][A-Za-z0-9_$]*$/);
   const covered = all.filter((n) => documented.has(n));
-  return { status: docs.length ? "documented" : "planned", covered: covered.length, total: all.length };
+  return { status: docs.length ? "documented" : "planned", covered: covered.length, total: all.length, undocumented: all.filter((n) => !documented.has(n)) };
 }
 
 function main() {
@@ -283,6 +284,8 @@ function main() {
     messages.stale.length === 0 &&
     endpoints.undocumented.length === 0 &&
     endpoints.stale.length === 0 &&
+    appSdk.undocumented.length === 0 &&
+    shellApi.undocumented.length === 0 &&
     brokenLinks.length === 0;
 
   const report = {
@@ -341,6 +344,7 @@ function main() {
   console.log(`\nDeveloper reference:`);
   console.log(`  App SDK (@alto-os/sdk):   ${appSdk.covered}/${appSdk.total} exports (${appSdk.status})`);
   console.log(`  Shell API (@alto-os/shell): ${shellApi.covered}/${shellApi.total} exports (${shellApi.status})`);
+  for (const n of [...appSdk.undocumented, ...shellApi.undocumented]) console.error(`    - ${n} is exported and in no page of the reference`);
   console.log(`  CLI (alto):               ${cliDocs.length ? "documented" : "planned"}`);
 
   if (!ok) process.exit(1);

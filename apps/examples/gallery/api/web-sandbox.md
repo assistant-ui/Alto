@@ -106,7 +106,7 @@ These are diagnostic details for shell authors. The identifiers below can change
 
 1. A stored copy can open directly. If it can’t, `alto:empty` tells the parent to take the normal boot path. Its `reason` is `none`, `missing`, `unverified`, `other-build`, `unreadable` or `parent`. After four in a row the parent stops and shows an error.
 2. The boot page announces `alto:ready` and its boot version. The parent can send `alto:prepare` to start preliminary work while a download runs.
-3. The parent chooses a source. The sandbox checks it and replies `alto:loaded`. The parent can acknowledge with `alto:loaded:reply` before navigation. A refusal returns `alto:error` with a code and message.
+3. The parent chooses a source. The sandbox checks it and replies `alto:loaded`. The parent can acknowledge with `alto:loaded:reply` before navigation. A refusal returns `alto:error` with a code and message. A parent that puts `goes: true` in its reply offers to open the app’s page itself. In Chrome the boot page then sends `alto:go` with the page’s `url` in place of navigating, and the parent opens it in a new window of the frame. That way, Back never leads to the boot page. Open only a `url` on the app’s own origin, and only once after each `alto:loaded`.
 4. The app document takes over. Its first paint and the availability of its data are separate events.
 
 | Parent request | What the boot page opens |
@@ -138,6 +138,8 @@ The page checks its other requests itself before it sends [`alto:blank`](#/frame
 ### A request for the app’s server
 
 The service worker hands a request for one of the app’s server routes to the page with [`alto:server-fetch`](#/frame-protocol/backend-and-live-files).
+
+When an `EventSource` stream from such a route ends, the service worker tells the page the ID of the last event in `alto:last-event-id`, with `source` for the `EventSource` it belongs to and `id`. Chrome hides that ID from the service worker, so the page adds it to the next request as the `Last-Event-ID` header. Your server can then go on where it stopped. The sandbox handles this message by itself, and apps never need it.
 
 ### A slow file or answer
 

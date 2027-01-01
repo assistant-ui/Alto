@@ -141,6 +141,14 @@ const embeds = unstable_serveEmbeds(iframe, { did, name }, message => frame.post
 - Both modules add a `<style>` element. A Content Security Policy has to allow it.
 - Without `openFile`, an app’s `alto.embedFile` shows a refusal.
 
+The module exports three types for this, all experimental:
+
+| Type | What it describes |
+| --- | --- |
+| `EmbedShell` | The last argument of `unstable_serveEmbeds`, what your page does for it. `find`, `mount` and `report` are required. `openFile` shows files, `slot` shows screens, and `pictures` says which files are small pictures, with a limit of their own. |
+| `EmbedOf` | The `embed` that `mount` and `openFile` get. `by` is the app that shows the page, `selection` is what’s selected there, and `onSize` takes the page’s height. `role` and `screen` limit what the page may do. |
+| `ScreenApp` | An installed app, as the code for screens knows it: its `id`, `bundleId`, `name` and the `screens` from its **verified** manifest. Keep `id` the same through updates, and give each new installation another `install`. |
+
 `unstable_dataSlot(host)` from `@alto-os/shell/screens` makes the shell’s `slot`, which shows an entry in the screen another app declares for it. `ScreenHost` lists what it needs from your page. Your page enforces the rest:
 
 - Drop an `alto:answer` from an edit screen unless your page itself knows that the person pressed in that frame. `unstable_dataSlot` doesn’t drop it for you. A view screen never answers.
