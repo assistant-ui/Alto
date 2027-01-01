@@ -195,9 +195,12 @@ let moved = false;
  * as a toast where no app is in front), and reloads on Update or once it is hidden and nothing in it would be lost.
  */
 async function claimed(sw: ServiceWorker) {
-  activating = false;
   agreed = false;
   clearTimeout(retry);
+  await activated(sw);
+  // A newer one took over meanwhile, and has its own claimed().
+  if (sw !== navigator.serviceWorker.controller) return;
+  activating = false;
   releaseActivation();
   // Already its version (the first install, or a page loaded after the deploy): nothing to move to.
   if (await runsThisPage(sw)) return pending(null);
@@ -206,6 +209,17 @@ async function claimed(sw: ServiceWorker) {
   if (decided === looks && document.visibilityState === "hidden" && !working()) agree();
   else applyWhenQuiet();
 }
+
+/**
+ * Resolves once `sw` has activated, or a newer one replaced it. Chrome has it control the page at once and activates it
+ * about a second later, and a page that loads meanwhile waits for that with nothing to show.
+ */
+const activated = (sw: ServiceWorker) =>
+  new Promise<void>((resolve) => {
+    const look = () => (sw.state === "activated" || sw.state === "redundant") && resolve();
+    sw.addEventListener("statechange", look);
+    look();
+  });
 
 /** The look that counts (whenIdle): the next one ends it, and so does all that takes an agreement back. */
 let looks = 0;
