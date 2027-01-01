@@ -81,7 +81,7 @@ The app and all its bundled code are readable by anyone with the bundle. Keep se
 | [`@alto-os/sdk/vite`](https://alto-os.com/docs/build-tools#vite-plugin) | Build the page and its workers into one bundle. |
 | [`@alto-os/sdk/next`](https://alto-os.com/docs/nextjs-app) | Build an app with Next.js and supported route handlers. |
 | [`@alto-os/sdk/pack`](https://alto-os.com/docs/build-tools#pack-a-folder) | Pack a finished web folder from Node. In a terminal, run `npx alto-sdk pack site --out dist/app.wbn`. |
-| [`@alto-os/sdk/statewire`](https://alto-os.com/docs/statewire) | Keep open views of the same file in sync. Install `statewire@0.38` alongside the SDK. |
+| [`@alto-os/sdk/statewire`](https://alto-os.com/docs/statewire) | Keep open views of the same file in sync. Install `statewire` 0.38.16 or 0.39 alongside the SDK. |
 
 ## Add a feature
 

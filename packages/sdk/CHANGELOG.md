@@ -6,6 +6,11 @@ Versions below 0.0.1 (0.0.50 and down) were published as `@assistant-ui/appos`, 
 0.0.1 still had `appos()`, `withAppOS` (with `AppOSPluginOptions` and `AppOSNextOptions`) and the `appos:` messages,
 `x-appos-*` headers and `/__appos/` paths; 0.0.2 renamed them.
 
+## 0.0.21
+
+- Takes `statewire` 0.39 beside 0.38.16. In `statewire` 0.39 a tool made with `tool()` from `statewire/mcp` refuses an
+  argument it doesn't declare; its notes say how to keep one open. Nothing else changes, and your app needs no new build.
+
 ## 0.0.20
 
 - If your app has `statewire`, update it to 0.38.16 together with the SDK. npm refuses this version beside an older one.

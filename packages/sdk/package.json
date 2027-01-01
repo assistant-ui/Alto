@@ -1,6 +1,6 @@
 {
   "name": "@alto-os/sdk",
-  "version": "0.0.20",
+  "version": "0.0.21",
   "description": "The Alto SDK for apps (capabilities, the backend handle, LiveWorkers, share links, versions) and the build tools that make an app a bundle: alto() for Vite (./vite), the Next.js adapter (./next), pack() (./pack), and Statewire for Alto apps (./statewire). Formerly @assistant-ui/appos.",
   "license": "MIT",
   "repository": {
@@ -57,7 +57,7 @@
   },
   "peerDependencies": {
     "vite": "^8.0.0",
-    "statewire": "^0.38.16"
+    "statewire": "^0.38.16 || ^0.39.0"
   },
   "peerDependenciesMeta": {
     "vite": {
