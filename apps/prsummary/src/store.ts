@@ -4,6 +4,7 @@
 // summaries stay in this browser's localStorage.
 import { alto, CloudError, type LiveWorker } from "@alto-os/sdk";
 import type { MoveIn, MoveWords, Part } from "alto-ui/move-in";
+import { onPageBack } from "alto-ui/on-page-away";
 import { MAX, newer, sameRef, without, type Saved } from "../shared/saved";
 
 export { newer, sameRef, type Saved };
@@ -67,11 +68,10 @@ function fileStore(worker: LiveWorker): Store {
       const changed = () => void worker.call<Saved[]>("list").then(onChange, () => {});
       channel.addEventListener("message", changed);
       // Changed on another device while this one looked away.
-      const shown = () => document.visibilityState === "visible" && changed();
-      document.addEventListener("visibilitychange", shown);
+      const stop = onPageBack(changed);
       return () => {
         channel.removeEventListener("message", changed);
-        document.removeEventListener("visibilitychange", shown);
+        stop();
       };
     },
   };

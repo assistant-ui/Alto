@@ -12,6 +12,7 @@
 import "./styles.css";
 import { alto } from "@alto-os/sdk";
 import { errorText } from "alto-ui/error-text";
+import { onPageBack } from "alto-ui/on-page-away";
 import { useSyncExternalStore } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
@@ -395,9 +396,7 @@ function leaveUsing() {
   using = undefined;
 }
 
-document.addEventListener("visibilitychange", () => {
-  if (document.visibilityState === "visible") void pinsController.refresh();
-});
+onPageBack(pinsController.refresh);
 setInterval(() => document.visibilityState === "visible" && pinsController.isPanelOpen() && void pinsController.refresh(), 60_000);
 
 // --- The page

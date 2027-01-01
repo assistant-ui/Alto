@@ -17,6 +17,10 @@ Pages, `feedback` and `pins` must stay on the source's origin. Only a host's
 source gets local network access for its frames, since a typed URL can name
 any host.
 
+Pins refresh when you return to the tab or focus the window, even with the
+Pins panel closed. Opening the panel also refreshes pins. While the panel
+is open and the page is visible, pins refresh every minute.
+
 With scenes open from a URL you typed, including one saved for this file
 on this device, choose **Change source** to enter a new URL. You can
 dismiss the form with **Cancel** or Esc before you submit it.

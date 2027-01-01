@@ -16,6 +16,9 @@ did:web:alto-os.com:apps:prsummary (a did:key until Dec 24, 2026), and only memb
 (`https://alto-os.com/apps/prsummary/feed.json`), signed in. Release: `pnpm app publish prsummary` has Mint sign it
 with the key it holds for the app and uploads it to the App Store.
 
+For a hosted file, PR Summaries checks for changes from other devices
+when you return to the tab or focus the window.
+
 Each summary is kept as a `Saved` (`shared/saved.ts`):
 
 ```ts
