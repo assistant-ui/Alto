@@ -371,17 +371,23 @@ function initializeStore(db: DatabaseSync, onLog?: FileLog) {
       const r = db.prepare("SELECT * FROM files WHERE did = ? AND home = 1").get(did);
       return r ? listedFile(r) : undefined;
     },
+    /** On the disk once it returns: a power cut would take back a commit made with NORMAL, and leave the file's folders with nothing that names them. */
     addFile(row: FileRow) {
-      db.prepare("INSERT INTO files (id, did, class, build, ran, home, created, updated) VALUES (?, ?, ?, ?, ?, ?, ?, ?)").run(
-        row.id,
-        row.did,
-        row.className,
-        row.build,
-        row.ran,
-        row.home ? 1 : 0,
-        row.created,
-        row.updated,
-      );
+      db.exec("PRAGMA synchronous = FULL");
+      try {
+        db.prepare("INSERT INTO files (id, did, class, build, ran, home, created, updated) VALUES (?, ?, ?, ?, ?, ?, ?, ?)").run(
+          row.id,
+          row.did,
+          row.className,
+          row.build,
+          row.ran,
+          row.home ? 1 : 0,
+          row.created,
+          row.updated,
+        );
+      } finally {
+        db.exec("PRAGMA synchronous = NORMAL");
+      }
     },
     /** Moves a file to another build. Leaves `updated` alone: a new build isn't a change to the file, and what its onUpgrade writes is seen as one (files.ts). */
     moveTo(id: string, build: Allowed) {
