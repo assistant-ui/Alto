@@ -43,6 +43,7 @@ export async function promoteDashboard(configs, dir) {
       console.warn(`Could not keep dashboard versions: ${error.message}`);
     }
   }
+  return versions;
 }
 
 /** Whether everything `wanted` says is so in `live`, which may say more (Cloudflare fills in what a config leaves out). */

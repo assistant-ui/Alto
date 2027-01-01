@@ -63,9 +63,9 @@ const POLL_MS = 60_000;
 const BUILDER_FRESH_MS = 24 * 3600_000;
 
 const MIRROR = join(DATA, "mirror.git"); // root's: the only place that holds the deploy key's fetches
-// Each user's checkout, node_modules, pnpm store and scripts/deploy.mjs folder. None can write another's. Checker's are
-// made anew each time it runs; the others' stay warm.
+// Each user owns a checkout and work folder. Only the installer sees the checker's retained downloads.
 const CHECK = join(DATA, "check");
+const SEALED = join(DATA, "checker-cache");
 const TREES = {
   builder: { tree: join(DATA, "build"), store: join(DATA, "build-store"), work: join(DATA, "build-work") },
   deployer: { tree: join(DATA, "deploy"), store: join(DATA, "deploy-store"), work: join(DATA, "deploy-work") },
@@ -437,6 +437,11 @@ async function copyArtifacts(out) {
     if (!existsSync(from)) throw new Error(`the build made no ${from}`);
     const odd = await must("find", "find", [from, "!", "-type", "f", "!", "-type", "d"], { as: "root", out });
     if (odd.trim()) throw new Error(`the build left something that isn't a file or folder in ${from}: ${odd.trim().split("\n")[0]}`);
+    if (to === join(d.work, "run", "cli") && existsSync(to)) {
+      const previous = join(d.work, "run", "previous");
+      rmSync(previous, { recursive: true, force: true });
+      renameSync(to, previous);
+    }
     rmSync(to, { recursive: true, force: true });
     mkdirSync(dirname(to), { recursive: true });
     await must("copy", "cp", ["-RP", "--no-preserve=all", from, to], { as: "root", out });
@@ -459,27 +464,59 @@ function plainFile(path) {
   }
 }
 
-/**
- * Before the release key signs: the CLI's releases that are new (site.mjs --unsigned, run as deployer: node's own code
- * and the release's public key alone) are packed a second time, as checker, in a checkout, pnpm store and node_modules
- * made for it from the commit and the lockfile, no install script run. Each must be byte for byte what the build
- * packed: builder's tree and store stay from deploy to deploy, so what once ran there could change a later release.
- * Answers how many were checked; throws when one differs, and nothing is signed.
- */
-async function checkRelease({ checkout, step, out }) {
-  const cli = join(TREES.deployer.work, "run", "cli");
-  const said = await must("cli unsigned", "node", ["packages/cli/scripts/site.mjs", "--unsigned", cli], { as: "deployer", cwd: TREES.deployer.tree, out });
+/** A site that can still serve the last signed downloads goes live while the verifier packs their replacements. */
+async function releasePlan(base, out) {
+  const { tree, work } = TREES.deployer;
+  const options = { cwd: tree, env: base, out };
+  const cli = join(work, "run", "cli");
+  const said = await must("cli unsigned", "node", ["packages/cli/scripts/site.mjs", "--unsigned", cli], options);
   const names = /^unsigned:(.*)$/m.exec(said)?.[1].trim().split(" ").filter(Boolean);
   if (!names) throw new Error("site.mjs didn't say which releases need a signature");
-  if (!names.length) return 0;
+  if (!names.length || !state.deployed) return { names, split: false };
+  // A change to the protocol, Workers, signing keys or release tooling must ship together.
+  const diff = await run("git", ["diff", "--name-only", "--no-renames", "-z", state.deployed, base.ALTO_DEPLOY_SHA], { ...options, quiet: true });
+  const independent = (path) => /^(apps\/|workers\/dashboard\/src\/|packages\/cli\/(src\/|agent-host\.json$))/.test(path) && path !== "packages/cli/src/release.ts";
+  if (diff.code !== 0 || !diff.text.split("\0").filter(Boolean).every(independent)) return { names, split: false };
+  const last = await run("node", ["packages/cli/scripts/site.mjs", "--current", join(work, "run", "previous")], options);
+  return { names, split: last.code === 0 };
+}
+
+/** Only the installer can reach its downloads. It copies packages, never links them into the tree that runs pack. */
+async function installChecker(out) {
+  const { tree, store } = TREES.checker;
+  mkdirSync(SEALED, { recursive: true, mode: 0o700 });
+  const saved = join(SEALED, "store");
+  const warm = existsSync(saved);
+  if (warm) renameSync(saved, store);
+  const args = ["--filter", "alto-cli...", "--filter", "@alto-internal/app-bundle...", "install", "--ignore-scripts", "--ignore-pnpmfile", "--frozen-lockfile", "--config.package-import-method=copy", "--prefer-offline", "--store-dir", store];
+  const install = () => must("pnpm install (checker)", "pnpm", args, { as: "checker", cwd: tree, out, limit: 600_000 });
+  try {
+    await install();
+  } catch (error) {
+    if (!warm) throw error;
+    await stopUser("checker");
+    rmSync(store, { recursive: true, force: true });
+    makeFolders("checker");
+    await install();
+  }
+  await stopUser("checker");
+  const linked = await must("check store", "find", [store, "-type", "f", "-links", "+1", "-print", "-quit"], { as: "checker", out });
+  if (!linked.trim()) renameSync(store, saved);
+}
+
+/** A fresh checkout and install, apart from the builder. Compare both the archives and their release metadata before signing. */
+async function checkRelease({ names, checkout, step, out, record }) {
+  const cli = join(TREES.deployer.work, "run", "cli");
   await stopUser("checker");
   rmSync(CHECK, { recursive: true, force: true });
   mkdirSync(CHECK, { recursive: true });
   makeFolders("checker");
   try {
-    const { tree, store, work } = TREES.checker;
+    const { work } = TREES.checker;
     await checkout("checker");
-    await must("pnpm install (checker)", "pnpm", ["install", "--frozen-lockfile", "--ignore-scripts", "--store-dir", store], { as: "checker", cwd: tree, out, limit: 600_000 });
+    const start = Date.now();
+    await installChecker(out);
+    record.parts["checker install"] = { ms: Date.now() - start };
     await step("pack", "checker", {});
     await stopUser("checker");
     for (const name of names) {
@@ -491,7 +528,6 @@ async function checkRelease({ checkout, step, out }) {
     await stopUser("checker").catch(() => {});
     rmSync(CHECK, { recursive: true, force: true });
   }
-  return names.length;
 }
 
 /**
@@ -619,21 +655,23 @@ async function deploy(reasons) {
       record.confirmedAt = new Date(c.at).toISOString();
     }
 
-    // 2-6. The commit's own scripts/deploy.mjs: build as builder, in its tree, with no secret; a new CLI release packed
+    // The commit's own scripts/deploy.mjs: build as builder, in its tree, with no secret; a new CLI release packed
     // again as checker (checkRelease); then sign (the release
     // key alone) and deploy (the two Cloudflare tokens alone) as deployer, from deployer's checkout, with the build's output
     // (ARTIFACTS and the CLI's release) copied in by root. The build's code can change its own tree, node_modules and
     // pnpm store, never deployer's: what runs with a secret is the commit's files and the lockfile's packages.
     const base = { ALTO_DEPLOY_SHA: sha, CLOUDFLARE_ACCOUNT_ID: ACCOUNT, ALTO_CLI_LIVE: await liveCli() };
     const step = async (name, as, env) => {
-      current.phase = name;
+      if (name !== "pack") current.phase = name;
+      const start = Date.now();
       // Longer than deploy.mjs's own deadline (4 min), which kills its parts first.
       const r = await run("node", ["scripts/deploy.mjs", name, join(TREES[as].work, "run")], { as, cwd: TREES[as].tree, env: { ...base, ...env }, out, limit: 300_000 });
       const summary = JSON.parse(/^deploy\.mjs: (.*)$/m.exec(r.text)?.[1] ?? "{}");
-      Object.assign(record.parts, summary.parts ?? {});
+      for (const [part, detail] of Object.entries(summary.parts ?? {})) record.parts[name === "release" ? "release " + part : part] = detail;
       if (r.code === 3) return { ...summary, olderUnder: true };
       if (r.code !== 0) throw new Error(`${name} failed (exit ${r.code}): ${(summary.errors ?? []).join("; ") || r.text.trim().split("\n").slice(-3).join(" | ").slice(0, 300)}`);
-      lap(name);
+      if (name === "pack") record.parts["checker pack"] = { ms: Date.now() - start };
+      else lap(name);
       return summary;
     };
     current.phase = "checkout";
@@ -676,18 +714,30 @@ async function deploy(reasons) {
       if (bytes.length < 4 << 20) reads = bytes.toString().split("\n").filter((line) => line && !line.startsWith("/") && !line.includes(".."));
     } catch {}
     lap("copy");
-    const releaseKey = secret("alto_cli_release_key");
-    if (releaseKey) {
-      current.phase = "check";
-      if (await checkRelease({ checkout, step, out })) lap("check");
-    }
-    if (releaseKey) await step("sign", "deployer", { ALTO_CLI_RELEASE_KEY: releaseKey });
     const token = secret("cloudflare_api_token");
     if (!token) throw new Error(`no cloudflare_api_token in ${SECRETS}`);
     const builtFiles = secret("built_files_r2_token");
-    // deploy.mjs asks this runner for main's head (GET /main) before deploying and again right before the promote.
     const main = `http://127.0.0.1:${PORT}/main`;
-    const deployed = await step("deploy", "deployer", { CLOUDFLARE_API_TOKEN: token, ALTO_DEPLOY_MAIN_URL: main, ...(builtFiles && { ALTO_BUILT_FILES_R2_TOKEN: builtFiles }) });
+    const publish = (name) => step(name, "deployer", { CLOUDFLARE_API_TOKEN: token, ALTO_DEPLOY_MAIN_URL: main, ...(builtFiles && { ALTO_BUILT_FILES_R2_TOKEN: builtFiles }) });
+    const releaseKey = secret("alto_cli_release_key");
+    let deployed;
+    if (releaseKey) {
+      current.phase = "check";
+      const { names, split } = await releasePlan(base, out);
+      if (names.length) {
+        record.releases = names;
+        const check = checkRelease({ names, checkout, step, out, record });
+        if (split) {
+          await settled(check, publish("site").then((site) => {
+            if (site.superseded || site.olderUnder) deployed = site;
+            else record.siteAt = new Date().toISOString();
+          }));
+        } else await check;
+        lap("check");
+      }
+      if (!deployed) await step("sign", "deployer", { ALTO_CLI_RELEASE_KEY: releaseKey });
+    }
+    deployed ??= await publish(record.siteAt ? "release" : "deploy");
     if (deployed.olderUnder) {
       log(`${sha.slice(0, 8)}'s cloud or sandbox may be live under a newer dashboard (${(deployed.live ?? deployed.main)?.slice(0, 8)}): deploying main again`);
       record.superseded = deployed.live ?? deployed.main;
@@ -828,9 +878,10 @@ async function report(record, reasons) {
     "| --- | --- |",
     ...Object.entries(record.times).map(([k, v]) => `| ${k} | ${secs(v)} |`),
     ...Object.entries(record.parts).map(([k, v]) => `| ${k} | ${v.skipped ? "unchanged, " : ""}${secs(v.ms)} |`),
-  ].join("\n");
+  ];
+  if (record.siteAt) phases.push(`| site live | ${secs(Date.parse(record.siteAt) - at(record.sha))} |`);
   const liveAt = record.ok ? Date.parse(record.liveAt) : undefined;
-  const checks = checksOf(record, reasons, { recent, state, times: { live: record.ok && secs(liveAt - at(record.sha)), phases } });
+  const checks = checksOf(record, reasons, { recent, state, times: { live: record.ok && secs(liveAt - at(record.sha)), phases: phases.join("\n") } });
   for (const { sha, conclusion, title, summary } of checks) await post(sha, conclusion, title, summary, sha === record.sha ? liveAt : undefined);
 }
 /** Each part's time, and whether it was unchanged and skipped (the Worker deploy's own line). */

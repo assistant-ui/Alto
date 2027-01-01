@@ -10,6 +10,7 @@
 //   node scripts/site.mjs <out dir>          packs, and takes in Alto Agent Host's release (packHost below)
 //   node scripts/site.mjs --unsigned <out dir>   names the releases there that need a signature: all but one a pinned
 //                                            key signed already (the live release, kept)
+//   node scripts/site.mjs --current <out dir>   verifies the last signed files against the live releases
 //   node scripts/site.mjs --sign <out dir>   signs those: ALTO_CLI_RELEASE_KEY (the key's PEM)
 // The release build is ALTO_CLI_BUILD (the commit's time, as scripts/deploy.mjs sets it: one per
 // release, counting up along main). With no build or no
@@ -334,12 +335,25 @@ function sign(out, pem, name) {
 const args = process.argv.slice(2);
 const mode = args[0]?.startsWith("--") ? args.shift() : undefined;
 const out = resolve(args[0] ?? "");
-if (!args[0] || ![undefined, "--sign", "--unsigned"].includes(mode)) {
-  console.error("Usage: node scripts/site.mjs [--unsigned | --sign] <out dir>");
+if (!args[0] || ![undefined, "--sign", "--unsigned", "--current"].includes(mode)) {
+  console.error("Usage: node scripts/site.mjs [--unsigned | --current | --sign] <out dir>");
   process.exit(2);
 }
 const pem = process.env.ALTO_CLI_RELEASE_KEY?.trim();
-if (mode === "--unsigned") {
+if (mode === "--current") {
+  if (!process.env.ALTO_CLI_LIVE || unsigned(out).length) throw new Error("The previous releases are not all signed.");
+  for (const name of NAMES) {
+    const { release, bytes } = read(out, name);
+    const live = await liveRelease(name);
+    if (release.name !== name || !live || live.signature !== release.signature || live.sha256 !== release.sha256 || live.build !== release.build) throw new Error(name + " is no longer current.");
+    if (name === HOST) {
+      const installer = fileOf(bytes, "package/install.sh");
+      sameKeys(installer);
+      if (!installer.equals(readFileSync(join(out, HOST + ".sh")))) throw new Error("The installer differs from the signed release.");
+    }
+  }
+  console.log("Current releases verified.");
+} else if (mode === "--unsigned") {
   console.log(`unsigned: ${unsigned(out).join(" ")}`);
 } else if (mode === "--sign") {
   // The installer the site serves at /linux, cut here from the release's own bytes, whatever the build left: people pipe it into sh.

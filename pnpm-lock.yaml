@@ -168,9 +168,6 @@ importers:
       dompurify:
         specifier: 3.5.2
         version: 3.5.2
-      entities:
-        specifier: 9.0.0
-        version: 9.0.0
       esbuild-wasm:
         specifier: 0.28.2
         version: 0.28.2
@@ -1910,6 +1907,12 @@ importers:
         specifier: 7.1.2
         version: 7.1.2
 
+  packages/app-bundle:
+    dependencies:
+      entities:
+        specifier: 9.0.0
+        version: 9.0.0
+
   packages/cli:
     dependencies:
       '@clack/prompts':
@@ -1934,6 +1937,9 @@ importers:
       typescript:
         specifier: 7.1.2
         version: 7.1.2
+      vite:
+        specifier: 8.4.5
+        version: 8.4.5(@types/node@26.6.12)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1)
 
   packages/cli-npm: {}
 

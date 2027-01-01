@@ -8,6 +8,8 @@
 //                                          time, from a clean install, and signs it only when both are the same bytes.
 //   node scripts/deploy.mjs sign <dir>     signs the CLI's release: ALTO_CLI_RELEASE_KEY. Runs only site.mjs --sign,
 //                                          no installed package.
+//   node scripts/deploy.mjs site <dir>     deploys the site with the previous signed downloads while the new ones are checked.
+//   node scripts/deploy.mjs release <dir>  publishes checked downloads on the same site, only while it is still current.
 //   node scripts/deploy.mjs deploy <dir>   CLOUDFLARE_API_TOKEN and ALTO_BUILT_FILES_R2_TOKEN (the site's built files
 //                                          to R2, scripts/built-files.mjs): uploads new versions of cloud, sandbox (each only
 //                                          when it changed: deploy-worker.mjs) and the dashboard, none live yet; then
@@ -33,12 +35,12 @@ import { inputs, cachedBuild } from "./deploy/cache.mjs";
 import { NETWORK_EXIT } from "./deploy/network.mjs";
 
 const [step, dirArg] = process.argv.slice(2);
-if (!["build", "pack", "sign", "deploy"].includes(step) || !dirArg) {
-  console.error("Usage: node scripts/deploy.mjs build|pack|sign|deploy <dir>");
+if (!["build", "pack", "sign", "deploy", "site", "release"].includes(step) || !dirArg) {
+  console.error("Usage: node scripts/deploy.mjs build|pack|sign|deploy|site|release <dir>");
   process.exit(2);
 }
 const dir = resolve(dirArg);
-const cli = join(dir, "cli");
+const cli = join(dir, step === "site" ? "previous" : "cli");
 const versions = join(dir, "versions");
 const plan = (name) => join(versions, `${name}.json`);
 /** One deadline for the whole step: past it every part still running is killed. The runner allows a step longer. */
@@ -136,6 +138,7 @@ async function newerLive() {
     const l = await live();
     return l.time > Number(time) ? l : undefined;
   } catch (e) {
+    if (step === "site" || step === "release") throw e;
     // This check failing stops no deploy; it's said. An upload that can't read what is live is tried again when the
     // network failed, and deploys whole on any other error (deploy-worker.mjs).
     console.log(`${gh ? "::warning::" : ""}Couldn't read the live dashboard's version (${e.message}): deploying without the newest-wins check.`);
@@ -156,6 +159,7 @@ async function mainMoved() {
     if (!res.ok || !/^[0-9a-f]{40}$/.test(head)) throw new Error(`${res.status} ${head.slice(0, 100)}`);
     return head !== process.env.ALTO_DEPLOY_SHA ? head : undefined;
   } catch (e) {
+    if (step === "site" || step === "release") throw e;
     console.log(`${gh ? "::warning::" : ""}Couldn't read main's head (${e.message}): deploying without that check.`);
   }
 }
@@ -228,8 +232,10 @@ const { dashboardConfigs, promoteDashboard, scriptApi, liveVersionId } = await i
 
 const DASHBOARD_CONFIGS = await dashboardConfigs();
 const uploads = () => [
-  ["cloud upload", "node", ["scripts/deploy-worker.mjs", "workers/cloud", "upload", plan("cloud")]],
-  ["sandbox upload", "node", ["scripts/deploy-worker.mjs", "workers/sandbox", "upload", plan("sandbox")]],
+  ...(step === "release" ? [] : [
+    ["cloud upload", "node", ["scripts/deploy-worker.mjs", "workers/cloud", "upload", plan("cloud")]],
+    ["sandbox upload", "node", ["scripts/deploy-worker.mjs", "workers/sandbox", "upload", plan("sandbox")]],
+  ]),
   ["dashboard upload", "node", ["scripts/deploy-dashboard.mjs", "upload", versions, "--cli", cli]],
 ];
 
@@ -265,7 +271,13 @@ async function uploadAll() {
   }
 }
 
-if (step === "deploy") {
+if (step === "deploy" || step === "site" || step === "release") {
+  if (step !== "deploy") {
+    if (!process.env.ALTO_DEPLOY_MAIN_URL || !process.env.ALTO_DEPLOY_SHA) throw new Error("A split deploy requires a confirmed main.");
+    const check = step === "site" ? "--current" : "--unsigned";
+    const said = execFileSync(process.execPath, ["packages/cli/scripts/site.mjs", check, cli], { encoding: "utf8" });
+    if (step === "release" && !/^unsigned: *$/m.test(said)) throw new Error("The new downloads are not all signed.");
+  }
   if (!process.env.CLOUDFLARE_API_TOKEN) finish({ errors: ["no CLOUDFLARE_API_TOKEN"] }, 1);
   mkdirSync(versions, { recursive: true });
   // The newest-wins check goes alongside the uploads, which put nothing live: a superseded deploy promotes nothing.
@@ -284,7 +296,7 @@ if (step === "deploy") {
 
 /** Cloud and sandbox live, then (main and the live dashboard checked again) the dashboard. */
 async function promoteAll(uploaded) {
-  const w = await parts([
+  const w = await parts(step === "release" ? [] : [
     ["cloud", "node", ["scripts/deploy-worker.mjs", "workers/cloud", "promote", plan("cloud")]],
     ["sandbox", "node", ["scripts/deploy-worker.mjs", "workers/sandbox", "promote", plan("sandbox")]],
   ]);
@@ -297,6 +309,11 @@ async function promoteAll(uploaded) {
   // live. Its cloud or sandbox, if either went live, may now be over the newer commit's (whose deploy can have done them
   // already): exit 3, and main deploys again (deploy-worker.mjs puts back each Worker that differs from main's).
   const [after, movedSince] = await Promise.all([newerLive(), mainMoved()]);
+  if (step === "release" && !after && !movedSince) {
+    const expected = JSON.parse(readFileSync(plan("site"), "utf8"));
+    const ids = await Promise.all(DASHBOARD_CONFIGS.map(liveVersionId));
+    if (expected.sha !== process.env.ALTO_DEPLOY_SHA || !ids.every((id, i) => id && id === expected.ids[i])) throw new Error("The dashboard changed during release verification.");
+  }
   if (after || movedSince) {
     const changed = Object.entries(w.parts).filter(([, v]) => !v.skipped).map(([k]) => k);
     const newer = after ? `${after.sha} went live meanwhile` : `main moved to ${movedSince} meanwhile`;
@@ -304,13 +321,20 @@ async function promoteAll(uploaded) {
     finish({ parts: all, superseded: true, live: after?.sha, main: movedSince, ...(changed.length && { errors: [`${changed.join(", ")} of an older commit may be live under a newer dashboard`] }) }, changed.length ? 3 : 0);
   }
   if (uploaded["dashboard upload"].skipped) {
+    if (step === "site") recordSite(JSON.parse(readFileSync(plan("dashboard.live"), "utf8")).versions);
     finish({ parts: { ...all, "dashboard promote": { ms: 0, skipped: true } } });
   }
   // Here, not as a part of its own: a process more, and a connection to Cloudflare's API more, are ~0.3 s.
   const start = Date.now();
-  const error = await promoteDashboard(DASHBOARD_CONFIGS, versions).then(() => undefined, (e) => e.message);
+  const error = await promoteDashboard(DASHBOARD_CONFIGS, versions).then((ids) => {
+    if (step === "site") recordSite(ids);
+  }, (e) => e.message);
   const ms = Date.now() - start;
   const head = `dashboard promote: ${error ? `failed (${error})` : "done"} in ${(ms / 1000).toFixed(1)}s`;
   console.log(gh && error ? `::error::${head}` : `--- ${head}`);
   finish({ parts: { ...all, "dashboard promote": { ms, skipped: false } }, ...(error && { errors: [head] }) }, error ? 1 : 0);
+}
+
+function recordSite(ids) {
+  writeFileSync(plan("site"), JSON.stringify({ sha: process.env.ALTO_DEPLOY_SHA, ids }));
 }
