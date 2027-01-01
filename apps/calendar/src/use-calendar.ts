@@ -18,8 +18,8 @@ const MAIN = "primary";
 /** One calendar in the legend. `account`: the address it is under. `label`: that for an account's main one, else its name. `read`: what the backend calls its account. */
 export type CalendarInfo = { key: string; id: string; account: string; read: string; main: boolean; label: string; hue: number };
 
-/** A calendar's key among those of every account. An account's first name is none, and its keys are as they were with one account. */
-const keyIn = (read: string, id: string) => (read ? `${read}|${id}` : id);
+/** A calendar's key among those of every account. By the address: the name the backend has for an account can become another's. */
+const keyIn = (address: string, id: string) => `${address}|${id}`;
 
 /**
  * One calendar's events of one week. `stale`: to be fetched again. `problem`: why the last read of it failed, or
@@ -38,8 +38,8 @@ export function useCalendar({ worker, accounts, days, zone }: { worker: LiveWork
   const turns = useRef(0);
   /** Each account's calendars, by its name for the backend. */
   const [names, setNames] = useState<Record<string, CalendarName[]>>({});
-  /** Why the calendars' names couldn't be read. */
-  const [unnamed, setUnnamed] = useState<Problem>();
+  /** Why an account's couldn't be read, by the same name. */
+  const [unnamed, setUnnamed] = useState<Record<string, Problem | undefined>>({});
 
   const shownKey = `shown:${worker.id}`;
   const [own] = useState(() => ownKept({ left: () => setShown({}), known: () => setShown(read()) }));
@@ -56,7 +56,7 @@ export function useCalendar({ worker, accounts, days, zone }: { worker: LiveWork
     () =>
       accounts
         .flatMap(({ names: [read = ""], address }) =>
-          (names[read] ?? [{ id: MAIN, name: address }]).map(({ id, name }) => ({ key: keyIn(read, id), id, account: address, read, main: id === MAIN, label: id === MAIN ? address : name })),
+          (names[read] ?? [{ id: MAIN, name: address }]).map(({ id, name }) => ({ key: keyIn(address, id), id, account: address, read, main: id === MAIN, label: id === MAIN ? address : name })),
         )
         .map((c, i) => ({ ...c, hue: hueFor(i) })),
     [accounts, names],
@@ -68,8 +68,8 @@ export function useCalendar({ worker, accounts, days, zone }: { worker: LiveWork
     for (const w of weeks.values()) w.stale = true;
     for (const { names: [read = ""] } of accounts) {
       callDirect<{ calendars: CalendarName[] }>(worker, "calendars", read).then(
-        ({ calendars }) => (setNames((was) => ({ ...was, [read]: calendars })), setUnnamed(undefined)),
-        (e) => setUnnamed(problemOf(e)),
+        ({ calendars }) => (setNames((was) => ({ ...was, [read]: calendars })), setUnnamed((was) => ({ ...was, [read]: undefined }))),
+        (e) => setUnnamed((was) => ({ ...was, [read]: problemOf(e) })),
       );
     }
     changed();
@@ -117,12 +117,16 @@ export function useCalendar({ worker, accounts, days, zone }: { worker: LiveWork
   const keys = visible.flatMap((week) => picked.map((c) => keyOf(c, week)));
   const on = keys.map((key) => weeks.get(key));
   const loading = on.some((w) => !w);
-  /** The calendars on screen that couldn't be read, each with why. */
+  /** What couldn't be read, each with why: the calendars on screen, and the list of an account's others where its own could be. */
   const unread = picked.flatMap((c) => {
     const why = visible.map((week) => weeks.get(keyOf(c, week))?.problem).find((p) => p !== undefined);
-    return why && why !== "signed-out" ? [{ label: c.label, why }] : [];
+    return why && why !== "signed-out" ? [{ account: c.account, label: c.label, why }] : [];
   });
-  const problem = unread[0] ? { ...unread[0].why, text: `Couldn’t read ${unread.map((c) => c.label).join(", ")}. ${unread[0].why.text}` } : unnamed;
+  for (const { names: [read = ""], address } of accounts) {
+    const why = unnamed[read];
+    if (why && !unread.some((u) => u.account === address)) unread.push({ account: address, label: `the other calendars of ${address}`, why });
+  }
+  const problem = unread[0] && { ...unread[0].why, text: `Couldn’t read ${unread.map((u) => u.label).join(", ")}. ${unread[0].why.text}` };
   return {
     calendars,
     isShown,

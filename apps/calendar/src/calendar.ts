@@ -167,14 +167,19 @@ export const chunkRange = (week: DayKey) => [new Date(dayStart(week)).toISOStrin
 /** One event among those of several calendars: on two of them, it is there twice. */
 export const eventKey = (e: Pick<CalendarEvent, "calendar" | "id">) => `${e.calendar}|${e.id}`;
 
-/** Events from several chunks and calendars once each, in start order. A meeting on several is the first one's. */
+/** Whose copy of a meeting says more of the person: one with their own answer, a yes before a no. */
+const ANSWERS = ["accepted", "tentative", "none", "declined", undefined];
+const rank = (e: CalendarEvent) => ANSWERS.indexOf(e.response);
+
+/** Events from several chunks and calendars once each, in start order. A meeting on several is the copy with the best answer (rank), else the first. */
 export function mergeEvents(lists: CalendarEvent[][]): CalendarEvent[] {
   const byId = new Map<string, CalendarEvent>();
   for (const list of lists) for (const e of list) byId.set(eventKey(e), e);
   const meetings = new Map<string, CalendarEvent>();
   for (const [key, e] of byId) {
     const meeting = e.uid ? `${e.uid}|${startMs(e)}` : key;
-    if (!meetings.has(meeting)) meetings.set(meeting, e);
+    const had = meetings.get(meeting);
+    if (!had || rank(e) < rank(had)) meetings.set(meeting, e);
   }
   return [...meetings.values()].sort((a, b) => startMs(a) - startMs(b) || endMs(b) - endMs(a));
 }
