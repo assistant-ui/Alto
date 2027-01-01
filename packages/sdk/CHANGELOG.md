@@ -8,6 +8,8 @@ Versions below 0.0.1 (0.0.50 and down) were published as `@assistant-ui/appos`, 
 
 ## Unreleased
 
+- An app whose host has nobody signed in says "You aren't signed in to Alto here. Sign in to go on." in the error
+  `login_required`, in place of "Sign in to your Alto host first." Your app needs a new build for this.
 - In Firefox, a save that an app sends with `alto.backend.fetch` or `liveWorker.fetch` as its page is hidden (`visibilitychange`)
   arrives when that is because the tab closes. Firefox says so before `pagehide`, and such a save was lost. Your app needs
   a new build for this.

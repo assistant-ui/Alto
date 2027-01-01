@@ -27,7 +27,7 @@ export class DbatError extends Error {
   constructor(code: string, temporary = false) {
     super(
       code === "login_required"
-        ? "Sign in to your Alto host first."
+        ? "You aren't signed in to Alto here. Sign in to go on."
         : code === "consent_required"
           ? "Allow Alto to use your account on that host first."
           : code === "wrong_origin"

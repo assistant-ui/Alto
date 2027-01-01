@@ -365,6 +365,8 @@ async function serve(source, origin, requester) {
     show();
     if (shell) post(parent, { type: "dbat:error", error: "interaction_required" }, shell);
   }
+  // The sign-in ended while the page was open: the page that offers to sign in hears it too.
+  if (r.error === "login_required" && shell) post(parent, { type: "dbat:error", error: r.error }, shell);
   post(source, { type: "dbat:error", error: r.error }, origin);
 }
 // Whether the frame that asks only shows a file ("viewer"; null: it is an app's own): its token carries that cap (DbatClaims.cap). A
