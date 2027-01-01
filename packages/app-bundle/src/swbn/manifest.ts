@@ -125,8 +125,8 @@ export interface ManifestInfo extends BootManifestInfo {
   /**
    * alto.connections: the person's accounts at other services the app uses through Alto,
    * which holds each credential and makes the calls; the app never sees one. `github`: their GitHub, with these
-   * scopes ("read", and "write" for an app that changes things). `atproto`: their Atmosphere account, to publish
-   * records of the kinds it names. `custom`: servers the person chooses.
+   * scopes ("read", and "write" for an app that changes things). `atproto`: their Atmosphere account, within
+   * the atproto scopes it names (parseAtproto). `custom`: servers the person chooses.
    */
   connections?: ConnectionsInfo;
   /** alto.actors as the code to run (module and classes), when well formed. */
@@ -185,23 +185,68 @@ export function parseGithub(v: unknown): GithubInfo | undefined {
 }
 
 interface AtprotoInfo {
-  /** "repo:<collection>" each: the kinds of records the app may publish in the person's own repo. */
+  /** Each in atproto's OAuth permission syntax (AtprotoScope): what the app may do in the person's account. */
   scopes: string[];
 }
 
-/** A record collection's name (an NSID), as an atproto scope names it: "app.bsky.feed.post". No wildcards. */
-const ATPROTO_SCOPE = /^repo:(?=.{1,317}$)[a-zA-Z](?:[a-zA-Z0-9-]{0,62})(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,62}))+\.[a-zA-Z][a-zA-Z0-9]{0,62}$/;
+/** An atproto scope an app may declare, taken apart. */
+export type AtprotoScope =
+  /** Add, change and delete records of one collection in the person's own repo. */
+  | { kind: "repo"; nsid: string }
+  /** Upload blobs (com.atproto.repo.uploadBlob) of these types: "image/*", "audio/mpeg", "*\/*". */
+  | { kind: "blob"; accept: string }
+  /** Call one method of another service (aud: its DID and service id), through the person's server. */
+  | { kind: "rpc"; nsid: string; aud: string }
+  /** A permission set the namespace's owner publishes: its repo and rpc parts, rpc at `aud`. */
+  | { kind: "include"; nsid: string; aud?: string };
+
+/** An NSID, no wildcards: "app.bsky.feed.post". */
+const NSID = "(?=[^?]{1,317}(?:\\?|$))[a-zA-Z][a-zA-Z0-9-]{0,62}(?:\\.[a-zA-Z0-9][a-zA-Z0-9-]{0,62})+\\.[a-zA-Z][a-zA-Z0-9]{0,62}";
+/** A service: a DID and the id of a service in its document, "did:web:api.bsky.app#bsky_appview". */
+const AUD = "did:[a-z]+:[a-zA-Z0-9._:%-]{1,256}#[a-zA-Z][a-zA-Z0-9_-]{0,63}";
+const MIME = "(?:\\*/\\*|[a-z0-9][a-z0-9.+-]{0,63}/(?:\\*|[a-zA-Z0-9][a-zA-Z0-9.+-]{0,63}))";
+const ATPROTO_SCOPE = new RegExp(`^(?:(repo):(${NSID})|(blob):(${MIME})|(rpc):(${NSID})\\?aud=(${AUD})|(include):(${NSID})(?:\\?aud=(${AUD}))?)$`);
 const MAX_ATPROTO_SCOPES = 32;
 
 /**
- * alto.connections.atproto: { "scopes": ["repo:app.bsky.feed.post"] }, in atproto's own spelling of "records of
- * this collection". Anything else (a wildcard, another kind of scope) is ignored: Alto only publishes for apps. A
- * declaration with none it knows is no declaration.
+ * Methods the person's own server runs itself, whatever service a call names: never an rpc: scope's, or the sign-in,
+ * which holds every allowed app's repo scopes, would let one app write what only another may (applyWrites).
+ */
+export const OWN_SERVER_METHOD = /^com\.atproto\.(repo|server|identity|sync|admin|temp)\./i;
+
+/** A scope as Alto keeps it: the service's "#" spelled out, as an app may write it ("%23"). */
+const canonical = (s: string) => s.replace(/%23/gi, "#");
+
+/**
+ * One scope of alto.connections.atproto, or undefined for one Alto doesn't take: a wildcard collection or method, a
+ * method without its service, a method of the person's own server (OWN_SERVER_METHOD), account and identity scopes,
+ * transition:*. Takes a scope already canonical.
+ */
+export function atprotoScope(s: string): AtprotoScope | undefined {
+  const m = ATPROTO_SCOPE.exec(s);
+  if (!m) return undefined;
+  if (m[1]) return { kind: "repo", nsid: m[2]! };
+  if (m[3]) return { kind: "blob", accept: m[4]! };
+  if (m[5]) return OWN_SERVER_METHOD.test(m[6]!) ? undefined : { kind: "rpc", nsid: m[6]!, aud: m[7]! };
+  return { kind: "include", nsid: m[9]!, ...(m[10] ? { aud: m[10] } : {}) };
+}
+
+/**
+ * Whether a sign-in that asked the person's server for `asked` covers `scope`. A sign-in from before Alto asked for
+ * each app's scopes asked for every collection ("repo:*"), and none of the rest.
+ */
+export const atprotoApproves = (asked: readonly string[], scope: string): boolean => asked.includes(scope) || (scope.startsWith("repo:") && asked.includes("repo:*"));
+
+/**
+ * alto.connections.atproto: { "scopes": ["repo:app.bsky.feed.post", "blob:image/*",
+ * "rpc:app.bsky.feed.getTimeline?aud=did:web:api.bsky.app#bsky_appview", "include:app.beaconbits.authCore"] }, in
+ * atproto's own permission syntax (AtprotoScope). Anything else is ignored. A declaration with none Alto knows is no
+ * declaration.
  */
 export function parseAtproto(v: unknown): AtprotoInfo | undefined {
   const list = v && typeof v === "object" && !Array.isArray(v) ? (v as { scopes?: unknown }).scopes : undefined;
   if (!Array.isArray(list)) return undefined;
-  const scopes = [...new Set(list.filter((s): s is string => typeof s === "string" && ATPROTO_SCOPE.test(s)))].sort().slice(0, MAX_ATPROTO_SCOPES);
+  const scopes = [...new Set(list.filter((s): s is string => typeof s === "string" && s.length < 700).map(canonical).filter((s) => atprotoScope(s)))].sort().slice(0, MAX_ATPROTO_SCOPES);
   return scopes.length ? { scopes } : undefined;
 }
 

@@ -43,6 +43,11 @@ Versions below 0.0.1 (0.0.50 and down) were published as `@assistant-ui/appos`, 
   GIF, which the model looks at. It counts towards the 240,000 characters of an answer, and the conversation doesn't keep it.
 - `alto.experimental.assistant.offer` (experimental) takes `selected` and `undone`: that something is selected on the page, and
   that the person took back something the assistant changed. The assistant then reads again before it answers.
+- `alto.connections.connect("atproto")` asks for the person's Atmosphere account without a request: the same prompts
+  a first call gets, then `{ did, handle, url }`.
+- `connections.fetch` takes a `Blob`, `ArrayBuffer` or typed array as a body, for an Atmosphere account's
+  `uploadBlob` (20 MiB at most). An Atmosphere call can fail with the new `"approve"`: the person is asked to approve the
+  app on their account, and the app tries again after.
 - When a file opens or closes beside an app, the step the app is on keeps the app's `history.state`. Before, that step
   lost it, and Back to it reached the app as a `popstate` with `null`: a Next.js app changed its address and went on
   showing the page it came from, and so did an app of several HTML pages. This holds for every app, whatever version it

@@ -1,7 +1,7 @@
 import type { ShellRequestName } from "../../../protocol/src/shell-requests.ts";
 import type { AgentSession, DraftLog } from "./agents.ts";
 import type { Capability, PermissionState } from "./capabilities.ts";
-import type { Connection } from "./connections.ts";
+import type { AtmosphereAccount, Connection } from "./connections.ts";
 import type { BrokerInfo } from "./dbat.ts";
 import type { AppFile, FileIndex, FileUpload, IndexedFolder, Linkable, TrashedFile } from "./files.ts";
 import type { UpdateCheck } from "./versions.ts";
@@ -95,7 +95,8 @@ export type ShellRequestShapes = ForEveryName<{
       add: { data: { url: string; label?: string; liveWorker?: string }; reply: { connection: { id: string } } };
       list: { data: {}; reply: { connections: Connection[] } };
       remove: { data: { connection: string }; reply: { removed: boolean } };
-      fetch: { data: { connection: string; request: { method: string; url: string; headers: Record<string, string>; body: string | null } }; reply: { answer: { status: number; headers: Record<string, string>; body: string } } };
+      fetch: { data: { connection: string; request: { method: string; url: string; headers: Record<string, string>; body: string | ArrayBuffer | null } }; reply: { answer: { status: number; headers: Record<string, string>; body: string } } };
+      connect: { data: { connection: "atproto" }; reply: { account: AtmosphereAccount } };
     };
   };
   "alto:open-settings": { data: {}; reply: Record<string, never> };

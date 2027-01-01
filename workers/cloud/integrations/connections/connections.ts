@@ -62,6 +62,8 @@ export const CUSTOM = "custom";
 export const CUSTOM_ID = /^c_[A-Za-z0-9_-]{32}$/;
 /** A request body an app may send, and the most of an answer Alto passes back. */
 export const MAX_REQUEST_BODY = 1024 * 1024;
+/** A blob an app may upload to an Atmosphere account (atproto.ts): an image, a short clip or song. */
+export const MAX_BLOB = 20 * 1024 * 1024;
 export const MAX_ANSWER = 8 * 1024 * 1024;
 /** How long a sign-in started in Alto may take. */
 export const CONNECT_TTL_MS = 10 * 60_000;
@@ -92,6 +94,7 @@ export const CUSTOM_REFUSALS = {
   denied: "The person didn't add the connection.",
   scope: "This connection doesn't allow that.",
   reconnect: "The server no longer accepts this connection's sign-in. Add the connection again.",
+  approve: "The server hasn't approved this for Alto yet.",
   "too-large": `The answer is over ${MAX_ANSWER >> 20} MB.`,
   unavailable: "The server didn't answer. Try again.",
   "no-caller": "env.alto.connections works for the person a request comes from, while it runs: there is none here (a schedule, a webhook, the open web).",
@@ -113,6 +116,7 @@ export const PROVIDER_REFUSALS: Record<"github" | "atproto", Record<RefusalCode,
     denied: "GitHub is turned off for this app. The user can reset it in Alto Settings, and the app asks again.",
     scope: "This app may only read from GitHub: the user allowed it read access, or it declares only \"read\".",
     reconnect: "GitHub no longer accepts Alto's sign-in for this user. Connect GitHub again in Alto Settings.",
+    approve: "GitHub hasn't approved this for Alto.",
     "too-large": `GitHub's answer is over ${MAX_ANSWER >> 20} MB.`,
     unavailable: "GitHub didn't answer. Try again.",
     "no-caller": "env.alto.github calls GitHub as the person a request comes from, while it runs: there is none here (a schedule, a webhook, the open web).",
@@ -123,11 +127,12 @@ export const PROVIDER_REFUSALS: Record<"github" | "atproto", Record<RefusalCode,
     "bad-request": "That isn't a request Alto sends to an Atmosphere account.",
     "not-configured": "Atmosphere accounts connect on Alto's own https pages only.",
     "not-connected": "Connect your Atmosphere account in Alto Settings first.",
-    "not-declared": "This app doesn't declare alto.connections.atproto in its manifest, so Alto publishes nothing for it.",
-    ask: 'The user hasn\'t allowed this app to publish to their Atmosphere account yet. Ask with alto.permissions.request("atproto").',
+    "not-declared": "This app doesn't declare alto.connections.atproto in its manifest, so Alto makes no calls for it.",
+    ask: 'The user hasn\'t allowed this app to use their Atmosphere account yet. Ask with alto.connections.connect("atproto").',
     denied: "The Atmosphere account is turned off for this app. The user can reset it in Alto Settings, and the app asks again.",
-    scope: "Alto only publishes for apps: createRecord, putRecord and deleteRecord, in a collection the app declares and the user allowed.",
+    scope: "Alto makes only the calls an app's scopes allow: createRecord, putRecord and deleteRecord (repo:), uploadBlob (blob:), and the methods it names at other services (rpc:, include:).",
     reconnect: "The Atmosphere account no longer accepts Alto's sign-in. Connect it again in Alto Settings.",
+    approve: "The user's Atmosphere account hasn't approved what this app may do yet. Alto asks them to approve it; try again after.",
     "too-large": `The answer is over ${MAX_ANSWER >> 20} MB.`,
     unavailable: "The Atmosphere account's server didn't answer. Try again.",
     "no-caller": "env.alto.connections publishes as the person a request comes from, while it runs: there is none here (a schedule, a webhook, the open web).",
@@ -375,6 +380,11 @@ export interface Who {
   avatar?: string;
   /** The server the person's account is on, when each person has their own (atproto: their PDS). */
   url?: string;
+  /**
+   * atproto: what the sign-in asked the person's server for, beyond "atproto" (the scopes of the apps they had allowed).
+   * None for a sign-in from before Alto asked per app, which has "repo:*".
+   */
+  scopes?: string[];
 }
 
 /** A request as Alto sends it, once a provider's check allowed it. */
@@ -382,7 +392,8 @@ export interface CheckedRequest {
   method: string;
   url: URL;
   headers: Headers;
-  body: string | null;
+  /** Bytes for a blob (atproto's uploadBlob). */
+  body: string | ArrayBuffer | null;
 }
 
 /** The two sealed rows the account keeps for a provider: the sign-in, and the sign-ins under way. */
@@ -399,9 +410,10 @@ export interface SessionStore {
 export interface ProviderSession {
   /**
    * The sign-in page, which sends the browser back to `redirectUri` with a state only finish() takes, once, for 10
-   * minutes. `account` is who to sign in as, where the provider must be told (atproto: the person's handle).
+   * minutes. `account` is who to sign in as, where the provider must be told (atproto: the person's handle). `scopes`:
+   * what the apps the person allowed may use, for a provider whose sign-in asks for no more (atproto).
    */
-  start(redirectUri: string, account: string): Promise<string>;
+  start(redirectUri: string, account: string, scopes: string[]): Promise<string>;
   /** Finishes with the query the provider sent the browser back with (code, state, iss): who signed in. */
   finish(query: URLSearchParams): Promise<Who>;
   /** One checked request, sent as the person. Throws "reconnect" when the provider no longer takes the sign-in. */
@@ -427,8 +439,11 @@ export interface Provider {
   scopesOf(list: unknown): string[];
   /** The words its refusals go out with. */
   refusals: Record<RefusalCode, string>;
-  /** The request as Alto sends it for the person signed in as `who`, if `scopes` allow it; else a refusal. */
-  check(request: unknown, scopes: readonly string[], who: Who): CheckedRequest;
+  /**
+   * The request as Alto sends it for the person signed in as `who`, if `scopes` allow it; else a refusal. `f`: the
+   * account's fetch, for a provider that reads what a scope means (atproto's permission sets).
+   */
+  check(request: unknown, scopes: readonly string[], who: Who, f: typeof fetch): CheckedRequest | Promise<CheckedRequest>;
   /** Which of the answer's headers an app gets back. */
   answerHeader(name: string): boolean;
   /**

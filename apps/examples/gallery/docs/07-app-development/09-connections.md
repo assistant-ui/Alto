@@ -76,20 +76,30 @@ Put each provider you use under `alto.connections`.
 | --- | --- | --- |
 | `github` | `{ "scopes": ["read"] }` | Reads on GitHub’s API, including GraphQL queries. |
 | `github` | `{ "scopes": ["write"] }` | Changes as well as reads. Ask for this only if the app makes changes. |
-| `atproto` | `{ "scopes": ["repo:app.bsky.feed.post"] }` | Create, update or delete this record type on the person’s Atmosphere account. No general reads. |
+| `atproto` | `{ "scopes": ["repo:app.bsky.feed.post"] }` | Create, update or delete this record type in the person’s own repo. |
+| `atproto` | `{ "scopes": ["blob:image/*"] }` | Upload blobs of these types (`image/*`, `audio/mpeg`, `*/*`) with `com.atproto.repo.uploadBlob`. |
+| `atproto` | `{ "scopes": ["rpc:app.bsky.feed.getTimeline?aud=did:web:api.bsky.app#bsky_appview"] }` | Call this one method at this service as the person, through their server. |
+| `atproto` | `{ "scopes": ["include:app.beaconbits.authCore"] }` | Everything a [permission set](https://atproto.com/guides/permission-sets) holds. Add `?aud=<service>` for its methods. |
 | `custom` | `true` | Ask the person to add a server, such as their own API. |
 
-A provider connection and the app’s grant are separate. Increasing scopes can cause a new prompt. `await alto.connections.list()` shows the connections this app can use now. An empty list doesn’t tell you whether the person has an account elsewhere.
+Atmosphere scopes use atproto’s [permission syntax](https://atproto.com/specs/permission), with these limits: no wildcard collections or methods, an `rpc:` scope names its service, and Alto ignores `transition:`, `account:` and `identity:` scopes. Prefer one permission set per namespace over a long list. Alto sends a set’s repo and rpc parts and leaves out the rest, such as private spaces, which it doesn’t support yet.
+
+A provider connection and the app’s grant are separate. Increasing scopes can cause a new prompt. An Atmosphere account also approves each app’s scopes on its own server the first time an allowed app needs them. `await alto.connections.list()` shows the connections this app can use now. An empty list doesn’t tell you whether the person has an account elsewhere.
+
+To ask for the account before any request, call `await alto.connections.connect("atproto")`. It runs the same prompts a first request would and returns `{ did, handle, url }`. Store the DID and show the handle, since handles can change.
 
 ## Make a request
 
 `alto.github.fetch("/user")` is shorthand for `alto.connections.fetch("github", "https://api.github.com/user")`. The general form takes a connection ID, a full HTTPS URL on that connection’s server and optional `{ method, headers, body }`.
 
 - The body can be text or an object to encode as JSON. Set the content type your API expects. Leave out credentials. Use this for text responses. Check `response.ok` and handle redirects yourself.
-- For Atmosphere, use the server from the connection’s `url`. Use POST to `/xrpc/com.atproto.repo.createRecord`, `putRecord` or `deleteRecord` under the same prefix. Specify the allowed `collection` and leave out `repo`. Show what will be published and to which account before sending.
+- For Atmosphere, use the server from the connection’s `url`, with paths under `/xrpc/`:
+  - Records: POST to `com.atproto.repo.createRecord`, `putRecord` or `deleteRecord`. Specify the allowed `collection` and leave out `repo`. Show what will be published and to which account before sending.
+  - Blobs: POST to `com.atproto.repo.uploadBlob` with a `Blob`, `ArrayBuffer` or typed array as the body. A `Blob`’s type is its content type. The response’s `blob` goes in your record.
+  - Other services: GET or POST the method by its NSID, such as `/xrpc/app.bsky.feed.getTimeline?limit=30`. Alto sets `atproto-proxy` to the service your scope names. If your scopes allow the method at more than one service, set `atproto-proxy` yourself.
 - For a custom server, stay under the folder of the connected URL. A connection to `https://api.example.com/team/mcp` can also reach `https://api.example.com/team/issues`, for example.
 
-Keep the request body within **1 MiB** after encoding. The response can contain up to **8 MiB** of text.
+Keep the request body within **1 MiB** after encoding, or **20 MiB** for an Atmosphere blob. The response can contain up to **8 MiB** of text.
 
 ## From a LiveWorker
 
@@ -141,6 +151,7 @@ If the service can’t renew access, keep the last successful report and its dat
 | `not-declared` or `scope` | Check the built manifest, method and provider grant. |
 | `ask` | Make the first request in the page where Alto can ask. |
 | `not-connected` or `reconnect` | Offer a way to open Settings. Let the person retry after connecting. |
+| `approve` | Alto is asking the person to approve the app on their Atmosphere account. Let them retry after. |
 | `denied` | Keep the rest of the app available. Don’t ask in a loop. |
 | `host` or `not-found` | Check the exact server and refresh the list of connections. The person may have removed one. |
 | `no-caller` | Run the action in the signed-in person’s request. |

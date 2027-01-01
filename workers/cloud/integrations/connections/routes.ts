@@ -2,10 +2,10 @@ import type { CloudExports } from "../../platform/rpc";
 import { appRunner, didBatch, forAccount, storageDid } from "../../identity/did/did-alias";
 import { parseDid } from "../../../../packages/app-bundle/src/swbn/identity";
 import { parseLiveWorkerId } from "../../../../packages/protocol/src/live-workers";
-import { BodyTooBig, objectBody } from "../../platform/bodies";
+import { BodyTooBig, objectBody, readRequestCapped } from "../../platform/bodies";
 import { aiKeysSecret } from "../../ai-keys";
 import { membersOnly, parseConnectionPolicy, type CustomInput } from "./account";
-import { CUSTOM_ID, jsonAnswer, type ConnectionPolicy, type CustomSummary, type RefusalCode, type Refused } from "./connections";
+import { CUSTOM_ID, MAX_BLOB, jsonAnswer, type ConnectionPolicy, type CustomSummary, type RefusalCode, type Refused } from "./connections";
 import { providerOf } from "./providers";
 import { parseConnections } from "../../../../packages/app-bundle/src/swbn/manifest";
 import { decidedAt, decidedBy } from "../../decided";
@@ -27,6 +27,7 @@ const REFUSAL_STATUS: Record<RefusalCode, number> = {
   denied: 403,
   scope: 403,
   reconnect: 403,
+  approve: 403,
   "too-large": 413,
   unavailable: 502,
   "no-caller": 403,
@@ -47,11 +48,27 @@ const REFUSAL_STATUS: Record<RefusalCode, number> = {
  *   typed there, or none), POST /connections/custom/oauth { app, liveWorker?, url, label? } (the server's sign-in
  *   URL; { renew: <id> } for a new sign-in in the old one's place), { code, state, iss? } (finish it) and { cancel: <state> } (end it unfinished), DELETE /connections/custom/<id> (remove; with ?app= only that app's).
  * - An app frame's calls, which the shell relays with what the app's signed manifest declares: POST
- *   /connections/call { app, declared, id, request } and POST /connections/list { app, declared }.
+ *   /connections/call { app, declared, id, request } (a blob's: a form, callBody) and POST /connections/list { app, declared }.
+ * - POST /connections/atproto/sets { scopes }: each permission set among them, taken apart, for a prompt and Settings.
  */
 export async function connectionsRoute(request: Request, path: string, user: string, env: Env, exports: CloudExports): Promise<Response> {
   const account = exports.GithubAccount.getByName(user);
   const body = () => objectBody(request, 2 * 1024 * 1024);
+  /**
+   * An app's call: JSON, or for a blob (an Atmosphere account's uploadBlob) a form of the same JSON ("call", its request
+   * without a body) and the bytes ("body"), MAX_BLOB at most.
+   */
+  const callBody = async (): Promise<Record<string, unknown>> => {
+    if (!(request.headers.get("content-type") ?? "").startsWith("multipart/form-data")) return body();
+    const raw = await readRequestCapped(request, MAX_BLOB + 64 * 1024);
+    if (!raw) throw new BodyTooBig();
+    const form = await new Response(raw, { headers: { "content-type": request.headers.get("content-type")! } }).formData();
+    const meta: unknown = JSON.parse(String(form.get("call") ?? ""));
+    const bytes = form.get("body");
+    if (!meta || typeof meta !== "object" || Array.isArray(meta) || typeof bytes === "string" || !bytes) throw new SyntaxError("Send the call and its bytes.");
+    const m = meta as Record<string, unknown>;
+    return { ...m, request: { ...(m.request as object), body: await bytes.arrayBuffer() } };
+  };
   const refused = (r: Refused) => fail(r.refused, r.message, REFUSAL_STATUS[r.refused] ?? 403);
   // A provider's sign-in and a custom server's both send the browser back to the page that asked: one of the shell's
   // own origins (the dashboard forwards the request at its own URL, and only writes from that origin).
@@ -117,7 +134,7 @@ export async function connectionsRoute(request: Request, path: string, user: str
       return json({ providers, custom: await Promise.all(custom.map(newest)), shared: await Promise.all(s.shared.map(newest)) });
     }
     if (path === "/connections/call" && request.method === "POST") {
-      const { app, declared, id, request: call } = await body();
+      const { app, declared, id, request: call } = await callBody();
       if (typeof app !== "string" || !parseDid(app)) return fail("bad-did", "Name the app by its DID.", 400);
       const provider = typeof id === "string" ? providerOf(id) : undefined;
       const r = await account.call({ app: await storageDid(exports, app), declared: parseConnections(declared) }, id, call, true);
@@ -128,6 +145,11 @@ export async function connectionsRoute(request: Request, path: string, user: str
       }
       said({ status: r.ok.status });
       return new Response(jsonAnswer(r.ok, provider?.refusals, (code) => said({ refused: code })), { headers: { "Content-Type": "application/json", ...NO_STORE } });
+    }
+    if (path === "/connections/atproto/sets" && request.method === "POST") {
+      // The permission sets an app's prompt and Settings name, taken apart: they're public, and the same for everyone.
+      const r = await account.atprotoSets((await body()).scopes);
+      return "refused" in r ? refused(r) : json(r);
     }
     if (path === "/connections/list" && request.method === "POST") {
       const { app, declared } = await body();
@@ -225,7 +247,7 @@ export async function connectionsRoute(request: Request, path: string, user: str
       return json({ ok: true, decided: answer(await account.setPolicies(user, provider.id, kept, decidedAt(request), decidedBy(request))) });
     }
   } catch (e) {
-    if (e instanceof BodyTooBig) return fail("too-big", "Send JSON, under 2 MB.", 413);
+    if (e instanceof BodyTooBig) return fail("too-big", path === "/connections/call" ? `Send JSON under 2 MB, or a blob of ${MAX_BLOB >> 20} MB at most.` : "Send JSON, under 2 MB.", 413);
     if (e instanceof SyntaxError) return fail("bad-request", "Send a JSON object.", 400);
     throw e;
   }

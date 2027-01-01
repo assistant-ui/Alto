@@ -9,8 +9,8 @@ import { modelAnswers } from "../../../apps/drafts/draft-writes";
 import { PROVIDER_REFUSALS } from "../../../../../cloud/integrations/connections/connections";
 import { UNREACHABLE } from "../../capabilities/ai-budget";
 import { whose } from "../../permissions/grant-outbox";
-import { askToConnect, askToRaiseLimit, askToSetUpAi, declaredBy, grantsOf, isCapability, isProvider, mayAsk, PROVIDERS, requestPermission, type Capability } from "../../permissions/permissions";
-import { notDeclared, type Api } from "../../../../../../packages/app-bundle/src/swbn/manifest";
+import { askToConnect, askToRaiseLimit, askToSetUpAi, declaredBy, grantsOf, isCapability, isProvider, mayAsk, PROVIDERS, requestPermission, type Capability, type ProviderCapability } from "../../permissions/permissions";
+import { atprotoApproves, notDeclared, type Api } from "../../../../../../packages/app-bundle/src/swbn/manifest";
 import { PERMISSIONS } from "../../../../../../packages/app-bundle/src/swbn/permissions";
 import { CapabilityError } from "../../capabilities/errors";
 import { ADD_PAUSED, addCancelled, mayAdd } from "../../../shell/shell-actions";
@@ -147,7 +147,8 @@ export function frameCapabilities({ appId, liveFile, started, currentApp, seen, 
     // what the app's signed manifest declares; the frame never sees one. { op, ... } in, the answer or
     // { error } out:
     //   fetch { id, request }   the connection's { answer }. For a provider ("github", "atproto") the permission
-    //                           prompt runs on the first call, and Connect when there is none.
+    //                           prompt runs on the first call, and Connect when there is none. A blob's body is bytes.
+    //   connect { connection }  the same prompts with no call: { account } (atproto's DID, handle and server)
     //   list                    { connections }: what fetch takes now
     //   add { url, label?, liveWorker? }   Alto's own dialog; { connection: { id } }, or "denied"
     //   remove { id }           one this app added; { removed }
@@ -157,9 +158,29 @@ export function frameCapabilities({ appId, liveFile, started, currentApp, seen, 
     const a = await currentApp();
     const declared = a.remote ? undefined : a.connections;
     const { op, connection: id } = msg;
-    const provider = op === "fetch" && isProvider(id) ? id : undefined;
+    const provider = (op === "fetch" || op === "connect") && isProvider(id) ? id : undefined;
     const words = provider && PROVIDERS[provider];
     const releaseHold = hold?.();
+    /**
+     * The provider's summary once the app may use it: connected (Connect first, the app's prompt after) and allowed,
+     * asking the person if they never answered. Throws what the app's first call would.
+     */
+    const providerAllowed = async (provider: ProviderCapability) => {
+      let p = await loadCloudProvider(provider);
+      if (!p?.connected) p = await loadCloudProvider(provider, true);
+      if (!p && (await whose())) throw new ConnectionError("unavailable", UNREACHABLE);
+      if (p && !p.configured) throw new ConnectionError("not-configured", PROVIDER_REFUSALS[provider]["not-configured"]);
+      if (!p?.connected) throw new ConnectionError("not-connected", PROVIDER_REFUSALS[provider]["not-connected"]);
+      const denied = new ConnectionError("denied", PROVIDER_REFUSALS[provider].denied);
+      // A yes is for the scopes its prompt named (GitHub's write, the Atmosphere's kinds of records): an app
+      // that now declares more is asked again, with the prompt that names them.
+      // The answer is grantsOf's, which has a no that still waits to reach the account.
+      const grant = (await grantsOf(a.bundleId))[provider];
+      if (grant === "denied") throw denied;
+      if (grant === "unread") throw new ConnectionError("unavailable", UNREACHABLE);
+      if (!(await requestPermission(a, provider))) throw denied;
+      return p;
+    };
     try {
       if (provider ? !declared?.[provider] : !declared) {
         throw new ConnectionError("not-declared", provider ? PROVIDER_REFUSALS[provider]["not-declared"] : "This app doesn't declare alto.connections in its manifest, so Alto keeps no connections for it.");
@@ -194,23 +215,15 @@ export function frameCapabilities({ appId, liveFile, started, currentApp, seen, 
         reply({ connection: added } satisfies OpReply<"alto:connections", "add">);
       } else if (op === "remove") {
         reply({ removed: typeof msg.connection === "string" && (await removeConnection(msg.connection, a.bundleId)) } satisfies OpReply<"alto:connections", "remove">);
+      } else if (op === "connect" && provider === "atproto") {
+        const p = await providerAllowed(provider);
+        // What the app may do that the person's server hasn't approved for Alto yet: they approve it there first.
+        const asked = p.connected?.scopes ?? ["repo:*"];
+        if ((declared?.atproto?.scopes ?? []).some((s) => !atprotoApproves(asked, s))) throw new ConnectionError("approve", PROVIDER_REFUSALS.atproto.approve);
+        const { id: did, login, url } = p.connected!;
+        reply({ account: { did: String(did), ...(login !== did ? { handle: login } : {}), url: url! } } satisfies OpReply<"alto:connections", "connect">);
       } else if (op === "fetch" && typeof id === "string") {
-        if (provider && words) {
-          // Nothing to allow until it is connected: Connect first, the app's prompt after.
-          let p = await loadCloudProvider(provider);
-          if (!p?.connected) p = await loadCloudProvider(provider, true);
-          if (!p && (await whose())) throw new ConnectionError("unavailable", UNREACHABLE);
-          if (p && !p.configured) throw new ConnectionError("not-configured", PROVIDER_REFUSALS[provider]["not-configured"]);
-          if (!p?.connected) throw new ConnectionError("not-connected", PROVIDER_REFUSALS[provider]["not-connected"]);
-          const denied = new ConnectionError("denied", PROVIDER_REFUSALS[provider].denied);
-          // A yes is for the scopes its prompt named (GitHub's write, the Atmosphere's kinds of records): an app
-          // that now declares more is asked again, with the prompt that names them.
-          // The answer is grantsOf's, which has a no that still waits to reach the account.
-          const grant = (await grantsOf(a.bundleId))[provider];
-          if (grant === "denied") throw denied;
-          if (grant === "unread") throw new ConnectionError("unavailable", UNREACHABLE);
-          if (!(await requestPermission(a, provider))) throw denied;
-        }
+        if (provider) await providerAllowed(provider);
         reply({ answer: await connectionCall(a.bundleId, declared, id, msg.request) } satisfies OpReply<"alto:connections", "fetch">);
       } else {
         throw new ConnectionError("bad-request", "Unknown connections request.");
@@ -218,9 +231,9 @@ export function frameCapabilities({ appId, liveFile, started, currentApp, seen, 
     } catch (e) {
       const said = told(e);
       const err = e instanceof ConnectionError ? e : new ConnectionError(said.error === "unreachable" ? said.error : "unavailable", said.message);
-      if (provider && (err.code === "not-connected" || err.code === "reconnect")) {
+      if (provider && (err.code === "not-connected" || err.code === "reconnect" || err.code === "approve")) {
         const signedOut = (await loadAccount()).status !== "signed-in";
-        void seen.then(() => askToConnect(a, provider, signedOut), () => {});
+        void seen.then(() => askToConnect(a, provider, signedOut, err.code === "approve"), () => {});
       }
       reply({ error: err.code, message: err.message });
     } finally {

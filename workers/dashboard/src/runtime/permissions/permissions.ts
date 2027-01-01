@@ -65,9 +65,8 @@ export const CAPABILITIES: Record<Capability, { label: string; ask: string; deta
   },
   atproto: {
     label: "Atmosphere account",
-    ask: "wants to publish to your Atmosphere account",
-    detail:
-      "Alto publishes for it as you: it can add, change and delete records of the kinds it names. Anyone can see what it publishes. It can't read anything in your account, such as your DMs, or change the account itself, and it never sees your sign-in.",
+    ask: "wants to use your Atmosphere account",
+    detail: "Alto acts for it as you, for only what's listed here. Anyone can see what it publishes. It can't change your account, and it never sees your sign-in.",
   },
   // For an app that declares clipboard-read (alto.permissions), asked when the app asks; see frameAllowFor.
   clipboard: {
@@ -117,13 +116,10 @@ export const PROVIDERS: Record<ProviderCapability, { name: string; title: string
   atproto: {
     name: "your Atmosphere account",
     title: "Your Atmosphere account",
-    use: "publish to your Atmosphere account",
+    use: "use your Atmosphere account",
     connect: "Connect account",
   },
 };
-
-/** The Atmosphere prompt's words, naming the kinds of records the app declares ("repo:<collection>" each): all it may publish. */
-export const atprotoDetail = (scopes: string[]) => CAPABILITIES.atproto.detail.replace("of the kinds it names", `of these kinds: ${scopes.map((s) => s.replace(/^repo:/, "")).join(", ")}`);
 
 /** The prompt's words for an app that may also change things on GitHub (alto.connections.github scopes include "write"). */
 export const GITHUB_WRITE_DETAIL =
@@ -628,6 +624,8 @@ export interface SetupNotice {
   kind?: ProviderCapability;
   /** A provider: Alto isn't signed in, so there is nothing to connect it to yet. */
   signedOut?: boolean;
+  /** atproto: it is connected, and the person's server is to approve what the app may do. */
+  approve?: boolean;
 }
 
 let setup: SetupNotice | undefined;
@@ -642,10 +640,13 @@ export function askToSetUpAi(app: { bundleId: string; name: string; icon?: strin
   changed();
 }
 
-/** "PR Summaries wants to use your GitHub. Connect GitHub in Settings." An app's call through a provider found none connected. */
-export function askToConnect(app: { bundleId: string; name: string; icon?: string; key: string }, kind: ProviderCapability, signedOut = false) {
+/**
+ * "PR Summaries wants to use your GitHub. Connect GitHub in Settings." An app's call through a provider found none
+ * connected, or (`approve`) its Atmosphere account hasn't approved what the app may do.
+ */
+export function askToConnect(app: { bundleId: string; name: string; icon?: string; key: string }, kind: ProviderCapability, signedOut = false, approve = false) {
   if (setup || aiNotNow.has(`${app.bundleId} ${kind}`)) return;
-  setup = { did: app.bundleId, appName: shownName(app.name, app.bundleId), icon: app.icon, appKey: app.key, kind, ...(signedOut ? { signedOut } : {}) };
+  setup = { did: app.bundleId, appName: shownName(app.name, app.bundleId), icon: app.icon, appKey: app.key, kind, ...(signedOut ? { signedOut } : {}), ...(approve && !signedOut ? { approve } : {}) };
   changed();
 }
 

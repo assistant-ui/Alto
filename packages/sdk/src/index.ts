@@ -43,7 +43,7 @@ import { embed, embedFile, embedData, setSelection, onSelection, onData, answer,
 import { current, upgradeListeners, ready, type UpdateCheck } from "./page/versions.ts";
 import { liveText, shareFile } from "./page/live-text.ts";
 import { type Capability, type PermissionState, hostsLine, assistantLine, capError, transcribe } from "./page/capabilities.ts";
-import { type Connection, connectionFetch, githubFetch, githubPermission } from "./page/connections.ts";
+import { type Connection, connect, connectionFetch, githubFetch, githubPermission } from "./page/connections.ts";
 import { type AgentSession, opened, pageFile, agentWatchers, watchedAgents, startWatchingAgents, stopWatchingAgents, type DraftLog } from "./page/agents.ts";
 import { directBackend, lastCall, tokenAhead, dbatToken, shellIsHome } from "./page/backend-direct.ts";
 import { backendPath, bodyBytes, ownAnswer, ownCall, signInFirst, portCall, tellSeen } from "./page/backend.ts";
@@ -232,6 +232,7 @@ const connections = {
     return (await ask("alto:connections", { op: "list" })).connections;
   },
   fetch: connectionFetch,
+  connect,
   /** Removes a connection the person added for this app: Alto forgets its key or sign-in. False when there was none. */
   async remove(id: string): Promise<boolean> {
     return (await ask("alto:connections", { op: "remove", connection: id })).removed;

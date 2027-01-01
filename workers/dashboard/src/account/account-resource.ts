@@ -57,7 +57,8 @@ export function accountResource<T>(prefix: string) {
       credentials: "same-origin",
       cache: "no-store",
       ...init,
-      headers: init.body ? { "content-type": "application/json" } : undefined,
+      // A form (a blob's call) names its own boundary.
+      headers: init.body && !(init.body instanceof FormData) ? { "content-type": "application/json" } : undefined,
     });
   let cached: T | null | undefined;
   /** The person `cached` is of, as a count of changes: an answer asked for before the last one is not kept. */

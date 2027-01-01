@@ -1,5 +1,6 @@
 import { Fragment, useEffect, useState } from "react";
 import { AiSpendRow } from "./spend-limit";
+import { AtprotoGrantRow } from "./atproto-scopes";
 import { useAiGateway } from "../../components/use-ai-gateway";
 import { useArmed } from "../../components/use-armed";
 import { ghostButton } from "../../components/button";
@@ -69,6 +70,7 @@ export function GrantList({ did, appName, grants, away = false }: { did: string;
             </p>
           </li>
         )}
+        {cap === "atproto" && grants.atproto === "granted" && <AtprotoGrantRow did={did} />}
         {cap === "ai" && grants.ai === "granted" && !gateway && <AiSpendRow did={did} appName={appName} />}
         {cap === "ai" && grants.ai === "granted" && gateway && (
           <li>
