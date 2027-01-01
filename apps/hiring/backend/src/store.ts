@@ -12,7 +12,6 @@ import {
   OPEN_STAGES,
   ownHosts,
   ROLE_BUCKETS,
-  roleFor,
   type Candidate,
   type HiringActor,
   type HiringFile,
@@ -223,7 +222,7 @@ export class Store {
       name,
       ...(norm(input.email) && { email: norm(input.email) }),
       ...(input.contact && { contact: clean(input.contact, 200) }),
-      role: input.role ?? roleFor(`${input.subject ?? ""}\n${input.aim ?? ""}`, input.message ?? "", this.roles()),
+      role: input.role ?? "general",
       aim: clean(input.aim ?? input.subject ?? (input.message ? askLine(input.message) : ""), 200) || "Asked about a role",
       source: input.source ?? (input.mailId?.startsWith("microsoft") ? "outlook" : input.mailId ? "gmail" : input.chatId ? "beeper" : "other"),
       ...(input.account && { account: input.account }),
@@ -333,7 +332,7 @@ export class Store {
     const at = new Date().toISOString();
     const before = new Map(this.roles().map((r) => [r.id, r]));
     for (const r of listed ?? [])
-      this.#sql(`INSERT INTO hiring_roles (id, data, open, first_at) VALUES (?, ?, 1, ?) ON CONFLICT (id) DO UPDATE SET data = excluded.data, open = 1`, r.id, JSON.stringify({ ...r, words: r.words ?? before.get(r.id)?.words, syncedAt: at }), before.get(r.id)?.firstSeenAt ?? at);
+      this.#sql(`INSERT INTO hiring_roles (id, data, open, first_at) VALUES (?, ?, 1, ?) ON CONFLICT (id) DO UPDATE SET data = excluded.data, open = 1`, r.id, JSON.stringify({ ...r, syncedAt: at }), before.get(r.id)?.firstSeenAt ?? at);
     const now = new Set((listed ?? [...before.values()].filter((r) => r.open)).map((r) => r.id));
     const closed = [...before.values()].filter((r) => r.open && !now.has(r.id)).map((r) => r.id);
     for (const id of closed) this.#sql(`UPDATE hiring_roles SET open = 0 WHERE id = ?`, id);

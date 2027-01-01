@@ -38,8 +38,6 @@ export type HiringRole = {
   location?: string;
   type?: string;
   comp?: string;
-  /** Other words for it in what people write: "full stack". */
-  words?: string[];
   /** Still listed when the roles were last read. */
   open: boolean;
   firstSeenAt: string;
@@ -183,32 +181,10 @@ const ASKS: readonly RegExp[] = [
   /\b(?:positions?|roles?) (?:and|or) internships?\b/i,
 ];
 
-const sentences = (text: string) => text.split(/\r?\n\r?\n/).flatMap((part) => part.replace(/\s+/g, " ").trim().split(/(?<=[.!?]) /)).filter(Boolean);
-const asksIn = (text: string) => sentences(text).filter((s) => ASKS.some((r) => r.test(s)));
-/** Whether `text` has these words, as words: "full stack" is full-stack and fullstack, too. Blank ones are in none. */
-function says(text: string, words: string): boolean {
-  const parts = words.split(/[\s-]+/).filter(Boolean).map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
-  return parts.length > 0 && new RegExp(`(?<![\\p{L}\\d])${parts.join("[\\s-]?")}(?![\\p{L}\\d])`, "iu").test(text);
-}
-
-/**
- * Which role an ask is for. What they ask for says it first (`aim`: a subject, a line), then the sentences that ask in
- * what they wrote: an internship, a listed role by its title, or by another word for it. Elsewhere in it only a title
- * counts: many were an intern once, or write of AI. Else it is an open application.
- */
-export function roleFor(aim: string, message: string, roles: readonly Pick<HiringRole, "id" | "title" | "open" | "words">[]): string {
-  const open = roles.filter((r) => r.open);
-  const titled = (text: string) => open.find((r) => says(text, r.title))?.id;
-  for (const text of [aim, asksIn(message).join("\n")]) {
-    const hit = /\bintern(?:ship)?s?\b/i.test(text) ? "internship" : (titled(text) ?? open.find((r) => r.words?.some((w) => says(text, w)))?.id);
-    if (hit) return hit;
-  }
-  return titled(message) ?? "general";
-}
-
 /** The sentence an ask is in (for chats, which have no subject), trimmed. */
 export function askLine(text: string): string {
-  const hit = asksIn(text)[0] ?? sentences(text)[0] ?? "";
+  const sentences = text.replace(/\s+/g, " ").trim().split(/(?<=[.!?]) /);
+  const hit = sentences.find((s) => ASKS.some((r) => r.test(s))) ?? sentences[0]!;
   return hit.length > 140 ? `${hit.slice(0, 139).trimEnd()}…` : hit;
 }
 
