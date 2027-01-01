@@ -10,7 +10,7 @@ import { useTemplateAsked } from "alto-ui/templates";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent } from "react";
 import { MAX_CHARS, MAX_IMAGES, MAX_ITEMS, settle, type Item, type Kind, type LiveBox, type Presence, type Settings, type Shape, type State } from "../shared/board";
 import type { Commands } from "../backend/src/host";
-import { R, align, boundsOf, distribute, union, type ById, type Edge, type Pt } from "../shared/geometry";
+import { R, align, boundsOf, distribute, touches, union, type ById, type Edge, type Pt } from "../shared/geometry";
 import { GenerateDialog, useAiBoard } from "./ai-board";
 import { useBoardGestures } from "./gestures";
 import { useBoardHistory } from "./history";
@@ -245,6 +245,16 @@ export function Board({ state, send, canEdit, connection, pictures, keepPicture,
     const those = copied(e.clipboardData);
     if (those && those.id !== mine?.id) return bring(pasteFrom(those, text, at));
     if (mine && (those || !text || text === mine.items.flatMap((i) => (hasWords(i) ? [(i as { text: string }).text] : [])).join("\n"))) {
+      // Where none of it would be in view (moved or zoomed since), it comes to the middle, as another board's paste does.
+      const from: ById = new Map(mine.items.map((i) => [i.id, i]));
+      const a = toBoard(r.left, r.top), z = toBoard(r.right, r.bottom);
+      const box = union(mine.items.map((i) => boundsOf(i, from)));
+      const step = 24 * (mine.times + 1);
+      if (!touches({ ...box, x: box.x + step, y: box.y + step }, { ...a, w: z.x - a.x, h: z.y - a.y })) {
+        const dx = at.x - box.x - box.w / 2, dy = at.y - box.y - box.h / 2;
+        mine.items = mine.items.map((i) => ({ ...i, x: R(i.x + dx), y: R(i.y + dy) }));
+        mine.times = -1;
+      }
       // Refused, the next paste brings the pictures again, as pasteFrom's does: the board may not have them.
       if ((await paste(mine.items, 24 * ++mine.times)) === false && those && clip.current === mine) clip.current = undefined;
       return;
