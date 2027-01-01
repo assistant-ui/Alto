@@ -311,14 +311,15 @@ const phones = [
   String.raw`(?:1[${hyphenChars}])?\d{3}[${hyphenChars}]\d{3}[${hyphenChars}]\d{4}`,
 ];
 // After a number with its unit, a − or + takes away or adds (“100円−30円”); after other words it is a sign (“3月売上−10%”).
-// The unit shows by itself where the same letters follow both numbers (“1200株−300株”). Each use names its group: a name
-// may be in an expression once. The least letters are taken, so “1万株−3000株” is two numbers of 株.
+// The unit shows by itself where the same letters or symbols follow both numbers (“1200株−300株”, “50㎡−30㎡”). Each use
+// names its group: a name may be in an expression once. The least are taken, so “1万株−3000株” is two numbers of 株.
 const tenThousands = "[十百千万萬億亿兆십백천만억조]";
 const notSameUnit = (name: string) =>
-  String.raw`(?!(?<=\p{N}[%‰]?${space}?${tenThousands}{0,3}${space}?(?<${name}>(?:${cjk}|\p{M}){1,8}?))[−+]` +
+  String.raw`(?!(?<=\p{N}[%‰]?${space}?${tenThousands}{0,3}${space}?(?<${name}>[\p{L}\p{M}\p{So}′″²³/]{1,8}?))[−+]` +
   String.raw`(?:${currencySymbol}${space}?)?\p{N}[\p{N}.,/'’\u00a0\u202f]*[%‰]?${space}?${tenThousands}{0,3}${space}?\k<${name}>)`;
 // Else (“100円−30”, “10個−3本”) by these, the common ones.
 const units = [
+  "[°℃℉′″\\u3300-\\u33ff]",
   "円|圓|圆|[美欧歐日港]?元|人民[币幣]|块|塊|銭|ドル|ユーロ|ウォン|원|엔|달러|유로|위안",
   "[個个箇つ件本枚冊册台臺人名位匹頭头羽杯箱袋回次倍点點度階层層歳才岁歲条條张張只隻双雙瓶套组組包皿足着軒社店席割号號章行字票]|ページ|ポイント|パーセント|セット",
   "[株部通戸户戶粒份辆輛家棵颗顆朵根座幅架艘篇首节節句项項种種封股盒桶束串滴笔筆把盏盞顶頂亩畝碗盘盤片口群对對番缶錠膳脚基機玉曲語棟室門门話巻問发発両面班例间間支届幢栋页场課课桌趟遍顿]|[ヶヵケかカ箇個]所|世帯|種類|文字|ケース|パック|ダース|(?:キロ)?カロリー|公[顷頃]|ヘクタール|ワット|ボルト|カラット|クラス|チーム|グループ|区画|号室|人[次份]|车次|千瓦",
