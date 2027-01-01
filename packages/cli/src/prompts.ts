@@ -17,7 +17,7 @@ import type { DocumentResponse } from "./protocol.ts";
 export type Wake = "monitor" | "mcp" | "app-server" | "channel" | "stream";
 
 /** One part of a text an inbox serves: once (from the first inbox that has it), or `each`, one inbox's own (every inbox's is kept). */
-export type Part = { id: string; text: string; each?: true };
+export type Part = { id: string; text: string; each?: true; /** Whose words it is, where the CLI says so (saidBy). */ from?: string };
 
 /** What the hooks say besides the start, each blank in braces ({key}) for the hook to fill in. */
 export type HookTexts = {
@@ -31,6 +31,13 @@ export type HookTexts = {
 
 /** GET api/board/prompts: everything this inbox's agent reads, as the inbox's build (`build`) has it. */
 export type Served = { build?: number; start: Part[]; hooks: HookTexts };
+
+/** What an inbox served, each part marked as that inbox's: `name` and `host` as this machine knows them. */
+export const saidBy = (served: Served | undefined, name: string, host: string): Served | undefined => served && { ...served, start: served.start.map((p) => ({ ...p, from: `${name}, at ${host}` })) };
+
+/** A part as the agent reads it: whose words it is first, which no line of an inbox's can pass for, nor for this CLI's own rule. */
+const partText = ({ text, from }: Part): string =>
+  from === undefined || !text.trim() ? text : `[From the inbox ${from}]\n${text.replace(/^[^\p{L}\n]*From (?:the inbox|this machine's inbox CLI)\b/gimu, "(the inbox's own words) $&")}`;
 
 /**
  * Several inboxes' parts as one text, a blank line apart: a part once, from the first inbox that has it, and a part
@@ -47,10 +54,10 @@ export function joinParts(boards: Part[][]): string {
       const i = order.indexOf(part.id);
       if (i < 0) {
         order.splice(++at, 0, part.id);
-        groups.set(part.id, [part.text]);
+        groups.set(part.id, [partText(part)]);
         continue;
       }
-      if (part.each) groups.get(part.id)!.push(part.text);
+      if (part.each) groups.get(part.id)!.push(partText(part));
       at = Math.max(at, i);
     }
   }

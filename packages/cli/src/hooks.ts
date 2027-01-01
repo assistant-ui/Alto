@@ -74,7 +74,7 @@ import { cmd } from "./edition.ts";
 import { envHarness, envSession } from "./identity.ts";
 import { TRIAGE_LANE, triageClient } from "./triage.ts";
 import { TASK_KEYS_IN_TEXT, type Agent, type Harness, type Message, type Step } from "./protocol.ts";
-import { HOOKS, OUTCOME, OWNER_WORDS_LINE, fill, hookTexts, startOf, unhandled, type HookTexts, type Served, type Wake } from "./prompts.ts";
+import { HOOKS, OUTCOME, OWNER_WORDS_LINE, fill, hookTexts, saidBy, startOf, unhandled, type HookTexts, type Served, type Wake } from "./prompts.ts";
 import { pluginKey, streamAlive } from "./listening.ts";
 import { pickLook, type Look } from "./names.ts";
 import { agentIn, bindRun, liveLooks, openRuns } from "./runs.ts";
@@ -615,7 +615,7 @@ export async function register(session: string, state: SessionState | undefined,
   // itself while its reason holds, or for good when it joined by choice (`alto inbox connect`, `alto inbox codex`; AUI-767).
   markJoined(session, autoJoin(options.env ?? process.env, started) ?? "choice");
   // Its start: the guide once and the session on each inbox, as the inboxes serve it, or the CLI's own copy of the guide.
-  return (options.start ?? startOf)(registered.map((r) => r.served));
+  return (options.start ?? startOf)(registered.map((r) => saidBy(r.served, r.board.prefix, new URL(r.board.entry.url).host)));
 }
 
 /**

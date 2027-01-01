@@ -193,6 +193,6 @@ export const NOT_NEEDED = JSON.stringify({ kind: "not-needed", text: `This sessi
 export function connectStart(served: (Served | undefined)[], hearing: string): string {
   const answered = served.filter((s): s is Served => !!s);
   if (!answered.length) return `${GUIDE}\n\n${hearing}\n\n${OWNER_WORDS_RULE}`;
-  const parts = answered.map((s) => (s.start.some((p) => p.id === "wake") ? s.start.map((p) => (p.id === "wake" ? { ...p, text: hearing } : p)) : [...s.start, { id: "wake", text: hearing }]));
+  const parts = answered.map((s) => (s.start.some((p) => p.id === "wake") ? s.start.map((p) => (p.id === "wake" ? { id: p.id, text: hearing } : p)) : [...s.start, { id: "wake", text: hearing }]));
   return `${joinParts(parts)}\n\n${OWNER_WORDS_RULE}`;
 }

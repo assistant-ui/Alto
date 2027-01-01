@@ -34,7 +34,7 @@ import { readSecret, redact, redactedText } from "./redact.ts";
 import { TASK_KEY_PATTERN, type Agent, type Conversation, type DocumentResponse, type LogEntry, type Message, type Step, type Task } from "./protocol.ts";
 import { DEFAULT_ROUTING, ROUTING_TEMPLATES } from "./routing.ts";
 import { checksFor, onSite } from "./own.ts";
-import { startOf } from "./prompts.ts";
+import { saidBy, startOf } from "./prompts.ts";
 import { newEvents, stream } from "./stream.ts";
 import { stoppedBy } from "./wake.ts";
 import { NOT_NEEDED, SKILL_STARTED, connectPrompt, connectStart, durationMs, hearingOf, listening, pausedLine } from "./connect.ts";
@@ -1652,7 +1652,7 @@ async function run(command: string, args: Args, io: Out, argv: string[]): Promis
       // session, with its wake; else as an agent that runs its own alto inbox stream gets it. No inbox answering: the fallback.
       const session = envSession();
       const wake = (session ? sessionState(session)?.wake : undefined) ?? "stream";
-      io.out(startOf(await Promise.all(attached(io.err).map((b) => b.client.prompts({ wake, cwd: process.cwd() })))));
+      io.out(startOf(await Promise.all(attached(io.err).map(async (b) => saidBy(await b.client.prompts({ wake, cwd: process.cwd() }), b.prefix, new URL(b.entry.url).host)))));
       return 0;
     }
     case "hook":
