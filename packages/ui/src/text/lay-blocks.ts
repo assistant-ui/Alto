@@ -121,7 +121,7 @@ function laidLines(was: string[][], sides: [Side, Side]): Line[] {
     all.push(one);
   }
   let next = 0;
-  for (const [i, cells] of sides[o]!.lines.entries()) {
+  for (const i of sides[o]!.lines.keys()) {
     const from = sides[o]!.to.indexOf(i);
     const had = from < 0 ? -1 : all.findIndex((one) => one.was === from);
     if (had >= 0) {
