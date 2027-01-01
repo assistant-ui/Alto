@@ -11,26 +11,38 @@ one you run yourself. Alto's shell signs in to it, sends it each app's signed bu
 LiveWorker there. The LiveWorker is the app's own code, unchanged. altod runs it in a box that can't read your files,
 reach your network, or see the other files.
 
-In your Alto checkout:
+## Install and start altod
+
+altod runs on macOS and Linux with Node 24 or later. On Linux, you also need
+[bubblewrap](#2-let-bubblewrap-make-its-namespaces).
+
+**With npm**, install the `altod` command. The package bundles the host kit, so you don't need an Alto checkout or pnpm.
 
 ```sh
-pnpm install
-pnpm host:kit                                            # the host kit altod runs on, built from this checkout
-node packages/altod/src/cli.ts init --name "Your Name"  # asks for the password that approves Alto here
-node packages/altod/src/cli.ts start                    # http://localhost:8787
+npm install -g @alto-os/altod
+altod init --name "Your Name"  # asks for the password that approves Alto here
+altod start                    # http://localhost:8787
 ```
+
+**From an Alto checkout**, use pnpm 11 (`npm install -g pnpm@11`). Run these commands from the checkout root.
+
+```sh
+pnpm install --frozen-lockfile
+pnpm host:kit
+node packages/altod/src/cli.ts init --name "Your Name"
+node packages/altod/src/cli.ts start
+```
+
+In a checkout, altod loads the host kit from `dist-host/`. Run `pnpm host:kit` again after each pull, or use
+`pnpm -C packages/altod start` to rebuild the kit and start altod in one step.
+
+A checkout doesn't install the `altod` command. If you're running from source, use
+`node packages/altod/src/cli.ts <command>` from the checkout root wherever this guide says `altod <command>`.
 
 Then in Alto: **Manage accounts → Add account → Custom**, type `http://localhost:8787`, and approve it on the page
 that opens. `start` prints the exact address to type. To use it from your other devices, put HTTPS in front of it:
 [on Linux](#run-it-on-linux-a-vm-a-server-or-a-machine-at-home), [on a Mac](#run-it-on-a-mac). Safari needs that on
 this computer too when Alto is at `https://alto-os.com`: it lets no https page reach `http://localhost`.
-
-With npm, no checkout is needed: `npm install -g @alto-os/altod` installs the command `altod`, then run `altod init` and `altod start`.
-A checkout installs no such command: `altod <command>` here is short for `node packages/altod/src/cli.ts <command>`,
-run in the checkout.
-
-It needs Node 24 or later and pnpm 11. On Linux, it also needs bubblewrap. altod runs the kit `pnpm host:kit` last
-built into `dist-host/`, so build it again after each pull (`pnpm -C packages/altod start` builds it, then starts).
 
 ## Where it runs
 
@@ -446,7 +458,7 @@ const response = await altod.unstable_asOwner(new Request(url), { app });
 These are the steps a fresh Ubuntu 24.04 VM was set up with. Every Linux machine runs altod the same way; on another
 distribution, install the same packages with its package manager.
 
-### 1. Packages, Node and pnpm
+### 1. Packages and Node
 
 A VM fresh from a cloud image installs packages of its own on first boot and holds apt's lock while it does, so wait
 for that first. Ubuntu's own Node is too old (18 on 24.04), so take nodejs.org's build, checked against its published
@@ -454,7 +466,7 @@ sums:
 
 ```sh
 cloud-init status --wait     # only on a VM made from a cloud image
-sudo apt-get update && sudo apt-get install -y git bubblewrap libatomic1 xz-utils curl
+sudo apt-get update && sudo apt-get install -y bubblewrap libatomic1 xz-utils curl
 arch=$(uname -m | sed 's/x86_64/x64/; s/aarch64/arm64/')
 base=https://nodejs.org/dist/latest-v24.x
 curl -fsSLO "$base/SHASUMS256.txt"
@@ -462,7 +474,6 @@ file=$(grep -o "node-v[0-9.]*-linux-$arch\.tar\.xz" SHASUMS256.txt)
 curl -fsSLO "$base/$file" && sha256sum -c --ignore-missing SHASUMS256.txt
 mkdir -p ~/node && tar -xJf "$file" -C ~/node --strip-components=1 && rm "$file" SHASUMS256.txt
 echo 'export PATH="$HOME/node/bin:$PATH"' >> ~/.profile && . ~/.profile
-npm install -g pnpm@11
 ```
 
 ### 2. Let bubblewrap make its namespaces
@@ -488,15 +499,11 @@ sudo apparmor_parser -r /etc/apparmor.d/bwrap
 `start` runs an empty box before it serves. Without bubblewrap, or with AppArmor still in its way, it stops there and
 prints why (`bwrap: loopback: Failed RTM_NEWADDR: Operation not permitted` is the missing profile).
 
-### 3. Alto and the host kit
+### 3. Install and initialize altod
 
-Clone Alto onto the machine (altod is its `packages/altod`), then in the checkout:
-
-```sh
-pnpm install --frozen-lockfile
-pnpm host:kit
-node packages/altod/src/cli.ts init --name "Your Name"
-```
+For a checkout, install Git (`sudo apt-get install -y git`) and clone Alto first. Follow the
+[npm or checkout steps](#install-and-start-altod) through `init` if you haven't already.
+Choose the HTTPS address below before running `start`.
 
 ### 4. HTTPS in front
 
@@ -513,7 +520,7 @@ subdomain of its own, or on a tailnet a second node or a Tailscale Service.
 
   ```sh
   sudo tailscale serve --bg 8787
-  node packages/altod/src/cli.ts start --origin https://your-vm.your-tailnet.ts.net --always-on --local-network
+  altod start --origin https://your-vm.your-tailnet.ts.net --always-on --local-network
   ```
 
 - **A domain of your own**, open to the internet. Point the name at the VM, open ports 80 and 443 only, and let a
@@ -546,7 +553,7 @@ subdomain of its own, or on a tailnet a second node or a Tailscale Service.
   With either proxy, start altod with the name:
 
   ```sh
-  node packages/altod/src/cli.ts start --origin https://altod.example.com --always-on
+  altod start --origin https://altod.example.com --always-on
   ```
 
   Anyone can then load the approve page, so the password is all that stands in the way. Make it long (see
@@ -558,7 +565,9 @@ from Let's Encrypt.
 
 ### 5. Keep it running
 
-A systemd user service, at `~/.config/systemd/user/altod.service` (`%h` is your home folder):
+Save this systemd user service as `~/.config/systemd/user/altod.service`. It assumes an Alto checkout in
+`%h/Alto` (`%h` is your home folder). With npm, replace `%h/Alto/packages/altod/src/cli.ts` with the full
+path printed by `command -v altod`. Keep the path to Node first.
 
 ```ini
 [Unit]
@@ -587,8 +596,8 @@ An app's own `503` streams like any other response and keeps its `Retry-After` h
 
 ## Run it on a Mac
 
-Node 24 or later from nodejs.org, `nvm install 24`, or `brew install node`, then `npm install -g pnpm@11`. Seatbelt
-is built in, so nothing else is needed.
+Install Node 24 or later from nodejs.org, with `nvm install 24`, or with `brew install node`. Seatbelt is built in.
+Follow the [npm or checkout steps](#install-and-start-altod) through `init` if you haven't already.
 
 For your other devices, Tailscale's `serve` puts HTTPS in front of it, on port 443 (the only port Alto's shell
 frames a host's broker page on). If this Mac's tailnet name serves anything else, on any port, give altod
@@ -596,11 +605,13 @@ frames a host's broker page on). If this Mac's tailnet name serves anything else
 
 ```sh
 tailscale serve --bg 8787
-node packages/altod/src/cli.ts start --origin https://your-mac.your-tailnet.ts.net --always-on --local-network
+altod start --origin https://your-mac.your-tailnet.ts.net --always-on --local-network
 ```
 
-To keep it running across restarts, use a LaunchAgent at `~/Library/LaunchAgents/dev.altod.plist`, with your own
-paths, then `launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/dev.altod.plist`:
+To keep it running across restarts, save this LaunchAgent at `~/Library/LaunchAgents/dev.altod.plist` with your
+own paths. The example uses an Alto checkout. With npm, replace `/Users/you/Alto/packages/altod/src/cli.ts`
+with the full path printed by `command -v altod`. Keep the path to Node first. Then run
+`launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/dev.altod.plist`.
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -626,13 +637,13 @@ paths, then `launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/dev.altod.p
 
 ## Options
 
-Run `node packages/altod/src/cli.ts help` (or `--help`, `-h`) to list the commands and their options.
+Run `altod help` (or `--help`, `-h`) to list the commands and their options.
 
 - `altod init` takes your name from `--name` or the prompt. It collapses whitespace, drops invisible characters
   and keeps up to 100 UTF-16 code units without splitting a code point. It prints the name it saves.
 - If two `altod init` commands share a data folder, the first to save the owner succeeds. The other exits with
   code `2` and leaves the owner and password unchanged.
-- For scripted setup, pipe the password into `node packages/altod/src/cli.ts init --name "Your Name" --password-stdin`.
+- For scripted setup, pipe the password into `altod init --name "Your Name" --password-stdin`.
   If `--name` is missing or has no visible characters, `init` exits with code `2` before writing any files.
   To change the password, pipe the new one into `altod passwd --password-stdin`. Both commands read a single line
   with an optional final LF or CRLF. They keep leading and trailing spaces. Any other CR or LF makes the command
@@ -676,8 +687,8 @@ Run `node packages/altod/src/cli.ts help` (or `--help`, `-h`) to list the comman
   Keep both originals and work on a copy of the entire
   folder. Once you've identified the database you want, move the other database and any matching `-wal`, `-shm`
   and `-journal` files out of the copy together. Run
-  `node packages/altod/src/cli.ts devices --data '<copy>'` to check the sign-ins.
-  For a new host, run `node packages/altod/src/cli.ts init --data '<empty-folder>'`.
+  `altod devices --data '<copy>'` to check the sign-ins.
+  For a new host, run `altod init --data '<empty-folder>'`.
   The commands altod's messages suggest can be pasted in any folder, once you fill in what is in angle brackets, like
   revoke's `<device>`. They name altod and your `--data` folder by their full paths, quoted for a terminal, as in
   `node '/Users/you/Alto/packages/altod/src/cli.ts' passwd --data '/Users/you/host data'`.
@@ -783,7 +794,7 @@ Known limits:
 
 ## Checking it
 
-Alto commits no tests (AGENTS.md), so check a change to altod locally. The type-check is in the repo:
+Alto commits no tests (AGENTS.md), so check a change to altod locally. Run the type-check from your Alto checkout.
 
 ```sh
 pnpm -C packages/altod typecheck    # builds the host kit, then type-checks altod against it
