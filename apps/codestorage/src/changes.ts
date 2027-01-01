@@ -13,7 +13,7 @@ import { named } from "alto-ui/named";
 import { plural } from "./ui";
 import { baseName, committed, going, head, isCommitted, oidAt, parentDir, show, showAt, treeAt } from "./committed";
 import { type Began, changeEdits, editKey, isOf, type KeptEdits, listOf, reopen } from "./kept-edits";
-import { openPath, showAgain, unborn } from "./navigation";
+import { openPath, showAgain, shut, unborn } from "./navigation";
 import { render } from "./render";
 import { id, local, repo, server } from "./repository";
 import { fail, say } from "./say";
@@ -344,7 +344,7 @@ export async function undo(p: string) {
     // An added file is gone with its change: show its folder.
     if (isFile && !(await isCommitted(p).catch(() => false))) return openPath(parentDir(p), false);
   }
-  await render();
+  await shut();
 }
 
 export function askDiscard() {
@@ -359,7 +359,7 @@ export function askDiscard() {
     if (message === said) message = "";
     setEditing(false);
     draftSoon();
-    void render();
+    void shut();
   };
   const also = typed.length ? `, and what you typed in ${named([...new Set(typed.map((k) => k.path))])} and didn't finish` : "";
   void confirm({ title: `Discard ${plural(files.size, "change")}?`, text: `Your changes and commit message are dropped${also}. This can't be undone.`, action: "Discard" }).then((yes) => yes && discard());
