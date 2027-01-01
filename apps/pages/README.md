@@ -288,6 +288,8 @@ goes in, as a block, where its bytes are in the text itself (a `data:` address i
 Pages takes no other picture into its files, and says how many were left out.
 Words in `<del>`, `<s>` or `<strike>` are struck. A bulleted list whose items all start with a checkbox
 is to-dos, with their ticks. A numbered one stays numbered, without them.
+A `<br>` right before a block only ends its line. By itself between two blocks it is an empty line. The one Chrome adds
+to a copy of a whole paragraph is left out.
 
 Several lines, or a block such as a picture, a table or a heading, pasted in the middle of a block's words give the
 words after them another id. A comment on those words stays with the words before the place, and its own are no longer

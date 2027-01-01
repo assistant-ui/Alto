@@ -158,6 +158,17 @@ function apartHeading(th: HTMLElement) {
   return null;
 }
 
+/**
+ * A break that only ends a line, as browsers draw one before a block, is none of its words. By itself between two blocks it
+ * is an empty line (Google Docs). The one Chrome adds to its copy of a whole paragraph (a triple click) is nothing at all.
+ */
+function endsLine(br: HTMLElement) {
+  const added = br.className === "Apple-interchange-newline";
+  const stands = (beside: Node | null) => !!beside && isBlockDomNode(beside);
+  if (!added && (!stands(br.nextSibling) || br.closest("pre"))) return null;
+  return { priority: 1 as const, conversion: () => ({ node: !added && stands(br.previousSibling) ? $createParagraphNode() : null }) };
+}
+
 /** An HTML table as a table block; one with too many rows or columns has no text (#pasted). One that only lays out a page is Lexical's, which reads its words. */
 function readTable(table: HTMLTableElement) {
   if (table.parentElement?.closest("table") || table.querySelector(":is(td, th) :is(h1, h2, h3, h4, h5, h6, ul, ol, dl, img, table)")) return null;
@@ -799,7 +810,7 @@ export class Editor {
       nodes: [HeadingNode, QuoteNode, CalloutNode, ListNode, ListItemNode, LinkNode, CodeNode, HorizontalRuleNode, TableNode],
       // Underline and strike are classes on Lexical's spans; bold, italic and code are elements of their own.
       theme: { text: { underline: "u", strikethrough: "s", underlineStrikethrough: "u s" } },
-      html: { import: { del: struck, strike: struck, ul: markTodos, th: apartHeading } },
+      html: { import: { del: struck, strike: struck, ul: markTodos, th: apartHeading, br: endsLine } },
       onError: (e) => console.error(e),
     }));
     const stop = new AbortController();
