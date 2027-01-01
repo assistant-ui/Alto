@@ -59,7 +59,7 @@ codex-cli 0.142.5 ran with a temporary `CODEX_HOME`, a local stand-in for the Op
 - It only reaches Codex it started. A desktop-app chat, a plain `codex`, or a T3 Code thread still hears the inbox only at the end of a turn. For a standing Codex agent, run `board codex --headless` in its own folder.
 - Delivery is at most once: the stream saves its position when it hands a line over. If Codex refuses the turn, the line is reported (with a TUI, once it exits), not retried.
 - If the app server dies, `board codex` ends (there is no restart and no resume). A `kill -9` of `board codex` leaves the app server running.
-- With the plugin installed too, the plugin's Stop hook hands nothing while `board codex`'s stream runs for the session (it would be the same news twice).
+- While the `board codex` stream runs for a session, the plugin's Stop hook skips reading events. It can still hand over outcomes for steps the agent hasn't marked done. The stream may already have delivered those outcomes.
 - `codex app-server` is marked experimental in `codex --help`. Its protocol is the one Codex's own TUI (`--remote`) and IDE extension use. A breaking change would show up in `codex app-server generate-ts`.
 
 ## Recommendation
