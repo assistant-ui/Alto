@@ -48,7 +48,7 @@ function ProviderKeys({ provider, keys, onChange }: { provider: Provider; /** Ev
     const key = draft.trim();
     if (!key) return;
     const taken = sending();
-    void onChange(() => worker!.call<SavedKey[]>("setKey", provider, key)).then((ok) => ok && taken());
+    void onChange(() => worker!.call<SavedKey[]>("setKey", provider, key)).then((ok) => (ok ? taken() : undefined));
   };
   return (
     <div className="border-b py-1.5">
