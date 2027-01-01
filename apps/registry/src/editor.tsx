@@ -3,7 +3,7 @@
 import { ArrowLeft02Icon, Delete02Icon, PlayIcon } from "@hugeicons/core-free-icons";
 import { onRestart } from "alto-ui/restart";
 import { errorText, refusedAs } from "alto-ui/error-text";
-import { Bar, Confirm, Field, Icon, IconButton, TextField, Toasts, type Toast } from "alto-ui/kit";
+import { Bar, Confirm, Field, Icon, IconButton, TextField, Toasts, TooLong, type Toast } from "alto-ui/kit";
 import { useDark } from "alto-ui/kit/theme";
 import { mergeLines } from "alto-ui/merge-lines";
 import type { useOnce } from "alto-ui/once";
@@ -240,7 +240,9 @@ export function Editor({ component: opened, icon, components, commands, once, co
             <TextField autoComplete="off" autoFocus={!component} maxLength={MAX.title} placeholder={svg ? "Star" : "Price card"} value={draft.title} onChange={(e) => (setProblem(undefined), setDraft({ ...draft, title: e.target.value }))} />
           </Field>
           <Field label="When to use it" optional>
-            <TextField autoComplete="off" maxLength={MAX.about} value={draft.about} onChange={(e) => setDraft({ ...draft, about: e.target.value })} />
+            <TextField autoComplete="off" value={draft.about} onChange={(e) => setDraft({ ...draft, about: e.target.value })} />
+            {/* Counted as the host counts it (shared/item.ts). */}
+            <TooLong length={draft.about.trim().replace(/\s+/g, " ").length} most={MAX.about} to="save it" />
           </Field>
         </div>
         <div className="editor-code">
