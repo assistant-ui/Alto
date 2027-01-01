@@ -5,11 +5,18 @@ Versions up to 0.0.10 were published as `@alto-os/host`. Those below 0.0.1 (0.0.
 `/__appos/` paths. Their entries below use Alto's names for the same things. 0.0.1 still had `<AppOSApp>`
 (`AppOSAppProps`) and the `appos:` messages, `x-appos-*` headers and `/__appos/` paths; 0.0.2 renamed them.
 
-## Unreleased
+## 0.0.16
 
-- Experimental. A page that is a shell of its own (`loadApp`) can show one app's page inside another, as Alto does
-  (`alto.embed`), with `unstable_serveEmbeds` from `@alto-os/shell/embeds`. `unstable_dataSlot` from
-  `@alto-os/shell/screens` shows an app's entry in the screen another app has for it. They bring their own styles.
+What changes:
+
+1. Highly experimental, and may break in any release: a page that is a shell of its own (`loadApp`) can show one app's page
+   inside another, as Alto does (`alto.embed`), with `unstable_serveEmbeds` from the new `@alto-os/shell/embeds`.
+   `unstable_dataSlot` from the new `@alto-os/shell/screens` shows an app's entry in the screen another app has for it. The
+   [guide](https://alto-os.com/docs/shell-loader) says what your page has to enforce. Both bring their own styles.
+2. Experimental: open an app at one of its pages with `path`.
+
+Everything else that changed:
+
 - Alto now signs apps with `alto-bundle-integrity` where it had `appos-bundle-integrity`. To load an app signed since, you need
   at least `@alto-os/host` 0.0.5.
 - When an app has used its `spendLimit` up, the message of `over-limit` says that limits reset at midnight UTC. It said "for
