@@ -18,7 +18,6 @@ import { render } from "./render";
 import { id, local, repo, server } from "./repository";
 import { fail, say } from "./say";
 import {
-  bar,
   branch,
   canWrite,
   isFile,
