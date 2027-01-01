@@ -144,7 +144,7 @@ Anything else is refused at `start`, before altod serves.
     (400). An answer from `fetch()` can be longer.
   - Its SQLite holds at most 256 MB, as in the cloud, or what `--storage-mb` says. A write that would grow it past
     that is undone and fails with `storage-full` (507). Reads, deletes and writes that don't grow it still work, so a
-    full file can be cleaned up. Blobs don't count towards it; they have a limit of their own (1 GB).
+    full file can be cleaned up. Attachments have separate limits of 10,000 blobs and 1 GB in total per file.
   - Of `ctx`, a LiveWorker here has `storage`, with its `sql`, `kv` and `transactionSync()`. The cloud's other methods,
     such as `ctx.waitUntil()` and `ctx.storage.get()`, fail with an error that says only the cloud has them.
   - Group writes with `ctx.storage.transactionSync()`. A raw `BEGIN` fails, and a raw `SAVEPOINT` ends with its
@@ -421,7 +421,8 @@ const response = await altod.unstable_asOwner(new Request(url), { app });
   If it throws, the file isn't here and the folders are as you put them.
   **`altod.unstable_leaveFile({ app, id })`** gives a file up and leaves both folders, for you to move away. altod runs on
   for its other files in both.
-- `storageBytes` (256 MB) and `attachmentBytes` (1 GB) say how much each file's database and its attachments may take.
+- `storageBytes` sets each file's SQLite limit (256 MB by default). The attachment limits are fixed at 10,000 blobs
+  and 1 GB in total per file. Existing attachments stay readable even if a file exceeds either limit.
 - The data folder is made at the first start. A folder that belongs to another user id, or that has files and no
   database, is refused. Without the program, `altod passwd` gives the folder a password.
 
