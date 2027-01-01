@@ -3,6 +3,7 @@
 // what the stream brings goes out on the socket. So a file of any build takes one, and each request is let in by the
 // same checks as ever.
 import { ROLE_CAP_HEADER, ROLE_CAP_PARAM, isPlatformHeader, isProxyHeader } from "./cloud-headers.ts";
+import { inParts, tries } from "./frame-parts.ts";
 import { SAYS_WHY_PARAM, refusalOf } from "./socket-refusal.ts";
 import { textUpTo } from "./text-up-to.ts";
 
@@ -112,12 +113,14 @@ function requestsOf(dial: Request, token: string | undefined) {
   url.searchParams.delete("client");
   url.searchParams.delete(SAYS_WHY_PARAM);
   const base = url.pathname.slice(0, -"/ws".length);
-  return (sub: "/stream" | "/frames", own: Record<string, string>, init: RequestInit) => {
+  return (sub: string, own: Record<string, string>, init: RequestInit) => {
+    const [path, query] = sub.split("?");
     const to = new URL(url);
-    to.pathname = base + sub;
+    to.pathname = base + path!.slice("/sw".length);
+    for (const [name, value] of new URLSearchParams(query)) to.searchParams.set(name, value);
     const all = new Headers(headers);
     for (const [name, value] of Object.entries(own)) if (!OWN.test(name) && !isPlatformHeader(name) && !isProxyHeader(name)) all.set(name, value);
-    return { to, all, init };
+    return new Request(to, { ...init, headers: all });
   };
 }
 
@@ -184,6 +187,7 @@ export function bridgeSocket(socket: PageSocket, dial: Request, token: string | 
   let own: Record<string, string> = {};
   let lease: string | undefined;
   let waiting = 0;
+  const parts = tries();
   let work = Promise.resolve();
   const stop = () => {
     clearTimeout(timer);
@@ -215,11 +219,14 @@ export function bridgeSocket(socket: PageSocket, dial: Request, token: string | 
     say(packet);
     close(code, "refused");
   };
-  const ask = (sub: "/stream" | "/frames", frame: object) => {
-    const body = Object.keys(frame).length || sub === "/frames" ? JSON.stringify(frame) : undefined;
-    const { to, all, init } = requests(sub, own, { method: body === undefined ? "GET" : "POST", body, signal: gone.signal });
-    if (lease !== undefined) all.set("statewire-lease", lease);
-    return send(new Request(to, { ...init, headers: all }));
+  const ask = (sub: "/sw/stream" | "/sw/frames", frame: object) => {
+    const go = (to: string, init: RequestInit) => {
+      const request = requests(to, own, { ...init, signal: gone.signal });
+      if (lease !== undefined) request.headers.set("statewire-lease", lease);
+      return send(request);
+    };
+    if (sub === "/sw/stream" && !Object.keys(frame).length) return go(sub, { method: "GET" });
+    return inParts(sub, JSON.stringify(frame), parts, (to, body) => go(to, { method: "POST", body }));
   };
   const read = async (body: ReadableStream<Uint8Array>) => {
     const reader = body.getReader();
@@ -245,14 +252,14 @@ export function bridgeSocket(socket: PageSocket, dial: Request, token: string | 
     }
   };
   const attach = async (frame: object) => {
-    const res = await ask("/stream", frame);
+    const res = await ask("/sw/stream", frame);
     if (!res.ok || !res.body) return refuse(res);
     lease = res.headers.get("statewire-lease") ?? "";
     // The answer's end is the socket's: the page dials again.
     read(res.body).then(() => close(1000, "ended"), () => close(1011, "cut"));
   };
   const change = async (frame: object) => {
-    const res = await ask("/frames", frame);
+    const res = await ask("/sw/frames", frame);
     // Accepted, or refused for now with what the page needs to send it again: either way in its `syn`.
     if (res.ok || res.status === 409 || res.status === 429) {
       const text = await textUpTo(res, MOST_ANSWER, gone.signal);

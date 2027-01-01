@@ -11,8 +11,8 @@
 // now and then. A person whose access changed (4403), or who was refused, is asked for over HTTP until it answers, since
 // only its answer says their role now (alto.onAccess).
 import { backend, CloudError, type LiveWorker } from "../index.ts";
-import { MAX_BODY } from "../page/backend.ts";
 import { onAbort } from "../page/on-abort.ts";
+import { inParts, tries } from "../../../protocol/src/frame-parts.ts";
 import { DRAFT_DISPLACED } from "../../../protocol/src/guest-calls.ts";
 
 /** How long a socket may take to open before its attach goes over HTTP: half of what Statewire gives a dial. */
@@ -101,11 +101,13 @@ export function statewireFetch(liveWorker: LiveWorker): Send {
   let door = doors.get(liveWorker.path);
   if (!door) doors.set(liveWorker.path, (door = { http: false, silent: false, access: false, failed: 0, retryAt: 0, plain: 0 }));
   const at = door;
-  const own: Tries = { page: crypto.randomUUID(), last: 0 };
+  const own = tries();
+  const overHttp = (sub: string, init: RequestInit) =>
+    typeof init.body === "string" ? inParts(sub, init.body, own, (to, body) => liveWorker.fetch(to, { ...init, method: "POST", body })) : liveWorker.fetch(sub, init);
   return async (sub, init) => {
     if (!sub.startsWith("/sw/stream")) {
       const lease = new Headers(init.headers).get(LEASE) ?? "";
-      return lease.startsWith("socket-") ? sendFrame(lease, init) : inParts(liveWorker, sub, init, own);
+      return lease.startsWith("socket-") ? sendFrame(lease, init) : overHttp(sub, init);
     }
     try {
       if (!at.http && !at.silent && !at.access && Date.now() >= at.retryAt) {
@@ -114,7 +116,7 @@ export function statewireFetch(liveWorker: LiveWorker): Send {
         // Aborted meanwhile: Statewire dials again.
         init.signal?.throwIfAborted();
       }
-      const res = await inParts(liveWorker, sub, init, own);
+      const res = await overHttp(sub, init);
       // Let in, the answer said their role. Refused, the next one over HTTP says when they are let in again.
       if (res.ok) at.access = false;
       else if (res.status === 401 || res.status === 403) at.access = true;
@@ -134,32 +136,6 @@ function sendFrame(lease: string, init: RequestInit): Response {
   if (ws?.readyState !== 1) return Response.json({ error: "stale-lease" }, { status: 423 });
   ws.send(init.body as string);
   return Response.json({});
-}
-
-/** What a file knows a transport's requests in parts by: its id, and which of them it is, as a try takes the place of the one before. */
-interface Tries {
-  page: string;
-  last: number;
-}
-
-/**
- * Statewire puts commands that wait together in a frame of at most MAX_BODY, and a larger command in one of its own, up to
- * 8 MB. Over HTTP that one goes in parts.
- * All but the last go to /sw/part, where the file keeps them until the last comes to `sub` itself and the host
- * answers for the whole frame (statewire-serve.ts frameParts).
- */
-async function inParts(liveWorker: LiveWorker, sub: string, init: RequestInit, own: Tries): Promise<Response> {
-  const bytes = typeof init.body === "string" ? new TextEncoder().encode(init.body) : undefined;
-  // Past Statewire's own limit no host takes it, in parts or whole.
-  if (!bytes || bytes.byteLength <= MAX_BODY || bytes.byteLength > 8 * MAX_BODY) return liveWorker.fetch(sub, init);
-  const as = `page=${own.page}&try=${++own.last}`;
-  const last = Math.ceil(bytes.byteLength / MAX_BODY) - 1;
-  const part = (n: number) => bytes.slice(n * MAX_BODY, (n + 1) * MAX_BODY);
-  const kept = await Promise.all(Array.from({ length: last }, (_, n) => liveWorker.fetch(`/sw/part?${as}&n=${n}`, { ...init, method: "POST", body: part(n) })));
-  const refused = kept.find((res) => !res.ok);
-  // A backend from before it knew /sw/part, or a body it won't carry: refused here as too big, as one request is.
-  if (refused) return refused.status === 404 || refused.status === 413 ? liveWorker.fetch(sub, init) : refused;
-  return liveWorker.fetch(`${sub}?${as}&parts=${last}`, { ...init, body: part(last) });
 }
 
 /** A socket to the file's Statewire host, not open yet; undefined on a host that carries none. */
