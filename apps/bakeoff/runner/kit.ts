@@ -20,13 +20,9 @@ const KIT_FILES = import.meta.glob(
     "./packages/sdk/README.md",
     "./packages/sdk/package.json",
     // The SDK as npm has it, built (vite.config.ts builds it first): its source imports Alto's workers/dashboard/src/lib
-    // by paths out of the package, which break once an agent copies it into its repository. The page's entry, its
-    // Statewire and the chunk they share (src.js), and their types only: the build tools stay out, and the kit's CLI
-    // packs and signs instead.
-    "./packages/sdk/dist/{index,statewire}.js",
-    "./packages/sdk/dist/chunks/src.js",
-    "./packages/sdk/dist/types/packages/sdk/src/*.d.ts",
-    "!./packages/sdk/dist/types/packages/sdk/src/{vite,pack}.d.ts",
+    // by paths out of the package, which break once an agent copies it into its repository. Of these, the kit gets what
+    // the entries an app imports reach (sdkEntries, reached).
+    "./packages/sdk/dist/**/*.{js,d.ts}",
     // Baseline imports these two helpers directly from the SDK source.
     "./packages/sdk/src/statewire/{keep-unsent,statewire-socket}.ts",
     "./apps/shared/{statewire-app,open-file,use-keep-unsent}.ts",
@@ -44,6 +40,25 @@ const KIT_FILES = import.meta.glob(
   ],
   { base: "../../../", query: "?raw", import: "default", eager: true },
 ) as Record<string, string>;
+const SDK = "./packages/sdk/";
+type Exports = Record<string, { types: string; default: string }>;
+/** The SDK's entries an app imports, as npm exports them (publishConfig), without its build tools: the kit's CLI packs and signs instead. */
+function sdkEntries(packageJson: string): Exports {
+  const { publishConfig } = JSON.parse(packageJson) as { publishConfig: { exports: Exports } };
+  return Object.fromEntries(Object.entries(publishConfig.exports).filter(([entry]) => !["./vite", "./next", "./pack"].includes(entry)));
+}
+/** The built files these entries are, and every file those import. One that isn't built throws: the kit would lack it. */
+function reached(entries: Exports): Set<string> {
+  const files = new Set(Object.values(entries).flatMap((entry) => [entry.types, entry.default]).map((file) => `./${posix.join(SDK, file)}`));
+  for (const file of files) {
+    const text = KIT_FILES[file];
+    if (text === undefined) throw new Error(`The kit lacks ${file}, which the SDK's entries need`);
+    for (const [, path] of text.matchAll(/\b(?:from|import)\s*\(?\s*"(\.[^"]+)"/g)) {
+      files.add(`./${posix.join(posix.dirname(file), path!).replace(/(?<!\.d)\.ts$/, ".d.ts")}`);
+    }
+  }
+  return files;
+}
 /** Each kit file at its path in the kit. */
 function kitFiles(): Record<string, string> {
   const moves: [RegExp, string][] = [
@@ -54,16 +69,15 @@ function kitFiles(): Record<string, string> {
     [/^\.\//, ""],
   ];
   const rewrites: Record<string, (text: string) => string> = {
-    // The built SDK's page entry and its Statewire, as npm exports them (publishConfig), without the build tools'
-    // dependencies.
+    // Without the build tools' dependencies.
     "packages/sdk/package.json": (text) => {
-      const { name, version, type, publishConfig } = JSON.parse(text) as { name: string; version: string; type: string; publishConfig: { exports: Record<string, unknown> } };
-      const exports = { ".": publishConfig.exports["."], "./statewire": publishConfig.exports["./statewire"] };
-      return `${JSON.stringify({ name, version, type, exports }, null, 2)}\n`;
+      const { name, version, type } = JSON.parse(text) as { name: string; version: string; type: string };
+      return `${JSON.stringify({ name, version, type, exports: sdkEntries(text) }, null, 2)}\n`;
     },
   };
+  const sdk = reached(sdkEntries(KIT_FILES[`${SDK}package.json`]!));
   const files = Object.fromEntries(
-    Object.entries(KIT_FILES).map(([path, text]) => {
+    Object.entries(KIT_FILES).filter(([path]) => !path.startsWith(`${SDK}dist/`) || sdk.has(path)).map(([path, text]) => {
       const [re, to] = moves.find(([re]) => re.test(path))!;
       const at = path.replace(re, to);
       return [at, rewrites[at]?.(text) ?? text];
