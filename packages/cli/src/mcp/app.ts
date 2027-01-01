@@ -304,7 +304,7 @@ async function relay(asked: unknown, root: McpFile, rootTools: Tool[], meta: Rec
       const name = String(to?.name).slice(0, 40);
       try {
         const part = listed?.parts.find((p) => p.name === to.name && p.url === to.url);
-        if (!part) throw new Error(listed?.error ? `the list of files couldn't be read: ${listed.error}` : "it isn't one of the files listed");
+        if (!part) throw new Error(listed && "error" in listed ? `the list of files couldn't be read: ${listed.error}` : "it isn't one of the files listed");
         const answer = await relayed(part, to.tool, (to.args ?? {}) as Record<string, unknown>, meta, o);
         if (answer.isError) throw new Error(whyRefused(answer));
         return { name, text: textOf(answer), value: answer.structuredContent };
@@ -338,49 +338,64 @@ function namesOf(lister: Tool | undefined): string[] {
   const names = lister?._meta?.["alto/root"];
   return Array.isArray(names) ? names.filter((n): n is string => typeof n === "string") : [];
 }
-/** The same, and the files it lists, as last kept, however old, without asking the root. `files` undefined: never read here, so nobody knows what it lists. */
-export const keptOfRoot = (endpoint: string): { names: string[]; files: { name: string; url: string }[] | undefined } => ({
+/** A file as a root lists it. */
+export type ListedFile = { name: string; url: string };
+/**
+ * What is known here of the files a root lists, without asking it, however old: the files it last listed, that it lists
+ * none, or nothing. Only a list the root gave whole is ever kept (keepFiles): its refusal, or an answer that makes no
+ * sense, says nothing of its files. Whoever reads this says what it does with each.
+ */
+export type KeptFiles = { known: "files"; files: ListedFile[] } | { known: "none" } | { known: "nothing" };
+/** What a root may be called, and its files, as last kept. */
+export const keptOfRoot = (endpoint: string): { names: string[]; files: KeptFiles } => ({
   names: namesOf((readJson<{ tools?: Tool[] }>(cacheFile(endpoint), {}).tools ?? []).find((t) => typeof t._meta?.["alto/files"] === "string")),
-  files: readJson<{ files?: { name: string; url: string }[] }>(cacheFile(`${endpoint}#files`), {}).files,
+  files: keptFiles(readJson(cacheFile(`${endpoint}#files`), {})),
 });
-/** Keeps what is known of a root's files, as old: the root is asked before they are next used, and if it is away they still stand. */
-export const keepFiles = (endpoint: string, files: { name: string; url: string }[]): void => writeJson(cacheFile(`${endpoint}#files`), { at: 0, files });
+type FilesCache = { at?: number; files?: ListedFile[]; whole?: boolean };
+// An empty list without `whole` is a CLI's from before: it kept one for a refusal too.
+const keptFiles = ({ files, whole }: FilesCache): KeptFiles => (files?.length ? { known: "files", files } : files && whole ? { known: "none" } : { known: "nothing" });
+/**
+ * Keeps the files a root listed, whole: the one writer of that list. `at` 0: as old, so that the root is asked before a
+ * command goes to them, and if it is away they still stand.
+ */
+export const keepFiles = (endpoint: string, files: ListedFile[], at = 0): void => writeJson(cacheFile(`${endpoint}#files`), { at, files, whole: true } satisfies FilesCache);
 /** Whether `named` is the root: one of its names, and no file's. A file of that name comes first, so `files` is every one known. */
 export function namesRoot(named: string, names: readonly string[], files: readonly string[]): boolean {
   const same = (n: string) => n.toUpperCase() === named.toUpperCase();
   return names.some(same) && !files.some(same);
 }
 
-/** The files the root lists (its `alto/files` tool), kept as its tools are; with the flag that names one, and what names the root. */
-async function partsOf(root: McpFile, tools: Tool[], o: SpanOptions, fresh = false): Promise<{ parts: Span["parts"]; flag?: string; names: string[]; error?: string } | undefined> {
+/**
+ * The files the root lists (its `alto/files` tool), kept as its tools are; with the flag that names one, and what names the
+ * root. Throws where the root refuses, or its answer is no list: that says nothing of its files, and what was kept stays.
+ */
+async function partsOf(root: McpFile, tools: Tool[], o: SpanOptions, fresh = false): Promise<{ parts: Span["parts"]; flag?: string; names: string[] } | undefined> {
   const lister = tools.find((t) => typeof t._meta?.["alto/files"] === "string");
   if (!lister) return undefined;
   const flag = lister._meta!["alto/files"] as string;
   const names = namesOf(lister);
-  const file = cacheFile(`${root.endpoint}#files`);
-  const kept: { at?: number; files?: { name: string; url: string }[] } = fresh ? {} : readJson(file, {});
+  const kept: FilesCache = fresh ? {} : readJson(cacheFile(`${root.endpoint}#files`), {});
   // Kept a while, but never an empty list: a root that lists none yet may list some any moment.
   let files = kept.files?.length && typeof kept.at === "number" && Date.now() - kept.at < TOOLS_KEPT_MS ? kept.files : undefined;
-  let error: string | undefined;
   if (!files) {
     const answer = await callOn(root, lister, {}, undefined, o);
     const listed = (answer.structuredContent as { files?: unknown } | undefined)?.files;
-    files = Array.isArray(listed) ? listed.filter((f): f is { name: string; url: string } => typeof f?.name === "string" && typeof f?.url === "string" && URL.canParse(f.url)) : [];
-    if (answer.isError) error = toolRefusal(answer)?.message || textOf(answer) || "The file list was refused.";
-    else if (!Array.isArray(listed) || listed.length !== files.length) error = "The server returned an invalid list of files.";
+    if (answer.isError) throw new Error(toolRefusal(answer)?.message || textOf(answer) || "The file list was refused.");
+    if (!Array.isArray(listed) || !listed.every((f): f is ListedFile => typeof f?.name === "string" && typeof f?.url === "string" && URL.canParse(f.url))) throw new Error("The server returned an invalid list of files.");
+    files = listed;
     try {
-      writeJson(file, { at: Date.now(), files });
+      keepFiles(root.endpoint, files, Date.now());
     } catch {}
   }
   // A file on this machine (a dev server's) signs in as the root's member does.
   const local = (url: string) => root.dev !== undefined && isLoopback(url) && new URL(url).origin === new URL(root.url).origin;
-  return { flag, names, error, parts: files.map((f): Span["parts"][number] => ({ name: f.name, url: f.url, command: root.command, endpoint: `${f.url.replace(/\/+$/, "")}/mcp`, ...(local(f.url) && { dev: root.dev }) })).map((p) => o.part?.(p) ?? p) };
+  return { flag, names, parts: files.map((f): Span["parts"][number] => ({ name: f.name, url: f.url, command: root.command, endpoint: `${f.url.replace(/\/+$/, "")}/mcp`, ...(local(f.url) && { dev: root.dev }) })).map((p) => o.part?.(p) ?? p) };
 }
 
 /** Read the current links without asking any of the linked files for its tools. */
 export async function linkedFiles(root: McpFile, o: SpanOptions): Promise<Span["parts"]> {
   const listed = await partsOf(root, (await toolsOf(root, o)).tools, o, true);
-  if (!listed || listed.error) throw new Error(listed?.error ?? `${root.command} has no tool that lists its files.`);
+  if (!listed) throw new Error(`${root.command} has no tool that lists its files.`);
   return listed.parts;
 }
 
