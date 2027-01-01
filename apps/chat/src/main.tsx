@@ -423,10 +423,12 @@ function Chats({ state, loading, commands, outbox, connection, canEdit, worker, 
       heard = beganBy(turn);
       if (heard !== how.run && !over && !stop.signal.aborted) step();
     };
+    /** There is an answer in this place, and nothing in the new one yet. */
+    const nothingNew = () => !!again?.parts.length && !progress.get().parts.some(isSomething);
     const message = (extra: Partial<Answer>): Answer => {
       const { parts, model: answered } = progress.get();
-      if (!parts.some(isSomething) && again?.parts.length) {
-        const { stop, going, ...was } = again;
+      if (nothingNew()) {
+        const { stop, going, ...was } = again!;
         // One that was never finished ends as this does.
         return { ...was, ...(extra.going || going ? extra : stop && { stop }) };
       }
@@ -450,7 +452,13 @@ function Chats({ state, loading, commands, outbox, connection, canEdit, worker, 
     const beat = setInterval(() => saving || stop.signal.aborted || step(), QUIET_MS / 2);
     // The words since the last step are only in this page, and the answer ends with it. Alto asks before it closes the app's tab, and then the page hears nothing more.
     const leave = () => void (stop.signal.aborted || progress.get() === saved || step());
-    const offs = [onPageAway(leave), alto.onRestart(leave)];
+    // As it goes with nothing new, the answer that was there is saved as it was: at once, as no save on its way is heard of in time. It ends there, so a page brought back doesn't write over what was said since.
+    const gone = () => {
+      if (stop.signal.aborted || !nothingNew() || again!.going) return leave();
+      save(chat, message({}), how).catch(() => {});
+      stop.abort();
+    };
+    const offs = [onPageAway(leave, gone), alto.onRestart(leave)];
     const work = {
       made: about ?? now.current.state.chats.find((c) => c.id === chat)?.made,
       make(made: { id: string; name: string }) {
