@@ -1,7 +1,7 @@
 // The files candidates sent: each one's bytes are a blob (env.alto.blobs) under its attachment's id, and the candidate has
 // its name, type and size.
 //
-//   PUT /files/<attachment>?key=HC-7&name=<name>&type=<type>   keeps the body and puts it on the candidate. An id stands for one file for good: sent again, as after a lost answer, it is here already. One that the candidate has without its bytes (whole.ts) gets them
+//   PUT /files/<attachment>?key=HC-7&name=<name>&type=<type>   keeps the body and puts it on the candidate. An id stands for one file for good: sent again, as after a lost answer, it is here already
 //   GET /files/<attachment>                                    its bytes, to save
 //
 // Both are for the owner and editors. Strangers sent these files, so nothing of them is trusted: whatever one says it is,
@@ -12,14 +12,17 @@ import type { Store } from "./store";
 export interface Blobs {
   put(key: string, bytes: Uint8Array, options: { type?: string; append?: boolean }): Promise<unknown>;
   get(key: string): Promise<{ size: number; body: ReadableStream<Uint8Array> } | null>;
-  head(key: string): Promise<{ size: number } | null>;
   delete(key: string): Promise<boolean>;
 }
 
-const MAX_BYTES = 25 << 20;
+export const MAX_BYTES = 25 << 20;
+/** How long the bytes of an import that stopped stay. */
+const IMPORT_MS = 86_400_000;
 /** The most one part of a blob holds. */
 const PART = 1 << 20;
-const ID = /^att_[\w-]{1,100}$/;
+/** The blob of an import's rows, as they come (whole.ts). */
+export const ROWS = "import";
+export const ID = /^att_[\w-]{1,100}$/;
 
 const refuse = (status: number, error: string, message: string) => Response.json({ error, message }, { status });
 
@@ -61,6 +64,20 @@ export class Files {
     });
   }
 
+  /** Keeps bytes of an import, after `at` of them; they are nobody's until it is done. */
+  async take(blob: string, bytes: Uint8Array, at = 0): Promise<void> {
+    const blobs = this.#blobs()!;
+    // Cut off in between, nobody knows how much of it is there: it has to start again.
+    this.#store.setComing(blob, { at: Date.now(), size: -1 });
+    for (let n = 0; n < bytes.length; n += PART) await blobs.put(blob, bytes.subarray(n, n + PART), at + n ? { append: true } : {});
+    this.#store.setComing(blob, { at: Date.now(), size: at + bytes.length });
+  }
+
+  /** An import's rows, as they came. */
+  rows = async () => (this.#store.coming(ROWS) && (await this.#blobs()?.get(ROWS)))?.body;
+
+  keeps = () => !!this.#blobs();
+
   async #put(request: Request, id: string, q: URLSearchParams, changed: (key: string) => void): Promise<Response> {
     const blobs = this.#blobs();
     if (!blobs) return refuse(501, "no-blobs", "This file's host keeps no attachments.");
@@ -74,21 +91,19 @@ export class Files {
     if (!bytes.length) return refuse(400, "empty", "That file is empty.");
     if (bytes.length > MAX_BYTES) return refuse(413, "too-big", `A file is at most ${MAX_BYTES >> 20} MB.`);
     const held = this.#store.holderOf(id);
-    if (held && (held.candidate.key !== key || held.file.size !== bytes.length)) return refuse(409, "taken", "There is another file by this id.");
-    const here = () => Response.json({ attachment: id, size: bytes.length });
-    if (held && (await blobs.head(id))?.size === bytes.length) return here();
+    if (held) return held.candidate.key === key && held.file.size === bytes.length ? Response.json({ attachment: id, size: bytes.length }) : refuse(409, "taken", "There is another file by this id.");
     if (this.#writing.has(id)) return refuse(409, "busy", "This file is still on its way.");
     this.#writing.add(id);
     try {
       // Cut off on the way, its bytes are nobody's: the next sweep takes them.
-      if (!this.#store.holderOf(id)) this.#store.toDrop(id);
+      this.#store.toDrop(id);
       for (let at = 0; at < bytes.length; at += PART) await blobs.put(id, bytes.subarray(at, at + PART), at ? { append: true } : {});
       // Removed meanwhile, with what was theirs.
       if (!this.#store.has(key)) return gone();
-      if (!this.#store.holderOf(id)) this.#store.update(key, { files: [{ name, ...(type && { type }), size: bytes.length, attachment: id }] }, "auto");
+      this.#store.update(key, { files: [{ name, ...(type && { type }), size: bytes.length, attachment: id }] }, "auto");
       this.#store.dropped(id);
       changed(key);
-      return here();
+      return Response.json({ attachment: id, size: bytes.length });
     } finally {
       this.#writing.delete(id);
       await this.sweep();
@@ -100,6 +115,11 @@ export class Files {
     // Once the command it is called in is over: one that is refused keeps its files.
     await null;
     const blobs = this.#blobs();
+    for (const { blob, at } of this.#store.allComing()) {
+      if (Date.now() - at < IMPORT_MS) continue;
+      this.#store.setComing(blob, undefined);
+      if (!this.#store.holderOf(blob)) this.#store.toDrop(blob);
+    }
     for (const id of blobs ? this.#store.drops() : []) {
       if (this.#writing.has(id)) continue;
       try {

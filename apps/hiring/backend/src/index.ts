@@ -44,7 +44,7 @@ export const Hiring = statewireApp(
       if (!canWrite(platform(env).caller()?.roles ?? [])) return refuse("forbidden", "Only the file's owner and editors see its candidates.");
       const { pathname } = new URL(request.url);
       if (pathname.startsWith("/files/")) return files.fetch(request, (key) => file.changed(key));
-      if (pathname === "/export" || pathname === "/import") {
+      if (pathname === "/export" || /^\/import(?:\/|$)/.test(pathname)) {
         if (!byOwner(env, request)) return refuse("owner-only", "Only the file's owner takes all of it out or brings it in, and no agent for them.");
         return pathname === "/export" ? exported(request, kept.store) : imported(request, file);
       }

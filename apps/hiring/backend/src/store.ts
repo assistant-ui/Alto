@@ -54,18 +54,13 @@ export type CandidateInput = {
   conversation?: string;
 };
 
-/** A file's everything, as /export answers it and /import takes it. `hiring`: of which form it is. */
-export type Whole = {
-  hiring: 1;
-  candidates: Candidate[];
-  refs: { ref: string; key: string }[];
-  github: Record<string, HiringGithub>;
-  roles: HiringRole[];
-  rolesSync?: { at: string; error?: string };
-  rolesAsked?: string;
-  settings: HiringSettings;
-  lastKey: number;
-};
+/** `at`: when the last of it came, in ms. */
+type Coming = { at: number; size: number };
+
+/** What a file has beside its candidates, as /export answers it and an import takes it (whole.ts). `hiring`: of which form the export is. */
+export type Head = { hiring: 1; roles: HiringRole[]; rolesSync?: { at: string; error?: string }; rolesAsked?: string; settings: HiringSettings; lastKey: number };
+/** One candidate there: with what they are found by, and their GitHub. */
+export type One = { candidate: Candidate; refs: string[]; github?: HiringGithub };
 
 const MAX_TEXT = 20_000;
 const MAX_MESSAGES = 50;
@@ -91,7 +86,8 @@ function mergeFiles(a: readonly HiringFile[], b: readonly HiringFile[]): HiringF
   const placed = (x: HiringFile) => !!(x.attachment ?? x.mailId);
   for (const f of b) {
     const same = out.find((x) => fileId(x) === fileId(f)) ?? out.find((x) => x.name === f.name && !(placed(x) && placed(f)));
-    if (same) Object.assign(same, { ...f, ...(f.text === undefined && same.text !== undefined && { text: same.text }) });
+    // The size of bytes that are here is theirs, whatever somebody says it is.
+    if (same) Object.assign(same, { ...f, ...(f.text === undefined && same.text !== undefined && { text: same.text }), ...(same.attachment && { size: same.size }) });
     else out.push({ ...f });
   }
   if (out.length > MAX_FILES) throw no(`A candidate has at most ${MAX_FILES} files.`, "full");
@@ -106,10 +102,12 @@ export class Store {
     sql(`CREATE TABLE IF NOT EXISTS hiring_roles (id TEXT PRIMARY KEY, data TEXT NOT NULL, open INTEGER NOT NULL DEFAULT 1, first_at TEXT NOT NULL)`);
     sql(`CREATE TABLE IF NOT EXISTS hiring_candidates (key TEXT PRIMARY KEY, n INTEGER NOT NULL, email TEXT, stage TEXT NOT NULL, data TEXT NOT NULL, created_at TEXT NOT NULL)`);
     sql(`CREATE INDEX IF NOT EXISTS hiring_candidates_email ON hiring_candidates (email)`);
+    // An import's candidates until all of them are in: each with their refs and GitHub, as JSON.
+    sql(`CREATE TABLE IF NOT EXISTS hiring_import (key TEXT PRIMARY KEY, n INTEGER NOT NULL, email TEXT, stage TEXT NOT NULL, data TEXT NOT NULL, created_at TEXT NOT NULL, refs TEXT NOT NULL, github TEXT)`);
     // What a candidate is found by: "mail:" and "chat:" with their ids.
     sql(`CREATE TABLE IF NOT EXISTS hiring_refs (ref TEXT PRIMARY KEY, key TEXT NOT NULL)`);
     sql(`CREATE INDEX IF NOT EXISTS hiring_refs_key ON hiring_refs (key)`);
-    // settings, roles (when they were last read), rolesAsked, lastKey, "github:" and a key, and "drop:" and an attachment whose bytes have to go.
+    // settings, roles (when they were last read), rolesAsked, lastKey, "github:" and a key, "drop:" and an attachment whose bytes have to go, and "in:" and a blob of an import that isn't done.
     sql(`CREATE TABLE IF NOT EXISTS hiring_meta (k TEXT PRIMARY KEY, v TEXT NOT NULL)`);
   }
 
@@ -420,35 +418,44 @@ export class Store {
 
   // ── All of it ──
 
-  /** Everything the file has but the bytes of the files candidates sent: with its dates, and who did what. */
-  whole(): Whole {
-    const metas = this.#sql(`SELECT k, v FROM hiring_meta WHERE k LIKE 'github:%'`);
-    return {
-      hiring: 1,
-      candidates: this.all(),
-      refs: this.#sql(`SELECT ref, key FROM hiring_refs ORDER BY ref`).map((r) => ({ ref: String(r.ref), key: String(r.key) })),
-      github: Object.fromEntries(metas.map((r) => [String(r.k).slice("github:".length), JSON.parse(String(r.v)) as HiringGithub])),
-      roles: this.roles(),
-      rolesSync: this.rolesSync(),
-      rolesAsked: this.rolesAsked(),
-      settings: this.settings(),
-      lastKey: this.#meta<number>("lastKey") ?? 0,
-    };
+  head(): Head {
+    return { hiring: 1, roles: this.roles(), rolesSync: this.rolesSync(), rolesAsked: this.rolesAsked(), settings: this.settings(), lastKey: this.#meta<number>("lastKey") ?? 0 };
+  }
+  keys = () => this.#sql(`SELECT key FROM hiring_candidates ORDER BY n`).map((r) => String(r.key));
+  /** undefined: they were taken out since. */
+  one(key: string): One | undefined {
+    if (!this.has(key)) return undefined;
+    return { candidate: this.get(key), refs: this.#sql(`SELECT ref FROM hiring_refs WHERE key = ? ORDER BY ref`, key).map((r) => String(r.ref)), github: this.github(key) };
   }
 
-  /** Nobody was ever added, and nothing was set. */
-  empty = () => ["hiring_candidates", "hiring_roles", "hiring_refs", "hiring_meta"].every((table) => !this.#sql(`SELECT 1 FROM ${table} LIMIT 1`).length);
+  /** Nobody was ever added, and nothing was set. What an import has sent so far doesn't count. */
+  empty = () => ["hiring_candidates", "hiring_roles", "hiring_refs", "hiring_meta WHERE k NOT LIKE 'in:%' AND k NOT LIKE 'drop:%'"].every((rows) => !this.#sql(`SELECT 1 FROM ${rows} LIMIT 1`).length);
 
-  /** Another file's whole(), into an empty one. */
-  load(from: Whole) {
-    for (const c of from.candidates) this.#save(c);
-    for (const { ref, key } of from.refs) this.#sql(`INSERT INTO hiring_refs (ref, key) VALUES (?, ?) ON CONFLICT (ref) DO UPDATE SET key = excluded.key`, ref, key);
-    for (const [key, found] of Object.entries(from.github)) this.#setMeta(`github:${key}`, found);
-    for (const r of from.roles) this.#sql(`INSERT INTO hiring_roles (id, data, open, first_at) VALUES (?, ?, ?, ?)`, r.id, JSON.stringify(r), r.open ? 1 : 0, r.firstSeenAt);
-    this.#setMeta("roles", from.rolesSync);
-    this.#setMeta("rolesAsked", from.rolesAsked);
-    this.setSettings(from.settings);
-    this.#setMeta("lastKey", Math.max(from.lastKey, ...from.candidates.map((c) => Number(c.key.slice(3)))));
+  /** Bytes of an import that isn't done, by their blob's key: a file somebody sent, or ROWS (files.ts). */
+  coming = (blob: string) => this.#meta<Coming>(`in:${blob}`);
+  setComing = (blob: string, is: Coming | undefined) => this.#setMeta(`in:${blob}`, is);
+  allComing = () => this.#sql(`SELECT k, v FROM hiring_meta WHERE k LIKE 'in:%'`).map((r) => ({ blob: String(r.k).slice("in:".length), ...(JSON.parse(String(r.v)) as Coming) }));
+
+  /** An import's candidates wait in a table of their own until all of them are read. */
+  clearWaiting = () => void this.#sql(`DELETE FROM hiring_import`);
+  wait({ candidate: c, refs, github }: One) {
+    this.#sql(`INSERT INTO hiring_import (key, n, email, stage, data, created_at, refs, github) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, c.key, Number(c.key.slice(3)), norm(c.email) ?? null, c.stage, JSON.stringify(c), c.createdAt, JSON.stringify(refs), github ? JSON.stringify(github) : null);
+  }
+  /** Those that wait come into the file, which is empty, with the rest of it. The bytes of their files are here; what else came with them has to go. */
+  load({ roles, rolesSync, rolesAsked, settings, lastKey }: Head) {
+    this.#sql(`INSERT INTO hiring_candidates (key, n, email, stage, data, created_at) SELECT key, n, email, stage, data, created_at FROM hiring_import`);
+    this.#sql(`INSERT INTO hiring_refs (ref, key) SELECT r.value, i.key FROM hiring_import i, json_each(i.refs) r`);
+    this.#sql(`INSERT INTO hiring_meta (k, v) SELECT 'github:' || key, github FROM hiring_import WHERE github IS NOT NULL`);
+    this.clearWaiting();
+    for (const r of roles) this.#sql(`INSERT INTO hiring_roles (id, data, open, first_at) VALUES (?, ?, ?, ?)`, r.id, JSON.stringify(r), r.open ? 1 : 0, r.firstSeenAt);
+    this.#setMeta("roles", rolesSync);
+    this.#setMeta("rolesAsked", rolesAsked);
+    this.setSettings(settings);
+    this.#setMeta("lastKey", Math.max(lastKey, Number(this.#sql(`SELECT max(n) AS n FROM hiring_candidates`)[0]?.n ?? 0)));
+    for (const { blob } of this.allComing()) {
+      this.setComing(blob, undefined);
+      if (!this.holderOf(blob)) this.toDrop(blob);
+    }
   }
 
   // ── Files and removal ──

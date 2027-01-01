@@ -14,7 +14,7 @@ import { useEffect, useState } from "react";
 import { StatewireReject, useStatewireCommands, useStatewireState, type StatewireHost } from "statewire/host";
 import { useMcpEvent, useMcpServer } from "statewire/mcp";
 import type { HiringGithub } from "../../shared/github";
-import { HIRING_LEVELS, isStage, OPEN_STAGES, STAGE_IDS, type Candidate, type HiringProfile, type HiringRole, type HiringSettings, type HiringStage, type Listed } from "../../shared/hiring";
+import { HIRING_LEVELS, isStage, MAX_URL, OPEN_STAGES, STAGE_IDS, type Candidate, type HiringProfile, type HiringRole, type HiringSettings, type HiringStage, type Listed } from "../../shared/hiring";
 import type { Atomic } from "../../../shared/statewire-app";
 import { wholeCommands } from "../../../shared/whole-commands";
 import type { Files } from "./files";
@@ -55,8 +55,8 @@ const no = (message: string, code: string) => new StatewireReject(message, { cod
 
 export const text = (maxLength: number, description?: string) => ({ type: "string", maxLength, ...(description && { description }) }) as const;
 const WEB = "^https?://[^\\s]+$";
-export const url = (description?: string) => ({ type: "string", maxLength: 2000, pattern: WEB, ...(description && { description }) }) as const;
-export const time = (description: string) => ({ type: "string", format: "date-time", maxLength: 40, pattern: "^\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\d(\\.\\d+)?Z$", description: `${description} In UTC, as 2027-01-31T09:00:00Z.` }) as const;
+export const url = (description?: string) => ({ type: "string", maxLength: MAX_URL, pattern: WEB, ...(description && { description }) }) as const;
+export const time = (description: string) => ({ type: "string", maxLength: 40, pattern: "^\\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\\d|3[01])T([01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(\\.\\d+)?Z$", description: `${description} In UTC, as 2027-01-31T09:00:00Z.` }) as const;
 export const object = <P extends Record<string, unknown>, R extends (keyof P & string)[]>(properties: P, ...required: R) => ({ type: "object", properties, required, additionalProperties: false }) as const;
 export const list = <I>(items: I, maxItems: number, description?: string) => ({ type: "array", items, maxItems, ...(description && { description }) }) as const;
 
@@ -111,7 +111,7 @@ export const GRAPH = object(
   "login", "url", "total", "start", "levels", "counts", "languages", "repos", "at",
 );
 
-export const GITHUB = { login: { type: ["string", "null"], maxLength: 39 }, how: { type: "string", enum: ["named", "email"] }, graph: GRAPH, maybe: list(object({ login: text(39), name: text(200), url: url(), why: text(200) }, "login", "url", "why"), 3) } as const;
+export const GITHUB = { login: { type: ["string", "null"] as ["string", "null"], maxLength: 39 }, how: { type: "string", enum: ["named", "email"] } as const, graph: GRAPH, maybe: list(object({ login: text(39), name: text(200), url: url(), why: text(200) }, "login", "url", "why"), 3) };
 
 export const ROLE = { id: { type: "string", maxLength: 100, pattern: "^[a-z0-9][a-z0-9-]*$" }, title: { ...text(200), pattern: "\\S" }, url: url(), summary: text(600), location: text(200), type: text(100), comp: text(200) } as const;
 

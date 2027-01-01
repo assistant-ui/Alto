@@ -201,6 +201,9 @@ function unwrap(url: string) {
   return url;
 }
 
+/** The most an address kept here has of characters. */
+export const MAX_URL = 2000;
+
 /** GitHub, LinkedIn, X and personal sites they linked to (bare `github.com/x` too), at most 8, each once, and none of `ours` (hosts). */
 export function linksIn(text: string, ours: readonly string[] = []): HiringLink[] {
   const found: HiringLink[] = [];
@@ -208,7 +211,7 @@ export function linksIn(text: string, ours: readonly string[] = []): HiringLink[
   for (const m of text.matchAll(/(?:https?:\/\/)?([a-z0-9][a-z0-9-]*(?:\.[a-z0-9-]+)*)(\/[^\s<>()"'\],]*)?/gi)) {
     const [whole, name, path = ""] = m;
     // A mail address has a host in it, too, and a path with an @ is somebody's name somewhere.
-    if (whole.length > 2000 || text[m.index - 1] === "@" || text[m.index + whole.length] === "@" || path.includes("@") || !HOST.test(name!)) continue;
+    if (whole.length > MAX_URL || text[m.index - 1] === "@" || text[m.index + whole.length] === "@" || path.includes("@") || !HOST.test(name!)) continue;
     let end = whole.length;
     while (".,;:!?-".includes(whole[end - 1]!)) end--;
     let url = unwrap(whole.slice(0, end));
@@ -235,6 +238,8 @@ export function linksIn(text: string, ours: readonly string[] = []): HiringLink[
       kind = "site";
     }
     const clean = `https://${host}${u.pathname.replace(/\/+$/, "")}${kind === "site" ? u.search : ""}`;
+    // Written out, an address can be many times as long as it stood there.
+    if (clean.length > MAX_URL) continue;
     const id = clean.toLowerCase();
     if (seen.has(id)) continue;
     seen.add(id);
