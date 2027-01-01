@@ -431,11 +431,11 @@ export class Store {
     return this.#save({ ...rest, ...stopFor({ interview: c.interview }, stopAt), refused: without(c.refused, "reject", "invite"), rejection: { requestedAt: new Date().toISOString() } });
   }
 
-  /** An invite that was asked for and isn't in the Outbox is off. Its words stay. Where it brought them to the second call, and nothing of that call stands since, they are at the first still. */
+  /** An invite that was asked for and isn't in the Outbox is off. Its words stay. Where it brought them to the second call, and nothing of that call stands since, they are at the first still, as of right after that move: where a person put them since stays. */
   #uninvited({ inviteAsked, ...c }: Candidate): Candidate {
     if (!inviteAsked) return c;
     const is = { ...c, ...keepWords(inviteAsked) };
-    return bareSecond(c.happened)?.at === inviteAsked.at ? this.#with(is, [{ at: new Date().toISOString(), what: "first" }], "agent") : is;
+    return bareSecond(c.happened)?.at === inviteAsked.at ? this.#with(is, [{ at: new Date(Date.parse(inviteAsked.at) + 1).toISOString(), what: "first" }], "agent") : is;
   }
   /** The person's newest word counts, here and in askReject: what they asked for before, and isn't in the Outbox yet, is off. An invite's words stay. */
   /** `standard`: the file's own words, which the person said yes to by asking for them. */
