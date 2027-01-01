@@ -20,10 +20,10 @@ import { NotUtf8, Tools, useKeys, useWhole, type ViewerProps } from "../viewer";
 const ROW = 32;
 const MOST = 100 * 1024 * 1024;
 /**
- * How many rows are drawn for paper, at most: a print waits for all their cells, some seconds for this many. Never more than
- * Alto prints (PRINTED_PX in the shell's sandbox.ts: 1,000,000 px), nor fewer than a table of any width draws in a few seconds.
+ * How many rows are drawn for paper, at most: a print waits for all their cells, some seconds for 60,000. And never more than
+ * Alto prints (PRINTED_PX in the shell's sandbox.ts: 1,000,000 px).
  */
-const printedRows = (columns: number) => Math.min(31_200, Math.max(3_100, Math.floor(60_000 / columns)));
+const printedRows = (columns: number) => Math.min(31_200, Math.max(1, Math.floor(60_000 / columns)));
 /** What is above the rows on paper: the names, and what says that there are more. */
 const ABOVE = 200;
 /** As small as a column is drawn on paper, of its size on the screen: the 13 px letters at 8 px, 6 pt. */
