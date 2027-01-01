@@ -84,6 +84,22 @@ export declare function verifyStoredBundle(
 ): Promise<string>;
 /** Kit 84: the hosts an update may reach (Deployed.network) that the installed build may not: "public" for any public host; empty when it isn't wider. */
 export declare function addedHosts(installed: "public" | string[] | undefined, next: "public" | string[] | undefined): string[];
+/** Kit 85: addedHosts as a sentence names them. */
+export declare function hostsText(hosts: string[]): string;
+/** Kit 85: the feed an app's files follow: its DID document's, else the bundle's own alto.update. `identity`: a kept build's. */
+export declare function followedFeed(did: string, identity: Pick<VerifiedIdentity, "id" | "feeds"> | undefined, bundleFeed: string | undefined): string | undefined;
+/** Kit 85: a build a feed lists, at an https address. */
+export interface UpdateEntry {
+  version: string;
+  build?: number;
+  src: string;
+  hash?: string;
+}
+export declare const MAX_FEED_BYTES: number;
+/** Kit 85: what a feed read from `base` lists. Throws when it isn't one. */
+export declare function parseUpdateManifest(json: unknown, base: string, devOrigins?: readonly string[]): UpdateEntry[];
+/** Kit 85: the newest of them above `current`, or of them all. */
+export declare function pickUpdate(entries: UpdateEntry[], current: Release | undefined): UpdateEntry | undefined;
 /** Kit 41: the file at `path` in a bundle verifyStoredBundle checked (its LiveWorker module, say), or undefined. */
 export declare function bundleFile(bytes: Uint8Array, path: string): Uint8Array | undefined;
 /** Kit 47: the manifest of a bundle verifyStoredBundle checked, found as that check finds it, or undefined. */
