@@ -11,7 +11,7 @@ import { Editing, Editor } from "./file-view";
 import { keepNew, keptNew } from "./kept-edits";
 import { go, openPath } from "./navigation";
 import { fail, say } from "./say";
-import { branch, samePerson, setCreating } from "./state";
+import { branch, setCreating } from "./state";
 import { Box, Grow, PAGE, TOOLBAR } from "./ui";
 
 export function NewFile({ dir }: { dir: string }) {
@@ -34,10 +34,8 @@ export function NewFile({ dir }: { dir: string }) {
       name.current!.focus();
       return say("Name the file (no .. or .git in the path).");
     }
-    const still = samePerson();
     // Anything committed there counts, a folder or a submodule (not shown) as much as a file.
     if ((changes.has(p) && changes.get(p) !== null) || (await committed(parentDir(p))).has(baseName(p))) return say(`${p} is there already.`);
-    if (!still()) return;
     put(p, enc(text), null);
     draftSoon();
     keepNew(on, dir);

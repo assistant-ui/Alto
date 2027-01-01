@@ -4,11 +4,11 @@ import { render } from "./render";
 import { id } from "./repository";
 import { say } from "./say";
 import { branchKey } from "./store";
-import { branch, eachPerson, setCreating, setEditing, setIsFile, setPath, setRaw, setShownCommit, setSource, setView, type View } from "./state";
+import { branch, setCreating, setEditing, setIsFile, setPath, setRaw, setShownCommit, setSource, setView, type View } from "./state";
 
 /** The file or folder Commits lists the history of. */
 export let historyPath: string | undefined;
-export let historyIsFile: boolean;
+export let historyIsFile = false;
 
 // --- Going places
 
@@ -38,11 +38,6 @@ export const openPath = (p: string, file: boolean) => void go(() => inCode(p, fi
 /** The section a followed link named, for the Markdown at its path (or its folder's README) to scroll to once shown. */
 export let linkedSection: { path: string; section: string } | undefined;
 export const setLinkedSection = (next: typeof linkedSection) => void (linkedSection = next);
-
-eachPerson(() => {
-  historyPath = linkedSection = undefined;
-  historyIsFile = false;
-});
 
 /** A path from a link: a folder or a file, whichever the repository has there. */
 export async function openLinked(p: string, section?: string) {

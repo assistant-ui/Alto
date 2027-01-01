@@ -22,7 +22,7 @@ import { render } from "./render";
 import { NEW_NAME, rename } from "./repo-name";
 import { repo } from "./repository";
 import { fail, say } from "./say";
-import { type Answer, meta, redraw, samePerson, setAsking } from "./state";
+import { type Answer, meta, redraw, setAsking } from "./state";
 
 // --- Files in and out
 
@@ -83,9 +83,7 @@ async function placeOf(p: string, into: string): Promise<string> {
 }
 
 /** Stages files uploaded on a page drawn from the commit `from`; a file with changes not committed yet is replaced only once the person says so. False: cancelled. */
-async function stageFiles(from: string | undefined, reading: Promise<Map<string, Uint8Array>>, into: string, label: string): Promise<boolean> {
-  const still = samePerson();
-  const files = await reading;
+async function stageFiles(from: string | undefined, files: Map<string, Uint8Array>, into: string, label: string): Promise<boolean> {
   if (!files.size) {
     say("There were no files to add.");
     return false;
@@ -132,7 +130,6 @@ async function stageFiles(from: string | undefined, reading: Promise<Map<string,
       besides.set(to, theirs);
     }
   }
-  if (!still()) return false;
   for (const [p, data] of at) put(p, data, was.get(p) ?? null);
   if (!message) setMessage(label);
   draftSoon();
@@ -155,7 +152,7 @@ export const imports = {
     const [file] = await pick({ accept: ".zip,application/zip" });
     if (!file) return;
     try {
-      if (await stageFiles(at, file.arrayBuffer().then((bytes) => filesFromZip(new Uint8Array(bytes))), into, `Import ${file.name}`)) await nameAfter(file.name);
+      if (await stageFiles(at, filesFromZip(new Uint8Array(await file.arrayBuffer())), into, `Import ${file.name}`)) await nameAfter(file.name);
     } catch (e) {
       fail(e);
     }
@@ -166,7 +163,7 @@ export const imports = {
     const top = (files[0]!.webkitRelativePath || files[0]!.name).split("/")[0]!;
     try {
       // Into an empty repository the folder is the project; into a folder of one, it keeps its name.
-      if ((await stageFiles(at, filesFromPick(files, { keepTop: !!head }), into, `Import ${top}`)) && !head) await nameAfter(top);
+      if ((await stageFiles(at, await filesFromPick(files, { keepTop: !!head }), into, `Import ${top}`)) && !head) await nameAfter(top);
     } catch (e) {
       fail(e);
     }
@@ -175,7 +172,7 @@ export const imports = {
     const files = await pick({ multiple: true });
     if (!files.length) return;
     try {
-      await stageFiles(at, filesFromPick(files, { keepTop: true }), into, files.length === 1 ? `Add ${files[0]!.name}` : `Add ${files.length} files`);
+      await stageFiles(at, await filesFromPick(files, { keepTop: true }), into, files.length === 1 ? `Add ${files[0]!.name}` : `Add ${files.length} files`);
     } catch (e) {
       fail(e);
     }

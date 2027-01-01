@@ -3,7 +3,7 @@ import { forget, noRoom } from "alto-ui/kept";
 import { bytesOf, own, THIS_PAGE } from "./changes";
 import { id } from "./repository";
 import { openPages, pageLock } from "./staged";
-import { branch, eachPerson, path, setIsFile, setPath } from "./state";
+import { branch, path, setIsFile, setPath } from "./state";
 
 /** The files being edited and their text, kept for the person alone (alto-ui/own-kept) until Done or Cancel: a repository's together, the last one typed in first. Each page has its own of a file (`by`), and keeps and drops only that. */
 type KeptEdit = { branch: string; path: string; text: string; by?: string } & Began;
@@ -28,7 +28,6 @@ export const keepEdit = (on: string, p: string, edit?: Omit<KeptEdit, "branch" |
 };
 /** The files whose editor was closed in this page: another edit of one doesn't open by itself then, as if Cancel did nothing. */
 const closed = new Set<string>();
-eachPerson(() => closed.clear());
 const isOpenIn = (open: ReadonlySet<string | undefined>) => (k: KeptEdit) => k.by !== undefined && open.has(pageLock(k.by));
 /** The edits of `p` on `on`, the last typed in first. */
 const editsOf = (on: string, p: string) => listOf(own.kept<KeptEdits>(editKey())).filter(isOf(on, p));

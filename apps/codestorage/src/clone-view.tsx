@@ -8,15 +8,14 @@ import { openView } from "./navigation";
 import { render } from "./render";
 import { otherHost, server, worker } from "./repository";
 import { copy, fail, say, waitFor } from "./say";
-import { eachPerson, redraw, samePerson, subscribe } from "./state";
+import { redraw, subscribe } from "./state";
 import { Box, BOX, BOX_BODY, IconButton, ITEM, LIST, META, NARROW, NOTE, PAGE_TITLE, POP_ITEM, POP_LABEL, POP_RULE, When } from "./ui";
 
 /** Open to git from the web (alto.requestOpenWeb()), and its address once it has one. */
 export let openWeb: { url?: string; since: number } | null = null;
 type FreshToken = Pick<GitToken, "id" | "name"> & { token: string };
 /** The tokens just made, each shown once, the last answered first: more than one where an answer came late. The next request takes them away. */
-let fresh: FreshToken[];
-eachPerson(() => void (fresh = []));
+let fresh: FreshToken[] = [];
 /** Shown at once, not with the page: that waits for the server, and stays as it was offline. */
 function setFresh(tokens: FreshToken[]) {
   fresh = tokens;
@@ -239,16 +238,12 @@ export async function cloneView(): Promise<ReactNode> {
           const answered = waitFor("token", `Making ${name}…`);
           if (!answered) return;
           setFresh([]);
-          const still = samePerson();
           try {
             const { id, name: named, token } = await server!.createToken(name);
-            // Made for who asked: it is in their list, to revoke.
-            if (!still()) return;
             setFresh([{ id, name: named, token }, ...fresh]);
             say(`Made ${name}.`);
             await render();
           } catch (err) {
-            if (!still()) return;
             fail(err);
             // It may be made all the same, with its answer lost: listed, it can be revoked. Offline, the page stays as it was.
             if (await server!.tokens().catch(() => undefined)) await render();

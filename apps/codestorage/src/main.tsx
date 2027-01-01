@@ -168,8 +168,5 @@ onPageBack(() => {
   })().catch(() => {});
 });
 
-/** One person's page: with the next, none of it is left. */
-const Page = () => <Forge key={useSyncExternalStore(subscribe, () => shown.signOuts)} />;
-
-createRoot(document.getElementById("root")!).render(<Page />);
+createRoot(document.getElementById("root")!).render(<Forge />);
 openRepository();
