@@ -304,7 +304,7 @@ function altoAgent(parent: string | null, cleanPath: typeof appPath, tokenKey: s
   window.addEventListener(
     "keydown",
     (e) => {
-      const at = e.composedPath()[0];
+      const at = e.isTrusted && putCaret() ? document.activeElement : e.composedPath()[0];
       if (performance.now() >= wordsTill || e.metaKey || e.ctrlKey || (at instanceof HTMLElement && (at.isContentEditable || at.matches("input, textarea")))) return;
       e.preventDefault();
       e.stopImmediatePropagation();
@@ -316,9 +316,10 @@ function altoAgent(parent: string | null, cleanPath: typeof appPath, tokenKey: s
     if (!e.isTrusted) return;
     if (e.type === "keydown") {
       if (/^(Control|Meta|Shift|Alt|AltGraph|Escape)$/.test((e as KeyboardEvent).key)) return;
+      opened();
       if (e.timeStamp - keyTold < 1000) return;
       keyTold = e.timeStamp;
-    }
+    } else opened();
     post({ type: "alto:pressed", key: e.type === "keydown" });
   };
   for (const type of ["pointerdown", "pointerup", "click", "keydown"]) window.addEventListener(type, pressed, { capture: true, passive: true });
@@ -332,6 +333,54 @@ function altoAgent(parent: string | null, cleanPath: typeof appPath, tokenKey: s
   // Shift may be down: some keyboards have the period there.
   const assistantKey = (e: KeyboardEvent) => (e.metaKey || e.ctrlKey) && !e.altKey && e.key === ".";
   const shellKey = (e: KeyboardEvent) => saveKey(e) || assistantKey(e);
+  // An app puts the caret in a field as it opens, before the shell gives this page the keyboard. Chrome refuses focus() till
+  // then, and Firefox would take the keyboard from the shell. Safari refuses it longer, till the person pressed or typed in
+  // the page. And no browser heeds `autofocus` in another site's frame. So the field that the app asked for last, of those
+  // that can have it, or else the first with `autofocus`, gets the caret as soon as the browser lets it: as the keyboard
+  // comes, or with the person's first key, whose letter goes there too. Once, and not where they pressed in the page first.
+  // Nor in a page opened at a heading: there no field has the caret on the app's own site.
+  /** What the app asked of focus(), the last first, a hundred at most. Undefined: it has the caret, or the person went on. */
+  let wanted: [HTMLElement, FocusOptions?][] | undefined = [];
+  /** The keyboard is this page's to keep. Not yet where the app took it itself, as select() does in Firefox. */
+  let given = document.hasFocus();
+  /** The field that got the caret here. */
+  let caretIn: Element | null = null;
+  const { focus } = HTMLElement.prototype;
+  const noted = function (this: HTMLElement, how?: FocusOptions) {
+    if (!wanted || document.hasFocus()) focus.call(this, how);
+    if (given && document.activeElement !== document.body) opened();
+    if (wanted) wanted = [[this, how], ...wanted.slice(0, 99)];
+  };
+  /** From here on focus() is the browser's own. */
+  const opened = () => {
+    wanted = undefined;
+    if (HTMLElement.prototype.focus === noted) HTMLElement.prototype.focus = focus;
+  };
+  /** Whether a field got it. */
+  const putCaret = (): boolean => {
+    if (!wanted || !document.hasFocus() || document.activeElement !== document.body) return false;
+    given = true;
+    if (document.querySelector(":target")) return false;
+    // A dialog library asks for its fields in turn till one has the focus. None does here, so it asks for the box around them
+    // last. On the app's own site the first has it.
+    const [box] = wanted[0] ?? [];
+    const inBox = wanted.filter(([field]) => field !== box && box?.matches("[tabindex]") && box.contains(field)).reverse();
+    for (const [field, how] of [...inBox, ...wanted, ...Array.from(document.querySelectorAll<HTMLElement>("[autofocus]"), (field): [HTMLElement] => [field])]) {
+      // A page that is scrolled already, as after a reload, stays where it is.
+      focus.call(field, scrollX || scrollY ? { ...how, preventScroll: true } : how);
+      if (document.activeElement === document.body) continue;
+      caretIn = document.activeElement;
+      opened();
+      return true;
+    }
+    return false;
+  };
+  HTMLElement.prototype.focus = noted;
+  // A task later: by then the script of an app that took the keyboard itself is through, and its field has the caret, and
+  // where the person came with Tab, the browser has gone to the first field.
+  window.addEventListener("focus", () => setTimeout(putCaret));
+  // The app's next page has the keyboard from its start.
+  document.addEventListener("DOMContentLoaded", putCaret);
   // When Alto returns the keyboard to this page, put the caret back in the field the person just left.
   let caret: { field: HTMLElement; at: number } | undefined;
   window.addEventListener("focusout", (e) => {
@@ -993,7 +1042,12 @@ function altoAgent(parent: string | null, cleanPath: typeof appPath, tokenKey: s
     const d = e.data as { type?: unknown; id?: unknown; keys?: unknown; wait?: unknown } | null;
     const holds = d?.type === "alto:use" && typeof d.keys === "number";
     if (holds) wordsTill = performance.now() + Math.min(d.keys as number, 10_000);
-    if (d && d.type === "alto:use" && typeof d.id === "string") post({ type: "alto:use:reply", id: d.id, ...inUse(), ...(holds && { keys: true }), loading: undefined, asks: typeof onRestart() === "function" });
+    if (d && d.type === "alto:use" && typeof d.id === "string") {
+      const now = inUse();
+      // A caret that putCaret put there, in a page nobody touched, holds no update: the new page gets it the same way.
+      const idle = now.untouched && caretIn === document.activeElement ? Infinity : now.idle;
+      post({ type: "alto:use:reply", id: d.id, ...now, idle, ...(holds && { keys: true }), loading: undefined, asks: typeof onRestart() === "function" });
+    }
     if (d && d.type === "alto:may-restart" && typeof d.id === "string") {
       const { id, wait } = d;
       const answer = (said: { saved?: boolean; threw?: true }) => post({ type: "alto:may-restart:reply", id, ...said });

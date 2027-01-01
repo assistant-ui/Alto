@@ -22,7 +22,8 @@
  *
  * `placed`: the person has a place in the page that a new page loses: the caret in a field, or an open menu or dialog with
  * the keyboard. What they type next goes there, however long they think first. `idle` counts from when it came there, if
- * that is later. `untouched`: the app put it there itself, and nobody has touched the page since it opened.
+ * that is later; inject.ts takes that back for a caret it put there for the app (putCaret). `untouched`: the app put it
+ * there itself, and nobody has touched the page since it opened.
  *
  * `loading` (blank.ts, not the shell): the page waits for something from the network (`awaited`).
  *
