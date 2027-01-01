@@ -1,3 +1,4 @@
+import { reads } from "../../scripts/build/reads.ts";
 import { createHash } from "node:crypto";
 import { resolve } from "node:path";
 import { build, defineConfig, type Connect, type Plugin } from "vite";
@@ -82,6 +83,7 @@ function inlineBootPage(): Plugin {
         root,
         logLevel: "warn",
         plugins: [
+          reads(),
           {
             name: "alto-sandbox-inline-boot-script",
             enforce: "post",
@@ -127,7 +129,7 @@ function inlineBootPage(): Plugin {
 export default defineConfig({
   root,
   // alto-ui's fonts at /__alto/fonts/ on every app's origin (packages/ui/vite.js).
-  plugins: [sandboxApi(), altoUiFonts(), inlineBootPage()],
+  plugins: [reads(), sandboxApi(), altoUiFonts(), inlineBootPage()],
   // Unknown paths get index.html, the "no app here" page, which tells
   // Alto to boot the app when the service worker has nothing to serve.
   appType: "spa",

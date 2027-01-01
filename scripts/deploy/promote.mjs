@@ -1,5 +1,5 @@
 /** A version deployment changes traffic. Its script settings are separate and need a write only when they differ. */
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { convertToWranglerConfig, loadAndParseConfig } from "@cloudflare/config";
@@ -12,6 +12,21 @@ export async function workerConfig(dir) {
   return { dir, ...convertToWranglerConfig(config) };
 }
 
+/** Cloudflare's API for the Worker a config names: GET `path` under its script. */
+export function scriptApi(config) {
+  const account = config.account_id;
+  return async (path) => {
+    const res = await fetch(`https://api.cloudflare.com/client/v4/accounts/${account}/workers/scripts/${config.name}/${path}`, { headers: { authorization: `Bearer ${process.env.CLOUDFLARE_API_TOKEN}` }, signal: AbortSignal.timeout(15_000) });
+    const body = await res.json();
+    if (!body.success) throw new Error(`${path}: ${res.status} ${JSON.stringify(body.errors)}`);
+    return body.result;
+  };
+}
+/** The Worker's one live version's id; undefined when its deployment splits traffic. */
+export async function liveVersionId(config) {
+  const [deployment] = (await scriptApi(config)("deployments")).deployments;
+  return deployment?.versions.length === 1 ? deployment.versions[0].version_id : undefined;
+}
 /** The dashboard's two Workers, the same build: appos (workers.dev) and alto (alto-os.com). The dashboard's deploy says more. */
 export const dashboardConfigs = () => Promise.all(["workers/dashboard", "workers/dashboard/alto"].map(workerConfig));
 /** Where `cf workers versions create` writes the version id of `config`'s Worker, in `dir`, by the Worker's name. */
@@ -19,7 +34,15 @@ export const versionFile = (dir, config) => join(resolve(dir), `${config.name}.v
 /** Puts the dashboard versions an upload wrote in `dir` live, both Workers at once. */
 export async function promoteDashboard(configs, dir) {
   const versions = configs.map((config) => uploadedVersion(versionFile(dir, config), config.name));
-  return Promise.all(configs.map((config, i) => promote(config, versions[i])));
+  await Promise.all(configs.map((config, i) => promote(config, versions[i])));
+  const path = join(dir, "dashboard.fingerprint");
+  if (existsSync(path)) {
+    try {
+      writeFileSync(join(dir, "dashboard.live.json"), JSON.stringify({ fingerprint: readFileSync(path, "utf8"), versions }));
+    } catch (error) {
+      console.warn(`Could not keep dashboard versions: ${error.message}`);
+    }
+  }
 }
 
 /** Whether everything `wanted` says is so in `live`, which may say more (Cloudflare fills in what a config leaves out). */
@@ -27,6 +50,23 @@ const has = (live, wanted) =>
   wanted !== null && typeof wanted === "object"
     ? live !== null && typeof live === "object" && Array.isArray(live) === Array.isArray(wanted) && (!Array.isArray(wanted) || live.length === wanted.length) && Object.keys(wanted).every((k) => has(live[k], wanted[k]))
     : live === wanted;
+
+const scriptSettings = (config) => Object.fromEntries(["logpush", "tail_consumers", "streaming_tail_consumers", "observability"].filter((k) => config[k] !== undefined).map((k) => [k, config[k]]));
+
+/** A rollback or a split on either origin invalidates the pair, even if the last upload was identical. */
+export async function dashboardLive(configs, dir, fingerprint) {
+  try {
+    const last = JSON.parse(readFileSync(join(dir, "dashboard.live.json"), "utf8"));
+    if (last.fingerprint !== fingerprint) return false;
+    const matches = await Promise.all(configs.map(async (config, i) => {
+      const [id, settings] = await Promise.all([liveVersionId(config), scriptApi(config)("script-settings")]);
+      return id && id === last.versions[i] && has(settings, scriptSettings(config));
+    }));
+    return matches.every(Boolean);
+  } catch {
+    return false;
+  }
+}
 
 /** The version id `cf workers versions create` wrote to its WRANGLER_OUTPUT_FILE_PATH. */
 export function uploadedVersion(file, name) {
@@ -52,7 +92,7 @@ export async function promote(config, versionId, { token = process.env.CLOUDFLAR
     if (!answer.success) throw new Error(`${method} ${path}: ${res.status} ${JSON.stringify(answer.errors ?? answer)}`);
     return answer.result;
   };
-  const settings = Object.fromEntries(["logpush", "tail_consumers", "streaming_tail_consumers", "observability"].filter((k) => config[k] !== undefined).map((k) => [k, config[k]]));
+  const settings = scriptSettings(config);
   const differ = sync && Object.keys(settings).length > 0;
   // The live settings, read while the deployment is made: not read, they're written, as they always were.
   const [, live] = await Promise.all([

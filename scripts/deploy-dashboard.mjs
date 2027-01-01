@@ -21,7 +21,8 @@ import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync,
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { NETWORK_EXIT, NETWORK_SAID, networkFailed } from "./deploy/network.mjs";
-import { cf, dashboardConfigs, uploadedVersion, versionFile as versionFileIn } from "./deploy/promote.mjs";
+import { cf, dashboardConfigs, dashboardLive, uploadedVersion, versionFile as versionFileIn } from "./deploy/promote.mjs";
+import { dashboardOutput } from "./deploy/dashboard-output.mjs";
 import { newestBuild } from "./release/app-store.mjs";
 import { builtFiles, builtFilesBucket, each, keepBuiltFiles } from "./built-files.mjs";
 import { buildFloorFromDidDocument } from "../packages/app-bundle/src/swbn/identity.ts";
@@ -127,8 +128,29 @@ if (mode === "deploy") {
   mkdirSync(resolve(dirArg), { recursive: true });
   // The version log is append only. The deploy runner reuses this directory, so only this upload may supply the version to promote.
   for (const config of CONFIGS) rmSync(versionFile(config), { force: true });
-  await Promise.all([floors, kept, deployEach(["workers", "versions", "create", ...message, ...tag], (config) => ({ WRANGLER_OUTPUT_FILE_PATH: versionFile(config) }), (config) => rmSync(versionFile(config), { force: true }))]);
-  for (const config of CONFIGS) uploadedVersion(versionFile(config), config.name);
+  const path = join(dirArg, "dashboard.fingerprint");
+  rmSync(path, { force: true });
+  const send = async () => {
+    let output;
+    if (cliDir && process.env.ALTO_DEPLOY_MAIN_URL) {
+      try {
+        output = await timed("bundle", () => dashboardOutput(CONFIGS, DIST));
+        if (output && await dashboardLive(CONFIGS, dirArg, output.fingerprint)) {
+          console.log(`Dashboard is unchanged (${output.fingerprint.slice(0, 12)}); not deploying.`);
+          return;
+        }
+        await output?.materialize();
+      } catch {
+        output = undefined;
+        console.warn("Could not prepare the shared bundle. Building each dashboard separately.");
+      }
+    }
+    const args = ["workers", "versions", "create", ...(output ? ["--prebuilt"] : []), ...message, ...tag];
+    await deployEach(args, (config) => ({ WRANGLER_OUTPUT_FILE_PATH: versionFile(config) }), (config) => rmSync(versionFile(config), { force: true }));
+    for (const config of CONFIGS) uploadedVersion(versionFile(config), config.name);
+    if (output) writeFileSync(path, output.fingerprint);
+  };
+  await Promise.all([floors, kept, send()]);
 }
 
 /**

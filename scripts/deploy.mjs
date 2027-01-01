@@ -29,6 +29,7 @@
 import { spawn, execFileSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { inputs, cachedBuild } from "./deploy/cache.mjs";
 import { NETWORK_EXIT } from "./deploy/network.mjs";
 
 const [step, dirArg] = process.argv.slice(2);
@@ -62,10 +63,10 @@ const killAll = () => {
 for (const signal of ["SIGTERM", "SIGINT"]) process.on(signal, () => (killAll(), process.exit(143)));
 
 /** One part: its output kept and printed whole when it ends; killed with its process group at the step's deadline. */
-function part(label, cmd, args) {
+function part(label, cmd, args, overrides) {
   return new Promise((done) => {
     const start = Date.now();
-    const child = spawn(cmd, args, { env, stdio: ["ignore", "pipe", "pipe"], detached: true });
+    const child = spawn(cmd, args, { env: { ...env, ...overrides }, stdio: ["ignore", "pipe", "pipe"], detached: true });
     running.add(child.pid);
     let out = "";
     child.stdout.on("data", (d) => (out += d));
@@ -97,7 +98,8 @@ function part(label, cmd, args) {
       if (label === "dashboard upload") {
         for (const [, name, time] of out.matchAll(/^dashboard time: ([\w-]+) (\d+)$/gm)) detail[`dashboard ${name}`] = { ms: Number(time) };
       }
-      done({ label, ok, ms, detail, skipped: /is unchanged \(/.test(out), network: code === NETWORK_EXIT && !timedOut, error: ok ? undefined : head });
+      const skipped = label === "dashboard upload" ? /^Dashboard is unchanged \([a-f0-9]{12}\); not deploying\.$/m.test(out) : /is unchanged \(/.test(out);
+      done({ label, ok, ms, detail, skipped, network: code === NETWORK_EXIT && !timedOut, error: ok ? undefined : head });
     };
     child.on("error", (e) => ((out += e.message), end(127)));
     child.on("close", end);
@@ -111,21 +113,6 @@ async function parts(list) {
   return { ok: !failed.length, parts, errors: failed.map((r) => r.error), failed };
 }
 
-/** Cloudflare's API for the Worker a config names: GET `path` under its script. */
-function scriptApi(config) {
-  const account = config.account_id;
-  return async (path) => {
-    const res = await fetch(`https://api.cloudflare.com/client/v4/accounts/${account}/workers/scripts/${config.name}/${path}`, { headers: { authorization: `Bearer ${process.env.CLOUDFLARE_API_TOKEN}` }, signal: AbortSignal.timeout(15_000) });
-    const body = await res.json();
-    if (!body.success) throw new Error(`${path}: ${res.status} ${JSON.stringify(body.errors)}`);
-    return body.result;
-  };
-}
-/** The Worker's one live version's id; undefined when its deployment splits traffic. */
-async function liveVersionId(config) {
-  const [deployment] = (await scriptApi(config)("deployments")).deployments;
-  return deployment?.versions.length === 1 ? deployment.versions[0].version_id : undefined;
-}
 /** Each dashboard version read so far, by id: a version's tag and message never change. */
 const read = new Map();
 /**
@@ -190,28 +177,43 @@ if (step === "build") {
   // What a build can keep for the next one, in the runner's folder for it.
   if (process.env.XDG_CACHE_HOME) env.ALTO_BUILD_CACHE = join(process.env.XDG_CACHE_HOME, "alto-build");
   // What the shell's build reads (scripts/build/reads.ts), for landings: <dir>/reads.txt, by its path in the repository.
-  env.ALTO_BUILD_READS = join(dir, "reads.raw");
+  const key = inputs();
+  const dashboard = cachedBuild(env.ALTO_BUILD_CACHE, "dashboard", key, "workers/dashboard/dist");
+  const sandbox = cachedBuild(env.ALTO_BUILD_CACHE, "sandbox", key, "workers/sandbox/dist");
+  const shellReads = dashboard?.restore()?.reads;
+  const sandboxReads = sandbox?.restore()?.reads;
+  const shellEnv = { ALTO_BUILD_READS: join(dir, "reads.raw") };
+  const sandboxEnv = { ALTO_BUILD_READS: join(dir, "sandbox.raw") };
   // Node compresses four files at a time by default.
   env.UV_THREADPOOL_SIZE = "16";
   // The landing page's build goes beside the shell's, which empties dist first: into a folder of its own, then into dist.
   const explore = join(dir, "explore");
   const r = await parts([
     pack,
-    ["dashboard build", "pnpm", ["dashboard:build:shell"]],
-    ["explore build", "pnpm", ["explore:build", "--outDir", explore]],
-    ["sandbox build", "pnpm", ["sandbox:build"]],
+    ...(shellReads ? [] : [
+      ["dashboard build", "pnpm", ["dashboard:build:shell"], shellEnv],
+      ["explore build", "pnpm", ["explore:build", "--outDir", explore], shellEnv],
+    ]),
+    ...(sandboxReads ? [] : [["sandbox build", "pnpm", ["sandbox:build"], sandboxEnv]]),
     // The app backends' modules, which live in strings no build reads, load in workerd (check-runtime.mjs).
     ["runtime check", "node", ["--no-warnings", "scripts/check-runtime.mjs"]],
     // A withdrawn sign-in key ends when it should, with the auth library this build carries (check-accounts-keys.mjs).
     ["accounts' keys check", "node", ["--no-warnings", "scripts/check-accounts-keys.mjs"]],
   ]);
-  if (r.ok) cpSync(explore, "workers/dashboard/dist", { recursive: true });
-  if (r.ok && existsSync(env.ALTO_BUILD_READS)) {
-    const here = `${process.cwd()}/`;
-    const read = new Set(readFileSync(env.ALTO_BUILD_READS, "utf8").split("\n").filter((path) => path.startsWith(here) && !path.includes("/node_modules/") && !path.includes("/dist/")).map((path) => path.slice(here.length)));
-    // What it takes from node_modules is the lockfile's.
-    read.add("pnpm-lock.yaml");
-    writeFileSync(join(dir, "reads.txt"), [...read].sort().join("\n"));
+  if (r.ok) {
+    const reads = (path) => {
+      if (!existsSync(path)) return [];
+      const here = process.cwd() + "/";
+      const files = readFileSync(path, "utf8").split("\n").filter((p) => p.startsWith(here) && !p.includes("/node_modules/") && !p.includes("/dist/"));
+      return [...new Set(["pnpm-lock.yaml", ...files.map((p) => p.slice(here.length))])].sort();
+    };
+    if (shellReads) r.parts["dashboard build"] = r.parts["explore build"] = { ms: 0, skipped: true };
+    else cpSync(explore, "workers/dashboard/dist", { recursive: true });
+    const read = shellReads ?? reads(shellEnv.ALTO_BUILD_READS);
+    if (!shellReads) dashboard?.save(read);
+    if (sandboxReads) r.parts["sandbox build"] = { ms: 0, skipped: true };
+    else sandbox?.save(reads(sandboxEnv.ALTO_BUILD_READS));
+    if (read.length) writeFileSync(join(dir, "reads.txt"), read.join("\n"));
   }
   finish({ parts: r.parts, errors: r.errors }, r.ok ? 0 : 1);
 }
@@ -222,7 +224,7 @@ if (step === "sign") {
 }
 
 // Signing runs without installed dependencies.
-const { dashboardConfigs, promoteDashboard } = await import("./deploy/promote.mjs");
+const { dashboardConfigs, promoteDashboard, scriptApi, liveVersionId } = await import("./deploy/promote.mjs");
 
 const DASHBOARD_CONFIGS = await dashboardConfigs();
 const uploads = () => [
@@ -300,6 +302,9 @@ async function promoteAll(uploaded) {
     const newer = after ? `${after.sha} went live meanwhile` : `main moved to ${movedSince} meanwhile`;
     console.log(`${newer}: this commit's dashboard isn't put live${changed.length ? `, but its ${changed.join(" and ")} deployed: main deploys again` : ""}.`);
     finish({ parts: all, superseded: true, live: after?.sha, main: movedSince, ...(changed.length && { errors: [`${changed.join(", ")} of an older commit may be live under a newer dashboard`] }) }, changed.length ? 3 : 0);
+  }
+  if (uploaded["dashboard upload"].skipped) {
+    finish({ parts: { ...all, "dashboard promote": { ms: 0, skipped: true } } });
   }
   // Here, not as a part of its own: a process more, and a connection to Cloudflare's API more, are ~0.3 s.
   const start = Date.now();

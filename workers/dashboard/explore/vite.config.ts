@@ -2,6 +2,7 @@
 // pages of its own (the Worker's shellFile). Its own build, at /explore/ in
 // the dashboard's dist, so it shares no chunk with the shell, whose files are for members and guests only.
 // The root is the dashboard's, so /explore/index.html is the same page under pnpm dev.
+import { reads } from "../../../scripts/build/reads.ts";
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 import { join } from "node:path";
@@ -19,7 +20,7 @@ export default defineConfig({
   publicDir: false,
   // The landing page reads manifests but never runs a screen.
   define: { __ALTO_APP_SCREENS__: "false" },
-  plugins: [fileRetry(), scopedCss, react(), storeApps(true), docs(), legal(), mac()],
+  plugins: [reads(), fileRetry(), scopedCss, react(), storeApps(true), docs(), legal(), mac()],
   build: {
     outDir: "dist",
     emptyOutDir: false,

@@ -1,3 +1,4 @@
+import { reads } from "../../scripts/build/reads.ts";
 import { createHash } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
@@ -46,7 +47,7 @@ function bootDigests(): Plugin {
 
 export default defineConfig({
   root,
-  plugins: [bootDigests()],
+  plugins: [reads(), bootDigests()],
   build: {
     outDir: resolve(root, "dist"),
     emptyOutDir: false,
