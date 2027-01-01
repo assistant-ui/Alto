@@ -1,6 +1,6 @@
 import { Suspense, lazy, useEffect, useRef, useState, useSyncExternalStore, type CSSProperties } from "react";
 import { LazyPart } from "../../components/error-boundary";
-import { UnderPanel, useIsMobile } from "../../components/panels";
+import { UnderPanel, useIsMobile } from "../../components/under-panel";
 import { AltoFace } from "../../components/alto-face";
 import { AppIcon } from "../../components/app-icon";
 import { IconButton } from "../../components/button";

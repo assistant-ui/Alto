@@ -8,7 +8,7 @@ import { Dialog } from "../../components/dialog";
 import { AddKey } from "../../components/add-key";
 import type { KeyThen } from "../../account/key-ask";
 import { Menu, MenuItem } from "../../components/menu";
-import { useIsMobile } from "../../components/panels";
+import { useIsMobile } from "../../components/under-panel";
 import { GrantList, useGrants } from "../../runtime/permissions/grant-list";
 import { useAiGateway } from "../../components/use-ai-gateway";
 import { useArmed } from "../../components/use-armed";

@@ -14,8 +14,9 @@ export function fileAt(index: FileIndex, key: string) {
   return files.get(key);
 }
 
+let compare: Intl.Collator["compare"] | undefined;
 /** Names in the order people read them: numbers by value ("2" before "10"), case and accents not counting. */
-export const byName = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" }).compare;
+export const byName = (a: string, b: string) => (compare ??= new Intl.Collator(undefined, { numeric: true, sensitivity: "base" }).compare)(a, b);
 
 type Folders = { folders: readonly IndexedFolder[] };
 const byHost = new WeakMap<readonly IndexedFolder[], Map<string, Map<string, IndexedFolder>>>();
@@ -103,13 +104,14 @@ export const canShare = (index: FileIndex, f: IndexedFile) => f.host === "cloud"
 export const stateOf = (index: FileIndex, host: string) => (index.hosts.find((h) => h.id === host) as { state?: "loading" | "unreachable" } | undefined)?.state;
 /** The cloud's apps whose store didn't answer, by DID (in no SDK type yet): the index has the other apps' files. */
 export const silentDids = (index: FileIndex) => (index as { silentDids?: string[] }).silentDids ?? [];
-const listNames = new Intl.ListFormat("en");
+let namesFormat: Intl.ListFormat | undefined;
+const listNames = (names: string[]) => (namesFormat ??= new Intl.ListFormat("en")).format(names);
 /** The cloud's apps that didn't answer, in words: "Canvas and 1 other app". Undefined when all did. */
 export function silentAppNames(dids: readonly string[], apps: readonly { did: string; name: string }[] = []): string | undefined {
   if (!dids.length) return;
   const names = apps.filter((a) => dids.includes(a.did)).map((a) => a.name);
   const others = dids.filter((did) => !apps.some((a) => a.did === did)).length;
-  return listNames.format([...names, ...(others ? [`${others} ${names.length ? "other " : ""}${others > 1 ? "apps" : "app"}`] : [])]);
+  return listNames([...names, ...(others ? [`${others} ${names.length ? "other " : ""}${others > 1 ? "apps" : "app"}`] : [])]);
 }
 export const silentApps = (index: FileIndex) => silentAppNames(silentDids(index), (index as { apps?: { did: string; name: string }[] }).apps);
 /** What to say of the files that couldn't be listed, on the hosts `shown` takes. Undefined when none. */
@@ -117,7 +119,7 @@ export function unlisted(index: FileIndex, shown: (host: string) => boolean): st
   const hosts = index.hosts.filter((h) => stateOf(index, h.id) === "unreachable" && shown(h.id)).map((h) => h.label);
   const apps = shown("cloud") ? silentApps(index) : undefined;
   if (!hosts.length) return apps && `Couldn't list the files of ${apps}.`;
-  return `Couldn't list the files on ${listNames.format(hosts)}${apps ? `, nor those of ${apps}` : ""}.`;
+  return `Couldn't list the files on ${listNames(hosts)}${apps ? `, nor those of ${apps}` : ""}.`;
 }
 
 /** A size in bytes, as people read it: "512 B", "3.4 KB", "1.2 MB", "5.0 GB". */

@@ -7,7 +7,7 @@ import { glassParts, onThemeChanged, panelsFloat } from "../theme";
 import { useKept } from "../../platform/storage/use-kept";
 import { IconButton } from "../../components/button";
 import { Icon, type IconName } from "../../components/icon";
-import { UnderPanel, useIsMobile } from "../../components/panels";
+import { UnderPanel, useIsMobile } from "../../components/under-panel";
 import { escapes } from "alto-ui/keys";
 import { Strip } from "alto-ui/kit/strip";
 import { barFocus, choicePill, flatBar, switchToggle } from "../../components/looks";

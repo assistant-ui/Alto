@@ -21,7 +21,7 @@ import { Loads } from "../components/skeleton-reveal";
 import { ExploreMenu } from "../apps/catalog/explore-menu";
 import { ConfirmDialog } from "../components/home-sheets";
 import { BesidePage } from "../shell/panels/page-panels";
-import { NARROW } from "../components/panels";
+import { NARROW } from "../components/under-panel";
 import { stillHere } from "../shell/tabs/navigation/still-here";
 import { STORE_PATH } from "../shell/tabs/tab-ids";
 import { useKept } from "../platform/storage/use-kept";

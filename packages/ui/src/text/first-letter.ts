@@ -1,6 +1,6 @@
-const graphemes = new Intl.Segmenter();
+let graphemes: Intl.Segmenter | undefined;
 /** The first `count` letters as a person sees them: a flag is one, and so is an emoji made of several. */
-const lettersOf = (text: string, count: number) => Array.from(graphemes.segment(text), (one) => one.segment).slice(0, count).join("").toUpperCase();
+const lettersOf = (text: string, count: number) => Array.from((graphemes ??= new Intl.Segmenter()).segment(text), (one) => one.segment).slice(0, count).join("").toUpperCase();
 
 /** What stands on a tile for a name that has no picture. */
 export const firstLetter = (name: string): string => lettersOf(name.trim(), 1) || "?";

@@ -1,12 +1,12 @@
 // What a file somebody saves is called, made from words of theirs: a title, a name, what they asked for.
 
-const letters = new Intl.Segmenter();
+let letters: Intl.Segmenter | undefined;
 const utf8 = new TextEncoder();
 
 /** The first `most` letters of `text`, each whole as a person sees it (an emoji, a letter with its accents), in at most `bytes` of UTF-8. */
 export function wholeLetters(text: string, most: number, bytes = Infinity): string {
   let short = "";
-  for (const { segment } of letters.segment(text)) {
+  for (const { segment } of (letters ??= new Intl.Segmenter()).segment(text)) {
     bytes -= utf8.encode(segment).length;
     if (most-- <= 0 || bytes < 0) break;
     short += segment;

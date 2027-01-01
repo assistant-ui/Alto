@@ -142,19 +142,21 @@ export function firstHome(): Plugin {
         const text = (file: Rolldown.OutputAsset | Rolldown.OutputChunk | undefined) => (file?.type === "asset" ? Buffer.from(file.source).toString() : undefined);
         const shell = bundle["index.html"];
         const index = text(shell);
-        const link = index?.match(/<link rel="stylesheet"[^>]*href="\/([^"]+)"[^>]*>/);
-        const css = link && text(bundle[link[1]!]);
-        if (shell?.type !== "asset" || !index || !link || !css) throw new Error("first-home: index.html has no stylesheet of its own");
+        // Vite can split the shell's styles across several chunks. Keep their cascade order both times.
+        const sheet = /<link rel="stylesheet"[^>]*href="\/([^"]+)"[^>]*>/g;
+        const links = [...(index ?? "").matchAll(sheet)];
+        const css = links.map((link) => text(bundle[link[1]!]));
+        if (shell?.type !== "asset" || !index || !links.length || css.some((part) => !part)) throw new Error("first-home: missing stylesheet for index.html");
         const drawn = await drawing!;
         const { script, welcome, welcomeScript } = drawn[0]!;
         // What a part that loads later leaves in its place is for a server that goes on: nothing here does.
         const pages = drawn.map((d) => d.html.replace(/<template\b[^>]*><\/template>|<!--.*?-->/g, ""));
-        const rules = rulesFor(css, welcome + pages.join("")) + OWN_CSS;
+        const rules = rulesFor(css.join("\n"), welcome + pages.join("")) + OWN_CSS;
         // Keep the integrity checked React preload ahead of the inline stylesheet.
         const page = index
-          .replace(link[0], "")
+          .replace(sheet, "")
           .replace("</head>", () => `<style>${rules}</style></head>`)
-          .replace('<div id="root"></div>', () => `${pages.map((html, i) => `<template data-first="${LOOKS[i]!.name}">${html}</template>`).join("")}<div id="root"></div><script data-first-home>${script}</script>${welcome}${NO_SCRIPT}<script data-first-home>${welcomeScript}</script>${link[0]}`);
+          .replace('<div id="root"></div>', () => `${pages.map((html, i) => `<template data-first="${LOOKS[i]!.name}">${html}</template>`).join("")}<div id="root"></div><script data-first-home>${script}</script>${welcome}${NO_SCRIPT}<script data-first-home>${welcomeScript}</script>${links.map((link) => link[0]).join("")}`);
         if (!page.includes("data-first-home") || !page.includes("</head>")) throw new Error("first-home: index.html needs a head and root");
         // The Worker can read the hashes with the shell's preloads without fetching the uncompressed Home.
         const hashes = (await Promise.all([script, welcomeScript].map(scriptHash))).join(" ");

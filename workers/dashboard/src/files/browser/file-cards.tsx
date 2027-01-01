@@ -12,14 +12,15 @@ const REST_MS = 250;
 /** How large a file is drawn on its sheet, of its own size. */
 const SCALE = 0.22;
 
-const DAY = new Intl.DateTimeFormat("en", { month: "short", day: "numeric" });
-const YEAR = new Intl.DateTimeFormat("en", { month: "short", year: "numeric" });
+let day: Intl.DateTimeFormat | undefined;
+let year: Intl.DateTimeFormat | undefined;
 /** The day it was used, in the little room beside a name. */
 function dayOf(ms: number): string {
   const at = new Date(ms);
   const today = new Date();
   if (at.toDateString() === today.toDateString()) return "Today";
-  return (at.getFullYear() === today.getFullYear() ? DAY : YEAR).format(at);
+  if (at.getFullYear() === today.getFullYear()) return (day ??= new Intl.DateTimeFormat("en", { month: "short", day: "numeric" })).format(at);
+  return (year ??= new Intl.DateTimeFormat("en", { month: "short", year: "numeric" })).format(at);
 }
 
 /** `used`: when it was used, 0 where that isn't known. `live`: the page they are on is in front, so their files may run. */

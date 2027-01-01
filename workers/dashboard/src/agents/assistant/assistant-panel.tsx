@@ -259,7 +259,7 @@ export default function AssistantPanel({ assistant, glass, tab, slot, open, byPr
   return (
     <div
       ref={layer}
-      // Over the floating panel, or the sidebar's card (panels.tsx UnderPanel), with its corners and on its ground: clear, so the pane's own glass
+      // Over the floating panel, or the sidebar's card (under-panel.tsx UnderPanel), with its corners and on its ground: clear, so the pane's own glass
       // shows, or solid. Over an open app it is always solid: what an app draws under the panel must not show in Alto's own lines.
       className={`assistant-panel outline-none absolute flex flex-col overflow-hidden ${glass ? "" : "bg-background"} text-ink text-body leading-body ${slot ? "" : hiddenApp} ${shows ? "" : "pointer-events-none"} ${inCard ? "z-5 rounded-[16px] [--bg:var(--kit-surface)]" : "z-30 rounded-[calc(var(--radius-xl)_-_1px)]"}`}
       role="group"

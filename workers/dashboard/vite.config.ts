@@ -2,7 +2,7 @@
 import { reads } from "../../scripts/build/reads.ts";
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
-import { defineConfig, type Plugin } from "vite";
+import { defineConfig, normalizePath, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import { altoRegistry } from "../../apps/registry/serve.ts";
@@ -88,6 +88,18 @@ export default defineConfig(() => ({
     devBackend(),
     // Before firstHome, which takes a while: the files are compressed meanwhile.
     brotli(),
+    // Home waits for these pictures on a return visit. Fetch them alongside the shell, before icon-set runs.
+    {
+      name: "alto:preload-color-icons",
+      apply: "build",
+      transformIndexHtml(_, { path: page, bundle }) {
+        if (page !== "/index.html" || !bundle) return;
+        const source = normalizePath(path.join(import.meta.dirname, "src/components/color-icons.ts"));
+        const icons = Object.values(bundle).find((file) => file.type === "chunk" && file.moduleIds.includes(source));
+        if (!icons) throw new Error("Missing color icons in the shell build");
+        return [{ tag: "link", attrs: { rel: "modulepreload", crossorigin: "", href: `/${icons.fileName}` }, injectTo: "head" }];
+      },
+    },
     firstHome(),
     mini(),
     altoPwa(),

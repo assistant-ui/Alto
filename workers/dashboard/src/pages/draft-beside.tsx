@@ -13,7 +13,7 @@ import { devLook, panelHandle } from "../components/looks";
 import { devIcon, type DevApp } from "../developer/dev-store";
 import { say } from "../shell/panels/say";
 import { useKept } from "../platform/storage/use-kept";
-import { useSizing } from "../components/panels";
+import { useSizing } from "../components/under-panel";
 import { closeSide } from "../shell/windows/windows";
 import { DevLogs, DevPreview, useDevApp, useDraftMenu, useLogs } from "../developer/workspace/dev-workspace";
 

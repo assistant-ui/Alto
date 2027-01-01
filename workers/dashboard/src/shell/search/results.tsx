@@ -5,7 +5,7 @@ import { folderPicture } from "alto-ui/folder";
 import { findByName } from "alto-ui/find";
 import { AppIcon } from "../../components/app-icon";
 import { Icon, type IconName } from "../../components/icon";
-import { useIsMobile } from "../../components/panels";
+import { useIsMobile } from "../../components/under-panel";
 import { listApps, onAppsChanged } from "../../apps/records/store";
 import type { AppSummary } from "../../apps/records/model";
 import { useAccount } from "../../account/session";

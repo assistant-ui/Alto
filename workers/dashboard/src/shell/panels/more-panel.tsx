@@ -22,7 +22,7 @@ import { Button, IconButton } from "../../components/button";
 import { FileTools } from "./file-tools";
 import { Icon } from "../../components/icon";
 import { Choice, PanelHead, SwitchRow, panelBody, sectionName } from "./page-panels";
-import { UnderPanel, useIsMobile } from "../../components/panels";
+import { UnderPanel, useIsMobile } from "../../components/under-panel";
 
 /** The least and the most a drag of its edge makes it. */
 const LIMITS = [272, 480] as const;

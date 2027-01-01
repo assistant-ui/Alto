@@ -60,7 +60,7 @@ import { pickIcons, useIconSet, type Icons } from "../../components/icon-set";
 import { Menu, MenuItem, MenuSeparator, MenuSub } from "../../components/menu";
 import { useHelp } from "../header/help";
 import { Icon, IconSwap } from "../../components/icon";
-import { UnderPanel } from "../../components/panels";
+import { UnderPanel } from "../../components/under-panel";
 import { PinItem } from "../../components/pin-button";
 import { DEVICE, hostLabel } from "../../files/location";
 import { HostIcon } from "../../components/glyph";
