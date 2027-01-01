@@ -140,25 +140,27 @@ export function closeMenu() {
 const options = () => [...document.querySelectorAll<HTMLElement>("#pane [role=option]")];
 
 /**
- * Called as the keyboard goes into a row or deletes it, which takes the row away, or Alto's question takes the keyboard.
- * What it returns, called once that's done, puts it back: on the selected row, else where it stood, in another folder on the first.
+ * Called as the keyboard goes into a row or deletes it, which takes the row away, or Alto's question takes the keyboard, and
+ * before a new listing, which may not have the row any more. What it returns, called once that's done, puts it back: on the
+ * selected row, else where it stood, in another folder on the first, and with no rows on the pane, from where Backspace still goes up.
  */
 function keepPlace() {
   const at = document.activeElement as HTMLElement | null;
   // Not for a mouse: it would draw a ring nobody asked for.
-  const row = at?.matches(":focus-visible") ? (at.closest("[role=menu]") ? menu?.back : at)?.closest<HTMLElement>("[role=option]") : null;
-  if (!row) return () => {};
-  const i = options().indexOf(row);
+  const from = at?.matches(":focus-visible") ? (at.closest("[role=menu]") ? menu?.back : at) : null;
+  const row = from?.closest<HTMLElement>("[role=option]");
+  if (!row && !from?.closest("#pane")) return () => {};
+  const i = row ? options().indexOf(row) : 0;
   const was = JSON.stringify(view);
   return () =>
     requestAnimationFrame(() => {
       // Unless the person has gone on to something else, here or in Alto's page. A menu that's closing has it a moment yet.
       const left = document.activeElement;
-      if (!document.hasFocus() || (left !== document.body && !left?.closest("[role=menu][data-state=closed]"))) return;
+      if (!document.hasFocus() || (left !== document.body && left?.id !== "pane" && !left?.closest("[role=menu][data-state=closed]"))) return;
       const now = options();
       // "Show in folder" goes with its file selected already. A search marks its top result, whatever was picked.
       const picked = !query && now.find((r) => r.dataset.selected === "true");
-      (picked || (JSON.stringify(view) === was ? now[Math.min(i, now.length - 1)] : now[0]))?.focus();
+      (picked || (JSON.stringify(view) === was ? now[Math.min(i, now.length - 1)] : now[0]) || document.getElementById("pane"))?.focus();
     });
 }
 
@@ -384,7 +386,9 @@ export async function load() {
       listStatus = e instanceof CloudError && e.code === "forbidden" ? "Only the Files app from the App Store can list your files." : `Couldn't list your files: ${errorText(e)}`;
     }
     if (status === "Loading…") status = "";
+    const back = keepPlace();
     redraw();
+    back();
   })();
   await loading;
   loading = undefined;

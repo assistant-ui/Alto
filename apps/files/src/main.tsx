@@ -187,11 +187,13 @@ function Pane({ v, found }: { v: Snapshot; found?: Found }) {
   return (
     <div
       id="pane"
+      // With no rows, the keyboard is on it (keepPlace).
+      tabIndex={-1}
       // Trash's rows are not options: they have buttons of their own.
       {...(level !== "trash" && { role: "listbox", "aria-label": level === "hosts" ? "Hosts" : level === "found" ? "Files found" : "Files" })}
       data-layout={level === "trash" ? "trash" : v.layout}
       className={cn(
-        "group/pane min-h-50 content-start rounded-surface",
+        "group/pane min-h-50 content-start rounded-surface outline-none focus-visible:ring-2 focus-visible:ring-ring/50",
         listView ? cn("grid gap-x-3", cols, "max-sm:grid-cols-[1.5rem_minmax(0,1fr)_auto]") : level === "trash" ? "grid gap-0.5" : "grid grid-cols-[repeat(auto-fill,minmax(8.25rem,1fr))] gap-2 max-sm:grid-cols-[repeat(auto-fill,minmax(6.5rem,1fr))]",
         v.over === "pane" && DROP,
       )}
