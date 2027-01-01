@@ -32,9 +32,8 @@ function namedAgents(): Record<string, Named> {
 export function namedByEnv(env: NodeJS.ProcessEnv = process.env): Named | undefined {
   return env.BOARD_AGENT ? namedOf(env.BOARD_AGENT) : undefined;
 }
-const namedOf = (id: string): Named => namedAgents()[`agent:${id}`] ?? { id, name: id };
-/** The name a named agent has here already. */
-export const registeredName = (id: string): string | undefined => namedAgents()[`agent:${id}`]?.name;
+/** A named agent as it is registered here, or by its id alone. */
+export const namedOf = (id: string): Named => namedAgents()[`agent:${id}`] ?? { id, name: id };
 /** `alto inbox agent register --named <id>`: the agent as registered. */
 export const saveNamed = (named: Named) => writeJson(namedFile(), { ...namedAgents(), [`agent:${named.id}`]: named });
 /** `alto inbox rename`: the named agent `id` is called `name` now. */

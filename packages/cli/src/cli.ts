@@ -40,7 +40,7 @@ import { stoppedBy } from "./wake.ts";
 import { NOT_NEEDED, connectPrompt, connectStart, durationMs, hearingOf, listening, pausedLine } from "./connect.ts";
 import { claimPluginStream, pluginStreamAlive, streamAlive } from "./listening.ts";
 import { cmd } from "./edition.ts";
-import { joinedOf, markJoined, pluginOf, registeredName, saveNamed } from "./join.ts";
+import { joinedOf, markJoined, namedOf, pluginOf, saveNamed } from "./join.ts";
 import { printable, saidLine } from "./printable.ts";
 import { CLI_VERSION, isUpdateRequired, updateLine, waitForUpdate } from "./update.ts";
 import { cliName, selfUpdate, startUpdate } from "./self-update.ts";
@@ -1237,17 +1237,19 @@ async function agentCommand(io: Out, args: Args): Promise<number | void> {
   if (sub === "register") {
     const named = flag(args, "named");
     const previous = session ? sessionState(session) : undefined;
-    // A named agent's own name, never the one this session had before.
-    const name = flag(args, "name") ?? (named ? registeredName(named) ?? named : previous?.name);
+    // What the inboxes get is what is kept: a named agent's own name and Bosun, never those this session had as another.
+    const was = named ? namedOf(named) : previous;
+    const name = flag(args, "name") ?? was?.name;
+    const bosun = has(args, "bosun") || !!was?.bosun;
     for (const board of all) {
-      const agent = await registerAgent(board, { session, name, named: named ?? (previous?.kind === "named" ? previous.agent : undefined), bosun: has(args, "bosun") || previous?.bosun });
+      const agent = await registerAgent(board, { session, name, named: named ?? (previous?.kind === "named" ? previous.agent : undefined), bosun });
       // Registered again after `alto inbox leave`: here again (leftAt goes).
       if (session) updateSessionState(session, (now) => ({ ...(now ?? previous), leftAt: undefined, agent: agent.id, name: agent.name, kind: agent.kind, harness: agent.harness, ...(agent.bosun && { bosun: true }) }));
       // Registered by hand: it has joined (join.ts), so the plugin's hooks act for it.
       if (session) markJoined(session, "choice", named);
       io.out(has(args, "json") ? JSON.stringify({ ok: true, board: board.prefix, agent }) : `Registered on ${board.prefix} as ${agent.name} (${agent.kind} agent ${agent.id}${agent.bosun ? ", gets Bosun events" : ""}).`);
     }
-    if (named) saveNamed({ id: named, name: name!, ...(has(args, "bosun") && { bosun: true as const }) });
+    if (named) saveNamed({ id: named, name: name!, ...(bosun && { bosun: true as const }) });
     if (named) io.out(`To start another session as ${named}, set BOARD_AGENT=${named} and ALTO_AGENT=${named} in its environment.`);
     if (named && !session) io.out(`No session id here: set BOARD_AGENT=${named} for the commands of this agent.`);
     return;
