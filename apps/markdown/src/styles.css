@@ -15,6 +15,25 @@
 .doc {
   @apply mx-auto w-full max-w-2xl px-gutter pt-5 pb-12;
 }
+/* The full column fits on A4 with 1 cm margins. Its code wraps there (alto-ui/print.css). */
+.doc.on-sheet {
+  @apply w-2xl;
+}
+.doc.on-sheet pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+/* With no inset this follows the last block, even as pictures load. Its height counts in the clipped
+   parent Alto measures for print, without extending the scroll in <main>. */
+@media screen {
+  .doc::after {
+    content: "";
+    position: absolute;
+    visibility: hidden;
+    width: 1px;
+    height: var(--extra-lines, 0);
+  }
+}
 /* A table's box, which scrolls sideways on a phone. block: Tailwind's own .table would make it a table. */
 .doc .table {
   @apply block overflow-x-auto rounded-surface border;
