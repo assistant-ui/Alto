@@ -2246,21 +2246,27 @@ export function sortArea(cells: Cells, sel: Range, col: number, header = true): 
       const last = Math.max(...(ranges.length ? ranges : above).map((g) => g.r2));
       return ranges.length || (last > r1 && read.every((g) => g.r2 < r)) ? last : undefined;
     };
-    // Filled down a column, it is data, no total, where the rows it adds up go with its own (the sum of the rows before), or
-    // where it reads its own row and is in one of those it adds up too (each row's share of a fixed range).
-    const total = (input: string, r: number, c: number) => {
-      const to = sumsTo(input, r);
-      if (to === undefined) return false;
-      const same = (d: number) => cells[addr(r + d, c)]?.input === shift(input, d, 0);
-      const moves = (d: number) => same(d) && sumsTo(shift(input, d, 0), r + d) !== to;
-      let top = r;
-      if (reads(input).some(({ g }) => g.r1 <= r && g.r2 >= r)) while (top > to && same(top - 1 - r)) top--;
-      return top > to && !moves(-1) && !moves(1);
-    };
+    // Filled down a column, it is data: the same formula then stands in one of the rows it adds up, as a row's share of a
+    // fixed range does, or the sum of the rows before. Where what it adds up grows from one to the next, two of them are also
+    // in rows that follow each other: a subtotal of all so far, under each part of a list, is a total.
+    const filled = new Map<string, { rows: Set<number>; adds: { r: number; to: number }[] }>();
+    for (const [key, { input }] of Object.entries(cells)) {
+      const p = isFormula(input) ? parseAddr(key) : undefined;
+      if (!p || p.c < c1 || p.c > c2 || p.r < r1) continue;
+      // Written as it would be in the last row, it is the same in each.
+      const as = `${p.c} ${shift(input, r2 - p.r, 0)}`;
+      const same = filled.get(as) ?? { rows: new Set(), adds: [] };
+      filled.set(as, same);
+      same.rows.add(p.r);
+      const to = sumsTo(input, p.r);
+      if (to !== undefined) same.adds.push({ r: p.r, to });
+    }
     let end = r2 + 1;
-    for (const [key, cell] of Object.entries(cells)) {
-      const p = isFormula(cell.input) ? parseAddr(key) : undefined;
-      if (p && p.c >= c1 && p.c <= c2 && p.r > r1 && p.r < end && total(cell.input, p.r, p.c)) end = p.r;
+    for (const { rows, adds } of filled.values()) {
+      if (!adds.length) continue;
+      const within = Math.min(...rows) <= Math.max(...adds.map(({ to }) => to));
+      const fixed = adds.every(({ to }) => to === adds[0]!.to);
+      if (!within || !(fixed || [...rows].some((r) => rows.has(r + 1)))) end = Math.min(end, ...adds.map(({ r }) => r));
     }
     totals = r2 + 1 - end;
     r2 = end - 1;
