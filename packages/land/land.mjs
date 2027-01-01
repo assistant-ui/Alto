@@ -1,3 +1,5 @@
+// A check that Alto, Inbox and nomOS all run stands beside this file, once (agents-paths.mjs); each of them only calls it.
+//
 // pnpm land: puts a worktree's commits on main, for Alto and every repo that lands the same way
 // (the Board and nomOS pin this package from git and run it from their own land scripts). Each repo may check the rebased
 // branch (`check`) and do something of its own after a landing (`landed`); the rest is the same everywhere:
