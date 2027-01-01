@@ -28,11 +28,11 @@ export function AppPill({ name, icon, on, onClick }: { name: string; icon: strin
   );
 }
 
-/** What is open, by its name, as the trigger of its `Menu`: rename, copy, download, delete. */
-export function NamePill({ icon, name, ref, ...props }: { icon: AnyIcon; name: string; ref?: Ref<HTMLButtonElement> } & ButtonHTMLAttributes<HTMLButtonElement>) {
+/** What is open, by its name, as the trigger of its `Menu`: rename, copy, download, delete. Before it an `icon` of the kit's, or the app's own `image`. */
+export function NamePill({ icon, image, name, ref, ...props }: ({ icon: AnyIcon; image?: undefined } | { icon?: undefined; image: string }) & { name: string; ref?: Ref<HTMLButtonElement> } & ButtonHTMLAttributes<HTMLButtonElement>) {
   return (
     <button ref={ref} type="button" className="pill is-words pill-name" {...props}>
-      <Icon name={icon} />
+      {icon ? <Icon name={icon} /> : <img src={image} alt="" />}
       <span>{name}</span>
       <Icon name="chevron-down" />
     </button>

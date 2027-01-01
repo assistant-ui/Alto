@@ -3,7 +3,7 @@ import { DropletIcon, Search01Icon } from "@hugeicons/core-free-icons";
 import { useEarlierChats } from "alto-ui/alto-eyes";
 import { AppName } from "alto-ui/app-name";
 import { alto } from "@alto-os/sdk";
-import { Bar, cx, Icon, IconButton, Menu, SharePill, TextField } from "alto-ui/kit";
+import { Bar, cx, IconButton, Menu, NamePill, SharePill, TextField } from "alto-ui/kit";
 import { ThemeToggle } from "alto-ui/kit/theme";
 import { useEffect, useState, type ReactNode } from "react";
 import { Mark } from "../../kit/src/mark";
@@ -40,32 +40,20 @@ function useName(file?: string) {
 export function AppBar({ file, query, onQuery, viewOnly, onShare, children }: { file?: string; query?: string; onQuery?: (query: string) => void; viewOnly?: boolean; onShare?: () => void; children?: ReactNode }) {
   const name = useName(file);
   const earlier = useEarlierChats(file, "Registry");
-  const mark = (
-    <>
-      <Mark />
-      {name ? <span className="registry-name">{name}</span> : <span className="sr-only"><AppName /></span>}
-    </>
-  );
   return (
     <Bar
       left={
         <>
           {/* It has a menu only while there are earlier chats to keep. */}
           {earlier ? (
-            <Menu
-              label={name ?? "Registry"}
-              width={200}
-              trigger={
-                <button type="button" className={cx("pill kit-mark has-menu", name && "is-named")}>
-                  {mark}
-                  <Icon name="chevron-down" />
-                </button>
-              }
-            >
+            <Menu label={name ?? "Registry"} width={200} trigger={<NamePill image="/icon.svg" name={name ?? "Registry"} />}>
               {earlier}
             </Menu>
           ) : (
-            <span className={cx("pill kit-mark", name && "is-named")}>{mark}</span>
+            <span className={cx("pill kit-mark", name && "is-named")}>
+              <Mark />
+              {name ? <span className="registry-name">{name}</span> : <span className="sr-only"><AppName /></span>}
+            </span>
           )}
           {onQuery && (
             <div className="registry-find">

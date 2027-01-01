@@ -7,7 +7,7 @@ import { AppName, useAppName } from "./app-name";
 import { errorText } from "../text/error-text";
 import { newFile } from "./new-file";
 import type { HerePerson } from "./here";
-import { Bar, Dialog, Icon, Item, Line, Menu, SharePill, Sub, TextField } from "../kit";
+import { Bar, Dialog, Item, Line, Menu, NamePill, SharePill, Sub, TextField } from "../kit";
 
 /** `file`: its LiveWorker's id. `items`: the app's own in the menu, for what is in the file. `run` does something and says why if it couldn't. */
 type Open = { file: string; canEdit: boolean; people: HerePerson[]; run: (work: () => Promise<unknown>) => Promise<boolean>; items: (name: string) => ReactNode };
@@ -63,13 +63,7 @@ function NameMenu({ file, canEdit, run, items }: Open) {
         label={name}
         width={200}
         onOpenChange={(open) => open && load()}
-        trigger={
-          <button type="button" className="pill is-words pill-name" aria-label={name}>
-            <img src="/icon.svg" alt="" />
-            <span>{name}</span>
-            <Icon name="chevron-down" />
-          </button>
-        }
+        trigger={<NamePill image="/icon.svg" name={name} aria-label={name} />}
       >
         <Item icon={Add01Icon} onSelect={() => void run(newFile)}>
           New
