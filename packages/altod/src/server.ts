@@ -605,6 +605,7 @@ async function startAltod(options: StartOptions, startup: AsyncDisposableStack) 
         build: hash,
         ran: null,
         ranMark: null,
+        instance: null,
         home: url.searchParams.has("home"),
         created: at,
         updated: at,

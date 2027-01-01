@@ -30,6 +30,8 @@ export interface FileRow {
   ran: string | null;
   /** Names the note in the file's own host.sqlite that says the same (files.ts finishUpgrade): null until there is one. */
   ranMark: string | null;
+  /** What its app knows it by, where that isn't the key of its id (files.ts attachOf). */
+  instance: string | null;
   home: boolean;
   created: number;
   updated: number;
@@ -132,7 +134,13 @@ export function openStore(path: string, ifMissing?: Error, serving = false, onLo
  * table a host made before must get goes here (an ALTER), never into a CREATE above, which a host that has the table
  * skips. Each runs once, in a transaction with its new user_version.
  */
-const MIGRATIONS: string[] = ["ALTER TABLE files ADD COLUMN ran_mark TEXT"];
+const MIGRATIONS: string[] = [
+  "ALTER TABLE files ADD COLUMN ran_mark TEXT",
+  // Until Dec 31, 2026 an app was told its file's whole id as the instance's name, and those files keep it. A folder that
+  // belongs to a program (no password) is from that day, and had none yet.
+  `ALTER TABLE files ADD COLUMN instance TEXT;
+   UPDATE files SET instance = id WHERE (SELECT json_extract(v, '$.password') FROM meta WHERE k = 'owner') <> ''`,
+];
 
 function migrate(db: DatabaseSync) {
   const version = (db.prepare("PRAGMA user_version").get() as { user_version: number }).user_version;
@@ -183,6 +191,7 @@ function initializeStore(db: DatabaseSync, onLog?: FileLog) {
     build: r.build as string,
     ran: (r.ran as string | null) ?? null,
     ranMark: (r.ran_mark as string | null) ?? null,
+    instance: (r.instance as string | null) ?? null,
     home: r.home === 1,
     created: r.created as number,
     updated: r.updated as number,

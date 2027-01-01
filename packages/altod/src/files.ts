@@ -842,8 +842,9 @@ function attachOf(record: Deployed, row: FileRow, owner: string, origins: string
     app: row.did,
     owner,
     version: record.version,
-    // As in the cloud: the key alone, by which an app also knows that it is a duplicate.
-    instance: { className: row.className, name: parseHostLiveWorkerId(row.id)!.key, owner },
+    // The key alone, as in the cloud. Apps save this name to know a duplicate by, and seal with keys made from it: it never
+    // changes for a file.
+    instance: { className: row.className, name: row.instance ?? parseHostLiveWorkerId(row.id)!.key, owner },
     origins,
   };
 }
