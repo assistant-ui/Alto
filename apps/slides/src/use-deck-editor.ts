@@ -2,8 +2,8 @@
 import { errorText } from "alto-ui/error-text";
 import { heardWaiting, lay, typedWaiting, type Waiting } from "alto-ui/lay";
 import { behind as sendBehind, onPageAway } from "alto-ui/on-page-away";
-import { BOX, ownUndo } from "alto-ui/own-undo";
-import { kept } from "alto-ui/rebase";
+import { atCaret, BOX, ownUndo } from "alto-ui/own-undo";
+import { kept, stretch } from "alto-ui/rebase";
 import { SentSaves } from "alto-ui/saves";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
 import { flushSync } from "react-dom";
@@ -93,8 +93,8 @@ export function useDeckEditor({
 
   const known = state && state.rev > base.current.rev ? lf(state.text) : base.current.text;
   const text = draft ?? known;
-  /** Where the text box was scrolled to, as a change that isn't this person's typing is drawn in it. */
-  const scroll = useRef<number>(undefined);
+  /** Where the text box was scrolled to, and how long its text was, as a change that isn't this person's typing is drawn in it. */
+  const scroll = useRef<{ top: number; height: number }>(undefined);
   /** Undo is the page's (alto-ui/own-undo): it takes back this person's words alone, and none that are stale. */
   const undo = useRef<ReturnType<typeof ownUndo<HTMLTextAreaElement>>>(undefined);
   const composing = useRef(false);
@@ -110,7 +110,7 @@ export function useDeckEditor({
     behind.current = undefined;
   } else if (shownBox.value !== text) {
     if (composing.current || behind.current) boxText = behind.current?.box ?? shown.current;
-    else scroll.current = shownBox.scrollTop;
+    else scroll.current = { top: shownBox.scrollTop, height: shownBox.scrollHeight };
   }
   const parts = useMemo(() => split(text), [text]);
   const slides = useMemo(() => parts.map((p) => p.text), [parts]);
@@ -289,8 +289,9 @@ export function useDeckEditor({
     const was = shown.current;
     shown.current = boxText;
     undo.current?.heard();
-    if (editor.current && scroll.current !== undefined) editor.current.scrollTop = scroll.current;
+    const seen = scroll.current;
     scroll.current = undefined;
+    if (editor.current && seen) editor.current.scrollTop = seen.top;
     const move = moveCaret.current;
     moveCaret.current = undefined;
     const t = editor.current;
@@ -305,6 +306,22 @@ export function useDeckEditor({
       setProblem("Someone else changed the text you had selected. Select it again.");
     }
     const [from, to] = range ?? [Math.min(start, boxText.length), Math.min(start, boxText.length)];
+    const longer = t && seen ? t.scrollHeight - seen.height : 0;
+    if (t && seen && longer) {
+      /** How far below the top of what the person saw a place after the change was. */
+      const y = (at: number) => {
+        let down = 0;
+        atCaret(t, at, (spot) => (down = spot.offsetTop - longer - seen.top));
+        return down;
+      };
+      // Lines that came or went above the ones they see, or above the one they write in, don't move those.
+      let above = y(stretch(was, boxText).toB) < 0;
+      if (!above && boxText.slice(to) === was.slice(end)) {
+        const caretY = y(to);
+        above = caretY >= 0 && caretY < t.clientHeight;
+      }
+      if (above) t.scrollTop = seen.top + longer;
+    }
     // Not in the text box (the deck shows, or the focus is elsewhere): the remembered selection moves with its text,
     // for Edit to put back.
     if (!t || document.activeElement !== t) {
