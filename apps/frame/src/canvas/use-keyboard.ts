@@ -78,7 +78,7 @@ export function useKeyboard(editor: Editor) {
         const step = e.shiftKey ? NUDGE_SHIFT : NUDGE;
         return handled(), nudgeSelection(editor, arrow[0] * step, arrow[1] * step);
       }
-      if (e.key === "Backspace" || e.key === "Delete") return handled(), deleteSelection(editor);
+      if (e.key === "Backspace" || e.key === "Delete") return handled(), state.pen ? editor.undo() : deleteSelection(editor);
       if (e.key === "Escape") {
         handled();
         if (state.pen) return finishPen(editor, false);

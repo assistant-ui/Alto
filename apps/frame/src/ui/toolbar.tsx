@@ -80,7 +80,7 @@ function ZoomMenu() {
 /** Undo and redo: in the toolbar on desktop, floating over the canvas on phones. */
 export function HistoryButtons() {
   const editor = useEditor();
-  const canUndo = useEditorState((s) => !s.readOnly && s.history.undo.length > 0);
+  const canUndo = useEditorState((s) => !s.readOnly && (!!s.pen || s.history.undo.length > 0));
   const canRedo = useEditorState((s) => !s.readOnly && s.history.redo.length > 0);
   return (
     <>

@@ -205,7 +205,10 @@ export class Editor {
     if (this.state.preview || this.state.guides.length || this.state.dropTargetId) this.showPreview(null);
   }
 
+  /** Takes back the last step: of a path being drawn with the pen its last point, and the changes before it stay. */
   undo() {
+    const { pen } = this.state;
+    if (pen) return this.set({ pen: pen.points.length > 1 ? { ...pen, points: pen.points.slice(0, -1) } : null });
     this.step(undo(this.state.doc, this.state.history));
   }
 
