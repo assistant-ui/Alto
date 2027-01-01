@@ -99,7 +99,7 @@ export function publisher(trace: Trace, state: State, host: StatewireHost.StateH
     const fold = log.ingest.fold;
     const { changed, removed } = fold.takeChanges();
     // After a restart, takeChanges() can't report the previous fold's steps.
-    if (fold !== cachedFold || removed) nodes.clear();
+    if (fold !== cachedFold) nodes.clear();
     else for (const s of changed) nodes.delete(s);
     cachedFold = fold;
 
@@ -108,13 +108,19 @@ export function publisher(trace: Trace, state: State, host: StatewireHost.StateH
     if (!entry) return;
     const context = treeContext(doc);
     const steps = [...fold.steps];
+    // A rewind drops the steps after it. The ones before it are the same objects, and keep their nodes.
+    if (removed) {
+      const held = new Set(steps);
+      for (const s of nodes.keys()) if (!held.has(s)) nodes.delete(s);
+    }
     // A call a later step now says something else of (a notification, a skill's instructions, a running task's words):
-    // its fold key is worked out again only when the counts moved, or a sub-agent wrote and it started tasks.
+    // its fold key is worked out again only when the counts moved, a sub-agent wrote and it started tasks, or a rewind
+    // may have taken what was said and another line said as much since.
     for (const [s, c] of nodes) {
       const folds = c.tasks.length || c.skills.length || c.key ? foldsOf(s, c, context) : (s.actions ?? []).filter((a) => context.notices.has(a.action_id));
       if (!folds.length && !c.key) continue;
       const counts = countsOf(folds, context);
-      if (counts === c.counts && !(subagents && c.tasks.length)) continue;
+      if (counts === c.counts && !removed && !(subagents && c.tasks.length)) continue;
       const key = keyOf(folds, entry, context);
       if (key !== c.key) nodes.delete(s);
       else c.counts = counts;
