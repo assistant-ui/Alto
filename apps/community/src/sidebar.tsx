@@ -94,6 +94,8 @@ export function ChannelList({ categories, inCategory, open, unread, mentions, is
     e.preventDefault();
     setOver(undefined);
     if (!dragging) return;
+    // A row is inside its list, which takes a drop too: as its end.
+    e.stopPropagation();
     // Within its own list, the places after it move up by one once it leaves.
     const list = inCategory(category);
     const from = list.findIndex((c) => c.id === dragging.id);
