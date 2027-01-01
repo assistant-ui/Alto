@@ -2,15 +2,13 @@ import { appAnswer, bodiless, PLATFORM_HEADERS } from "./answer.ts";
 import { parentOrigin } from "./parent-origin.ts";
 import { callTarget, directFetch } from "./dbat.ts";
 import { hostOrigin } from "../../../protocol/src/file-host.ts";
+import { MOST_BODY } from "../../../protocol/src/frame-parts.ts";
 import { CloudError } from "./cloud-error.ts";
 import { ask } from "./shell-ask.ts";
 import { type Hello, getHello } from "./hello.ts";
 import { directBackend, shellIsHome } from "./backend-direct.ts";
 import { liveWorkerPathOf, explain } from "./sheets.ts";
 import { onAbort } from "./on-abort.ts";
-
-/** Request bodies through the handle, like the cloud's own cap. */
-export const MAX_BODY = 1024 * 1024;
 
 // --- The shell's port: Alto's controls (controlCall) and what the shell hears of the app's own calls ("seen")
 
@@ -136,7 +134,7 @@ export async function bodyBytes(
         }),
       ]).finally(() => over())
     : await read;
-  if (bytes.byteLength > MAX_BODY) throw new CloudError("too-big", "Request bodies are capped at 1 MB.", 413);
+  if (bytes.byteLength > MOST_BODY) throw new CloudError("too-big", "Request bodies are capped at 1 MB.", 413);
   return { bytes, type: encoded.headers.get("content-type") };
 }
 

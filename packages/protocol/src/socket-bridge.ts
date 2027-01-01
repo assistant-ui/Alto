@@ -187,6 +187,8 @@ export function bridgeSocket(socket: PageSocket, dial: Request, token: string | 
   let own: Record<string, string> = {};
   let lease: string | undefined;
   let waiting = 0;
+  /** The page has sent its first frame. */
+  let said = false;
   const parts = tries();
   let work = Promise.resolve();
   const stop = () => {
@@ -287,7 +289,13 @@ export function bridgeSocket(socket: PageSocket, dial: Request, token: string | 
       if (gone.signal.aborted) return;
       clearTimeout(timer);
       timer = setTimeout(() => close(1001, "silent"), SILENT_MS);
-      if (data === "{}") return lease === undefined ? undefined : say("{}");
+      if (data === "{}") {
+        if (said) return say("{}");
+        // As a file's own socket answers one that comes first, which names nobody: a page tries a socket so.
+        say(JSON.stringify({ fin: { reason: "protocol-error", message: "no frame" } }));
+        return close(1008, "no frame");
+      }
+      said = true;
       let frame: { headers?: Record<string, string> } & Record<string, unknown>;
       try {
         frame = JSON.parse(data as string) as typeof frame;
