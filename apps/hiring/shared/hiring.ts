@@ -183,8 +183,8 @@ const ASKS: readonly RegExp[] = [
 
 /** The sentence an ask is in (for chats, which have no subject), trimmed. */
 export function askLine(text: string): string {
-  const sentences = text.replace(/\s+/g, " ").trim().split(/(?<=[.!?]) /);
-  const hit = sentences.find((s) => ASKS.some((r) => r.test(s))) ?? sentences[0]!;
+  const sentences = text.split(/\r?\n\r?\n/).flatMap((part) => part.replace(/\s+/g, " ").trim().split(/(?<=[.!?]) /)).filter(Boolean);
+  const hit = sentences.find((s) => ASKS.some((r) => r.test(s))) ?? sentences[0] ?? "";
   return hit.length > 140 ? `${hit.slice(0, 139).trimEnd()}…` : hit;
 }
 
