@@ -1,6 +1,8 @@
 // Helpers for the Alto live file an app frame runs on: resolving the current file, or opening its LiveWorker.
 import { alto, CloudError, type LiveFile, type LiveWorker } from "@alto-os/sdk";
 import { errorText } from "alto-ui/error-text";
+import { isRetryable } from "alto-ui/retry";
+import type { MouseEvent } from "react";
 
 /** This frame's file: its live file in Alto, or "dev" outside Alto (vite dev). */
 export async function currentFile(): Promise<Pick<LiveFile, "id"> & Partial<Pick<LiveFile, "kind" | "actor">>> {
@@ -14,10 +16,13 @@ export async function currentFile(): Promise<Pick<LiveFile, "id"> & Partial<Pick
   }
 }
 
+/** The file's LiveWorker, or why there is none. `retry` opens the same file again, where that may work. */
+export type Opened = { worker?: LiveWorker; problem?: string; retry?: () => Promise<Opened> };
+
 export async function openAppFile(
   kind: string,
   missing = "Open this app from Alto's Home.",
-): Promise<{ worker?: LiveWorker; problem?: string }> {
+): Promise<Opened> {
   let id: string | undefined;
   try {
     id = (await alto.liveFile())?.actor ?? (await alto.files.open({ kind }))?.ids[0];
@@ -25,9 +30,25 @@ export async function openAppFile(
     return { problem: `Open this app from Alto. (${errorText(e)})` };
   }
   if (!id) return { problem: missing };
-  try {
-    return { worker: await alto.liveWorkers.open(id) };
-  } catch (e) {
-    return { problem: errorText(e) };
-  }
+  // Only the open is tried again: asking Alto for the file again could show a picker, or make a second file.
+  const open = async (): Promise<Opened> => {
+    try {
+      return { worker: await alto.liveWorkers.open(id) };
+    } catch (e) {
+      return { problem: errorText(e), retry: isRetryable(e) ? open : undefined };
+    }
+  };
+  return open();
 }
+
+/** The click of a failed open's Try again: the button is disabled until `retry` answers, so one open runs at a time. */
+export const tryAgain = (retry: () => Promise<Opened>, show: (next: Opened) => void) => ({ currentTarget: button }: MouseEvent<HTMLButtonElement>) => {
+  // Disabled here and not by a render, so a second click that comes at once does nothing either.
+  button.disabled = true;
+  void retry().then((next) => {
+    button.disabled = false;
+    // A disabled button loses the focus: it goes back to who pressed it with the keyboard.
+    if (document.activeElement === document.body) button.focus();
+    show(next);
+  });
+};
