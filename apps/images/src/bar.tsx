@@ -31,6 +31,8 @@ type ImageBarProps = {
   state: State | undefined;
   picture: State["picture"] | undefined;
   shown: Shown | undefined;
+  /** The same with the last step in it, once that is painted. */
+  whole: () => Promise<Shown>;
   look: Look;
   size: Size;
   marks: readonly Mark[];
@@ -53,12 +55,15 @@ type ImageBarProps = {
   say: (toast: Omit<Toast, "id">) => () => void;
 };
 
-export function ImageBar({ worker, state, picture, shown, look, size, marks, clear, canEdit, busy, touched, cropping, people, history, zoom, pins, onPins, onReplace, onOriginal, onVersion, onForget, run, say }: ImageBarProps) {
+export function ImageBar({ worker, state, picture, shown, whole, look, size, marks, clear, canEdit, busy, touched, cropping, people, history, zoom, pins, onPins, onReplace, onOriginal, onVersion, onForget, run, say }: ImageBarProps) {
   useMinute();
   const earlier = useEarlierChats(worker.id);
   const [forgetting, setForgetting] = useState<string[]>();
 
-  const out = (wish: Wish) => fileOf(shown!.painted, look, shown!.full, wish.marks ? marks : [], wish);
+  const out = async (wish: Wish) => {
+    const { painted, full } = await whole();
+    return fileOf(painted, look, full, wish.marks ? marks : [], wish);
+  };
   const download = async (wish: Wish) => {
     const files = await alto.files.list().catch(() => []);
     const name = files.find((one) => one.actor === worker.id)?.name ?? bare(picture!.name);

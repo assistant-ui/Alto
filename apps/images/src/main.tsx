@@ -95,7 +95,7 @@ function Images({ worker }: { worker: LiveWorker }) {
 
   const mine = useRef<{ id: string; file: File }>(undefined);
   const look = useMemo((): Look => ({ ...(state?.look ?? PLAIN), ...draft }), [state?.look, draft]);
-  const { shown, working, slow, why, share, reopen } = usePainted(worker, picture, mine, strokes, look.cut, problem);
+  const { shown, whole, working, slow, why, share, reopen } = usePainted(worker, picture, mine, strokes, look.cut, problem);
   const { size, matrix } = useMemo(() => measure(look, picture ? { w: picture.w, h: picture.h } : { w: 4, h: 3 }), [look, picture?.w, picture?.h]);
   const stage = useStage(picture ? size : undefined, tool === "make");
   const { frame, zoom, room } = stage;
@@ -138,6 +138,7 @@ function Images({ worker }: { worker: LiveWorker }) {
     state,
     picture,
     shown,
+    whole,
     why,
     look,
     size,
@@ -326,6 +327,7 @@ function Images({ worker }: { worker: LiveWorker }) {
         state={state}
         picture={picture}
         shown={shown}
+        whole={whole}
         look={look}
         size={size}
         marks={marks}

@@ -47,6 +47,8 @@ type ArriveInput = {
   state: State | undefined;
   picture: State["picture"] | undefined;
   shown: Shown | undefined;
+  /** The same with the last step in it, once that is painted. */
+  whole: () => Promise<Shown>;
   why: string | undefined;
   look: Look;
   size: Size;
@@ -61,7 +63,7 @@ type ArriveInput = {
 };
 
 /** Upload, paste, model generation, template prompt intake, and restart protection while a picture is arriving. */
-export function useArrive({ worker, state, picture, shown, why, look, size, clear, canEdit, mine, own, wire, swapped, say, problem }: ArriveInput) {
+export function useArrive({ worker, state, picture, shown, whole, why, look, size, clear, canEdit, mine, own, wire, swapped, say, problem }: ArriveInput) {
   const [sending, setSending] = useState<Sending>();
   /** One a model makes, until it is here. `change`: out of the one that shows, which stays in sight. */
   const [making, setMaking] = useState<Making>();
@@ -177,10 +179,11 @@ export function useArrive({ worker, state, picture, shown, why, look, size, clea
   };
   /** The picture as it shows, for a model to change: without what is drawn on it, which stays. */
   const sent = async () => {
+    const { painted, full } = await whole();
     const by = Math.min(1, 1536 / Math.max(size.w, size.h));
-    const whole = clear && (await fileOf(shown!.painted, look, shown!.full, [], { by, kind: "png" }));
+    const png = clear && (await fileOf(painted, look, full, [], { by, kind: "png" }));
     // A call is at most 4 MB, in base64.
-    return whole && whole.size < 2_500_000 ? whole : fileOf(shown!.painted, look, shown!.full, [], { by, kind: "jpeg", quality: 0.9 });
+    return png && png.size < 2_500_000 ? png : fileOf(painted, look, full, [], { by, kind: "jpeg", quality: 0.9 });
   };
   /** Asks a model for a picture and puts it here. False when stopped or the save wasn't confirmed. */
   const generate = async ({ words, change, shape = pickedShape(), model }: Asked): Promise<boolean> => {
