@@ -1,13 +1,13 @@
 import { Button, cn, Input } from "alto-ui";
 import { BookMarked, ChartColumn, Cloud, Code, GitBranch, History, Laptop, Terminal, type LucideIcon } from "lucide-react";
-import { commitFirst, composing, escapes } from "alto-ui/keys";
+import { NameField } from "alto-ui/name-field";
 import { showMarks } from "alto-ui/hidden-marks";
 import { answerWhose } from "./changes";
 import { openView } from "./navigation";
 import { rename } from "./repo-name";
 import { server } from "./repository";
 import { fail } from "./say";
-import { naming, setNaming, shown, type View } from "./state";
+import { setNaming, shown, type View } from "./state";
 import { BADGE, LINK } from "./ui";
 
 // --- The page
@@ -34,23 +34,7 @@ export function Header({ v }: { v: typeof shown }) {
           </span>
           <h1 className="min-w-0 text-title">
             {v.naming ? (
-              <Input
-                autoFocus
-                aria-label="Repository name"
-                maxLength={80}
-                defaultValue={v.name}
-                className="h-control w-64 text-title"
-                onFocus={(e) => e.target.select()}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" && !composing(e) && !commitFirst(e)) e.currentTarget.blur();
-                  else if (escapes(e)) setNaming(false);
-                }}
-                onBlur={(e) => {
-                  if (!naming) return;
-                  setNaming(false);
-                  void rename(e.target.value).catch(fail);
-                }}
-              />
+              <NameField as={Input} aria-label="Repository name" maxLength={80} name={v.name} className="h-control w-64 text-title" onClose={() => setNaming(false)} onName={(name) => void rename(name).catch(fail)} />
             ) : (
               <button type="button" title="Rename this repository" className={cn(LINK, "block max-w-full truncate")} onClick={() => setNaming(true)}>
                 {showMarks(v.name)}

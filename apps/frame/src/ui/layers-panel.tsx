@@ -5,7 +5,8 @@ import { reparentOps } from "../model/hierarchy-ops";
 import { deleteSelection } from "../state/actions";
 import { useEditor, useEditorState } from "../state/editor";
 import { Icon } from "./icons";
-import { commitFirst, composing, escapes, shortcutKey } from "alto-ui/keys";
+import { shortcutKey } from "alto-ui/keys";
+import { NameField } from "alto-ui/name-field";
 
 interface Row {
   node: SceneNode;
@@ -27,8 +28,6 @@ export function LayersPanel() {
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   const [focusId, setFocusId] = useState<string | null>(null);
   const [renaming, setRenaming] = useState<string | null>(null);
-  /** The name its field began with: left as it was, it puts nothing over a name somebody gave meanwhile. */
-  const began = useRef("");
   const [drop, setDrop] = useState<{ id: string; zone: DropZone } | null>(null);
   const dragged = useRef<string[]>([]);
   const treeRef = useRef<HTMLDivElement>(null);
@@ -174,29 +173,17 @@ export function LayersPanel() {
                 )}
                 <Icon name={node.type} className="size-3.5 text-dim" />
                 {renaming === node.id ? (
-                  <input
-                    autoFocus
+                  <NameField
                     aria-label="Layer name"
-                    defaultValue={node.name}
-                    onFocus={(e) => {
-                      began.current = e.currentTarget.value;
-                      e.currentTarget.select();
-                    }}
+                    name={node.name}
                     onClick={(e) => e.stopPropagation()}
-                    onBlur={(e) => {
+                    onKeyDown={(e) => e.stopPropagation()}
+                    onClose={(key) => {
                       setRenaming(null);
-                      const name = e.currentTarget.value.trim();
-                      if (name && e.currentTarget.value !== began.current && name !== node.name) setProps(node, { name });
+                      // The row takes the focus back: on the page, the next arrow would move the layer.
+                      if (key) focusRow(node.id, false);
                     }}
-                    onKeyDown={(e) => {
-                      e.stopPropagation();
-                      // The row takes the focus back, which ends the field: on the page, the next arrow would move the layer.
-                      if (e.key === "Enter" && !composing(e) && !commitFirst(e)) focusRow(node.id, false);
-                      if (escapes(e)) {
-                        e.currentTarget.value = began.current;
-                        focusRow(node.id, false);
-                      }
-                    }}
+                    onName={(name) => name !== node.name && setProps(node, { name })}
                     className="h-6 min-w-0 flex-1 rounded-sm bg-field px-1 outline-2 outline-mark"
                   />
                 ) : (

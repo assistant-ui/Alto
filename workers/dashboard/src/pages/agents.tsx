@@ -12,7 +12,8 @@ import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import { shortDayTime } from "alto-ui/by-day";
 import { Checkbox } from "alto-ui/kit";
 import { firstLetter } from "alto-ui/first-letter";
-import { commitFirst, composing, escapes } from "alto-ui/keys";
+import { commitFirst, composing } from "alto-ui/keys";
+import { NameField } from "alto-ui/name-field";
 import { useSentWords } from "alto-ui/sent-words";
 import { useCopy } from "alto-ui/use-copy";
 import { goesForGood } from "alto-ui/files";
@@ -1127,17 +1128,9 @@ function SessionPage({ id, where }: { id: string; where: Where }) {
       <AgentsHead>
         <div className={agentsTitle}>
           {renaming ? (
-            <form
-              className="agents-rename [&_input]:w-full [&_input]:mt-2 [&_input]:mx-0 [&_input]:mb-1 [&_input]:py-0.5 [&_input]:px-2 [&_input]:border [&_input]:border-input-line [&_input]:rounded-sm [&_input]:bg-transparent [&_input]:text-inherit [&_input]:[font-family:inherit] [&_input]:[font-style:inherit] [&_input]:leading-[inherit] [&_input]:text-[length:22px] [&_input]:font-book"
-              onSubmit={(e) => {
-                e.preventDefault();
-                const name = String(new FormData(e.currentTarget).get("name") ?? "").trim();
-                setRenaming(false);
-                if (name && name !== s.name) void act(() => renameSession(where, id, name));
-              }}
-            >
-              <input name="name" aria-label="Session name" defaultValue={s.name} maxLength={80} autoFocus onBlur={(e) => e.currentTarget.form?.requestSubmit()} onKeyDown={(e) => escapes(e) && setRenaming(false)} />
-            </form>
+            <div className="agents-rename [&_input]:w-full [&_input]:mt-2 [&_input]:mx-0 [&_input]:mb-1 [&_input]:py-0.5 [&_input]:px-2 [&_input]:border [&_input]:border-input-line [&_input]:rounded-sm [&_input]:bg-transparent [&_input]:text-inherit [&_input]:[font-family:inherit] [&_input]:[font-style:inherit] [&_input]:leading-[inherit] [&_input]:text-[length:22px] [&_input]:font-book">
+              <NameField aria-label="Session name" name={s.name} maxLength={80} onClose={() => setRenaming(false)} onName={(name) => void act(() => renameSession(where, id, name))} />
+            </div>
           ) : (
             <h1>
               {ended ? (

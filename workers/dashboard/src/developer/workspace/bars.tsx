@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { escapes } from "alto-ui/keys";
+import { NameField } from "alto-ui/name-field";
 import { AppIcon } from "../../components/app-icon";
 import type { InstalledApp } from "../../apps/records/model";
 import { updateDevApp } from "../dev-apps";
@@ -83,27 +83,8 @@ function Name({ app }: { app: DevApp }) {
     );
   }
   return (
-    <form
-      className="dev-name-form [flex:0_1_240px] min-w-0 [&_input]:w-full [&_input]:h-7 [&_input]:py-0 [&_input]:px-2 [&_input]:rounded-sm [&_input]:font-book [&_input:focus-visible]:[outline:none] [&_input:focus-visible]:border-focus-line"
-      onSubmit={(e) => {
-        e.preventDefault();
-        const next = new FormData(e.currentTarget).get("name")?.toString().trim();
-        // An empty name isn't kept: the app goes on with the one it had.
-        if (next && next !== app.name) void updateDevApp(app.id, { name: next });
-        setEditing(false);
-      }}
-    >
-      <input
-        name="name"
-        aria-label="App name"
-        defaultValue={app.name}
-        autoFocus
-        onFocus={(e) => e.currentTarget.select()}
-        onBlur={(e) => e.currentTarget.form?.requestSubmit()}
-        onKeyDown={(e) => {
-          if (escapes(e)) setEditing(false);
-        }}
-      />
-    </form>
+    <div className="dev-name-form [flex:0_1_240px] min-w-0 [&_input]:w-full [&_input]:h-7 [&_input]:py-0 [&_input]:px-2 [&_input]:rounded-sm [&_input]:font-book [&_input:focus-visible]:[outline:none] [&_input:focus-visible]:border-focus-line">
+      <NameField aria-label="App name" name={app.name} onClose={() => setEditing(false)} onName={(name) => void updateDevApp(app.id, { name })} />
+    </div>
   );
 }
