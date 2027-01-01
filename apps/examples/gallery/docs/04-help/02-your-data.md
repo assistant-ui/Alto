@@ -25,7 +25,7 @@ An app can learn your name, picture and handle when you add it or interact with 
 
 **Before you start, use a separate browser profile.** Other people who use the same profile can see work you keep on this device.
 
-Pages, Design, Registry, Baseline and Images have [assistants of their own](../03-ai-and-agents/01-ask-alto.md#which-assistant-am-i-using). Their chats and unsent drafts stay in this browser for each file. They don’t appear in Chat or on your other devices. Copy out what you want to keep: Safari clears them each time you quit it, and any browser does after 30 days without a new message.
+Pages, Design, Registry and Baseline have [assistants of their own](../03-ai-and-agents/01-ask-alto.md#which-assistant-am-i-using). Their chats and unsent drafts stay in this browser for each file. They don’t appear in Chat or on your other devices. Copy out what you want to keep: Safari clears them each time you quit it, and any browser does after 30 days without a new message.
 
 Signing out clears the chats and drafts these apps kept here while you were signed in, even if you closed the apps earlier. It also clears what they kept under another host’s sign-in. Leave Alto open for a moment after you sign out so it can finish. If you close it right away, or an app can’t be reached, Alto clears the rest the next time it opens in this browser. Someone who signs in with a different account won’t see them. Conversations in Chat stay in your account.
 

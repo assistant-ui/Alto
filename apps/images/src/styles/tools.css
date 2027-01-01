@@ -262,14 +262,9 @@
   flex: 1;
 }
 
-/* Ask Alto (alto-ui/ask-alto): level with the tools, and the picture makes room for it once it is open. */
-body .chat-bubble {
+/* Alto's eyes (alto-ui/alto-eyes): level with the tools. */
+body .alto-eyes {
   bottom: 28px;
-}
-@media (min-width: 721px) {
-  body:has(.chat) .desk {
-    right: 380px;
-  }
 }
 @media (max-width: 720px) {
   .zoom {
@@ -278,7 +273,7 @@ body .chat-bubble {
   .dock {
     bottom: 16px;
     left: 12px;
-    /* Ask Images is beside it. */
+    /* Alto's eyes are beside it. */
     max-width: calc(100% - 64px);
     translate: none;
   }
@@ -327,15 +322,15 @@ body .chat-bubble {
     margin: 0 8px;
     padding: 6px;
   }
-  body .chat-bubble {
+  body .alto-eyes {
     bottom: 20px;
   }
-  body:has(.dock[data-tool]) .chat-bubble {
+  body:has(.dock[data-tool]) .alto-eyes {
     display: none;
   }
 }
 
 /* Inside another page: the picture alone, as large as there is room. */
-:root[data-shown] :is(.bar, .dock, .chat-bubble, .pin-at) {
+:root[data-shown] :is(.bar, .dock, .alto-eyes, .pin-at) {
   display: none;
 }

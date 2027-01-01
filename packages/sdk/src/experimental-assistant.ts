@@ -8,7 +8,7 @@
  *     tools: [{ name: "list", description: "The file's notes.", inputSchema: { type: "object", properties: {} }, writes: "nothing", execute: () => ({ notes }) }],
  *   });
  *   button.onclick = () => alto.experimental.assistant.open();
- *   alto.experimental.assistant.onReady((ready) => …);       // whether the assistant can work here at all
+ *   alto.experimental.assistant.onReady((ready, opens) => …); // whether the assistant can work here, and whether open() opens anything
  *
  * In the assistant's page:
  *   alto.experimental.assistant.onOffer((offer) => …);   // of the app in front, or null
@@ -113,8 +113,9 @@ export const experimentalAssistant = (line: AssistantLine, refused: (e: Refusal)
   const beginning = new Map<string, (ok: boolean) => void>();
   let front: FrontOffer | null | undefined;
   let hearing = false;
-  let ready = false;
-  const readers = new Set<(ready: boolean) => void>();
+  /** Undefined until Alto said it. */
+  let ready: boolean | undefined;
+  const readers = new Set<(ready: boolean, opens: boolean) => void>();
   let waiting = false;
 
   const tell = () => {
@@ -211,7 +212,7 @@ export const experimentalAssistant = (line: AssistantLine, refused: (e: Refusal)
       else if ("ready" in m) {
         if (m.ready === ready) return;
         ready = m.ready;
-        for (const fn of [...readers]) fn(ready);
+        for (const fn of [...readers]) fn(ready, true);
       }
       else if ("front" in m) {
         front = m.front && inFront(m.front);
@@ -249,15 +250,16 @@ export const experimentalAssistant = (line: AssistantLine, refused: (e: Refusal)
     },
     /**
      * Whether the person's assistant works in this file, as Alto says it: `fn` hears at once how it stands, which is no until Alto says yes, and then each change, also before
-     * this page offers anything. Until Alto says so it doesn't, as in a page that isn't shown in a tab, for a person who picked another assistant, or in an app that isn't Alto's own. Returns the unsubscribe.
+     * this page offers anything. `opens`: open() opens a panel here. Until Alto answers it doesn't, as in a page that isn't shown in a tab; where it does and the
+     * assistant doesn't work here, the panel has whom they picked, or the way to sign in. Until Alto says so it doesn't, as in a page that isn't shown in a tab, for a person who picked another assistant, or in an app that isn't Alto's own. Returns the unsubscribe.
      */
-    onReady(fn: (ready: boolean) => void): () => void {
+    onReady(fn: (ready: boolean, opens: boolean) => void): () => void {
       listen();
       // Alto tells a page that waits for it, and one from before this tells nobody: then it stays no.
       if (!waiting) line.say({ listen: true });
       waiting = true;
       readers.add(fn);
-      fn(ready);
+      fn(ready === true, ready !== undefined);
       return () => void readers.delete(fn);
     },
     /** For the assistant's page in Alto's panel: what the app in front offers, now and as it changes, null for nothing. Never called anywhere else. Returns the unsubscribe. */

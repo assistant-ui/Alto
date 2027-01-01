@@ -1,4 +1,4 @@
-// How an agent speaks of the picture, over MCP and in Ask Alto: it sees the
+// How an agent speaks of the picture, over MCP and as Alto's assistant: it sees the
 // picture as it shows, so every place and size is a share of that, 0 to 1 from its top left corner. Here are what its
 // tools take, and the ways from there to the original's pixels and back.
 import { markOf } from "alto-ui/as-seen";

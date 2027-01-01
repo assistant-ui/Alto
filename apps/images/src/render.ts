@@ -233,10 +233,10 @@ export async function fileOf(painted: Painted, look: Look, full: Size, marks: re
   if (!blob) throw new Error("This picture is too large for the browser.");
   return blob;
 }
-/** The picture in at most 1280 pixels a side, for an agent to look at: a JPEG's data: address. */
-export async function glance(painted: Painted, look: Look, full: Size, marks: readonly Mark[]): Promise<string> {
+/** The picture in at most `most` pixels a side, for an agent to look at: a JPEG's data: address. */
+export async function glance(painted: Painted, look: Look, full: Size, marks: readonly Mark[], most = 1280): Promise<string> {
   const { size } = measure(look, full);
-  const blob = await fileOf(painted, look, full, marks, { by: Math.min(1, 1280 / Math.max(size.w, size.h)), kind: "jpeg", quality: 0.8 });
+  const blob = await fileOf(painted, look, full, marks, { by: Math.min(1, most / Math.max(size.w, size.h)), kind: "jpeg", quality: 0.8 });
   return new Promise((done, fail) => {
     const reader = new FileReader();
     reader.onload = () => done(reader.result as string);

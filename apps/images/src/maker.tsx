@@ -8,6 +8,8 @@ import { CLAUDE, MODELS, modelOf, SHAPES, shapeOf, type Shape } from "./make";
 
 /** What was picked last on this device, for the next one. */
 export const pickedModel = () => modelOf(kept<string>("model"));
+/** The model the assistant has one made by. Claude only draws new ones. */
+export const modelFor = (change: boolean) => (change && pickedModel().id === CLAUDE ? modelOf() : pickedModel());
 export const pickedShape = () => shapeOf(kept<string>("shape"));
 
 export type Wanted = { words: string; change: boolean; shape?: Shape };

@@ -1,12 +1,12 @@
 // Images' page: the file's one picture on its ground, everything done to it over the original, and the tools for that at
 // its foot. What was done comes from the file's Statewire host, so it shows for everyone at once, an agent's too; each
-// page paints the picture from it. Drawn with the kit (alto-ui/kit, .claude/skills/alto-app/design.md), with Ask Alto
-// in the corner.
+// page paints the picture from it. Drawn with the kit (alto-ui/kit, .claude/skills/alto-app/design.md), with Alto's
+// eyes in the corner (assistant.ts).
 import "./styles.css";
 import { alto, CloudError, type LiveWorker } from "@alto-os/sdk";
 import { cloudTransport } from "@alto-os/sdk/statewire";
-import { AskAlto } from "alto-ui/ask-alto";
-import { mayRestart, onRestart } from "alto-ui/restart";
+import { AltoEyes, chatsOf, EarlierChats, useAltoReady } from "alto-ui/alto-eyes";
+import { onRestart } from "alto-ui/restart";
 import { errorText } from "alto-ui/error-text";
 import { FileBar } from "alto-ui/file-bar";
 import { shownInside, useHere, useProfiles } from "alto-ui/here";
@@ -22,13 +22,14 @@ import type { Commands, State } from "../backend/src/host";
 import { drawnAs } from "../shared/agent";
 import { at, carried, markKept, measure, PLAIN, scaleOf, type Look, type Mark, type MarkEdit, type Size, type Stroke, type Thread } from "../shared/picture";
 import { Arriving, Empty, useArrive } from "./arrive";
-import { PictureAssistant } from "./assistant";
+import { offerPicture, type Desk } from "./assistant";
 import { ImageBar } from "./bar";
 import { NewComment, Part, Pins } from "./comments";
 import { Crop } from "./crop";
 import { useHistory, type Went } from "./history";
 import { markEditing, stagePress, useShortcuts, useTools } from "./interact";
 import { shapeOf } from "./make";
+import { modelFor } from "./maker";
 import { Marks, unitOf, Writing } from "./marks";
 import { Picture, usePainted } from "./picture";
 import { glance } from "./render";
@@ -81,7 +82,11 @@ function Images({ worker }: { worker: LiveWorker }) {
       () => "taken",
       (e) => (problem(e), refused(e) ? "refused" : "unsent"),
     );
-  const history = useHistory(went, () => say({ text: "Someone has changed that since", detail: "It stays as they left it." }));
+  const offer = useRef<ReturnType<typeof offerPicture>>(undefined);
+  const steps = useHistory(went, () => say({ text: "Someone has changed that since", detail: "It stays as they left it." }));
+  /** The same, where the assistant hears that the person went a step back or forth. */
+  const told = (go?: () => void) => go && (() => (go(), offer.current?.undid()));
+  const history = { ...steps, undo: told(steps.undo), redo: told(steps.redo) };
   const tools = useTools(picture?.id, state?.look.cut, history.clear);
   /** The thread whose popup is open. */
   const [reading, setReading] = useState<string>();
@@ -171,12 +176,22 @@ function Images({ worker }: { worker: LiveWorker }) {
     return () => clearTimeout(timer);
   }, [still, canEdit, now, state?.drawn]);
 
-  const [assistant] = useState(() => new PictureAssistant(worker.id));
-  assistant.desk = {
-    picture: picture && state ? { name: picture.name, look: state.look, full: { w: picture.w, h: picture.h }, strokes, marks, threads } : undefined,
-    look: shown && (() => glance(shown.painted, look, shown.full, marks)),
-    does: canEdit ? { edit: changeLook, paint, unpaint, mark, unmark, make: async (words, change, shape) => generate({ words, from: change ? toChange() : undefined, ...(shape && { shape: shapeOf(shape) }) }), comment: (where, text) => commands.comment(where, crypto.randomUUID(), text, true, wire.getState()!.picture!.id) } : undefined,
+  const desk = useRef<Desk>(undefined);
+  desk.current = {
+    picture: picture && state ? { id: picture.id, name: picture.name, look: state.look, full: { w: picture.w, h: picture.h }, strokes, marks, threads } : undefined,
+    look: shown && ((most) => glance(shown.painted, look, shown.full, marks, most)),
+    still,
+    me,
+    problem,
+    does: canEdit ? { edit: changeLook, paint, unpaint, mark, unmark, make: async (words, change, shape) => generate({ words, from: change ? toChange() : undefined, ...(shape && { shape: shapeOf(shape) }) }), maker: (change) => modelFor(change).name, stop: making?.stop, comment: (where, text) => commands.comment(where, crypto.randomUUID(), text, true, wire.getState()!.picture!.id) } : undefined,
   };
+  const ready = useAltoReady();
+  const known = !!state;
+  useEffect(() => {
+    if (!known || !ready) return;
+    const one = (offer.current = offerPicture(() => desk.current!, canEdit));
+    return () => ((offer.current = undefined), one.stop());
+  }, [known, ready, canEdit]);
 
   // What was written to a thread or a note that was deleted goes with it, and all of a version that is gone. Another version's threads aren't known here.
   useEffect(() => {
@@ -332,8 +347,9 @@ function Images({ worker }: { worker: LiveWorker }) {
         onForget={(saw) => void run(async () => (await commands.forget(saw), history.clear()))}
         run={run}
         say={say}
+        earlier={<EarlierChats assistant={chatsOf(worker.id)} app="Images" />}
       />
-      {state && picture && !cropping && <AskAlto assistant={assistant} placeholder={canEdit ? "Work with this picture" : "Ask about this picture"} mayRestart={mayRestart} />}
+      {state && !cropping && <AltoEyes />}
       <input
         ref={picker}
         type="file"
