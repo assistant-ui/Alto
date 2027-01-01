@@ -319,7 +319,8 @@ has none. The pictures beside it are left out then, and Pages says how many. A c
 
 After a block that holds no caret (a table, a rule, a picture), the caret is at the start of the words that follow,
 or on a new empty line where none do. One line of plain text is typed in as it is, and an address alone is a link.
-Plain text dropped from another window is typed in line by line, not read as Markdown. A quote or a callout pasted with a
+When you drop plain text from another window, code and math blocks take it all at once, keeping empty lines.
+In ordinary text, Pages types it in line by line without importing it as Markdown. A quote or a callout pasted with a
 list or another block inside it is taken apart as a list row is: the block stands after the words before it.
 
 Before a change is drawn, the page compares what is drawn, in its order, with the rows it reads (`#check`), and refuses
