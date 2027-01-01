@@ -5,6 +5,8 @@ export const AGENT_HEADER = "x-alto-agent";
  * no request from outside can carry it. As an x-alto-* header it never reaches the app.
  */
 export const HOST_CALL_HEADER = "x-alto-host-call";
+/** On a screen's call, from server.ts alone: the build that has to run it (screenRefusal). Any other build refuses. */
+export const SCREEN_BUILD_HEADER = "x-alto-screen-build";
 /** Pinboard's wire REFUSAL_HEADER: each 503 Pinboard mints itself names its reason here. */
 export const REFUSAL_HEADER = "pinned-refusal";
 /** Pinboard's reason when every box slot is taken. */

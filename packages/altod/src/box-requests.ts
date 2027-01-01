@@ -1,5 +1,6 @@
 import { AGENT_HEADER, CAPACITY_REFUSAL, REFUSAL_HEADER, fail, json, readBytes, withCors } from "./http.ts";
 import { ROLE_CAP_HEADER, isProxyHeader } from "../../protocol/src/cloud-headers.ts";
+import type { ScreenFrame } from "../../protocol/src/screen-calls.ts";
 
 export const INTERNAL = "http://altod.internal/file";
 
@@ -14,6 +15,8 @@ export interface Caller {
   ended: Ended;
   /** The most it runs as, where its token says so. */
   cap?: "viewer" | undefined;
+  /** From a view or locked screen, where its token says so: its file's _info and the methods that screen lists, on its own build. */
+  screen?: ScreenFrame | undefined;
   /** The agent of the owner's it is from, by name. */
   agent?: string | undefined;
   /** From the program altod runs in (server.ts asOwner), so it may name no build: the file's own runs it. */

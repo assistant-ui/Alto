@@ -933,6 +933,12 @@ export declare function appPreflight(request: Request, templates: readonly strin
 export declare function withAppCors(res: Response, origin: string): Response;
 /** The backend calls only Alto's shell makes, never an app's own token. */
 export declare const shellOnlyCall: (path: string, method: string) => boolean;
+/** Kit 87: what a screen's token (DbatClaims.screen) may ask of its file: GET /actor/<file>/_info or POST /actor/<file>/_rpc, without a query or an upgrade; undefined for anything else (answer 403 screen-call, SCREEN_ONLY). */
+export declare function screenRoute(file: string | undefined, method: string, path: string): "info" | "rpc" | undefined;
+/** Kit 87: why the build about to run `method` for a screen opened with the build `hash` doesn't: it is another build (BUILD_CHANGED), or lists no such method for it. Ask after the last wait before the call. */
+export declare function screenRefusal(build: { bundleHash: string; screens?: { type: string; action: string; calls: string[] }[] }, hash: string, screen: { type: string; action: string; method: string }): { error: string; message: string; status: number } | undefined;
+export declare const BUILD_CHANGED: { error: string; message: string; status: number };
+export declare const SCREEN_ONLY: string;
 export declare const APP_SANDBOXES: readonly ["https://{key}.apps.auiusercontent.com"];
 
 export declare const KIT_VERSION: number;

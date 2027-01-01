@@ -27,7 +27,7 @@ import {
   type FilesOptions,
 } from "./files.ts";
 import { FileError, attachmentRoom, boxDir, hostDir, removeFolder } from "./file-database.ts";
-import { AGENT_HEADER, CAPACITY_REFUSAL, HOST_CALL_HEADER, REFUSAL_HEADER, atOrigin, cors, fail, json, preflight, readBytes } from "./http.ts";
+import { AGENT_HEADER, CAPACITY_REFUSAL, HOST_CALL_HEADER, REFUSAL_HEADER, SCREEN_BUILD_HEADER, atOrigin, cors, fail, json, preflight, readBytes } from "./http.ts";
 import {
   AGENT_NAME,
   APP_HEADER,
@@ -56,6 +56,7 @@ import { AUTHORIZE_PATH, DEVICE_PATH, statusPage } from "./pages.ts";
 import { createSessions } from "./session.ts";
 import { createSignIn, type Authorized } from "./signin.ts";
 import { ROLE_CAP_HEADER, roleCapOf } from "../../protocol/src/cloud-headers.ts";
+import { SCREEN_ONLY, screenRefusal, screenRoute } from "../../protocol/src/screen-calls.ts";
 import { fileBuilds } from "./file-builds.ts";
 import { fileMinute, holdFolder, openStore, type FileRow } from "./store.ts";
 import { checkPlace, storePath } from "./data-folder.ts";
@@ -420,7 +421,11 @@ async function startAltod(options: StartOptions, startup: AsyncDisposableStack) 
     // A file that is only shown (a picture of it, a file another app shows) runs as a viewer at most, and not as its
     // owner for this host's own calls. An app's own token says so itself (`by.cap`: DbatClaims.cap), so its page
     // can't leave it out; the request's own word only lowers, so any caller may send it.
-    const cap = by.cap ?? roleCapOf(request);
+    const cap = by.screen ? "viewer" : (by.cap ?? roleCapOf(request));
+    if (by.screen) {
+      const own = ownId(by.screen.file ?? "");
+      if (own !== id || !screenRoute(own, request.method, `/actor/${segments.join("/")}`) || new URL(request.url).search || isUpgrade(request)) return fail(403, "screen-call", SCREEN_ONLY);
+    }
     if (segments.length === 2 && segments[1] === "_delete" && request.method === "POST") {
       if (cap) return fail(403, "read-only", "This file is shown inside another app, read-only.");
       if (by.agent) return fail(403, "forbidden", "An agent can't delete a file.");
@@ -470,7 +475,8 @@ async function startAltod(options: StartOptions, startup: AsyncDisposableStack) 
         }
         case "_rpc": {
           if (method !== "POST") return fail(405, "method", "POST.");
-          const refused = await checkBuild(id, request, by, !cap);
+          // A screen's call moves its file to no build: below.
+          const refused = by.screen ? undefined : await checkBuild(id, request, by, !cap);
           if (refused) return refused;
           const bytes = await readBytes(request, RPC_BYTES);
           if (!bytes) return fail(413, "too-big", "Request bodies are capped at 1 MB.");
@@ -482,9 +488,16 @@ async function startAltod(options: StartOptions, startup: AsyncDisposableStack) 
             body = null;
           }
           if (!body || typeof body.method !== "string") return fail(400, "bad-rpc", "Send { method, args }.");
+          if (by.screen) {
+            const file = await settledFile(id);
+            const gone = await runsOwnBuild(file);
+            if (gone) return gone;
+            const no = screenRefusal(store.build((file as FileRow).build)!.record, by.screen.hash, { type: by.screen.type, action: by.screen.action, method: body.method });
+            if (no) return fail(no.status, no.error, no.message);
+          }
           const call = new Request(`${INTERNAL}/${id}/control/rpc`, {
             method: "POST",
-            headers: { "content-type": "application/json", ...(cap ? { [ROLE_CAP_HEADER]: cap } : {}), ...(by.agent ? { [AGENT_HEADER]: by.agent } : {}) },
+            headers: { "content-type": "application/json", ...(cap ? { [ROLE_CAP_HEADER]: cap } : {}), ...(by.screen ? { [SCREEN_BUILD_HEADER]: by.screen.hash } : {}), ...(by.agent ? { [AGENT_HEADER]: by.agent } : {}) },
             body: JSON.stringify({ method: body.method, args: Array.isArray(body.args) ? body.args : [] }),
           });
           return fromBoxes(await callFile(id, call, by));
@@ -549,7 +562,7 @@ async function startAltod(options: StartOptions, startup: AsyncDisposableStack) 
     const id = ownId(segments[1]!);
     if (!id) return answer(fail(404, "no-actor", "There's no such live file here."));
     const ended = () => (claims.exp * 1000 > now() ? undefined : fail(401, "bad-token", "This app token has expired."));
-    return answer(await actor(request, claims.aud, [id, ...segments.slice(2)], { ended, cap: claims.cap }));
+    return answer(await actor(request, claims.aud, [id, ...segments.slice(2)], { ended, cap: claims.cap, screen: claims.screen }));
   }
 
   /** This host's own id for a file named in full, host part included, as Alto names it to apps and agents. */

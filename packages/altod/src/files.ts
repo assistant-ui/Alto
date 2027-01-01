@@ -40,7 +40,7 @@ import {
   setDeleteJournal,
   settleBuild,
 } from "./file-database.ts";
-import { AGENT_HEADER, HOST_CALL_HEADER, REFUSAL_HEADER } from "./http.ts";
+import { AGENT_HEADER, HOST_CALL_HEADER, REFUSAL_HEADER, SCREEN_BUILD_HEADER } from "./http.ts";
 import type { FileLog } from "./log.ts";
 import { noRoomToOpen } from "./sqlite.ts";
 import type { UnstableOwner } from "./public.ts";
@@ -58,6 +58,7 @@ import {
 } from "./sqlite-pages.ts";
 import type { WakeDetail } from "./wakes.ts";
 import { isPlatformHeader, roleCapOf } from "../../protocol/src/cloud-headers.ts";
+import { BUILD_CHANGED } from "../../protocol/src/screen-calls.ts";
 
 export interface BoxLimits {
   /** Wall time for one call into the box, and for starting it. */
@@ -675,7 +676,8 @@ function openFile(o: FilesOptions) {
 
     // Admit calls in turn but run them together. A build switch holds the turn until the old calls answer
     // (for fetch, at the headers), so no more can enter the old box while it drains.
-    const withWorker = async <T>(run: (worker: BoxedLiveWorker) => Promise<T>): Promise<T> => {
+    // `only`: a screen's build. No other takes its call, and it starts none.
+    const withWorker = async <T>(run: (worker: BoxedLiveWorker) => Promise<T>, only?: string | null): Promise<T> => {
       // A shell may have signed out while we were waiting to switch builds.
       wake?.();
       const came = performance.now();
@@ -700,6 +702,7 @@ function openFile(o: FilesOptions) {
           }
           row = file();
         }
+        if (only && row.build !== only) throw new FileError(BUILD_CHANGED.error, BUILD_CHANGED.message, BUILD_CHANGED.status);
         try {
           checkData(o, row, inUse);
         } catch (e) {
@@ -770,7 +773,7 @@ function openFile(o: FilesOptions) {
     app.post("/control/rpc", async (c) => {
       const { method, args } = (await c.req.json()) as { method: string; args: unknown[] };
       try {
-        const result = await withWorker((worker) => worker.rpc(method, args, callerOf(c.req.raw)));
+        const result = await withWorker((worker) => worker.rpc(method, args, callerOf(c.req.raw)), c.req.header(SCREEN_BUILD_HEADER));
         return c.json({ result: result === undefined ? null : result });
       } catch (e) {
         return answer(e, "rpc-error", 400);

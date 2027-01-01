@@ -720,7 +720,8 @@ A file shown inside another app (a widget on Alto's Home, `alto.embedFile`) is r
 (`x-alto-role-cap: viewer`), and altod runs them as a viewer, whose role the app's code sees. The mark only lowers a
 role. On the page's own calls it is `@alto-os/sdk` in that page that sends it, as with Alto's cloud, so it keeps the app
 around the file from changing it, not the file's own app. Where the app's token itself says the page only shows a file,
-altod goes by the token, whatever the page sends.
+altod goes by the token, whatever the page sends. Where it says which locked screen of the app the page is, the page reaches
+that one file's `_info` and the methods the screen lists (`calls`), on the build the screen was opened with.
 
 The token stays with the host: a file's `fetch()` and `onMcp()` never see `authorization` or `dpop`. Nor do they see the
 headers common proxies add about who is calling, such as your IP address (`X-Forwarded-For`) or the login, name and
