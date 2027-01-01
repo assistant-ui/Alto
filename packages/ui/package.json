@@ -110,6 +110,8 @@
     "./device-db": "./src/storage/device-db.ts",
     "./leaving": "./src/storage/leaving.ts",
     "./own-kept": "./src/storage/own-kept.ts",
+    "./use-unsaved": "./src/storage/use-unsaved.ts",
+    "./words-left": "./src/storage/words-left.ts",
     "./window-texts": "./src/storage/window-texts.ts",
     "./own-undo": "./src/input/own-undo.ts",
     "./shared-draft": "./src/storage/shared-draft.ts",

@@ -117,7 +117,7 @@ function Markdown() {
       </header>
       {v.refusal && (
         <div className="shrink-0 px-4 pt-3">
-          <Unsaved why={v.refusal} text={getText} name={`${titleOf(getText()) ?? "Document"}.md`} next={canEdit && !v.retrying} />
+          <Unsaved why={v.refusal} text={getText} name={`${titleOf(getText()) ?? "Document"}.md`} next={canEdit && !v.retrying} kept />
         </div>
       )}
       {v.unread && (

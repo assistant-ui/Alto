@@ -4,6 +4,7 @@ import { errorText } from "alto-ui/error-text";
 import { withEnds } from "alto-ui/line-hunks";
 import { mergeLines } from "alto-ui/merge-lines";
 import { behind } from "alto-ui/on-page-away";
+import { wordsLeft } from "alto-ui/words-left";
 import { useRef, useState } from "react";
 import { StatewireSendError } from "statewire";
 import type { Stale } from "../backend/src/host";
@@ -15,7 +16,15 @@ export const refusal = (e: unknown) => (e instanceof StatewireSendError ? (e.fai
 /** What is typed in a file: over `base`, its text at `version`. `clash`: someone else changed the same lines since. `refused`: why the project didn't take it, in its words, until it does. */
 export type Edit = { text: string; base: string; version: string; clash?: boolean; refused?: string };
 
+/** What a page leaves that the project may not have (alto-ui/words-left): what was typed in each file, and the texts of its writes that weren't answered; the new files; and the words that no file has. */
+type Left = { typed: Record<string, Edit & { path: string; unsure: string[] }>; coming: [id: string, path: string, text: string][]; loose: [id: string, text: string][] };
+
 export interface Writes {
+  /** The project's LiveWorker, and this page's name. */
+  file: string;
+  page: string;
+  /** Words of this page's that no file has, by an id of theirs. */
+  loose: ReadonlyMap<string, { text: string }>;
   /** `n`: which of this page's writes it is; `after`: the one it goes right behind. */
   write: (id: string, text: string, version: string, n: number, after?: number) => Promise<{ version: string }>;
   /** Writes go unanswered again, while they keep being tried; or none does any longer. Said once each. */
@@ -24,13 +33,15 @@ export interface Writes {
   removed: (path: string, text: string) => void;
   /** A new file is gone that the project never made, whatever became of it, and it had text: this is all there is of it. */
   unmade: (id: string, path: string, text: string) => void;
+  /** Words that no file had as the page before this one went. */
+  left: (id: string, text: string) => void;
 }
 
 /**
  * What is typed in each file and isn't in the project yet: written 600ms after the last key. Text the project refused
  * stays, so nothing typed is lost, and goes again with the next key or ⌘S. A write whose answer was lost goes again by
  * itself. When the file has changed since the typing began, the two changes are merged and written; where they clash, it
- * waits for the person (keepMine, takeTheirs).
+ * waits for the person (keepMine, takeTheirs). Until the project has it, this browser keeps it for the page after this one.
  */
 export function useEdits(project: Writes) {
   // What the page draws from. `edits` stays the same object, so what it answers isn't asked for again by itself.
@@ -54,9 +65,23 @@ export function useEdits(project: Writes) {
     const coming = new Map<string, { path: string; text: string }>();
     /** The files this person removes, whose typing goes with them. */
     const removing = new Set<string>();
+    /** The project's files, once they are here. */
+    let there: File[] = [];
+    let keepLeft: ReturnType<typeof wordsLeft<Left>> | undefined;
+    const keepWords = (now?: "now") => {
+      const { loose } = latest.current;
+      const some = Object.keys(typed).length || loose.size || [...coming.values()].some(({ text }) => text.trim());
+      const left = (): Left => ({
+        typed: Object.fromEntries(Object.entries(typed).map(([id, edit]) => [id, { ...edit, path: paths.get(id) ?? "", unsure: [...(unsure.get(id) ?? []), writing.get(id)?.text ?? []].flat() }])),
+        coming: [...coming].map(([id, { path, text }]) => [id, path, text]),
+        loose: [...loose].map(([id, { text }]) => [id, text]),
+      });
+      keepLeft?.(some ? left() : undefined, now);
+    };
     const set = (next: Record<string, Edit>) => {
       typed = next;
       show(next);
+      keepWords();
     };
     const put = (id: string, edit: Edit) => set({ ...typed, [id]: edit });
     const drop = (id: string) => {
@@ -131,7 +156,32 @@ export function useEdits(project: Writes) {
       sending.set(id, sent);
       return sent;
     }
+    /** What a page that is gone left: it is typed here now, over what the project has by now, and written. */
+    async function takeWords({ typed: theirs, coming: made, loose }: Left) {
+      for (const [id, { path, unsure: sent, ...edit }] of Object.entries(theirs)) {
+        const file = there.find((f) => f.id === id);
+        if (!file) {
+          const unmade = made.find(([one]) => one === id);
+          if (unmade) unmade[2] = edit.text;
+          else latest.current.removed(path, edit.text);
+          continue;
+        }
+        if (file.text === edit.text) continue;
+        const now = typed[id];
+        if (now) put(id, { ...now, text: mergeLines(edit.base, edit.text, now.text, true).text });
+        else {
+          unsure.set(id, new Set(sent));
+          put(id, sent.includes(file.text) ? { text: edit.text, base: file.text, version: file.version } : { text: edit.text, base: edit.base, version: edit.version });
+        }
+        void send(id);
+      }
+      for (const [id, path, text] of made) if (text.trim() && !there.some((f) => f.id === id)) latest.current.unmade(id, path, text);
+      for (const [id, text] of loose) latest.current.left(id, text);
+      keepWords("now");
+    }
     return {
+      /** Keeps what the project doesn't have, for the page after this one. */
+      keepWords,
       type(file: File, text: string) {
         const { id } = file;
         const over = typed[id] ?? { base: file.text, version: file.version };
@@ -156,6 +206,7 @@ export function useEdits(project: Writes) {
           }
           void send(id);
         }
+        keepWords("now");
       },
       waiting: () => Object.keys(typed).length > 0,
       /** Whether a new file with something in it isn't in the project yet. */
@@ -197,6 +248,7 @@ export function useEdits(project: Writes) {
        * typed in a file that is gone goes with it, but is handed over first when someone else removed it.
        */
       keep(files: File[]) {
+        there = files;
         for (const file of files) {
           paths.set(file.id, file.path);
           if (file.version) coming.delete(file.id);
@@ -218,6 +270,8 @@ export function useEdits(project: Writes) {
           drop(id);
           if (!removing.has(id)) latest.current.removed(paths.get(id)!, edit.text);
         }
+        keepLeft ??= wordsLeft<Left>(latest.current.file, latest.current.page, takeWords);
+        keepWords();
       },
     };
   });

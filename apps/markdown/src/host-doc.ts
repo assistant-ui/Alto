@@ -8,7 +8,8 @@ import { layDocument } from "alto-ui/lay";
 import { mergeLines } from "alto-ui/merge-lines";
 import { rebase } from "alto-ui/rebase";
 import { isRetryable } from "alto-ui/retry";
-import { SentSaves } from "alto-ui/saves";
+import { changedFrom, type Left, SentSaves } from "alto-ui/saves";
+import { wordsLeft } from "alto-ui/words-left";
 import { channel, deleteDoc, loadDoc } from "./store";
 
 /** What the LiveWorker says it has: `text` with `rev`, and the last save of this page it took (none said: one from before it counted them). */
@@ -24,6 +25,17 @@ export const MOVE_WORDS: MoveWords = {
   file: "this document",
   elsewhere: { text: "A document you made signed out may still be only on this device", detail: "To finish, open the file it was moving into in this browser." },
 };
+
+/** How long after a read that failed the file is asked again what it has of what a page before this one left. */
+const AGAIN_MS = 5000;
+
+/** The typing (`mine`, over `base`) laid over `theirs`. Where both changed the same lines, both stay, the typing right below. */
+function laid(base: string, mine: string, theirs: string): string {
+  const merged = rebase(base, mine, theirs);
+  if (merged.lost) return mergeLines(base, mine, theirs, true).text;
+  if (merged.text === mine || mine === base) return merged.text;
+  return layDocument(base, mine, theirs);
+}
 
 export interface HostPage {
   id: () => string;
@@ -50,6 +62,9 @@ export function createHostDoc(page: HostPage) {
   let newest = 0;
   /** Saves not answered yet: the answer says what the file has. */
   let sending = 0;
+  /** Keeps what the file doesn't have for the page after this one, should this one go before the file has it. */
+  let keep: ReturnType<typeof wordsLeft<Left>> | undefined;
+  const keepWords = (now?: "now") => keep?.(page.text() === saved ? undefined : saves.left(page.text(), saved), now);
   /** When saves went out right after an answer, lately. */
   let again: number[] = [];
 
@@ -94,14 +109,27 @@ export function createHostDoc(page: HostPage) {
     doc = { ...doc, text: lineEnds(doc.text) };
     const base = saves.heard(saved, doc.text, doc.took);
     const text = page.text();
-    const merged = rebase(base, text, doc.text);
+    const next = laid(base, text, doc.text);
     rev = doc.rev;
     saved = doc.text;
-    if (merged.lost) page.applyText(mergeLines(base, text, doc.text, true).text, base, doc.text);
-    else if (merged.text !== text) page.applyText(text === base ? doc.text : layDocument(base, text, doc.text), base, doc.text);
+    if (next !== text) page.applyText(next, base, doc.text);
+    keepWords();
     if (page.text() !== saved) return saveAgain();
     page.synced();
     return true;
+  }
+
+  /** What a page that is gone couldn't save comes back into the text, over what the file says by now, and is saved. */
+  async function takeWords(left: Left) {
+    let doc: Doc | undefined;
+    while (!(doc = await worker!.call<Doc>("read", left.page).catch(() => undefined))) await new Promise((again) => setTimeout(again, AGAIN_MS));
+    const base = changedFrom(left, lineEnds(doc.text), doc.took);
+    const text = page.text();
+    const next = laid(base, left.text, text);
+    if (base === left.text || next === text) return keepWords("now");
+    page.applyText(next);
+    keepWords("now");
+    void page.flush(true);
   }
 
   /** Reads somebody else's change as it comes. */
@@ -116,7 +144,9 @@ export function createHostDoc(page: HostPage) {
     const sent = page.text();
     const over = rev;
     sending++;
-    const r = await put(worker!, sent, over, saves.send(sent))
+    const answer = put(worker!, sent, over, saves.send(sent));
+    keepWords();
+    const r = await answer
       .catch((e: unknown) => {
         stored = false;
         if (isRetryable(e)) return;
@@ -128,6 +158,7 @@ export function createHostDoc(page: HostPage) {
     if (r) {
       // Unless a newer text came first, which has this one.
       if (r.rev > rev) ((rev = r.rev), (saved = sent));
+      keepWords();
       channel.postMessage({ type: "saved", id: page.id() });
       if (newest > rev) catchUp();
     }
@@ -193,6 +224,7 @@ export function createHostDoc(page: HostPage) {
     rev = doc.rev;
     saved = lineEnds(doc.text);
     page.setText(saved);
+    keep = wordsLeft<Left>(actor, saves.page, takeWords);
     // Changed on another device while this one looked away.
     onPageBack(() => void refresh());
     // Without it (a LiveWorker from before) the page hears of a change as it comes back in front, or saves.
@@ -206,6 +238,7 @@ export function createHostDoc(page: HostPage) {
     hasUnsaved() {
       return !!worker && page.text() !== saved;
     },
+    keepWords,
     save,
     refresh,
     moveOf,

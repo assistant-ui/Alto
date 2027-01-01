@@ -317,10 +317,15 @@ function forceSave(): Promise<boolean> {
 
 onSaveKey(needsSave, forceSave);
 onSignedIn(() => void (unstored && flush(true)));
-onPageAway(flush, () => {
+/** Saves it, and keeps it here: no answer may come in time. */
+const leave = () => {
+  void flush();
+  host.keepWords("now");
+};
+onPageAway(leave, () => {
   // What isn't kept on this device yet, or only on its way there.
   const here = !host.worker && started && (linked.copying || unsent());
-  void flush();
+  leave();
   if (!here) return;
   if (linked.live) linked.copyHere(true);
   else void saveDoc(id, text, undefined, true).catch(() => {});

@@ -39,6 +39,23 @@ function optimistic(draft: State, command: Statewire.Command<Commands>) {
   } else if (command.method === "remove") draft.files = draft.files.filter((f) => f !== file);
 }
 
+/** Words that no file has, by their id. `changed`: it has others now. */
+class Loose extends Map<string, { text: string; toast?: number }> {
+  constructor(readonly changed: () => void) {
+    super();
+  }
+  override set(id: string, words: { text: string; toast?: number }) {
+    super.set(id, words);
+    this.changed();
+    return this;
+  }
+  override delete(id: string) {
+    const had = super.delete(id);
+    this.changed();
+    return had;
+  }
+}
+
 /** The toast that says saves are still being tried. The others count up from 1. */
 const LATE = 0;
 
@@ -64,7 +81,7 @@ function Project({ worker }: { worker: LiveWorker }) {
    * another, or the person closes the notice (`toast`) that offers them. The naming window takes them from here, and
    * Alto restarting the page waits while there are any.
    */
-  const [loose] = useState(() => new Map<string, { text: string; toast?: number }>());
+  const [loose] = useState(() => new Loose(() => edits.keepWords()));
   /** Offers those of `id` in a notice. Its button takes them on: `run`. */
   function offer(id: string, text: string, why: string, label: string, run: () => void, stays?: boolean) {
     const had = loose.get(id)?.toast;
@@ -91,9 +108,13 @@ function Project({ worker }: { worker: LiveWorker }) {
   const files = state?.files;
   const [page] = useState(() => crypto.randomUUID());
   const { edits, typed } = useEdits({
+    file: worker.id,
+    page,
+    loose,
     write: (id, text, version, n, after) => commands.write(id, text, version, page, n, after),
     late: (yes) => (yes ? tell("It isn't clear yet whether your last changes are saved. Still trying.", { id: LATE }) : untell(LATE)),
     unmade: (id, path, text) => offer(id, text, `The new ${nameOf(path)} isn't in the project.`, "Name it", () => setNaming({ open: true, path, loose: id })),
+    left: (id, text) => offer(id, text, "Words from before aren't in the project.", "Name it", () => setNaming({ open: true, path: "", loose: id })),
     removed: (path, text) => {
       const id = crypto.randomUUID();
       offer(id, text, `${nameOf(path)} was removed while you typed in it.`, "Bring back", () => void bringBack(path, id));
@@ -104,7 +125,7 @@ function Project({ worker }: { worker: LiveWorker }) {
   }, [edits, files]);
   useEffect(() => {
     const offSave = onSaveKey(() => edits.waiting(), () => edits.flush());
-    const offAway = onPageAway(() => void edits.flush(), () => edits.leave());
+    const offAway = onPageAway(() => (void edits.flush(), edits.keepWords("now")), () => edits.leave());
     const stop = alto.onRestart(async () => (await edits.flush()) && !edits.waiting() && !edits.coming() && !loose.size);
     return () => {
       offSave();
@@ -302,7 +323,7 @@ function Project({ worker }: { worker: LiveWorker }) {
       >
         {refused && (
           <div className="over">
-            <Unsaved key={refused.id} why={`${refused === current ? "" : `${nameOf(refused.path)}: `}${typed[refused.id]!.refused}`} text={() => textOf(refused)} name={nameOf(refused.path)} next={canEdit} />
+            <Unsaved key={refused.id} why={`${refused === current ? "" : `${nameOf(refused.path)}: `}${typed[refused.id]!.refused}`} text={() => textOf(refused)} name={nameOf(refused.path)} next={canEdit} kept />
           </div>
         )}
         {clash && (
