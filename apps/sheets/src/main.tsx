@@ -463,12 +463,16 @@ function Sheet({ worker }: { worker: LiveWorker }) {
     else if (right > s.scrollLeft + s.clientWidth) s.scrollLeft = right - s.clientWidth;
   }, [active, corner, lefts, editing, !trial.trying]);
 
-  /** Counts the times somebody else deleted, sorted or parted the picked rows under the open rows menu: it closes, rather than act on rows nobody picked. */
+  /** Counts the times somebody else deleted, sorted or parted the picked rows under an open menu that acts on them: it closes, rather than act on rows nobody picked. */
   const [lost, setLost] = useState(0);
-  const rowsOpen = useRef(false);
-  // The menu goes with the toolbar without saying that it closed.
+  const menuOpen = useRef<"format" | "rows" | "sort">(undefined);
+  const opens = (menu: "format" | "rows" | "sort") => (open: boolean) => {
+    if (open) menuOpen.current = menu;
+    else if (menuOpen.current === menu) menuOpen.current = undefined;
+  };
+  // A menu goes with the toolbar without saying that it closed.
   useEffect(() => {
-    if (!canEdit) rowsOpen.current = false;
+    if (!canEdit) menuOpen.current = undefined;
   }, [canEdit]);
   // Rows somebody else moved take the selection and an open edit with them.
   useLayoutEffect(() => {
@@ -477,8 +481,9 @@ function Sheet({ worker }: { worker: LiveWorker }) {
     followed.current = moves.n;
     if (!since?.length) return;
     followRows();
-    if (rowsOpen.current && !rangeAfter(sel, since)) {
-      rowsOpen.current = false;
+    // From one cell, Sort takes the table and not its row.
+    if (menuOpen.current && (menuOpen.current !== "sort" || picksRows(sel)) && !rangeAfter(sel, since)) {
+      menuOpen.current = undefined;
       setLost((n) => n + 1);
     }
     const [r1, r2] = pickedAfter(sel.r1, sel.r2, since);
@@ -1336,10 +1341,12 @@ function Sheet({ worker }: { worker: LiveWorker }) {
               {tryButton}
               <IconButton icon={TextBoldIcon} label="Bold" shortcut="mod+b" on={!!activeCell?.bold} onClick={() => (format({ bold: !activeCell?.bold }), focusGrid())} />
               <Menu
+                key={`format ${lost}`}
                 tip="Number format"
                 width={220}
                 align="end"
                 refocus={gridFocus}
+                onOpenChange={opens("format")}
                 trigger={
                   <button type="button" className="tb sheet-format" aria-label="Number format">
                     {FORMAT_SHORT[activeFormat]}
@@ -1353,12 +1360,12 @@ function Sheet({ worker }: { worker: LiveWorker }) {
                 ))}
               </Menu>
               <Menu
-                key={lost}
+                key={`rows ${lost}`}
                 tip="Rows"
                 width={228}
                 align="end"
                 refocus={gridFocus}
-                onOpenChange={(open) => void (rowsOpen.current = open)}
+                onOpenChange={opens("rows")}
                 trigger={
                   <button type="button" className="ib" aria-label="Rows">
                     <Icon name={RowInsertIcon} />
@@ -1383,10 +1390,12 @@ function Sheet({ worker }: { worker: LiveWorker }) {
                 )}
               </Menu>
               <Menu
+                key={`sort ${lost}`}
                 tip="Sort"
                 width={228}
                 align="end"
                 refocus={gridFocus}
+                onOpenChange={opens("sort")}
                 trigger={
                   <button type="button" className="ib" aria-label="Sort">
                     <Icon name={SortByDown02Icon} />

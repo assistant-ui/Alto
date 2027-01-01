@@ -2234,20 +2234,28 @@ export function sortArea(cells: Cells, sel: Range, col: number, header = true): 
   }
   let totals = 0;
   if (!picked) {
-    // The last row that a formula in row `r` adds up from the first one sorted: in a range (addedUp), or cell by cell (=B2+B3+B4).
+    // The last row that a formula in row `r` adds up from the first one sorted: in a range (addedUp), or cell by cell
+    // (=B2+B3+B4). What it reads beside the table, such as prices it looks up, is none of its rows.
     const sumsTo = (input: string, r: number): number | undefined => {
-      const first = (g: Range) => g.r1 <= r1 && g.r2 >= r1;
+      const inTable = (g: Range) => g.c1 <= c2 && g.c2 >= c1;
+      const first = (g: Range) => inTable(g) && g.r1 <= r1 && g.r2 >= r1;
       const read = reads(input).map(({ g }) => g);
-      if (!read.some(first)) return undefined;
+      const above = read.filter(inTable);
+      if (!above.some(first)) return undefined;
       const ranges = addedUp(input, r).filter(first);
-      const last = Math.max(...(ranges.length ? ranges : read).map((g) => g.r2));
-      return ranges.length || (last > r1 && last < r) ? last : undefined;
+      const last = Math.max(...(ranges.length ? ranges : above).map((g) => g.r2));
+      return ranges.length || (last > r1 && read.every((g) => g.r2 < r)) ? last : undefined;
     };
-    // Filled down a column so that the rows it adds up go with its own (the sum of the rows before), it is data, no total.
+    // Filled down a column, it is data, no total, where the rows it adds up go with its own (the sum of the rows before), or
+    // where it reads its own row and is in one of those it adds up too (each row's share of a fixed range).
     const total = (input: string, r: number, c: number) => {
       const to = sumsTo(input, r);
-      const filled = (d: number) => cells[addr(r + d, c)]?.input === shift(input, d, 0) && sumsTo(shift(input, d, 0), r + d) !== to;
-      return to !== undefined && !filled(-1) && !filled(1);
+      if (to === undefined) return false;
+      const same = (d: number) => cells[addr(r + d, c)]?.input === shift(input, d, 0);
+      const moves = (d: number) => same(d) && sumsTo(shift(input, d, 0), r + d) !== to;
+      let top = r;
+      if (reads(input).some(({ g }) => g.r1 <= r && g.r2 >= r)) while (top > to && same(top - 1 - r)) top--;
+      return top > to && !moves(-1) && !moves(1);
     };
     let end = r2 + 1;
     for (const [key, cell] of Object.entries(cells)) {
