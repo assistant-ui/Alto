@@ -44,7 +44,7 @@ import { fail, json } from "./answers";
 import { RECOVERY_LOG_PAGE } from "./identity/recovery/recovery-log-page";
 import { agentsRoute } from "./agents/sessions/routes";
 import { assistantFilesRoute } from "./agents/assistant-files";
-import { agentbaseHostRoute, linesOn, named, registerHost } from "./agents/sessions/agentbase";
+import { agentbaseHostRoute, linesOn, registerHost } from "./agents/sessions/agentbase";
 import { pushRoute } from "./push-routes";
 import { HOOK_ID, HOOK_KEY, STORE_CATALOG } from "./names";
 import { NOT_OFFERED, isOffered } from "./apps/store/offers";
@@ -129,7 +129,8 @@ function driveOp(body: Record<string, unknown> | null): DriveOp | undefined {
  */
 async function rolesRoute(request: Request, user: string, env: Env, exports: CloudExports): Promise<Response> {
   const workspace = exports.Workspace.getByName(user);
-  if (request.method === "GET") return json({ ...(await workspace.roles()), ...(linesOn(env, user) ? { hosts: true as const } : {}), ...(named(env.ALTO_ASSISTANT_FILES, user) ? { files: true as const } : {}) });
+  // `files`: a page open since before January 1, 2027 takes its absence for an assistant that is switched off.
+  if (request.method === "GET") return json({ ...(await workspace.roles()), ...(linesOn(env, user) ? { hosts: true as const } : {}), files: true });
   if (request.method !== "PUT") return fail("not-found", "Not found", 404);
   let body: Record<string, unknown>;
   try {
@@ -1017,7 +1018,7 @@ export class ShellEntry extends WorkerEntrypoint<Env> {
     }
     // An admin of Alto's changes for someone else (admin-changes.ts).
     if (/^(\/cli)?\/admin\//.test(path)) return adminRoute(request, path, user, this.env, this.ctx.exports);
-    if (path === "/assistant-files") return assistantFilesRoute(request, user, this.ctx.exports, () => objectBody(request, 32_768), named(this.env.ALTO_ASSISTANT_FILES, user));
+    if (path === "/assistant-files") return assistantFilesRoute(request, user, this.ctx.exports, () => objectBody(request, 32_768));
     if (path === "/roles") return rolesRoute(request, user, this.env, this.ctx.exports);
     if (path === "/connections" || path.startsWith("/connections/")) return connectionsRoute(request, path, user, this.env, this.ctx.exports);
     if (path === "/push" || path.startsWith("/push/")) return pushRoute(request, path, user, this.env, this.ctx.exports);

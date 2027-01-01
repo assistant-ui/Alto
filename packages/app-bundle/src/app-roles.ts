@@ -102,8 +102,6 @@ export interface RolesState {
   holders: Partial<Record<RoleName, string>>;
   /** Their assistant may read the agents on their computers: experimental, and only where it is switched on. */
   hosts?: true;
-  /** Their assistant may work in the file in front: only where it is switched on (rolesRoute). */
-  files?: true;
 }
 
 /**

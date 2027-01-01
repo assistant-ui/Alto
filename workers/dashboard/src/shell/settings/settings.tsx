@@ -890,7 +890,7 @@ function AssistantFiles() {
   const [error, setError] = useState<string>();
   useEffect(() => {
     let live = true;
-    const load = () => void loadRoles().then((roles) => (roles?.files ? loadFileGrants() : null)).then((g) => live && setGrants(g));
+    const load = () => void loadFileGrants().then((g) => live && setGrants(g));
     load();
     const off = onFileGrantsChanged(load);
     return () => ((live = false), off());

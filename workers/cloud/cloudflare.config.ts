@@ -52,7 +52,7 @@ export default defineConfig({
       ALTO_ADMINS: bindings.text("user_31w07xSNqIuxsgMVHRXsWLrb87m=VjbRAFEeT5KbXjqQqM86CA.BP1m-JpzEKZat4l_w_1qfjwn1sPrn7KMYE1i8L09kELa29Lvg3B9AhCxIwSCZssMHEkqRff1EpOuJ7ejyelpSdU"),
       ALTO_GUEST_DRAFTS: bindings.text("1"),
       ALTO_HAND_OVER: bindings.text("1"),
-      // Account IDs separated by spaces, or * for everyone. Keep ALTO_ASSISTANT_FILES a secret.
+      // Account IDs separated by spaces, or * for everyone.
       ALTO_HOST_OWNERS: bindings.text("user_31w07xSNqIuxsgMVHRXsWLrb87m EKf4X5IT1NL0w7HDUuMelLRTdW91XgPZ"),
       ALTO_ASSISTANT_HOSTS: bindings.text("user_31w07xSNqIuxsgMVHRXsWLrb87m"),
       // Only BUNDLES has a public custom domain. BLOBS holds private files.

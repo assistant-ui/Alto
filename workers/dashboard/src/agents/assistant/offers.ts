@@ -183,11 +183,11 @@ export function frameOffers({ app, file, started, post, tell, open, over }: { ap
   /** What the page was last told: whether the person's assistant works with what it offers. */
   let ready: boolean | undefined;
   let following = false;
-  /** Tells one of Alto's own apps, which then needs no assistant of its own: this one opens here, may work in this person's files, and in this one (file-access.ts mayWorkIn). */
+  /** Tells one of Alto's own apps, which then needs no assistant of its own, that Alto's opens here and may work in this file (file-access.ts mayWorkIn). */
   const tellReady = async () => {
     const [by, roles] = await Promise.all([app(), loadRoles()]);
     if (over.aborted || !isAltoApp(by.bundleId)) return;
-    const now = !!file && !file.live && roles?.files === true && assistantRole.now()?.did === OWN_ASSISTANT;
+    const now = !!file && !file.live && !!roles && assistantRole.now()?.did === OWN_ASSISTANT;
     // While the account can't be read, what it said last stands. With nobody signed in, it is no.
     if (now === ready || (!roles && ready !== undefined && personNow() !== null)) return;
     post({ type: "alto:experimental-assistant", ready: (ready = now) });
@@ -312,12 +312,12 @@ export function frameUses(front: Front | undefined, app: InstalledApp, post: (m:
     sent = text;
     say({ front: told });
   };
-  /** Off for whom it isn't switched on (workers/cloud/shell-entry.ts rolesRoute): their assistant is offered nothing. */
-  const readSwitch = async () => {
-    on = app.bundleId === OWN_ASSISTANT && (await loadRoles())?.files === true;
+  /** Off with nobody signed in, and while the account can't be read. */
+  const readAccount = async () => {
+    on = app.bundleId === OWN_ASSISTANT && !!(await loadRoles());
     look();
   };
-  const offs = [front?.subscribe(look), onRolesChanged(() => void readSwitch())];
+  const offs = [front?.subscribe(look), onRolesChanged(() => void readAccount())];
   // A turn begins by one press of the person's in this frame, each press one turn. Where the browser doesn't tell such a press
   // (Safari, Firefox), by one that may well have been here (first-open.ts TurnPress), and only for Alto's own assistant.
   const begin = async (of: string, chat: string, worked: boolean, message: unknown, pressed: Promise<Press | undefined>, loose: Promise<TurnPress | undefined> | undefined): Promise<Turn | undefined> => {
@@ -353,7 +353,7 @@ export function frameUses(front: Front | undefined, app: InstalledApp, post: (m:
   };
   /**
    * What a conversation goes on to: `does` answers why not. The person's account says what each conversation has read, its own steps don't:
-   * words come from linked ones and copies too. So it is asked every time, also of somebody whose assistant works in no file, or not any more.
+   * words come from linked ones and copies too. So it is asked every time, also where the conversation itself worked in no file.
    */
   const other = async (id: string, does: (signal: AbortSignal) => Promise<string | undefined>) => {
     const stop = new AbortController();
@@ -367,9 +367,9 @@ export function frameUses(front: Front | undefined, app: InstalledApp, post: (m:
       if ("watch" in m) {
         watching = true;
         sent = undefined;
-        // At once, before the switch is read: the page waits for this to know that Alto answers it at all.
+        // At once, before the account is read: the page waits for this to know that Alto answers it at all.
         look();
-        void readSwitch();
+        void readAccount();
       } else if ("drop" in m) (calls.get(String(m.drop))?.stop ?? others.get(String(m.drop)))?.abort(STOPPED);
       else if ("begin" in m && typeof m.begin === "string") {
         const id = m.begin;
