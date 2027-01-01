@@ -139,9 +139,9 @@ export function Present({ slides, start, onExit }: { slides: string[]; start: nu
   function onClick(e: MouseEvent<HTMLDivElement>) {
     // A link or a control on the slide does its own thing; a click on the slide itself moves on.
     if ((e.target as Element).closest("a, button, input, select, textarea, summary, label")) return;
-    // The click that ends a drag over the words keeps what it selected, to copy it.
+    // Chromium can clear the selection before the click that ends a drag. Keyboard clicks have no press to compare.
     const dragged = Math.hypot(e.clientX - press.current.x, e.clientY - press.current.y) > 3;
-    if (dragged && !getSelection()!.isCollapsed) return;
+    if (e.detail > 0 && dragged) return;
     const box = e.currentTarget.getBoundingClientRect();
     go(e.clientX - box.left < box.width / 3 ? now - 1 : now + 1);
   }
