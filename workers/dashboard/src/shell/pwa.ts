@@ -127,8 +127,8 @@ async function register() {
       if (runs) return current(sw);
       pending(sw);
       // A tab left open keeps no old Alto: the update applies at once when nothing is in use, else when the page is
-      // next hidden and nothing in it would be lost, with its toast meanwhile. Open apps come back (tabs are kept) and
-      // relaunch.
+      // next hidden and nothing in it would be lost. Meanwhile it waits among the notifications, and as a toast where no app is in
+      // front. Open apps come back (tabs are kept) and relaunch.
       applyWhenQuiet();
     };
     void check();
@@ -191,8 +191,8 @@ let moved = false;
  * The new version took over this page. A hidden tab that activated it has just asked its apps' pages, which may take long to
  * answer again, so it reloads unless work began since. Any other decides now, from its state at this moment: it may have
  * agreed long ago, and one in front hears nothing of what is typed in an app's page. One in use, whether it activated the
- * update, took its agreement back, or never saw the update arrive, stays as it is with the update's toast, and reloads on
- * Update or once it is hidden and nothing in it would be lost.
+ * update, took its agreement back, or never saw the update arrive, stays as it is, the update among the notifications (and
+ * as a toast where no app is in front), and reloads on Update or once it is hidden and nothing in it would be lost.
  */
 async function claimed(sw: ServiceWorker) {
   activating = false;
