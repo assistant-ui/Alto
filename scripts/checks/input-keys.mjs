@@ -41,12 +41,10 @@ function keyCompare(node) {
   return check(node.left, node.right) ?? check(node.right, node.left);
 }
 
-function hasRepeatInAndChain(node) {
-  let found = false;
-  walk(node, (n) => {
-    if (n.type === "MemberExpression" && !n.computed && n.property?.name === "repeat") found = true;
-  });
-  return found;
+/** Whether an && chain goes on only for a held key's repeats: a plain e.repeat is one of its parts (!e.repeat is the first press). */
+function onlyRepeats(node) {
+  if (node?.type === "LogicalExpression" && node.operator === "&&") return onlyRepeats(node.left) || onlyRepeats(node.right);
+  return node?.type === "MemberExpression" && !node.computed && node.property?.name === "repeat";
 }
 
 function lineOf(source, pos) {
@@ -98,7 +96,7 @@ function checkHandler(fnNode, file, source, helpers, errors) {
       // Allow repeat-only guards like `if (e.key === "Enter" && e.repeat ...) e.preventDefault()`
       let topAnd = n;
       while (parents.get(topAnd)?.type === "LogicalExpression" && parents.get(topAnd).operator === "&&") topAnd = parents.get(topAnd);
-      if (!hasRepeatInAndChain(topAnd) && rawEnterPos < 0) rawEnterPos = n.start;
+      if ((n.operator !== "===" || !onlyRepeats(topAnd)) && rawEnterPos < 0) rawEnterPos = n.start;
     }
   });
 
