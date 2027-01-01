@@ -31,7 +31,8 @@ export const stepText = (step: Pick<Step, "data" | "type">): string => {
   const data = step.data as Record<string, unknown>;
   if (step.type === "external.wait") return [data.party, data.what].filter((v) => typeof v === "string" && v).join(": ") || step.type;
   // A wait that follows a named date (AUI-565) says its name first: "until Back from the trip (2027-02-16T08:00…)".
-  if (step.type === "time.wait") return `until ${typeof data.date === "string" ? `${data.date} (${String(data.until ?? "?")})` : String(data.until ?? "?")}${typeof data.why === "string" ? ` (${data.why})` : ""}`;
+  // Whose date it is comes first; one that names nobody says so (a snooze is its person's).
+  if (step.type === "time.wait") return `${typeof data.party === "string" ? `${data.party}: ` : ""}until ${typeof data.date === "string" ? `${data.date} (${String(data.until ?? "?")})` : String(data.until ?? "?")}${!data.party && !data.date && !data.snooze ? ", on nobody" : ""}${typeof data.why === "string" ? ` (${data.why})` : ""}`;
   if (step.type === "release" && typeof data.target === "string") return `Ship in ${data.target}${data.kind && data.kind !== "release" ? ` (${String(data.kind)})` : ""}`;
   if (step.type === "pr" && typeof data.ref === "string") return `${data.ref}${typeof data.title === "string" && data.title !== data.ref ? ` ${data.title}` : ""}${data.state ? ` (${String(data.state)})` : ""}`;
   if (step.type === "meeting" && typeof data.event === "string") return `${data.event} at ${String(data.at ?? "?")}`;
