@@ -57,7 +57,7 @@ import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { basename, join, relative, resolve } from "node:path";
 import { signIn, SignedOut } from "../../../packages/cli/src/auth.ts";
-import { fetchMessage, saidLine } from "../../../packages/cli/src/printable.ts";
+import { fetchMessage } from "../../../packages/cli/src/printable.ts";
 import { shellWord } from "../../../packages/cli/src/shell.ts";
 import { DEFAULT_SITE } from "../../../packages/cli/src/site.ts";
 import { MINT_HOST as HOST, MintRefused, MintUnreachable, mintHeaders, signWithMint, type MintSigned } from "../../../packages/cli/dev/mint-client.ts";
@@ -140,26 +140,15 @@ function parse(argv: string[]) {
   return { flags, args };
 }
 
-/**
- * The sign-in's headers for one request: this machine's (DPoP-bound, deviceHeaders), or MINT_TOKEN's as a bearer.
- * A lost renewal leaves the command safe to run again because cloud() waits for these headers before sending it.
- */
+/** The sign-in's headers for one request: this machine's (DPoP-bound, deviceHeaders), or MINT_TOKEN's as a bearer. */
 async function signedIn(method: string, to: string): Promise<Record<string, string>> {
   // An accounts access token from elsewhere (a CI job's), instead of this machine's sign-in.
   try {
     return await mintHeaders(HOST, method, to);
   } catch (e) {
     if (e instanceof SignedOut) die(`Not signed in to Alto. Sign in first: ${mintCommand()} login`, 2);
-    let reason: string;
-    if (e instanceof TypeError && e.message === "fetch failed")
-      reason = saidLine(fetchMessage(e), 100);
-    else if (e instanceof TypeError && e.message === "terminated")
-      reason = "connection closed during the reply";
-    else if (e instanceof DOMException && e.name === "TimeoutError") reason = "timed out";
-    else throw e;
-    die(
-      `Alto didn't answer while renewing your sign-in (${reason}). The command wasn't sent. It's safe to run it again.`,
-    );
+    if (e instanceof MintUnreachable) die(e.message);
+    throw e;
   }
 }
 
@@ -175,7 +164,7 @@ async function cloud(path: string, init: RequestInit, unsure = ""): Promise<any>
   const body = (await res.json().catch(() => null)) as any;
   if (!res.ok) {
     // The cloud can say "Try again" after a change has already gone through.
-    if (body?.message && !brokeOff(res.status, body)) die(body.message);
+    if (body?.message && !(unsure && brokeOff(res.status, body))) die(body.message);
     die(`Alto answered ${res.status}.${res.status >= 500 || res.status === 408 ? unsure : ""}`);
   }
   if (!body) die(`Alto's answer didn't arrive whole.${unsure}`);
