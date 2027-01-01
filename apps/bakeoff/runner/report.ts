@@ -12,6 +12,8 @@ import { cut, plural } from "./stream-parse.ts";
 
 /** How often the output goes to the file while the agent (or Craft Anything) runs. */
 export const FLUSH_MS = 2_000;
+/** With nothing of the output to send (the agent waits on a long build), how long until the file is asked whether someone stopped the run. */
+const ASK_MS = 10_000;
 /** How long a run that is over waits for a file that doesn't answer, to take what is left to send and its end. */
 const END_MS = 2 * 60_000;
 /** One piece of a trace file, in UTF-8 bytes as JSON: a batch of one stays under the cap. */
@@ -111,6 +113,12 @@ async function sendLog(file: Pick<Bakeoff, "call">, id: number, entries: Sent[],
     return { refused: 0 };
   } catch (error) {
     if (!(error instanceof Refused)) throw error;
+    // Ended without this runner (Stop now): the file takes nothing more of the run, so its agent stops too.
+    const going = await file.call<{ run: Run }>("get", { id, include: [] }).then(({ run }) => run.status === "running", (e: unknown) => !(e instanceof Refused));
+    if (!going) {
+      live.get(runDir({ id }))?.("Stopped.");
+      return { refused: entries.length, why: error.message };
+    }
     if (entries.length <= 1) return { refused: entries.length, why: error.message };
     const half = Math.ceil(entries.length / 2);
     // The halves' tickets follow from the whole's, so sent again they are the same calls.
@@ -185,6 +193,8 @@ export function output(file: Pick<Bakeoff, "call">, id: number, redact: (text: s
   let unsure: { chunk: Sent[]; ticket: string } | undefined;
   /** The last send failed for the sign-in, so waiting doesn't help. */
   let signedOut = false;
+  /** When the file last answered a send: it says there whether someone stopped the run. */
+  let heard = Date.now();
   let sending = Promise.resolve();
   const flush = () =>
     (sending = sending.then(async () => {
@@ -192,11 +202,13 @@ export function output(file: Pick<Bakeoff, "call">, id: number, redact: (text: s
       const chunks: { chunk: Sent[]; ticket: string }[] = unsure ? [unsure] : [];
       unsure = undefined;
       for (let i = 0; i < batch.length; i += 100) chunks.push({ chunk: batch.slice(i, i + 100), ticket: randomUUID() });
+      if (!chunks.length && Date.now() - heard >= ASK_MS) chunks.push({ chunk: [], ticket: randomUUID() });
       let lost = 0;
       let why: string | undefined;
       for (const [n, { chunk, ticket }] of chunks.entries()) {
         try {
           const result = await sendLog(file, id, chunk, ticket, model && cut(redact(model), 100));
+          heard = Date.now();
           if (result.refused < chunk.length) model = undefined;
           sent += chunk.length - result.refused;
           lost += result.refused;
