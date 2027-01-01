@@ -115,13 +115,22 @@ export function bareSecond(happened: readonly Happened[] | undefined): Happened 
   const had = since.some((h) => h.what === "over");
   return moves < 0 || call.n === 1 || call.invited || call.requested || call.booked || had ? undefined : happened![moves];
 }
+/**
+ * What takes the move to the second call back, once the invite that brought them there, asked for at `asked`, is off: they
+ * are at the first still, and what was told meanwhile was about the second. Nothing where something of the second stands
+ * since, or where a person put them at it, before the invite or since. It moves no stage.
+ */
+export function movedBack(c: Pick<Candidate, "stage" | "stageAt" | "happened">, asked: number, now: number): Happened[] {
+  const put = c.stage === "interviewing" && Date.parse(c.stageAt) > asked;
+  return !put && Date.parse(bareSecond(c.happened)?.at ?? "") === asked ? [{ at: new Date(Math.max(now, asked + 1)).toISOString(), what: "first" }] : [];
+}
 /** The round they came to last, when that was the second: an invite from before it was to the first. */
 const secondSince = (happened: readonly Happened[] | undefined) => {
   const last = happened?.findLast((h) => h.what === "first" || h.what === "second");
   return last?.what === "second" ? last.at : undefined;
 };
-const PAST_SCREENING: ReadonlySet<Happened["what"]> = new Set(["first", "second", "invited", "requested", "booked", "over"]);
-/** Whether it can only happen with somebody who is past screening. */
+const PAST_SCREENING: ReadonlySet<Happened["what"]> = new Set(["second", "invited", "requested", "booked", "over"]);
+/** Whether it can only happen with somebody who is past screening. Back at the first call says no more than that they are not at the second: it moves nobody. */
 const pastScreening = (h: Happened) => PAST_SCREENING.has(h.what);
 
 /**
@@ -141,7 +150,7 @@ export function afterIt(c: Pick<Candidate, "stage" | "stageAt" | "interview" | "
     }
   });
   const second = secondSince(happened);
-  if (second && interview && Date.parse(second) >= Date.parse(interview.at)) interview = undefined;
+  if (second && interview && Date.parse(second) > Date.parse(interview.at)) interview = undefined;
   return { stage, stageAt, interview, happened };
 }
 

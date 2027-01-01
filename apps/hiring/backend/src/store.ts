@@ -25,7 +25,7 @@ import {
   type HiringStage,
 } from "../../shared/hiring";
 import type { HiringGithub } from "../../shared/github";
-import { afterIt, afterMove, bareSecond, notAhead, spotOf, type Happened, type Spot } from "../../shared/progress";
+import { afterIt, afterMove, movedBack, notAhead, spotOf, withHappened, type Happened, type Spot } from "../../shared/progress";
 
 type Query = (query: string, ...bindings: unknown[]) => Record<string, unknown>[];
 
@@ -431,11 +431,11 @@ export class Store {
     return this.#save({ ...rest, ...stopFor({ interview: c.interview }, stopAt), refused: without(c.refused, "reject", "invite"), rejection: { requestedAt: new Date().toISOString() } });
   }
 
-  /** An invite that was asked for and isn't in the Outbox is off. Its words stay. Where it brought them to the second call, and nothing of that call stands since, they are at the first still, as of right after that move: where a person put them since stays. */
+  /** An invite that was asked for and isn't in the Outbox is off, and the move to the second call that came with it (movedBack). Its words stay. */
   #uninvited({ inviteAsked, ...c }: Candidate): Candidate {
     if (!inviteAsked) return c;
-    const is = { ...c, ...keepWords(inviteAsked) };
-    return bareSecond(c.happened)?.at === inviteAsked.at ? this.#with(is, [{ at: new Date(Date.parse(inviteAsked.at) + 1).toISOString(), what: "first" }], "agent") : is;
+    const back = movedBack(c, Date.parse(inviteAsked.at), Date.now());
+    return { ...c, ...keepWords(inviteAsked), ...(back.length && { happened: withHappened(c.happened, back) }) };
   }
   /** The person's newest word counts, here and in askReject: what they asked for before, and isn't in the Outbox yet, is off. An invite's words stay. */
   /** `standard`: the file's own words, which the person said yes to by asking for them. */
