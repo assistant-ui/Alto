@@ -31,6 +31,9 @@ import { Start } from "./start-page";
 /** Past this many characters the code shows in ink alone: coloring that much holds the page up. */
 const MAX_COLORED = 100_000;
 
+/** The toast for a newer version that couldn't be read. The others are numbered by the time. */
+const OLDER = 0;
+
 // --- A file: one artifact
 
 function OneArtifact({ worker }: { worker: LiveWorker }) {
@@ -44,6 +47,9 @@ function OneArtifact({ worker }: { worker: LiveWorker }) {
   const sending = useRef(false);
   const artifact = state?.artifact ?? undefined;
   const page = useHtml(worker, artifact?.version, !!artifact);
+  // The one before stays up when a newer one can't be read: said, so it isn't taken for the newest.
+  const older = page.html !== undefined && page.failedAt === artifact?.version && page.version !== artifact?.version ? page.failedAt : undefined;
+  const [dismissed, setDismissed] = useState<string>();
   // The file is named as its artifact is titled, also when an agent gives it another title. Alto takes that as the app's
   // word: a name the person gave the file stands, wherever they gave it and whatever the artifact is titled since.
   const title = artifact?.title;
@@ -129,7 +135,12 @@ function OneArtifact({ worker }: { worker: LiveWorker }) {
         )}
       </Panels>
       <NewArtifact making={making} onClose={() => setMaking(undefined)} onMake={make} />
-      <Toasts connection={connection} canEdit={canEdit} toasts={toasts} onClose={(id) => setToasts((all) => all.filter((t) => t.id !== id))} />
+      <Toasts
+        connection={connection}
+        canEdit={canEdit}
+        toasts={older && older !== dismissed ? [...toasts, { id: OLDER, text: "Couldn't read the newest version: this is an earlier one.", detail: page.failed, problem: true, action: { label: "Try again", run: page.retry, stays: true } }] : toasts}
+        onClose={(id) => (id === OLDER ? setDismissed(older) : setToasts((all) => all.filter((t) => t.id !== id)))}
+      />
     </>
   );
 }
