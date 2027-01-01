@@ -6,7 +6,7 @@ import "./table.css";
 import { ArrowDown01Icon, ArrowUp01Icon } from "@hugeicons/core-free-icons";
 import { Icon, IconButton } from "alto-ui/kit";
 import { CopyButton } from "alto-ui/kit/copy-button";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { flushSync } from "react-dom";
 import { extensionOf } from "alto-ui/file-kinds";
 import { encodingOf, wordsOf } from "alto-ui/file-text";
@@ -21,6 +21,8 @@ const ROW = 32;
 const MOST = 100 * 1024 * 1024;
 /** The rows drawn for paper, at most: Alto prints a page up to 100,000 px high, which holds this many with the names and what says there are more. */
 const PRINTED = 3100;
+/** As small as a column is drawn on paper, of its size on the screen: the 13 px letters at 8 px, 6 pt. */
+const SMALLEST = 8 / 13;
 
 /** The rows of a table's text. Quoted cells may hold the separator, line breaks and doubled quotes. Between tabs, a quote that isn't around a whole cell is a letter of it. */
 export function parse(text: string, by: string): string[][] {
@@ -191,7 +193,11 @@ export default function Table(props: ViewerProps) {
 
   const from = paper ? 0 : Math.max(0, Math.floor(view.top / ROW) - 10);
   const to = Math.min(body.length, paper ? PRINTED : Math.ceil((view.top + view.height) / ROW) + 10);
-  const grid = { gridTemplateColumns: columns.map((c) => `${c.width}px`).join(" ") };
+  // --px is a screen pixel, but on paper too narrow for the columns, where it is smaller (table.css).
+  const grid = { gridTemplateColumns: columns.map((c) => `calc(${c.width} * var(--px, 1px))`).join(" ") };
+  /** Where each column ends, with the 8 px at both sides of a row. */
+  let end = 16;
+  const ends = columns.map((c) => (end += c.width));
   const value = picked && (picked.row[picked.column] ?? "");
   /** Puts the chosen cell away. What was pressed for it may go with it, so the table takes the focus. */
   const close = () => {
@@ -223,12 +229,28 @@ export default function Table(props: ViewerProps) {
   });
   return (
     <div className="table">
-      <main ref={scroller} className="table-scroll" tabIndex={0} role="table" aria-label={name} aria-rowcount={body.length + 1} aria-colcount={columns.length} aria-keyshortcuts="Enter">
+      <main ref={scroller} className="table-scroll" tabIndex={0} role="table" aria-label={name} aria-rowcount={body.length + 1} aria-colcount={columns.length} aria-keyshortcuts="Enter" style={{ "--wide": ends.at(-1) } as CSSProperties}>
         {/* Above the rows: the table's last child is them (onCopy), and an end that Alto cuts off doesn't take it. */}
         {paper && body.length > PRINTED && (
           <p className="table-cut">
             Only the first {PRINTED.toLocaleString()} of {body.length.toLocaleString()} rows are printed. Download the file for the rest.
           </p>
+        )}
+        {/* The paper's width isn't known here, so the stylesheet counts the columns that don't fit it at their smallest. The narrower the paper, the later the rule that says so. */}
+        {paper && (
+          <>
+            <p className="table-cut is-wide" />
+            <style>
+              {ends
+                .map((end, i) => {
+                  const lost = columns.length - i;
+                  const which = lost === 1 ? "The last column doesn't" : `The last ${lost} of ${columns.length} columns don't`;
+                  return `@media print and (max-width: ${(end - 8) * SMALLEST}px) { .table-cut.is-wide { display: block } .table-cut.is-wide::after { content: "${which} fit. Download the file for the rest." } }`;
+                })
+                .reverse()
+                .join("\n")}
+            </style>
+          </>
         )}
         <div className="table-head" role="row" style={grid}>
           {columns.map((c, i) => {

@@ -89,6 +89,10 @@
 .table-cut {
   padding: 6px 18px;
 }
+/* Shown by the rules table.tsx writes for the columns that don't fit. */
+.table-cut.is-wide {
+  display: none;
+}
 @media print {
   /* As high as the rows drawn, not as all there are. */
   .table-scroll > [role="rowgroup"] {
@@ -96,5 +100,20 @@
   }
   .table-row {
     break-inside: avoid;
+  }
+  /* A table wider than the sheet is drawn as narrow as it, down to SMALLEST (table.tsx). Rows stay as high: Alto's page is as high as on the screen. */
+  .table-scroll {
+    --px: clamp(8px / 13, 100vw / var(--wide), 1px);
+    /* Outside Alto a browser would shrink the page for what is still past its edge, and the count of columns lost would be wrong. */
+    overflow-x: clip !important;
+  }
+  .table-head,
+  .table-row {
+    padding-inline: calc(8 * var(--px));
+    font-size: calc(13 * var(--px));
+  }
+  .table-head button,
+  .table-row > div {
+    padding-inline: calc(10 * var(--px));
   }
 }
