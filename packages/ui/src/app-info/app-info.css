@@ -420,6 +420,8 @@
   max-width: 100%;
   height: 28px;
   padding: 0 10px;
+}
+.about dd > .outline-btn:not([aria-disabled="true"]) {
   color: var(--ink);
 }
 .about dd > .outline-btn > span {
