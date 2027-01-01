@@ -242,10 +242,13 @@ export function snap(box: Box, others: Box[], { near, grid, guides }: { near: nu
   return { dx: along("x"), dy: along("y"), lines };
 }
 
-/** Items that are picked and moved as one: a group, or an item by itself. */
+/** Items that are picked and moved as one: a group, or an item by itself. A line joined at both ends is none: it goes with what it is joined to. */
 function units(items: Item[], byId: ById): { items: Item[]; box: Box }[] {
   const by = new Map<string, Item[]>();
-  for (const item of items) by.set(item.group ?? item.id, [...(by.get(item.group ?? item.id) ?? []), item]);
+  for (const item of items) {
+    if (item.kind === "line" && joined(item.from, byId) && joined(item.to, byId)) continue;
+    by.set(item.group ?? item.id, [...(by.get(item.group ?? item.id) ?? []), item]);
+  }
   return [...by.values()].map((unit) => ({ items: unit, box: union(unit.map((i) => boundsOf(i, byId))) }));
 }
 
