@@ -8,6 +8,9 @@ Versions below 0.0.1 (0.0.50 and down) were published as `@assistant-ui/appos`, 
 
 ## Unreleased
 
+- In Firefox, a save that an app sends with `alto.backend.fetch` or `liveWorker.fetch` as its page is hidden (`visibilitychange`)
+  arrives when that is because the tab closes. Firefox says so before `pagehide`, and such a save was lost. Your app needs
+  a new build for this.
 - A file that an app reaches only through `alto.backend.connect` counts as opened in Alto once the socket opens, as it
   does after a successful `alto.backend.fetch`. Before, Alto could cover the page of such a file when the file was gone;
   now your app's own words for a lost connection are what show. Your app needs a new build for this.

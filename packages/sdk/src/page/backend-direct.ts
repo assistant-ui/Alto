@@ -1,5 +1,5 @@
 import { parentOrigin } from "./parent-origin.ts";
-import { askBroker, callTarget, backendUrlAt, DbatError, directHeaders, directHost, withConnect, type BrokerInfo, type CallTarget, type DirectBackend } from "./dbat.ts";
+import { askBroker, callTarget, backendUrlAt, DbatError, directHeaders, directHost, refusedFor, withConnect, type BrokerInfo, type CallTarget, type DirectBackend } from "./dbat.ts";
 import { hostOrigin } from "../../../protocol/src/file-host.ts";
 import { withKeepalive } from "../../../protocol/src/keepalive.ts";
 import { CloudError } from "./cloud-error.ts";
@@ -7,6 +7,8 @@ import { originProof, PERSON_MS, ask } from "./shell-ask.ts";
 import { type Hello, getHello } from "./hello.ts";
 import { liveWorkerPathOf, explain } from "./sheets.ts";
 import { reportError } from "./report-error.ts";
+import { fetchUntil } from "./own-signal.ts";
+import { appAnswer } from "./answer.ts";
 
 /**
  * What this frame keeps per host its own calls reach (by CallTarget.to: a file, "server" or "site"): where that host's
@@ -94,17 +96,26 @@ export async function directBackend(h: Hello, path: string): Promise<DirectBacke
 /**
  * Sends to the backend path `path` as the page goes, with the token it has. Where it can't for certain, `asEver` sends it
  * as any other call: it has no token that is still good, never heard which build that host runs (asking for either takes
- * time the page hasn't got), or `body` has no room beside what is still on its way (withKeepalive).
+ * time the page hasn't got), or `body` has no room beside what is still on its way (withKeepalive). Also where the host
+ * refused that token or build and the page is still there to hear it, as one that was only hidden is.
  */
-export function lastCall(path: string, { method, headers, body }: { method: string; headers: Headers; body?: string }, asEver: () => Promise<Response>): Promise<Response> {
+export function lastCall(path: string, { method, headers, body, signal }: { method: string; headers: Headers; body?: string; signal?: AbortSignal | null }, asEver: () => Promise<Response>): Promise<Response> {
   const id = /^\/actor\/([^/?#]+)/.exec(path)?.[1];
   const st = id === undefined ? undefined : targets.get(decodeURIComponent(id));
   const url = st?.last && backendUrlAt(st.last.host, path);
   // `until` is a minute before it runs out, for calls that wait; one that goes now has that minute too. The cloud refuses
   // a call that doesn't name its build.
   if (!url || !st.hash || !st.kept || st.kept.until + 60_000 <= Date.now()) return asEver();
-  const own = directHeaders(st.last!, headers, st.kept.token, st.hash);
-  return withKeepalive(body ?? "", (keepalive) => (keepalive ? fetch(url, { method, headers: own, body, keepalive, mode: "cors", credentials: "omit", cache: "no-store", redirect: "error" }) : asEver()));
+  const { token } = st.kept;
+  const own = directHeaders(st.last!, headers, token, st.hash);
+  return withKeepalive(body ?? "", async (keepalive) => {
+    if (!keepalive) return asEver();
+    const res = await fetchUntil(url, { method, headers: own, body, keepalive, mode: "cors", credentials: "omit", cache: "no-store", redirect: "error" }, signal);
+    const why = await refusedFor(res);
+    // Not sent again with the token the host just refused.
+    if (why === "token" && st.kept?.token === token) st.kept = undefined;
+    return why ? asEver() : appAnswer(res);
+  });
 }
 
 /**

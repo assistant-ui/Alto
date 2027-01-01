@@ -114,7 +114,7 @@ export const backend = {
     // A page that goes has no time to wait for anything, and the browser drops what it sends (WebKit, when it goes to
     // another): sent so that it outlives the page, once, or as ever where it can't be.
     const last = leaving.now && !req && method !== "GET" && (init.body == null || typeof init.body === "string") && !controlCall(path, method);
-    return last ? lastCall(path, { method, headers, ...(init.body != null && { body: init.body as string }) }, asEver) : asEver();
+    return last ? lastCall(path, { method, headers, signal, ...(init.body != null && { body: init.body as string }) }, asEver) : asEver();
   },
 
   /**
