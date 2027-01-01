@@ -15,11 +15,8 @@ export const unmarked = (text: string): string => {
 
 /** The inbox's Triage: the conversation that is no task's. */
 export const INBOX = "INBOX";
-/**
- * Whether a typed key names Triage: TRIAGE, or INBOX, its key on the inbox. `prefixes`: the inboxes it could name
- * instead (`--board`); one made with the prefix TRIAGE before Triage had its name stays reachable by it.
- */
-export const isTriage = (key: string, prefixes: readonly string[] = []) => ["TRIAGE", INBOX].includes(key.toUpperCase()) && !prefixes.includes(key.toUpperCase());
+/** Whether a typed key names Triage: TRIAGE, or INBOX, its key on the inbox. */
+export const isTriage = (key: string) => ["TRIAGE", INBOX].includes(key.toUpperCase());
 
 /** The messages of a conversation that an agent was given by reading it: people's own, the newest 300 (older ones were answered long ago). */
 export const givenIds = (messages: readonly Message[]): string[] => messages.flatMap((m) => (m.by === "board" || m.by.agent || !/^[A-Za-z0-9_-]{1,100}$/.test(m.id) ? [] : [m.id])).slice(-300).reverse();

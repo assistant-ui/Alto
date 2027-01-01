@@ -322,13 +322,20 @@ async function relayUp(asked: unknown, from: string, root: McpFile, meta: Record
   }
 }
 
+/** What a command may call the root, as the tool that lists its files says (`alto/root`). */
+function namesOf(lister: Tool | undefined): string[] {
+  const names = lister?._meta?.["alto/root"];
+  return Array.isArray(names) ? names.filter((n): n is string => typeof n === "string") : [];
+}
+/** The same from the list last kept, however old, without asking the root: none kept, none. */
+export const keptRootNames = (endpoint: string): string[] => namesOf((readJson<{ tools?: Tool[] }>(cacheFile(endpoint), {}).tools ?? []).find((t) => typeof t._meta?.["alto/files"] === "string"));
+
 /** The files the root lists (its `alto/files` tool), kept as its tools are; with the flag that names one, and what names the root. */
 async function partsOf(root: McpFile, tools: Tool[], o: SpanOptions, fresh = false): Promise<{ parts: Span["parts"]; flag?: string; names: string[]; error?: string } | undefined> {
   const lister = tools.find((t) => typeof t._meta?.["alto/files"] === "string");
   if (!lister) return undefined;
   const flag = lister._meta!["alto/files"] as string;
-  const own = lister._meta!["alto/root"];
-  const names = Array.isArray(own) ? own.filter((n): n is string => typeof n === "string") : [];
+  const names = namesOf(lister);
   const file = cacheFile(`${root.endpoint}#files`);
   const kept: { at?: number; files?: { name: string; url: string }[] } = fresh ? {} : readJson(file, {});
   // Kept a while, but never an empty list: a root that lists none yet may list some any moment.

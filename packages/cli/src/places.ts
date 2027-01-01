@@ -10,16 +10,27 @@ import { NONE, attached, sameBoardUrl, type Attached } from "./boards.ts";
 import { Refused, refusedByCaller, type OnWait } from "./client.ts";
 import { identityOf } from "./identity.ts";
 import { causeMessage } from "./printable.ts";
-import { isTriage } from "./text.ts";
-import { TRIAGE_LANE } from "./triage.ts";
+import { keptRootNames } from "./mcp/app.ts";
+import { INBOX } from "./text.ts";
+import { TRIAGE_LANE, personalTriage } from "./triage.ts";
 import { isUpdateRequired } from "./update.ts";
 
 export const NO_WORKSPACE = `No workspace of yours is attached here. Run: ${cmd("workspace")} attach <url>   (its URL, from the Inbox page's Your workspace)`;
 
+/**
+ * Whether `--board <name>` names the workspace and no inbox here (`prefixes`): TRIAGE, INBOX, or another name its server
+ * gives it (`alto/root`). That list is read as last kept, so a stream starts while the workspace is away.
+ */
+export function namesWorkspace(name: string, prefixes: readonly string[]): boolean {
+  const upper = name.toUpperCase();
+  const workspace = personalTriage();
+  return !prefixes.includes(upper) && ["TRIAGE", INBOX, ...(workspace ? keptRootNames(`${workspace.url.replace(/\/+$/, "")}/mcp`) : [])].some((n) => n.toUpperCase() === upper);
+}
+
 /** The places to ask, in order, for `--board` (or none): the workspace as `own`, each inbox as `asBoard` makes it. */
 function placesFor<P>(wanted: string | undefined, boards: Attached[], own: P | undefined, asBoard: (board: Attached) => P): P[] {
   const upper = wanted?.toUpperCase();
-  if (upper && isTriage(upper, boards.map((b) => b.prefix))) {
+  if (upper && namesWorkspace(upper, boards.map((b) => b.prefix))) {
     if (!own) throw new Usage(NO_WORKSPACE);
     return [own];
   }
@@ -66,7 +77,7 @@ export async function placesNamed<P>(onWait: OnWait, wanted: string | undefined,
   const prefix = wanted?.toUpperCase();
   if (prefix === "TRIAGE") return placesFor(prefix, [], own, asBoard);
   // A prefix attached here already names one destination, even when the workspace is down.
-  const more = prefix && own && !isTriage(prefix) && !boards.some((b) => b.prefix === prefix) ? await linked(prefix) : [];
+  const more = prefix && own && !namesWorkspace(prefix, []) && !boards.some((b) => b.prefix === prefix) ? await linked(prefix) : [];
   return placesFor(prefix, [...boards, ...more], own, asBoard);
 }
 

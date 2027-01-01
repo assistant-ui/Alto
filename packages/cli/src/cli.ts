@@ -29,7 +29,7 @@ import { TRIAGE_LANE, triageClient, personalTriage, savePersonalTriage } from ".
 import { WorkspaceClient, actorOfUrl, findWorkspace, workspaceText, type WorkspaceInfo } from "./workspace.ts";
 import { SESSION_ID, STAYS_IN_SESSION, sessionText, severalOpen, type OpenSession, type Session, type SessionMessage, type SessionView } from "./session.ts";
 import { findAttachment } from "./attachment.ts";
-import { NO_WORKSPACE, said } from "./places.ts";
+import { NO_WORKSPACE, namesWorkspace, said } from "./places.ts";
 import { readSecret, redact, redactedText } from "./redact.ts";
 import { TASK_KEY_PATTERN, type Agent, type Conversation, type DocumentResponse, type LogEntry, type Message, type Step, type Task } from "./protocol.ts";
 import { DEFAULT_ROUTING, ROUTING_TEMPLATES } from "./routing.ts";
@@ -1467,7 +1467,7 @@ async function run(command: string, args: Args, io: Out, argv: string[]): Promis
     case "monitor":
     case "stream": {
       // --board TRIAGE: your workspace's lane alone, as a program that keeps its position follows it.
-      const ownLane = isTriage(flag(args, "board") ?? "", Object.keys(boards()));
+      const ownLane = namesWorkspace(flag(args, "board") ?? "", Object.keys(boards()));
       const from = flag(args, "from");
       if (from !== undefined && from !== "now" && !/^\d+$/.test(from)) throw new Usage("--from is a seq or \"now\".");
       // The agent's own stream (the plugin's monitor, started with the session): what is attached here as it changes, so

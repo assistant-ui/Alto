@@ -81,7 +81,7 @@ The workspace and its inboxes can't count on reaching each other, and the CLI re
 
 **From an inbox to the workspace, before a call is done** (`alto/first`). Each call to one inbox carries `_meta["alto/first"]: "ask"` where there is a workspace to ask. An inbox that needs its word does nothing and answers an error with `_meta["alto/first"]: "<tool>"`. The CLI calls that tool with `{ from, tool, args }`: the inbox's prefix and the call as it was typed, never anything the inbox said. The tool refuses, which is then the command's answer, or answers `structuredContent.args`, the arguments to change. The CLI makes the call again with them and `_meta["alto/first"]: "asked"`, and the inbox does it. This is how `--until <named date>` gets its time (`dates.time`), `add --message` quotes a session's message (`session.cited`), and an agent's ending is refused where its work moved to another inbox (`ending.moved`). The inbox's side is `apps/inbox/src/statewire/first.ts`.
 
-`_meta["alto/root"]` on the tool that lists the inboxes (`boards`) has the names `--board` takes for the workspace itself.
+`_meta["alto/root"]` on the tool that lists the inboxes (`boards`) has the names `--board` takes for the workspace itself. The CLI's own commands (`attachment get`, `redact`, `stream`) read them as last kept, without asking, and take TRIAGE and INBOX whatever is kept.
 
 ## Events lane (SSE)
 
