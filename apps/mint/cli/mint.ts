@@ -69,6 +69,11 @@ import { brokeOff } from "../../../packages/protocol/src/cloud-answer.ts";
 // @ts-expect-error: plain JS, no types
 import { crashText, logFailure } from "../../../packages/cli/bin/failure-log.js";
 
+process.stdout.on("error", (e: NodeJS.ErrnoException) => {
+  if (e.code === "EPIPE" || e.code === "ENOTCONN") process.exit(0);
+  throw e;
+});
+
 const USAGE = `usage:
   mint login                         sign in to Alto
   mint store [<name>]                your store; with a name, make it
