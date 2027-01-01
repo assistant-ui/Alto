@@ -28,6 +28,7 @@ import { Boundary } from "alto-ui/boundary";
 import { showMarks } from "alto-ui/hidden-marks";
 import { onNoRoom } from "alto-ui/kept";
 import { named } from "alto-ui/named";
+import { onPageBack } from "alto-ui/on-page-away";
 import { movedUnder, saveStaged, slot, togetherSoon } from "./changes";
 import { CommitBar } from "./commit-bar";
 import { head } from "./committed";
@@ -69,7 +70,7 @@ function Forge() {
         {full && <NoRoom {...(JSON.parse(full) as NonNullable<ReturnType<typeof onlyHere>>)} />}
       </div>
       {v.bar && (
-        <Boundary key={v.bar.n}>
+        <Boundary key={v.bar.n} of={v.bar}>
           <CommitBar items={v.bar.items} />
         </Boundary>
       )}
@@ -153,9 +154,9 @@ channel.addEventListener("message", async (e: MessageEvent<{ type: string; id: s
 });
 
 // Back to a repository on the server: git pushes and other people may have moved it.
-document.addEventListener("visibilitychange", () => {
-  if (document.visibilityState === "visible" && view === "repos") return void render();
-  if (document.visibilityState !== "visible" || !server) return;
+onPageBack(() => {
+  if (view === "repos") return void render();
+  if (!server) return;
   server.reset();
   togetherSoon();
   void (async () => {
