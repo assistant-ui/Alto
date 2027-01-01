@@ -211,8 +211,8 @@ export function useBrowseVisit({
   const page = { at: Math.min(leaf, pages - 1), of: pages, size };
   /** The page of the list that comes with a visit: it isn't the first one of another place or search. */
   const cameWith = useRef<number>(undefined);
-  // Another place, search or view starts where what is selected is, or on the page it was left on, else the first, which another
-  // order or filter always does. What is newly selected is gone to, once it is listed: not one that stays selected as others are let go.
+  // Returning to a list restores its page. Changing the order or filter by hand starts on the first page.
+  // What is newly selected is gone to, once it is listed: not one that stays selected as others are let go.
   const paged = { at: JSON.stringify([here, query, size, view]), by: JSON.stringify([order, filter]), seen: markedIds };
   const wasOn = useRef(paged);
   useLayoutEffect(() => {
@@ -220,7 +220,7 @@ export function useBrowseVisit({
     const i = selected ? entries.findIndex((e) => e.id === selected) : -1;
     if (cameWith.current !== undefined) setLeaf(cameWith.current);
     else if (paged.at !== at) setLeaf(i < 0 ? startsOn.current : Math.floor(i / size));
-    else if (paged.by !== by) setLeaf(0);
+    else if (paged.by !== by) setLeaf(startsOn.current);
     else if (i >= 0 && !seen.has(selected)) setLeaf(Math.floor(i / size));
     cameWith.current = undefined;
     if (paged.at !== at || paged.by !== by) startsOn.current = 0;

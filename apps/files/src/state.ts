@@ -211,6 +211,18 @@ async function moveFile(f: IndexedFile) {
   if (to !== null && (isDraft(f) || to !== (f.folder ?? ""))) await run(() => alto.files.move(f.key, to, { from: f.title }), `Couldn't move ${f.title}`);
 }
 
+/** A deleted row can still take another press until the list is read again. */
+const deleting = new Set<string>();
+async function deleteOnce(id: string, work: () => Promise<void>) {
+  if (deleting.has(id)) return;
+  deleting.add(id);
+  try {
+    await work();
+  } finally {
+    deleting.delete(id);
+  }
+}
+
 /** Deletes a file. Alto asks first, saying what Delete does to it (Trash, for good, or only off this view); a no changes nothing. */
 async function deleteFile(f: IndexedFile) {
   try {
@@ -272,7 +284,7 @@ export function fileItems(f: IndexedFile): Item[] {
     {
       label: "Delete…",
       danger: true,
-      run: () => void deleteFile(f),
+      run: () => void deleteOnce(`file:${f.key}`, () => deleteFile(f)),
     },
   ];
 }
@@ -297,7 +309,7 @@ export function folderItems(host: string, d: IndexedFolder): Item[] {
     {
       label: "Delete",
       danger: true,
-      run: () => void run(() => alto.files.folders.delete(host, d.id), `Couldn't delete ${d.name}`),
+      run: () => void deleteOnce(`folder:${host}:${d.id}`, () => run(() => alto.files.folders.delete(host, d.id), `Couldn't delete ${d.name}`)),
     },
   ];
 }

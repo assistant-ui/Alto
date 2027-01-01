@@ -78,7 +78,13 @@ export function useBrowseActions({
   /** `run` for what goes (`goingOut`): each counts as going until the lists are read again, or it couldn't go. */
   const runOut = (ids: string[], work: () => Promise<unknown>, failing: string) => {
     for (const id of ids) goingOut.add(id);
-    const over = () => ids.forEach((id) => goingOut.delete(id));
+    let cleared = false;
+    const over = () => {
+      // After a failure, a retry may own these ids by the time the reload ends.
+      if (cleared) return;
+      cleared = true;
+      for (const id of ids) goingOut.delete(id);
+    };
     return run(() => work().catch((e: unknown) => (over(), Promise.reject(e))), failing).finally(over);
   };
 
