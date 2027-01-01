@@ -1,10 +1,10 @@
 // What the cloud's Tail (entrypoints.ts) logs about one invocation of app code, beside its console output: an
-// `app-invocation` line for one that ran out of CPU or memory, threw (except an event stream whose reader went away,
-// readerGone), or used half its CPU limit or more, so a CPU problem is one query by app and route.
+// `app-invocation` line for one that ran out of CPU or memory, threw, or used half its CPU limit or more.
+// A look that ended an unused app and a stream whose reader went away (readerGone) are expected exceptions.
 // A schedule's delivery gets an `app-schedule` line from much less on (scheduleLine).
 // This file alone decides which invocations get those lines: the Tail logs whatever the two return.
 
-import { CONNECTION_LOST, OBJECT_GONE } from "./runner-reset";
+import { CONNECTION_LOST, FACET_RESTARTED, OBJECT_GONE } from "./runner-reset";
 
 /** The parts of a Workers trace item this reads. */
 export interface TracedInvocation {
@@ -53,7 +53,10 @@ export function routeOf(event: unknown): string | undefined {
  * using half its CPU limit or more.
  */
 export function invocationLine(e: TracedInvocation & { exceptions?: { message?: string }[] }, cpuLimitMs: number) {
-  const outcomeLogged = e.outcome !== undefined && LOGGED_OUTCOMES.has(e.outcome) && !readerGone(e);
+  // Ending an unused facet can mark the look that just answered as an exception.
+  const ended = e.outcome === "exception" && routeOf(e.event) === "rpc __altoCloseExpired" &&
+    !e.exceptions?.some(({ message }) => !message?.includes(FACET_RESTARTED) && !message?.includes(OBJECT_GONE));
+  const outcomeLogged = e.outcome !== undefined && LOGGED_OUTCOMES.has(e.outcome) && !readerGone(e) && !ended;
   const logged = outcomeLogged || (e.cpuTime ?? 0) >= cpuLimitMs / 2;
   if (!logged) return undefined;
   return { outcome: e.outcome, cpuMs: e.cpuTime, wallMs: e.wallTime, route: routeOf(e.event) };
