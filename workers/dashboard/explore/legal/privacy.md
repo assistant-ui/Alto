@@ -87,7 +87,7 @@ An app can send what it reads to its own servers or to others. App info shows wh
 
 ## Google data
 
-Alto's Mail and Calendar apps can read your Gmail and your main Google Calendar, if you connect them. Access is read-only: they can't send, change or delete anything.
+Alto's Mail and Calendar apps can read your Gmail and your main Google Calendar, if you connect them. Mail only reads. Calendar only reads too, until you let it change an account's events; then it changes them only when you press for it.
 
 - **What is used:** your messages and labels, or your events, and your Google email address. They are used only to show you your mail and calendar, and to search them.
 - **What is stored:** Google's access tokens, encrypted, in your Mail or Calendar file. Mail also keeps up to 500 messages and 40 lists you opened, encrypted, so they open fast and offline. Some of it is kept in your browser as well. Calendar doesn't keep your events on our servers.
