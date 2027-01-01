@@ -15,6 +15,8 @@ export interface DocEditableProps {
   readOnly?: boolean;
   /** Accessible name, for an element with no role of its own such as a table cell's text. Leave it out on a heading or paragraph. */
   label?: string;
+  /** Names it among the page's fields, so its Undo goes on in the element drawn in its place. */
+  name?: string;
   /** Class names for the element. */
   className?: string;
   /** Called on a key press, before the browser acts on it. */
@@ -38,6 +40,7 @@ const WORDS = {
   read: wordsIn,
   caret: (el: HTMLElement) => caretIn(el)?.[1] ?? wordsIn(el).length,
   editable: (el: HTMLElement) => el.isContentEditable,
+  again: (el: HTMLElement) => (el.dataset.name ? document.querySelector<HTMLElement>(`[data-name="${el.dataset.name}"]`) : null),
   write(el: HTMLElement, text: string, caret: number) {
     putWords(el, text);
     window.getSelection()?.collapse(el.firstChild ?? el, el.firstChild ? caret : 0);
@@ -74,7 +77,7 @@ export function caretIn(el: HTMLElement): [number, number] | null {
 
 /** A plain-text `contentEditable` element owned by a parent: it reports its text on input, and only writes to the DOM
     when the value it is given differs from what is there, so the caret stays put while typing. */
-export function DocEditable({ as = 'div', value, onChange, placeholder, readOnly, label, className, onKeyDown, onFocus, onBlur, innerRef }: DocEditableProps) {
+export function DocEditable({ as = 'div', value, onChange, placeholder, readOnly, label, name, className, onKeyDown, onFocus, onBlur, innerRef }: DocEditableProps) {
   const ref = useRef<HTMLElement | null>(null);
 
   /* What the element shows: `value`, but for a word being composed, when what someone else writes waits. */
@@ -129,6 +132,7 @@ export function DocEditable({ as = 'div', value, onChange, placeholder, readOnly
     suppressContentEditableWarning: true,
     'aria-label': label,
     'aria-placeholder': placeholder,
+    'data-name': name,
     'data-placeholder': placeholder,
     'data-empty': value === '' ? '' : undefined,
     spellCheck: true,

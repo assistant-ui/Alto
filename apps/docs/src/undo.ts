@@ -1,35 +1,34 @@
 import { MARKS, type Block, type Doc, type Edit } from "../shared/doc";
 import { deletedLines, type Restore } from "alto-ui/table-ids";
 
-export type Step = { list: Block[]; under: EventTarget } | { block: Block; above: string[] } | { id: string; restore: Restore } | { was: Block; is: Block; line?: string } | { swapped: [string, string] };
+export type Step = { list: Block[] } | { block: Block; above: string[] } | { id: string; restore: Restore } | { was: Block; is: Block; line?: string } | { swapped: [string, string] };
 
 /** What a block is besides its words. */
-const look = (b: Block) => JSON.stringify([b.type, !!b.checked, MARKS.filter((mark) => b.marks?.includes(mark))]);
+const look = (b?: Block) => b && JSON.stringify([b.type, !!b.checked, MARKS.filter((mark) => b.marks?.includes(mark))]);
 
-/** Consecutive deletes, moves, ticks, "/" picks and changes of kind or style go back one at a time. Any other edit ends the run. */
-export function afterEdit(steps: Step[], blocks: Block[], edit: Edit): Step[] {
-  const previous = steps[0] && "list" in steps[0] ? [] : steps;
+/** What Undo takes back of an edit made in `blocks`: a delete, a move, a tick, a "/" pick or a change of kind or style. Typing has its own steps (alto-ui/own-undo). */
+export function stepOf(blocks: Block[], edit: Edit): Step | undefined {
   const removed = edit.remove?.[0];
   if (removed) {
     const i = blocks.findIndex((b) => b.id === removed);
-    if (blocks[i]) return [...previous, { block: blocks[i], above: blocks.slice(0, i).map((b) => b.id) }];
+    if (blocks[i]) return { block: blocks[i], above: blocks.slice(0, i).map((b) => b.id) };
   }
   const put = edit.put?.[0];
   // A move is two neighbors changing places: diff places the one that was first after the other.
   const placed = edit.place?.[0];
   if (placed?.after && !put) {
     const i = blocks.findIndex((b) => b.id === placed.id);
-    if (blocks[i + 1]?.id === placed.after) return [...previous, { swapped: [placed.id, placed.after] }];
+    if (blocks[i + 1]?.id === placed.after) return { swapped: [placed.id, placed.after] };
   }
   const restore = put?.rows && deletedLines.get(put.rows);
-  if (restore) return [...previous, { id: put.id, restore }];
+  if (restore) return { id: put.id, restore };
   const was = put && blocks.find((b) => b.id === put.id);
-  if (!was || look(was) === look(put)) return [];
+  if (!was || look(was) === look(put)) return;
   // A "/" menu pick takes the "/…" with it. A divider or a table put last also brings a line to go on in.
   const picked = !!was.text?.startsWith("/") && !put.text;
   const [, line, more] = edit.put!;
   const other = picked ? more || (line && blocks.some((b) => b.id === line.id)) : line || edit.place?.length || was.text !== put.text;
-  return other ? [] : [...previous, { was, is: put, line: line?.id }];
+  return other ? undefined : { was, is: put, line: line?.id };
 }
 
 /** Make the inverse against the document as it is now. Someone else's edits stay. */
@@ -59,3 +58,7 @@ export function undoEdit(step: Step, { blocks, order }: Doc): Edit | undefined {
     if (rows) return { put: [{ ...now, rows }], from: [now] };
   }
 }
+
+/** Whether `edit`, which Undo or Redo made before, still fits: what somebody else has changed, moved or taken away since stays so. */
+export const fits = ({ put, place, from }: Edit, { blocks, order }: Doc): boolean =>
+  !from?.some((b) => look(blocks[b.id]) !== look(b)) && !place?.some(({ id, after }) => !put?.some((b) => b.id === id) && order[order.indexOf(id) + 1] !== after);

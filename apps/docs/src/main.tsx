@@ -8,7 +8,6 @@ import { alto, type LiveWorker } from "@alto-os/sdk";
 import "alto-ui/caret-in-sight";
 import { errorText } from "alto-ui/error-text";
 import { type Gap, gapAfter, gapIndex, gapKey, gapOf } from "alto-ui/gap";
-import { composing, shortcutKey } from "alto-ui/keys";
 import { Toasts } from "alto-ui/kit/toasts";
 import { Waiting } from "alto-ui/kit/waiting";
 import { carryCaret } from "alto-ui/lay-blocks";
@@ -16,6 +15,7 @@ import { useCanWrite } from "alto-ui/live";
 import { MovedCaret } from "alto-ui/moved-caret";
 import { Sending } from "alto-ui/on-page-away";
 import { oneLine } from "alto-ui/one-line";
+import { pageStep, type Take } from "alto-ui/own-undo";
 import { keepScroll } from "alto-ui/places";
 import { RefusedWords } from "alto-ui/unsaved";
 import { useRefusedWords } from "alto-ui/use-refused-words";
@@ -34,7 +34,7 @@ import { DocOutline, type DocOutlineHeading } from "./base/doc-outline";
 import { DocTopBar } from "./base/doc-top-bar";
 import { caretIn, wordsIn } from "./base/shared/doc-editable";
 import { pasteList } from "./paste-list";
-import { afterEdit, undoEdit, type Step } from "./undo";
+import { fits, stepOf, undoEdit, type Step } from "./undo";
 
 /** This page's edits the file hasn't answered yet, made in the document as the file has it. */
 function optimistic(draft: State, command: Statewire.Command<Commands>, sent: StatewireClient.OptimisticContext) {
@@ -91,8 +91,6 @@ function Doc({ worker }: { worker: LiveWorker }) {
   const [refused, setRefused] = useState({ times: 0, block: "" });
   const [outline, setOutline] = useState(true);
   const roomy = useWide();
-  /** A pasted list, or consecutive deletes, moves, ticks, "/" picks and changes of kind or style, until the next other edit here. Typing has its own Undo in the fields. */
-  const steps = useRef<Step[]>([]);
   useLayoutEffect(() => (state ? keepScroll(worker.id, document.querySelector(".os-doc-page")!) : undefined), [!state, refused.times]);
   useLayoutEffect(() => {
     if (refused.block) document.querySelector(`[data-doc-block="${refused.block}"]`)?.scrollIntoView({ block: "nearest" });
@@ -138,30 +136,23 @@ function Doc({ worker }: { worker: LiveWorker }) {
     // Not where an edit made here in the same draw has already put it in another block.
     if (to && to.id !== caret.id && (at ?? caret).id === caret.id) putCaret(to);
   });
-  const undo = useEffectEvent((event: KeyboardEvent) => {
-    const last = steps.current.at(-1);
-    if (!last || !state || !canEdit || event.defaultPrevented || composing(event)) return;
-    if (shortcutKey(event) !== "z" || !(event.metaKey || event.ctrlKey) || event.shiftKey || event.altKey) return;
-    const target = event.target;
-    if (!(target instanceof HTMLElement) || (target instanceof HTMLInputElement && target.type !== "checkbox") || (target !== document.body && !page.current?.contains(target))) return;
-    if ("under" in last && target !== last.under) return;
-    // Consume even a stale delete. Falling through to the field would take back earlier typing.
-    event.preventDefault();
-    steps.current.pop();
-    const edit = undoEdit(last, state);
+  /** Makes an edit that takes one of this page's back, or does it again, and answers what does the opposite. None: somebody else's change since stays. */
+  const takeBack = useEffectEvent((made: Step | Edit): ReturnType<Take> => {
+    if (!state || !canEdit) return false;
+    const edit = "from" in made ? fits(made, state) && made : undoEdit(made as Step, state);
     if (!edit) return;
-    flushSync(() => send(edit, steps.current));
-    // A divider or a table that is a line again: what is typed next goes in it.
-    if ("is" in last && last.is.text === undefined) {
+    flushSync(() => send(edit));
+    const now = shown.current!;
+    const back = diff(now.order.flatMap((id) => now.blocks[id] ?? []), blocks);
+    // A divider or a table came or went: what is typed next goes in the line that was it, or in the one after it.
+    const [put] = edit.put ?? [];
+    if (put && state.blocks[put.id] && (state.blocks[put.id]!.text === undefined) !== (now.blocks[put.id]?.text === undefined)) {
+      const next = now.order.slice(now.order.indexOf(put.id)).find((id) => now.blocks[id]?.text !== undefined);
       gap.current = undefined;
-      putCaret({ id: last.is.id, at: 0 });
+      if (next) putCaret({ id: next, at: 0 });
     }
+    return () => takeBack(back);
   });
-  // A menu or a remote change can remove the focused cell, leaving the keyboard on the body.
-  useEffect(() => {
-    document.addEventListener("keydown", undo);
-    return () => document.removeEventListener("keydown", undo);
-  }, []);
   // A document with nothing in it yet starts with the name its file was given, in New say.
   const shown = useRef(state);
   shown.current = state;
@@ -183,8 +174,9 @@ function Doc({ worker }: { worker: LiveWorker }) {
   /**
    * Sends the file an edit. One it would refuse (a block too long) is never made here, and says why. What was typed or
    * pasted stays on the page until a block's text changes, so the editor is drawn again from the file's blocks.
+   * `step`: what Undo takes back of it, among what was typed.
    */
-  function send(raw: Edit, history: Step[] = []) {
+  function send(raw: Edit, step?: Step) {
     let edit: Edit;
     try {
       edit = readEdit(raw, state!);
@@ -193,7 +185,7 @@ function Doc({ worker }: { worker: LiveWorker }) {
       return setProblem(errorText(e));
     }
     if (!Object.keys(edit).length) return;
-    steps.current = history;
+    if (step) pageStep(() => takeBack(step));
     sending
       .add(commands.edit(edit))
       .then(
@@ -218,7 +210,7 @@ function Doc({ worker }: { worker: LiveWorker }) {
     if (!list || visible.length + list.length > MAX.blocks) return;
     event.preventDefault();
     // Leave the paragraph under the caret. A concurrent edit to it should survive the paste.
-    send({ ...diff(blocks, [...visible.slice(0, index), ...list, ...visible.slice(index)]), ...(!blocks.length && { from: START }) }, [{ list, under: target }]);
+    send({ ...diff(blocks, [...visible.slice(0, index), ...list, ...visible.slice(index)]), ...(!blocks.length && { from: START }) }, { list });
     // A long list moves the caret's paragraph out of sight.
     requestAnimationFrame(() => target.scrollIntoView({ block: "nearest" }));
   }
@@ -246,7 +238,7 @@ function Doc({ worker }: { worker: LiveWorker }) {
       onChange={(next) => {
         const edit = diff(blocks, next);
         // START has the same id for everyone: two who begin an empty document at once write in one block, each from nothing.
-        send({ ...edit, ...(!blocks.length && { from: START }) }, afterEdit(steps.current, blocks, edit));
+        send({ ...edit, ...(!blocks.length && { from: START }) }, stepOf(blocks, edit));
       }}
       title={state.title}
       onTitleChange={(title) => send({ title: oneLine(title), titleFrom: state.title })}

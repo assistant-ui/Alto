@@ -80,9 +80,9 @@ export function carriedIds(was: string[][], now: string[][], ids: Ids): Ids {
   return was.every((_, r) => stays(r, 0)) && was[0]!.every((_, c) => stays(0, c)) ? ids : told();
 }
 
-/** The ids of `rows` as they are drawn now. `local`: they are so by an action made here (actedRows) or its Undo. */
-export function useTableIds(rows: string[][]): { ids: TableIds; local: boolean } {
-  const [ids] = useState<TableIds>(() => ({ of: rows, now: freshIds(rows), next: null }));
+/** The ids of `rows` as they are drawn now. `local`: they are so by an action made here (actedRows) or its Undo. `was`: what it answered for a table that went and is back. */
+export function useTableIds(rows: string[][], was?: TableIds): { ids: TableIds; local: boolean } {
+  const [ids] = useState<TableIds>(() => was ?? { of: rows, now: freshIds(rows), next: null });
   const grid = JSON.stringify(rows);
   const local = ids.next?.of === grid;
   if (JSON.stringify(ids.of) !== grid) {
