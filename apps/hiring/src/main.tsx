@@ -103,7 +103,8 @@ function Hiring({ worker }: { worker: LiveWorker }) {
     try {
       await (what === "no" ? commands.askReject(c.key) : what === "stop" ? commands.askStop(c.key) : commands.decide(c.key, what));
       if (what === "offer") return undo.moved(`${name} → ${offerWord(settings)}`, { key: c.key, from, to: "offer" });
-      if (what === "no") say(`No to ${name}. It doesn't go out at once`, stop("Stop it"));
+      if (what === "no" && settings.approve) say(`${agentOf(settings)} will draft a rejection for ${name} into the Outbox`);
+      else if (what === "no") say(`No to ${name}. It doesn't go out at once`, stop("Stop it"));
       else if (what === "next") say(`${name} is invited to ${callsOf(settings)[from === "screening" ? 0 : 1]!.name.toLowerCase()}`, stop("Undo"), UNDO_MS);
       else if (what === "later") say(`${name} is back on top tomorrow`);
       else if (what === "stop") say(`Stopped. Nothing goes out to ${name}`);

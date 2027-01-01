@@ -203,7 +203,7 @@ export function CandidatePage({ c, state, worker, commands, undo, say, onBack, o
                           {c.summary ? "Screen again" : `Ask ${agent} to screen`}
                         </DropdownMenuItem>
                       )}
-                      {!settings.showOnly && s.press !== "screened" && s.press !== "called" && !c.rejection && OPEN_STAGES.includes(c.stage) && (
+                      {!settings.approve && s.press !== "screened" && s.press !== "called" && !c.rejection && OPEN_STAGES.includes(c.stage) && (
                         <DropdownMenuItem onSelect={() => void decide(c, "no")} data-hiring-reject>
                           <X />
                           No
@@ -220,8 +220,20 @@ export function CandidatePage({ c, state, worker, commands, undo, say, onBack, o
                   </DropdownMenu>
                 </div>
                 {s.press === "screened" && <Proof c={c} />}
-                {!settings.showOnly && (s.press === "screened" || s.press === "called") && !inviting && <DecideButtons c={c} s={s} settings={settings} decide={decide} missed onWords={whole && (() => setInviting(true))} />}
-                {!settings.showOnly && s.press === "no" && (
+                {!settings.approve && (s.press === "screened" || s.press === "called") && !inviting && <DecideButtons c={c} s={s} settings={settings} decide={decide} missed onWords={whole && (() => setInviting(true))} />}
+                {settings.approve && (s.press === "screened" || s.press === "called") && !inviting && (
+                  <div className="flex flex-wrap items-center gap-1.5" data-hiring-approve>
+                    {s.press === "screened" && (
+                      <Button size="sm" variant="secondary" onClick={() => setInviting(true)} disabled={!whole} data-hiring-interview>
+                        Interview
+                      </Button>
+                    )}
+                    <Button size="sm" variant="secondary" onClick={() => void decide(c, "no")} data-hiring-reject>
+                      Reject
+                    </Button>
+                  </div>
+                )}
+                {!settings.approve && s.press === "no" && (
                   <div className="flex items-center gap-2">
                     <Button size="sm" variant="secondary" onClick={() => void decide(c, "stop")} data-hiring-stop>
                       Stop it

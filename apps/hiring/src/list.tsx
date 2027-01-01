@@ -186,10 +186,10 @@ function Card({ c, s, state, ask, onOpen, decide, placed }: Row & { state: State
         <span className="mt-1 w-full truncate text-xs text-muted-foreground">{[role, about && showMarks(about)].filter(Boolean).join(" · ")}</span>
         {you && s.place === "screening" && <GithubGlance c={c} ask={ask} />}
       </button>
-      {you && s.press && (!state.settings.showOnly || s.press === "screened") && (
+      {you && s.press && (!state.settings.approve || s.press === "screened") && (
         <div className="flex flex-col gap-2 px-3 pb-2.5">
           {s.press === "screened" && <Proof c={c} />}
-          {!state.settings.showOnly && <DecideButtons c={c} s={s} settings={state.settings} decide={decide} />}
+          {!state.settings.approve && <DecideButtons c={c} s={s} settings={state.settings} decide={decide} />}
         </div>
       )}
     </li>

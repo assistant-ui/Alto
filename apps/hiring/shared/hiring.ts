@@ -164,8 +164,8 @@ export type HiringAsk = (typeof HIRING_ASKS)[number];
 /** A candidate as the list has them, without what they wrote. `rev` is another one after each change. */
 export type Listed = Omit<Candidate, "messages" | "notes" | "inviteAsked" | "inviteWords"> & { inviteAskedAt?: string; rev: number };
 
-/** What is this file's own. `agent`: the agent's name. `links`: the job pages. `booking`: where an invited one picks a time. `calls`: the first and the second call; `invite`: the words that invite to it, after the greeting, and how the person signs. `offer`: what they get after it. `showOnly`: the page says where each stands and decides nothing. */
-export type HiringSettings = { agent?: string; links?: { label: string; url: string }[]; booking?: string; signature?: string; calls?: { name: string; minutes?: number; invite?: string }[]; offer?: string; showOnly?: boolean };
+/** What is this file's own. `agent`: the agent's name. `links`: the job pages. `booking`: where an invited one picks a time. `calls`: the first and the second call; `invite`: the words that invite to it, after the greeting, and how the person signs. `offer`: what they get after it. `approve`: each invite and no waits in the Outbox for the person's OK, and the page has no button that sends by itself. */
+export type HiringSettings = { agent?: string; links?: { label: string; url: string }[]; booking?: string; signature?: string; calls?: { name: string; minutes?: number; invite?: string }[]; offer?: string; approve?: boolean };
 
 const hostOf = (url: string) => {
   try {

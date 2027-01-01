@@ -140,7 +140,7 @@ export const SETTINGS = {
   signature: text(200, "How the person signs an invite."),
   calls: list(object({ name: text(40), minutes: { type: "integer", minimum: 1, maximum: 600 }, invite: text(4000, "The words that invite to it, as the person wrote them, after the greeting, and how they sign.") }, "name"), 2, "The first and the second call, as the page names them."),
   offer: text(40, "What somebody gets after the second call, as the page names it: Trial, say. Offer unless you say."),
-  showOnly: { type: "boolean", description: "The page then only shows where each candidate stands: no invite, no and the like are pressed there." },
+  approve: { type: "boolean", description: "Each invite and rejection waits in the Outbox for the person's OK: the page then has no button that sends by itself, and none that stops one." },
 } as const;
 
 const INSTRUCTIONS =
