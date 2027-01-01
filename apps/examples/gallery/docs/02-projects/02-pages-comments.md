@@ -36,7 +36,7 @@ Your provider bills you. A conversation with Chat stays in your account, with wh
 
 Signed out, the eyes open the way to sign in. If you picked another assistant in **Settings → Roles**, they open that one.
 
-Pages used to have an assistant of its own. If this browser still has chats or unsent text from it, **Download earlier chats** at the top of the page saves them as a text file. A browser keeps them for 30 days at most, and Safari until you quit it.
+Pages used to have an assistant of its own. If this browser still has chats or unsent text from it, **Download earlier chats** in the menu under the page’s title saves them as a text file. A browser keeps them for 30 days at most, and Safari until you quit it.
 
 ## Save a copy of the writing
 

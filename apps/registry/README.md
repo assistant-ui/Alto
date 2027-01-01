@@ -21,6 +21,6 @@ Where Alto's assistant works in the file, the eyes in the corner open it. Otherw
 It can read the team's components and Alto's. For editors it can add or change the team's components.
 While the editor is open it writes in the unsaved draft (`src/offer.ts`). The kit's code comes from
 `/kit-code.json` (`kit-code.ts`), its styles from the page. Viewers and editors can download earlier chats
-with Registry and unsent words from the bar while this browser still has them.
+with Registry and unsent words while this browser still has them, from a menu that the name has only then.
 
 See it with `pnpm app:stub registry`. Release: `pnpm app publish registry` (Mint signs it).

@@ -23,6 +23,14 @@
   max-width: 200px;
   padding: 0 12px 0 6px;
 }
+.kit-mark.has-menu {
+  gap: 4px;
+  width: auto;
+  padding: 0 8px 0 6px;
+}
+.kit-mark.has-menu > svg:last-child {
+  color: var(--ink-3);
+}
 .registry-name {
   overflow: hidden;
   text-overflow: ellipsis;
@@ -314,6 +322,10 @@
   .kit-mark.is-named {
     width: 32px;
     padding: 0;
+  }
+  .kit-mark.has-menu {
+    width: auto;
+    padding: 0 6px;
   }
   .registry-name,
   .is-add > span {

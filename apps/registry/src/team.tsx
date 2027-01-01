@@ -2,7 +2,7 @@
 import { Add01Icon, Copy01Icon, Note01Icon, PencilEdit02Icon, PlayIcon, Tick02Icon } from "@hugeicons/core-free-icons";
 import { alto, type LiveWorker } from "@alto-os/sdk";
 import { cloudTransport } from "@alto-os/sdk/statewire";
-import { AltoEyes, EarlierChats, useAltoReady } from "alto-ui/alto-eyes";
+import { AltoEyes, useAltoReady } from "alto-ui/alto-eyes";
 import { copyText } from "alto-ui/clipboard";
 import { errorText } from "alto-ui/error-text";
 import { findByName } from "alto-ui/find";
@@ -251,7 +251,6 @@ export function Team({ worker }: { worker: LiveWorker }) {
       </main>
       <AltoEyes />
       <AppBar file={worker.id} query={query} onQuery={setQuery} viewOnly={!!state && !canEdit} onShare={share}>
-        <EarlierChats file={worker.id} app="Registry" />
         {state && canEdit && (
           <button type="button" className="pill is-words is-add" onClick={() => setEditing({ icon: onlyIcons })}>
             <Icon name={Add01Icon} />

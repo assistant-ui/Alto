@@ -234,7 +234,7 @@ block's words are inline Markdown (`shared/doc.ts` says how).
 - **Ask Alto.** Where Alto's assistant works in the file, the eyes in the corner,
   "Ask AI" over a selection and "Ask Alto" in the "/" menu open it beside the page.
   Elsewhere only the eyes are there, and open the assistant the person picked, or the way to sign in. Anyone can download earlier chats with Pages
-  from the bar while this browser still has them, including unsent words.
+  from the menu under the page's title while this browser still has them, including unsent words.
   Alto can read the page and, for editors, change it (`src/offer.ts`).
   It asks before removing a block or much of the writing. Undo takes back one
   answer at a time, newest first. Accept keeps all marked changes (`src/flagged.tsx`).

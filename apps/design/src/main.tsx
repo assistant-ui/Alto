@@ -1,7 +1,7 @@
 import "./styles.css";
 import { alto, CloudError, type LiveWorker } from "@alto-os/sdk";
 import { cloudTransport } from "@alto-os/sdk/statewire";
-import { AltoEyes, EarlierChats, useAltoReady } from "alto-ui/alto-eyes";
+import { AltoEyes, useAltoReady } from "alto-ui/alto-eyes";
 import { onRestart } from "alto-ui/restart";
 import "alto-ui/caret-in-sight";
 import { errorText } from "alto-ui/error-text";
@@ -253,7 +253,7 @@ function File({ worker }: { worker: LiveWorker }) {
         <button className="outline-btn" onClick={() => reload(retry + 1)}>Try again</button></div> :
       !state && connection.degraded ? <Waiting worker={worker} connection={connection} what="design" /> :
       <SkeletonReveal loading={!state} skeleton={<div className="alone"><Skeleton width={240} height={160} /></div>}>
-        {state && <main className="design-editor"><Editor key={state.page} writing={sent.counted > 0} waiting={waiting > 0} {...{ views, pageScroll, layersOpen, showLayers, choose, manage, importPages, backup, worker, state, canEdit, me, selectedIds, select, people, edit, run }} earlier={<EarlierChats file={worker.id} app="Design" />}>
+        {state && <main className="design-editor"><Editor key={state.page} writing={sent.counted > 0} waiting={waiting > 0} {...{ views, pageScroll, layersOpen, showLayers, choose, manage, importPages, backup, worker, state, canEdit, me, selectedIds, select, people, edit, run }}>
           <AltoEyes />
         </Editor></main>}
       </SkeletonReveal>}

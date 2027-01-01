@@ -37,7 +37,7 @@ Chat works out from your words what to do. There is nothing to pick first.
 
 In [Pages](../02-projects/02-pages-comments.md#ask-alto-to-edit-the-page), Design, Baseline, Registry and Images, Chat can work in the file you have open. You need to be signed in, with Chat as your assistant and work in files enabled for your account. Ask about the file, or say what to write or change there.
 
-The first time, Alto asks you. **This file** allows it in this one, **Always in Pages** in all your files of that app that nobody else can open, and **Not now** leaves the file alone. Alto asks about a shared file by itself. Chat can do there what you can: where you can only view, it only reads. Alto asks again before Chat takes away much of what is written, and before a conversation that read one file goes on to another.
+The first time, Alto asks you. **This file** allows it in this one, **Always in Pages** in all your files of that app that nobody else can open, and **Not now** leaves the file alone. Alto asks about a shared file by itself. Chat can do there what you can: where you can only view, it only reads. Alto asks again before Chat takes away much of what is written, and before a conversation that read one file goes on to another. Once you allow a step, Chat goes on with what you asked for, and you don’t have to ask again.
 
 To take a yes back, open **Settings → App permissions**. What Chat already read stays in the conversation until you delete it.
 
@@ -59,7 +59,7 @@ The eyes at the bottom right of Pages, Design, Baseline, Registry and Images ope
 
 In **Images**, Chat looks at the picture when you ask about it. It asks you each time before it has a picture model make or change one. The conversation doesn’t keep the picture it looked at.
 
-These apps used to have assistants of their own. If this browser still has chats with one, the app shows **Download earlier chats** at the top of that file. Conversations with Chat stay in your account.
+These apps used to have assistants of their own. If this browser still has chats with one, **Download earlier chats** is in the menu under that file’s name, at the top left. Conversations with Chat stay in your account.
 
 | Where you started | Who bills you | How to stop it |
 | --- | --- | --- |

@@ -2,12 +2,13 @@
 import { ArrowReloadHorizontalIcon, Copy01Icon, Delete02Icon, Layers01Icon, Upload04Icon } from "@hugeicons/core-free-icons";
 import { alto, type LiveWorker } from "@alto-os/sdk";
 import { agoShort } from "alto-ui/ago";
+import { useEarlierChats } from "alto-ui/alto-eyes";
 import { FileBar } from "alto-ui/file-bar";
 import type { HerePerson } from "alto-ui/here";
 import { Confirm, Icon, IconButton, Item, Line, Menu, Sub, type Toast } from "alto-ui/kit";
 import { saveName } from "alto-ui/save-name";
 import { useMinute } from "alto-ui/use-minute";
-import { useState, type ReactNode } from "react";
+import { useState } from "react";
 import type { State } from "../backend/src/host";
 import type { Look, Mark, Size } from "../shared/picture";
 import { bare } from "./arrive";
@@ -50,12 +51,11 @@ type ImageBarProps = {
   onForget: (saw: string[]) => void;
   run: (work: () => Promise<unknown>) => Promise<boolean>;
   say: (toast: Omit<Toast, "id">) => () => void;
-  /** Its own chat's, from before. */
-  earlier: ReactNode;
 };
 
-export function ImageBar({ worker, state, picture, shown, look, size, marks, clear, canEdit, busy, touched, cropping, people, history, zoom, pins, onPins, onReplace, onOriginal, onVersion, onForget, run, say, earlier }: ImageBarProps) {
+export function ImageBar({ worker, state, picture, shown, look, size, marks, clear, canEdit, busy, touched, cropping, people, history, zoom, pins, onPins, onReplace, onOriginal, onVersion, onForget, run, say }: ImageBarProps) {
   useMinute();
+  const earlier = useEarlierChats(worker.id, "Images");
   const [forgetting, setForgetting] = useState<string[]>();
 
   const out = (wish: Wish) => fileOf(shown!.painted, look, shown!.full, wish.marks ? marks : [], wish);
@@ -83,37 +83,41 @@ export function ImageBar({ worker, state, picture, shown, look, size, marks, cle
             canEdit,
             people,
             run,
-            items: () =>
-              picture ? (
-                <>
-                  {canEdit && (
-                    <Item icon={Upload04Icon} disabled={busy} onSelect={onReplace}>
-                      Replace the picture
-                    </Item>
-                  )}
-                  <Item icon={Copy01Icon} disabled={!shown} onSelect={() => void run(() => copy({ by: 1, marks: true }))}>
-                    Copy the picture
-                  </Item>
-                  {canEdit && (
-                    <Item icon={ArrowReloadHorizontalIcon} disabled={!touched} onSelect={onOriginal}>
-                      Back to the original
-                    </Item>
-                  )}
-                  {canEdit && state.versions.length > 1 && (
-                    <Sub icon={Layers01Icon} label="Versions" end={state.versions.length} width={280}>
-                      {state.versions.map((one) => (
-                        <Item key={one.id} checked={one.id === picture.id} end={agoShort(one.at)} disabled={busy} onSelect={() => one.id !== picture.id && onVersion(one.id)}>
-                          {bare(one.name)}
-                        </Item>
-                      ))}
-                      <Line />
-                      <Item icon={Delete02Icon} danger disabled={busy} onSelect={() => setForgetting(state.versions.map((one) => one.id).filter((id) => id !== picture.id))}>
-                        Delete the others
+            items: () => (
+              <>
+                {picture && (
+                  <>
+                    {canEdit && (
+                      <Item icon={Upload04Icon} disabled={busy} onSelect={onReplace}>
+                        Replace the picture
                       </Item>
-                    </Sub>
-                  )}
-                </>
-              ) : null,
+                    )}
+                    <Item icon={Copy01Icon} disabled={!shown} onSelect={() => void run(() => copy({ by: 1, marks: true }))}>
+                      Copy the picture
+                    </Item>
+                    {canEdit && (
+                      <Item icon={ArrowReloadHorizontalIcon} disabled={!touched} onSelect={onOriginal}>
+                        Back to the original
+                      </Item>
+                    )}
+                    {canEdit && state.versions.length > 1 && (
+                      <Sub icon={Layers01Icon} label="Versions" end={state.versions.length} width={280}>
+                        {state.versions.map((one) => (
+                          <Item key={one.id} checked={one.id === picture.id} end={agoShort(one.at)} disabled={busy} onSelect={() => one.id !== picture.id && onVersion(one.id)}>
+                            {bare(one.name)}
+                          </Item>
+                        ))}
+                        <Line />
+                        <Item icon={Delete02Icon} danger disabled={busy} onSelect={() => setForgetting(state.versions.map((one) => one.id).filter((id) => id !== picture.id))}>
+                          Delete the others
+                        </Item>
+                      </Sub>
+                    )}
+                  </>
+                )}
+                {earlier}
+              </>
+            ),
           }
         }
         left={
@@ -129,7 +133,6 @@ export function ImageBar({ worker, state, picture, shown, look, size, marks, cle
           picture &&
           !cropping && (
             <>
-              {earlier}
               <Menu
                 label="Zoom"
                 width={190}

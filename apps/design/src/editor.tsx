@@ -1,6 +1,7 @@
 import { composing, escapes, shortcutKey } from "alto-ui/keys";
 import { Add01Icon, ArtboardIcon, CircleIcon, ComputerIcon, Cursor01Icon, Download01Icon, HandIcon, Image01Icon, Layers01Icon, MinusSignIcon, PlayIcon, Redo02Icon, SidebarRightIcon, SmartPhone01Icon, SourceCodeIcon, SquareIcon, Tablet01Icon, TextFontIcon, Undo02Icon } from "@hugeicons/core-free-icons";
 import type { LiveWorker } from "@alto-os/sdk";
+import { useEarlierChats } from "alto-ui/alto-eyes";
 import { pictureOf } from "alto-ui/attach";
 import { FileBar } from "alto-ui/file-bar";
 import type { HerePerson } from "alto-ui/here";
@@ -44,8 +45,6 @@ const items = [
 
 type Props = {
   children: ReactNode;
-  /** What stands in the bar before the app's own buttons. */
-  earlier?: ReactNode;
   choose: (id: string) => void; manage: (target: string, op: PageEdit, revision?: number) => Promise<boolean>; backup: () => void;
   importPages: (file: File) => Promise<boolean>;
   views: Map<string, Viewport>;
@@ -71,8 +70,9 @@ const shapes = [
   { name: "Line", icon: MinusSignIcon, width: "100%", height: 1, borderRadius: 0 },
 ];
 
-export function Editor({ importPages, views, pageScroll, layersOpen, showLayers, choose, manage, backup, worker, state, selectedIds, select, canEdit, me, people, edit, run, writing, waiting, children, earlier }: Props) {
+export function Editor({ importPages, views, pageScroll, layersOpen, showLayers, choose, manage, backup, worker, state, selectedIds, select, canEdit, me, people, edit, run, writing, waiting, children }: Props) {
   useDrawing(state);
+  const earlier = useEarlierChats(worker.id, "Design");
   const { doc } = state;
   const unsaved = useUnsaved(`design:unsaved:${worker.id}:${state.page}:`);
   const narrow = useNarrow();
@@ -379,7 +379,7 @@ export function Editor({ importPages, views, pageScroll, layersOpen, showLayers,
         <button type="button" className="muted-btn" onClick={() => open({ kind: "jsx" })}>Insert JSX</button>
       </>}
     </div> : <Canvas {...{ state, views, people, selected, focus }} edit={moving} canEdit={canEdit} extra={ids.slice(1)} hand={hand || space} left={leftRoom} right={rightRoom} select={press} inspect={openText} />}
-    <FileBar open={{ file: worker.id, people, canEdit, run, items: () => <Item icon={Download01Icon} onSelect={backup}>Download design</Item> }}
+    <FileBar open={{ file: worker.id, people, canEdit, run, items: () => <><Item icon={Download01Icon} onSelect={backup}>Download design</Item>{earlier}</> }}
       left={<>
         {canEdit && (board || undo || redo) && <div className="pill design-history">
           <IconButton icon={Undo02Icon} shortcut="mod+z" label="Undo" disabled={!undo} onClick={() => void edit("undo")} />
@@ -390,11 +390,11 @@ export function Editor({ importPages, views, pageScroll, layersOpen, showLayers,
           {canEdit && insert}
         </div>
       </>}
-      right={<>{earlier}{board && <div className="pill">
+      right={board && <div className="pill">
         {selected && <IconButton icon={SidebarRightIcon} label="Properties" shortcut="mod+i" on={properties} onClick={() => inspect(!properties)} />}
         <IconButton icon={PlayIcon} label="Preview" onClick={() => open({ kind: "preview" })} />
         <IconButton icon={SourceCodeIcon} label="Export code" onClick={() => open({ kind: "code" })} />
-      </div>}</>} />
+      </div>} />
     {board && <div className="pill design-tools" role="toolbar" aria-label="Canvas tools">
       <IconButton label="Select layers" icon={Cursor01Icon} on={!hand && !space} shortcut="V" onClick={() => pan(false)} />
       <IconButton label="Pan canvas" icon={HandIcon} on={hand || space} shortcut="H" onClick={() => pan(!hand)} />

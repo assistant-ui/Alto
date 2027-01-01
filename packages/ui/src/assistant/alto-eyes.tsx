@@ -1,8 +1,8 @@
 // Alto's assistant opens beside the page (alto.experimental.assistant): the app has no chat of its own.
 import { alto } from "@alto-os/sdk";
-import { Download01Icon } from "@hugeicons/core-free-icons";
-import { useSyncExternalStore } from "react";
-import { AgentDots, IconButton, Tip } from "../kit";
+import { BubbleChatDownload01Icon } from "@hugeicons/core-free-icons";
+import { useSyncExternalStore, type ReactNode } from "react";
+import { AgentDots, Item, Tip } from "../kit";
 import { ownKept, type Own } from "../storage/own-kept";
 import { download } from "../storage/unsaved";
 import "./alto-eyes.css";
@@ -45,16 +45,16 @@ const textOf = ({ words, turns = [] }: Talk) =>
     words?.trim() && `Not sent: ${words.trim()}`,
     turns.flatMap(({ words, files = [], parts = [] }) => [`You: ${words ?? ""}`, ...files.map((f) => `[Attached: ${f.name}]`), ...parts.flatMap(({ text }) => text?.trim() || [])]).join("\n\n"),
   ].filter(Boolean);
-/** What was said there, and written and not sent, to keep: a button while this browser still has any. */
-export function EarlierChats({ file, app }: { file: string; /** The app's name. */ app: string }) {
+/** What was said there, and written and not sent, to keep: a row for the menu under the file's name, while this browser still has any. `app`: the app's name. */
+export function useEarlierChats(file: string | undefined, app: string): ReactNode {
   // Whose they are is known a moment later, and may change.
   own ??= ownKept({ left: tell, known: tell });
   useSyncExternalStore(follow, () => told);
   const all = [...own.every<Talk>(`chat.${file}`), ...own.every<Talk[]>(`chats.${file}`).flat()].flatMap(textOf);
-  if (!all.length) return null;
+  if (!file || !all.length) return null;
   return (
-    <div className="pill">
-      <IconButton icon={Download01Icon} label="Download earlier chats" onClick={() => download(all.join("\n\n----\n\n"), `Earlier chats with ${app}.txt`)} />
-    </div>
+    <Item icon={BubbleChatDownload01Icon} onSelect={() => download(all.join("\n\n----\n\n"), `Earlier chats with ${app}.txt`)}>
+      Download earlier chats
+    </Item>
   );
 }

@@ -1,6 +1,6 @@
 // The bar over the notes (alto-ui/file-bar), whose menu also takes along what is in them.
 import { Copy01Icon, Download01Icon } from "@hugeicons/core-free-icons";
-import { EarlierChats } from "alto-ui/alto-eyes";
+import { useEarlierChats } from "alto-ui/alto-eyes";
 import { copyText } from "alto-ui/clipboard";
 import { FileBar } from "alto-ui/file-bar";
 import type { HerePerson } from "alto-ui/here";
@@ -11,11 +11,11 @@ import { saveName } from "alto-ui/save-name";
 type Open = { file: string; text: () => string; canEdit: boolean; people: HerePerson[]; run: (work: () => Promise<unknown>) => Promise<boolean>; onCopied: () => void };
 
 export function Bar({ open }: { open?: Open }) {
+  const earlier = useEarlierChats(open?.file, "Baseline");
   if (!open) return <FileBar />;
   const { text, onCopied, ...file } = open;
   return (
     <FileBar
-      right={<EarlierChats file={file.file} app="Baseline" />}
       open={{
         ...file,
         items: (name) => (
@@ -26,6 +26,7 @@ export function Bar({ open }: { open?: Open }) {
             <Item icon={Download01Icon} onSelect={() => download(saveName(name, ".txt", "Notes"), text())}>
               Download
             </Item>
+            {earlier}
           </>
         ),
       }}

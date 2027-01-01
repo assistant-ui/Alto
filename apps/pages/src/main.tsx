@@ -78,7 +78,7 @@ import { cloudTransport } from "@alto-os/sdk/statewire";
 import { ago } from "alto-ui/ago";
 import { useAppName } from "alto-ui/app-name";
 import { listRow } from "alto-ui/in-time";
-import { AltoEyes, EarlierChats, useAltoReady } from "alto-ui/alto-eyes";
+import { AltoEyes, useAltoReady, useEarlierChats } from "alto-ui/alto-eyes";
 import "alto-ui/caret-in-sight";
 import { useSharedDraft } from "alto-ui/shared-draft";
 import { onRestart } from "alto-ui/restart";
@@ -1393,6 +1393,7 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
     if (tight && left && side) setSide(undefined);
   }, [tight, left, side]);
   const ready = useAltoReady();
+  const earlier = useEarlierChats(file, name);
   const show = (to: typeof side) => {
     setSide(to);
     if (to && tight) setLeft(undefined);
@@ -2395,6 +2396,7 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
                 Plain text
               </Item>
             </Sub>
+            {earlier}
             <Item icon={KeyboardIcon} shortcut="mod+/" onSelect={() => setCommands(true)}>
               Commands
             </Item>
@@ -2416,7 +2418,6 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
               {seeking ? find : <div className="pill">{searching}</div>}
             </div>
           )}
-          <EarlierChats file={file} app={name} />
           {canEdit ? (
             <>
               {/* The kit's LikeButton with a pin, as Alto's own pin is: it fills with a pop as it is pinned. */}
