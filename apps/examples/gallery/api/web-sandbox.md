@@ -125,6 +125,8 @@ Alto reserves `appos-files` and `appos-scripts` for checked files and scripts, `
 
 In app pages, their own frames and companion pages, `caches.keys()` skips these caches. `caches.match()` skips them even when you pass a reserved `cacheName`. For any reserved name, `caches.has()` and `caches.delete()` return `false`, and `caches.open()` rejects with `SecurityError`.
 
+Alto also keeps an IndexedDB database, `appos-sandbox`, with its record of the copy and the files of an unsigned app. In the same pages, `indexedDB.databases()` leaves it out. `indexedDB.open()` and `indexedDB.deleteDatabase()` still accept the name, so choose a different one for your app’s database. A web worker still sees this database and the caches.
+
 For a streamed open, the boot page can send `alto:stream-range` to its service worker. `alto:stream-ended` and `alto:stream-report` let the app page collect the result. `alto:gone` can trigger an update check if the server no longer has the requested build.
 
 ### An error before the first paint

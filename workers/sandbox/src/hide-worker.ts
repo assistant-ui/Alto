@@ -1,4 +1,5 @@
 import { WORKER_CACHES } from "./config.ts";
+import { DB_NAME } from "./store.ts";
 
 /**
  * The service worker that serves the app (sw.ts) is Alto's, none of the app's. So the app's own code doesn't find it and
@@ -88,6 +89,18 @@ function hideCaches(reserved: string[]) {
   });
 }
 
-/** The worker and its caches, hidden before any of the app's own scripts run. */
+/**
+ * Some apps delete every database they find, to start over. Alto's own holds an unsigned app's files (store.ts), so the
+ * list leaves it out. open() and deleteDatabase() still take its name, which an app can hardly know then.
+ */
+function hideDatabase(reserved: string) {
+  const databases = window.IDBFactory?.prototype.databases;
+  if (!databases) return;
+  IDBFactory.prototype.databases = new Proxy(databases, {
+    apply: (target, self) => target.call(self).then((all) => all.filter(({ name }) => name !== reserved)),
+  });
+}
+
+/** The worker, its caches and its database, hidden before any of the app's own scripts run. */
 export const hideWorkerScript = () =>
-  `(${hideWorker.toString()})();(${hideCaches.toString()})(${JSON.stringify(WORKER_CACHES)});`;
+  `(${hideWorker.toString()})();(${hideCaches.toString()})(${JSON.stringify(WORKER_CACHES)});(${hideDatabase.toString()})(${JSON.stringify(DB_NAME)});`;

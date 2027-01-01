@@ -163,6 +163,12 @@ Versions below 0.0.1 (0.0.50 and down) were published as `@assistant-ui/appos`, 
   app, only a link to another program changes, and only in Chrome: the app stays there too, whatever the site's
   `frame-src` names. A link your app handles itself stays its own. This holds for every app, whatever version it is built
   with, and needs no new build.
+- An app that deletes every IndexedDB database it finds, as a "Reset everything" button often does, keeps its files and
+  reloads on the page it is on, as on its own site. Before, `indexedDB.databases()` also named one of Alto's,
+  `appos-sandbox`, which holds the files of an app that isn't signed. With it gone, a `fetch` or `import()` of the app's
+  own files got a 404, and the reload ended on the start page. Now the list has only your app's databases, on its
+  companion pages too. In a web worker it still names Alto's: don't delete that one. This holds for every app, whatever
+  version it is built with, and needs no new build.
 
 ## 0.0.19
 
