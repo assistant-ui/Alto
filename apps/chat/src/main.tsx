@@ -15,7 +15,7 @@ import { commitFirst, composing } from "alto-ui/keys";
 import { carriedOut, errorText, refusedAs } from "alto-ui/error-text";
 import { isRetryable } from "alto-ui/retry";
 import { change, keep, kept } from "alto-ui/kept";
-import { onPageBack } from "alto-ui/on-page-away";
+import { onPageAway, onPageBack } from "alto-ui/on-page-away";
 import { ownKept, type Follow } from "alto-ui/own-kept";
 import { ownPicture } from "alto-ui/own-picture";
 import { AgentDots, AppName as TagName, type AnyIcon, byTags, Composer as ComposerBox, Confirm, Dialog, Icon, IconButton, Item, LikeIcon, Line, ListRow, Menu, Notice, ShimmerText, Sidebar, SidebarGroup, SidebarItem, SidebarSection, Skeleton, SkeletonReveal, Sub, TagField, type TagBox, Toasts, Trace, TraceStep, Waiting, type Toast } from "alto-ui/kit";
@@ -428,8 +428,10 @@ function Chats({ state, loading, commands, outbox, connection, canEdit, worker, 
     let writing: Promise<unknown> = Promise.resolve();
     const write = (extra: Partial<Answer>) => (writing = writing.catch(() => {}).then(() => save(chat, message(extra), how)));
     let saving = 0;
+    /** What was saved of it last. */
+    let saved: Progress | undefined;
     // Written again or deleted somewhere else: this one needn't go on.
-    const step = () => (saving++, void write({ going: DEVICE }).catch((e: unknown) => (refusedAs(e) === "changed" || refusedAs(e) === "gone") && stop.abort()).finally(() => saving--));
+    const step = () => (saving++, (saved = progress.get()), void write({ going: DEVICE }).catch((e: unknown) => (refusedAs(e) === "changed" || refusedAs(e) === "gone") && stop.abort()).finally(() => saving--));
     setRuns((all) => ({ ...all, [chat]: { stop: () => stop.abort(), now: progress, hear } }));
     tellPages({ chat, now: progress.get() });
     // So another page here knows that this one answers.
@@ -437,6 +439,9 @@ function Chats({ state, loading, commands, outbox, connection, canEdit, worker, 
     step();
     // One step can take longer than QUIET_MS: another device hears that this one is still at it. Never behind another save, as the last one waits for all.
     const beat = setInterval(() => saving || stop.signal.aborted || step(), QUIET_MS / 2);
+    // The words since the last step are only in this page, and the answer ends with it. Alto asks before it closes the app's tab, and then the page hears nothing more.
+    const leave = () => void (stop.signal.aborted || progress.get() === saved || step());
+    const offs = [onPageAway(leave), alto.onRestart(leave)];
     const work = {
       made: about ?? now.current.state.chats.find((c) => c.id === chat)?.made,
       make(made: { id: string; name: string }) {
@@ -465,6 +470,7 @@ function Chats({ state, loading, commands, outbox, connection, canEdit, worker, 
       ended = stop.signal.aborted ? { code: "stopped", message: "Stopped." } : { code: e instanceof CloudError ? e.code : "error", message: errorText(e) };
     } finally {
       clearInterval(beat);
+      for (const off of offs) off();
       over = true;
     }
     const last = message(ended ? { stop: ended } : {});
