@@ -46,8 +46,9 @@ export interface Loss {
 }
 export type OfferedTool = AssistantTool & {
   /**
-   * What the tool does with `input`, which nobody checked: its answer, as JSON of at most 240,000 characters. Its `picture`, the data: address of a PNG, JPEG, WebP or GIF,
-   * is one the model looks at, until that message is answered: the conversation doesn't keep it. `signal`: the person stopped it. `turn`: the same answer as in `loses`.
+   * What the tool does with `input`, which nobody checked: its answer, as JSON of at most 240,000 characters. Its `picture` is the data: address of a PNG, JPEG, WebP or GIF.
+   * The conversation doesn't keep it. On each call while answering the message, the model sees the newest pictures that fit. Older ones may be left out.
+   * `signal`: the person stopped it. `turn`: the same answer as in `loses`.
    */
   execute(input: any, how: { signal: AbortSignal; turn: string }): unknown;
   /** Looked at right before a call runs: where it answers something, Alto shows the person that, and the call runs only once they allow it. They may take a while, so `execute` checks again that what it changes is as it was read. */
