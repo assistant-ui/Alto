@@ -97,6 +97,12 @@ export const isStatewireDial = (request: Request): boolean =>
   new URL(request.url).pathname.endsWith("/sw/ws") &&
   (request.headers.get("sec-websocket-protocol") ?? "").split(",").some((p) => p.trim() === "statewire.v1");
 
+/** A page on HTTP probes a fresh socket with "{}". Statewire refuses it without attaching anyone. */
+function refuseProbe(say: (packet: string) => void, close: (code: number, reason: string) => void) {
+  say(JSON.stringify({ fin: { reason: "unauthorized", message: "unauthorized", status: 401 } }));
+  close(1008, "unauthorized");
+}
+
 /** The handshake as the requests it stands for: their address, up to /sw, and their headers. `token`: the one it carried as a subprotocol. */
 function requestsOf(dial: Request, token: string | undefined) {
   const url = new URL(dial.url);
@@ -290,10 +296,9 @@ export function bridgeSocket(socket: PageSocket, dial: Request, token: string | 
       clearTimeout(timer);
       timer = setTimeout(() => close(1001, "silent"), SILENT_MS);
       if (data === "{}") {
-        if (said) return say("{}");
-        // As a file's own socket answers one that comes first, which names nobody: a page tries a socket so.
-        say(JSON.stringify({ fin: { reason: "protocol-error", message: "no frame" } }));
-        return close(1008, "no frame");
+        if (!said) return refuseProbe(say, close);
+        if (lease !== undefined) say("{}");
+        return;
       }
       said = true;
       let frame: { headers?: Record<string, string> } & Record<string, unknown>;
