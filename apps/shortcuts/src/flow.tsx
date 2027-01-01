@@ -87,8 +87,9 @@ export function Flow({
                   )}
                   <Icon name={icon} />
                   <h3>{title}</h3>
+                  {/* Steps have no ids: one that takes this place closes the menu, which was opened on another. */}
                   {editable && (
-                    <Menu align="end" trigger={<IconButton icon={MoreHorizontalIcon} label={title + " options"} />}>
+                    <Menu key={JSON.stringify(step)} align="end" trigger={<IconButton icon={MoreHorizontalIcon} label={title + " options"} />}>
                       <Item icon={ArrowUp02Icon} disabled={!i} onSelect={() => move(i, i - 1)}>
                         Move up
                       </Item>
