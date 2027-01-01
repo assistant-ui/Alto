@@ -1,7 +1,7 @@
 // Your apps, one row each. A press on one opens its builds under it: put one live, go back to one that was, open it or
 // copy its link. What reaches other people asks first.
 import { Copy01Icon, LinkSquare02Icon, MoreHorizontalIcon, ViewOffSlashIcon } from "@hugeicons/core-free-icons";
-import { alto } from "@alto-os/sdk";
+import { alto, CloudError } from "@alto-os/sdk";
 import { agoShort } from "alto-ui/ago";
 import { copyText } from "alto-ui/clipboard";
 import { errorText } from "alto-ui/error-text";
@@ -111,7 +111,8 @@ function AppRow({ ask, app, hue, open, onOpen, onChanged, say }: { ask: Ask; app
       say({ good: true, text: done });
     } catch (e) {
       // Without an answer it may be done all the same: said, never sent again. The builds are read again below.
-      say(isRetryable(e) ? { problem: true, text: "It isn't clear whether this went through", detail: "Look before you try again." } : { problem: true, text: failed, detail: errorText(e) });
+      // A `temporary` one got no token, so nothing was sent; but a timeout may be the call's own.
+      say(isRetryable(e) && !(e instanceof CloudError && e.temporary && e.code !== "timeout") ? { problem: true, text: "It isn't clear whether this went through", detail: "Look before you try again." } : { problem: true, text: failed, detail: errorText(e) });
     }
     await Promise.all([open && load(), onChanged()]);
   }

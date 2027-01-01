@@ -61,7 +61,7 @@ export async function directBackend(h: Hello, path: string): Promise<DirectBacke
     // that isn't why.
     const { signedOut } = stateOf(target);
     if (signedOut !== false && target.host === hostOrigin(parentOrigin()) && !h.site) explain(new CloudError("signed-out", "Sign in to Alto first.", 401), liveWorkerPathOf(path));
-    if (signedOut === false) throw new CloudError("no-broker", "Alto can't reach this app's data right now. Try again.");
+    if (signedOut === false) throw new CloudError("no-broker", "Alto can't reach this app's data right now. Try again.", 0, {}, true);
     throw new CloudError("no-broker", "Alto can't reach this app's data. Sign in and try again.", signedOut ? 401 : 0);
   }
   if ("refused" in to) {
