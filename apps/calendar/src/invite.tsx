@@ -10,7 +10,7 @@ import { realTime } from "../../../packages/protocol/src/screen-types";
 import { callDirect } from "../../shared/direct";
 import type { InviteDay } from "../backend/src/index";
 import { daysOf, occurrenceStart, timeChanged } from "./dates";
-import { InviteDetails } from "./invite-details";
+import { InviteDetails, listed } from "./invite-details";
 import "./screen.css";
 
 type Entry = ScreenData<"calendar-invite">["invite"];
@@ -51,9 +51,9 @@ function statusOf(day: InviteDay, entry: Entry): { message?: string; canAnswer: 
     case "no-id":
       return { canAnswer: true };
     case "invalid-id":
-      return { message: "Couldn’t look up this invite.", canAnswer: true };
+      return { message: "Couldn’t look up this invite in Google Calendar.", canAnswer: true };
     case "missing":
-      return { message: "Not in your calendar yet", canAnswer: true };
+      return { message: `This invite isn’t in the calendar of ${listed(day.accounts)}. If it came to another account, press Calendar above and add that one.`, canAnswer: true };
     case "removed":
       return { message: "This is no longer in your calendar.", canAnswer: true };
     case "found":
@@ -68,25 +68,33 @@ function statusOf(day: InviteDay, entry: Entry): { message?: string; canAnswer: 
 
 function Screen({ entry, answer, frozen }: { entry: Entry; answer?: Answer; frozen: boolean }) {
   const [result, setResult] = useState<InviteDay | null | "failed">();
+  const [unsent, setUnsent] = useState(false);
   useEffect(() => {
     if (frozen || entry.state === "cancelled") return;
     let current = true;
-    let ready = true;
+    let reading = false;
+    let known = false;
     const read = async () => {
-      if (!ready) return;
-      ready = false;
+      if (reading) return;
+      reading = true;
       const value = await readDay(entry).catch(() => "failed" as const);
       if (!current) return;
-      ready = value === null || value === "failed";
+      reading = false;
+      const got = value !== null && value !== "failed";
+      // What was read stays when reading it again fails.
+      if (known && !got) return;
+      known = got;
       setResult(value);
     };
+    const readMissing = () => known ? undefined : read();
     void read();
+    // It may have been answered or moved while the person was away.
     const stop = onPageBack(read);
-    document.documentElement.addEventListener("pointerenter", read);
+    document.documentElement.addEventListener("pointerenter", readMissing);
     return () => {
       current = false;
       stop();
-      document.documentElement.removeEventListener("pointerenter", read);
+      document.documentElement.removeEventListener("pointerenter", readMissing);
     };
   }, [entry, frozen]);
 
@@ -100,7 +108,10 @@ function Screen({ entry, answer, frozen }: { entry: Entry; answer?: Answer; froz
   const event = day?.state === "found" ? day.event : proposal(entry);
   const title = words(entry.title)?.trim();
   const status = day && statusOf(day, entry);
-  const send = (answer: Answer) => alto.card.answer({ start: entry.start, answer });
+  const send = (answer: Answer) => setUnsent(!alto.card.answer({ start: entry.start, answer }));
+  // Answered in the calendar or by somebody for them, not on this card.
+  const response = day?.state === "found" ? day.event.response : entry.state;
+  const given = response && Object.hasOwn(answers, response) ? response as Answer : undefined;
   const reading = result === undefined;
   if (words(entry.id) && reading) {
     return <main><div className="spin" role="status" aria-label="Reading your calendar" /></main>;
@@ -110,16 +121,18 @@ function Screen({ entry, answer, frozen }: { entry: Entry; answer?: Answer; froz
       <InviteDetails event={event} day={day ?? undefined}>
         {title && title !== event.summary.trim() && <p>The entry calls this invite “{showMarks(title)}”.</p>}
         {status?.message && <p>{status.message}</p>}
+        {given && <p>Already answered: {answers[given]}</p>}
         {day === null && <p>Press Calendar above to sign in to Google.</p>}
         {result === "failed" && <ErrorLine>Couldn’t read your calendar. Press Calendar above to try again.</ErrorLine>}
       </InviteDetails>
       {respond && !reading && status?.canAnswer !== false && (
         <div className="invite-actions">
-          <button className="solid-btn" onClick={() => send("accepted")}>Accept</button>
-          <button className="muted-btn" onClick={() => send("tentative")}>Maybe</button>
-          <button className="muted-btn" onClick={() => send("declined")}>Decline</button>
+          {given !== "accepted" && <button className={given ? "muted-btn" : "solid-btn"} onClick={() => send("accepted")}>Accept</button>}
+          {given !== "tentative" && <button className="muted-btn" onClick={() => send("tentative")}>Maybe</button>}
+          {given !== "declined" && <button className="muted-btn" onClick={() => send("declined")}>Decline</button>}
         </div>
       )}
+      {unsent && <ErrorLine>Your answer wasn’t sent. Press again.</ErrorLine>}
     </main>
   );
 }

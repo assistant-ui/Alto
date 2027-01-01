@@ -156,7 +156,7 @@ export class Accounts {
   }
 
   /** Google as every account that can be read, and why one can't, if one can't: also one whose sign-in ended, until the page was told of it (list). */
-  async all(): Promise<{ accounts: GoogleAccount[]; unread?: Error }> {
+  async all(): Promise<{ accounts: GoogleAccount[]; addresses: string[]; unread?: Error }> {
     const opened = await Promise.all(
       this.#rows().map(async ({ name, address }) => {
         try {
@@ -178,6 +178,7 @@ export class Accounts {
       if (!had || had instanceof Error) accounts.set(account, o.is);
     }
     const all = [...accounts.values()];
-    return { accounts: all.filter((a): a is GoogleAccount => a instanceof GoogleAccount), unread: all.find((a) => a instanceof Error) };
+    const addresses = [...accounts].flatMap(([address, is]) => (is instanceof GoogleAccount ? [address] : []));
+    return { accounts: all.filter((a): a is GoogleAccount => a instanceof GoogleAccount), addresses, unread: all.find((a) => a instanceof Error) };
   }
 }

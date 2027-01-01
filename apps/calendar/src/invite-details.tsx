@@ -8,7 +8,7 @@ import "./invite.css";
 
 type Invite = Extract<InviteDay, { state: "found" }>["event"];
 
-function Around({ event, events, more }: { event: Invite; events: DayEvent[]; more: boolean }) {
+function Around({ event, events, more, empty }: { event: Invite; events: DayEvent[]; more: boolean; empty: string }) {
   const [expanded, setExpanded] = useState(false);
   const { first, after, partial } = daysOf(event);
   const { start, end } = interval(event);
@@ -34,7 +34,7 @@ function Around({ event, events, more }: { event: Invite; events: DayEvent[]; mo
       <h3>Your calendar</h3>
       <Fold open={expanded}>{rows.filter((other) => other.end <= start - hour).map(row)}</Fold>
       {nearby.map(row)}
-      {!nearby.length && !expanded && !more && <p>Nothing else around this time.</p>}
+      {!nearby.length && !expanded && !more && <p>{empty}</p>}
       <Fold open={expanded}>{rows.filter((other) => other.start >= end + hour).map(row)}</Fold>
       {extra > 0 && (
         <button type="button" className="tb" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
@@ -47,10 +47,13 @@ function Around({ event, events, more }: { event: Invite; events: DayEvent[]; mo
   );
 }
 
+/** Accounts, by their addresses, in a sentence. */
+export const listed = (accounts: string[]) => new Intl.ListFormat("en", { type: "conjunction" }).format(accounts.map((a) => showMarks(a)));
+
 /** An invite, and the day around it in the person's own calendar. */
 export function InviteDetails({ event, day, children }: {
   event: Invite;
-  day?: Pick<InviteDay, "events" | "more">;
+  day?: InviteDay;
   children?: ReactNode;
 }) {
   return (
@@ -63,7 +66,11 @@ export function InviteDetails({ event, day, children }: {
       </div>
       {event.description && <p className="invite-note">{showMarks(event.description)}</p>}
       {children}
-      {day && <Around event={event} events={day.events} more={day.more} />}
+      {day && (
+        // The day is only that of the accounts signed in. Without the invite among them, it may not be the day it is on.
+        <Around event={event} events={day.events} more={day.more}
+          empty={day.state === "found" ? "Nothing else around this time." : `Nothing around this time in the calendar of ${listed(day.accounts)}.`} />
+      )}
     </article>
   );
 }

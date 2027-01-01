@@ -68,8 +68,9 @@ type Lookup<T> =
   | { state: "missing" }
   | { state: "removed" }
   | { state: "changed" };
-type Invite = Lookup<DayEvent & Pick<CalendarEvent, "location" | "description"> & { who?: string }>;
-export type InviteDay = Invite & { events: DayEvent[]; more: boolean };
+type Invite = Lookup<DayEvent & Pick<CalendarEvent, "location" | "description" | "response"> & { who?: string }>;
+/** `accounts`: whose calendars were read. The invite and the day may be in another one that isn't signed in here. */
+export type InviteDay = Invite & { events: DayEvent[]; more: boolean; accounts: string[] };
 
 /** An RFC 3339 time, as Google takes timeMin and timeMax. */
 const TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,9})?)?(Z|[+-]\d{2}:\d{2})$/;
@@ -273,6 +274,7 @@ async function getInvite(google: GoogleAccount, id: unknown, at: string): Promis
   if (result.state !== "found") return { invite: result };
   const e = result.event;
   const who = e.organizer?.self ? "You" : e.organizer?.displayName || e.organizer?.email;
-  const event = { ...onDay(e), ...details(e), ...(typeof who === "string" && { who }) };
+  const self = Array.isArray(e.attendees) ? e.attendees.find((a: GoogleEvent) => a?.self === true && !a.organizer) : undefined;
+  const event = { ...onDay(e), ...details(e), ...(typeof who === "string" && { who }), ...(self && { response: responseOf(self) }) };
   return { invite: { state: "found", event }, found: { occurrenceId: e.id, meeting: meetingOf(e) } };
 }

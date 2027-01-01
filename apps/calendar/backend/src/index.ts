@@ -129,7 +129,9 @@ export class Calendar extends DurableObject {
     const owner = caller?.role === "viewer" ? (await host?.members())?.owner : undefined;
     if (!ownerMayLook(caller, owner)) throw new GoogleError("forbidden", "Only this file's owner can see their calendar.");
 
-    const { id, at, start, end } = input ?? {};
+    const { at, start, end } = input ?? {};
+    // An agent that reads several providers names the provider before its id (google:abc123). Google's own ids have no colon.
+    const id = typeof input?.id === "string" ? input.id.replace(/^google:/, "") : input?.id;
     if (!Number.isFinite(instant(at))) throw new GoogleError("invalid", "Give the invite's start time.");
     const from = instant(start);
     const to = instant(end);
@@ -140,7 +142,7 @@ export class Calendar extends DurableObject {
 
     // The file's OAuth handle can give a viewer a token too. Only use it after checking who they are.
     try {
-      const { accounts, unread } = await this.#accounts.all();
+      const { accounts, addresses, unread } = await this.#accounts.all();
       if (!accounts.length) {
         if (unread) throw unread;
         return null;
@@ -153,10 +155,10 @@ export class Calendar extends DurableObject {
         const { event } = invite;
         const begins = Date.parse(event.start);
         const ends = event.endTimeUnspecified ? begins : Date.parse(event.end);
-        if (begins >= to || (begins < from && ends <= from)) return { ...invite, events: [], more: false };
+        if (begins >= to || (begins < from && ends <= from)) return { ...invite, events: [], more: false, accounts: addresses };
       }
       const day = await listDay(accounts, start, end, id, found);
-      return { ...invite, ...day, more: day.more || !!unread };
+      return { ...invite, ...day, more: day.more || !!unread, accounts: addresses };
     } catch (e) {
       if (e instanceof GoogleError && (e.code === "signed-out" || e.code === "forbidden")) return null;
       throw e;
