@@ -1,4 +1,4 @@
-// @alto-os/sdk/statewire: Statewire for Alto apps (statewire 0.38, an optional peer dependency).
+// @alto-os/sdk/statewire: Statewire for Alto apps (statewire is an optional peer dependency).
 //
 // The backend's half, statewireFile: a file's Statewire host, for its page and its agents. In
 // apps/shared/statewire-app.ts, host builds the handler with statewireFile on the first request:
