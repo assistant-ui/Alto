@@ -10,13 +10,15 @@ export type Tag = { name: string; icon: ReactNode; color?: string };
 /** The field, which answers as a `textarea` does. A tag is as many letters as its name. */
 export type TagBox = HTMLDivElement & Pick<HTMLTextAreaElement, "value" | "selectionStart" | "selectionEnd" | "setSelectionRange">;
 
+/** Letters of languages written without spaces (Chinese, Japanese, Thai, Lao, Khmer, Burmese): a name ends at one, and starts after one. Korean has a space before a name, but none after it ("회의록을"). */
+const UNSPACED = ["Han", "Hira", "Kana", "Thai", "Laoo", "Khmr", "Mymr"].map((script) => `\\p{scx=${script}}`).join("");
+
 /** `text` in parts, each word or few that names one of `tags` apart, with which it is. The longest name goes first. */
 export function byTags<T extends { name: string }>(text: string, tags: T[]): (string | T)[] {
   const names = [...new Map(tags.filter((t) => t.name).map((t) => [t.name, t])).values()].sort((a, b) => b.name.length - a.name.length);
   if (!names.length) return [text];
   const any = names.map((t) => t.name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|");
-  // A name ends before a letter of Korean, Japanese or Chinese, which is written right onto a word ("회의록을", "Planを").
-  return text.split(new RegExp(`(?<![\\p{L}\\p{N}])(${any})(?=$|[^\\p{L}\\p{N}]|[\\p{sc=Hang}\\p{sc=Hira}\\p{sc=Kana}\\p{sc=Han}])`, "u")).map((part, i) => (i % 2 ? names.find((t) => t.name === part)! : part)).filter((part) => part !== "");
+  return text.split(new RegExp(`(?<=^|[^\\p{L}\\p{N}]|[${UNSPACED}])(${any})(?=$|[^\\p{L}\\p{N}]|[${UNSPACED}\\p{sc=Hang}])`, "u")).map((part, i) => (i % 2 ? names.find((t) => t.name === part)! : part)).filter((part) => part !== "");
 }
 
 const nameOf = (node: Node) => (node instanceof HTMLElement ? node.dataset.tag : undefined);
