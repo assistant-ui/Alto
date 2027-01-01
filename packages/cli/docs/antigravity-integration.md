@@ -4,7 +4,7 @@ Dec 3, 2026, against the Antigravity CLI (`agy`) 1.5.24, run with a stand-in mod
 
 **Bottom line.** An Antigravity agent joins an inbox the way a Codex agent does, with two pieces:
 
-- **The inbox plugin for Antigravity** (`antigravity-plugin/`, installed by `alto setup --antigravity`). Its hooks register a conversation that joins, give it the inbox's guide, beat while it works, and hand it the inbox's news as each turn ends.
+- **The inbox plugin for Antigravity** (`antigravity-plugin/`, installed by `alto setup --antigravity`). Its hooks register each conversation, give it the inbox's guide, beat while it works, and hand it the inbox's news as each turn ends.
 - **`alto inbox antigravity listen`.** The agent starts it as a background command. It puts each of the agent's inbox events into the conversation, which wakes the agent when it is idle.
 
 `alto inbox antigravity` (and `alto inbox agent --antigravity`) starts `agy` told to start the listener first. The agent reads and writes tasks with `alto inbox` as every agent does.
@@ -39,8 +39,8 @@ From its docs (antigravity.google/docs) and the CLI itself:
    - PostToolUse → PostToolUse;
    - Stop → Stop.
 
-   As in Claude Code and Codex, the plugin is quiet until a conversation joins.
-2. **The start** tells a joined conversation to run `alto inbox antigravity listen` as a daemon command (`IsDaemon: true`), or says one runs already.
+   As in Claude Code and Codex, the plugin registers every conversation at its start, except one left alone (`src/join.ts`).
+2. **The start** tells the conversation to run `alto inbox antigravity listen` as a daemon command (`IsDaemon: true`), or says one runs already.
 3. **The listener** (`src/antigravity-wake.ts`) joins the conversation if it hadn't, and sends the start as the first message. Then it follows the agent's `alto inbox stream` and sends each event with `agentapi send-message`. It runs once per conversation. Daemon commands outlive `agy`, so it watches the `agy` process and says the agent's goodbye when it exits.
 4. **Until the listener runs**, the Stop hook hands the conversation its news as each turn ends.
 5. **`alto inbox antigravity`** runs `agy` (its terminal UI, or `--headless`) with a first prompt that starts the listener. When it stops, it ends `agy` and says goodbye for the run.

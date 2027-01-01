@@ -68,6 +68,8 @@ const HEADERS_MS = 60_000;
 const RETRY_MAX_MS = 30_000;
 /** How long one of the session's own tools may take. */
 const TOOL_MS = 15_000;
+/** How long it may ask every open file what there is to hear: it waits for the slowest, and the lane for the stream (READY_MS). */
+const LISTS_MS = 5_000;
 
 /** One lane as a session brings it. */
 class Feed {
@@ -201,8 +203,8 @@ class SessionStream {
     });
   }
   /** One of the session's own tools: its answer's data, or its refusal thrown. */
-  async #tool(name: string, args: Record<string, unknown>, signal: AbortSignal): Promise<unknown> {
-    const res = await this.#post("tools/call", { name, arguments: args }, AbortSignal.any([signal, AbortSignal.timeout(TOOL_MS)]), "application/json");
+  async #tool(name: string, args: Record<string, unknown>, signal: AbortSignal, ms = TOOL_MS): Promise<unknown> {
+    const res = await this.#post("tools/call", { name, arguments: args }, AbortSignal.any([signal, AbortSignal.timeout(ms)]), "application/json");
     const { result } = (await res.json()) as { result?: { isError?: boolean; structuredContent?: unknown } };
     if (!result || result.isError) throw new Error(`the session refused ${name}`);
     return result.structuredContent;
@@ -210,7 +212,7 @@ class SessionStream {
   /** Subscribes the session to every row of the inboxes open in it, each event once a run. The files of any other app stay as they are. */
   async #subscribe(signal: AbortSignal) {
     // Asks each open file what it has to hear now: files.list says what it had when last asked, and its app may have more since.
-    await this.#tool("events.list", {}, signal).catch(() => {});
+    await this.#tool("events.list", {}, signal, LISTS_MS).catch(() => {});
     const { files } = (await this.#tool("files.list", {}, signal)) as { files: { alias: string; app: string; events: string[]; subscriptions: string[] }[] };
     const apps = new Set([...this.#feeds.keys()].map(appAt));
     await Promise.allSettled(
