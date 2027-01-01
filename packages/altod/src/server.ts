@@ -47,8 +47,6 @@ import {
   parseLiveWorkerId,
   rangeAnswer,
   readErrorReports,
-  releaseLess,
-  releaseOf,
   shellOnlyCall,
   withAppCors,
   type DbatClaims,
@@ -667,21 +665,18 @@ async function startAltod(options: StartOptions, startup: AsyncDisposableStack) 
       if (!CLASS_RE.test(className)) return fail(400, "bad-class", "Not a class name.");
       const hash = request.headers.get("x-alto-client-hash");
       if (!hash) return fail(400, "client-version", "Send x-alto-client-hash: the hash of the build the shell runs.");
-      let build = await keptBuild({ store, dataDir }, hash);
+      const build = await keptBuild({ store, dataDir }, hash);
       // The app's move was taken meanwhile: a file under the newer DID alone would be one nobody finds.
       if (store.keptDid(app) !== app) return api(request, did, by);
       if (!build || build.did !== app) return fail(409, "bundle-unknown", "Send this build of the app first.", { hash });
-      // From an Alto still on a DID the app moved from: the file starts on a build of the newer one, which serves that page too.
-      const moved = movedSince(build.record, store.didsOf(app));
-      if (moved) {
-        build = store.builds(app).filter((b) => !movedSince(b.record, store.didsOf(app))).sort((a, b) => (releaseLess(releaseOf(a.record), releaseOf(b.record)) ? 1 : -1))[0];
-        if (!build) return fail(409, "moved", `This app moved to ${moved}. Make the file from there.`, { to: moved });
-      }
       if (!build.record.backend?.classes.includes(className)) return fail(404, "no-class", `This app's backend has no class ${className}.`);
       if (url.searchParams.has("home")) {
         const home = store.homeFile(app);
         if (home) return json(entry(home), 200);
       }
+      // An Alto still on a DID the app moved from opens the files there are, and makes none.
+      const moved = movedSince(build.record, store.didsOf(app));
+      if (moved) return fail(409, "moved", `This app moved to ${moved}. Make the file from there.`, { to: moved });
       const at = now();
       const file: FileRow = {
         id: `${className}-${b64url(randomBytes(16))}`,

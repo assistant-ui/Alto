@@ -116,7 +116,7 @@ export function createUpdates(o: {
     return bytes;
   }
 
-  /** The newest build the app's feed lists, kept here, or undefined for an app that names no feed. */
+  /** The newest build the app's feed lists, kept here and signed as the DID the app has now, or undefined for an app that names no feed. */
   async function newest(app: string): Promise<BuildRow | undefined> {
     const kept = store.builds(app);
     if (!kept.length) return;
@@ -144,6 +144,8 @@ export function createUpdates(o: {
       await o.moves.accept(app, bytes);
       const build = await keepBundle({ store, dataDir, now: o.now(), ...(o.lookup ? { lookup: o.lookup } : {}) }, app, entry.hash ?? (await bytesHash(bytes)), bytes);
       if (!sameRelease(releaseOf(build.record), entry)) throw new DeployError(`its feed lists ${releaseLabel(entry)}, but that bundle is ${labelOf(build)}.`, "wrong-build", 422);
+      const moved = movedSince(build.record, store.didsOf(app));
+      if (moved) throw new DeployError(`its feed lists version ${labelOf(build)}, which is signed as a DID the app moved from, and ${moved} is its own now.`, "moved", 422);
       o.log(`kept ${app} ${labelOf(build)}, from its feed`);
       held.delete(app);
       return build;
@@ -159,8 +161,6 @@ export function createUpdates(o: {
     const running = store.build(file.build);
     // One that never ran starts on the build of the shell that made it.
     if (!running || !file.ran || !releaseLess(releaseOf(running.record), releaseOf(to.record))) return "";
-    const moved = movedSince(to.record, store.didsOf(file.did));
-    if (moved) return `version ${labelOf(to)} of its app is signed as a DID the app moved from, and ${moved} is its own now. So it stays on ${labelOf(running)}.`;
     // Said when it failed.
     if (file.failed === to.hash || heldBack(file.id, to.hash)) return said.get(file.id) ?? "";
     if (!to.record.backend?.classes.includes(file.className)) return `version ${labelOf(to)} of its app has no class ${file.className}, so it stays on ${labelOf(running)}.`;
@@ -269,8 +269,8 @@ export function createUpdates(o: {
         if (to) listed.set(app, to.hash);
         problem(app, undefined, undefined);
       } catch (e) {
-        if (on) problem(app, undefined, `its files stay on their builds, as its newest one couldn't be read: ${messageOf(e)}`);
-        // A bundle can be kept and then refused, for another release than its feed says.
+        if (on) problem(app, undefined, `its files stay on their builds, as its newest one couldn't be taken: ${messageOf(e)}`);
+        // A bundle can be kept and then refused (keep).
         await prune(app, listed.get(app));
         continue;
       }
