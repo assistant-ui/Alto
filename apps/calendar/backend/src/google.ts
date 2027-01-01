@@ -244,15 +244,23 @@ export async function listDay(accounts: GoogleAccount[], from: string, to: strin
   const read = days.flatMap((d) => (d.status === "fulfilled" ? [d.value] : []));
   const failed = days.find((d) => d.status === "rejected");
   if (failed && !read.length) throw failed.reason;
-  const declined = (e: GoogleEvent) => Array.isArray(e.attendees) && e.attendees.some((a) => a?.self === true && a.responseStatus === "declined");
-  const meetings = new Map<string, DayEvent>();
-  for (const e of read.flatMap((d) => d.items)) {
-    const meeting = meetingOf(e);
-    if (e.id === id || e.id === invite?.occurrenceId || meeting === invite?.meeting || declined(e)) continue;
+  const answer = (e: GoogleEvent) => {
+    const self = Array.isArray(e.attendees) ? e.attendees.find((a: GoogleEvent) => a?.self === true) : undefined;
+    return { ...(self && { response: responseOf(self) }) };
+  };
+  const events: DayEvent[] = [];
+  const meetings = new Map<string, GoogleEvent[]>();
+  for (const e of read.flatMap((d) => d.items)) meetings.set(meetingOf(e), [...(meetings.get(meetingOf(e)) ?? []), e]);
+  for (const [meeting, copies] of meetings) {
+    if (meeting === invite?.meeting || copies.some((e) => e.id === id || e.id === invite?.occurrenceId)) continue;
+    const going = copies.filter((e) => answer(e).response !== "declined");
+    // A no on one account is a no to the meeting (answerRank), but not to one that is the person's own on another.
+    const [best] = copies.map(answer).sort((a, b) => answerRank(a) - answerRank(b));
+    if (best?.response === "declined" && !going.some((e) => e.organizer?.self === true)) continue;
     // Busy on one of them is busy.
-    if (!meetings.has(meeting) || meetings.get(meeting)!.free) meetings.set(meeting, onDay(e));
+    events.push(onDay(going.find((e) => e.transparency !== "transparent") ?? going[0]!));
   }
-  return { events: [...meetings.values()], more: !!failed || read.some((d) => d.more) };
+  return { events, more: !!failed || read.some((d) => d.more) };
 }
 
 /** Which event an invite was found to be. */
