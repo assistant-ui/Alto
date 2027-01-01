@@ -329,10 +329,7 @@ export class Repo extends DurableObject<Env> {
     if (method === "GET" && path === "/refs") {
       // With no prototype: a branch may be named __proto__.
       const branches: Record<string, string> = Object.create(null);
-      for (const b of await repo.branches()) {
-        const oid = await repo.head(b);
-        if (oid) branches[b] = oid;
-      }
+      for (const [oid, ref] of await repo.refs()) if (ref.startsWith("refs/heads/")) branches[ref.slice("refs/heads/".length)] = oid;
       return json({ head: await repo.defaultBranch(), branches, name: this.title() ?? null, description: await repo.description(), role: caller.roles[0] });
     }
     if (method === "GET" && path === "/log") {

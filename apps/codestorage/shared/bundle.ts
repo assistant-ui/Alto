@@ -11,7 +11,7 @@ import { readTree } from "./tree";
 interface BundleRepo {
   readonly fs: { promises: RepoFs["promises"]; flush(): Promise<void> };
   branches(): Promise<string[]>;
-  refs(): Promise<[string, string][]>;
+  refs(): Promise<readonly [string, string][]>;
   typeOf(oid: string): Promise<"blob" | "tree" | "commit" | "tag" | undefined>;
   readObject(oid: string): Promise<{ type: string; bytes: Uint8Array }>;
   readCommit(oid: string): Promise<{ commit: { tree: string; parent: string[] } }>;
@@ -67,9 +67,9 @@ function parseBundle(bytes: Uint8Array): Bundle {
 }
 
 /** A v2 bundle's header: the signature, one line per ref, then the blank line before the pack. */
-export const bundleHead = (refs: [string, string][]) => new TextEncoder().encode(`# v2 git bundle\n${refs.map(([oid, ref]) => `${oid} ${ref}\n`).join("")}\n`);
+export const bundleHead = (refs: readonly [string, string][]) => new TextEncoder().encode(`# v2 git bundle\n${refs.map(([oid, ref]) => `${oid} ${ref}\n`).join("")}\n`);
 
-function buildBundle(refs: [string, string][], pack: Uint8Array): Uint8Array {
+function buildBundle(refs: readonly [string, string][], pack: Uint8Array): Uint8Array {
   const head = bundleHead(refs);
   const out = new Uint8Array(head.length + pack.length);
   out.set(head);

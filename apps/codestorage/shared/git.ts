@@ -38,6 +38,8 @@ import { readTree, treeBytes, unsafeName } from "./tree";
 interface GitFs {
   promises: RepoFs["promises"];
   flush(): Promise<void>;
+  /** Another number whenever a ref may have changed, where the store counts (the server's): till then `refs` needn't be read again. */
+  readonly refsAt?: number;
 }
 
 export const DEFAULT_BRANCH = "main";
@@ -531,8 +533,17 @@ export class Repo<F extends GitFs = GitFs> {
     await this.fs.flush();
   }
 
+  private lastRefs?: { at: number; refs: readonly [string, string][] };
   /** Every ref a clone gets: HEAD first, then branches and tags, as [oid, name]. */
-  async refs(): Promise<[string, string][]> {
+  async refs(): Promise<readonly [string, string][]> {
+    const at = this.fs.refsAt;
+    if (at !== undefined && this.lastRefs?.at === at) return this.lastRefs.refs;
+    const refs = await this.readRefs();
+    if (at !== undefined && at === this.fs.refsAt) this.lastRefs = { at, refs };
+    return refs;
+  }
+
+  private async readRefs(): Promise<readonly [string, string][]> {
     const refs: [string, string][] = [];
     for (const b of await this.branches()) {
       const oid = await this.head(b);

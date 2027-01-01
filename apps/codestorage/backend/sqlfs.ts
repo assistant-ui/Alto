@@ -79,6 +79,11 @@ class Index {
 
 export class SqlFs {
   #index?: Index;
+  /** Goes up with every change of a file that isn't an object: a ref, or HEAD (Repo.refs). */
+  refsAt = 0;
+  #changed(path: string) {
+    if (!path.startsWith(`${GITDIR}/objects/`)) this.refsAt++;
+  }
 
   constructor(private sql: Sql) {
     sql.exec(`CREATE TABLE IF NOT EXISTS git_files (path TEXT PRIMARY KEY, size INTEGER NOT NULL, parts INTEGER NOT NULL)`);
@@ -98,6 +103,7 @@ export class SqlFs {
   /** Reads the list of files again from SQLite (after a transaction that rolled back). */
   forget() {
     this.#index = undefined;
+    this.refsAt++;
   }
 
   /** Nothing waits: every write is in SQLite already. */
@@ -121,6 +127,7 @@ export class SqlFs {
 
   writeSync(p: string, data: Uint8Array | string) {
     const path = clean(p);
+    this.#changed(path);
     const bytes = typeof data === "string" ? new TextEncoder().encode(data) : data;
     const index = this.index;
     if (index.files.has(path)) this.sql.exec(`DELETE FROM git_parts WHERE path = ?`, path);
@@ -140,6 +147,7 @@ export class SqlFs {
   deleteSync(p: string): boolean {
     const path = clean(p);
     if (!this.index.delete(path)) return false;
+    this.#changed(path);
     this.sql.exec(`DELETE FROM git_parts WHERE path = ?`, path);
     this.sql.exec(`DELETE FROM git_files WHERE path = ?`, path);
     return true;
