@@ -1185,7 +1185,8 @@ export class Editor {
       // What somebody else wrote between two of its keys is before it too, or Undo would take their words as well.
       const before = one && last?.group === one && now - last.at < 1000 ? (last.after.blocks === prev ? last.before : had(last.before, diff(last.after.blocks, prev))) : undefined;
       const after = { blocks: next, sel: sels.now };
-      if (last && before?.blocks.every((b) => prev.some((p) => p.id === b.id))) Object.assign(last, { before, after, at: now });
+      const ids = new Set(prev.map((b) => b.id));
+      if (last && before?.blocks.every((b) => ids.has(b.id))) Object.assign(last, { before, after, at: now });
       else this.#undo.push({ before: { blocks: prev, sel: sels.was }, after, words, group: one, at: now });
       if (this.#undo.length > 200) this.#undo.shift();
       this.#redo = [];

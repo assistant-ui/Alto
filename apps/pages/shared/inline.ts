@@ -266,22 +266,22 @@ const escaped = (text: string) => text.replace(/[\\*~`[\]]|<(?=\/?u>|\/?(?:color
 
 /** Runs as a block's inline Markdown. Bold and italic end at a word, so the space at either end of one is outside it. */
 export function toMarkdown(runs: Run[]): string {
-  const whole = tidy(runs);
-  // Most rows are plain words, and all rows of a page are read at every key: they needn't go letter by letter.
-  if (whole.length === 1 && !whole[0]!.marks && !whole[0]!.href && !whole[0]!.color && !whole[0]!.bg) return escaped(whole[0]!.text);
-  const letters = whole.flatMap((run) => [...run.text].map((ch) => ({ ch, marks: run.marks, href: run.href, color: run.color, bg: run.bg })));
+  // Most rows are plain words, and all rows of a page are read at every key.
+  if (runs.length === 1 && !runs[0]!.marks && !runs[0]!.href && !runs[0]!.color && !runs[0]!.bg) return escaped(runs[0]!.text);
+  // Each run as its words, and the space at either end of them by itself.
+  const pieces = runs.flatMap((run) => (run.text.match(/^\s+|\S(?:.*\S)?|\s+$/gs) ?? []).map((text) => ({ ...run, text })));
   for (const bit of [BIT.bold, BIT.italic]) {
-    for (let i = 0; i < letters.length; ) {
-      if (!(letters[i]!.marks & bit) || letters[i]!.marks & BIT.code) {
+    for (let i = 0; i < pieces.length; ) {
+      if (!(pieces[i]!.marks & bit) || pieces[i]!.marks & BIT.code) {
         i++;
         continue;
       }
       let end = i;
-      while (end < letters.length && letters[end]!.marks & bit) end++;
+      while (end < pieces.length && pieces[end]!.marks & bit) end++;
       let a = i;
       let b = end;
-      while (a < b && space(letters[a]!.ch)) letters[a++]!.marks &= ~bit;
-      while (b > a && space(letters[b - 1]!.ch)) letters[--b]!.marks &= ~bit;
+      while (a < b && space(pieces[a]!.text[0])) pieces[a++]!.marks &= ~bit;
+      while (b > a && space(pieces[b - 1]!.text[0])) pieces[--b]!.marks &= ~bit;
       i = end;
     }
   }
@@ -292,7 +292,7 @@ export function toMarkdown(runs: Run[]): string {
   let href: string | undefined;
   let color: Color | undefined;
   let bg: Color | undefined;
-  /** What ends and begins between two letters: the link's end, then the marks and the colors, then a link's start. */
+  /** What ends and begins between two pieces: the link's end, then the marks and the colors, then a link's start. */
   const turn = (next: number, to: string | undefined, c?: Color, b?: Color) => {
     const tint = (c !== color ? (color ? "</color>" : "") + (c ? `<color ${c}>` : "") : "") + (b !== bg ? (bg ? "</bg>" : "") + (b ? `<bg ${b}>` : "") : "");
     color = c;
@@ -306,14 +306,9 @@ export function toMarkdown(runs: Run[]): string {
     marks = next;
     href = to;
   };
-  for (let i = 0; i < letters.length; ) {
-    const { marks: now, href: to, color: c, bg: b } = letters[i]!;
+  for (const { text, marks: now, href: to, color: c, bg: b } of tidy(pieces)) {
     turn(now & ~BIT.code, to, c, b);
-    let end = i;
-    while (end < letters.length && letters[end]!.marks === now && letters[end]!.href === to && letters[end]!.color === c && letters[end]!.bg === b) end++;
-    const text = letters.slice(i, end).map((l) => l.ch).join("");
     words = now & BIT.code ? `\`${text.replace(/[\\`]/g, "\\$&")}\`` : escaped(text);
-    i = end;
   }
   turn(0, undefined);
   return out;
