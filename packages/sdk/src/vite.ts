@@ -199,6 +199,7 @@ export function alto({ out, manifest: writeManifest = true, server, screens }: A
       if (server) await buildServer(config, server, outDir);
       await buildActors(config, outDir);
       const manifestFile = linkedManifest(outDir);
+      if (!writeManifest && !manifestFile) throw new Error("alto(): index.html must link a web app manifest in the build when manifest is false.");
       if (pages) {
         if (!manifestFile) throw new Error("alto(): an app with screens needs a linked web app manifest in the build.");
         pages.write(outDir, manifestFile);
