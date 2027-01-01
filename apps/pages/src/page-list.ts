@@ -28,20 +28,25 @@ export const lists = (() => {
     now = next;
     for (const fn of showing) fn();
   };
+  const recheckShown = () => {
+    const shown = now.order ?? now.pages;
+    const pages = now.pages && recheck(now.pages, due);
+    if (pages !== now.pages) show({ pages, order: shown });
+    return shown;
+  };
   const reload = () => {
     if (pending && everyone) return;
     finishFrame?.();
     everyone = true;
     due = undefined;
+    recheckShown();
     read();
   };
   /** Keep the rows in place on return, with new ones last. The next normal read sorts by recency again. */
   const refresh = () => {
     finishFrame?.();
     everyone = false;
-    const shown = now.order ?? now.pages;
-    const pages = now.pages && recheck(now.pages, due);
-    if (pages !== now.pages) show({ pages, order: shown });
+    const shown = recheckShown();
     read(shown && new Map(shown.map((p, i) => [p.file.actor ?? p.file.address, i])));
   };
   /** Lists the files, and asks the pages that are due, new or changed. */
@@ -183,17 +188,17 @@ export const lists = (() => {
     update,
   };
 })();
-/**
- * A file's date can stand for a minute of writes. Only a request made after that minute could have seen them all.
- * Keep the row in place while we ask again, but its parent may have changed since the last answer or edit.
- */
+/** A file's date can stand for a minute of writes. Only a request made after that minute could have seen them all. */
+const answeredAfterMinute = (p: Listed) =>
+  p.file.updatedAt !== undefined &&
+  p.askedAt !== undefined &&
+  p.askedAt >= p.file.updatedAt + 60_000;
+/** Keep the row in place while we ask again, but its parent may have changed since the last answer or edit. */
 function recheck(pages: Listed[], due?: Set<string>): Listed[] {
   let next: Listed[] | undefined;
   for (const [i, p] of pages.entries()) {
-    const { actor, updatedAt } = p.file;
-    if (!actor) continue;
-    if (updatedAt !== undefined && p.askedAt !== undefined && p.askedAt >= updatedAt + 60_000)
-      continue;
+    const { actor } = p.file;
+    if (!actor || answeredAfterMinute(p)) continue;
     due?.add(actor);
     next ??= pages.slice();
     next[i] = { ...p, askedAt: undefined, said: undefined };
@@ -209,7 +214,7 @@ const fromKept = (list: unknown) =>
 const edited = (p: Listed, edit: Pick<Edit, "parent" | "pinned">): Listed => ({
   ...p,
   ...edit,
-  ...(p.askedAt === undefined && { said: { ...p.said, ...edit } }),
+  ...(!answeredAfterMinute(p) && { askedAt: undefined, said: { ...p.said, ...edit } }),
 });
 const unchanged = (a: Listed["file"], b: Listed["file"]) =>
   a.name === b.name && a.updatedAt === b.updatedAt;
@@ -226,13 +231,11 @@ function asLast(
   const pages = read.map((p): Listed => {
     const was = p.byName ? had.get(p.file.actor) : undefined;
     if (!was) return p;
-    // A changed page may now be under the one being moved. Keep its place but leave it disabled as a parent.
+    // A page that answered before keeps its menu. A changed file keeps its place without vouching for its parent.
+    const byName = was.byName && p.byName;
     if (!unchanged(was.file, p.file))
-      return { ...p, icon: was.icon, pinned: was.pinned, parent: was.parent };
-    return edited(
-      { ...was, file: p.file, ...(was.byName && { byName: p.byName }) },
-      { ...was.said, ...p.said },
-    );
+      return { ...p, byName, icon: was.icon, pinned: was.pinned, parent: was.parent };
+    return edited({ ...was, file: p.file, byName }, { ...was.said, ...p.said });
   });
   return inOrder(pages, places);
 }
