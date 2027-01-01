@@ -35,7 +35,17 @@ export function View({ files, dark, title, runs, fill }: { files: SandboxFile[];
   const [html, setHtml] = useState<string>();
   const [problem, setProblem] = useState<string>();
   const [tries, setTries] = useState(0);
+  const [height, setHeight] = useState(144);
+  const box = useRef<HTMLDivElement>(null);
+  /** It starts as it comes near the screen: one press runs every component there is, and each loads all of React. */
+  const [near, setNear] = useState(false);
   useEffect(() => {
+    const look = new IntersectionObserver((told) => told.some((at) => at.isIntersecting) && (setNear(true), look.disconnect()), { root: box.current!.closest(".page"), rootMargin: "200px" });
+    look.observe(box.current!);
+    return () => look.disconnect();
+  }, []);
+  useEffect(() => {
+    if (!near) return;
     let gone = false;
     setProblem(undefined);
     Promise.all([pageOf(files), geist()]).then(
@@ -43,9 +53,7 @@ export function View({ files, dark, title, runs, fill }: { files: SandboxFile[];
       (e: unknown) => !gone && setProblem(errorText(e)),
     );
     return () => void (gone = true);
-  }, [files, runs, tries]);
-  const [height, setHeight] = useState(144);
-  const box = useRef<HTMLDivElement>(null);
+  }, [files, runs, tries, near]);
   const glass = useGlass();
   /** Tells the frame whether glass is on. */
   const tell = useEffectEvent(() => {
@@ -67,5 +75,5 @@ export function View({ files, dark, title, runs, fill }: { files: SandboxFile[];
         )}
       </div>
     );
-  return html ? <div ref={box} className="view" style={{ height: fill ? "100%" : height }}><Frame className="view-frame" title={title} html={html} running runs={runs} dark={dark} onHeight={tall} /></div> : null;
+  return <div ref={box} className="view" style={{ height: fill ? "100%" : height }}>{html && <Frame className="view-frame" title={title} html={html} running runs={runs} dark={dark} onHeight={tall} />}</div>;
 }
