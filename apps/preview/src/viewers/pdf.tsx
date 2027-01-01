@@ -164,6 +164,7 @@ export default function Pdf({ reader, name, onReady, onFail }: ViewerProps) {
 
   return (
     <div className="pdf">
+      {pages > 0 && <p className="pdf-paper">This is only what was on the screen. To print all of {name}, press Print in Preview, or download it.</p>}
       <div
         ref={scroller}
         className="pdf-scroll"

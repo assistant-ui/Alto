@@ -3,7 +3,7 @@
 // everyone at once; its bytes come beside that, part by part (alto-ui/original-parts). Drawn with the kit (alto-ui/kit,
 // .claude/skills/alto-app/design.md): the original on the ground, the controls floating over it.
 import "./styles.css";
-import { ArrowDown01Icon, Download04Icon, File01Icon, Image01Icon, MusicNote01Icon, Pdf01Icon, PencilEdit02Icon, SourceCodeIcon, TableIcon, Upload04Icon, Video01Icon } from "@hugeicons/core-free-icons";
+import { ArrowDown01Icon, Download04Icon, File01Icon, Image01Icon, MusicNote01Icon, Pdf01Icon, PencilEdit02Icon, PrinterIcon, SourceCodeIcon, TableIcon, Upload04Icon, Video01Icon } from "@hugeicons/core-free-icons";
 import { alto, type LiveWorker } from "@alto-os/sdk";
 import { errorText } from "alto-ui/error-text";
 import { showApp } from "../../shared/show-app";
@@ -11,6 +11,7 @@ import { cloudTransport } from "@alto-os/sdk/statewire";
 import { Bar, Confirm, Dialog, Icon, IconButton, Item, Menu, Skeleton, SkeletonReveal, Toasts, Waiting, type AnyIcon, type Toast } from "alto-ui/kit";
 import { kindOf, type Kind } from "alto-ui/file-kinds";
 import { formatSize } from "alto-ui/files";
+import { shortcutKey } from "alto-ui/keys";
 import { useCanWrite } from "alto-ui/live";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ComponentType, type FormEvent } from "react";
 import { useStatewire, type Statewire } from "statewire";
@@ -117,6 +118,41 @@ function Preview({ worker }: { worker: LiveWorker }) {
     }
   };
 
+  const isPdf = kind === "pdf";
+  /**
+   * A PDF is printed by the browser's own viewer, in a tab: here only the pages near the one in sight are drawn, and none
+   * can be drawn in time as a print begins. The tab opens with the press, as all of a long file comes later than a page may open one.
+   */
+  const print = async () => {
+    if (!reader || !original) return;
+    const tab = window.open("");
+    if (!tab) return void say({ text: "The browser didn't open a tab to print in", detail: "Download the file and print it from there.", problem: true });
+    const done = say({ text: `Getting ${original.name} ready to print`, busy: true });
+    try {
+      const bytes = await (await reader.whole()).arrayBuffer();
+      // Made in the tab: Safari doesn't open there what a page inside Alto's made. Whatever the file says it is, it opens as a PDF and never as a page.
+      const its = tab as Window & typeof globalThis;
+      tab.location.replace(its.URL.createObjectURL(new its.Blob([bytes], { type: "application/pdf" })));
+    } catch (e) {
+      tab.close();
+      problem(e);
+    } finally {
+      done();
+    }
+  };
+  const printing = useRef(print);
+  printing.current = print;
+  useEffect(() => {
+    if (!isPdf) return;
+    const key = (e: KeyboardEvent) => {
+      if (!(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey || shortcutKey(e) !== "p") return;
+      e.preventDefault();
+      if (!e.repeat) void printing.current();
+    };
+    window.addEventListener("keydown", key);
+    return () => window.removeEventListener("keydown", key);
+  }, [isPdf]);
+
   return (
     <div
       className="stage"
@@ -200,6 +236,7 @@ function Preview({ worker }: { worker: LiveWorker }) {
             )}
             {original && (
               <div className="pill">
+                {isPdf && <IconButton icon={PrinterIcon} label="Print" shortcut="mod+p" onClick={() => void print()} />}
                 <IconButton icon={Download04Icon} label="Download" onClick={() => void download()} />
               </div>
             )}
