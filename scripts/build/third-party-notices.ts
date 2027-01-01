@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import type { Plugin } from "vite";
@@ -37,11 +37,18 @@ function mappedLines(map: SourceMap) {
       source += fields[1]!;
       line += fields[2]!;
       const name = map.sources[source];
-      if (typeof name !== "string") throw new Error(`${NAME}: a source map has code whose source it doesn't name.`);
+      if (!name) throw new Error(`${NAME}: a source map has code whose source it doesn't name.`);
       used.set(name, (used.get(name) ?? new Set()).add(line));
     }
   }
   return used;
+}
+
+/** The file a source map's `source` names, as seen from `dir`. Throws when that is none: a folder, say, which a missing name ends up as. */
+function sourceFile(dir: string, source: string): string {
+  const path = resolve(dir, source).replace(/\?.*$/, "");
+  if (!statSync(path, { throwIfNoEntry: false })?.isFile()) throw new Error(`${NAME}: a source map names ${JSON.stringify(source)}, which isn't a file.`);
+  return path;
 }
 
 /** The package folder a path under node_modules is in. */
@@ -74,6 +81,8 @@ export function thirdPartyNotices({ prebuilt }: { prebuilt: string[] }): Plugin 
     load(id) {
       if (!prebuilt.includes(id)) return;
       const map = JSON.parse(readFileSync(`${id}.map`, "utf8")) as SourceMap;
+      // Looked at before the bundler gets it, which writes a name of its own for one that is missing.
+      for (const source of mappedLines(map).keys()) sourceFile(dirname(id), source);
       // As paths from the root of the disk: a source is named from where the map is.
       map.sources = map.sources.map((s) => s && resolve(dirname(id), s));
       return { code: readFileSync(id, "utf8"), map: map as never };
@@ -90,12 +99,11 @@ export function thirdPartyNotices({ prebuilt }: { prebuilt: string[] }): Plugin 
         // Each module in the chunk, but for the bundler's own (below): the map must name it.
         const rest = new Set(Object.entries(chunk.modules).filter(([id, m]) => m.renderedLength > 0 && !id.startsWith("\0rolldown/") && !prebuilt.includes(id)).map(([id]) => id.replace(/\?.*$/, "")));
         for (const [source, lines] of chunk.map ? mappedLines(chunk.map) : []) {
-          const path = resolve(options.dir!, dirname(file), source).replace(/\?.*$/, "");
+          const path = sourceFile(resolve(options.dir!, dirname(file)), source);
           rest.delete(path);
           if (prebuilt.includes(path)) throw new Error(`${NAME}: ${file} names ${relative(root, path)} itself, not what it was built from.`);
           const dir = packageDir(path);
           if (!dir) {
-            if (!existsSync(path)) throw new Error(`${NAME}: ${file} is built from ${source}, which isn't a file.`);
             const license = path.replace(/\.[^.]+$/, ".LICENSE");
             if (existsSync(license)) add({ name: `Data in ${relative(root, path).split(sep).join("/")}`, text: readFileSync(license, "utf8").trim() });
             continue;
