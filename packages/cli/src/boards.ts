@@ -4,7 +4,7 @@ import { BoardClient, type Identity, type OnWait } from "./client.ts";
 import { boards, type BoardEntry } from "./config.ts";
 import { Usage } from "./args.ts";
 import { identityOf } from "./identity.ts";
-import { clashOf } from "./places.ts";
+import { linkOf } from "./places.ts";
 import { TASK_KEY_PATTERN } from "./protocol.ts";
 import { DEFAULT_SITE, OLD_SITE } from "./site.ts";
 
@@ -47,8 +47,8 @@ export function boardFor(onWait: OnWait, options: { key?: string; board?: string
   const wanted = options.board?.toUpperCase() ?? (options.key && TASK_KEY_PATTERN.test(options.key.toUpperCase()) ? options.key.toUpperCase().split("-")[0] : undefined);
   if (wanted) {
     const found = all.find((b) => b.prefix === wanted);
-    const clash = found && clashOf(found.prefix, found.entry.url);
-    if (clash) throw new Usage(clash);
+    const link = found && linkOf(found.prefix, found.entry.url);
+    if (link && link.is !== "one") throw new Usage(link.why);
     if (!found) throw new Usage(`No attached inbox has the prefix ${wanted}. Attached: ${all.map((b) => b.prefix).join(", ")}.`);
     return found;
   }

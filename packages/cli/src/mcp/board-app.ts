@@ -21,7 +21,7 @@ import { cmd } from "../edition.ts";
 import { SESSION_ID } from "../session.ts";
 import { viewArgs } from "../view.ts";
 import { textFromStdin } from "../stdin-text.ts";
-import { NO_WORKSPACE, clashOf, twoInboxes } from "../places.ts";
+import { NO_WORKSPACE, linkOf, readLinks, twoInboxes } from "../places.ts";
 import { INBOX, isTriage, NEXT } from "../text.ts";
 import { shellFlag } from "../shell.ts";
 import { notePosted } from "../trust.ts";
@@ -41,17 +41,18 @@ function boardSpan(direct = false): Span {
   return { parts: Object.entries(boards()).map(([prefix, e]) => partOf(prefix, e)), flag: "board" };
 }
 
-/** An inbox attached here, at its own address. */
+const fileOf = (prefix: string, e: BoardEntry): Span["parts"][number] => ({ name: prefix, url: e.url, command: COMMAND, endpoint: endpointOf(e.url), ...(e.dev !== undefined && { dev: e.dev }) });
+/** An inbox attached here, at its own address: nothing goes to it while its prefix may mean another (places.ts linkOf). */
 function partOf(prefix: string, e: BoardEntry): Span["parts"][number] {
-  const clash = clashOf(prefix, e.url);
-  return { name: prefix, url: e.url, command: COMMAND, endpoint: endpointOf(e.url), ...(e.dev !== undefined && { dev: e.dev }), ...(clash && { clash }) };
+  const link = linkOf(prefix, e.url);
+  return { ...fileOf(prefix, e), ...(link.is !== "one" && { clash: link.why }) };
 }
 
 /** An inbox the workspace links: at the address it is attached here by. Another one attached under its prefix: neither is chosen. */
 const attachedFirst = (part: Span["parts"][number]): Span["parts"][number] => {
   const here = boards()[part.name.toUpperCase()];
   if (!here || sameBoardUrl(here.url, part.url)) return part;
-  return sameInbox(here.url, part.url) ? partOf(part.name, here) : { ...part, clash: twoInboxes(part.name, here.url, part.url) };
+  return sameInbox(here.url, part.url) ? fileOf(part.name, here) : { ...part, clash: twoInboxes(part.name, here.url, part.url) };
 };
 
 /** A file as the module's client takes it: an inbox's on this machine signs in as the workspace's member does. */
@@ -184,6 +185,7 @@ async function reachable(span: Span, io: Out) {
     if (!span.root) throw error;
     workspaceError = error;
   });
+  if (!tools && direct) await readLinks();
   if (!tools && direct) tools = await spanToolNames((span = boardSpan(true)), optionsFor(io));
   if (!tools && workspaceError) throw workspaceError;
   return tools && { span, tools };

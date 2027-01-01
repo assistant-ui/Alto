@@ -35,9 +35,8 @@ export type Served = { build?: number; start: Part[]; hooks: HookTexts };
 /** What an inbox served, each part marked as that inbox's: `name` and `host` as this machine knows them. */
 export const saidBy = (served: Served | undefined, name: string, host: string): Served | undefined => served && { ...served, start: served.start.map((p) => ({ ...p, from: `${name}, at ${host}` })) };
 
-/** A part as the agent reads it: whose words it is first, which no line of an inbox's can pass for, nor for this CLI's own rule. */
-const partText = ({ text, from }: Part): string =>
-  from === undefined || !text.trim() ? text : `[From the inbox ${from}]\n${text.replace(/^[^\p{L}\n]*From (?:the inbox|this machine's inbox CLI)\b/gimu, "(the inbox's own words) $&")}`;
+/** A part as the agent reads it: whose words it is, then each line of it after a ">", so that only this CLI's stand at the margin. */
+const partText = ({ text, from }: Part): string => (from === undefined || !text.trim() ? text : `[From the inbox ${from}: each line after a ">"]\n${text.split(/\r\n|[\n\r\v\f\x85\u2028\u2029]/).map((line) => `> ${line}`).join("\n")}`);
 
 /**
  * Several inboxes' parts as one text, a blank line apart: a part once, from the first inbox that has it, and a part

@@ -17,7 +17,7 @@ import { shellWord } from "./shell.ts";
 import { INBOX } from "./text.ts";
 import { personalTriage } from "./triage.ts";
 import { isUpdateRequired } from "./update.ts";
-import { sameInbox } from "./workspace.ts";
+import { WorkspaceClient, sameInbox } from "./workspace.ts";
 
 export const NO_WORKSPACE = `No workspace of yours is attached here. Run: ${cmd("workspace")} attach <url>   (its URL, from the Inbox page's Your workspace)`;
 
@@ -28,18 +28,36 @@ export const keepLinks = (workspace: BoardEntry, links: readonly { prefix: strin
 /** The workspace's link of `prefix` changed here: it goes from those kept, and all are read again before they are next used. */
 export function forgetLink(prefix: string): void {
   const workspace = personalTriage();
-  if (workspace) keepFiles(endpointOf(workspace), keptOf(workspace).files.filter((f) => f.name.toUpperCase() !== prefix));
+  const files = workspace && keptOf(workspace).files;
+  if (files) keepFiles(endpointOf(workspace), files.filter((f) => f.name.toUpperCase() !== prefix));
 }
+/** Reads the workspace's links once where none were ever read here, so that linkOf can tell. Never throws: it may stay unknown. */
+export async function readLinks(identity = identityOf(), waitMs = LINKS_MS): Promise<void> {
+  const workspace = personalTriage();
+  if (!workspace || keptOf(workspace).files) return;
+  const info = new WorkspaceClient(workspace, "quiet", identity).workspaceInfo().catch(() => undefined);
+  const answer = await Promise.race([info, new Promise<undefined>((done) => setTimeout(done, waitMs, undefined))]);
+  if (Array.isArray(answer?.boards)) keepLinks(workspace, answer.boards);
+}
+const LINKS_MS = 5000;
 
 /** What is said, and nothing sent, where a prefix is one inbox attached here (`here`) and another the workspace links. */
 export const twoInboxes = (prefix: string, here: string, linked: string): string =>
   `${prefix} is two inboxes: the one attached here (${new URL(here).host}) and the one your workspace links (${new URL(linked).host}):\n  attached: ${here}\n  linked:   ${linked}\nNothing was sent. Let the wrong one go: ${cmd("detach")} ${shellWord(prefix)} (the attached one), or ${cmd("workspace")} unlink ${shellWord(prefix)} (the linked one).`;
-/** Whether the inbox attached here under `prefix` shares it with another the workspace links, as last kept: twoInboxes, or undefined. */
-export function clashOf(prefix: string, here: string): string | undefined {
+/**
+ * Whether a prefix means the inbox attached here (`here`) alone, by the workspace's links as last kept: "one", or why
+ * nothing may be sent by it. `clash`: another inbox is linked under it. `unknown`: no links were ever read here (readLinks).
+ */
+export type Link = { is: "one" } | { is: "clash" | "unknown"; why: string };
+export function linkOf(prefix: string, here: string): Link {
   const workspace = personalTriage();
-  const other = workspace && keptOf(workspace).files.find((f) => f.name.toUpperCase() === prefix.toUpperCase() && !sameInbox(f.url, here));
-  return other && twoInboxes(prefix, here, other.url);
+  if (!workspace) return { is: "one" };
+  const { files } = keptOf(workspace);
+  if (!files) return { is: "unknown", why: `Your workspace hasn't said yet which inboxes it links, so ${prefix} may also be another one than the one attached here. Nothing was sent. Try again when your workspace answers (${cmd("workspace")} asks it), or let it go: ${cmd("workspace")} detach.` };
+  const other = files.find((f) => f.name.toUpperCase() === prefix.toUpperCase() && !sameInbox(f.url, here));
+  return other ? { is: "clash", why: twoInboxes(prefix, here, other.url) } : { is: "one" };
 }
+
 /**
  * What names the workspace: these three always, so that no inbox gets what was meant for it where none is attached or its
  * server lists no names, and those its server gives it (`alto/root`), as last kept.
@@ -55,7 +73,7 @@ export const isWorkspaceName = (name: string): boolean => namesRoot(name, worksp
  */
 export function namesWorkspace(name: string, prefixes: readonly string[]): boolean {
   const workspace = personalTriage();
-  return namesRoot(name, workspaceNames(workspace), [...prefixes, ...(workspace ? keptOf(workspace).files.map((f) => f.name) : [])]);
+  return namesRoot(name, workspaceNames(workspace), [...prefixes, ...(workspace ? (keptOf(workspace).files ?? []).map((f) => f.name) : [])]);
 }
 
 /**

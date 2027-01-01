@@ -29,7 +29,7 @@ import { TRIAGE_LANE, triageClient, personalTriage, savePersonalTriage } from ".
 import { WorkspaceClient, actorOfUrl, findWorkspace, sameInbox, workspaceText, type WorkspaceInfo } from "./workspace.ts";
 import { SESSION_ID, STAYS_IN_SESSION, sessionText, severalOpen, type OpenSession, type Session, type SessionMessage, type SessionView } from "./session.ts";
 import { findAttachment } from "./attachment.ts";
-import { NO_WORKSPACE, forgetLink, keepLinks, isWorkspaceName, namesWorkspace, said } from "./places.ts";
+import { NO_WORKSPACE, forgetLink, keepLinks, readLinks, isWorkspaceName, namesWorkspace, said } from "./places.ts";
 import { readSecret, redact, redactedText } from "./redact.ts";
 import { TASK_KEY_PATTERN, type Agent, type Conversation, type DocumentResponse, type LogEntry, type Message, type Step, type Task } from "./protocol.ts";
 import { DEFAULT_ROUTING, ROUTING_TEMPLATES } from "./routing.ts";
@@ -634,11 +634,13 @@ async function workspaceCommand(io: Out, args: Args): Promise<number> {
     return 0;
   }
   if (sub !== undefined) throw new Usage(`Usage: ${cmd("workspace")} [attach [<url>] | detach | link <PREFIX> | unlink <PREFIX>]`);
+  const workspace = personalTriage()!;
   const info = await client.workspaceInfo().catch((error: unknown) => {
     // One attached before workspaces (or not made as one): it answers no workspace routes.
     if (error instanceof Refused && error.status === 404) throw new Usage(`What is attached here is no workspace yet: open Your workspace in the Inbox page, then ${cmd("workspace")} attach <its URL>.`);
     throw error;
   });
+  keepLinks(workspace, info.boards);
   // Each inbox by its own name now (a rename anywhere shows), read from the inbox where it is attached here; the
   // link's kept name, else its prefix, where it can't be read. A name read that the link lacks goes to it.
   const attachedHere = boards();
@@ -1291,7 +1293,12 @@ async function agentCommand(io: Out, args: Args): Promise<number | void> {
   throw new Usage(`Unknown: ${cmd(`agent ${sub}`)}. See: ${cmd("help")}`);
 }
 
+/** The commands that take a task's key here and find its inbox by it (boardFor). */
+const NAMES_ONE = new Set(["thread", "place", "move"]);
+
 async function run(command: string, args: Args, io: Out, argv: string[]): Promise<number> {
+  // A prefix names an inbox here only once the workspace's links are known (boards.ts boardFor).
+  if (NAMES_ONE.has(command) || has(args, "board")) await readLinks();
   switch (command) {
     case "help":
     case "--help":

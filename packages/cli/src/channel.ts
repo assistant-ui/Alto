@@ -41,6 +41,7 @@ import { stream, type Lanes } from "./stream.ts";
 import { waitForUpdate } from "./update.ts";
 import { printable } from "./printable.ts";
 import { clip, isTriage, type Brief } from "./text.ts";
+import { readLinks } from "./places.ts";
 import { WorkspaceClient } from "./workspace.ts";
 import { notePosted, pairedKeys, verifyAnswer } from "./trust.ts";
 import { DELIVERY_WAIT_MS, noteStatus, transcriptHasChannel } from "./channel-check.ts";
@@ -135,6 +136,7 @@ export async function reply(args: Record<string, unknown>, identity: Identity): 
     return `Said in the session ${session}${r.message ? ` (${r.message.id})` : ""}.`;
   }
   if (isTriage(task!)) throw new Error("Triage is no task's: place the message on a task first (the event's next says how), then reply on that task.");
+  await readLinks(identity);
   const board = boardFor("quiet", { key: task! }, identity);
   const replyTo = typeof args.reply_to === "string" && args.reply_to.trim() ? args.reply_to.trim() : undefined;
   const { value } = await board.client.command<Message>("message.post", { task, text, ...(replyTo && { replyTo }) });
@@ -167,6 +169,7 @@ function relayOf(options: { identity: () => Identity | undefined; send: (message
         options.log({ kind: "relay.skip", request: params.request_id, why: key ? "no paired device" : "no task" });
         return;
       }
+      await readLinks(identity);
       const board = boardFor("quiet", { key }, identity);
       const of = `cc_${params.request_id}`;
       const summary = clip(`Let Claude Code run ${params.tool_name}: ${params.description}`, 200);

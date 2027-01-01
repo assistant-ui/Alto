@@ -338,10 +338,10 @@ function namesOf(lister: Tool | undefined): string[] {
   const names = lister?._meta?.["alto/root"];
   return Array.isArray(names) ? names.filter((n): n is string => typeof n === "string") : [];
 }
-/** The same, and the files it lists, as last kept, however old, without asking the root: none kept, none. */
-export const keptOfRoot = (endpoint: string): { names: string[]; files: { name: string; url: string }[] } => ({
+/** The same, and the files it lists, as last kept, however old, without asking the root. `files` undefined: never read here, so nobody knows what it lists. */
+export const keptOfRoot = (endpoint: string): { names: string[]; files: { name: string; url: string }[] | undefined } => ({
   names: namesOf((readJson<{ tools?: Tool[] }>(cacheFile(endpoint), {}).tools ?? []).find((t) => typeof t._meta?.["alto/files"] === "string")),
-  files: readJson<{ files?: { name: string; url: string }[] }>(cacheFile(`${endpoint}#files`), {}).files ?? [],
+  files: readJson<{ files?: { name: string; url: string }[] }>(cacheFile(`${endpoint}#files`), {}).files,
 });
 /** Keeps what is known of a root's files, as old: the root is asked before they are next used, and if it is away they still stand. */
 export const keepFiles = (endpoint: string, files: { name: string; url: string }[]): void => writeJson(cacheFile(`${endpoint}#files`), { at: 0, files });
@@ -660,7 +660,8 @@ export async function spanToolNames(span: Span, o: SpanOptions): Promise<Set<str
   try {
     return new Set((await spanTools(span, lately ? { ...o, wait: { ...o.wait, ms: 0 } } : o)).tools.map((t) => t.name));
   } catch (error) {
-    if (error instanceof SignedOut || refusalIn(error)) throw error;
+    // A clash on every file (Usage) is the caller's to settle: no file is away.
+    if (error instanceof SignedOut || error instanceof Usage || refusalIn(error)) throw error;
     try {
       if (o.fallback) writeJson(failed, { at: Date.now() });
     } catch {}
