@@ -8,17 +8,18 @@
 // Changing something asks first for an account that may only be read (allow-changes.tsx). With nobody else on an event, a
 // change is made at once and can be undone (use-changes.ts). Anything somebody else hears of is asked about once more, and
 // so is which of a series is meant (propose(), ask-first.tsx).
-import type { LiveWorker } from "@alto-os/sdk";
-import { Add01Icon, ArrowLeft01Icon, ArrowRight01Icon, Layers01Icon } from "@hugeicons/core-free-icons";
+import { CloudError, type LiveWorker } from "@alto-os/sdk";
+import { Add01Icon, Alert02Icon, ArrowLeft01Icon, ArrowRight01Icon, Layers01Icon } from "@hugeicons/core-free-icons";
+import { errorText } from "alto-ui/error-text";
 import { keep, kept } from "alto-ui/kept";
-import { Badge, Bar, Confirm, IconButton, Item, Line, Menu, Notice, ScrollFade, Segments, Tip } from "alto-ui/kit";
+import { Badge, Bar, Confirm, Icon, IconButton, Item, Line, Menu, Notice, ScrollFade, Segments, Tip } from "alto-ui/kit";
 import { Toasts } from "alto-ui/kit/toasts";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ProblemButton } from "../../shared/problem-button";
 import type { Answer, CalendarEvent, NewEvent, SignedIn } from "../backend/src/index";
 import { isFormatted } from "../shared/words";
 import { Agenda } from "./agenda";
-import { AllowChanges, useAllowed } from "./allow-changes";
+import { AllowChanges, signInAgain, useAllowed } from "./allow-changes";
 import { AskSend, AskWhich } from "./ask-first";
 import { dayOf, dayStart, deviceZone, endMs, eventKey, JOIN_EARLY_MS, keyAction, startMs, stepAnchor, visibleDays, wallInstant, wallMinutes, type CalendarView as View } from "./calendar";
 import { DatePicker } from "./date-picker";
@@ -130,6 +131,13 @@ export function CalendarView({ worker, accounts, onAccount }: { worker: LiveWork
   /** An account that may only be read, and somebody who wants to change something of it. */
   const [asking, setAsking] = useState<{ address?: string }>();
   useAllowed(worker, accounts, (good, text, detail) => changes.say({ [good ? "good" : "problem"]: true, text, detail }));
+
+  const signIn = (address: string) =>
+    void signInAgain(worker, address).then(
+      // Google's client is gone: the accounts page asks for it.
+      (can) => can || onAccount(),
+      (e) => (e instanceof CloudError && e.code === "declined") || changes.say({ problem: true, text: "Couldn’t sign in to Google", detail: errorText(e) }),
+    );
 
   const [writing, setWriting] = useState<Writing>();
   /** Where what is written is drawn on the grid. */
@@ -368,7 +376,7 @@ export function CalendarView({ worker, accounts, onAccount }: { worker: LiveWork
                     {accounts.map(({ address }) => (
                       <div key={address} role="group" aria-label={address}>
                         <div className="menu-label cal-account">{address}</div>
-                        {cal.calendars
+                        {cal.signedOut.includes(address) ? <Item onSelect={() => signIn(address)}>Sign in again</Item> : cal.calendars
                           .filter((c) => c.account === address)
                           .map((c) => (
                             <Item key={c.key} checked={cal.isShown(c)} keepOpen media={<Dot hue={c.hue} />} onSelect={() => cal.toggle(c.key, !cal.isShown(c))}>
@@ -385,9 +393,17 @@ export function CalendarView({ worker, accounts, onAccount }: { worker: LiveWork
             </>
           }
         />
-        {shown.length > 1 && (
+        {(shown.length > 1 || cal.signedOut.length > 0) && (
           <ScrollFade x data-legend className="cal-legend">
-            {shown.map((c) => (
+            {cal.signedOut.map((address) => (
+              <Tip key={address} label={`Google’s sign-in for ${address} has ended. Sign in again`}>
+                <button className="tb is-ended" aria-label={`Sign in to ${address} again`} onClick={() => signIn(address)}>
+                  <Icon name={Alert02Icon} />
+                  <span>{address}</span>
+                </button>
+              </Tip>
+            ))}
+            {shown.filter((c) => !cal.signedOut.includes(c.account)).map((c) => (
               <Tip key={c.key} label={`Hide ${c.label}${c.main ? "" : ` (${c.account})`}`}>
                 <button className="tb" onClick={() => cal.toggle(c.key, false)}>
                   <Dot hue={c.hue} />
@@ -397,11 +413,11 @@ export function CalendarView({ worker, accounts, onAccount }: { worker: LiveWork
             ))}
           </ScrollFade>
         )}
-        {cal.signedOut.length > 0 && (
-          <div className="cal-message">
-            <Notice tone="problem" title={`Google’s sign-in for ${cal.signedOut.join(", ")} has ended.`} action={{ label: "Sign in to Google", run: onAccount }} />
+        {cal.signedOut.map((address) => (
+          <div key={address} className="cal-message">
+            <Notice tone="problem" title={`Google’s sign-in for ${address} has ended, so its events aren’t here.`} action={{ label: "Sign in again", run: () => signIn(address) }} />
           </div>
-        )}
+        ))}
         {cal.problem && (
           <div className="cal-message">
             <div className="notice is-problem" role="alert">

@@ -53,9 +53,10 @@ function statusOf(day: InviteDay, entry: Entry): { message?: string; canAnswer: 
     case "invalid-id":
       return { message: "Couldn’t look up this invite in Google Calendar.", canAnswer: true };
     case "missing":
-      return { message: `This invite isn’t in the calendar of ${listed(day.accounts)}. If it came to another account, press Calendar above and add that one.`, canAnswer: true };
+      // One that can't be read may have it: the day says so below.
+      return { message: `This invite isn’t in the calendar of ${listed(day.accounts)}.${day.ended.length ? "" : " If it came to another account, press Calendar above and add that one."}`, canAnswer: true };
     case "removed":
-      return { message: "This is no longer in your calendar.", canAnswer: true };
+      return { message: day.ended.length ? `This is no longer in the calendar of ${listed(day.accounts)}.` : "This is no longer in your calendar.", canAnswer: true };
     case "found":
       if (!timeChanged(day.event, entry)) return { canAnswer: true };
       // The event moved, or the series has no occurrence at this time.

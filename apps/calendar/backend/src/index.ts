@@ -41,7 +41,7 @@ export class Calendar extends DurableObject {
 
   #accounts = new Accounts(this.ctx.storage.sql as never, () => this.#alto);
 
-  /** Who is signed in, and a name that waits for an account (addAccount), if one does. */
+  /** Who is signed in, whose sign-in ended, and a name that waits for an account (addAccount), if one does. */
   async status(): Promise<{ accounts: SignedIn[]; waiting?: string }> {
     this.#person();
     return this.#accounts.list();
@@ -143,7 +143,7 @@ export class Calendar extends DurableObject {
 
     // The file's OAuth handle can give a viewer a token too. Only use it after checking who they are.
     try {
-      const { accounts, addresses, unread } = await this.#accounts.all();
+      const { accounts, addresses, ended, unread } = await this.#accounts.all();
       if (!accounts.length) {
         if (unread) throw unread;
         return null;
@@ -156,10 +156,10 @@ export class Calendar extends DurableObject {
         const { event } = invite;
         const begins = Date.parse(event.start);
         const ends = event.endTimeUnspecified ? begins : Date.parse(event.end);
-        if (begins >= to || (begins < from && ends <= from)) return { ...invite, events: [], more: false, accounts: addresses };
+        if (begins >= to || (begins < from && ends <= from)) return { ...invite, events: [], more: false, accounts: addresses, ended };
       }
       const day = await listDay(accounts, start, end, id, found);
-      return { ...invite, ...day, more: day.more || !!unread, accounts: addresses };
+      return { ...invite, ...day, more: day.more || !!unread, accounts: addresses, ended };
     } catch (e) {
       if (e instanceof GoogleError && (e.code === "signed-out" || e.code === "forbidden")) return null;
       throw e;

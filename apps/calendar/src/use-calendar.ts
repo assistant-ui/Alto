@@ -163,10 +163,10 @@ export function useCalendar({ worker, accounts, days, zone }: { worker: LiveWork
   const on = keys.map((key) => weeks.get(key));
   const loading = on.some((w) => !w);
   /** How reading each account went: its sign-in has ended, or what of it couldn't be read, each with why. */
-  const outcomes = accounts.map(({ names: [read = ""], address }) => {
+  const outcomes = accounts.map(({ names: [read = ""], address, ended }) => {
     const list = lists[read]?.problem;
     const its = picked.filter((c) => c.read === read).map((c) => ({ label: c.label, why: visible.map((week) => weeks.get(keyOf(c, week))?.problem).find((p) => p !== undefined) }));
-    if (list === "signed-out" || its.some((c) => c.why === "signed-out")) return { account: address, signedOut: true, unread: [] };
+    if (ended || list === "signed-out" || its.some((c) => c.why === "signed-out")) return { account: address, signedOut: true, unread: [] };
     const unread = its.flatMap(({ label, why }) => (why && why !== "signed-out" ? [{ label, why }] : []));
     return { account: address, signedOut: false, unread: list && !unread.length ? [{ label: `the other calendars of ${address}`, why: list }] : unread };
   });

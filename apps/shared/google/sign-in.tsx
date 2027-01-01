@@ -6,6 +6,7 @@ import { AppName } from "alto-ui/app-name";
 import { errorText } from "alto-ui/error-text";
 import { Bar, ErrorLine, Icon, TextField } from "alto-ui/kit";
 import { GoogleLogo } from "alto-ui/kit/logos";
+import { onPageBack } from "alto-ui/on-page-away";
 import { useCallback, useEffect, useRef, useState, type ReactElement, type ReactNode } from "react";
 import { callDirect, problemOf, type Problem } from "../direct";
 import { openAppFile } from "../open-file";
@@ -56,8 +57,8 @@ type GooglePage<Status> = {
   };
   content: (worker: LiveWorker, status: Status, onSettings: () => void) => ReactElement | null;
 };
-/** An account, and the names its sign-ins are kept under (OAuthClient's `account`; "" for the one without). `writes`: one of them may change what is there. */
-type GoogleSignedIn = { names: string[]; address: string; problem?: string; writes?: boolean };
+/** An account, and the names its sign-ins are kept under (OAuthClient's `account`; "" for the one without). `ended`: its sign-in is over. `writes`: one of them may change what is there. */
+type GoogleSignedIn = { names: string[]; address: string; problem?: string; ended?: boolean; writes?: boolean };
 
 export async function openGoogleApp<Status>(page: GooglePage<Status>) {
   const { app } = page.words;
@@ -106,7 +107,7 @@ function App<Status>({ worker, page }: { worker: LiveWorker; page: GooglePage<St
     callDirect<Status>(worker, "status").then(
       (s) => {
         if (turn !== lastAsked.current) return;
-        setStatus(s);
+        setStatus((was) => (JSON.stringify(was) === JSON.stringify(s) ? was : s));
         setProblem(undefined);
         void kept?.put(worker.id, s);
       },
@@ -117,22 +118,25 @@ function App<Status>({ worker, page }: { worker: LiveWorker; page: GooglePage<St
     void kept?.get(worker.id).then((s) => s && setStatus((now) => now ?? s));
     refresh();
   }, [worker, kept, refresh]);
+  // One of several accounts may have been signed in again, or signed out, in another tab.
+  useEffect(() => (several ? onPageBack(refresh) : undefined), [several, refresh]);
 
   if (!status && !problem) return <Message text="Opening…" />;
   if (!status && problem?.signIn) return <Message text={problem.text} action={{ label: "Sign in", run: refresh }} />;
   // Several accounts are asked again as their page opens: a sign-in may have ended. One account's setup asks the host itself.
   const content = status && page.content(worker, status, () => (setSettings(true), several && refresh()));
   if (content && !settings) return content;
+  const accounts = (several && status && several.of(status).accounts) ?? [];
   return (
     <>
       <GoogleBar action={content ? { label: "Done", run: () => setSettings(false) } : undefined} />
       <main className="google-page">
         <div className="google-setup">
           <p>{description}</p>
-          {several && status && several.of(status).accounts.length > 0 ? (
+          {several && status && accounts.some((a) => !a.ended) ? (
             <GoogleAccounts worker={worker} client={client} words={words} {...several.of(status)} several={several} problem={problem} onChange={refresh} />
           ) : (
-            <GoogleSetup worker={worker} client={client} words={words} account={status && page.account(status)} problem={problem} onChange={refresh} onSignedOut={kept && (() => kept.clear(worker))} />
+            <GoogleSetup worker={worker} client={client} words={words} account={status && page.account(status)} ended={accounts.map((a) => a.address)} problem={problem} onChange={refresh} onSignedOut={kept && (() => kept.clear(worker))} />
           )}
         </div>
       </main>
@@ -140,7 +144,19 @@ function App<Status>({ worker, page }: { worker: LiveWorker; page: GooglePage<St
   );
 }
 
-const under = (client: GoogleClient, name: string): GoogleClient => (name ? { ...client, account: name } : client);
+const under = <C extends OAuthClient>(client: C, name: string): C => (name ? { ...client, account: name } : client);
+
+/**
+ * Takes the tab to Google, to sign in under `name`: as `address`, or with none as whoever the person picks. False: there
+ * is nothing to sign in to now, as the OAuth client is gone.
+ */
+export async function signInUnder(worker: LiveWorker, client: OAuthClient, name: string, address?: string): Promise<boolean> {
+  // Google would go on with the account it knows from the last time.
+  const state = await worker.oauth({ ...under(client, name), params: { ...client.params, ...(address === undefined ? { prompt: "select_account consent" } : { login_hint: address }) } });
+  if (state.status !== "signed-out") return false;
+  await state.signIn();
+  return true;
+}
 
 /** The accounts signed in, each with its way out, and the way to one more. */
 function GoogleAccounts({ worker, client, words, accounts, waiting, several, problem: backendProblem, onChange }: {
@@ -174,26 +190,26 @@ function GoogleAccounts({ worker, client, words, accounts, waiting, several, pro
     }
     await several.forget(worker, names);
   };
-  const add = async () => {
-    const name = await several.add(worker);
-    // Google would go on with the account it knows from the last time.
-    const state = await worker.oauth({ ...under(client, name), params: { ...client.params, prompt: "select_account consent" } });
-    if (state.status === "signed-out") await state.signIn();
-  };
+  const add = async (address?: string) => void (await signInUnder(worker, client, await several.add(worker), address));
   return (
     <div className="card">
       {accounts.map((account) => (
         <div key={account.address} className="google-account">
           <p>
-            {account.writes ? `Reading and changing ${account.address} (${words.service}).` : `Reading ${account.address} (${words.service}, read-only).`}
+            {account.ended ? `Google’s sign-in for ${account.address} has ended.` : account.writes ? `Reading and changing ${account.address} (${words.service}).` : `Reading ${account.address} (${words.service}, read-only).`}
             {account.problem && <> {account.problem}</>}
           </p>
+          {account.ended && (
+            <button className="tb" disabled={busy} aria-label={`Sign in to ${account.address} again`} onClick={() => step(() => add(account.address))}>
+              Sign in again
+            </button>
+          )}
           <button className="tb is-danger" disabled={busy} aria-label={`Disconnect ${account.address}`} onClick={() => step(() => signOut(account))}>
             Disconnect
           </button>
         </div>
       ))}
-      <button className="muted-btn" disabled={busy} onClick={() => step(add)}>
+      <button className="muted-btn" disabled={busy} onClick={() => step(() => add())}>
         <Icon name={GoogleLogo} />
         Add another account
       </button>
@@ -211,14 +227,14 @@ function GoogleAccounts({ worker, client, words, accounts, waiting, several, pro
 /** Google's scopes by their short names, as its console lists them. */
 const namesOf = (scopes: readonly string[]) => scopes.map((s) => s.replace("https://www.googleapis.com/auth/", "")).join(", ");
 
-type SetupProps = { worker: LiveWorker; client: GoogleClient; account?: string; problem?: Problem; words: GoogleWords; onChange: () => void; onSignedOut?: () => unknown };
+type SetupProps = { worker: LiveWorker; client: GoogleClient; account?: string; ended?: string[]; problem?: Problem; words: GoogleWords; onChange: () => void; onSignedOut?: () => unknown };
 
 /**
  * The app's Google sign-in: where it stands (worker.oauth(client)) and the one next step. `account`: who is signed in,
- * as the app's backend says; `problem`: why the backend couldn't say (Google refused, a refresh failed), with its way on.
+ * as the app's backend says; `ended`: whose sign-in was kept here until it ended; `problem`: why the backend couldn't say (Google refused, a refresh failed), with its way on.
  * `onChange` after a step that changes it; `onSignedOut` forgets what the page kept.
  */
-function GoogleSetup({ worker, client, account, problem: backendProblem, words, onChange, onSignedOut }: SetupProps) {
+function GoogleSetup({ worker, client, account, ended = [], problem: backendProblem, words, onChange, onSignedOut }: SetupProps) {
   const { service, api, later, yours } = words;
   const [state, setState] = useState<OAuthState<GoogleClient>>();
   const [stepProblem, setProblem] = useState<Problem>();
@@ -299,6 +315,7 @@ function GoogleSetup({ worker, client, account, problem: backendProblem, words, 
   return (
     <section className="card">
       <h2>Sign in to Google</h2>
+      {ended.length > 0 && <p>Google’s sign-in for {new Intl.ListFormat("en").format(ended)} has ended.</p>}
       <p>
         <AppName /> asks only to read {yours}. This tab goes to Google and comes back here.
       </p>

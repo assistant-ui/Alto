@@ -71,8 +71,8 @@ type Lookup<T> =
   | { state: "removed" }
   | { state: "changed" };
 type Invite = Lookup<DayEvent & Pick<CalendarEvent, "location" | "response"> & { description?: ShownNotes; who?: string }>;
-/** `accounts`: whose calendars were read. The invite and the day may be in another one that isn't signed in here. */
-export type InviteDay = Invite & { events: DayEvent[]; more: boolean; accounts: string[] };
+/** `accounts`: whose calendars were read. The invite and the day may be in another one that isn't signed in here. `ended`: those whose sign-in is over, so nothing of them is in it. */
+export type InviteDay = Invite & { events: DayEvent[]; more: boolean; accounts: string[]; ended: string[] };
 
 /** An RFC 3339 time, as Google takes timeMin and timeMax. */
 const TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,9})?)?(Z|[+-]\d{2}:\d{2})$/;

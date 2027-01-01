@@ -139,6 +139,9 @@
 .cal-legend button span:last-child {
   max-width: 128px;
 }
+.cal-legend .is-ended {
+  color: var(--danger-ink);
+}
 .cal-message {
   margin: 0 12px 8px;
 }

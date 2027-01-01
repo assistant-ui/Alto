@@ -40,7 +40,7 @@
 .invite-row {
   padding: 5px 0;
 }
-.invite-day p,
+.invite-day > p,
 .invite-row > span:first-child {
   color: var(--ink-2);
 }

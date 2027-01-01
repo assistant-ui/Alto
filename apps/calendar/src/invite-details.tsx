@@ -1,6 +1,6 @@
 import { ArrowDown01Icon, Calendar03Icon, Location01Icon, UserIcon } from "@hugeicons/core-free-icons";
 import { showMarks } from "alto-ui/hidden-marks";
-import { Badge, Fold, Icon } from "alto-ui/kit";
+import { Badge, Fold, Icon, Notice } from "alto-ui/kit";
 import { useState, type ReactNode } from "react";
 import type { DayEvent, InviteDay } from "../backend/src/index";
 import { daysOf, dayKey, hour, interval, when } from "./dates";
@@ -9,7 +9,7 @@ import "./invite.css";
 
 type Invite = Extract<InviteDay, { state: "found" }>["event"];
 
-function Around({ event, events, more, empty }: { event: Invite; events: DayEvent[]; more: boolean; empty: string }) {
+function Around({ event, events, more, ended, empty }: { event: Invite; events: DayEvent[]; more: boolean; ended: string[]; empty: string }) {
   const [expanded, setExpanded] = useState(false);
   const { first, after, partial } = daysOf(event);
   const { start, end } = interval(event);
@@ -35,7 +35,7 @@ function Around({ event, events, more, empty }: { event: Invite; events: DayEven
       <h3>Your calendar</h3>
       <Fold open={expanded}>{rows.filter((other) => other.end <= start - hour).map(row)}</Fold>
       {nearby.map(row)}
-      {!nearby.length && !expanded && !more && <p>{empty}</p>}
+      {!nearby.length && !expanded && !more && !ended.length && <p>{empty}</p>}
       <Fold open={expanded}>{rows.filter((other) => other.start >= end + hour).map(row)}</Fold>
       {extra > 0 && (
         <button type="button" className="tb" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
@@ -44,6 +44,7 @@ function Around({ event, events, more, empty }: { event: Invite; events: DayEven
         </button>
       )}
       {(partial || more) && <p>Only part of your calendar is shown.</p>}
+      {ended.length > 0 && <Notice tone="warning" title={`Google’s sign-in for ${listed(ended)} has ended, so ${ended.length > 1 ? "their" : "its"} events aren’t here.`}>Press Calendar above to sign in again.</Notice>}
     </section>
   );
 }
@@ -69,7 +70,7 @@ export function InviteDetails({ event, day, children }: {
       {children}
       {day && (
         // The day is only that of the accounts signed in. Without the invite among them, it may not be the day it is on.
-        <Around event={event} events={day.events} more={day.more}
+        <Around event={event} events={day.events} more={day.more} ended={day.ended}
           empty={day.state === "found" ? "Nothing else around this time." : `Nothing around this time in the calendar of ${listed(day.accounts)}.`} />
       )}
     </article>

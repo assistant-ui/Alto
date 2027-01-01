@@ -21,5 +21,5 @@ void openGoogleApp<{ accounts: SignedIn[]; waiting?: string }>({
     add: async (worker) => (await callDirect<{ name: string }>(worker, "addAccount")).name,
     forget: (worker, names) => callDirect(worker, "forgetAccount", names),
   },
-  content: (worker, { accounts }, onSettings) => accounts.length ? <CalendarView worker={worker} accounts={accounts} onAccount={onSettings} /> : null,
+  content: (worker, { accounts }, onSettings) => accounts.some((a) => !a.ended) ? <CalendarView worker={worker} accounts={accounts} onAccount={onSettings} /> : null,
 }).then((app) => createRoot(document.getElementById("root")!).render(app));
