@@ -40,7 +40,7 @@ import { LOOPBACK_HOSTS, canOpenBrowser, openInBrowser } from "./loopback.mjs";
 import { readJson, writePrivate } from "./private-files.mjs";
 import { coalesce, devServer } from "./server.mjs";
 import { installedDir } from "../src/edition.ts";
-import { printable } from "../src/printable.ts";
+import { causeMessage, printable } from "../src/printable.ts";
 import { quoted, shellWord } from "../src/shell.ts";
 import { DEFAULT_SITE, OLD_SITE, siteOf } from "../src/site.ts";
 import { isDisplayVersion, MAX_BUILD } from "../../app-bundle/src/swbn/release.ts";
@@ -290,7 +290,7 @@ async function upload(bytes, slot, opts) {
     method: "POST",
     headers: { authorization: `Bearer ${findToken(opts.token)}`, "content-type": "application/webbundle" },
     body: bytes,
-  }).catch((e) => die(`Could not reach Alto at ${url}: ${e.cause?.message ?? e.message}`));
+  }).catch((e) => die(`Could not reach Alto at ${url}: ${causeMessage(e.cause, e.message)}`));
   const text = await res.text();
   let out;
   try {

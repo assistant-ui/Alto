@@ -5,6 +5,7 @@ import { join, resolve } from "node:path";
 import { parseDid } from "../../app-bundle/src/swbn/identity.ts";
 import { MINT_HOST, MintRefused, signSecretsWithMint } from "./mint-client.ts";
 import { SignedOut, loginCommand } from "../src/auth.ts";
+import { causeMessage } from "../src/printable.ts";
 import { shellWord } from "../src/shell.ts";
 import { DEFAULT_SITE, OLD_SITE, signedInSite } from "../src/site.ts";
 import { die, misuse, pathArg, serverLine } from "./arguments.mjs";
@@ -103,7 +104,7 @@ export async function secrets(target, opts) {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ payload: b64(payload), sig, values: b64(text) }),
-  }).catch((e) => die(`Could not reach ${cloud}: ${e.cause?.message ?? e.message}`));
+  }).catch((e) => die(`Could not reach ${cloud}: ${causeMessage(e.cause, e.message)}`));
   const answer = (await res.json().catch(() => null)) ?? {};
   if (!res.ok) die(`The cloud refused the secrets: ${res.status} ${answer.message ?? answer.error ?? ""}`);
   serverLine(`${did}: ${names.length ? names.join(", ") : "no secrets"} set (revision ${answer.rev}).`);

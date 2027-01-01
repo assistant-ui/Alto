@@ -9,6 +9,7 @@ import { SignedOut } from "./auth.ts";
 import { NONE, attached, sameBoardUrl, type Attached } from "./boards.ts";
 import { Refused, refusedByCaller } from "./client.ts";
 import { identityOf } from "./identity.ts";
+import { causeMessage } from "./printable.ts";
 import { isTriage } from "./text.ts";
 import { TRIAGE_LANE } from "./triage.ts";
 import { isUpdateRequired } from "./update.ts";
@@ -114,8 +115,7 @@ type Failure = { place: { prefix: string }; error: unknown };
 export function said(error: unknown): string {
   if (!(error instanceof Error)) return String(error);
   const { cause, message } = error;
-  // A connection refused on several addresses can have a code but no cause message.
-  const why = cause instanceof Error && (cause.message || ("code" in cause && cause.code));
+  const why = cause instanceof Error && causeMessage(cause);
   return why ? `${message}: ${why}` : message;
 }
 

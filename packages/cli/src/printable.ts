@@ -9,5 +9,11 @@ const CONTROLS = /[\x00-\x08\x0b-\x1f\x7f-\x9f]/g;
 
 /** Text from the inbox as it may be printed: no escape sequences, no control characters but tab and newline. */
 export const printable = (text: string): string => text.replace(ESCAPES, "").replace(CONTROLS, "");
+
+/** A connection refused on several addresses can have a code but no cause message. */
+export function causeMessage(cause: NodeJS.ErrnoException | undefined, fallback = "") {
+  return cause?.message || cause?.code || fallback;
+}
+
 /** What a refusal or an error says, on one line, so that it reads as one thing said. Long enough for the inbox's longest. */
 export const saidLine = (text: string, max = 600): string => printable(clip(text, max));
