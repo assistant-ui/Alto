@@ -37,6 +37,8 @@ interface VoiceContext {
   track: MediaStreamTrack;
   audio: AudioContext;
   now: () => number;
+  /** The session ended, even if the provider is still finishing a stop. */
+  over: () => boolean;
   emit: (e: VoiceEvent) => void;
   /** Ends the session with an error. */
   fail: (code: string, message: string) => void;
@@ -247,6 +249,7 @@ const device: VoiceProvider = {
 
 const SCRIBE_URL = "wss://api.elevenlabs.io/v1/speech-to-text/realtime";
 const TOKEN_URL = "https://api.elevenlabs.io/v1/single-use-token/realtime_scribe";
+const UNREACHED = "Couldn't reach ElevenLabs. A VPN, firewall or ad blocker may block api.elevenlabs.io.";
 const SAMPLE_RATE = 16000;
 /** The worklet's chunks are 100 ms; while a socket reconnects, up to 30 s of them wait for the next one. */
 const CHUNK_S = 0.1;
@@ -281,8 +284,7 @@ const elevenlabs: VoiceProvider = {
     let lastError: string | undefined;
     /** Set while stopping: the final commit's answer arrived. */
     let committed: (() => void) | undefined;
-    // Audio goes to the open socket; between sockets (the first one opening, or a reconnect) it waits, so nothing said
-    // while reconnecting is lost. `pendingSince` is when the oldest waiting chunk was heard.
+    // Between sockets up to 30 seconds of audio waits. `pendingSince` is when the oldest waiting chunk was heard.
     let pending: ArrayBuffer[] = [];
     let pendingSince: number | null = null;
     const sendChunk = (socket: WebSocket, data: ArrayBuffer) =>
@@ -300,14 +302,17 @@ const elevenlabs: VoiceProvider = {
     worklet.port.start();
 
     const trackEnded = () => ctx.track.readyState === "ended";
+    let reconnecting: Promise<void> | undefined;
+    let draining = false;
+    const canConnect = () => !ctx.over() && (draining || (!stopped && !trackEnded()));
     const connect = async () => {
-      if (stopped || trackEnded()) return;
+      if (!canConnect()) return;
       const res = await fetch(TOKEN_URL, { method: "POST", headers: { "xi-api-key": key } });
       if (res.status === 401 || res.status === 403)
         throw new CapabilityError("not-configured", `ElevenLabs refused the key in ${VOICE_SETTINGS} (it needs Speech to Text access).`);
       if (!res.ok) throw new CapabilityError("provider", `ElevenLabs didn't give a transcription token (${res.status}).`);
       const { token } = (await res.json()) as { token: string };
-      if (stopped || trackEnded()) return;
+      if (!canConnect()) return;
       const params = new URLSearchParams({
         model_id: "scribe_v2_realtime",
         audio_format: "pcm_16000",
@@ -328,6 +333,7 @@ const elevenlabs: VoiceProvider = {
       let heard = false;
       let openedAt: number | undefined;
       socket.onopen = () => {
+        if (ctx.over()) return socket.close();
         openedAt = Date.now();
         offset = pendingSince ?? ctx.now();
         for (const data of pending) sendChunk(socket, data);
@@ -373,11 +379,19 @@ const elevenlabs: VoiceProvider = {
         if (stopped) return;
         failures = heard || (openedAt !== undefined && Date.now() - openedAt > 30_000) ? 1 : failures + 1;
         if (failures > 3) {
-          return ctx.fail("provider", lastError ? `ElevenLabs refused: ${lastError.slice(0, 300)}` : "Couldn't reach ElevenLabs. A VPN, firewall or ad blocker may block api.elevenlabs.io.");
+          return ctx.fail("provider", lastError ? `ElevenLabs refused: ${lastError.slice(0, 300)}` : UNREACHED);
         }
-        setTimeout(() => void connect().catch((e: Error) => ctx.fail("provider", e.message)), 500 * failures);
+        setTimeout(() => {
+          if (!stopped) void reconnect();
+        }, 500 * failures);
       };
     };
+    const reconnect = () =>
+      (reconnecting ??= connect()
+        .catch((e: Error) => ctx.fail("provider", e instanceof CapabilityError ? e.message : UNREACHED))
+        .finally(() => {
+          reconnecting = undefined;
+        }));
     try {
       await connect();
     } catch (err) {
@@ -392,6 +406,13 @@ const elevenlabs: VoiceProvider = {
       (stopping ??= (async () => {
         stopped = true;
         source.disconnect();
+        ctx.track.stop();
+        // Stop during backoff or a token request: finish one connection for the queued audio.
+        if (pending.length && ws && ws.readyState >= WebSocket.CLOSING && !ctx.over()) {
+          draining = true;
+          await within(reconnect(), STOP_WAIT_MS, undefined);
+          draining = false;
+        }
         const s = ws;
         // A socket still opening gets the audio waiting for it when it opens (onopen), then the commit.
         if (s?.readyState === WebSocket.CONNECTING) {
@@ -582,6 +603,7 @@ export function serveVoice(port: MessagePort, did: string, allowed: () => Promis
         track,
         audio: mic.audio,
         now: () => (performance.now() - t0) / 1000,
+        over: () => over,
         emit: send,
         fail: (code, message) => end({ code, message }),
       };
