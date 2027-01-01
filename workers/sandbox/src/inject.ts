@@ -450,8 +450,9 @@ function altoAgent(parent: string | null, cleanPath: typeof appPath, tokenKey: s
     if (isNamed(url) && !inAlto) send("warn", ["A link wasn't opened: its address has a name or password in front of the host."]);
     else post({ type: "alto:open-external", id: LINK, url: url.href });
   };
-  /** Whether to ask the browser to hand the address to another program. The iPhone app and Mac preview only pass on
-   * the schemes in Origin.opensInAnotherApp (apps/ios/Alto/origin.swift). */
+  /** Whether to ask the browser to hand the address to another program. Alto for Mac passes on only mailto: and tel:
+   * (forProgram in assistant-ui/harness-sdk's apps/alto-desktop/src/rules.ts). The iPhone app and the local Mac preview
+   * use Origin.opensInAnotherApp (apps/ios/Alto/origin.swift). */
   const isProgram = (url: URL) => !/^(https?|blob|data|about|javascript|file|chrome|view-source):$/.test(url.protocol);
   /** In a new tab, by the browser's pop-up rules, which ask for a press. */
   const openTab = (url: URL) => void window.open(url.href, "_blank", "noopener,noreferrer");

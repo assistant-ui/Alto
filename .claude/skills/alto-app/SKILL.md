@@ -155,8 +155,8 @@ most 1 MB sends each in one request, with no parts. A file's SQLite holds 256 MB
 copies inside it counts twice until it is over. A model call is `alto.LanguageModel`, on the person's own key
 (`apps/code/src/language-model.ts`). Leave plain links alone. On the web, a link (`<a href>`) to another HTTPS site
 opens in a new tab without a click handler, also when its `href` comes from data. The browser decides whether to pass a link like `mailto:` or `vscode:` to an installed
-program. Apart from web links, the iPhone app and the Mac preview ask the system to open only `mailto:`, `tel:`,
-`sms:`, `facetime:` and `maps:` links.
+program. Apart from web links, Alto for Mac asks the system to open only `mailto:` and `tel:` links. The iPhone app
+and the local Mac preview allow only `mailto:`, `tel:`, `sms:`, `facetime:` and `maps:`.
 
 Only where a script opens the page and there is no link to press, have the absolute URL ready before the press and
 call `alto.openExternal(url)` directly from the person's tap, click or key press. It refuses `mailto:`, custom schemes

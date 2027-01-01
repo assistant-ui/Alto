@@ -132,7 +132,7 @@ Use an ordinary [link](#/app-sdk/window-and-navigation) to open a page, also whe
 
 For a link to another program, such as `mailto:`, `vscode:`, `slack:` or `webcal:`, Alto asks the browser to open the address in a new tab. The browser decides whether to pass it to an installed program. Setting `location.href` on a press does the same in browsers with `window.navigation` except Firefox. In Firefox the script opens nothing, so use a link.
 
-Apart from web links, the iPhone app and the Mac preview ask the system to open only `mailto:`, `tel:`, `sms:`, `facetime:` and `maps:` links. They ignore `vscode:`, `slack:` and `webcal:`.
+Apart from web links, Alto for Mac asks the system to open only `mailto:` and `tel:` links. The iPhone app and the local Mac preview allow only `mailto:`, `tel:`, `sms:`, `facetime:` and `maps:`. All three ignore `vscode:`, `slack:` and `webcal:`.
 
 Where a script opens the page and there is no link to press, call `alto.openExternal(url)` from the press, with the HTTPS address ready before it. Given a button with `id="tickets"` and an empty `<p role="status"></p>`, try this.
 

@@ -160,8 +160,9 @@ Versions below 0.0.1 (0.0.50 and down) were published as `@assistant-ui/appos`, 
   to such an address (`location.href = "mailto:…"`, `window.open(…, "_self")`) does the same after a press in browsers
   with `window.navigation` except Firefox. In Firefox the script opens nothing, so use a link. Without a press nothing
   opens, and the app stays.
-  Apart from web links, the iPhone app and the Mac preview still ask the system to open only `mailto:`, `tel:`, `sms:`,
-  `facetime:` and `maps:` links. They ignore `vscode:`, `slack:` and `webcal:`.
+  Apart from web links, Alto for Mac asks the system to open only `mailto:` and `tel:` links. The iPhone app and the
+  local Mac preview allow only `mailto:`, `tel:`, `sms:`, `facetime:` and `maps:`. All three ignore `vscode:`, `slack:`
+  and `webcal:`.
   On the web, a `blob:` address that a script goes to opens in a new tab, where the browser
   saves or shows the file, and so does a link to one without `download` in Chrome and Firefox. On a site that embeds your
   app, only a link to another program changes, and only in Chrome: the app stays there too, whatever the site's
