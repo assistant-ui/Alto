@@ -7,7 +7,7 @@ import { collapsedBecause, isGenerated, LONG_LINES, openAtFirst, tooLargeToDiff,
 import { formatSize } from "alto-ui/files";
 import { highlight } from "alto-ui/highlight";
 import { ChevronDown, ChevronRight, FileCode, Folder, GitCommitHorizontal, GitCompare, LoaderCircle } from "lucide-react";
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { LIMITS, seedOf, type Detail, type File, type Run } from "../shared/runs";
 import { compare, isBinary, totals, type Base, type Change, type Compared } from "./compare";
@@ -61,7 +61,16 @@ export function Files({ run, runs, detail, base, fallback, baseRun, baseFiles, o
   // The boxes in the page's order, and those that start open: changed files only, by alto-ui/diff-counts' rule.
   const tree = useMemo(() => (compared ? treeOf(compared) : undefined), [compared]);
   const ordered = useMemo(() => (tree ? inOrder(tree) : []), [tree]);
-  const opened = useMemo(() => openAtFirst(ordered.filter((c) => c.change !== "same").map(counted)), [ordered]);
+  // Each says so once, as its file first shows against this base: a box somebody reads doesn't close as the agent writes more.
+  const started = useRef<{ base: Base; open: ReadonlyMap<string, boolean> }>(undefined);
+  const opened = useMemo(() => {
+    const was = started.current?.base === base ? started.current.open : new Map<string, boolean>();
+    const changed = ordered.filter((c) => c.change !== "same");
+    const first = openAtFirst([...changed.filter((c) => was.get(c.path)), ...changed.filter((c) => !was.has(c.path))].map(counted));
+    const open = new Map([...was, ...changed.map((c) => [c.path, was.get(c.path) ?? first.has(c.path)] as const)]);
+    started.current = { base, open };
+    return open;
+  }, [ordered, base]);
   const running = run.status === "running";
   // A done run with no files still shows its base's pick and its commits: it may have removed what another base has.
   if (!detail.files.length && run.status !== "done") {
@@ -83,7 +92,7 @@ export function Files({ run, runs, detail, base, fallback, baseRun, baseFiles, o
       </>
     );
   }
-  const isOpen = (c: Compared) => toggled.get(c.path) ?? opened.has(c.path);
+  const isOpen = (c: Compared) => toggled.get(c.path) ?? opened.get(c.path) ?? false;
   const set = (path: string, open: boolean) => setToggled((m) => new Map(m).set(path, open));
   const show = (c: Compared) => {
     set(c.path, true);
