@@ -72,11 +72,13 @@ These settings belong to one embed. To change them, destroy it and create anothe
 | `sandbox` | Sandbox origin template containing `{key}`. Most sites can omit it. |
 | `salt` | A stable private value for a signed copy. See [copy origins](02-shell-loader.md#copyorigin). |
 | `unstable_network` | Experimental. `"none"` [keeps the app from other servers](#/embed-an-app/keep-the-app-from-other-servers), or doesn’t open it. |
-| `path` | Experimental. [Open a page](#choose-a-screen) at an exact app pathname. Omit to open the start page. |
+| `path` | Experimental. [Open a page](#choose-a-screen) at an exact app pathname without a query or fragment. Omit it to open the app’s start page. |
 | `trustStore` | Where the site remembers app identity and update history. See [trust](02-shell-loader.md#trust). |
 | `spendStore` | Where the page keeps AI usage estimates. See [spending](03-shell-services.md#spending). |
 
-`RemoteSrc` is `{ remote, start? }`. Give `remote` the app’s web URL as a string or `URL` and `start` a path starting with `/`. Use public HTTPS on port 443. The site must link a web app manifest and serve the page, manifest, icons and assets with `Access-Control-Allow-Origin: *`. The sandbox fetches them without cookies. [Compare sources](#/embed-options/pick-a-source).
+`RemoteSrc` is `{ remote, start? }`. Give `remote` the app’s web URL as a string or `URL`. The top-level `path` overrides `src.start`, which defaults to the normalized remote URL’s pathname. `start` can include a query or fragment and must begin with `/` even when you set `path`.
+
+Use public HTTPS on port 443. The site must link a web app manifest and serve the page, manifest, icons and assets with `Access-Control-Allow-Origin: *`. The sandbox fetches them without cookies. [Compare sources](#/embed-options/pick-a-source).
 
 ## Choose a screen
 

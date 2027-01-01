@@ -98,13 +98,13 @@ export function show(iframe, status) {
 | --- | --- |
 | `{ url, did?, hash? }` | A `BundleUrl`. For a signed release, pin the DID. Use `hash` for a URL serving a single build. |
 | `{ bytes, did? }` | A signed bundle as `Uint8Array` or `ArrayBuffer` |
-| `{ remote, start? }` | A web app with an HTTPS base URL without a query. The optional start path begins with `/`. |
+| `{ remote, start? }` | A web app with an HTTPS base URL without a query. `start` defaults to the normalized URL’s pathname. It can include a query or fragment and must begin with `/` even when you set `path`. |
 
 Other `LoadOptions` are optional.
 
 | Option | Meaning |
 | --- | --- |
-| `path` | Initial route, by default the app’s start page |
+| `path` | Initial route, optionally with a query or fragment. Defaults to the app’s start page. For a remote app, `path` overrides `bundle.start`. |
 | `trustStore`, `sandbox`, `salt`, `colorScheme` | Same as [embed options](01-shell-api.md#fixed-options) |
 | `fetcher` | A replacement for `fetch`. The bundle URL should work without cookies. |
 | `allow` | The iframe policy as a string or a function of the declared frame permissions. Leave the default unless you manage browser features. |

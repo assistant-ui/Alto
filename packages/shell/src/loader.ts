@@ -28,7 +28,7 @@
 //   frame -> host alto:empty   the direct open found nothing stored: the boot page below, from the source
 //   boot -> host  alto:ready
 //   host -> boot  alto:prepare { did }   a first visit's early boot page, while the bundle still streams: the DID read starts
-//   host -> boot  alto:remote { url, start }   an app from a URL (`bundle: { remote }`)
+//   host -> boot  alto:remote { url, start, path? }   an app from a URL (`bundle: { remote }`)
 //   host -> boot  alto:load-range { url, did, hash, trust, recheck?, path? }   a signed bundle at a URL, read by range
 //                 on alto:error with no code (the sandbox couldn't read the URL): alto:open, then the whole bundle, as below
 //   host -> boot  alto:open { hash, bundleHash, trust, recheck?, path? }   the origin may hold it already (that build)
@@ -80,7 +80,10 @@ export interface EmbeddedApp {
 export interface RemoteSrc {
   /** The app's URL: https, no query; its path is the app's base. */
   remote: string | URL;
-  /** The path to open first. Default: the URL's own. */
+  /**
+   * The start path, optionally with a query or fragment. Defaults to the normalized URL's pathname.
+   * It must begin with `/` even when the top-level `path` overrides it.
+   */
   start?: string;
 }
 
@@ -103,7 +106,10 @@ type Post = (msg: unknown, transfer?: Transferable[]) => void;
 
 export interface LoadOptions {
   bundle: AppSource;
-  /** The page's route to land on. Default: the app's own start page. */
+  /**
+   * Initial route, optionally with a query or fragment. Defaults to the app's start page.
+   * For a remote app, `path` overrides `bundle.start`, which defaults to the normalized URL's pathname.
+   */
   path?: string;
   /**
    * Where this page keeps what the sandbox checks its copy of a signed app against (TrustStore): the DID's keys as last read,

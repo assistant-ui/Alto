@@ -84,7 +84,9 @@ export interface PermissionRequest {
 
 export interface EmbedOptions {
   /**
-   * Experimental. The app page to open, e.g. "/reply.html". Omit to open the app's start page.
+   * Experimental. The app pathname to open, e.g. "/reply.html", without a query or fragment.
+   * Omit it to open the app's start page. For a remote app, `path` overrides `src.start`,
+   * which defaults to the normalized remote URL's pathname.
    * The manifest lists screens for discovery. A site that knows a path can open it directly,
    * even if it isn't listed. The path leaves the app's backend, AI and network access unchanged.
    */
