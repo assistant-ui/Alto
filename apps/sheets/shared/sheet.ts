@@ -9,7 +9,7 @@
 // & (joins text), = <> < > <= >=, a % after a number; and SUM, AVERAGE, MIN, MAX, COUNT, SUMIF, COUNTIF, IF, AND,
 // OR, NOT, ABS, ROUND, ROUNDUP, ROUNDDOWN, NPV, IRR, PMT, CONCAT. Errors show in the cell: #REF! (a reference off the sheet, or a circular one), #DIV/0!,
 // #NAME? (an unknown function or name), #VALUE! (text where a number goes), #NUM!, #N/A (the wrong number of
-// arguments), #ERROR! (a formula that can't be read) and #CALC! (more calculation than one run does: MAX_WORK). Each
+// arguments), #ERROR! (a formula that can't be read, or that Sheets has a fault with) and #CALC! (more calculation than one run does: MAX_WORK). Each
 // comes with a sentence saying why.
 
 /** The sheet's size: rows 1 to 1000, columns A to Z. */
@@ -437,6 +437,24 @@ type Token =
 
 class ReadError extends Error {}
 
+let report = (what: string) => console.error(`formula-fault: ${what}`);
+const reported = new Set<string>();
+
+/** Hands each kind of fault in Sheets' own formula code to `to`, once: where it was and the error's name, never what people wrote. */
+export function onFormulaFault(to: (what: string) => void) {
+  report = to;
+}
+
+/** Notes a fault in Sheets' own code, and answers what its formula's cell says. The other cells go on. */
+function fault(where: "read" | "calculate", e: unknown): string {
+  const what = `${where} ${e instanceof Error ? e.name : typeof e}`;
+  if (!reported.has(what)) {
+    reported.add(what);
+    report(what);
+  }
+  return "Sheets has a fault and can't work out this formula. The formula is kept as it is written.";
+}
+
 const CELL_REF = /^(\$?)([A-Za-z]{1,3})(\$?)(\d{1,7})/;
 const COL_REF = /^(\$?)([A-Za-z]{1,3})(?![A-Za-z0-9_(.$])/;
 const ROW_RANGE = /^(\$?)(\d{1,7})\s*:\s*(\$?)(\d{1,7})(?![A-Za-z0-9_(.$])/;
@@ -446,8 +464,16 @@ function end(m: RegExpExecArray, withRow: boolean): End {
   return { c: colIndex(m[2]!), ac: m[1] === "$", ...(withRow ? { r: Number(m[4]) - 1, ar: m[3] === "$" } : { ar: false }) };
 }
 
-/** A formula's tokens, from after its =. Each knows where it is in the text (s to e), for shift() to rewrite it. `typing`: a text in quotes may still be open, and goes to the end. */
+/** A formula's tokens, from after its =. Each knows where it is in the text (s to e), for shift() to rewrite it. `typing`: a text in quotes may still be open, and goes to the end. Throws only ReadError. */
 function tokenize(src: string, typing = false): Token[] {
+  try {
+    return tokensOf(src, typing);
+  } catch (e) {
+    throw e instanceof ReadError ? e : new ReadError(fault("read", e));
+  }
+}
+
+function tokensOf(src: string, typing: boolean): Token[] {
   const out: Token[] = [];
   let i = 0;
   while (i < src.length) {
@@ -667,8 +693,7 @@ function read(input: string): Node | ReadError {
     try {
       node = parse(input.slice(1));
     } catch (e) {
-      if (!(e instanceof ReadError)) throw e;
-      node = e;
+      node = e instanceof ReadError ? e : new ReadError(fault("read", e));
     }
     if (parsed.size >= 10_000 || parsedChars + input.length > PARSED_CHARS) {
       parsed.clear();
@@ -1045,10 +1070,17 @@ function fixedRows(input: string, since: RowMove[], by: number, own?: Range, ove
 /**
  * `shown`, a formula somebody is typing, with its references as in `moved`, the same formula after rows moved, and where
  * the places `at` in it (the caret, a selection's ends) are then. A reference with one of them inside it stays as shown.
+ * A formula that can't be read comes back as `moved`.
  */
 export function typingAfter(shown: string, moved: string, at: number[]): { text: string; at: number[] } {
   if (shown === moved) return { text: shown, at };
-  const [was, now] = [tokenize(shown.slice(1), true), tokenize(moved.slice(1), true)];
+  let was: Token[];
+  let now: Token[];
+  try {
+    [was, now] = [tokenize(shown.slice(1), true), tokenize(moved.slice(1), true)];
+  } catch {
+    return { text: moved, at: at.map((p) => Math.min(p, moved.length)) };
+  }
   let text = "=";
   let from = 1;
   const to = [...at];
@@ -1503,9 +1535,22 @@ function calculate(cells: Cells, previous?: Calculation): Calculation {
     }
   }
 
+  /** A fault while one formula is worked out is that cell's error. Exhausted ends the whole run. */
+  const faulty = (e: unknown) => {
+    if (e instanceof Exhausted) throw e;
+    return new SheetError("#ERROR!", fault("calculate", e));
+  };
+
   function* reads(key: string): Generator<string> {
     const g = ranges.get(key);
-    if (!g) return yield* walk(read(cells[key]!.input));
+    if (!g) {
+      try {
+        yield* walk(read(cells[key]!.input));
+      } catch (e) {
+        settle(key, faulty(e));
+      }
+      return;
+    }
     for (const [r, c] of withFormulas.in(g)) {
       spend(run);
       // A formula that has its value needs no second visit. With a running total in every row, that is most of them.
@@ -1524,9 +1569,15 @@ function calculate(cells: Cells, previous?: Calculation): Calculation {
         continue;
       }
       const key = own[0]!;
+      // Its condition had a fault (reads).
+      if (values.has(key)) continue;
       const node = read(cells[key]!.input);
-      const v = node instanceof ReadError ? new SheetError("#ERROR!", node.message) : scalar(node, run);
-      settle(key, v === null ? 0 : v);
+      try {
+        const v = node instanceof ReadError ? new SheetError("#ERROR!", node.message) : scalar(node, run);
+        settle(key, v === null ? 0 : v);
+      } catch (e) {
+        settle(key, faulty(e));
+      }
     }
   } catch (e) {
     if (!(e instanceof Exhausted)) throw e;
@@ -2496,9 +2547,15 @@ export function deletedRows(cells: Cells, at: number, count: number): { gone: Ce
   return { gone, mend };
 }
 
-/** `was`, a formula from before rows were deleted, with each range as far down as in `now`, the same formula since: it may have taken in rows put in above it. */
+/** `was`, a formula from before rows were deleted, with each range as far down as in `now`, the same formula since: it may have taken in rows put in above it. One that can't be read stays as it was. */
 function reaching(was: string, now: string): string {
-  const [old, since] = [was, now].map((input) => tokenize(input.slice(1), true)) as [Token[], Token[]];
+  let old: Token[];
+  let since: Token[];
+  try {
+    [old, since] = [tokenize(was.slice(1), true), tokenize(now.slice(1), true)];
+  } catch {
+    return was;
+  }
   const bottom = (t?: Token) => (t?.t === "ref" && t.b ? Math.max(t.a.r ?? 0, t.b.r ?? 0) : 0);
   // From the last one, so the places of those before it stay.
   return old.reduceRight((out, t, i) => (bottom(since[i]) > bottom(t) ? out.slice(0, t.s + 1) + now.slice(since[i]!.s + 1, since[i]!.e + 1) + out.slice(t.e + 1) : out), was);

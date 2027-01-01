@@ -117,7 +117,7 @@ The footer and `read` explain formula errors.
 | `#VALUE!` | Text where a number goes, also empty text (`=""`, or only spaces), which `SUM` and the like leave out of a range; or a text result over 5000 characters |
 | `#NUM!` | A calculation outside the finite numeric range |
 | `#N/A` | The wrong number of arguments |
-| `#ERROR!` | Invalid syntax or a formula nested more than 256 levels deep |
+| `#ERROR!` | Invalid syntax or a formula nested more than 256 levels deep; also a fault in Sheets itself, which stays in that cell |
 | `#CALC!` | The sheet's formulas read more than 2,000,000 cells, or too much long text, in one calculation; read smaller ranges or shorter texts |
 
 ## File format and limits

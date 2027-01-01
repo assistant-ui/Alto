@@ -92,6 +92,7 @@ import {
   sorting,
   span,
   spelling,
+  onFormulaFault,
   typingAfter,
   used,
   writing,
@@ -111,6 +112,8 @@ import { asInput, asText, asTyped, fromCommas, inputsOf, pastedRows } from "./cs
 import { createHistory, type Step } from "./history";
 import { GONE, useRowMoves } from "./rows";
 import { TryPanel, useTrying } from "./try";
+
+onFormulaFault((what) => alto.reportError("formula-fault", what));
 
 /** A row's height, the column letters' row, and the row numbers' column, in CSS pixels. */
 const ROW_H = 28;
