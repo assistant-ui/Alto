@@ -15,6 +15,7 @@ import { ErrorLine } from "alto-ui/kit/error-line";
 import { Notice } from "alto-ui/kit/notice";
 import { newFile } from "alto-ui/new-file";
 import { onPageBack } from "alto-ui/on-page-away";
+import { keepPlaces, type Places } from "alto-ui/places";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -27,7 +28,7 @@ import {
   Button,
   PANEL,
 } from "alto-ui";
-import { useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { CliLoginLine, useCliLogin } from "../../shared/cli-login";
 import { showApp } from "../../shared/show-app";
 import type { TraceDocument, TraceSession } from "../upstream/src/protocol/pages";
@@ -102,7 +103,8 @@ function Connect({ login }: { login: ReturnType<typeof useCliLogin> }) {
   );
 }
 
-function Repos({ host, login }: { host: HostSummary; login: ReturnType<typeof useCliLogin> }) {
+function Repos({ host, login, places }: { host: HostSummary; login: ReturnType<typeof useCliLogin>; places?: Places }) {
+  useLayoutEffect(() => void places?.goToPlace(), [places]);
   return (
     <>
       {host.repos.map((r) => (
@@ -123,7 +125,7 @@ function Repos({ host, login }: { host: HostSummary; login: ReturnType<typeof us
   );
 }
 
-function Traces({ worker, host, owner, repo }: { worker: LiveWorker; host: HostSummary; owner: string; repo: string }) {
+function Traces({ worker, host, owner, repo, places }: { worker: LiveWorker; host: HostSummary; owner: string; repo: string; places?: Places }) {
   const [traces, setTraces] = useState<TraceListItem[]>();
   const [problem, setProblem] = useState<string>();
   const [tries, setTries] = useState(0);
@@ -149,6 +151,13 @@ function Traces({ worker, host, owner, repo }: { worker: LiveWorker; host: HostS
       setDeleteProblem(errorText(e));
     }
   }
+  // The rows are read again on the way back: only then is there a place to go to. Once: Delete all reads them again too.
+  const placed = useRef(false);
+  useLayoutEffect(() => {
+    if (!traces || !places || placed.current) return;
+    placed.current = true;
+    places.goToPlace();
+  }, [places, !traces]);
   // The CLI uploads while the page is left open: what it lists is read again on coming back.
   useEffect(() => onPageBack(() => setTries((n) => n + 1)), []);
   useEffect(() => {
@@ -314,6 +323,18 @@ function Host({ worker }: { worker: LiveWorker }) {
   const login = useCliLogin(worker, "tracehub", ["setup", "--host"]);
   const [problem, setProblem] = useState<string>();
   const [tries, setTries] = useState(0);
+  // Where each history entry was left: the browser doesn't take an element back there. One `main` is the box that
+  // scrolls for all three views.
+  const [places, setPlaces] = useState<Places>();
+  const box = useCallback(
+    (scroller: HTMLElement | null) => {
+      if (!scroller) return;
+      const kept = keepPlaces({ key: `tracehub:places:${worker.id}`, page: () => location.hash, scroller });
+      setPlaces(kept);
+      return () => kept.stop();
+    },
+    [worker],
+  );
   useEffect(() => onPageBack(() => setTries((n) => n + 1)), []);
   useEffect(() => {
     // Only the latest read answers: an older one landing late changes nothing. One that works clears the last failure.
@@ -360,15 +381,15 @@ function Host({ worker }: { worker: LiveWorker }) {
           <Notice tone="problem" title="Couldn't read this host" action={{ label: "Try again", run: () => setTries(tries + 1) }}>{problem}</Notice>
         </div>
       ) : !host ? null : owner && repo && trace ? (
-        <main className="min-h-0 flex-1 overflow-auto">
+        <main ref={box} className="min-h-0 flex-1 overflow-auto">
           <Trace key={`${owner}/${repo}/${trace}`} worker={worker} host={host} owner={owner} repo={repo} trace={trace} />
         </main>
       ) : (
-        <main className="mx-auto w-full max-w-3xl flex-1 overflow-auto px-gutter">
-          {owner && repo ? <Traces key={`${owner}/${repo}`} worker={worker} host={host} owner={owner} repo={repo} /> : (
+        <main ref={box} className="mx-auto w-full max-w-3xl flex-1 overflow-auto px-gutter">
+          {owner && repo ? <Traces key={`${owner}/${repo}`} worker={worker} host={host} owner={owner} repo={repo} places={places} /> : (
             <>
               {problem && <ErrorLine className="py-2.5">Couldn't update this list. {problem}</ErrorLine>}
-              <Repos host={host} login={login} />
+              <Repos host={host} login={login} places={places} />
             </>
           )}
         </main>
