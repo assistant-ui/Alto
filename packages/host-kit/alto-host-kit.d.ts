@@ -1326,8 +1326,6 @@ export declare class SessionCore {
   alarm(): Promise<void>;
   /** Kit 92: a tool call's answer that takes longer than 10 s goes out as an event stream, with MCP's progress until it is there. */
   serve(request: Request, caller: SessionCaller): Promise<Response>;
-  /** Kit 92: serve(), its answer whole, however long it takes. */
-  reply(request: Request, caller: SessionCaller): Promise<Response>;
 }
 /** What a place's files.upstream throws when a file can't be reached: its message goes to the agent or the person. */
 export declare class SessionUpstreamError extends Error {
