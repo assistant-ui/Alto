@@ -84,9 +84,9 @@ function styleSlot(box: HTMLElement) {
 .alto-screen .as-maker { color: var(--sub); margin-right: auto }
 .alto-screen .as-theirs { flex: none }
 .alto-screen .as-status { min-width: 72px; text-align: right; color: var(--sub) }
-.alto-screen .as-says { background: color-mix(in srgb, #2f6fed 16%, transparent) }
+.alto-screen .as-says { gap: 4px; background: color-mix(in srgb, #2f6fed 16%, transparent) }
 .alto-screen .as-says .as-maker { display: none }
-.alto-screen .as-says .as-status { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--ink); font-weight: 500 }
+.alto-screen .as-says .as-status { margin-left: auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--ink); font-weight: 500 }
 .alto-screen .as-line { container-type: inline-size }
 @container (max-width: 340px) {
   .alto-screen .as-says .as-tile { display: none }
