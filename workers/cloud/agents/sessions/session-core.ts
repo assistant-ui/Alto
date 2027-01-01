@@ -359,8 +359,9 @@ export interface SessionCaller {
   client: string;
   exp: number;
   /**
-   * Less than an agent of the person's otherwise may: `files` calls no connection's tool, `reads` besides only what says
-   * readOnlyHint, of the session's own tools and the files'. The place says so at every call.
+   * Less than an agent of the person's otherwise may: `files` uses no connection, neither its tools nor its events, `reads`
+   * besides only what says readOnlyHint, of the session's own tools and the files'. The place says so at every call, and
+   * opens no connection beside such a caller: what the session is subscribed to already, each of its agents hears.
    */
   only?: "files" | "reads";
 }
@@ -1915,17 +1916,17 @@ export class SessionCore {
       this.closeFile(this.#meta()!.owner, f.alias);
       return textResult(`Closed ${f.alias}.`);
     }
-    if (name.startsWith("events.") && ["list", "subscribe", "unsubscribe"].includes(name.slice(7))) return this.#eventsTool(name.slice(7), args, g);
+    if (name.startsWith("events.") && ["list", "subscribe", "unsubscribe"].includes(name.slice(7))) return this.#eventsTool(name.slice(7), args, g, only);
     const split = splitTool(name);
     if (!split) return textResult(`No tool ${name} in this session.`, true);
     return this.#relay(split.alias, split.tool, args, g, only);
   }
 
   /** events.list, events.subscribe and events.unsubscribe. */
-  async #eventsTool(tool: string, args: Record<string, unknown>, g: AgentGrant): Promise<unknown> {
+  async #eventsTool(tool: string, args: Record<string, unknown>, g: AgentGrant, only: SessionCaller["only"]): Promise<unknown> {
     if (tool === "list") {
       // Asked anew: an app's next version may have others. One that doesn't answer is listed as it was last.
-      const files = await Promise.all(this.#files().map((f) => this.#relistEvents(f).catch(() => f)));
+      const files = await Promise.all(this.#files().filter((f) => mayUse(f, only)).map((f) => this.#relistEvents(f).catch(() => f)));
       return textResult({
         events: files.flatMap((f) => f.events.map((e) => ({ event: `${f.alias}.${e.name}`, file: f.name, ...(e.description ? { description: noticeText(e.description, true) } : {}), subscribed: f.subscriptions.some((s) => s.event === e.name) }))),
       });
@@ -1933,8 +1934,9 @@ export class SessionCore {
     const name = args.event;
     const split = typeof name === "string" ? splitTool(name) : undefined;
     if (!split) return textResult("Send { event }: its name, as events.list gives it, such as canvas.added.", true);
-    if (tool === "unsubscribe") return this.#endSubscription(name as string, { kind: "agent", name: g.name }) ? textResult(`Unsubscribed from ${name}.`) : textResult(`This session isn't subscribed to ${name}.`, true);
     let f = this.#file(split.alias);
+    if (f && !mayUse(f, only)) return noConnection(split.alias);
+    if (tool === "unsubscribe") return this.#endSubscription(name as string, { kind: "agent", name: g.name }) ? textResult(`Unsubscribed from ${name}.`) : textResult(`This session isn't subscribed to ${name}.`, true);
     if (!f) return textResult(`Nothing is open as ${split.alias} in this session.`, true);
     if (f.subscriptions.some((s) => s.event === split.tool)) return textResult(`This session is subscribed to ${name} already.`);
     try {
@@ -1955,7 +1957,7 @@ export class SessionCore {
     const listed = f.tools.find((t) => t.name === tool);
     if (!listed) return textResult(`${f.name} has no tool ${tool}.`, true);
     if (!visible(f).some((t) => t.name === tool)) return textResult(f.viewing && listed.annotations?.readOnlyHint !== true ? `${alias} is open to view only here, and ${tool} may change it.` : `${alias}.${tool} is off in this session.`, true);
-    if (only && f.kind) return textResult(`${alias} is a connection, which you can't use here.`, true);
+    if (!mayUse(f, only)) return noConnection(alias);
     if (only === "reads" && listed.annotations?.readOnlyHint !== true) return onlyReads(`${alias}.${tool}`);
     const started = Date.now();
     const row = { at: started, file: alias, tool, by: { name: g.name, grant: g.id }, ok: false, ms: 0, detail: logDetail(args, noAnswer("POST").message) };
@@ -2255,6 +2257,9 @@ function visible(f: OpenFile): UpTool[] {
   return f.tools.filter((t) => allowed(t.name, t.annotations?.readOnlyHint === true));
 }
 
+/** Whether a caller may use an open file or connection at all (SessionCaller.only). */
+const mayUse = (f: OpenFile, only: SessionCaller["only"]) => !only || !f.kind;
+const noConnection = (alias: string) => textResult(`${alias} is a connection, which you can't use here.`, true);
 const onlyReads = (name: string) => textResult(`You may only read here, and ${name} may change something. The person you work for can allow changes on the session's page in Alto.`, true);
 
 /** An error result's text. */

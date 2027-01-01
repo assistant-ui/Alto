@@ -1248,8 +1248,9 @@ export interface SessionCaller {
   client: string;
   exp: number;
   /**
-   * Kit 96: less than an agent of the person's otherwise may: `files` calls no connection's tool, `reads` besides only what says
-   * readOnlyHint, of the session's own tools and the files'. The place says so at every call.
+   * Kit 98: less than an agent of the person's otherwise may: `files` uses no connection, neither its tools nor its events,
+   * `reads` besides only what says readOnlyHint, of the session's own tools and the files'. The place says so at every call,
+   * and opens no connection beside such a caller: what the session is subscribed to already, each of its agents hears.
    */
   only?: "files" | "reads";
 }
