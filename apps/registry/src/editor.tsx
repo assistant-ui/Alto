@@ -38,7 +38,12 @@ function merged(base: Draft, mine: Draft, theirs: Draft): { draft: Draft; clash:
     return mine[key];
   };
   const text = (files: SandboxFile[], path: string) => files.find((f) => f.path === path)?.text;
-  const files = [...new Set([...theirs.files, ...mine.files].map((f) => f.path))].flatMap((path): SandboxFile[] => {
+  // Without example.tsx the first component is the preview. Keep a local rename in place unless they changed the paths or their order.
+  const sameOrder =
+    theirs.files.length === base.files.length &&
+    theirs.files.every((f, i) => f.path === base.files[i]!.path);
+  const order = sameOrder ? [...mine.files, ...theirs.files] : [...theirs.files, ...mine.files];
+  const files = [...new Set(order.map((f) => f.path))].flatMap((path): SandboxFile[] => {
     const [was, own, other] = [text(base.files, path), text(mine.files, path), text(theirs.files, path)];
     if (own === other) return own === undefined ? [] : [{ path, text: own }];
     if (own === was) return other === undefined ? [] : [{ path, text: other }];
