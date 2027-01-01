@@ -181,6 +181,7 @@ export function EditTable({ label, rows, focus, onChange, onUndo, onLeave }: { l
       const up = e.key === "ArrowUp";
       if (!atEdge(field, up)) return;
       const row = r + (up ? -1 : 1);
+      if ((rows[row] || onLeave) && commitFirst(e)) return;
       if (rows[row]) go({ r: row, c });
       else if (onLeave) {
         e.preventDefault();

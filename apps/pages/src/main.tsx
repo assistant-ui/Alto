@@ -2186,13 +2186,15 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
               titled.onBlur();
             }}
             onKeyDown={(e) => {
-              if (composing(e) || (e.key === "Enter" && commitFirst(e))) return;
+              const end = e.currentTarget.selectionStart === shown.length && e.currentTarget.selectionEnd === shown.length;
+              const leaves = e.key === "Enter" || (e.key === "ArrowDown" && end);
+              if (composing(e) || (leaves && commitFirst(e))) return;
               if (!e.repeat) heldUp.current = false;
               else if (heldUp.current && e.key === "Backspace") e.preventDefault();
-              const end = e.currentTarget.selectionStart === shown.length && e.currentTarget.selectionEnd === shown.length;
-              if (e.key === "Enter" || (e.key === "ArrowDown" && end)) e.preventDefault();
+              if (!leaves) return;
+              e.preventDefault();
               if (e.key === "Enter" && canEdit) editor?.open();
-              else if (e.key === "Enter" || (e.key === "ArrowDown" && end)) editor?.focus();
+              else editor?.focus();
             }}
           />
           <Fold open={state.skill !== null}>{state.skill !== null && <Skill name={skillName(state.title)} about={state.skill} canEdit={canEdit} onChange={async (skill, from) => (skill === null ? (editor?.edit({ skill }, state, "person"), true) : (await send({ skill, pageFrom: { skill: from } })).ok)} />}</Fold>

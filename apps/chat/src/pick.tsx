@@ -122,7 +122,7 @@ export function Picker({ places: given, providers, value, onChange, fixed, still
     const typing = at instanceof HTMLInputElement;
     // A row's star is reached by Tab, not by the arrows.
     const rows = [...col.querySelectorAll<HTMLElement>(":is(button.mi, button.ib):not([aria-disabled=true]), input")];
-    const to = (el?: HTMLElement | null) => el && (e.preventDefault(), el.focus());
+    const to = (el?: HTMLElement | null) => el && !commitFirst(e) && (e.preventDefault(), el.focus());
     if (e.key === "ArrowDown") to(rows[rows.indexOf(at) + 1]);
     else if (e.key === "ArrowUp") to(rows[rows.indexOf(at) - 1]);
     else if (e.key === "ArrowLeft" || e.key === "ArrowRight") {

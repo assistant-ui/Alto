@@ -68,7 +68,7 @@ type KeyTarget = CommitTarget & { isConnected: boolean; dispatchEvent(e: Event):
 const waiting = new WeakSet<object>();
 
 /**
- * For a key that saves or sends a box's words: true when the system is still composing in it (macOS inline prediction
+ * For a key that saves or sends a box's words, or leaves the box (an arrow to the next row): true when the system is still composing in it (macOS inline prediction
  * or autocorrect, not an IME). The key is then held, and pressed again once what the system commits is in the box and
  * drawn, so whatever handles it reads the words as they are then, and no box has to remember to read late. False: go on.
  * The browser does nothing of its own for a key pressed again: an Enter submits no form, so its handler does that.
