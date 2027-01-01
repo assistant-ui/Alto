@@ -330,7 +330,15 @@ function Host({ worker }: { worker: LiveWorker }) {
     (scroller: HTMLElement | null) => {
       if (!scroller) return;
       const kept = keepPlaces({ key: `tracehub:places:${worker.id}`, page: () => location.hash, scroller });
-      setPlaces(kept);
+      setPlaces({
+        ...kept,
+        // The box still stands where the view before left it: a new visit starts at its top.
+        goToPlace() {
+          const went = kept.goToPlace();
+          if (!went) scroller.scrollTo({ top: 0, behavior: "instant" });
+          return went;
+        },
+      });
       return () => kept.stop();
     },
     [worker],
