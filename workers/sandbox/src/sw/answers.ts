@@ -59,14 +59,26 @@ export function stayUp<T>(work: Promise<T>, client?: string): Promise<T> {
 /**
  * A server's answer, passed on to a page as it arrives. In Firefox its body goes through this worker, which so knows how
  * long that takes (stayUp). Not in WebKit, which never says that the reader of such a body stopped: the server would go
- * on sending. Firefox says so, but goes on with the request until `stop` ends it.
+ * on sending. Firefox says so, but goes on with the request until `stop` ends it. In Chrome and Firefox an EventSource
+ * reconnects only if its stream ends cleanly (event-source.ts). Cancellation still travels back to the server.
  */
-export function passOn(res: Response, stop?: AbortController): Response {
-  if (!FIREFOX || !res.body || NULL_BODY.has(res.status)) return res;
+export function passOn(res: Response, stop?: AbortController, eventStream = false): Response {
+  if (!(FIREFOX || (CHROME && eventStream)) || !res.body || NULL_BODY.has(res.status)) return res;
   const { readable, writable } = new TransformStream<Uint8Array, Uint8Array>();
   const answer = new Response(readable, res);
-  sending.set(answer, res.body.pipeTo(writable).catch(() => stop?.abort()));
+  const sent = eventStream
+    ? res.body.pipeTo(writable, { preventAbort: true }).catch(() => writable.close())
+    : res.body.pipeTo(writable);
+  sending.set(
+    answer,
+    sent.catch(() => stop?.abort()),
+  );
   return answer;
+}
+
+/** Offline an EventSource gets no answer, as on a site. Chrome and WebKit then try again. A 502 closes it for good. */
+function serverAnswer(res: Response, source?: string): Response {
+  return source && res.status >= 400 && !self.navigator.onLine ? Response.error() : res;
 }
 
 /** Who asks for a file: a fetch event, or a page that saves one (saveFile). */
@@ -78,6 +90,7 @@ export type Asker = Pick<FetchEvent, "request" | "clientId" | "resultingClientId
  * unless `save`d.
  */
 export async function serveRemote(app: RemoteMeta, url: URL, parent: string | null, save = false): Promise<Response> {
+  const source = save ? undefined : url.hash.split(EVENT_SOURCE_MARK)[1];
   const upstream = new URL(app.base);
   upstream.pathname = url.pathname;
   upstream.search = url.search;
@@ -86,7 +99,8 @@ export async function serveRemote(app: RemoteMeta, url: URL, parent: string | nu
   try {
     res = await fetchOnAppServer(app.base, upstream, undefined, stop.signal);
   } catch (error) {
-    return text(502, `Alto: ${error instanceof Error ? error.message : String(error)}`);
+    const message = error instanceof Error ? error.message : String(error);
+    return serverAnswer(text(502, `Alto: ${message}`), source);
   }
   const status = res.status;
   const type = res.headers.get("content-type") ?? "application/octet-stream";
@@ -96,7 +110,8 @@ export async function serveRemote(app: RemoteMeta, url: URL, parent: string | nu
     const page = withAgent(await res.text(), type, headers, { source: agent(parent) });
     return new Response(page.html, { status, headers: page.headers });
   }
-  return passOn(new Response(res.body, { status, headers }), stop);
+  const eventStream = !!source && status === 200 && /^text\/event-stream\s*(;|$)/i.test(type);
+  return passOn(new Response(res.body, { status, headers }), stop, eventStream);
 }
 
 /**
@@ -167,8 +182,7 @@ export async function relayToPage(event: Asker): Promise<Response> {
     const timer = setTimeout(() => finish(text(504, "Alto: the app's page did not answer.")), 60_000);
     const finish = (res: Response) => {
       clearTimeout(timer);
-      // Offline an EventSource gets no answer, as on a site. Chrome and WebKit then try again; a 502 closes it for good.
-      if (!settled) resolve(source && res.status >= 400 && !self.navigator.onLine ? Response.error() : res);
+      if (!settled) resolve(serverAnswer(res, source));
       settled = true;
     };
     request.signal?.addEventListener("abort", () => port1.postMessage({ op: "abort" }), { once: true });
