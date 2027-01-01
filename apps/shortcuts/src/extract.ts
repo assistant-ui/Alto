@@ -356,8 +356,10 @@ const range = String.raw`${numberStart}(?:${groups}(?:[.,]\d+)?${rangeSeparator}
 const priceEnd = String.raw`(?:[.,]\d+)?${numberSuffix}${currencySuffix}`;
 // In “€100 200€” the last group has its own currency. In “€1 200 € 3 400” the next symbol starts a price.
 const prefixed = String.raw`${currencyPrefix}(?:${range}|${grouped}(?!${priceEnd}(?!${space}\d))|${firstDigits})${numberEnd}`;
+// After a number with its unit, a − or + takes away or adds (“100円−30円”).
+const notUnit = String.raw`(?<!\p{N}[%‰\p{Sc}]?${space}?(?:${cjk}|\p{M})+)`;
 // A sign doesn't follow a word, nor a hyphen a Japanese, Chinese or Korean letter, which it can join to a number (“コロナ-19”). A plus is none either after another plus or a bracket (“C++11”), or where it adds (notAdding).
-const amountSign = String.raw`(?:(?<!${wordLetter}|[\p{N}_])−|(?<![\p{L}\p{N}_])[${hyphenChars}]|(?<!${wordLetter}|[\p{N}_+)])${notAdding}\+)?`;
+const amountSign = String.raw`(?:(?<!${wordLetter}|[\p{N}_])${notUnit}−|(?<![\p{L}\p{N}_])[${hyphenChars}]|(?<!${wordLetter}|[\p{N}_+)])${notUnit}${notAdding}\+)?`;
 // “2026-12 200 €” starts with a month, but “€2000-10 500” and “2000-12 050 €” are price ranges.
 const yearMonth = String.raw`(?:19|20)\d{2}[${hyphenChars}](?:0[1-9]|1[0-2])${space}(?!0)`;
 const price = String.raw`${amountSign}(?:(?:(?!${yearMonth})${range}|${grouped})${priceEnd}|${plain}${currencySuffix})`;
