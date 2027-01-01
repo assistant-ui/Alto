@@ -19,7 +19,7 @@ import { Hono } from "hono";
 import { codePath, runnableBuild } from "./bundles.ts";
 import { altodCommand } from "./commands.ts";
 import { HOP, boxOutbound, type Lookup } from "./egress.ts";
-import { BOX_PLATFORM, FILE_STORAGE_BYTES, NoMethodError, NotReached, boxModules, boxPlatform, boxedLiveWorker, type BoxCaller, type BoxPlatform, type BoxedLiveWorker, type Deployed, type ScheduleRuntime, type Schedules } from "./kit.ts";
+import { BOX_PLATFORM, FILE_STORAGE_BYTES, NoMethodError, NotReached, boxModules, boxPlatform, boxedLiveWorker, parseHostLiveWorkerId, type BoxCaller, type BoxPlatform, type BoxedLiveWorker, type Deployed, type ScheduleRuntime, type Schedules } from "./kit.ts";
 import {
   BOX_DATABASE,
   HOST_DATABASE,
@@ -840,7 +840,8 @@ function attachOf(record: Deployed, row: FileRow, owner: string, origins: string
     app: row.did,
     owner,
     version: record.version,
-    instance: { className: row.className, name: row.id, owner },
+    // As in the cloud: the key alone, by which an app also knows that it is a duplicate.
+    instance: { className: row.className, name: parseHostLiveWorkerId(row.id)!.key, owner },
     origins,
   };
 }
