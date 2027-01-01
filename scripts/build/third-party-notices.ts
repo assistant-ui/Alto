@@ -9,7 +9,7 @@ const NAME = "THIRD-PARTY-NOTICES.txt";
 const ALLOWED = new Set(["MIT", "ISC", "0BSD", "BSD-2-Clause", "BSD-3-Clause", "Apache-2.0"]);
 
 interface SourceMap {
-  sources: string[];
+  sources: (string | null)[];
   mappings: string;
 }
 
@@ -36,7 +36,8 @@ function mappedLines(map: SourceMap) {
       if (fields.length < 4) continue;
       source += fields[1]!;
       line += fields[2]!;
-      const name = map.sources[source]!;
+      const name = map.sources[source];
+      if (typeof name !== "string") throw new Error(`${NAME}: a source map has code whose source it doesn't name.`);
       used.set(name, (used.get(name) ?? new Set()).add(line));
     }
   }
@@ -74,7 +75,7 @@ export function thirdPartyNotices({ prebuilt }: { prebuilt: string[] }): Plugin 
       if (!prebuilt.includes(id)) return;
       const map = JSON.parse(readFileSync(`${id}.map`, "utf8")) as SourceMap;
       // As paths from the root of the disk: a source is named from where the map is.
-      map.sources = map.sources.map((s) => resolve(dirname(id), s));
+      map.sources = map.sources.map((s) => s && resolve(dirname(id), s));
       return { code: readFileSync(id, "utf8"), map: map as never };
     },
     generateBundle(options, bundle) {
