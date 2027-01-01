@@ -12,3 +12,10 @@ export function measureText(node: Pick<TextNode, "content" | "fontFamily" | "fon
   const width = Math.max(...textLines(node.content).map((line) => context?.measureText(line).width ?? 0));
   return { width: Math.ceil(width) + 1, height };
 }
+
+/** The box of a text that gets `props`: other words, another font. Centered or to the right in a box wider than they are, its words keep that width, as it is what places them. */
+export function measureWith(node: TextNode, props: Partial<TextNode>): { width: number; height: number } {
+  const size = measureText({ ...node, ...props });
+  const isPlaced = node.align !== "left" && node.width > measureText(node).width;
+  return isPlaced ? { ...size, width: Math.max(size.width, node.width) } : size;
+}

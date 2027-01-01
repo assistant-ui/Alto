@@ -10,7 +10,7 @@ import { screenToWorld } from "../../../shared/viewport";
 import { placementIn } from "../model/hierarchy-ops";
 import { frameAt } from "../model/hit";
 import type { Editor, Tool } from "../state/editor";
-import { measureText } from "./measure";
+import { measureText, measureWith } from "./measure";
 
 /** Words from anywhere else, pasted on the canvas: a text in the middle of what is in sight, or a word on why not. */
 export function pasteWords(editor: Editor, text: string) {
@@ -95,7 +95,7 @@ export function saveTextEdit(editor: Editor, text: string) {
   const node = isNew ? textEdit.node : (doc.nodes[textEdit.node.id] as TextNode | undefined);
   if (!node) return;
   const both = isNew ? text : lay(textEdit.node.content, text, node.content).text;
-  const size = measureText({ ...node, content: both });
+  const size = measureWith(node, { content: both });
   textEdit.goes.text = both;
   if (isNew) void editor.commit([{ type: "create", node: { ...node, content: text, name: cut(text, NAME_CHARS), ...size } }], selection);
   else void editor.commit([{ type: "set", id: node.id, props: { content: both, ...namedBy(textEdit, node, text), ...size }, was: node.content }], selection, textEdit.saved && node.id)?.then((answer) => answer?.gone.includes(node.id) && keepGone(editor, textEdit));
@@ -128,7 +128,7 @@ export function commitTextEdit(editor: Editor, content?: string) {
   const node = isNew ? newLayer(doc, { ...textEdit, node: sized(textEdit.node, text) }) : (current as TextNode);
   // What someone else wrote in it meanwhile is measured with it.
   const both = isNew ? text : lay(textEdit.node.content, text, node.content).text;
-  const size = measureText({ ...node, content: both });
+  const size = measureWith(node, { content: both });
   if (isNew) {
     if (text.trim()) editor.commit([{ type: "create", node: { ...node, name: cut(text, NAME_CHARS) } }], [node.id]);
     editor.setTool("move");

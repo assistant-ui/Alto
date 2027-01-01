@@ -86,7 +86,7 @@ export function apply(doc: Doc, ops: readonly Op[]): ApplyResult {
         props.content = both;
         // The op's box was measured for the writer's own words: with somebody else's too it is as high as they are, and about as wide.
         props.height = textHeight(both, prev.fontSize);
-        props.width = Math.max(Number(props.width ?? 0), Math.ceil(estimateTextWidth({ ...prev, content: both })));
+        props.width = Math.max(Number(props.width ?? prev.width), Math.ceil(estimateTextWidth({ ...prev, content: both })));
       }
     }
     for (const [key, value] of Object.entries(props)) {
