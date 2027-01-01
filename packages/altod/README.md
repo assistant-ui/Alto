@@ -378,7 +378,7 @@ const response = await altod.unstable_asOwner(new Request(url), { app });
   return goes to the app, and what you throw only to altod's log.
 - **`sealKey(file)`** gives the key an app seals with (`env.alto.sealKey()`): 32 bytes as 43 base64url characters, always
   the same for a file. altod asks at each call and keeps it nowhere, so a copy of the data folder doesn't open what apps
-  sealed. Back the key up apart: without it nothing does. altod refuses a file that has a `seal-key` of its own as well
+  sealed. What you throw goes to altod's log, so never put the key in an error. Back the key up apart: without it nothing does. altod refuses a file that has a `seal-key` of its own as well
   (`two-seal-keys`, 409), and, should you later leave `sealKey` out, a file that ran without one (`data-missing`, 409).
   Without `sealKey`, altod makes each file a key and keeps it in the data folder.
 - `storageBytes` (256 MB) and `attachmentBytes` (1 GB) say how much each file's database and its attachments may take.

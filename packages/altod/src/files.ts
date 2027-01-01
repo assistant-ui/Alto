@@ -410,7 +410,7 @@ function openFile(o: FilesOptions) {
     const programSealKey = () =>
       fromProgram("the program's sealKey", async () => {
         const key: unknown = await o.sealKey!(hosted);
-        if (!isSealKey(key)) throw new Error("it is 32 bytes as 43 base64url characters.");
+        if (!isSealKey(key)) throw new Error("it must be 32 bytes as 43 base64url characters.");
         return key;
       });
     const offered = {
