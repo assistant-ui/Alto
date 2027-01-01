@@ -43,8 +43,13 @@ export type Part = { type: "text"; text: string } | { type: "step"; name: string
 export type Stop = { code: string; message: string };
 export type Message =
   | { id: string; from: "person"; text: string; files?: Attached[] }
-  /** `going`: it was still being written when this was kept, on the device with this id. `model`: the one that answered, where it isn't the one asked for. `again`: it took the place of an earlier answer, with its id. */
-  | { id: string; from: "assistant"; parts: Part[]; going?: string; stop?: Stop; model?: string; again?: true };
+  /** `going`: the device writing the answer. `retained`: while waiting for a replacement, the parts and stop still belong to the previous answer. `model`: the one that answered, where it isn't the one asked for. `again`: it took the place of an earlier answer, with its id. */
+  | { id: string; from: "assistant"; parts: Part[]; going?: string; retained?: true; stop?: Stop; model?: string; again?: true };
+
+/** When writing ends, only an unfinished answer takes the new reason for stopping. */
+export function withoutWriter({ going, retained, ...answer }: Extract<Message, { from: "assistant" }>, stop?: Stop) {
+  return going && !retained ? { ...answer, stop } : answer;
+}
 
 /**
  * What the page saw of a conversation, for a delete that arrives after it went on somewhere else (alto-ui/as-seen): its

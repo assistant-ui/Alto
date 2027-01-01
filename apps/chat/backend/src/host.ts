@@ -9,7 +9,7 @@ import { canWrite, statewireFile, type Sql as FileSql } from "@alto-os/sdk/state
 import { StatewireReject, useStatewireCommands, useStatewireState, type StatewireHost } from "statewire/host";
 import type { Originals } from "./originals";
 import { markOf } from "alto-ui/as-seen";
-import { DIFFERS, endOf, ID, marked, MAX_CHATS, MAX_MESSAGE, sawTurn, titleOf, type Head, type Made, type Message, type Saw, type State, MAX_FAVORITES, sameFavorite, type Favorite } from "../../shared/chat";
+import { DIFFERS, endOf, ID, marked, MAX_CHATS, MAX_MESSAGE, sawTurn, titleOf, withoutWriter, type Head, type Made, type Message, type Saw, type State, MAX_FAVORITES, sameFavorite, type Favorite } from "../../shared/chat";
 import type { Atomic } from "../../../shared/statewire-app";
 import { wholeCommands } from "../../../shared/whole-commands";
 
@@ -144,8 +144,11 @@ export class Store {
     this.#sql(`INSERT INTO messages (chat, id, body) SELECT ?, id, body FROM messages WHERE chat = ? ORDER BY n`, as, chat);
     this.#sql(`INSERT INTO turns (chat, turn) SELECT ?, turn FROM turns WHERE chat = ? ORDER BY n`, as, chat);
     // Nobody writes in the copy: an answer still being written has ended there.
-    const stop = JSON.stringify({ code: "closed", message: "The conversation was forked before this answer was finished." });
-    this.#sql(`UPDATE messages SET body = json_set(json_remove(body, '$.going'), '$.stop', json(?)) WHERE chat = ? AND json_extract(body, '$.going') IS NOT NULL`, stop, as);
+    const stop = { code: "closed", message: "The conversation was forked before this answer was finished." };
+    for (const row of this.#sql(`SELECT body FROM messages WHERE chat = ? AND json_extract(body, '$.going') IS NOT NULL`, as)) {
+      const message = JSON.parse(String(row.body)) as Message;
+      if (message.from === "assistant") this.write(as, message.id, JSON.stringify(withoutWriter(message, stop)));
+    }
   }
 
   remove(chat: string) {

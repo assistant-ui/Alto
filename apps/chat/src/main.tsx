@@ -40,7 +40,7 @@ import { addKey, askForKey, KEYS_PAGE, useKeyNeeded } from "./key";
 import { askable, chatModel, CLAUDE_MODELS, DEFAULT_CHAT_MODEL, GPT_MODELS } from "./models";
 import type { OldMessage } from "../../../workers/dashboard/src/lib/chats.ts";
 import { tryAgain, type Opened } from "../../shared/open-file";
-import { beganBy, marked, MAX_TITLE, sawTurn, type Attached, type Head, type Linked, type Listed, type Made, type Message, type Part, type State, type Stop, sameFavorite } from "../shared/chat";
+import { beganBy, marked, MAX_TITLE, sawTurn, withoutWriter, type Attached, type Head, type Linked, type Listed, type Made, type Message, type Part, type State, type Stop, sameFavorite } from "../shared/chat";
 import type { Commands } from "../backend/src/host";
 import type { Place } from "./pick";
 import { markOf } from "alto-ui/as-seen";
@@ -423,14 +423,11 @@ function Chats({ state, loading, commands, outbox, connection, canEdit, worker, 
       heard = beganBy(turn);
       if (heard !== how.run && !over && !stop.signal.aborted) step();
     };
-    /** There is an answer in this place, and nothing in the new one yet. */
-    const nothingNew = () => !!again?.parts.length && !progress.get().parts.some(isSomething);
     const message = (extra: Partial<Answer>): Answer => {
       const { parts, model: answered } = progress.get();
-      if (nothingNew()) {
-        const { stop, going, ...was } = again!;
-        // One that was never finished ends as this does.
-        return { ...was, ...(extra.going || going ? extra : stop && { stop }) };
+      if (again?.parts.length && !parts.some(isSomething)) {
+        if (!extra.going) return withoutWriter(again, extra.stop);
+        return { ...again, going: extra.going, retained: again.going ? again.retained : true };
       }
       return { id, from: "assistant", parts, ...(again && { again: true }), ...(answered && !sameModel(model, answered) && { model: answered }), ...extra };
     };
@@ -452,13 +449,7 @@ function Chats({ state, loading, commands, outbox, connection, canEdit, worker, 
     const beat = setInterval(() => saving || stop.signal.aborted || step(), QUIET_MS / 2);
     // The words since the last step are only in this page, and the answer ends with it. Alto asks before it closes the app's tab, and then the page hears nothing more.
     const leave = () => void (stop.signal.aborted || progress.get() === saved || step());
-    // As it goes with nothing new, the answer that was there is saved as it was: at once, as no save on its way is heard of in time. It ends there, so a page brought back doesn't write over what was said since.
-    const gone = () => {
-      if (stop.signal.aborted || !nothingNew() || again!.going) return leave();
-      save(chat, message({}), how).catch(() => {});
-      stop.abort();
-    };
-    const offs = [onPageAway(leave, gone), alto.onRestart(leave)];
+    const offs = [onPageAway(leave), alto.onRestart(leave)];
     const work = {
       made: about ?? now.current.state.chats.find((c) => c.id === chat)?.made,
       make(made: { id: string; name: string }) {
@@ -682,9 +673,8 @@ function Chats({ state, loading, commands, outbox, connection, canEdit, worker, 
   async function ended(chat: string, seen: Answer): Promise<boolean> {
     const last = (await lastSeen(seen))?.at(-1);
     if (last?.from !== "assistant") return false;
-    const { going, ...answer } = last;
-    const stop: Stop = going === DEVICE || Date.now() - (head?.at ?? 0) > QUIET_MS ? CLOSED : { code: "stopped", message: "Stopped." };
-    const closed = { ...answer, stop };
+    const stop: Stop = last.going === DEVICE || Date.now() - (head?.at ?? 0) > QUIET_MS ? CLOSED : { code: "stopped", message: "Stopped." };
+    const closed = withoutWriter(last, stop);
     try {
       await save(chat, closed, { run: newId(), over: markOf(last) });
     } catch (e) {
@@ -1514,6 +1504,8 @@ function Thread({ chat, held, original, running, made, onProblem, onLink, at, pa
   }, [open, going, chat, at]);
   // The app is under the newest answer that changed it, once that is done.
   const changed = made && messages.filter((m) => m.from === "assistant" && (!m.going || quiet || m !== last) && m.parts.some((p) => p.type === "step" && p.error === undefined && CHANGES.has(p.name))).at(-1)?.id;
+  const finished = !running && last?.from === "assistant" && (!going || quiet) ? withoutWriter(last, CLOSED) : undefined;
+  const notice = quiet && last?.from === "person" ? CLOSED : finished?.stop;
   // Trying again would repeat what the assistant already did.
   const goOn = canEdit && last?.from === "assistant" && (last.stop?.code === "cut" || last.parts.some((p) => p.type === "step" && p.error === undefined)) ? onGoOn : undefined;
   return (
@@ -1522,12 +1514,11 @@ function Thread({ chat, held, original, running, made, onProblem, onLink, at, pa
       <SkeletonReveal loading={!held} skeleton={<ThreadWait />}>
         {held && <div role="log" aria-label="Messages"><ol className="chat-messages">
           {held.failed && <li><Notice tone="problem" title="This conversation can't be read" action={{ label: "Try again", run: onReload }}>{held.failed}</Notice></li>}
-          {messages.map((m) => (m.from === "person" ? <Asked key={m.id} message={m} original={original?.has.has(m.id) ? original : undefined} onLink={onLink} /> : running && m.id === last?.id && m.going ? null : <Answered key={m.id} parts={m.parts} whole={original?.has.has(m.id) && !m.again ? () => original.of(m.id) : undefined} model={m.model} onAgain={canEdit && !running && m.id === last?.id && !m.going && !m.stop ? onRetry : undefined}>{m.id === changed && <App made={made!} rev={held.rev} onProblem={onProblem!} />}</Answered>))}
+          {messages.map((m) => (m.from === "person" ? <Asked key={m.id} message={m} original={original?.has.has(m.id) ? original : undefined} onLink={onLink} /> : running && m.id === last?.id && m.going ? null : <Answered key={m.id} parts={m.parts} whole={original?.has.has(m.id) && !m.again ? () => original.of(m.id) : undefined} model={m.model} onAgain={canEdit && finished && m.id === finished.id && !finished.stop ? onRetry : undefined}>{m.id === changed && <App made={made!} rev={held.rev} onProblem={onProblem!} />}</Answered>))}
           {running && <Writing now={running.now} />}
           {going && !quiet && <li><ShimmerText>{going === DEVICE ? "Answering in another window" : "Answering on another device"}</ShimmerText></li>}
           {/* A notice is read out by itself, once. */}
-          {!running && last?.from === "assistant" && last.stop && <li aria-live="off"><Why stop={last.stop} onRetry={canEdit ? onRetry : undefined} onGoOn={goOn} /></li>}
-          {quiet && <li aria-live="off"><Why stop={CLOSED} onRetry={canEdit ? onRetry : undefined} onGoOn={goOn} /></li>}
+          {notice && <li aria-live="off"><Why stop={notice} onRetry={canEdit ? onRetry : undefined} onGoOn={goOn} /></li>}
         </ol></div>}
       </SkeletonReveal>
     </div>
