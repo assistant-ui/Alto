@@ -59,18 +59,16 @@ export class HookQueue extends DurableObject {
     }
     if (this.#known() === null) this.ctx.storage.kv.delete("file");
   }
-  /** Undefined: the runner has told nothing yet. */
   #known = () => this.ctx.storage.kv.get<string | null>("digest");
 
   /**
    * Keeps delivery `id` to `file`, once; false when its key isn't the file's, or MOST is kept already: the same to its
-   * sender. A file with a key tells it as it starts. One that hasn't started since that was written has told nothing
-   * yet, and know() sorts its deliveries once it does. That can go once every running file has started on this version.
+   * sender. A file with a key tells it as it starts, so before any delivery.
    */
   async keep(file: File, id: string, headers: [string, string][], body: ArrayBuffer, search: string): Promise<boolean> {
     const digest = await digestIn(headers);
     const known = this.#known();
-    if (known !== undefined && (known === null || !timingSafeEqual(digest, known))) return false;
+    if (!known || !timingSafeEqual(digest, known)) return false;
     if (this.ctx.storage.sql.exec("SELECT 1 FROM deliveries WHERE instr(headers, ?) > 0", JSON.stringify([HOOK_ID, id])).toArray().length) return true;
     const { count, bytes } = this.ctx.storage.sql.exec("SELECT count(*) AS count, coalesce(sum(length(body)), 0) AS bytes FROM deliveries").one() as { count: number; bytes: number };
     if (count >= MOST.count || bytes + body.byteLength > MOST.bytes) return false;
