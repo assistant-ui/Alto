@@ -7,6 +7,7 @@ import { alto, type LiveWorker } from "@alto-os/sdk";
 import { cloudTransport } from "@alto-os/sdk/statewire";
 import { useKeepUnsent } from "../../shared/use-keep-unsent";
 import { dropDeleted, openBoard, type BoardFile } from "../../shared/board-file";
+import { tryAgain } from "../../shared/open-file";
 import { AppName } from "alto-ui/app-name";
 import { Button, cn, confirm } from "alto-ui";
 import { leftOf } from "alto-ui/as-seen";
@@ -331,9 +332,14 @@ function Page(shown: BoardFile) {
   if ("worker" in shown) return <LiveDump worker={shown.worker} moveIn={shown.moveIn} />;
   if ("local" in shown) return <LocalDump key={shown.local} storage={shown.local} />;
   return (
-    <p className="px-gutter pt-[12vh] text-center text-body text-muted-foreground">
-      {shown.problem}
-    </p>
+    <div className="px-gutter pt-[12vh] text-center text-body text-muted-foreground">
+      <p>{shown.problem}</p>
+      {shown.retry && (
+        <Button variant="secondary" className="mt-4" onClick={tryAgain(shown.retry, show)}>
+          Try again
+        </Button>
+      )}
+    </div>
   );
 }
 
@@ -341,11 +347,12 @@ async function start(): Promise<BoardFile> {
   return (
     (await openBoard("BrainDump", {
       storageKey: "braindump",
+      again: start,
       hasKept: (key) => !!localStorage.getItem(key),
     })) ?? { problem: "Open a Brain Dump file from Alto's Home." }
   );
 }
 
-void start().then((shown) =>
-  createRoot(document.getElementById("root")!).render(<Page {...shown} />),
-);
+const root = createRoot(document.getElementById("root")!);
+const show = (shown: BoardFile) => root.render(<Page {...shown} />);
+void start().then(show);

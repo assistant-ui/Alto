@@ -50,7 +50,7 @@ export async function openById(id: string, said: (e: unknown) => string = errorT
 }
 
 /** The click of a failed open's Try again: the button is disabled until `retry` answers, so one open runs at a time. */
-export const tryAgain = (retry: () => Promise<Opened>, show: (next: Opened) => void) => ({ currentTarget: button }: MouseEvent<HTMLButtonElement>) => {
+export const tryAgain = <T>(retry: () => Promise<T>, show: (next: T) => void) => ({ currentTarget: button }: MouseEvent<HTMLButtonElement>) => {
   // Disabled here and not by a render, so a second click that comes at once does nothing either.
   button.disabled = true;
   void retry().then((next) => {
