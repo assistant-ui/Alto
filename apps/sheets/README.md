@@ -45,6 +45,7 @@ Build with `pnpm exec vite build -c apps/sheets/vite.config.ts`. Run `node scrip
   - If you press Redo before the file answers Undo, Redo waits for that answer. If the file refuses the Undo, its Redo does nothing. Earlier changes stay on the redo list. With two quick Undos followed by two Redos, the first Redo goes with the second Undo and the second Redo with the first.
   - Extra presses of Undo when the list is empty do nothing. If you make one edit and quickly press Undo, Undo, Redo, the edit comes back.
   - Say you undo your only edit, then make another and press Undo and Redo before the file answers. If the file refuses the new edit, the first stays undone. Press Redo again to bring it back.
+  - A column's new width is undone like any other change. If somebody resized the column since, it is left as it is.
   - A cell edit, paste or clear is undone cell by cell. Its cells and its formulas' references follow rows inserted or deleted since. A cell that somebody changed since, or whose row was deleted or sorted, is left as it is. When no cell is left to replay, the step is dropped and the footer says so.
   - Inserted rows are undone by deleting them, only while they are still empty and no formula would turn to `#REF!`.
   - Deleted rows are undone by one command: the rows, their cells and the formulas that read them come back together, between the rows they were between, also when other rows moved meanwhile. A formula that read a deleted row reads it again if it is still as the delete left it.

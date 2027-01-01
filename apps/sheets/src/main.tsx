@@ -1241,6 +1241,8 @@ function Sheet({ worker }: { worker: LiveWorker }) {
   function startResize(e: ReactPointerEvent<HTMLSpanElement>, c: number) {
     e.stopPropagation();
     e.preventDefault();
+    // ⌘Z is the grid's: without its focus, the press that follows the drag would do nothing.
+    if (!editingRef.current) focusGrid();
     onEdge.current = true;
     const handle = e.currentTarget;
     const x = e.clientX;
@@ -1253,7 +1255,7 @@ function Sheet({ worker }: { worker: LiveWorker }) {
       handle.removeEventListener("pointerup", onUp);
       handle.removeEventListener("pointercancel", onUp);
       const w = widthAt(ev);
-      if (ev.type === "pointerup" && w !== from) commands.setWidth(colName(c), w).catch((err: unknown) => setProblem(errorText(err)));
+      if (ev.type === "pointerup" && w !== from) track(commands.setWidth(colName(c), w).then((): Step => ({ kind: "width", column: colName(c), before: from, after: w })));
       setResizing(undefined);
     };
     handle.addEventListener("pointermove", onMove);
