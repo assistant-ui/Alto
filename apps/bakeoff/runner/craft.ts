@@ -33,7 +33,7 @@ import imagesScript from "./images.mjs?raw";
 import pkg from "./package.json" with { type: "json" };
 import type { KeyProxy } from "./keyproxy.ts";
 import { CLAUDE_SETTINGS, IMAGE, SANDBOX, containerName, ensureImage, live, readBuilt, runDir, say, script, sleep, withFirewall, type Built } from "./docker.ts";
-import { FLUSH_MS, Refused, output, redactor, sendFiles, signApp, type Bakeoff, type Sent } from "./report.ts";
+import { Refused, output, redactor, sendFiles, signApp, startTicker, type Bakeoff, type Sent } from "./report.ts";
 import { cut } from "./stream-parse.ts";
 
 /** How often the runner looks at Craft Anything. */
@@ -298,7 +298,7 @@ export async function runCraft(file: Pick<Bakeoff, "call">, run: Run, claude: Cl
   const dir = runDir(run);
   mkdirSync(dir, { recursive: true });
   const { pending, flush, last, finish } = output(file, run.id, redact);
-  const ticker = setInterval(() => void flush(), FLUSH_MS);
+  const ticker = startTicker(flush);
   const client = new Client({ name: "bakeoff-runner", version: pkg.version });
   let sandbox: Sandbox | undefined;
   let stderr = "";

@@ -69,7 +69,7 @@ import commands from "./commands.bash?raw";
 import { CLAUDE_ENV, DISK_MS, IMAGE, KIT_MOUNT, SANDBOX, SECRETS, SetupFailed, containerName, ensureImage, fetchBase, live, lowOnDisk, minFree, readBuilt, runDir, say, script, setUp, sleep, withFirewall, type Built, type Traced } from "./docker.ts";
 import io from "./io.c?raw";
 import { HOME, ensureKit } from "./kit.ts";
-import { FLUSH_MS, Refused, output, redactor, sendFiles, sendTrace, signApp, stderrTail, type Bakeoff } from "./report.ts";
+import { Refused, output, redactor, sendFiles, sendTrace, signApp, startTicker, stderrTail, type Bakeoff } from "./report.ts";
 import sandbox from "./sandbox.sh?raw";
 import seed from "./seed.mjs?raw";
 import { agentLines, cut, plural } from "./stream-parse.ts";
@@ -159,7 +159,7 @@ export async function runOne(file: Bakeoff, run: Run, token: string): Promise<vo
   const name = containerName(run);
   mkdirSync(dir, { recursive: true });
   mkdirSync(traceDir, { recursive: true });
-  const { pending, flush, last, finish, model: saidModel } = output(file, run.id, redact);
+  const { pending, flush, last, finish, log, cancelled, model: saidModel } = output(file, run.id, redact);
   /** The tree the run's file holds: what each send leaves there. */
   let tree: Built["tree"] = {};
   /** The trace the run's file holds; once the file refuses some of it, no more is sent (its reason goes in a note). */
@@ -213,6 +213,7 @@ export async function runOne(file: Bakeoff, run: Run, token: string): Promise<vo
   /** A convert run: Alto's kit, at KIT_MOUNT in its containers. */
   let kit: string | undefined;
   const inContainer = (args: string[], input = "") => script(args, input, ["-v", `${dir}:/work`]);
+  const ticker = startTicker(flush);
   try {
     // Made inside the run's try, so a kit that can't be written fails the run with its reason.
     if (run.from !== undefined) kit = await ensureKit();
@@ -235,11 +236,12 @@ export async function runOne(file: Bakeoff, run: Run, token: string): Promise<vo
       const { url, ref, path } = run.base;
       const { commit } = await fetchBase(dir, url, ref, path);
       const note = `Started from ${url}${ref ? ` ${ref}` : ""}${path ? `, its folder ${path}` : ""}, at commit ${commit}.`;
-      await file.call("log", { id: run.id, entries: [{ kind: "note", text: cut(redact(note), LIMITS.entry) }], commit, ticket: randomUUID() });
+      await log({ entries: [{ kind: "note", text: cut(redact(note), LIMITS.entry) }], commit });
       snapshot();
     }
     if (run.from === undefined && run.base) {
       // The base's setup (`npm install`), before the agent starts: it fails the run when a command does.
+      if (cancelled()) throw new SetupFailed("Stopped.");
       const { ran, tail } = await setUp(dir, run.base.setup);
       if (ran.length) {
         const secs = (ms: number) => `${Math.round(ms / 100) / 10}s`;
@@ -248,12 +250,13 @@ export async function runOne(file: Bakeoff, run: Run, token: string): Promise<vo
         pending.push({ kind: "note", text: cut(redact(note), LIMITS.entry) });
         await flush();
         // On the run too (RunBase.ran), where the file takes it (a Bakeoff from before setup doesn't).
-        await file.call("log", { id: run.id, entries: [], setup: ran.map((r) => ({ ...r, command: cut(redact(r.command), LIMITS.setupCommand) })), ticket: randomUUID() }).catch(() => {});
+        await log({ entries: [], setup: ran.map((r) => ({ ...r, command: cut(redact(r.command), LIMITS.setupCommand) })) }).catch(() => {});
         const failed = ran.find((r) => r.exit !== 0);
         if (failed) throw new SetupFailed(cut(redact(`Setup failed: \`${failed.command}\` exited ${failed.exit}.${tail ? `\n${tail}` : ""}`), LIMITS.error));
         snapshot();
       }
     }
+    if (cancelled()) throw new SetupFailed("Stopped.");
     if (unread) throw new Error(unread);
     if (antigravity) {
       mkdirSync(secrets, { recursive: true, mode: 0o700 });
@@ -306,11 +309,9 @@ export async function runOne(file: Bakeoff, run: Run, token: string): Promise<vo
       if (parsed.failed) failed = parsed.failed;
     });
     const timer = setTimeout(() => stop(`Stopped after ${TIMEOUT_MS / 60_000} minutes.`), TIMEOUT_MS);
-    const ticker = setInterval(() => void flush(), FLUSH_MS);
     const snapper = setInterval(snapshot, SNAPSHOT_MS);
     const code = await new Promise<number>((resolve) => agent.on("close", (c) => resolve(c ?? 1)));
     clearTimeout(timer);
-    clearInterval(ticker);
     clearInterval(snapper);
     ended = true;
     await snapping;
@@ -343,10 +344,13 @@ export async function runOne(file: Bakeoff, run: Run, token: string): Promise<vo
     if (await finish({ status: failed ? "failed" : "done", commits, ...(failed && { error: cut(redact(failed), LIMITS.error) }) })) say(`Run ${run.id}: ${failed ?? "done"} (${Object.keys(built.tree).length} files, ${commits.length} commits).`);
   } catch (error) {
     ended = true;
-    const why = error instanceof SetupFailed ? error.message : `The runner failed: ${error instanceof Error ? error.message : String(error)}`;
+    // A read of the files so far ends before the folder goes and the run's end is sent.
+    await snapping;
+    const why = cancelled() ? "Stopped." : error instanceof SetupFailed ? error.message : `The runner failed: ${error instanceof Error ? error.message : String(error)}`;
     say(`Run ${run.id}: ${why}`);
     await finish({ status: "failed", commits: [], error: cut(redact(why), LIMITS.error) });
   } finally {
+    clearInterval(ticker);
     live.delete(dir);
     rmSync(secrets, { recursive: true, force: true });
     spawn("docker", ["rm", "-f", name], { stdio: "ignore" });

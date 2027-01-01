@@ -10,8 +10,9 @@ import pkg from "./package.json" with { type: "json" };
 import sign from "./sign.mjs?raw";
 import { cut, plural } from "./stream-parse.ts";
 
-/** How often the output goes to the file while the agent (or Craft Anything) runs. */
+/** How often the output goes to the file throughout a run, including setup. */
 export const FLUSH_MS = 2_000;
+export const startTicker = (flush: () => Promise<void>) => setInterval(() => void flush(), FLUSH_MS);
 /** With nothing of the output to send (the agent waits on a long build), how long until the file is asked whether someone stopped the run. */
 const ASK_MS = 10_000;
 /** How long a run that is over waits for a file that doesn't answer, to take what is left to send and its end. */
@@ -105,25 +106,25 @@ export type Sent = Omit<Entry, "at">;
  * many it refused and the file's reason; any other failure throws, with the entries not yet sent. Resending is
  * output()'s: it sends a chunk that failed so again with the same ticket, which the file takes as the same call.
  */
-async function sendLog(file: Pick<Bakeoff, "call">, id: number, entries: Sent[], ticket: string, model?: string): Promise<{ refused: number; why?: string }> {
+async function sendLog(file: Pick<Bakeoff, "call">, id: number, onStop: () => void, entries: Sent[], ticket: string, model?: string): Promise<{ refused: number; why?: string }> {
   try {
     const { stop } = await file.call<{ stop?: true }>("log", { id, entries, ...(model && { model }), ticket });
     // Someone on the file stopped the run (cancel).
-    if (stop) live.get(runDir({ id }))?.("Stopped.");
+    if (stop) onStop();
     return { refused: 0 };
   } catch (error) {
     if (!(error instanceof Refused)) throw error;
     // Ended without this runner (Stop now): the file takes nothing more of the run, so its agent stops too.
     const going = await file.call<{ run: Run }>("get", { id, include: [] }).then(({ run }) => run.status === "running", (e: unknown) => !(e instanceof Refused));
     if (!going) {
-      live.get(runDir({ id }))?.("Stopped.");
+      onStop();
       return { refused: entries.length, why: error.message };
     }
     if (entries.length <= 1) return { refused: entries.length, why: error.message };
     const half = Math.ceil(entries.length / 2);
     // The halves' tickets follow from the whole's, so sent again they are the same calls.
-    const first = await sendLog(file, id, entries.slice(0, half), `${ticket}a`, model);
-    const second = await sendLog(file, id, entries.slice(half), `${ticket}b`, first.refused === half ? model : undefined);
+    const first = await sendLog(file, id, onStop, entries.slice(0, half), `${ticket}a`, model);
+    const second = await sendLog(file, id, onStop, entries.slice(half), `${ticket}b`, first.refused === half ? model : undefined);
     return { refused: first.refused + second.refused, ...((first.why ?? second.why) !== undefined && { why: first.why ?? second.why }) };
   }
 }
@@ -186,6 +187,16 @@ export async function sendTrace(file: Pick<Bakeoff, "call">, id: number, reads: 
  * all of it is sent: the file takes no output after that.
  */
 export function output(file: Pick<Bakeoff, "call">, id: number, redact: (text: string) => string) {
+  // Between containers there may be nothing in live to kill. Remember Stop for the next step.
+  let stopped = false;
+  const onStop = () => {
+    stopped = true;
+    live.get(runDir({ id }))?.("Stopped.");
+  };
+  const log = async (args: Record<string, unknown>) => {
+    const { stop } = await file.call<{ stop?: true }>("log", { id, ...args, ticket: randomUUID() });
+    if (stop) onStop();
+  };
   const pending: Sent[] = [];
   let model: string | undefined;
   let sent = 0;
@@ -207,7 +218,7 @@ export function output(file: Pick<Bakeoff, "call">, id: number, redact: (text: s
       let why: string | undefined;
       for (const [n, { chunk, ticket }] of chunks.entries()) {
         try {
-          const result = await sendLog(file, id, chunk, ticket, model && cut(redact(model), 100));
+          const result = await sendLog(file, id, onStop, chunk, ticket, model && cut(redact(model), 100));
           heard = Date.now();
           if (result.refused < chunk.length) model = undefined;
           sent += chunk.length - result.refused;
@@ -223,7 +234,7 @@ export function output(file: Pick<Bakeoff, "call">, id: number, redact: (text: s
       }
       if (lost) {
         say(`Run ${id}: the file refused ${lost} entries of output: ${why}`);
-        await file.call("log", { id, entries: [{ kind: "note", text: cut(redact(`${lost} ${lost === 1 ? "entry" : "entries"} of the agent's output didn't reach this run: the file refused ${lost === 1 ? "it" : "them"} (${why}).`), LIMITS.entry) }], ticket: randomUUID() }).catch(() => {});
+        await log({ entries: [{ kind: "note", text: cut(redact(`${lost} ${lost === 1 ? "entry" : "entries"} of the agent's output didn't reach this run: the file refused ${lost === 1 ? "it" : "them"} (${why}).`), LIMITS.entry) }] }).catch(() => {});
       }
     }).catch((e: unknown) => void say(`Run ${id}: couldn't send output: ${e instanceof Error ? e.message : String(e)}`)));
   /** Until when `last` and `finish` wait for a file that doesn't answer: one time for both, until the file answers `last`. */
@@ -278,7 +289,7 @@ export function output(file: Pick<Bakeoff, "call">, id: number, redact: (text: s
       }
     }
   };
-  return { pending, flush, last, finish, model: (said: string) => void (model = said) };
+  return { pending, flush, last, finish, log, cancelled: () => stopped, model: (said: string) => void (model = said) };
 }
 
 /**
