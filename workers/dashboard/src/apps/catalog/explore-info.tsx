@@ -3,6 +3,7 @@
 // right here, as it answers Library's (appSays). Signed out the store's lists can't be read, so it says
 // what Explore's own row does. It is drawn in Layout's place beside the page (BesidePage), out of the
 // scrolling page and of its styles.
+import "alto-ui/kit/waiting.css?scoped=app-info";
 import "alto-ui/kit/motion.css?scoped=app-info";
 import "alto-ui/kit/buttons.css?scoped=app-info";
 import "alto-ui/kit.css?scoped=app-info";
