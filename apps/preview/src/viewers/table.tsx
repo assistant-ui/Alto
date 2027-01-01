@@ -96,7 +96,7 @@ export default function Table(props: ViewerProps) {
   const tsv = extensionOf(name) === "tsv";
   const [rows, setRows] = useState<string[][]>();
   const [clean, setClean] = useState(true);
-  /** The columns' decimal signs in a file parted by semicolons. */
+  /** The columns' decimal signs in a file that commas don't part. */
   const [signs, setSigns] = useState<ReturnType<typeof decimalSignsOf>>([]);
   const [sort, setSort] = useState<{ column: number; down: boolean }>();
   const [picked, setPicked] = useState<{ row: string[]; column: number }>();
@@ -117,7 +117,7 @@ export default function Table(props: ViewerProps) {
       const by = tsv ? "\t" : separatorOf(text);
       const all = parse(text, by);
       if (!all.length) return tell.current.onFail("This table is empty.", "none");
-      setSigns(by === ";" ? decimalSignsOf(all, numberOf, commaNumberOf) : []);
+      setSigns(by === "," ? [] : decimalSignsOf(all, numberOf, commaNumberOf));
       setRows(all);
       setClean(clean);
       tell.current.onReady();

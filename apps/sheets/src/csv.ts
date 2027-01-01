@@ -1,11 +1,11 @@
 import { decimalSignsOf } from "../../shared/decimal-sign";
 import { cellsOf, nextBar } from "../../shared/markdown-table";
-import { separatorOf } from "../../shared/separator";
+import { separatorOf, type Separator } from "../../shared/separator";
 import { isQuotedTsvField } from "../../shared/tsv-quote";
 import { BEFORE, BEHIND, currencyOf, narrow, parseNumber, spelling, SYMBOL, withPoint } from "../shared/sheet";
 
-/** The rows of `text`, separated by `separator`: "," or ";" for CSV, "\t" for what Google Sheets and Excel copy. */
-export function parseRows(text: string, separator: "," | ";" | "\t"): string[][] {
+/** The rows of `text`, separated by `separator`: separatorOf() for CSV, "\t" for what Google Sheets and Excel copy. */
+export function parseRows(text: string, separator: Separator): string[][] {
   const rows: string[][] = [];
   let row: string[] = [];
   let field = "";
@@ -124,28 +124,18 @@ export function fromCommas(field: string): string | undefined {
 }
 
 /**
- * What each field of a CSV file puts in its cell. Where the comma is the decimal sign, Excel separates fields with ";". A
- * file whose rows "," doesn't give the same columns is read so when ";" does, or when its first line has more of them and
- * most rows then have the first one's columns. Each column has its own decimal sign there, and one that doesn't show it goes
- * by the others: by the comma if any has it. A number that could be either stays text where nothing decides, as 1,500 also
- * does without a decimal comma. `commas`: a field read with one that couldn't be otherwise.
+ * What each field of a CSV file puts in its cell. Where the comma is the decimal sign, Excel separates fields with ";". Each
+ * column has its own decimal sign there, and one that doesn't show it goes by the others: by the comma if any has it. A
+ * number that could be either stays text where nothing decides, as 1,500 also does without a decimal comma. Between tabs or
+ * bars that goes for a file that has a decimal comma; any other is read as one with commas between its fields. `commas`: a
+ * field read with one that couldn't be otherwise.
  */
 export function inputsOf(csv: string): { rows: string[][]; commas?: string } {
-  /** Its rows, and how many of them have the first one's columns, up to 1. */
-  const by = (separator: "," | ";") => {
-    try {
-      const rows = parseRows(csv, separator);
-      const lengths = rows.map((row) => row.length).filter((n, i) => n > 1 || rows[i]![0]);
-      return { rows, like: lengths[0]! > 1 ? lengths.filter((n) => n === lengths[0]).length / lengths.length : 0 };
-    } catch {
-      return undefined;
-    }
-  };
-  const semicolons = by(",")?.like === 1 ? undefined : by(";");
-  if (!semicolons || !(semicolons.like === 1 || (semicolons.like > 0.5 && separatorOf(csv.trimStart()) === ";"))) return { rows: parseRows(csv, ",").map((row) => row.map(asInput)) };
-  const { rows } = semicolons;
+  const by = separatorOf(csv);
+  const rows = parseRows(csv, by);
   const point = (field: string) => pointed(accounting(field) ?? narrow(field));
   const signs = decimalSignsOf(rows.map((row) => row.map(narrow)), point, fromCommas);
+  if (by === "," || (by !== ";" && !signs.some((sign) => sign === "," || sign === "both"))) return { rows: rows.map((row) => row.map(asInput)) };
   let commas: string | undefined;
   const inputOf = (field: string, column: number) => {
     const sign = signs[column];
