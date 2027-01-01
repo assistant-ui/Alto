@@ -11,7 +11,7 @@ import { alto, CloudError, type LiveWorker, type LiveWorkerInfo } from "@alto-os
 import { cloudTransport } from "@alto-os/sdk/statewire";
 import { Button, cn } from "alto-ui";
 import { ChevronLeft, Terminal } from "lucide-react";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useState, type ReactNode } from "react";
 import { useStatewire } from "statewire";
 import { CliLoginLine, useCliLogin } from "../../shared/cli-login";
 import { showApp } from "../../shared/show-app";
@@ -25,6 +25,7 @@ import { errorText } from "alto-ui/error-text";
 import { ErrorLine } from "alto-ui/kit/error-line";
 import { Waiting } from "alto-ui/live";
 import { useMinute } from "alto-ui/use-minute";
+import { keepPlaces, type Places } from "alto-ui/places";
 import { newestFirst } from "../shared/read";
 import { agentName, count, projectOf, size, tokens } from "../shared/words";
 
@@ -104,10 +105,9 @@ const placeOf = (path: string): Place => {
 const pathOf = (s: Pick<Session, "machine" | "agent" | "session">) => `/s/${encodeURIComponent(s.machine)}/${encodeURIComponent(s.agent)}/${encodeURIComponent(s.session)}`;
 const usePlace = (): Place => usePlaceAt(placeOf);
 
-
-function Sessions({ state, worker }: { state: State; worker: LiveWorker }) {
+function Sessions({ state, worker, shown, onMore, places }: { state: State; worker: LiveWorker; shown: number; onMore: () => void; places: Places }) {
   useMinute();
-  const [shown, setShown] = useState(200);
+  useLayoutEffect(() => void places.goToPlace(), [places]);
   const [room, setMost, reloadRoom] = useRoom(worker);
   const sessions = newestFirst(state.sessions);
   const full = room ? Math.max(state.stored / room.bytes, state.blobs / room.blobs) : 0;
@@ -159,7 +159,7 @@ function Sessions({ state, worker }: { state: State; worker: LiveWorker }) {
         </tbody>
       </table>
       {sessions.length > shown && (
-        <button type="button" className="mt-3 rounded-control px-2 py-1 text-meta text-muted-foreground hover:bg-foreground/[0.05] hover:text-foreground" onClick={() => setShown(shown + 200)}>
+        <button type="button" className="mt-3 rounded-control px-2 py-1 text-meta text-muted-foreground hover:bg-foreground/[0.05] hover:text-foreground" onClick={onMore}>
           {`Show ${Math.min(200, sessions.length - shown)} more`}
         </button>
       )}
@@ -201,6 +201,10 @@ function Tracelake({ worker }: { worker: LiveWorker }) {
   const place = usePlace();
   const session = place && state?.sessions.find((s) => s.machine === place.machine && s.agent === place.agent && s.session === place.session);
   const [importing, setImporting] = useState(false);
+  // Kept here, not in the list: a session takes the list's place, and Back needs the same rows to go where you were.
+  const [shown, setShown] = useState(200);
+  // Where each history entry was left: in a frame WebKit doesn't take the list back there by itself.
+  const [places] = useState(() => keepPlaces({ key: `tracelake:places:${worker.id}`, page: () => location.pathname }));
   return (
     <>
       <Bar>
@@ -230,7 +234,7 @@ function Tracelake({ worker }: { worker: LiveWorker }) {
         </div>
       )}
       <main className="px-gutter pb-10">
-        {!state ? <Waiting connection={client.connection} worker={worker} loading="Loading the sessions…" failed="The sessions didn't load." /> : !place ? <Sessions state={state} worker={worker} /> : session ? <SessionPage key={pathOf(session)} worker={worker} session={session} onDeleted={() => openPage("/")} /> : <p className="py-10 text-center text-muted-foreground">No such session.</p>}
+        {!state ? <Waiting connection={client.connection} worker={worker} loading="Loading the sessions…" failed="The sessions didn't load." /> : !place ? <Sessions state={state} worker={worker} shown={shown} onMore={() => setShown(shown + 200)} places={places} /> : session ? <SessionPage key={pathOf(session)} worker={worker} session={session} onDeleted={() => openPage("/")} /> : <p className="py-10 text-center text-muted-foreground">No such session.</p>}
       </main>
     </>
   );
