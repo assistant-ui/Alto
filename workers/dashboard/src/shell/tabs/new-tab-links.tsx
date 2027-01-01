@@ -40,8 +40,7 @@ export function useNewTabLinks(field: RefObject<TagBox | null>, words: string, o
   const pick = ({ label, link }: LinkRow) => {
     if (!link) return;
     const name = nameFor(label, link, sign.rest, named);
-    const edit = sign.put(`${name} `);
-    if (edit) setLinked({ words: `${words.slice(0, edit.from)}${name} ${words.slice(edit.to)}`, named: withTag(named, { name, link }, edit) });
+    sign.put(`${name} `, (edit) => setLinked({ words: `${words.slice(0, edit.from)}${name} ${words.slice(edit.to)}`, named: withTag(named, { name, link }, edit) }));
   };
   return {
     tags: named.map(tagOf),

@@ -123,14 +123,14 @@ export function useAt(field: RefObject<Field | null>, words: string, onWords: (w
     moved.current = undefined;
     field.current!.setSelectionRange(to, to);
   });
-  /** `text` in the place of the "@" and what was typed after it. Answers what that changed. */
-  const put = (text: string) => {
+  /** `text` in the place of the "@" and what was typed after it. `place` hears what that changes, before the words do, in place of `onWords`. */
+  const put = (text: string, place?: (edit: Edit) => void) => {
     if (!sign) return;
     const edit = { from: sign.from, to: caret, by: text.length };
-    onWords(words.slice(0, sign.from) + text + words.slice(caret), edit);
+    place?.(edit);
+    onWords(words.slice(0, sign.from) + text + words.slice(caret), place ? undefined : edit);
     setSign(undefined);
     move(sign.from + text.length);
-    return edit;
   };
   const close = () => (sign?.put && after === "" ? put("") : setSign(undefined));
   const closing = useRef(close);

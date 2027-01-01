@@ -1885,8 +1885,8 @@ function Composer({ known, chat, empty, onWriting, running, waiting, model, gate
   const link = ({ label, link }: LinkRow) => {
     if (!link) return links.ask();
     const own = nameFor(label, link, sign.rest, named);
-    const edit = sign.put(`${own} `);
-    if (edit) name(withTag(named, { name: own, link }, edit));
+    // The link before the words, as putIn.
+    sign.put(`${own} `, (edit) => name(withTag(named, { name: own, link }, edit)));
   };
   const { listening, onDictate, drop: hush } = useDictation({ into: () => box.current!, write: (next) => type(next, editOf(now.current.text, next)), at: () => ({ host: host?.id, pick: hostPick }), mayRestart, answering, onProblem: (problem) => onProblem(new Error(problem)) });
   /** The conversations that are linked are being read, or Alto asks for the AI key. The box keeps its words until that is done, and can't be changed. */
