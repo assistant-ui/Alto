@@ -126,8 +126,8 @@ export const googleWriter: CalendarWriter = {
         const raw = await read(account, path);
         const now = toEvent(raw, calendar, true);
         const plain = !!now.mine && !raw.recurrence;
-        if (plain && isAs(now, e)) return { event: now };
-        if (!plain || !before.some((asked) => isAs(now, asked))) return { not: "changed", event: now, text: "This event was saved before, and changed since. Close this form and change it in the calendar." };
+        if (plain && isAs(now, raw.description, e)) return { event: now };
+        if (!plain || !before.some((asked) => isAs(now, raw.description, asked))) return { not: "changed", event: now, text: "This event was saved before, and changed since. Close this form and change it in the calendar." };
         const gone = guestsOf(now).filter((guest) => !tell.includes(guest));
         if (gone.length) throw new GoogleError("refused", `This event was saved before, and ${gone.join(", ")} invited to it. Close this form and change it in the calendar.`);
         const had = (Array.isArray(raw.attendees) ? raw.attendees : []) as GoogleEvent[];

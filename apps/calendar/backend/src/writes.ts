@@ -60,9 +60,9 @@ export const has = (now: CalendarEvent, c: Change) =>
   (c.description === undefined || words(now.description) === words(c.description)) &&
   (!c.time || sameTime(now, c.time));
 
-/** Whether an event is what was asked for of a new one. */
-export const isAs = (now: CalendarEvent, e: NewEvent) =>
-  now.summary === (e.summary || NO_TITLE) && sameTime(now, e) && words(now.location) === words(e.location) && words(now.description) === words(e.description) && sameSet(guestsOf(now), e.guests ?? []);
+/** A creation retry compares the notes as saved. The page's text can lose formatting or the end of a long note. */
+export const isAs = (now: CalendarEvent, rawDescription: string | undefined, e: NewEvent) =>
+  now.summary === (e.summary || NO_TITLE) && sameTime(now, e) && words(now.location) === words(e.location) && (rawDescription ?? "") === (e.description ?? "") && sameSet(guestsOf(now), e.guests ?? []);
 
 /** Who hears of it is who the person said yes to, or it stops here. */
 export function checkTold(guests: string[], tell: string[]) {
