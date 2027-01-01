@@ -310,7 +310,20 @@ const phones = [
   String.raw`0\d{2,4}${notDate}${space}\d{3,}(?:${notDate}${localSeparator}\d{2,})*`,
   String.raw`(?:1[${hyphenChars}])?\d{3}[${hyphenChars}]\d{3}[${hyphenChars}]\d{4}`,
 ];
-const phone = String.raw`${notAdding}${phones[0]}(?!\d)|${phones[1]}|(?<!${wordLetter}|[\p{N}_.]|\d,)(?:${phones[2]}|${phones[3]}(?=,\d))`;
+// What Japanese, Chinese and Korean write right after a number: its unit, and before that the ten thousands and the like (“30万円”).
+const units = [
+  "円|圓|圆|[美欧歐日港]?元|人民[币幣]|块|塊|銭|ドル|ユーロ|ウォン|원|엔|달러|유로|위안",
+  "[個个箇つ件本枚冊册台臺人名位匹頭头羽杯箱袋回次倍点點度階层層歳才岁歲条條张張只隻双雙瓶套组組包皿足着軒社店席割号號章行字票]|ページ|ポイント|パーセント|セット",
+  "개|명|인분|살|세|마리|대|권|장|병|잔|번|회|배|점|도|층|건|쪽|페이지|포인트|퍼센트",
+  "[年月日時时分秒週周天泊]|[年日時分秒週]間|[ヶヵケかカ箇個个]月間?|小[时時]|分[钟鐘]|星期|년|월|일|시|시간|분|초|주|주일|개월|달|박",
+  "(?:キロ|センチ|ミリ|平方)?メートル|(?:キロ|ミリ)?グラム|(?:ミリ)?リットル|キロ|センチ|ミリ|トン|坪|畳|[公千厘毫平]?米|平方米|公[里斤]|千?克|斤|吨|噸|毫?升",
+  "(?:킬로|센티|밀리)?미터|(?:킬로|밀리)?그램|(?:밀리)?리터|킬로|톤|평",
+].join("|");
+const tenThousands = "[十百千万萬億亿兆십백천만억조]";
+// After a number with its unit, a − or + takes away or adds (“100円−30円”). After other words it is a sign (“3月売上−10%”).
+const notUnit = String.raw`(?<!\p{N}${space}?(?:${tenThousands}{0,3}${space}?(?:${units})|${tenThousands}{1,3}))`;
+// A plus there is a phone number's only where its groups show (“2026年+81 3-1234-5678”).
+const phone = String.raw`${notAdding}(?:${notUnit}|(?=\+\d{1,3}[^\d\p{L}]?[\p{Zs}(${hyphenChars}]))${phones[0]}(?!\d)|${phones[1]}|(?<!${wordLetter}|[\p{N}_.]|\d,)(?:${phones[2]}|${phones[3]}(?=,\d))`;
 const wholePhone = new RegExp(`^(?:${phones.join("|")})$`);
 // Where one ends: before a last group that is an amount by the % or currency after it (“+49 30 1234567 5 €”, “… 12,50 €”,
 // “… 1 200 €”). A comma after a long group is the next value of a list, not a decimal. “+49 30 1234567 12/29” takes in the
@@ -356,8 +369,6 @@ const range = String.raw`${numberStart}(?:${groups}(?:[.,]\d+)?${rangeSeparator}
 const priceEnd = String.raw`(?:[.,]\d+)?${numberSuffix}${currencySuffix}`;
 // In “€100 200€” the last group has its own currency. In “€1 200 € 3 400” the next symbol starts a price.
 const prefixed = String.raw`${currencyPrefix}(?:${range}|${grouped}(?!${priceEnd}(?!${space}\d))|${firstDigits})${numberEnd}`;
-// After a number with its unit, a − or + takes away or adds (“100円−30円”).
-const notUnit = String.raw`(?<!\p{N}[%‰\p{Sc}]?${space}?(?:${cjk}|\p{M})+)`;
 // A sign doesn't follow a word, nor a hyphen a Japanese, Chinese or Korean letter, which it can join to a number (“コロナ-19”). A plus is none either after another plus or a bracket (“C++11”), or where it adds (notAdding).
 const amountSign = String.raw`(?:(?<!${wordLetter}|[\p{N}_])${notUnit}−|(?<![\p{L}\p{N}_])[${hyphenChars}]|(?<!${wordLetter}|[\p{N}_+)])${notUnit}${notAdding}\+)?`;
 // “2026-12 200 €” starts with a month, but “€2000-10 500” and “2000-12 050 €” are price ranges.
