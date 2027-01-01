@@ -90,9 +90,11 @@ Inbox module as before.
 `alto inbox attachment get <id>` looks in your workspace first, then in the inboxes attached on this machine, then in
 the other inboxes your workspace links. Use `--board <PREFIX>` to ask just one inbox, or `--board TRIAGE` to ask only
 your workspace. You don't need to attach a linked inbox to download its files.
-If every lookup fails, the CLI shows the first request to sign in (exit 2) or update (exit 3). If neither is
-required, you see the original error for a single failure or a list of the inboxes that failed and why.
-If every inbox returns a final 4xx with an error code, the CLI exits 2. It reports `no_file` if the file is missing
+If the CLI can't find the file, it shows the first request to sign in (exit 2) or update (exit 3), even if another
+inbox reported the file missing. It keeps the sign-in command or the inbox's version and required CLI contract.
+
+If neither is required, you see the original error for a single failure or a list of the inboxes that failed and why.
+The CLI exits 2 if every inbox returns a final 4xx with an error code. It reports `no_file` if the file is missing
 everywhere. Otherwise it shows the first refusal's code and any hint, skipping inboxes that reported the file missing.
 For example, `not_found` and `pending_approval` give `pending_approval` in either order. Both text and `--json` say
 which inbox lacked the file and which refused. A failed connection, a response without a code or an inconclusive

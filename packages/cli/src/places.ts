@@ -70,8 +70,8 @@ export async function placesNamed<P>(wanted: string | undefined, own: P | undefi
 }
 
 /**
- * The first place that has it, or where it isn't (`missing`) and who couldn't be asked (`failed`). When none answered,
- * the first sign-in or update refusal keeps its kind so the CLI can act on it.
+ * The first place that has it, or where it isn't (`missing`) and who couldn't be asked (`failed`).
+ * If every lookup failed, throw the original error for one place or combine the failures.
  */
 export async function findPlace<P extends { prefix: string }, T>(
   wanted: string | undefined,
@@ -91,7 +91,8 @@ export async function findPlace<P extends { prefix: string }, T>(
   if (searchLinks) {
     const links = await linked().catch((error: unknown) => {
       if (!r.failed.length) throw error;
-      if (!r.missing.length) throw allFailed(r.failed, error);
+      // A sign-in or update request from discovery comes after those from the lookups.
+      if (needsAction(error)) throw combinedFailure([...r.failed, { place: own, error }]);
       if (!r.failed.some((f) => f.place === own)) r.failed.push({ place: own, error: new Error(`it couldn't list its inboxes: ${said(error)}`) });
       return [];
     });
@@ -101,7 +102,10 @@ export async function findPlace<P extends { prefix: string }, T>(
     r.missing.push(...more.missing);
     r.failed.push(...more.failed);
   }
-  if (!r.missing.length) throw allFailed(r.failed);
+  if (!r.missing.length) {
+    if (r.failed.length === 1) throw r.failed[0]!.error;
+    throw combinedFailure(r.failed);
+  }
   return r;
 }
 
@@ -119,16 +123,12 @@ export const placeName = ({ prefix }: { prefix: string }) => (prefix === TRIAGE_
 /** The places that couldn't be asked, each with why. */
 export const failures = (failed: Failure[]) => failed.map(({ place, error }) => `${placeName(place)} couldn't be asked (${said(error)})`).join("; ");
 
-function allFailed(failed: Failure[], discovery?: unknown) {
-  const needsAction = (error: unknown) => error instanceof SignedOut || isUpdateRequired(error);
+const needsAction = (error: unknown) => error instanceof SignedOut || isUpdateRequired(error);
+
+/** Keep the first sign-in or update request intact, even when another place reported the file missing. */
+export function combinedFailure(failed: Failure[], message = failures(failed)) {
   const refusal = failed.find(({ error }) => needsAction(error));
   if (refusal) return refusal.error;
-  if (needsAction(discovery)) return discovery;
-  return failed.length === 1 ? failed[0]!.error : combinedFailure(failed);
-}
-
-/** Missing places add context to the message. Only the places that failed decide which refusal to show. */
-export function combinedFailure(failed: Failure[], message = failures(failed)) {
   const first = failed[0]?.error;
   const allRefused = failed.every(
     ({ error }) => error instanceof Refused && refusedByCaller(error),
