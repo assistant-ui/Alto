@@ -25,13 +25,14 @@ import { existsSync, readFileSync } from "node:fs";
 import { extname, join, resolve } from "node:path";
 import { chromium } from "playwright";
 import { APP_HOST, appFrame, asPeopleHaveIt, drew } from "../../infra/health/browser.mjs";
+import { COUNT_CODES } from "../../packages/protocol/src/error-reports.ts";
 
 const SITE = "https://alto-os.com";
 /** An app of Alto's own that opens for anyone, on a file of this device. */
 const APP = "/a/did:web:alto-os.com:apps:canvas";
 const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".br": "application/octet-stream" };
 /** What the shell reports that is no error of its own. */
-const NO_ERROR = new Set(["console-warn"]);
+const NO_ERROR = new Set(["console-warn", ...COUNT_CODES]);
 
 const wait = (ms) => new Promise((done) => setTimeout(done, ms));
 /** `promise`'s value, or undefined after `ms` or when it fails: a page that hangs answers nothing (as infra/health has it). */
