@@ -4,11 +4,16 @@
 //
 // Nothing is read under a name before the token is known to be that account's. A host from before it could keep several, as
 // after a release is taken back, answers the first account's token under every name.
+//
+// Letting Calendar change an account's events is a sign-in of its own with the wider scope, under another name of the same
+// account: the one that reads stays as it is, whatever becomes of it (writer()).
+import type { OAuthClient } from "@alto-os/sdk";
 import { GoogleAccount, GoogleError, type OAuthHost } from "../../../shared/google/account";
+import { googleCalendarChanges } from "../../../shared/google/clients";
 import { GOOGLE_CALENDAR } from "./google";
 
-/** One account. `names`: of each sign-in with it, more than one where it was picked twice. `problem`: why it can't be read now. */
-export type SignedIn = { names: string[]; address: string; problem?: string };
+/** One account. `names`: of each sign-in with it, more than one where it was picked twice. `problem`: why it can't be read now. `writes`: the person lets Calendar change its events. */
+export type SignedIn = { names: string[]; address: string; problem?: string; writes?: true };
 type Row = { name: string; address: string | null };
 type Sql = { exec(query: string, ...bindings: unknown[]): { toArray(): Record<string, unknown>[] } };
 
@@ -36,8 +41,8 @@ export class Accounts {
     this.#sql.exec("UPDATE accounts SET address = ? WHERE name = ?", address, name);
   }
 
-  #token(name: string) {
-    const client = { ...GOOGLE_CALENDAR.client, ...(name && { account: name }) };
+  #token(name: string, scopes: OAuthClient = GOOGLE_CALENDAR.client) {
+    const client = { ...scopes, ...(name && { account: name }) };
     return new GoogleAccount({ ...GOOGLE_CALENDAR, client }, this.#host()).token();
   }
 
@@ -90,6 +95,8 @@ export class Accounts {
     }
     const failed = now.find((n) => "e" in n);
     if (!accounts.size && failed && "e" in failed) throw failed.e;
+    for (const account of accounts.values())
+      for (const name of account.names) if (await this.#token(name, googleCalendarChanges).catch(() => undefined)) account.writes = true;
     return { accounts: [...accounts.values()], waiting: this.#rows().find((row) => row.address === null)?.name };
   }
 
@@ -132,6 +139,20 @@ export class Accounts {
     if (!row.name) this.#keep("", address);
     this.#known.set(row.name, token);
     return google;
+  }
+
+  /**
+   * Google as the account `address`, to change its events: with a sign-in that allows it, whose token Google has just said
+   * is that account's. Every request of the change goes with that very token.
+   */
+  async writer(address: unknown): Promise<GoogleAccount> {
+    const names = this.#rows().filter((row) => row.address !== null && row.address === address).map((row) => row.name);
+    if (!names.length) throw new GoogleError("invalid", "Name an account.");
+    for (const name of names) {
+      const token = await this.#token(name, googleCalendarChanges);
+      if (token !== undefined && (await this.#address(token)) === address) return this.#with(token);
+    }
+    throw new GoogleError("read-only", `Calendar may only read ${address}. Let it change events first.`);
   }
 
   /** Google as every account that can be read, and why one can't, if one can't: also one whose sign-in ended, until the page was told of it (list). */

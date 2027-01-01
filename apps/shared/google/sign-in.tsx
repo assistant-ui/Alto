@@ -56,8 +56,8 @@ type GooglePage<Status> = {
   };
   content: (worker: LiveWorker, status: Status, onSettings: () => void) => ReactElement | null;
 };
-/** An account, and the names its sign-ins are kept under (OAuthClient's `account`; "" for the one without). */
-type GoogleSignedIn = { names: string[]; address: string; problem?: string };
+/** An account, and the names its sign-ins are kept under (OAuthClient's `account`; "" for the one without). `writes`: one of them may change what is there. */
+type GoogleSignedIn = { names: string[]; address: string; problem?: string; writes?: boolean };
 
 export async function openGoogleApp<Status>(page: GooglePage<Status>) {
   const { app } = page.words;
@@ -185,7 +185,7 @@ function GoogleAccounts({ worker, client, words, accounts, waiting, several, pro
       {accounts.map((account) => (
         <div key={account.address} className="google-account">
           <p>
-            Reading {account.address} ({words.service}, read-only).
+            {account.writes ? `Reading and changing ${account.address} (${words.service}).` : `Reading ${account.address} (${words.service}, read-only).`}
             {account.problem && <> {account.problem}</>}
           </p>
           <button className="tb is-danger" disabled={busy} aria-label={`Disconnect ${account.address}`} onClick={() => step(() => signOut(account))}>

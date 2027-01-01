@@ -1,5 +1,6 @@
 // Calendar's LiveWorker (alto.actors.Calendar): the person's home file, and the page's only door to their Google
-// Calendar. Read-only: nothing here makes, changes or answers an event.
+// Calendar. What an account was let change (accounts.ts, writer) is changed by the page's own calls alone, at a person's
+// press there (writes.ts): no agent, screen, or other file has a way to one.
 //
 // The events come from the person's Google Calendar, signed in from this file with the host's sign-in
 // (env.alto.oauth(googleCalendar)): the page signs in with
@@ -8,16 +9,20 @@
 // file's owner gave the host. Until a sign-in, none: the page asks for it.
 //
 // The page's calls (RPC), the file's owner only and never an agent's CLI (caller().via): status(), addAccount(),
-// forgetAccount(names), calendars(account), events(from, to, calendar, account). Only invite() also takes that owner in a locked screen.
+// forgetAccount(names), calendars(account), events(from, to, calendar, account), and the changes: create, change, remove,
+// restore, each to one calendar of the account with that address. Only invite() also takes that owner in a locked screen.
 import { DurableObject } from "cloudflare:workers";
 import { realTime } from "../../../../packages/protocol/src/screen-types";
 import { GoogleError, type GoogleAccount, type OAuthHost } from "../../../shared/google/account";
 import { Accounts, type SignedIn } from "./accounts";
 import { findInvite, listCalendars, listDay, listEvents, type CalendarEvent, type CalendarName, type InviteDay } from "./google";
+import { googleWriter } from "./google-writes";
+import { addresses, checkChange, checkNew, type Change, type NewEvent, type Outcome } from "./writes";
 import { ownerInApp, ownerMayLook, type Caller } from "../../../shared/owner-in-app";
 
 export type { SignedIn } from "./accounts";
 export type { Attendee, CalendarEvent, CalendarName, DayEvent, InviteDay } from "./google";
+export type { Change, NewEvent, Outcome, Time } from "./writes";
 
 type AltoHost = OAuthHost & { caller(): Caller | undefined; members(): Promise<{ owner: string }> };
 
@@ -73,6 +78,38 @@ export class Calendar extends DurableObject {
   async events(from: unknown, to: unknown, calendar: unknown, account: unknown): Promise<{ events: CalendarEvent[]; more: boolean } | null> {
     this.#person();
     return this.#read(account, (google) => listEvents(google, from, to, calendar));
+  }
+
+  /** Makes an event on `calendar` of the account `address`. `tell`: the guests, who the person was asked about. */
+  async create(address: unknown, calendar: string, event: NewEvent, tell: unknown): Promise<Outcome> {
+    return this.#change(address, (google) => googleWriter.create(google, calendar, checkNew(event), addresses(tell)));
+  }
+
+  /** Changes an event, while it still is what was `seen`. */
+  async change(address: unknown, calendar: string, seen: CalendarEvent, change: Change, tell: unknown): Promise<Outcome> {
+    return this.#change(address, (google) => googleWriter.change(google, calendar, seen, checkChange(change), addresses(tell)));
+  }
+
+  /** Takes an event off the calendar. */
+  async remove(address: unknown, calendar: string, seen: CalendarEvent, tell: unknown): Promise<Outcome> {
+    return this.#change(address, (google) => googleWriter.remove(google, calendar, seen, addresses(tell)));
+  }
+
+  /** Brings back an event nobody is invited to that was taken off. */
+  async restore(address: unknown, calendar: string, id: string): Promise<Outcome> {
+    return this.#change(address, (google) => googleWriter.restore(google, calendar, id));
+  }
+
+  async #change(address: unknown, work: (google: GoogleAccount) => Promise<Outcome>): Promise<Outcome> {
+    this.#person();
+    let google: GoogleAccount;
+    try {
+      google = await this.#accounts.writer(address);
+    } catch (e) {
+      if (e instanceof GoogleError && e.code === "read-only") return { not: e.code, text: e.message };
+      throw e;
+    }
+    return work(google);
   }
 
   /** The browser supplies the local day boundaries as instants. Null means Google needs a sign-in. */

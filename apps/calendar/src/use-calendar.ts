@@ -4,28 +4,34 @@
 // its memory alone, so going through weeks and switching views is instant. Coming back to the page, and every
 // REFRESH_MS, all of it is out of date: what is on screen stays, and is fetched again. A calendar is fetched once it is
 // shown: each account's main one is, the others as the person picks them (kept in this browser, for them alone).
+//
+// What is changed here (use-changes.ts) is drawn at once, over what Google last said (`drawn`): until a read of it that
+// began once the change was answered, which has it, or what became of it since.
 import type { LiveWorker } from "@alto-os/sdk";
 import { onPageBack } from "alto-ui/on-page-away";
 import { ownKept } from "alto-ui/own-kept";
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { callDirect, problemOf, type Problem } from "../../shared/direct";
 import type { CalendarEvent, CalendarName, SignedIn } from "../backend/src/index";
-import { chunkRange, chunksFor, hueFor, mergeEvents, zoneKey, type DayKey } from "./calendar";
+import { chunkRange, chunksFor, endMs, eventKey, hueFor, startMs, mergeEvents, zoneKey, type DayKey } from "./calendar";
 
 const REFRESH_MS = 2 * 60_000;
 const MAIN = "primary";
 
-/** One calendar in the legend. `account`: the address it is under. `label`: that for an account's main one, else its name. `read`: what the backend calls its account. */
-export type CalendarInfo = { key: string; id: string; account: string; read: string; main: boolean; label: string; hue: number };
+/** One calendar in the legend. `account`: the address it is under. `label`: that for an account's main one, else its name. `read`: what the backend calls its account. `writable`: its events may be changed, as far as Google goes; `writes`: and the person lets Calendar do it. */
+export type CalendarInfo = { key: string; id: string; account: string; read: string; main: boolean; label: string; hue: number; writable: boolean; writes: boolean };
 
 /** A calendar's key among those of every account. By the address: the name the backend has for an account can become another's. */
 const keyIn = (address: string, id: string) => `${address}|${id}`;
 
+/** An event as changed here, null where it was taken off. `at`: when that was answered, on the clock of `ticks`; not yet, Infinity. */
+type Drawn = { calendar: string; id: string; now: CalendarEvent | null; at: number };
+
 /**
- * One calendar's events of one week. `stale`: to be fetched again. `problem`: why the last read of it failed, or
+ * One calendar's events of one week. `asked`: when it was, on the clock of `ticks`. `stale`: to be fetched again. `problem`: why the last read of it failed, or
  * "signed-out", the account's Google sign-in having ended. What is there is then from before.
  */
-type Week = { events: CalendarEvent[]; more: boolean; stale: boolean; problem?: Problem | "signed-out" };
+type Week = { events: CalendarEvent[]; more: boolean; asked: number; stale: boolean; problem?: Problem | "signed-out" };
 /** An account's calendars, as last read, with `problem` as a week has it. */
 type Listed = { calendars?: CalendarName[]; problem?: Problem | "signed-out" };
 
@@ -36,6 +42,9 @@ export function useCalendar({ worker, accounts, days, zone }: { worker: LiveWork
   const [, changed] = useReducer((n: number) => n + 1, 0);
   const [weeks] = useState(() => new Map<string, Week>());
   const [inflight] = useState(() => new Set<string>());
+  const [drawn] = useState(() => new Map<string, Drawn>());
+  /** Counts on with each read that begins and each change that is answered, which puts them in order. */
+  const ticks = useRef(0);
   /** How often all of it went out of date: what was asked for before the last time lands stale, and is asked for again. */
   const turns = useRef(0);
   /** By the account's name for the backend. */
@@ -55,17 +64,22 @@ export function useCalendar({ worker, accounts, days, zone }: { worker: LiveWork
   const calendars = useMemo<CalendarInfo[]>(
     () =>
       accounts
-        .flatMap(({ names: [read = ""], address }) =>
-          (lists[read]?.calendars ?? [{ id: MAIN, name: address }]).map(({ id, name }) => ({ key: keyIn(address, id), id, account: address, read, main: id === MAIN, label: id === MAIN ? address : name })),
+        .flatMap(({ names: [read = ""], address, writes }) =>
+          (lists[read]?.calendars ?? ([{ id: MAIN, name: address, writable: true }] satisfies CalendarName[] as CalendarName[])).map(({ id, name, writable }) => ({ key: keyIn(address, id), id, account: address, read, main: id === MAIN, label: id === MAIN ? address : name, writable: !!writable, writes: !!writable && !!writes })),
         )
         .map((c, i) => ({ ...c, hue: hueFor(i) })),
     [accounts, lists],
   );
   const picked = calendars.filter(isShown);
 
-  const refresh = useCallback(() => {
+  /** All the events there are, asked for again. */
+  const readAgain = useCallback(() => {
     turns.current++;
     for (const w of weeks.values()) w.stale = true;
+    changed();
+  }, [weeks]);
+  const refresh = useCallback(() => {
+    readAgain();
     for (const { names: [read = ""] } of accounts) {
       // Its last list stays where it can't be read.
       const problem = (problem: Listed["problem"]) => setLists((was) => ({ ...was, [read]: { ...was[read], problem } }));
@@ -74,8 +88,7 @@ export function useCalendar({ worker, accounts, days, zone }: { worker: LiveWork
         (e) => problem(problemOf(e)),
       );
     }
-    changed();
-  }, [worker, weeks, accounts]);
+  }, [worker, readAgain, accounts]);
   useEffect(() => {
     refresh();
     const stop = onPageBack(refresh);
@@ -89,16 +102,17 @@ export function useCalendar({ worker, accounts, days, zone }: { worker: LiveWork
     if (inflight.has(key)) return;
     inflight.add(key);
     const turn = turns.current;
+    const asked = ++ticks.current;
     try {
       const answer = await callDirect<{ events: CalendarEvent[]; more: boolean } | null>(worker, "events", ...chunkRange(week), calendar.id, calendar.read);
       // From here on a calendar is known by its key.
-      if (answer) weeks.set(key, { more: answer.more, events: answer.events.map((e) => ({ ...e, calendar: calendar.key })), stale: turn !== turns.current });
+      if (answer) weeks.set(key, { asked, more: answer.more, events: answer.events.map((e) => ({ ...e, calendar: calendar.key })), stale: turn !== turns.current });
       // Nothing of the account stays once it is signed out, in any zone it was read for.
-      else for (const k of [...[...weeks.keys()].filter((k) => calendars.some((c) => c.read === calendar.read && k.slice(k.indexOf("|") + 1).startsWith(`${c.key}|`))), key]) weeks.set(k, { events: [], more: false, stale: false, problem: "signed-out" });
+      else for (const k of [...[...weeks.keys()].filter((k) => calendars.some((c) => c.read === calendar.read && k.slice(k.indexOf("|") + 1).startsWith(`${c.key}|`))), key]) weeks.set(k, { asked, events: [], more: false, stale: false, problem: "signed-out" });
     } catch (e) {
       // The last events stay.
       const last = weeks.get(key);
-      weeks.set(key, { events: last?.events ?? [], more: !!last?.more, stale: turn !== turns.current, problem: problemOf(e) });
+      weeks.set(key, { asked: last?.asked ?? asked, events: last?.events ?? [], more: !!last?.more, stale: turn !== turns.current, problem: problemOf(e) });
     } finally {
       inflight.delete(key);
       changed();
@@ -115,6 +129,35 @@ export function useCalendar({ worker, accounts, days, zone }: { worker: LiveWork
         if (!w || w.stale) void readWeek(calendar, week);
       }
   });
+
+  /** Draws an event as it is to be (`now`, null: gone) until `over` says how it went: what Google made of it, or nothing was done. */
+  const draw = (calendar: CalendarInfo, id: string, now: CalendarEvent | null) => {
+    const key = eventKey({ calendar: calendar.key, id });
+    const put = (now: CalendarEvent | null, at: number) => drawn.set(key, { calendar: calendar.key, id, now: now && { ...now, calendar: calendar.key }, at });
+    const before = drawn.get(key);
+    put(now, Infinity);
+    changed();
+    return (answer?: CalendarEvent | null) => {
+      if (answer !== undefined) put(answer, ++ticks.current);
+      else if (before) drawn.set(key, before);
+      else drawn.delete(key);
+      // A guest's calendar may have changed with it, or the other copy of the same meeting.
+      readAgain();
+    };
+  };
+  /** A week's events as they are drawn. */
+  const eventsOf = (week: DayKey, calendar: CalendarInfo): CalendarEvent[] => {
+    const w = weeks.get(keyOf(calendar, week));
+    if (!w) return [];
+    const over = [...drawn.values()].filter((d) => d.calendar === calendar.key && d.at > w.asked);
+    if (!over.length) return w.events;
+    const [from, to] = chunkRange(week).map(Date.parse) as [number, number];
+    return [...w.events.filter((e) => !over.some((d) => d.id === e.id)), ...over.flatMap(({ now }) => (now && startMs(now) < to && endMs(now) >= from ? [now] : []))];
+  };
+
+  const calendarOf = (e: Pick<CalendarEvent, "calendar">) => calendars.find((c) => c.key === e.calendar);
+  /** The person can change it here. */
+  const canChange = (e: CalendarEvent) => !!e.mine && !!calendarOf(e)?.writes;
 
   const keys = visible.flatMap((week) => picked.map((c) => keyOf(c, week)));
   const on = keys.map((key) => weeks.get(key));
@@ -133,7 +176,12 @@ export function useCalendar({ worker, accounts, days, zone }: { worker: LiveWork
     calendars,
     isShown,
     toggle,
-    events: mergeEvents(on.map((w) => w?.events ?? [])),
+    events: mergeEvents(visible.flatMap((week) => picked.map((c) => eventsOf(week, c))), canChange),
+    calendarOf,
+    canChange,
+    /** A change to it is on its way. */
+    isPending: (e: CalendarEvent) => drawn.get(eventKey(e))?.at === Infinity,
+    draw,
     loading,
     /** What is shown is being asked for again. */
     refreshing: !loading && (keys.some((key) => inflight.has(key)) || on.some((w) => w!.stale)),

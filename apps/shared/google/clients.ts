@@ -17,3 +17,6 @@ export const gmail = { ...GOOGLE, scopes: ["https://www.googleapis.com/auth/gmai
 
 /** Calendar: Google Calendar, read-only. */
 export const googleCalendar = { ...GOOGLE, scopes: ["https://www.googleapis.com/auth/calendar.readonly"] } as const satisfies OAuthClient;
+
+/** Calendar, for an account whose person lets it change events: one that signs in so can read with googleCalendar too. */
+export const googleCalendarChanges = { ...GOOGLE, scopes: [...googleCalendar.scopes, "https://www.googleapis.com/auth/calendar.events"] } as const satisfies OAuthClient;

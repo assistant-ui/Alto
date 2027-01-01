@@ -1,0 +1,96 @@
+// Changing calendars, whoever keeps them: what the page asks for, what it is told became of it, and the two rules every
+// change is held to (CalendarWriter; Google's is google-writes.ts).
+//
+// - An event is changed only while it is what the person saw (`seen`): if it was changed elsewhere meanwhile, nothing is done
+//   and the page gets it as it is now. A change that is there already counts as made, so asking twice does it once.
+// - Whoever hears of a change is who the person said yes to (`tell`, their addresses): a change others would hear of goes
+//   only with exactly those, and one with an empty `tell` goes only where nobody is invited.
+import { GoogleError, type GoogleAccount } from "../../../shared/google/account";
+import { NO_TITLE, type CalendarEvent } from "./google";
+
+/** Dates where `allDay`, the end the day after the last; else instants. */
+export type Time = { start: string; end: string; allDay: boolean };
+/** `id`: of the page's own making, so that one asked for twice is made once. `timeZone`: where it is, for its clock. */
+export type NewEvent = Time & { id: string; summary: string; timeZone?: string; location?: string; description?: string; guests?: string[] };
+/** What of an event becomes what. `timeZone`: for an all-day one that gets a time. */
+export type Change = { summary?: string; location?: string; description?: string; time?: Time & { timeZone?: string } };
+
+/** `event`: as it is now, or null where it is gone. `not`: why nothing was done, in words for the person in `text`. */
+export type Outcome = { event: CalendarEvent | null } | { not: "changed"; event: CalendarEvent; text: string } | { not: "gone" | "refused" | "unclear" | "read-only"; text: string };
+
+export interface CalendarWriter {
+  create(account: GoogleAccount, calendar: string, event: NewEvent, tell: string[]): Promise<Outcome>;
+  change(account: GoogleAccount, calendar: string, seen: CalendarEvent, change: Change, tell: string[]): Promise<Outcome>;
+  /** Takes an event off. */
+  remove(account: GoogleAccount, calendar: string, seen: CalendarEvent, tell: string[]): Promise<Outcome>;
+  /** Brings back one that was taken off, where nobody is invited to it. */
+  restore(account: GoogleAccount, calendar: string, id: string): Promise<Outcome>;
+}
+
+const at = (value: string) => Date.parse(value);
+const words = (value: string | undefined) => (value ?? "").trim();
+
+/** The people invited, but for the one whose calendar it is. */
+export const guestsOf = (e: Pick<CalendarEvent, "attendees">) => (e.attendees ?? []).filter((a) => !a.self && !a.organizer && a.email).map((a) => a.email!.toLowerCase());
+const sameSet = (a: string[], b: string[]) => a.length === b.length && new Set([...a, ...b]).size === new Set(a).size;
+
+const sameTime = (a: Time, b: Time) => a.allDay === b.allDay && at(a.start) === at(b.start) && at(a.end) === at(b.end);
+
+/** Whether an event still is what was seen of it: an answer that came in meanwhile changes nothing of what is asked. */
+export const same = (now: CalendarEvent, seen: CalendarEvent) =>
+  now.summary === seen.summary && sameTime(now, seen) && words(now.location) === words(seen.location) && words(now.description) === words(seen.description) && sameSet(guestsOf(now), guestsOf(seen));
+
+/** Whether an event is already what the change makes of it. */
+export const has = (now: CalendarEvent, c: Change) =>
+  (c.summary === undefined || now.summary === (c.summary || NO_TITLE)) &&
+  (c.location === undefined || words(now.location) === words(c.location)) &&
+  (c.description === undefined || words(now.description) === words(c.description)) &&
+  (!c.time || sameTime(now, c.time));
+
+/** Who hears of it is who the person said yes to, or it stops here. */
+export function checkTold(guests: string[], tell: string[]) {
+  if (!sameSet(guests, tell)) throw new GoogleError("invalid", "The guests aren’t the ones you were asked about. Open the event and try again.");
+}
+
+// ---- What the page sends, checked
+
+const text = (value: unknown, most: number) => typeof value === "string" && value.length <= most;
+const optional = (value: unknown, most: number) => value === undefined || text(value, most);
+const DATE = /^\d{4}-\d{2}-\d{2}$/;
+const INSTANT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,3})?Z$/;
+const ADDRESS = /^[^\s@<>,;"]+@[^\s@<>,;"]+$/;
+const MOST_GUESTS = 200;
+
+function checkTime(t: Time & { timeZone?: string }) {
+  const form = t?.allDay === true ? DATE : INSTANT;
+  if (!t || typeof t.allDay !== "boolean" || !text(t.start, 32) || !text(t.end, 32) || !form.test(t.start) || !form.test(t.end) || !Number.isFinite(at(t.start)) || !Number.isFinite(at(t.end)) || !optional(t.timeZone, 64)) {
+    throw new GoogleError("invalid", "Give the event a start and an end.");
+  }
+  if (t.allDay ? at(t.end) <= at(t.start) : at(t.end) < at(t.start)) throw new GoogleError("invalid", "An event ends after it starts.");
+}
+
+const checkWords = (e: { summary?: unknown; location?: unknown; description?: unknown }) => {
+  if (!optional(e?.summary, 1024) || !optional(e?.location, 1024) || !optional(e?.description, 8192)) throw new GoogleError("invalid", "The title, the place or the notes are too long.");
+};
+
+/** Addresses, in small letters, each once. */
+export function addresses(value: unknown): string[] {
+  if (!Array.isArray(value) || value.length > MOST_GUESTS || !value.every((v) => text(v, 320) && ADDRESS.test(v))) throw new GoogleError("invalid", "Guests are email addresses.");
+  return [...new Set((value as string[]).map((v) => v.toLowerCase()))];
+}
+
+export function checkNew(e: NewEvent): NewEvent {
+  checkWords(e);
+  checkTime(e);
+  // What Google takes of ids that aren't its own.
+  if (typeof e.id !== "string" || !/^[a-v0-9]{16,64}$/.test(e.id) || typeof e.summary !== "string") throw new GoogleError("invalid", "This isn’t an event.");
+  return { ...e, guests: addresses(e.guests ?? []) };
+}
+
+export function checkChange(c: Change): Change {
+  checkWords(c);
+  if (c.time !== undefined) checkTime(c.time);
+  const { summary, location, description, time } = c;
+  // These and nothing else the page may have sent: the rest is never asked of a provider.
+  return { ...(summary !== undefined && { summary }), ...(location !== undefined && { location }), ...(description !== undefined && { description }), ...(time && { time }) };
+}

@@ -5,6 +5,7 @@
 // - The days each view shows (week, day, agenda) and the weeks they are fetched in.
 // - An event's piece of each day, by wall clock, so a day of 23 or 25 hours still has 24 rows; events that overlap, side by
 //   side; all-day events, and those a day or longer, in lanes across the days.
+// - Dragging: where a drag on the grid puts an event, by wall clock, in quarter hours.
 import type { CalendarEvent } from "../backend/src/index";
 
 const pad2 = (n: number) => String(n).padStart(2, "0");
@@ -67,7 +68,7 @@ export function addDays(key: DayKey, n: number): DayKey {
   return dayKeyOf(t.getUTCFullYear(), t.getUTCMonth() + 1, t.getUTCDate());
 }
 /** Whole days from `a` to `b`. */
-const daysBetween = (a: DayKey, b: DayKey) => {
+export const daysBetween = (a: DayKey, b: DayKey) => {
   const x = parseKey(a);
   const y = parseKey(b);
   return Math.round((Date.UTC(y.y, y.m - 1, y.d) - Date.UTC(x.y, x.m - 1, x.d)) / DAY_MS);
@@ -87,6 +88,12 @@ export const dayStart = (key: DayKey) => {
 export const wallMinutes = (ms: number) => {
   const d = new Date(ms);
   return d.getHours() * 60 + d.getMinutes();
+};
+
+/** The instant `minutes` of wall clock into a day here (1440: the next midnight). One the clock skips is as much later. */
+export const wallInstant = (key: DayKey, minutes: number) => {
+  const { y, m, d } = parseKey(key);
+  return new Date(y, m - 1, d, 0, minutes).getTime();
 };
 
 // ---- Views and ranges
@@ -120,9 +127,9 @@ export function swipeStep(dx: number, ms: number, width: number): -1 | 0 | 1 {
 /** Where prev and next go: a week, a day, or the agenda's span. */
 export const stepAnchor = (view: CalendarView, anchor: DayKey, dir: 1 | -1) => addDays(anchor, dir * (view === "week" ? 7 : view === "day" ? 1 : AGENDA_DAYS));
 
-type KeyAction = { kind: "step"; dir: 1 | -1 } | { kind: "today" } | { kind: "view"; view: CalendarView };
+type KeyAction = { kind: "step"; dir: 1 | -1 } | { kind: "today" } | { kind: "view"; view: CalendarView } | { kind: "new" } | { kind: "remove" };
 
-/** What a key does: ←/→ (or K/J) step back and on, T today, W/D/A the views. Nothing with a modifier. */
+/** What a key does: ←/→ (or K/J) step back and on, T today, W/D/A the views, N (or C) a new event, Delete takes the open one off. Nothing with a modifier. */
 export function keyAction(e: { key: string; metaKey: boolean; ctrlKey: boolean; altKey: boolean }, narrow: boolean): KeyAction | null {
   if (e.metaKey || e.ctrlKey || e.altKey) return null;
   const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
@@ -132,6 +139,8 @@ export function keyAction(e: { key: string; metaKey: boolean; ctrlKey: boolean; 
   if (k === "w") return narrow ? null : { kind: "view", view: "week" };
   if (k === "d") return { kind: "view", view: "day" };
   if (k === "a") return { kind: "view", view: "agenda" };
+  if (k === "n" || k === "c") return { kind: "new" };
+  if (k === "Delete" || k === "Backspace") return { kind: "remove" };
   return null;
 }
 
@@ -157,15 +166,16 @@ export const eventKey = (e: Pick<CalendarEvent, "calendar" | "id">) => `${e.cale
 const ANSWERS = ["accepted", "tentative", "none", "declined", undefined];
 const rank = (e: CalendarEvent) => ANSWERS.indexOf(e.response);
 
-/** Events from several chunks and calendars once each, in start order. A meeting on several is the copy with the best answer (rank), else the first. */
-export function mergeEvents(lists: CalendarEvent[][]): CalendarEvent[] {
+/** Events from several chunks and calendars once each, in start order. A meeting on several is the copy the person can change, else the one with the best answer (rank), else the first. */
+export function mergeEvents(lists: CalendarEvent[][], canChange: (e: CalendarEvent) => boolean): CalendarEvent[] {
+  const better = (a: CalendarEvent, b: CalendarEvent) => Number(canChange(b)) - Number(canChange(a)) || rank(a) - rank(b);
   const byId = new Map<string, CalendarEvent>();
   for (const list of lists) for (const e of list) byId.set(eventKey(e), e);
   const meetings = new Map<string, CalendarEvent>();
   for (const [key, e] of byId) {
     const meeting = e.uid ? `${e.uid}|${startMs(e)}` : key;
     const had = meetings.get(meeting);
-    if (!had || rank(e) < rank(had)) meetings.set(meeting, e);
+    if (!had || better(e, had) < 0) meetings.set(meeting, e);
   }
   return [...meetings.values()].sort((a, b) => startMs(a) - startMs(b) || endMs(b) - endMs(a));
 }
@@ -316,6 +326,29 @@ export function agendaDays(events: CalendarEvent[], days: DayKey[]) {
       return { day, events: [...allDay, ...timed.sort((a, b) => startMs(a) - startMs(b))] };
     })
     .filter((d) => d.events.length);
+}
+
+// ---- Dragging
+
+/** The grid's step: a quarter of an hour. */
+const SNAP = 15;
+const inDay = (minutes: number) => Math.min(Math.max(minutes, 0), MINUTES_PER_DAY);
+/** A point on the grid. */
+export type Point = { day: DayKey; minutes: number };
+export type Span = { start: number; end: number };
+
+/** What a drag over empty grid covers: the quarter hours it touched in its day, half an hour at least. */
+export function dragSpan(day: DayKey, from: number, to: number): Span {
+  const start = wallInstant(day, inDay(Math.floor(Math.min(from, to) / SNAP) * SNAP));
+  const end = wallInstant(day, inDay(Math.ceil(Math.max(from, to) / SNAP) * SNAP));
+  return { start, end: Math.max(end, start + 2 * SNAP * MINUTE) };
+}
+
+/** Where a drag puts an event: all of it, as long as it was, or its end alone. By wall clock, so a move over a clock change keeps the time of day. */
+export function moved(e: CalendarEvent, to: Point, mode: "move" | "resize"): Span {
+  const [s, en] = [startMs(e), endMs(e)];
+  const at = wallInstant(to.day, inDay(Math.round(to.minutes / SNAP) * SNAP));
+  return mode === "move" ? { start: at, end: at + (en - s) } : { start: s, end: Math.max(at, s + SNAP * MINUTE) };
 }
 
 /** Each calendar's hue, in the legend's order (the same calendar keeps its colour while the list stays the same). */

@@ -1,6 +1,6 @@
-// Google Calendar, read-only (calendar.readonly), through the person's Google account signed in from this file: the
-// sign-in is Alto's apps' one Google sign-in (Mail's too), with Calendar's scope and API
-// (GOOGLE_CALENDAR). Below: the account's calendars and their events, as Calendar shows them.
+// Reading Google Calendar through the person's Google account signed in from this file: the sign-in is Alto's apps' one
+// Google sign-in (Mail's too), with Calendar's scope and API (GOOGLE_CALENDAR). Below: the account's calendars and their
+// events, as Calendar shows them. Changing them is google-writes.ts.
 import { cut } from "../../../../packages/protocol/src/cut";
 import { GoogleError, type GoogleAccount, type GoogleApp } from "../../../shared/google/account";
 import { googleCalendar } from "../../../shared/google/clients";
@@ -19,7 +19,7 @@ export const GOOGLE_CALENDAR: GoogleApp = {
 // ---- Reading events
 
 /** One of the account's calendars. The main one's id is "primary". */
-export type CalendarName = { id: string; name: string };
+export type CalendarName = { id: string; name: string; /** The account may change its events, as far as Google goes. */ writable?: true };
 type Response = "accepted" | "declined" | "tentative" | "none";
 type Person = { name?: string; email?: string };
 export type Attendee = Person & { response: Response; self?: true; organizer?: true; optional?: true };
@@ -49,9 +49,13 @@ export interface CalendarEvent {
   recurring?: true;
   /** Its page in Google Calendar. */
   link?: string;
+  /** It is the calendar's own, and of a kind that can be changed here: not an invitation, a birthday, a booking from a mail. */
+  mine?: true;
+  /** Its description is not what Google has, word for word: formatted there, or longer. */
+  descriptionCut?: true;
 }
 
-type GoogleEvent = Record<string, any>;
+export type GoogleEvent = Record<string, any>;
 export type DayEvent = Pick<CalendarEvent, "summary" | "start" | "end" | "allDay"> & { free?: true; endTimeUnspecified?: true };
 type Lookup<T> =
   | { state: "found"; event: T }
@@ -66,12 +70,14 @@ export type InviteDay = Invite & { events: DayEvent[]; more: boolean };
 /** An RFC 3339 time, as Google takes timeMin and timeMax. */
 const TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,9})?)?(Z|[+-]\d{2}:\d{2})$/;
 /** An event id: what Google's look like, nothing that changes the path. */
-const ID = /^[A-Za-z0-9@._+-]{1,1024}$/;
+export const ID = /^[A-Za-z0-9@._+-]{1,1024}$/;
 const MAX_EVENTS = 250;
+
+export const NO_TITLE = "(No title)";
 
 function slot(e: GoogleEvent) {
   return {
-    summary: typeof e.summary === "string" ? e.summary : "(No title)",
+    summary: typeof e.summary === "string" && e.summary ? e.summary : NO_TITLE,
     start: String(e.start?.dateTime ?? e.start?.date ?? ""),
     end: String(e.end?.dateTime ?? e.end?.date ?? ""),
     allDay: !!e.start?.date && !e.start?.dateTime,
@@ -93,19 +99,24 @@ const person = (p: GoogleEvent): Person => ({
   ...(typeof p.email === "string" && { email: p.email }),
 });
 
-function toEvent(e: GoogleEvent, calendar: string): CalendarEvent {
+/** Kinds of event Google keeps itself: a birthday, where somebody works, what Gmail found in a mail. */
+const KEPT_BY_GOOGLE = new Set(["birthday", "workingLocation", "fromGmail"]);
+
+/** `writable`: the calendar's events may be changed by this account. */
+export function toEvent(e: GoogleEvent, calendar: string, writable: boolean): CalendarEvent {
   // A room is invited as a guest is.
   const guests = (Array.isArray(e.attendees) ? (e.attendees as GoogleEvent[]) : []).filter((a) => a && !a.resource);
   // Google's `self` is the one whose calendar this is, who on another calendar isn't the person signed in.
   const self = calendar === "primary" ? guests.find((a) => a.self) : undefined;
   const entries: GoogleEvent[] = Array.isArray(e.conferenceData?.entryPoints) ? e.conferenceData.entryPoints : [];
   const meeting = e.hangoutLink ?? entries.find((p) => p?.entryPointType === "video")?.uri;
+  const words = details(e);
   return {
     id: String(e.id),
     ...(typeof e.iCalUID === "string" && { uid: e.iCalUID }),
     calendar,
     ...slot(e),
-    ...details(e),
+    ...words,
     ...(typeof e.start?.timeZone === "string" && { timeZone: e.start.timeZone }),
     ...(e.organizer && !e.organizer.self && { organizer: person(e.organizer) }),
     ...(guests.length > 0 && {
@@ -115,8 +126,12 @@ function toEvent(e: GoogleEvent, calendar: string): CalendarEvent {
     ...(typeof meeting === "string" && { meeting }),
     ...(e.recurringEventId && { recurring: true }),
     ...(typeof e.htmlLink === "string" && e.htmlLink.startsWith("https://") && { link: e.htmlLink }),
+    ...(writable && (!e.organizer || e.organizer.self === true) && !e.locked && !e.attendeesOmitted && !KEPT_BY_GOOGLE.has(e.eventType) && { mine: true }),
+    ...((words.description ?? "") !== (e.description ?? "") && { descriptionCut: true }),
   };
 }
+
+const canWrite = (role: unknown) => role === "owner" || role === "writer";
 
 /** The account's calendars, in Google's order, the primary one first. */
 export async function listCalendars(google: GoogleAccount): Promise<CalendarName[]> {
@@ -125,11 +140,11 @@ export async function listCalendars(google: GoogleAccount): Promise<CalendarName
   return (items as GoogleEvent[])
     .filter((c) => c && typeof c.id === "string")
     .sort((a, b) => Number(b.primary === true) - Number(a.primary === true))
-    .map((c) => ({ id: c.primary === true ? "primary" : c.id, name: String(c.summaryOverride ?? c.summary ?? c.id) }));
+    .map((c) => ({ id: c.primary === true ? "primary" : c.id, name: String(c.summaryOverride ?? c.summary ?? c.id), ...(canWrite(c.accessRole) && { writable: true }) }));
 }
 
 /** Never let a calendar's id change the Google path. */
-function calendarPath(id: unknown) {
+export function calendarPath(id: unknown) {
   if (typeof id !== "string" || !id || id.length > 1024 || id === "." || id === "..") throw new GoogleError("invalid", "Name a calendar.");
   return `/calendars/${encodeURIComponent(id)}`;
 }
@@ -145,7 +160,7 @@ async function list(google: GoogleAccount, from: unknown, to: unknown, calendar:
   }
   const page = await google.get(`${path}/events?${q}`);
   const items = Array.isArray(page.items) ? (page.items as GoogleEvent[]) : [];
-  return { items: items.filter((e) => e && e.status !== "cancelled"), more: typeof page.nextPageToken === "string" && !!page.nextPageToken };
+  return { items: items.filter((e) => e && e.status !== "cancelled"), more: typeof page.nextPageToken === "string" && !!page.nextPageToken, writable: canWrite(page.accessRole) };
 }
 
 // Google calls a deleted copy "cancelled", even for a single occurrence.
@@ -202,8 +217,8 @@ async function get(google: GoogleAccount, id: unknown, at?: string): Promise<Loo
 }
 
 export async function listEvents(google: GoogleAccount, from: unknown, to: unknown, calendar: unknown) {
-  const { items, more } = await list(google, from, to, calendar);
-  return { events: items.map((e) => toEvent(e, String(calendar))), more };
+  const { items, more, writable } = await list(google, from, to, calendar);
+  return { events: items.map((e) => toEvent(e, String(calendar), writable)), more };
 }
 
 /** What is one meeting on every calendar that has it: its iCal id, and its start, as a series has one id. */

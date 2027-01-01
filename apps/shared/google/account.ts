@@ -1,6 +1,6 @@
-// One Google account signed in from an app's file, read-only, for every app that reads Google (Mail: gmail.readonly,
-// Calendar: calendar.readonly). Each app names its OAuth client definition, API and words (GoogleApp); the rest is
-// this one code.
+// One Google account signed in from an app's file, for every app that reads Google (Mail: gmail.readonly,
+// Calendar: calendar.readonly), or changes what is there (Calendar, where the person allowed it: calendar.events). Each
+// app names its OAuth client definition, API and words (GoogleApp); the rest is this one code.
 //
 // The sign-in is the host's (Alto host-owned sign-in): the page asks liveWorker.oauth(app.client) where it stands and
 // signs in from there; Google sends the code to the host's /dbcr/<app DID>/callback, and the host redeems it,
@@ -83,5 +83,42 @@ export class GoogleAccount {
     const access = await this.token();
     if (!access) throw new GoogleError("signed-out", `Sign in to ${this.app.service} first.`);
     return this.#api(path, access);
+  }
+
+  /**
+   * A change below the app's API as the person. `etag`: only while it is still that one there, else "changed". What
+   * Google answers, nothing for a delete. An error's code says what became of it: after "unclear" it may be done.
+   */
+  async send(method: "POST" | "PATCH" | "DELETE", path: string, body?: unknown, etag?: string): Promise<Record<string, unknown>> {
+    const access = await this.token();
+    if (!access) throw new GoogleError("signed-out", `Sign in to ${this.app.service} first.`);
+    const headers = { authorization: `Bearer ${access}`, accept: "application/json", ...(body !== undefined && { "content-type": "application/json" }), ...(etag && { "if-match": etag }) };
+    const unclear = () => new GoogleError("unclear", "Google didn’t answer, so it isn’t clear whether this was saved. Try again: it won’t be done twice.");
+    let res: Response;
+    let text: string;
+    try {
+      res = await this.fetcher(`${this.app.api}${path}`, { method, headers, ...(body !== undefined && { body: JSON.stringify(body) }) });
+      text = await res.text();
+    } catch {
+      throw unclear();
+    }
+    let answer: Record<string, any> | undefined;
+    try {
+      answer = JSON.parse(text);
+    } catch {}
+    if (res.ok) {
+      if (method === "DELETE") return {};
+      if (!answer || typeof answer !== "object") throw unclear();
+      return answer;
+    }
+    const why = String(answer?.error?.errors?.[0]?.reason ?? answer?.error?.status ?? "");
+    if (res.status === 404 || res.status === 410) throw new GoogleError("gone", this.app.notFound);
+    if (res.status === 409) throw new GoogleError("exists", "Google has this already.");
+    if (res.status === 412) throw new GoogleError("changed", "This changed meanwhile.");
+    if (res.status === 401) throw new GoogleError("signed-out", "Google’s sign-in has ended. Sign in again, then try once more.");
+    if (res.status === 429 || /limit|quota/i.test(why)) throw new GoogleError("busy", "Google takes no more changes right now. Try again in a minute.");
+    if (res.status === 403) throw new GoogleError("refused", "Google doesn’t let this account change this.");
+    if (res.status >= 500) throw unclear();
+    throw new GoogleError("refused", "Google didn’t take this change.");
   }
 }

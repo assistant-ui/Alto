@@ -1,6 +1,6 @@
 // The calendar's side panel: one event, with when and where it is, the call to join, its guests and their answers, and
-// its description.
-import { Cancel01Icon, LinkSquare02Icon, Location01Icon, RepeatIcon, UserGroupIcon, Video01Icon } from "@hugeicons/core-free-icons";
+// its description. One of the person's own has Edit and Delete; of any other it says why it can't be changed.
+import { Cancel01Icon, Delete02Icon, LinkSquare02Icon, Location01Icon, PencilEdit02Icon, RepeatIcon, UserGroupIcon, Video01Icon } from "@hugeicons/core-free-icons";
 import { showMarks } from "alto-ui/hidden-marks";
 import { Icon, IconButton } from "alto-ui/kit";
 import type { CalendarEvent } from "../backend/src/index";
@@ -16,6 +16,9 @@ export function EventPanel({
   now,
   calendar,
   autoFocus,
+  busy,
+  onEdit,
+  onRemove,
   onClose,
 }: {
   event: CalendarEvent;
@@ -23,6 +26,10 @@ export function EventPanel({
   now: number;
   calendar: CalendarInfo | undefined;
   autoFocus: boolean;
+  /** A change to it is on its way. */
+  busy: boolean;
+  onEdit: () => void;
+  onRemove: () => void;
   onClose: () => void;
 }) {
   const s = startMs(e);
@@ -39,6 +46,12 @@ export function EventPanel({
         <Dot hue={calendar?.hue} />
         <span>{calendar?.label}</span>
         <div className="pill">
+          {e.mine && (
+            <>
+              <IconButton icon={PencilEdit02Icon} label="Edit" disabled={busy} onClick={onEdit} />
+              <IconButton icon={Delete02Icon} label="Delete" shortcut="Delete" className="is-danger" disabled={busy} onClick={onRemove} />
+            </>
+          )}
           <IconButton icon={Cancel01Icon} label="Close" shortcut="Esc" autoFocus={autoFocus} onClick={onClose} />
         </div>
       </header>
@@ -110,6 +123,7 @@ export function EventPanel({
             {e.response && ` Your answer: ${rsvpLabel(e.response).toLowerCase()}.`}
           </p>
         )}
+        {!e.mine && !e.organizer && calendar && <p className="cal-organizer">{calendar.writable ? "Google keeps this one itself, so it can’t be changed here." : "You can read this calendar, but not change it."}</p>}
       </div>
     </>
   );

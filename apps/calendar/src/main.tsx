@@ -1,5 +1,5 @@
-// Calendar's page: the week, the day or the agenda of the Google accounts signed in from this file, read-only, from this
-// app's LiveWorker, called straight from this page, which reads Google Calendar through its publisher's Google OAuth
+// Calendar's page: the week, the day or the agenda of the Google accounts signed in from this file, whose events the person
+// can change where they let it (allow-changes.tsx), from this app's LiveWorker, called straight from this page, which reads Google Calendar through its publisher's Google OAuth
 // client or the person's own; this page never sees a token. Sign in with Google is the host's
 // (liveWorker.oauth(googleCalendar)), as Mail's is.
 import "./styles.css";
@@ -14,7 +14,7 @@ import { CalendarView } from "./calendar-view";
 void openGoogleApp<{ accounts: SignedIn[]; waiting?: string }>({
   client: googleCalendar,
   words: { app: "Calendar", service: "Google Calendar", api: "Google Calendar API", scope: "calendar.readonly", yours: "your calendar" },
-  description: <><AppName /> shows the events of your Google calendars, read-only. It never creates, edits or RSVPs to events.</>,
+  description: <><AppName /> shows the events of your Google calendars. It only reads them, until you let it change an account’s events.</>,
   account: (status) => status.accounts[0]?.address,
   several: {
     of: (status) => status,

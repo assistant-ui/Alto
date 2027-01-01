@@ -2,22 +2,30 @@
 // and agenda; a phone, or a narrow page, has day and agenda.
 //
 // Swipe the grid sideways, or scroll sideways on a trackpad, for the day or week before or after. Press the date for a
-// month to jump to. Keys: T today, J/K or ←/→ next and previous, W/D/A the views, Esc closes the event that is open.
+// month to jump to. Keys: T today, J/K or ←/→ next and previous, W/D/A the views, N a new event, Delete takes the open one
+// off, Esc closes it.
+//
+// Changing something asks first for an account that may only be read (allow-changes.tsx). With nobody else on an event, a
+// change is made at once and can be undone (use-changes.ts).
 import type { LiveWorker } from "@alto-os/sdk";
-import { ArrowLeft01Icon, ArrowRight01Icon, Layers01Icon } from "@hugeicons/core-free-icons";
+import { Add01Icon, ArrowLeft01Icon, ArrowRight01Icon, Layers01Icon } from "@hugeicons/core-free-icons";
 import { keep, kept } from "alto-ui/kept";
-import { Badge, Bar, IconButton, Item, Line, Menu, Notice, ScrollFade, Segments, Tip } from "alto-ui/kit";
+import { Badge, Bar, Confirm, IconButton, Item, Line, Menu, Notice, ScrollFade, Segments, Tip } from "alto-ui/kit";
+import { Toasts } from "alto-ui/kit/toasts";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ProblemButton } from "../../shared/problem-button";
-import type { CalendarEvent, SignedIn } from "../backend/src/index";
+import type { CalendarEvent, Change, SignedIn } from "../backend/src/index";
 import { Agenda } from "./agenda";
-import { dayOf, dayStart, deviceZone, endMs, eventKey, JOIN_EARLY_MS, keyAction, startMs, stepAnchor, visibleDays, type CalendarView as View } from "./calendar";
+import { AllowChanges, useAllowed } from "./allow-changes";
+import { dayOf, dayStart, deviceZone, endMs, eventKey, JOIN_EARLY_MS, keyAction, startMs, stepAnchor, visibleDays, wallInstant, wallMinutes, type CalendarView as View } from "./calendar";
 import { DatePicker } from "./date-picker";
+import { changeOf, EventForm, timeOf, type Typed } from "./event-form";
 import { EventPanel } from "./event-panel";
-import { dayLabel, Dot, zoneName } from "./parts";
+import { dayLabel, Dot, titleOf, zoneName } from "./parts";
 import { useSwipe } from "./swipe";
-import { TimeGrid } from "./time-grid";
-import { useCalendar } from "./use-calendar";
+import { TimeGrid, type Draft } from "./time-grid";
+import { useCalendar, type CalendarInfo } from "./use-calendar";
+import { useChanges, type Made } from "./use-changes";
 
 const VIEWS: { value: View; label: string; key: string }[] = [
   { value: "week", label: "Week", key: "W" },
@@ -64,7 +72,10 @@ function useCalendarNow(events: { readonly current: readonly CalendarEvent[] }, 
 
 const typing = (e: KeyboardEvent) => !!(e.target as Element | null)?.closest?.("input, textarea, select, [contenteditable]");
 /** A menu or the month is open over the calendar, and has its own keys. */
-const overlaid = () => !!document.querySelector('[role="menu"], [role="dialog"]');
+const overlaid = () => !!document.querySelector('[role="menu"], [role="dialog"], [role="alertdialog"]');
+
+/** The panel's form: a new event, by its own id, or the one that is changed, as it was last seen. */
+type Writing = { id: string; event?: undefined } | { id: string; event: CalendarEvent };
 
 export function CalendarView({ worker, accounts, onAccount }: { worker: LiveWorker; accounts: SignedIn[]; onAccount: () => void }) {
   const zone = deviceZone();
@@ -98,27 +109,130 @@ export function CalendarView({ worker, accounts, onAccount }: { worker: LiveWork
   const [open, setOpen] = useState<string | null>(null);
   const selected = open === null ? undefined : cal.events.find((e) => eventKey(e) === open);
   const opener = useRef<HTMLButtonElement>(null);
-  const select = (e: CalendarEvent, button: HTMLButtonElement) => {
-    opener.current = button;
-    setOpen(eventKey(e));
-  };
+  const select = (e: CalendarEvent, button: HTMLButtonElement) =>
+    leave(() => {
+      stopWriting();
+      opener.current = button;
+      setOpen(eventKey(e));
+    });
   useLayoutEffect(() => {
     if (!selected) {
       opener.current?.focus({ preventScroll: true });
       opener.current = null;
     }
   }, [selected]);
-  const close = () => setOpen(null);
+  const changes = useChanges(worker, cal.draw);
+  const canChange = (e: CalendarEvent) => cal.canChange(e) && !cal.isPending(e);
+  /** An account that may only be read, and somebody who wants to change something of it. */
+  const [asking, setAsking] = useState<{ address?: string }>();
+  useAllowed(worker, accounts, (good, text, detail) => changes.say({ [good ? "good" : "problem"]: true, text, detail }));
+
+  const [writing, setWriting] = useState<Writing>();
+  /** Where what is written is drawn on the grid. */
+  const [draft, setDraft] = useState<Draft>();
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<string>();
+  const dirty = useRef(false);
+  /** What waits for the person to give up what they typed. */
+  const [leaving, setLeaving] = useState<() => void>();
+  const leave = (then: () => void) => (writing && dirty.current ? setLeaving(() => then) : then());
+  const stopWriting = () => {
+    setWriting(undefined);
+    setDraft(undefined);
+    setProblem(undefined);
+    dirty.current = false;
+  };
+  const close = () =>
+    leave(() => {
+      // Back to the event that was being changed.
+      if (!writing?.event) setOpen(null);
+      stopWriting();
+    });
+
+  /** A press on empty grid: it closes what is open, and draws nothing then, but for a new event's form, which goes along. */
+  const background = () => {
+    if (writing && !writing.event) return false;
+    if (!writing && !open) return false;
+    close();
+    return true;
+  };
+
+  const inReach = cal.calendars.filter((c) => c.writes);
+  const shownInReach = inReach.filter(cal.isShown);
+  const canMake = inReach.length > 0;
+  const startNew = (at: Draft) => {
+    setDraft(at);
+    // The form that is open goes along to where the next one was drawn.
+    if (writing && !writing.event) return;
+    setOpen(null);
+    setProblem(undefined);
+    dirty.current = false;
+    // Google takes an id of these letters, so a new event asked for twice is made once.
+    setWriting({ id: crypto.randomUUID().replaceAll("-", "") });
+  };
+  const newNow = () => {
+    if (!canMake) return setAsking({});
+    const day = days.includes(today) ? today : days[0]!;
+    const start = wallInstant(day, day === today ? Math.min(Math.ceil((wallMinutes(Date.now()) + 1) / 30) * 30, 23 * 60) : 9 * 60);
+    startNew({ start, end: start + 30 * 60_000, allDay: false });
+  };
+  const edit = (e: CalendarEvent) => {
+    if (!cal.canChange(e)) return setAsking({ address: cal.calendarOf(e)?.account });
+    setProblem(undefined);
+    dirty.current = false;
+    setWriting({ id: eventKey(e), event: e });
+  };
+
+  /** What came of a change that was drawn at once: it is there, with its Undo, or back where it was, with the way on. */
+  const settle = ({ outcome, done }: Made, failed: string, again: (now?: CalendarEvent) => void) => {
+    if (done) return changes.didIt(done);
+    if (!("not" in outcome)) return;
+    const on = outcome.not === "unclear" ? { label: "Try again", run: () => again() } : outcome.not === "changed" ? { label: "Do it anyway", run: () => again(outcome.event) } : undefined;
+    changes.say({ problem: true, text: failed, detail: outcome.text, action: on });
+  };
+  const change = async (calendar: CalendarInfo, seen: CalendarEvent, to: Change, label: string) =>
+    settle(await changes.change(calendar, seen, to, [], label), "Couldn’t change this event", (now) => void change(calendar, now ?? seen, to, label));
+  const move = (e: CalendarEvent, span: { start: number; end: number }) =>
+    void change(cal.calendarOf(e)!, e, { time: { ...timeOf(span, false), ...(zone && { timeZone: zone }) } }, span.start === startMs(e) ? "Event’s end moved" : "Event moved");
+  const remove = async (e: CalendarEvent) => {
+    const calendar = cal.calendarOf(e);
+    if (!calendar) return;
+    if (!cal.canChange(e)) return setAsking({ address: calendar.account });
+    setOpen(null);
+    settle(await changes.remove(calendar, e), "Couldn’t delete this event", (now) => void remove(now ? { ...now, calendar: calendar.key } : e));
+  };
+  const save = async (typed: Typed) => {
+    const event = writing!.event;
+    const calendar = event ? cal.calendarOf(event) : typed.calendar;
+    if (!calendar) return;
+    const { summary, location, description, time } = typed;
+    const to = event && changeOf(event, typed, zone);
+    if (to && !Object.keys(to).length) return stopWriting();
+    setBusy(true);
+    setProblem(undefined);
+    const { outcome, done } = to
+      ? await changes.change(calendar, event!, to)
+      : await changes.create(calendar, { id: writing!.id, summary, ...time, ...(zone && { timeZone: zone }), ...(location && { location }), ...(description && { description }) });
+    setBusy(false);
+    if (done) {
+      stopWriting();
+      return changes.didIt(done);
+    }
+    if (!("not" in outcome)) return;
+    setProblem(outcome.text);
+  };
 
   const onKey = useRef<(e: KeyboardEvent) => void>(undefined);
   onKey.current = (e) => {
     if (e.defaultPrevented || typing(e) || overlaid()) return;
     if (e.key === "Escape") return close();
     const action = keyAction(e, narrow);
-    if (!action) return;
+    if (!action || (action.kind === "remove" && (writing || !selected?.mine || cal.isPending(selected)))) return;
     e.preventDefault();
     if (action.kind === "step") step(action.dir);
     else if (action.kind === "today") setAnchor(today);
+    else if (action.kind === "new") newNow();
+    else if (action.kind === "remove") void remove(selected!);
     else setView(action.view);
   };
   useEffect(() => {
@@ -167,6 +281,9 @@ export function CalendarView({ worker, accounts, onAccount }: { worker: LiveWork
           }
           right={
             <>
+              <div className="pill">
+                <IconButton icon={Add01Icon} label="New event" shortcut="N" onClick={newNow} />
+              </div>
               <div className="pill">
                 <Tip label="Today" shortcut="T">
                   <button className="tb" onClick={() => setAnchor(today)}>
@@ -244,16 +361,38 @@ export function CalendarView({ worker, accounts, onAccount }: { worker: LiveWork
               onSelect={select}
             />
           ) : (
-            <TimeGrid days={days} zone={zone} today={today} events={cal.events} hues={hues} selected={open} onSelect={select} onBackground={close} />
+            <TimeGrid days={days} zone={zone} today={today} events={cal.events} hues={hues} selected={open} onSelect={select} onBackground={background} canChange={canChange} draft={draft} onDraw={canMake ? startNew : undefined} onMove={move} />
           )}
         </div>
       </div>
-      {selected && (
+      {writing ? (
+        <aside aria-label={writing.event ? "Change event" : "New event"}>
+          <EventForm
+            key={writing.id}
+            event={writing.event}
+            span={writing.event ? undefined : draft}
+            allDay={draft?.allDay}
+            zone={zone}
+            calendars={writing.event ? undefined : shownInReach.length ? shownInReach : inReach}
+            busy={busy}
+            problem={problem}
+            onSpan={(span, allDay) => setDraft({ ...span, allDay, ...(writing.event && { title: titleOf(writing.event), hue: hues.get(writing.event.calendar) }) })}
+            onDirty={(is) => (dirty.current = is)}
+            onSave={(typed) => void save(typed)}
+            onClose={close}
+          />
+        </aside>
+      ) : selected && (
         <aside aria-label={selected.summary}>
           {/* Close takes the focus for a press alone: a panel that is back after stepping away has no opener. */}
-          <EventPanel key={open} event={selected} zone={zone} now={now} calendar={cal.calendars.find((c) => c.key === selected.calendar)} autoFocus={opener.current !== null} onClose={close} />
+          <EventPanel key={open} event={selected} zone={zone} now={now} calendar={cal.calendars.find((c) => c.key === selected.calendar)} autoFocus={opener.current !== null} busy={cal.isPending(selected)} onEdit={() => edit(selected)} onRemove={() => void remove(selected)} onClose={close} />
         </aside>
       )}
+      <AllowChanges worker={worker} accounts={accounts} asking={asking} onClose={() => setAsking(undefined)} />
+      <Confirm open={!!leaving} onOpenChange={(open) => !open && setLeaving(undefined)} title="Discard what you typed?" action="Discard" about={leaving} onAction={(then) => (stopWriting(), then?.())}>
+        It isn’t saved yet.
+      </Confirm>
+      <Toasts toasts={changes.toasts} onClose={changes.close} />
     </div>
   );
 }
