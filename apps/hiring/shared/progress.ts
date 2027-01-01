@@ -102,8 +102,10 @@ export function callOf(happened: readonly Happened[] | undefined): Call {
   const calls: Record<1 | 2, Call> = { 1: { n: 1 }, 2: { n: 2 } };
   let n: 1 | 2 = 1;
   for (const h of happened ?? []) {
+    const back = h.what === "first" && n === 2;
     if (h.what === "first" || h.what === "second") n = h.what === "first" ? 1 : 2;
-    calls[n] = afterEvent(calls[n], h);
+    // Back at the first call, they are at it since they were.
+    if (!back) calls[n] = afterEvent(calls[n], h);
   }
   return calls[n];
 }
@@ -122,7 +124,7 @@ export function bareSecond(happened: readonly Happened[] | undefined): Happened 
  */
 export function movedBack(c: Pick<Candidate, "stage" | "stageAt" | "happened">, asked: number, now: number): Happened[] {
   const put = c.stage === "interviewing" && Date.parse(c.stageAt) > asked;
-  return !put && Date.parse(bareSecond(c.happened)?.at ?? "") === asked ? [{ at: new Date(Math.max(now, asked + 1)).toISOString(), what: "first" }] : [];
+  return !put && Date.parse(bareSecond(c.happened)?.at ?? "") === asked ? [{ at: new Date(now).toISOString(), what: "first" }] : [];
 }
 /** The round they came to last, when that was the second: an invite from before it was to the first. */
 const secondSince = (happened: readonly Happened[] | undefined) => {
