@@ -1030,9 +1030,10 @@ export interface KeptSignIns {
   /**
    * Pass the answer on to the page whole. Kit 80: error "refused": the provider doesn't take the app's client. `kept`: the
    * file still has a sign-in whose renewal was refused so; the page then offers to forget it (op "sign-out"). Kit 86:
-   * `account`: the definition's, which the page takes as the host keeping several.
+   * `account`: the definition's, which the page takes as the host keeping several. Add the redirect URI to "needs-client"
+   * without leaving it out.
    */
-  state(def: unknown): Promise<{ status: "needs-client" } | { status: "signed-in"; account?: string } | { status: "signed-out"; account?: string; own: boolean; error?: string; kept?: true }>;
+  state(def: unknown): Promise<{ status: "needs-client"; account?: string } | { status: "signed-in"; account?: string } | { status: "signed-out"; account?: string; own: boolean; error?: string; kept?: true }>;
   start(def: unknown, input: { state: string; redirectUri: string }): Promise<{ url: string } | { error: "needs-client" }>;
   /** The flow kept the definition it started with. */
   finish(input: { state: string; code?: string; error?: string }): Promise<{ ok: true } | { error: string }>;

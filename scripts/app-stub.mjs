@@ -166,7 +166,7 @@ export async function startStub(app, { env = {}, platform: more = {}, files = {}
     const redirectUri = oauth.redirectUriFor(url, manifest.alto.did);
     const state = async () => {
       const r = await stubFile.signIns.state(def);
-      return sendJson(res, 200, r.status === "needs-client" ? { status: r.status, redirectUri } : r);
+      return sendJson(res, 200, r.status === "needs-client" ? { ...r, redirectUri } : r);
     };
     if (op === "state") return state();
     if (op === "set-client") {

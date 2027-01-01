@@ -26,7 +26,9 @@ Versions below 0.0.1 (0.0.50 and down) were published as `@assistant-ui/appos`, 
   app's OAuth client. If the file still has a sign-in that couldn't be renewed for that reason, `signOut()` removes it.
   Before, such a file went on saying `signed-in`.
 - Experimental. A file can sign in to several accounts of one provider: give each client passed to `liveWorker.oauth(client)`
-  and `env.alto.oauth(client)` an `account`, a name of your own. A host that keeps one account answers `"unsupported"`.
+  and `env.alto.oauth(client)` an `account`, a name of your own. On a host from before this, `liveWorker.oauth(client)` rejects
+  with `"unsupported"`, but `token()` in the backend ignores the name and answers the token of the client without one. Use a
+  name in the backend only once the page found it signed in, and check whose account a token is before you act on it.
 - `alto.embed`, `alto.embedFile` and `alto.embedData` now follow their slots when content above them grows or shrinks.
 - With `statewire` 0.38.13, a command over 8 MB is refused on its own ("Too large to save (over 8 MB).") and the
   commands after it are saved. Commands that waited while the connection was silent are saved even when together

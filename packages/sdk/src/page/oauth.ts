@@ -27,6 +27,8 @@ export interface OAuthClient {
   /**
    * For a file that signs in to several accounts of one provider: a name of the app's own for this one (small letters,
    * digits and dashes, 64 at most). Each name is a sign-in of its own, and so is a client without one.
+   * A host from before this keeps one: liveWorker.oauth rejects there ("unsupported"), but env.alto.oauth(client).token()
+   * answers the token of the client without a name. So the backend uses a name only once the page found it signed in.
    */
   account?: string;
 }
@@ -47,7 +49,7 @@ export type OAuthState<C extends OAuthClient = OAuthClient> =
   | { status: "signed-out"; error?: "denied" | "scope" | "refused" | "failed"; signIn(): Promise<void>; forgetClient?(): Promise<OAuthState<C>>; signOut?(): Promise<OAuthState<C>> }
   | { status: "signed-in"; signOut(): Promise<OAuthState<C>> };
 
-type Answer = { status: "needs-client"; redirectUri: string } | { status: "signed-out"; account?: string; own?: boolean; kept?: true; error?: "denied" | "scope" | "refused" | "failed" } | { status: "signed-in"; account?: string };
+type Answer = { status: "needs-client"; account?: string; redirectUri: string } | { status: "signed-out"; account?: string; own?: boolean; kept?: true; error?: "denied" | "scope" | "refused" | "failed" } | { status: "signed-in"; account?: string };
 
 export interface OAuthDeps {
   /** One sign-in call to the file (POST <file>/_oauth { op, client, input }), its JSON answer; throws CloudError. */
@@ -61,7 +63,7 @@ const AHEAD_MS = 9 * 60_000;
 
 /** `account`: the client's. A host that doesn't say it back would take this for the sign-in without a name. */
 export function oauthSnapshot<C extends OAuthClient>(deps: OAuthDeps, answer: Answer, account?: string): OAuthState<C> {
-  if (answer.status !== "needs-client" && answer.account !== account) throw new CloudError("unsupported", "This file's host keeps one account of each provider.");
+  if (answer.account !== account) throw new CloudError("unsupported", "This file's host keeps one account of each provider.");
   const next = async (op: string, input?: unknown) => oauthSnapshot<C>(deps, (await deps.call(op, input)) as Answer, account);
   if (answer.status === "needs-client") return { status: "needs-client", redirectUri: answer.redirectUri, setClient: (client) => next("set-client", client) };
   if (answer.status === "signed-in") return { status: "signed-in", signOut: () => next("sign-out") };

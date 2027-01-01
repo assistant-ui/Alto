@@ -227,11 +227,11 @@ export function keptSignIns(host: SignInHost) {
     const flows = host.rows.names("flow:").map((name) => ({ name, at: host.rows.get(name)?.at ?? 0 })).sort((a, b) => b.at - a.at);
     for (const [i, f] of flows.entries()) if (i >= MOST_FLOWS - 1 || f.at < Date.now() - OAUTH_FLOW_MS) drop(f.name);
   };
-  const state = async (raw: unknown): Promise<{ status: "needs-client" } | { status: "signed-in"; account?: string } | { status: "signed-out"; account?: string; own: boolean; error?: string; kept?: true }> => {
+  const state = async (raw: unknown): Promise<{ status: "needs-client"; account?: string } | { status: "signed-in"; account?: string } | { status: "signed-out"; account?: string; own: boolean; error?: string; kept?: true }> => {
     const def = checked(raw);
     const client = await clientOf(def);
-    if (!client) return { status: "needs-client" };
     const account = def.account ? { account: def.account } : {};
+    if (!client) return { status: "needs-client", ...account };
     const t = await tokensOf(def, client);
     if (t && !t.refused) return { status: "signed-in", ...account };
     const error = await get<string>(`error:${keyOf(def)}`);
