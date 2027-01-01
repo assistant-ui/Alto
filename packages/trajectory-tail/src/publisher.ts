@@ -24,6 +24,8 @@ const UNSETTLED_SEAL = 448;
 const BATCH = 256;
 /** The least time between two publishes; more when one takes longer (twice its time), so a huge session never starves ingest. */
 const PUBLISH_MS = 50;
+/** But never more than this: the computer can sleep in the middle of one, and it would seem to have taken all night. */
+const PUBLISH_MAX_MS = 5000;
 
 const settled = (s: Step) => (s.actions ?? []).every((a) => a.output !== undefined || a.end_time !== undefined || a.task_detached);
 const digestOf = (text: string) => createHash("sha256").update(text).digest("hex");
@@ -216,7 +218,7 @@ export function publisher(trace: Trace, state: State, host: StatewireHost.StateH
       process.stderr.write(`trajectory-tail: publishing failed (${error instanceof Error ? error.message : "unknown"})\n`);
     } finally {
       busy = false;
-      wait = Math.max(PUBLISH_MS, 2 * (Date.now() - started));
+      wait = Math.min(PUBLISH_MAX_MS, Math.max(PUBLISH_MS, 2 * (Date.now() - started)));
     }
     if (again && !stopped) {
       again = false;
