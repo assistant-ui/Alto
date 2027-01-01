@@ -138,7 +138,7 @@ const minutesOf = (place: Place, state: State) => {
 
 function Column({ place, rows, state, now, ask, onOpen, decide }: { place: Place; rows: Row[]; state: State; now: number; ask: ReadGithub; onOpen: (key: string) => void; decide: Decide }) {
   const [every, setEvery] = useState(false);
-  // Under Decided: those who had a call, or may have had one, from all of it.
+  // Under Decided: those who had a call, from all of it.
   const [called, setCalled] = useState(false);
   const withCall = place === "decided" ? rows.filter(({ c }) => reached(c, now).calls.length) : [];
   const old = place === "decided" ? rows.filter(({ s }) => s.turn === "none" && !s.press && now - Date.parse(s.since) > RECENT_MS) : [];

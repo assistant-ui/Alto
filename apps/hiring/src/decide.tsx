@@ -63,7 +63,7 @@ export function Calls({ c, settings }: { c: Listed; settings: HiringSettings }) 
   if (!calls.length) return null;
   return (
     <p className="mt-1 text-xs text-muted-foreground" data-hiring-calls>
-      {calls.map((x) => `${placeName(x.place, settings)} ${x.unsure ? "maybe " : ""}${day(x.at)}`).join(" · ")}
+      {calls.map((x) => `${placeName(x.place, settings)} ${day(x.at)}`).join(" · ")}
     </p>
   );
 }
