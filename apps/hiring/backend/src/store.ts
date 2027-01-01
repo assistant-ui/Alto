@@ -420,10 +420,16 @@ export class Store {
   askReject(key: string): Candidate {
     const c = this.get(key);
     if (c.rejection?.outbox) throw no(`A rejection for ${candidateLabel(c)} is in the Outbox already (${c.rejection.outbox}).`, "already");
-    const { inviteAsked, stopAt, ...rest } = c;
-    return this.#save({ ...rest, ...stopFor({ interview: c.interview }, stopAt), ...keepWords(inviteAsked), refused: without(c.refused, "reject", "invite"), rejection: { requestedAt: new Date().toISOString() } });
+    const { stopAt, ...rest } = this.#uninvited(c);
+    return this.#save({ ...rest, ...stopFor({ interview: c.interview }, stopAt), refused: without(c.refused, "reject", "invite"), rejection: { requestedAt: new Date().toISOString() } });
   }
 
+  /** An invite that was asked for and isn't in the Outbox is off. Its words stay. Where it brought them to the second call, and nothing of that call stands since, they are at the first still. */
+  #uninvited({ inviteAsked, ...c }: Candidate): Candidate {
+    if (!inviteAsked) return c;
+    const is = { ...c, ...keepWords(inviteAsked) };
+    return bareSecond(c.happened)?.at === inviteAsked.at ? this.#with(is, [{ at: new Date().toISOString(), what: "first" }], "agent") : is;
+  }
   /** The person's newest word counts, here and in askReject: what they asked for before, and isn't in the Outbox yet, is off. An invite's words stay. */
   /** `standard`: the file's own words, which the person said yes to by asking for them. */
   #inviting(c: Candidate, { text, subject, standard }: { text: string; subject?: string; standard?: true }, at: string): Candidate {
@@ -439,7 +445,7 @@ export class Store {
   next(key: string, words?: { text: string; subject?: string }): Candidate {
     const was = this.get(key);
     const second = spotOf(was) === "first";
-    // One time for both: if the invite can't be sent, that move is undone with it (refused).
+    // One time for both: if the invite can't be sent, that move is undone with it (#uninvited).
     const at = new Date().toISOString();
     const c = second ? this.#with(was, [{ at, what: "second" }], "person") : was;
     const is = words ?? { ...interviewDraft(c, this.settings(), second || spotOf(c) === "second"), standard: true as const };
@@ -475,20 +481,15 @@ export class Store {
     return { ...was, ...rest, ...(stage !== was.stage && { stage, stageAt, stageBy: by }) };
   }
 
-  /** What a person asked can't be done: it no longer stands as asked, and the page says why. Where the invite brought them to the second call, and they have none otherwise, they are at the first still. `at`: when they asked; one they asked since stays. A stop that came too late for what is in the Outbox still ends what they had asked for by then and never got there. */
+  /** What a person asked can't be done: it no longer stands as asked, and the page says why. `at`: when they asked; one they asked since stays. A stop that came too late for what is in the Outbox still ends what they had asked for by then and never got there. */
   refused(key: string, what: HiringAsk, why: string, at?: string): Candidate {
     const c = this.get(key);
-    const { inviteAsked, rejection } = c;
-    const asked = { screen: c.screenRequestedAt, reject: rejection?.outbox ? undefined : rejection?.requestedAt, invite: inviteAsked?.at, stop: c.stopAt }[what];
+    const no = c.rejection?.outbox ? undefined : c.rejection?.requestedAt;
+    const asked = { screen: c.screenRequestedAt, reject: no, invite: c.inviteAsked?.at, stop: c.stopAt }[what];
     if (!asked || (at !== undefined && at !== asked)) return c;
-    const off = { screen: { screenRequestedAt: undefined }, reject: { rejection: undefined }, invite: { inviteAsked: undefined, ...keepWords(inviteAsked) }, stop: { stopAt: undefined } }[what];
-    const now = new Date().toISOString();
-    if (what === "stop") {
-      if (rejection && !rejection.outbox && (rejection.requestedAt ?? "") <= asked) Object.assign(off, { rejection: undefined });
-      if (inviteAsked && inviteAsked.at <= asked) Object.assign(off, { inviteAsked: undefined, ...keepWords(inviteAsked) });
-    }
-    const brought = what === "invite" && bareSecond(c.happened)?.at === asked;
-    return this.#save({ ...(brought ? this.#with(c, [{ at: now, what: "first" }], "agent") : c), ...off, refused: { ...c.refused, [what]: { why, at: now } } });
+    const ends = (one: HiringAsk, since: string | undefined) => one === what || (what === "stop" && !!since && since <= asked);
+    const is = ends("invite", c.inviteAsked?.at) ? this.#uninvited(c) : c;
+    return this.#save({ ...is, ...(what === "screen" && { screenRequestedAt: undefined }), ...(what === "stop" && { stopAt: undefined }), ...(no && ends("reject", no) && { rejection: undefined }), refused: { ...c.refused, [what]: { why, at: new Date().toISOString() } } });
   }
 
   // ── The Outbox, as somebody says it ──
@@ -522,15 +523,15 @@ export class Store {
 
   /** An item that was theirs was taken back, or dropped, before it went: another can be asked for. None: what was asked for before the stop, and never got there, is off. `past`: an invite that went, and counts no more. */
   withdrawn(key: string, outbox?: string, past = false): Candidate {
-    const { rejection, interview, inviteAsked, stopAt, ...c } = this.get(key);
-    if (!outbox && !stopAt) return this.get(key);
-    const since = (at: string | undefined) => !!at && !!stopAt && at > stopAt;
+    const was = this.get(key);
+    if (!outbox && !was.stopAt) return was;
+    const since = (at: string | undefined) => !!at && !!was.stopAt && at > was.stopAt;
+    const { rejection, interview, inviteAsked, stopAt, ...c } = outbox || since(was.inviteAsked?.at) ? was : this.#uninvited(was);
     const off = (r: { requestedAt?: string; outbox?: string; sentAt?: string } | undefined) => !!r && r.outbox === outbox && !r.sentAt && (!!outbox || !since(r.requestedAt));
     const no = past || !off(rejection) ? rejection : undefined;
     const invite = (past && interview?.outbox === outbox) || off(interview) ? undefined : interview;
-    const asked = outbox || since(inviteAsked?.at) ? inviteAsked : undefined;
-    const stop = outbox && stopFor({ rejection: no, interview: invite, inviteAsked: asked }, stopAt);
-    return this.#save({ ...c, ...(no && { rejection: no }), ...(invite && { interview: invite }), ...stop, ...(asked ? { inviteAsked: asked } : keepWords(inviteAsked)) });
+    const stop = outbox && stopFor({ rejection: no, interview: invite, inviteAsked }, stopAt);
+    return this.#save({ ...c, ...(no && { rejection: no }), ...(invite && { interview: invite }), ...stop, ...(inviteAsked && { inviteAsked }) });
   }
 
   // ── All of it ──
