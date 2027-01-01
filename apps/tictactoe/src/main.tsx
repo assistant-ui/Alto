@@ -46,6 +46,8 @@ function Game({ worker }: { worker: LiveWorker }) {
       </>
     );
   const started = state.cells.some(Boolean);
+  // X moves first, often before an agent is there to answer: how to bring one stays until one has played.
+  const agentPlayed = state.cells.includes("O") || Object.values(state.score).some(Boolean);
   return (
     <>
       <main className="page">
@@ -68,7 +70,7 @@ function Game({ worker }: { worker: LiveWorker }) {
           <p className="quiet score">
             You {state.score.X} · Your agent {state.score.O} · Draws {state.score.draw}
           </p>
-          {!started && <p className="quiet">You are X and move first. Bring your agent in from Alto's top bar: tap an agent pinned there, and it plays O.</p>}
+          {(!started || (canPlay && !agentPlayed)) && <p className="quiet">You are X and move first. Bring your agent in from Alto's top bar: tap an agent pinned there, and it plays O.</p>}
         </div>
       </main>
       <AppBar status={status(state)} viewOnly={!canPlay} onNew={canPlay && (started || state.winner) ? () => run(commands.reset(getState()?.cells)) : undefined} />
