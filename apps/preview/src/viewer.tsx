@@ -11,8 +11,11 @@ export type ViewerProps = {
   name: string;
   /** It shows: its skeleton goes. */
   onReady: () => void;
-  /** Only a failed import needs a new page: React keeps the result of a lazy load. */
-  onFail: (why: string, action?: "reload") => void;
+  /**
+   * `"none"`: the file's own bytes are why, so another try would say the same, and only Download is offered. Only a
+   * failed import needs a new page, `"reload"`: React keeps the result of a lazy load.
+   */
+  onFail: (why: string, action?: "reload" | "none") => void;
   /** The share of it that is here, 0 to 1, for a viewer that needs all of it. */
   onProgress: (share: number) => void;
 };
@@ -23,9 +26,9 @@ export function useWhole({ reader, onFail, onProgress }: ViewerProps, most?: { b
   const tell = useRef({ onFail, onProgress });
   tell.current = { onFail, onProgress };
   useEffect(() => {
+    if (most && reader.original.size > most.bytes) return tell.current.onFail(most.why, "none");
     let here = true;
-    const whole = most && reader.original.size > most.bytes ? Promise.reject(new Error(most.why)) : reader.whole((share) => here && tell.current.onProgress(share));
-    whole.then(
+    reader.whole((share) => here && tell.current.onProgress(share)).then(
       (b) => here && setBlob(b),
       (e: unknown) => here && tell.current.onFail(errorText(e)),
     );

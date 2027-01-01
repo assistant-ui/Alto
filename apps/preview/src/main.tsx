@@ -246,7 +246,7 @@ function Shown({
   onDownload: () => void;
 }) {
   const [ready, setReady] = useState(false);
-  const [failure, setFailure] = useState<{ why: string; action?: "reload" }>();
+  const [failure, setFailure] = useState<{ why: string; action?: "reload" | "none" }>();
   const [share, setShare] = useState(0);
   const { icon, View } = KINDS[kind];
   function reopen() {
@@ -266,7 +266,7 @@ function Shown({
         }
       >
         <div className="alone-do">
-          {View && (
+          {View && failure?.action !== "none" && (
             <button
               type="button"
               className="outline-btn"

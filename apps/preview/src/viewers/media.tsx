@@ -46,11 +46,11 @@ export default function Media(props: ViewerProps & { audio?: boolean }) {
           onClick={toggle}
           onLoadedMetadata={(e) => {
             const m = e.currentTarget;
-            if (!audio && !m.videoWidth) return onFail("This browser can't play this video.");
+            if (!audio && !m.videoWidth) return onFail("This browser can't play this video.", "none");
             onReady();
             element.onLoadedMetadata(e);
           }}
-          onError={() => onFail(`This browser can't play this ${audio ? "recording" : "video"}.`)}
+          onError={() => onFail(`This browser can't play this ${audio ? "recording" : "video"}.`, "none")}
         />
       )}
       {length > 0 && (

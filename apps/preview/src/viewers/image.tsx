@@ -93,7 +93,7 @@ export default function Picture(props: ViewerProps) {
               setSize({ width: e.currentTarget.naturalWidth || 800, height: e.currentTarget.naturalHeight || 600 });
               onReady();
             }}
-            onError={() => onFail("This browser can't show this kind of picture.")}
+            onError={() => onFail("This browser can't show this kind of picture.", "none")}
           />
         )}
       </div>

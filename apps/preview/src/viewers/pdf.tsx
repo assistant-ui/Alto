@@ -122,7 +122,11 @@ export default function Pdf({ reader, name, onReady, onFail }: ViewerProps) {
         links.setDocument(doc);
         viewer.setDocument(doc);
       },
-      (e: unknown) => here && tell.current.onFail(e instanceof pdfjs.InvalidPDFException ? "This PDF is damaged." : "This PDF can't be shown."),
+      (e: unknown) => {
+        if (!here) return;
+        if (e instanceof pdfjs.InvalidPDFException) tell.current.onFail("This PDF is damaged.", "none");
+        else tell.current.onFail("This PDF can't be shown.");
+      },
     );
     return () => {
       here = false;
