@@ -69,7 +69,7 @@ export async function render(unasked = false) {
     if (unasked && owed && mine === renderSeq) return render();
     // The header and the bar, read above, are still drawn.
     if (unasked && isRetryable(e) && page.place === here()) return redraw();
-    node = <Broken why={errorText(e)} />;
+    node = <Broken why={errorText(e)} again={isRetryable(e)} />;
   }
   if (mine === renderSeq) {
     owed = false;
@@ -97,11 +97,16 @@ const Moved = () => (
 );
 
 /** In place of a page that couldn't be drawn. The header, and the changes not committed yet, are outside it. */
-export const Broken = ({ why }: { why?: string }) => (
+export const Broken = ({ why, again }: { why?: string; again?: boolean }) => (
   <div className={PAGE}>
     <Empty>
       <p>This page couldn't be shown.</p>
       {why && <p className={NOTE}>{showMarks(why)}</p>}
+      {again && (
+        <Button variant="secondary" size="sm" onClick={() => void render()}>
+          Try again
+        </Button>
+      )}
     </Empty>
   </div>
 );
