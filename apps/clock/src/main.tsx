@@ -75,8 +75,8 @@ function apart(there: number, here: number): string {
   return `${n} ${n === 1 ? "hour" : "hours"} ${hours > 0 ? "ahead" : "behind"}`;
 }
 
-/** Whether it is day at a wall time: 6 in the morning to 6 at night. */
-const day = (at: Date) => at.getUTCHours() >= 6 && at.getUTCHours() < 18;
+/** Whether it is day at a wall time: 6 in the morning to 8 at night. */
+const day = (at: Date) => at.getUTCHours() >= 6 && at.getUTCHours() < 20;
 
 /** The cities, which change by the minute, or as `here`, the offset of the time here, does. */
 const Cities = memo(function Cities({ minute, here }: { minute: number; here: number }) {
