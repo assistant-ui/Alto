@@ -1,11 +1,10 @@
 // What Forge keeps on this device: this origin's IndexedDB, keyed by
 // the Alto file id, since every file of the app shares the origin.
 //   repos   one record per file opened here: its name, when it changed, and
-//           where the repository is (on the server, or here, or moved)
-//   git     a repository on this device (v1): its files, [repo, path] → bytes.
+//           where the repository is (on the server, or here)
+//   git     a repository on this device, made signed out: its files, [repo, path] → bytes.
 //           A repository on the server keeps nothing here (server.ts).
 //   drafts  changes not yet committed, so closing the tab loses nothing: one record for a repository and a person (staged.ts)
-//   moves   unused since a file moves to the server in place (repository.ts adopt())
 import { RepoFs } from "../shared/fs";
 
 const DB = "codestorage";
@@ -13,8 +12,6 @@ const DB = "codestorage";
 export interface RepoMeta {
   id: string;
   name: string;
-  /** Moved to the server: the file that holds it now. Nothing of it is left here. */
-  movedTo?: string;
 }
 
 export interface Draft {
@@ -57,7 +54,6 @@ function db() {
       if (!names.contains("repos")) open.result.createObjectStore("repos", { keyPath: "id" });
       if (!names.contains("git")) open.result.createObjectStore("git", { keyPath: ["repo", "path"] });
       if (!names.contains("drafts")) open.result.createObjectStore("drafts", { keyPath: "id" });
-      if (!names.contains("moves")) open.result.createObjectStore("moves", { keyPath: "from" });
     };
     open.onsuccess = () => resolve((dbOpen = open.result));
     open.onerror = () => reject(open.error);
@@ -179,7 +175,7 @@ export function putParting(draft: Draft) {
   t?.commit?.();
 }
 
-/** Whether this origin keeps a repository's files for `id` (a v1 repository on this device). */
+/** Whether this origin keeps a repository's files for `id` (a repository on this device). */
 export async function hasRepo(id: string): Promise<boolean> {
   return (await req((await db()).transaction("git").objectStore("git").count(range(id)))) > 0;
 }

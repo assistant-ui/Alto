@@ -1,8 +1,6 @@
-// A repository on this device (v1) going to the server: its history into an
-// empty server repository, then checked there before anything of it may leave
-// this device (repository.ts adopt()). The v1 path, and this with it, goes Jan 12,
-// 2027: a v1 repository moves itself to the server when it is opened until
-// then (repository.ts start()).
+// A repository made signed out, on this device, going to the server once its
+// person signs in: its history into an empty server repository, then checked
+// there before anything of it may leave this device (repository.ts adopt()).
 import type { RepoFs } from "../shared/fs";
 import type { Repo } from "../shared/git";
 import type { ServerRepo } from "./server";

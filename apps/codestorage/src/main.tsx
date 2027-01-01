@@ -1,7 +1,7 @@
 // Forge on Alto: each file is one git repository. On the server (a
 // file in the Alto cloud), the file's LiveWorker holds it and is its git
 // server (backend/); this page reads and writes it there (server.ts). A file
-// from before, on this device, keeps its repository here (git.ts over
+// made signed out keeps its repository on this device (git.ts over
 // IndexedDB) until it is opened signed in, when it moves to the server in place.
 //
 // The pages are a code host's: Code is the repository's home (its files, each
@@ -51,7 +51,7 @@ function Forge() {
       <Boundary of={v}>
         <Header v={v} />
       </Boundary>
-      {v.started && local && !v.moved && <Notice />}
+      {v.started && local && <Notice />}
       {v.someones && <Someones said={v.someones} />}
       <main ref={(e) => void setScroller(e)} className="min-h-0 flex-1 overflow-y-auto">
         {/* Each place is a page of its own: nothing typed on one stays on the next. */}
@@ -149,7 +149,6 @@ channel.addEventListener("message", async (e: MessageEvent<{ type: string; id: s
   } else if (e.data?.id === id && e.data.type === "meta") {
     setMeta((await getMeta(id)) ?? meta);
     void nameFile();
-    if (meta.movedTo) await render(true);
   } else if (view === "repos" && e.data?.type === "meta") await render(true);
 });
 

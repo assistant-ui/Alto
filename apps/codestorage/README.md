@@ -78,7 +78,7 @@ in 1 MB parts (`backend/sqlfs.ts`), written through isomorphic-git
   were. If you open Repositories yourself, the same error comes with Try again.
   The read queries behind these (each row's last commit, a path's history, activity,
   languages) live on `Repo` and run on the server. A request through Alto carries
-  1 MB at most, so bigger uploads go up in parts. A file from v1 keeps its repository
+  1 MB at most, so bigger uploads go up in parts. A file made signed out keeps its repository
   on this device (IndexedDB, `src/store.ts`, only a cache: Safari wipes it at
   every quit). When it is opened signed in, Alto moves the file to the person's host
   under the same id. If they own it and the file there is empty, the app
@@ -88,7 +88,7 @@ in 1 MB parts (`backend/sqlfs.ts`), written through isomorphic-git
   this device. A move that fails keeps
   it here and reports `move-to-server-failed` with only the step that failed
   (`send`, `read-back`, `mismatch-branch-count`, `mismatch-commit`,
-  `mismatch-default-branch`, `finish`). The v1 path goes Jan 12, 2027.
+  `mismatch-default-branch`, `finish`).
 - Install: `https://appos.assistant-ui.workers.dev/?install=/apps/codestorage/codestorage.wbn`.
   Release: `pnpm app publish codestorage` has Mint sign the next build with
   the key it holds for the app and uploads it to the App Store.

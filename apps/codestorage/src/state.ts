@@ -73,7 +73,7 @@ export const setStarted = (next: typeof started) => void (started = next);
 export const setOpenFailed = (next: typeof openFailed) => void (openFailed = next);
 export const setAsking = (next: typeof asking) => void (asking = next);
 
-const snapshot = () => ({ status, naming, view, page, bar, started, openFailed, asking, someones, name: meta?.name ?? "", branches: branchNames.length, moved: !!meta?.movedTo });
+const snapshot = () => ({ status, naming, view, page, bar, started, openFailed, asking, someones, name: meta?.name ?? "", branches: branchNames.length });
 export let shown = snapshot();
 const redraws = new Set<() => void>();
 export function redraw() {

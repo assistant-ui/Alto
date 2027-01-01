@@ -90,12 +90,10 @@ async function start() {
     // Only into the person's own, empty repository, never one shared with them. The copy here goes once the server's
     // reads back whole, so a move cut short runs again on the next open.
     if (!Object.keys(refs.branches).length && worker.roles.includes("owner")) {
-      if (had && !had.movedTo && (await hasRepo(id))) await adopt();
+      if (had && (await hasRepo(id))) await adopt();
     }
   } else {
-    // v1, a repository on this device. Remove this path on Jan 12, 2027 (fs.ts, store.ts's git and moves,
-    // adopt, move.ts, the Moved screen, Repo's bundle and pack code): until then, each one moves itself to the server
-    // the first time it is opened (below).
+    // Made signed out: a repository on this device, which moves to the server the first time it is opened signed in (above).
     if (!had) await putMeta(meta);
     local = await Repo.open(await openFs(id));
     repo = local;
