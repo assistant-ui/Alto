@@ -37,9 +37,12 @@
   font-weight: 400;
 }
 
-/* The sidebar's rows: unread in ink and 500, the rest in second ink. */
+/* The sidebar's rows: unread in ink and 500, the rest in second ink. The space between two is the lower one's, so a channel let go there lands there. */
+.channel-row {
+  position: relative;
+}
 .channel-row + .channel-row {
-  margin-top: 2px;
+  padding-top: 2px;
 }
 .channel-name {
   display: inline-flex;
@@ -63,13 +66,22 @@
   color: var(--ink);
   font-weight: 500;
 }
-/* Where a dragged channel goes: above the row it is over. */
-.channel-row[data-over] {
-  box-shadow: inset 0 2px 0 var(--navy);
-  border-radius: 2px;
+/* Where a dragged channel goes: above or below the row it is over, in the space between two. Over the row's button, as the open one's is filled. */
+.channel-row[data-over]::after {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto;
+  height: 2px;
+  border-radius: 1px;
+  background: var(--navy);
+  pointer-events: none;
 }
-.channel-row[data-over="below"] {
-  box-shadow: inset 0 -2px 0 var(--navy);
+.channel-row[data-over="below"]::after {
+  inset: auto 0 -2px;
+}
+/* A category cuts off what is under its last row. */
+.channel-row[data-over="below"]:last-child::after {
+  bottom: 0;
 }
 .channel-top:not(:empty) {
   margin-bottom: 16px;
