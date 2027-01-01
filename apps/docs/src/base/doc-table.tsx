@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import { carried } from 'alto-ui/lay';
 import { movedCell } from 'alto-ui/lay-blocks';
-import { actedRows, useTableIds } from 'alto-ui/table-ids';
+import { actedRows, useTableIds, type TableIds } from 'alto-ui/table-ids';
 import { DropdownItem, DropdownMenu } from './dropdown-menu';
 import { Icon, type IconName } from './icon';
 import { MenuSeparator } from './menu';
@@ -67,7 +67,12 @@ const COLUMN_MENU: readonly { action: DocTableAction; label: string; icon: IconN
   { action: 'column-move-right', label: 'Move column right', icon: 'arrow-right-02' },
 ];
 
+/** The ids of every table drawn so far, by its id: one that Undo or Redo brings back goes on with them. */
+const known = new Map<string, TableIds>();
+
 export interface DocTableProps {
+  /** Names it among the page's tables. */
+  id: string;
   /** The cells, row by row, as plain text. Pass it with onChange to own them yourself. */
   value?: string[][];
   /** The cells at first, when uncontrolled. Default: a 3 by 3 grid of empty cells. */
@@ -104,7 +109,7 @@ function heldCell(root: HTMLElement | null) {
 /** The table block of a document: hairlines, a muted header row, and cells edited in place as plain text. The row
     under the pointer or caret shows a handle at its start and the column one at its top; each opens a menu to insert,
     move or delete. Bars along the bottom and the end add a row or a column. The menus are Base's DropdownMenu. */
-export function DocTable({ value, defaultValue = EMPTY, onChange, header = true, readOnly, showAdd = true, label = 'Table', className }: DocTableProps) {
+export function DocTable({ id, value, defaultValue = EMPTY, onChange, header = true, readOnly, showAdd = true, label = 'Table', className }: DocTableProps) {
   const [raw, setRows] = useControlled(value, defaultValue, onChange);
   const rows = normalizeDocRows(raw);
   const width = rows[0].length;
@@ -113,7 +118,8 @@ export function DocTable({ value, defaultValue = EMPTY, onChange, header = true,
 
   const setCell = (r: number, c: number, text: string) => setRows(rows.map((row, i) => (i === r ? row.map((cell, j) => (j === c ? text : cell)) : row)));
   /* Each row and column has an id for as long as it is there, so a cell keeps its element, and with it its Undo, wherever it goes. */
-  const { ids, local } = useTableIds(rows);
+  const { ids, local } = useTableIds(rows, known.get(id));
+  known.set(id, ids);
   const run = (action: DocTableAction, index: number) => {
     setRows(actedRows(ids, index, (grid) => applyDocTableAction(grid, action, index)));
   };
@@ -189,7 +195,7 @@ export function DocTable({ value, defaultValue = EMPTY, onChange, header = true,
                     <td key={ids.now.columns[c]} role={heading ? 'columnheader' : undefined} className={cx('os-doc-table-cell', heading && 'is-header')} onPointerEnter={() => setAt({ r, c })} onFocus={() => setAt({ r, c })}>
                       {!readOnly && r === 0 ? handle('column', c) : null}
                       {!readOnly && c === 0 ? handle('row', r) : null}
-                      <DocEditable className="os-doc-table-text" value={cell} readOnly={readOnly} label={`Row ${r + 1}, column ${c + 1}`} onChange={(text) => setCell(r, c, text)} />
+                      <DocEditable name={`$${ids.now.rows[r]} ${ids.now.columns[c]}`} className="os-doc-table-text" value={cell} readOnly={readOnly} label={`Row ${r + 1}, column ${c + 1}`} onChange={(text) => setCell(r, c, text)} />
                     </td>
                   );
                 })}

@@ -49,14 +49,13 @@ unchecked to-do. The first keeps its checked state, and the caret goes to the st
 In a code block, press Enter to start a new line or replace selected text with a line break.
 Blank lines stay in the file, including those at the end of the block.
 
-After deleting a block, table row or column from its menu, press Cmd+Z or Ctrl+Z to put it back.
-This also works when you remove an empty paragraph with Backspace.
-Undo restores consecutive deletions one at a time, most recent first, until you make another edit or reload.
-Edits by others in the remaining cells stay. If the table is gone or Docs can no longer tell which cells
-go where, Undo leaves the document alone.
+Cmd+Z or Ctrl+Z takes back what you did last, one step at a time until you reload: typing in any field, and deleting,
+moving, ticking or restyling a block, changing its kind, pasting a list, or deleting a table row or column.
+Press Shift too to do it again. Undo passes over a line split or added with Enter, a block added or duplicated from the
+menu, and a row or column added or moved.
 
-Cmd+Z or Ctrl+Z also takes back moving a block, ticking a to-do, or changing a block's kind or style. If somebody
-changed that since, it stays as they left it.
+Edits by others stay. If somebody changed the same kind, tick, style or place since, or Docs can no longer tell which
+cells go where, Undo leaves the document alone.
 
 Limits: the editor is Base's
 light stand-in, so marks are on a whole block, and there are no links or nested lists yet. A document

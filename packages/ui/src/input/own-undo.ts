@@ -4,6 +4,7 @@
 // What starts an Undo differs between Chromium, Safari and Firefox: a change here is tried in all three.
 // What a page types into a field for its person (Tab in code) must send an input event, or it counts as somebody else's change.
 // The steps are the page's, as the browser's are: after the last one in a field, Undo goes on in the field before.
+// A page with changes that aren't typing, such as a block deleted, puts them among these (pageStep).
 import { hunksOf } from "../text/line-hunks";
 import { stretch, wordsOf } from "../text/rebase";
 import { composing, MAC, shortcutKey } from "./keys";
@@ -89,11 +90,13 @@ function typed(was: string, now: string, caret: number): Hunk {
   return apply([there], was) === now ? there : h;
 }
 
-/** How a kind of field is read and written. `caret`: its end, in the text. */
-export type Words<El extends HTMLElement> = { read: (el: El) => string; caret: (el: El) => number; write: (el: El, text: string, caret: number) => void; editable: (el: El) => boolean };
+/** How a kind of field is read and written. `caret`: its end, in the text. `again`: the element drawn in place of one that went, if its steps go on there. */
+export type Words<El extends HTMLElement> = { read: (el: El) => string; caret: (el: El) => number; write: (el: El, text: string, caret: number) => void; editable: (el: El) => boolean; again?: (el: El) => HTMLElement | null };
 
+/** Takes a page's own change back, and answers what does it again, if anything does. False: not now, so the step stays. */
+export type Take = () => Take | false | void;
 /** What one press takes back or does again. A run of typing is one, a change for each key. */
-type Step = { field: Field; edits: Edit[] };
+type Step = { field?: Field; edits: Edit[]; take?: Take };
 /** The most steps kept, as in a browser. */
 const MOST = 1000;
 const undos: Step[] = [];
@@ -103,6 +106,10 @@ let run: { field: Field; kind: string; at: number; composed: boolean } | undefin
 const fields = new WeakMap<EventTarget, Field>();
 /** This page writes a step into a field. */
 let writing = false;
+/** What was written in, the last one last: also what has an Undo of its own, such as the page in Pages. */
+let written: HTMLElement[] = [];
+/** The page has steps of its own. */
+let paged = false;
 
 class Field<El extends HTMLElement = any> {
   /** What it said when it was last looked at. */
@@ -119,6 +126,12 @@ class Field<El extends HTMLElement = any> {
   move(el: El) {
     this.el = el;
     fields.set(el, this);
+  }
+
+  /** Goes on in the element drawn in place of its own, if that went. */
+  seek() {
+    const el = this.el.isConnected ? null : this.words.again?.(this.el);
+    if (el) this.move(el as El);
   }
 
   /** Its steps go: its person gave up what they typed. */
@@ -200,11 +213,20 @@ class Field<El extends HTMLElement = any> {
 /** One Undo, or Redo. Whether there was a step for it. */
 function press(back: boolean): boolean {
   const [from, to] = back ? [undos, redos] : [redos, undos];
-  while (from.length && !from.at(-1)!.field.el.isConnected) from.pop();
+  for (const step of from) step.field?.seek();
+  while (from.at(-1)?.field?.el.isConnected === false) from.pop();
   // Not in a field out of sight, such as another tab's: its steps wait there.
-  const at = from.findLastIndex(({ field: { el } }) => el.isConnected && el.getClientRects().length);
+  const at = from.findLastIndex(({ field }) => !field || (field.el.isConnected && field.el.getClientRects().length));
   const step = from[at];
-  if (!step || !step.field.words.editable(step.field.el)) return false;
+  if (step?.take) {
+    const again = step.take();
+    if (again === false) return false;
+    from.splice(at, 1);
+    run = undefined;
+    if (again) to.push({ edits: [], take: again });
+    return true;
+  }
+  if (!step?.field || !step.field.words.editable(step.field.el)) return false;
   from.splice(at, 1);
   run = undefined;
   const { field } = step;
@@ -219,8 +241,8 @@ function press(back: boolean): boolean {
     if (other.length) (undone.unshift(other), (caret = other.at(-1)!.to));
   }
   to.push({ field, edits: undone });
-  // Somebody else has taken all of it out already.
-  if (text === was) return true;
+  // Somebody else has taken all of it out already. Or a step of the page's own did, such as a menu pick of the "/…" typed for it: no press is for that.
+  if (text === was) return !paged || press(back);
   field.text = text;
   writing = true;
   try {
@@ -245,8 +267,6 @@ function listen() {
     },
     true,
   );
-  /** What was written in, the last one last: also what has an Undo of its own, such as the page in Pages. */
-  let written: HTMLElement[] = [];
   const write = ({ target }: Event) => {
     const el = target as HTMLElement;
     // Only what holds text: a checkbox, a slider and a select send input events too.
@@ -260,7 +280,7 @@ function listen() {
     const el = e.target as HTMLElement;
     const here = fields.has(el);
     // With the focus in no field it goes on in the last one: Firefox starts no Undo of its own there. Another field has its own.
-    if (!here && (el.isContentEditable || el.matches?.("input, textarea"))) return;
+    if (!here && (el.isContentEditable || el.matches?.("input, textarea")) && !(paged && el.matches("[type=checkbox]"))) return;
     const back = pressed === "z" && !e.shiftKey;
     const last = written.findLast((one) => one.getClientRects().length);
     if (!here && last && !fields.has(last)) {
@@ -319,11 +339,23 @@ let listens = false;
 export function ownUndo<El extends HTMLElement>(el: El, words: Words<El>): Field<El> {
   if (!listens) listen();
   listens = true;
+  if (!fields.has(el)) for (const { field } of [...undos, ...redos]) field?.seek();
   const field = fields.get(el);
   field?.heard();
   // What is typed after the caret left and came back is a step of its own.
   run = undefined;
   return field ?? new Field(el, words);
+}
+
+/** A change the page made that is no typing, the last thing done: Undo takes it back in its turn. */
+export function pageStep(take: Take) {
+  if (!listens) listen();
+  listens = paged = true;
+  undos.push({ edits: [], take });
+  if (undos.length > MOST) undos.shift();
+  redos.length = 0;
+  run = undefined;
+  written = [];
 }
 
 type Box = HTMLInputElement | HTMLTextAreaElement;

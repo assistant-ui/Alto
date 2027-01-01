@@ -204,6 +204,10 @@ ${`${ROW}                    {menu}\n${ROW_END}`.replace(/^ {14}/gm, "")}});
     ["onDelete={() => remove(index)}", "onDelete={() => latest.current.remove(index)}"],
     ["=> update(block.id, { rows })}", "=> latest.current.update(block.id, { rows })}"],
     ["=> update(block.id, { checked:", "=> latest.current.update(block.id, { checked:"],
+    // A block that Undo or Redo brings back is another element: its name lets its typing's Undo go on there.
+    ["      as={TAGS[block.type as keyof typeof TAGS]}\n", "      as={TAGS[block.type as keyof typeof TAGS]}\n      name={block.id}\n"],
+    ["<DocTable value=", "<DocTable id={block.id} value="],
+    ['              as="h1"\n', '              as="h1"\n              name="$title"\n'],
   ],
   "DocTopBar.tsx": [
     KEYS,
@@ -220,14 +224,15 @@ ${`${ROW}                    {menu}\n${ROW_END}`.replace(/^ {14}/gm, "")}});
 `import { useLayoutEffect, useRef, useState } from 'react';
 import { carried } from 'alto-ui/lay';
 import { movedCell } from 'alto-ui/lay-blocks';
-import { actedRows, useTableIds } from 'alto-ui/table-ids';
+import { actedRows, useTableIds, type TableIds } from 'alto-ui/table-ids';
 `,
     ],
     [
 `  const run = (action: DocTableAction, index: number) => setRows(applyDocTableAction(rows, action, index));
 `,
 `  /* Each row and column has an id for as long as it is there, so a cell keeps its element, and with it its Undo, wherever it goes. */
-  const { ids, local } = useTableIds(rows);
+  const { ids, local } = useTableIds(rows, known.get(id));
+  known.set(id, ids);
   const run = (action: DocTableAction, index: number) => {
     setRows(actedRows(ids, index, (grid) => applyDocTableAction(grid, action, index)));
   };
@@ -264,6 +269,20 @@ import { actedRows, useTableIds } from 'alto-ui/table-ids';
       `<td key={ids.now.columns[c]} role={heading ? 'columnheader' : undefined} className={cx('os-doc-table-cell', heading && 'is-header')}`,
     ],
     ["</Cell>", "</td>"],
+    // A table that Undo or Redo brings back goes on with its ids, so its cells keep their names, and with them their Undo.
+    [
+`export interface DocTableProps {
+`,
+`/** The ids of every table drawn so far, by its id: one that Undo or Redo brings back goes on with them. */
+const known = new Map<string, TableIds>();
+
+export interface DocTableProps {
+  /** Names it among the page's tables. */
+  id: string;
+`,
+    ],
+    ["DocTable({ value, defaultValue", "DocTable({ id, value, defaultValue"],
+    ['<DocEditable className="os-doc-table-text"', '<DocEditable name={`$${ids.now.rows[r]} ${ids.now.columns[c]}`} className="os-doc-table-text"'],
     [
 `<div className={cx('os-doc-table', readOnly && 'is-readonly', className)} onPointerLeave`,
 `<div ref={root} className={cx('os-doc-table', readOnly && 'is-readonly', className)} onPointerLeave`,
@@ -342,6 +361,16 @@ import { ownUndo } from 'alto-ui/own-undo';
 `,
     ],
     ["return createElement(as, {", "return createElement(now, {"],
+    [
+`  label?: string;
+`,
+`  label?: string;
+  /** Names it among the page's fields, so its Undo goes on in the element drawn in its place. */
+  name?: string;
+`,
+    ],
+    ["readOnly, label, className,", "readOnly, label, name, className,"],
+    ["    'aria-placeholder': placeholder,\n", "    'aria-placeholder': placeholder,\n    'data-name': name,\n"],
     ["onInput: (event: { currentTarget: HTMLElement }) => {", "onInput: (event: { currentTarget: HTMLElement; nativeEvent: InputEvent }) => {"],
     ["const text = el.textContent ?? '';", "const text = wordsIn(el);"],
     [
@@ -396,6 +425,7 @@ const WORDS = {
   read: wordsIn,
   caret: (el: HTMLElement) => caretIn(el)?.[1] ?? wordsIn(el).length,
   editable: (el: HTMLElement) => el.isContentEditable,
+  again: (el: HTMLElement) => (el.dataset.name ? document.querySelector<HTMLElement>(\`[data-name="\${el.dataset.name}"]\`) : null),
   write(el: HTMLElement, text: string, caret: number) {
     putWords(el, text);
     window.getSelection()?.collapse(el.firstChild ?? el, el.firstChild ? caret : 0);

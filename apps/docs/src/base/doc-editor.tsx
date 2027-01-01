@@ -149,6 +149,7 @@ const DocRow = memo(function DocRow({ block, index, last, only, number, readOnly
   const text = isText(block.type) ? (
     <DocEditable
       as={TAGS[block.type as keyof typeof TAGS]}
+      name={block.id}
       className={cx('os-doc-editor-text', ...marks)}
       value={block.text ?? ''}
       placeholder={PLACEHOLDERS[block.type]}
@@ -181,7 +182,7 @@ const DocRow = memo(function DocRow({ block, index, last, only, number, readOnly
         />
       )}
       {block.type === 'divider' ? <hr className="os-doc-editor-rule" /> : null}
-      {block.type === 'table' ? <DocTable value={block.rows ?? []} readOnly={readOnly} onChange={(rows) => latest.current.update(block.id, { rows })} /> : null}
+      {block.type === 'table' ? <DocTable id={block.id} value={block.rows ?? []} readOnly={readOnly} onChange={(rows) => latest.current.update(block.id, { rows })} /> : null}
       {block.type === 'check' ? (
         <input
           type="checkbox"
@@ -402,6 +403,7 @@ export function DocEditor({ value, defaultValue = START, onChange, title, defaul
             {icon != null ? <div className="os-doc-page-icon">{icon}</div> : null}
             <DocEditable
               as="h1"
+              name="$title"
               className="os-doc-page-title"
               value={heading}
               placeholder={titlePlaceholder}
