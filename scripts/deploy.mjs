@@ -199,7 +199,7 @@ if (step === "build") {
     ["dashboard build", "pnpm", ["dashboard:build:shell"]],
     ["explore build", "pnpm", ["explore:build", "--outDir", explore]],
     ["sandbox build", "pnpm", ["sandbox:build"]],
-    // What the three Workers are built from, in any folder; an error in an app alone stops no deploy. The CLI's pack checks its own.
+    // What the three Workers are built from, in any folder; an error in an app, a build script or the dev server alone stops no deploy. The CLI's pack checks its own.
     ["types check", "tsc", ["--noEmit", "-p", "tsconfig.deploy.json"]],
     // The app backends' modules, which live in strings no build reads, load in workerd (check-runtime.mjs).
     ["runtime check", "node", ["--no-warnings", "scripts/check-runtime.mjs"]],
