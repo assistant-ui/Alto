@@ -195,8 +195,10 @@ const asTable = (rows: string[][]) => {
 /** The page's copy of a command's change, made the moment it's sent, by the host's own rules (sheet.ts). */
 function optimistic(draft: State, command: Statewire.Command<Commands>) {
   if (command.method === "setWidth") {
-    const [column, width] = command.params;
-    if (Number.isFinite(width)) draft.widths[String(column).toUpperCase()] = Math.round(clamp(width, MIN_WIDTH, MAX_WIDTH));
+    const [column, width, expected] = command.params;
+    const name = String(column).toUpperCase();
+    if (expected !== undefined && expected !== (draft.widths[name] ?? DEFAULT_WIDTH)) return;
+    if (Number.isFinite(width)) draft.widths[name] = Math.round(clamp(width, MIN_WIDTH, MAX_WIDTH));
     return;
   }
   // Only changes of cells are shown before the file answers, by the same plan as the host makes (sheet.ts). Rows move
@@ -1255,7 +1257,8 @@ function Sheet({ worker }: { worker: LiveWorker }) {
       handle.removeEventListener("pointerup", onUp);
       handle.removeEventListener("pointercancel", onUp);
       const w = widthAt(ev);
-      if (ev.type === "pointerup" && w !== from) track(commands.setWidth(colName(c), w).then((): Step => ({ kind: "width", column: colName(c), before: from, after: w })));
+      // The step's `before` is the file's to say: somebody else's width may have arrived during the drag.
+      if (ev.type === "pointerup" && w !== from) track(commands.setWidth(colName(c), w).then(({ was }): Step => ({ kind: "width", column: colName(c), before: was ?? from, after: w })));
       setResizing(undefined);
     };
     handle.addEventListener("pointermove", onMove);

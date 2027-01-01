@@ -41,6 +41,7 @@ import {
   colName,
   deletedRows,
   deletingRows,
+  DEFAULT_WIDTH,
   currencies,
   display,
   evaluate,
@@ -112,7 +113,11 @@ export type Commands = {
   deleteRows(row: number, count: number | undefined, seen: number, ifEmpty?: boolean, expected?: Cells, mend?: Mend): { changed: number; moves: number; row: number; gone: Cells; mend: Mend };
   /** Restores the rows deleted at move `seen` and answers their cells and `mend` as restored, with any references that moved, for redo. */
   restoreRows(row: number, count: number, gone: Cells, mend: Mend, seen: number): { changed: number; moves: number; row: number; rows: Cells; mend: Mend };
-  setWidth(column: string, width: number): { width: number };
+  /**
+   * With `expected` (a width undone or redone), refused unless the column is still that wide. Answers the new width, and
+   * the one it replaced (`was`, absent from a file's older LiveWorker).
+   */
+  setWidth(column: string, width: number, expected?: number): { width: number; was?: number };
 };
 
 /** The most cells one read answers: past them, it answers whole rows up to there and where to read on (`next`). */
@@ -417,15 +422,17 @@ const SheetsHost = resource((file: SheetsFile) => {
       const changed = commit(this, plan);
       return { changed, moves: state.moves.n, row: plan.at + 1, rows: copied(inRows(state.cells, plan.at, plan.at + plan.count - 1)), mend: plan.mend };
     },
-    setWidth(column: string, width: number) {
+    setWidth(column: string, width: number, expected?: number) {
       mustWrite(this);
       const col = typeof column === "string" && /^[A-Za-z]{1,3}$/.test(column) ? colIndex(column) : -1;
       if (col < 0 || col >= MAX_COLS) reject(`\`column\` is a column from A to ${colName(MAX_COLS - 1)}, not ${JSON.stringify(column)}.`, "invalid");
       if (!Number.isFinite(width)) reject("`width` is a number of pixels.", "invalid");
       const w = Math.round(Math.min(MAX_WIDTH, Math.max(MIN_WIDTH, width)));
-      file.sheet.setWidth(colName(col), w);
-      state.widths[colName(col)] = w;
-      return { width: w };
+      const name = colName(col), was = state.widths[name] ?? DEFAULT_WIDTH;
+      if (expected !== undefined && expected !== was) reject(`Column ${name} was resized since.`, "changed");
+      file.sheet.setWidth(name, w);
+      state.widths[name] = w;
+      return { width: w, was };
     },
   }));
 
