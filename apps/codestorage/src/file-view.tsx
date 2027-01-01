@@ -88,7 +88,8 @@ export function Editor({
       onKeyDown={(e) => {
         if ((e.metaKey || e.ctrlKey) && shortcutKey(e) === "s") {
           e.preventDefault();
-          void onDone(e.currentTarget.value);
+          // Held, it is one save: each repeat would read the file again, and give up the save before it.
+          if (!e.repeat) void onDone(e.currentTarget.value);
         } else codeKey(e, name);
       }}
     />
