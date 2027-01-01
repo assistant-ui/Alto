@@ -22,6 +22,7 @@ import type { Session } from "../backend/src/store";
 import { SessionPage } from "./viewer";
 import { ago } from "alto-ui/ago";
 import { errorText } from "alto-ui/error-text";
+import { Notice } from "alto-ui/kit/notice";
 import { ErrorLine } from "alto-ui/kit/error-line";
 import { Waiting } from "alto-ui/live";
 import { useMinute } from "alto-ui/use-minute";
@@ -180,12 +181,11 @@ function Sessions({ state, worker }: { state: State; worker: LiveWorker }) {
  */
 function Import({ worker }: { worker: LiveWorker }) {
   const login = useCliLogin(worker, "tracelake");
-  const line = login && login.line;
-  if (line === undefined) return null;
+  if (login === undefined) return null;
   return (
     <section aria-label="Import from your machine" className="flex flex-col gap-2 text-meta">
       <p>Import a machine's Claude Code and Antigravity sessions: in a terminal there (Node 22.18 or newer), run</p>
-      {line ? <CommandLine line={line} /> : <p className="text-muted-foreground">This file has no address on its host yet, so the command can't name it.</p>}
+      {login?.failed !== undefined ? <Notice tone="problem" title="Couldn't read this file's address" action={login.retry && { label: "Try again", run: login.retry }}>{login.failed}</Notice> : login ? <CommandLine line={login.line} /> : <p className="text-muted-foreground">This file has no address on its host yet, so the command can't name it.</p>}
       <p className="text-muted-foreground">
         It installs <code className="font-mono">tracelake</code> in ~/.local/bin and signs it in to this file only: open the link it prints and approve. Then run{" "}
         <code className="font-mono">tracelake import</code> whenever you like; it sends only what's new.

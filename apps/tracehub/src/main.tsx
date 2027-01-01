@@ -78,15 +78,17 @@ const when = (at: string) => shortDayTime(Date.parse(at));
 const nameOf = (people: Person[], id: string) => people.find((p) => p.id === id)?.name ?? "Someone";
 const size = (bytes: number) => (bytes < 1024 * 1024 ? `${Math.ceil(bytes / 1024)} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`);
 
-function Connect({ line }: { line?: string | null }) {
-  if (line === undefined) return null;
+function Connect({ login }: { login: ReturnType<typeof useCliLogin> }) {
+  if (login === undefined) return null;
   return (
     <div className={`${PANEL} my-4 text-meta`}>
       <p className="mb-2 font-medium text-body">Upload traces here from the tracehub CLI</p>
-      {line ? (
+      {login?.failed !== undefined ? (
+        <Notice tone="problem" title="Couldn't read this file's address" action={login.retry && { label: "Try again", run: login.retry }}>{login.failed}</Notice>
+      ) : login ? (
         <>
           <p className="mb-2">In a terminal (Node 22.13 or newer), run</p>
-          <CommandLine line={line} />
+          <CommandLine line={login.line} />
           <p className="mt-2">
             It installs tracehub in ~/.local/bin and sets it up for this file: sign in to GitHub, allow the CLI in the browser, and install its Git hooks. Your next push uploads the traces of its commits here.{" "}
             <code className="font-mono">tracehub upgrade</code> updates it from this app.
@@ -100,7 +102,7 @@ function Connect({ line }: { line?: string | null }) {
   );
 }
 
-function Repos({ host, line }: { host: HostSummary; line?: string | null }) {
+function Repos({ host, login }: { host: HostSummary; login: ReturnType<typeof useCliLogin> }) {
   return (
     <>
       {host.repos.map((r) => (
@@ -116,7 +118,7 @@ function Repos({ host, line }: { host: HostSummary; line?: string | null }) {
       ))}
       {!host.repos.length && <p className={`pt-6 ${MUTED}`}>No traces here yet.</p>}
       {host.isOwner && host.repos.length > 0 && <p className={`pt-3 text-meta ${MUTED}`}>Sizes are what each repository takes of this file. When it's full, uploads stop: open a repository to delete its traces.</p>}
-      <Connect line={line} />
+      <Connect login={login} />
     </>
   );
 }
@@ -310,7 +312,6 @@ function Host({ worker }: { worker: LiveWorker }) {
   const { owner, repo, trace } = place();
   const [host, setHost] = useState<HostSummary>();
   const login = useCliLogin(worker, "tracehub", ["setup", "--host"]);
-  const line = login && login.line;
   const [problem, setProblem] = useState<string>();
   const [tries, setTries] = useState(0);
   useEffect(() => onPageBack(() => setTries((n) => n + 1)), []);
@@ -367,7 +368,7 @@ function Host({ worker }: { worker: LiveWorker }) {
           {owner && repo ? <Traces key={`${owner}/${repo}`} worker={worker} host={host} owner={owner} repo={repo} /> : (
             <>
               {problem && <ErrorLine className="py-2.5">Couldn't update this list. {problem}</ErrorLine>}
-              <Repos host={host} line={line} />
+              <Repos host={host} login={login} />
             </>
           )}
         </main>
