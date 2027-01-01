@@ -418,14 +418,30 @@ export async function commit(at: string, typed?: { name: HTMLInputElement; email
       skip = !moved.size;
     }
     if (going !== at) return say(`Not committed: you went to ${going} meanwhile.`);
-    if (moved.size) {
+    const stop = async () => {
       for (const [p, oid] of moved) bases.set(p, oid);
       draftSoon();
       showAt(at, tip);
       say(`${named([...moved.keys()])} changed on ${at} since your edit. Commit again to keep your version.`, 0);
-      return void (await render());
+      await render();
+    };
+    if (moved.size) return void (await stop());
+    const whole = { branch: at, message: said, author, changes: staged, expect: tip ?? null };
+    // Somebody committed while the files went up: on theirs, unless a path of these changed there, or all of them are as they are here.
+    const again = async () => {
+      tip = await server!.headNow(at);
+      if (!tip) throw new Error(`Not committed: ${at} was deleted.`);
+      moved = await movedUnder(tip, staged, on);
+      skip = !moved.size && [...blobs].every(([p, blob]) => on.get(p) === blob);
+      return moved.size || skip ? undefined : tip;
+    };
+    let oid: string | undefined;
+    try {
+      if (!skip) oid = await (server ? server.commit({ ...whole, again }) : local!.commit(whole));
+    } catch (e) {
+      if (moved.size) return void (await stop());
+      if (!skip) throw e;
     }
-    const oid = skip ? undefined : await repo.commit({ branch: at, message: said, author, changes: staged, expect: tip ?? null });
     // Only for who pressed it: somebody else may be there by now.
     if (own.who() === by) own.keep(AUTHOR_KEY, author);
     setEditingAuthor(false);

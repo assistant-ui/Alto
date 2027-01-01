@@ -150,7 +150,7 @@ export class Repo extends DurableObject<Env> {
       try {
         return await this.#api(request, url, path.slice(4), caller as Caller & { user: string });
       } catch (e) {
-        if (e instanceof MovedError) return error(409, "moved", e.message);
+        if (e instanceof MovedError) return json({ error: "moved", message: e.message, branch: e.branch }, 409);
         if (e instanceof RefClash) return error(409, "ref-clash", e.message);
         if (e instanceof StoreFull) return error(507, "full", e.message);
         if (e instanceof BodyTooLarge || e instanceof TooBigToRead) return error(413, "too-big", e.message);

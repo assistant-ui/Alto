@@ -64,6 +64,9 @@ export interface DraftSaved {
 /** The most bytes of files in one call: Alto carries 1 MB in all. */
 const DRAFT_CALL = 800 * 1024;
 
+/** How often a commit is sent where the branch moves each time. */
+const COMMIT_TRIES = 5;
+
 export class ServerRepo {
   private refsNow?: Promise<Refs>;
   /** Answers about one commit, which never change. */
@@ -75,8 +78,8 @@ export class ServerRepo {
   private async res(path: string, init: RequestInit = {}, missing = false): Promise<Response> {
     const res = await this.worker.fetch(`api${path}`, init);
     if (res.ok || (missing && res.status === 404)) return res;
-    const err = (await res.json().catch(() => null)) as { error?: string; message?: string } | null;
-    if (err?.error === "moved") throw new MovedError(err.message ?? "");
+    const err = (await res.json().catch(() => null)) as { error?: string; message?: string; branch?: string } | null;
+    if (err?.error === "moved") throw new MovedError(err.branch ?? "The branch");
     throw new CloudError(err?.error ?? "error", err?.message ?? `The repository answered ${res.status}.`, res.status);
   }
 
@@ -243,8 +246,11 @@ export class ServerRepo {
     return (await this.json<{ oids: string[] }>("/blobs/batch", { method: "POST", body: frameFiles(data) as Uint8Array<ArrayBuffer> })).oids;
   }
 
-  /** Uploads the changed files, then commits them on `expect`, the head the page checked them against (a branch that moved since: MovedError). */
-  async commit({ branch, message, author, changes, expect }: { branch: string; message: string; author: Author; changes: Changes; expect: string | null }): Promise<string> {
+  /**
+   * Uploads the changed files, then commits them on `expect`, the head the page checked them against. Where the branch moved
+   * since, `again` checks them against the head it has now and answers that, and they go on it; undefined: they don't (MovedError).
+   */
+  async commit({ branch, message, author, changes, expect, again }: { branch: string; message: string; author: Author; changes: Changes; expect: string | null; again: () => Promise<string | undefined> }): Promise<string> {
     // With no prototype: a file may be named __proto__.
     const files: Record<string, string | null> = Object.create(null);
     const small: { path: string; data: Uint8Array; byteLength: number }[] = [];
@@ -262,8 +268,19 @@ export class ServerRepo {
       }
     };
     await Promise.all(Array.from({ length: UPLOADS_AT_ONCE }, send));
-    const { oid } = await this.post<{ oid: string }>("/commit", { branch, expect, message, author, changes: files, timezoneOffset: new Date().getTimezoneOffset() }).finally(() => this.reset());
-    return oid;
+    try {
+      for (let on = expect, tries = 1; ; tries++) {
+        try {
+          return (await this.post<{ oid: string }>("/commit", { branch, expect: on, message, author, changes: files, timezoneOffset: new Date().getTimezoneOffset() })).oid;
+        } catch (e) {
+          const now = e instanceof MovedError && tries < COMMIT_TRIES ? await again() : undefined;
+          if (!now) throw e;
+          on = now;
+        }
+      }
+    } finally {
+      this.reset();
+    }
   }
 
   async exportBundle(): Promise<Uint8Array | undefined> {
