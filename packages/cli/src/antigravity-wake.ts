@@ -33,7 +33,7 @@ import { connectStart } from "./connect.ts";
 import { AntigravityError, LAUNCH_PROMPT, LISTEN_COMMAND, QUOTE_TEXT, antigravityHearing, findAgy } from "./antigravity.ts";
 import { hook } from "./hooks.ts";
 import { triageClient } from "./triage.ts";
-import { joinedOf } from "./join.ts";
+import { leftAlone } from "./join.ts";
 import { streamAlive } from "./listening.ts";
 import { goodbyeLaunch } from "./presence.ts";
 import { stream } from "./stream.ts";
@@ -157,6 +157,11 @@ export async function runListen(options: ListenOptions): Promise<number> {
     );
   };
 
+  // As its hooks (join.ts): it follows nothing.
+  if (leftAlone(env)) {
+    options.out(`${LISTEN_COMMAND}: this conversation only acts under the name ${env.BOARD_AGENT}, whose own session hears the inboxes. Nothing to do.`);
+    return 0;
+  }
   let state = sessionState(session);
   if (state && !state.leftAt && streamAlive([state.agent, session])) {
     options.out(`${LISTEN_COMMAND}: one runs for this conversation already (${state.name}); it brings the inbox's events. Nothing to do.`);
@@ -168,12 +173,6 @@ export async function runListen(options: ListenOptions): Promise<number> {
     state = sessionState(session);
     if (!state) throw new Usage(`This conversation ${NOT_REGISTERED}`);
     if (start.stdout) send(start.stdout, "the inbox's guide");
-  }
-  // On the inbox by itself once, and its reason is gone (join.ts, AUI-767): as its hooks, it follows nothing.
-  const joined = () => !!joinedOf(session, env);
-  if (!joined()) {
-    options.out(`${LISTEN_COMMAND}: this conversation is out of the inbox: its join has ended, so there is nothing to follow. Only its owner puts it back in (they can run ${cmd("connect")}).`);
-    return 0;
   }
 
   const stop = new AbortController();
@@ -194,7 +193,7 @@ export async function runListen(options: ListenOptions): Promise<number> {
   const identity = { agent: state.agent, session };
   const triage = triageClient("quiet", identity);
   // What waits on the agent was in its start (wake "mcp" lists it), so the stream brings only what comes next.
-  const running = stream(attached("quiet", identity), { signal: stop.signal, identity, joined, ...(triage && { triage }), write: eventsInto(EVENTS_LEAD, send) }).catch((error: unknown) => {
+  const running = stream(attached("quiet", identity), { signal: stop.signal, identity, ...(triage && { triage }), write: eventsInto(EVENTS_LEAD, send) }).catch((error: unknown) => {
     say(`the inbox's events stopped: ${error instanceof Error ? error.message : String(error)}`);
   });
   options.out(`${LISTEN_COMMAND}: ${state.name} (${state.agent}) hears ${attached("quiet", identity).map((b) => b.prefix).join(", ")}; its events go into conversation ${session}.`);
@@ -225,7 +224,7 @@ export async function runAntigravity(options: AntigravityOptions): Promise<numbe
   }
   const cwd = options.cwd ?? process.cwd();
   const extra = options.extra ?? [];
-  // Each conversation it starts joins by itself (join.ts autoJoin) and keeps this launch's id, for its goodbye.
+  // Each conversation it starts follows the inboxes by itself (join.ts) and keeps this launch's id, for its goodbye.
   const launch = randomUUID();
   const childEnv = { ...env, BOARD_LAUNCH: launch, BOARD_CWD: cwd };
   let child: ChildProcess;

@@ -7,8 +7,8 @@
  * - `positions/`: how far each agent has read each inbox's events lane, a file each. The client owns its position.
  * - `opened.json`: which session's stream last started with what already waited on its agent on each inbox (stream.ts).
  * - `sessions/<session>.json`: which agent a harness session is (a session agent is itself; a named agent keeps its id).
- * - `joined/<session>.json`, `plugins/<session>.json`: a session that joined the inbox, and one whose SessionStart ran
- *   the inbox plugin's hooks (join.ts, AUI-489: a session with the plugin is dormant until it joins).
+ * - `joined/<session>.json`, `plugins/<session>.json`: the named agent a session registered as by hand, and a
+ *   session whose SessionStart ran the inbox plugin's hooks (join.ts).
  * - `tokens.json`: cached app tokens (0600, auth.ts).
  * - `hosts.json`: the issuer each host named at its last sign-in (auth.ts).
  * - `update-check.json`, `update-news.json`, `update.lock`: when this CLI last checked its inboxes for a newer one, what

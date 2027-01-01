@@ -20,7 +20,7 @@ import { attached, type Attached } from "./boards.ts";
 import { Refused, type Identity, type OnWait } from "./client.ts";
 import { configDir, dropSessionState, sessionState, updateSessionState, type SessionState } from "./config.ts";
 import { triageClient, type TriageClient } from "./triage.ts";
-import { dropJoined, renameNamed } from "./join.ts";
+import { dropMark, renameNamed } from "./join.ts";
 
 type GoodbyeReason = "exit" | "leave";
 
@@ -61,21 +61,21 @@ export async function leave(onWait: OnWait, session: string | undefined, identit
     updateSessionState(session, (now) => ({ ...(now ?? state), leftAt: Date.now() }));
     await new Promise((r) => setTimeout(r, SETTLE_MS));
   }
-  // It leaves the inbox (AUI-489): dormant again, its resumes too, until it joins again (alto inbox connect).
-  if (session) dropJoined(session);
+  // Resumed, it is a session of its own, not the named agent it registered as.
+  if (session) dropMark(session);
   const took = await goodbye(identity, "leave", boards);
   return { agent, boards: took };
 }
 
 /**
- * A session that joined the inboxes by itself, and whose reason is gone (join.ts joinedOf, AUI-767), leaves them once,
- * at the first hook that finds it dormant (AUI-769): its goodbye (reason `leave`) on each attached inbox, so none keeps
+ * A session that is on the inboxes and was resumed as one left alone (join.ts leftAlone) leaves them once, at its first
+ * hook (AUI-769): its goodbye (reason `leave`) on each attached inbox, so none keeps
  * it as an agent that should hear it, and it goes quiet (`leftAt`). Its owner's workspace is not told: a session agent
  * harness-launcher runs still answers in its session there.
  */
 export async function lapse(session: string, state: SessionState): Promise<void> {
   updateSessionState(session, (now) => ({ ...(now ?? state), leftAt: Date.now() }));
-  dropJoined(session);
+  dropMark(session);
   await goodbye({ agent: state.agent, session }, "leave", undefined, null);
 }
 

@@ -40,7 +40,7 @@ import { stoppedBy } from "./wake.ts";
 import { NOT_NEEDED, connectPrompt, connectStart, durationMs, hearingOf, listening, pausedLine } from "./connect.ts";
 import { claimPluginStream, pluginStreamAlive, streamAlive } from "./listening.ts";
 import { cmd } from "./edition.ts";
-import { joinedOf, markJoined, namedOf, pluginOf, saveNamed } from "./join.ts";
+import { leftAlone, markAs, namedOf, pluginOf, saveNamed } from "./join.ts";
 import { printable, saidLine } from "./printable.ts";
 import { CLI_VERSION, isUpdateRequired, updateLine, waitForUpdate } from "./update.ts";
 import { cliName, selfUpdate, startUpdate } from "./self-update.ts";
@@ -1217,8 +1217,6 @@ async function connect(io: Out, args: Args): Promise<number> {
   const harness = envHarness();
   const antigravity = harness === "antigravity";
   const { wake, already } = hearingOf({ harness, env: process.env, wake: state?.wake, streaming: streamAlive([agent, session]), plugin: pluginOf(session), pluginStream: pluginStreamAlive(session) });
-  // It joins (AUI-489): the plugin's hooks act for it from now on, and its monitor follows the inbox once it runs.
-  markJoined(session, "choice");
   const start = await register(session, state, boardsHere, process.cwd(), harness, { wake, env: process.env, start: (served) => connectStart(served, antigravity ? antigravityHearing(streamAlive([agent, session]), `## Hearing the inbox (from ${cmd("connect")}, the inbox CLI on this machine)`) : listening(harness, already)) });
   if (!start) {
     io.err(`No attached inbox took this session's registration. ${cmd("boards")} lists them; ${cmd("agent")} register says why.`);
@@ -1245,8 +1243,7 @@ async function agentCommand(io: Out, args: Args): Promise<number | void> {
       const agent = await registerAgent(board, { session, name, named: named ?? (previous?.kind === "named" ? previous.agent : undefined), bosun });
       // Registered again after `alto inbox leave`: here again (leftAt goes).
       if (session) updateSessionState(session, (now) => ({ ...(now ?? previous), leftAt: undefined, agent: agent.id, name: agent.name, kind: agent.kind, harness: agent.harness, ...(agent.bosun && { bosun: true }) }));
-      // Registered by hand: it has joined (join.ts), so the plugin's hooks act for it.
-      if (session) markJoined(session, "choice", named);
+      if (session && named) markAs(session, named);
       io.out(has(args, "json") ? JSON.stringify({ ok: true, board: board.prefix, agent }) : `Registered on ${board.prefix} as ${agent.name} (${agent.kind} agent ${agent.id}${agent.bosun ? ", gets Bosun events" : ""}).`);
     }
     if (named) saveNamed({ id: named, name: name!, ...(bosun && { bosun: true as const }) });
@@ -1527,11 +1524,10 @@ async function run(command: string, args: Args, io: Out, argv: string[]): Promis
         channelOff = true;
       }
       if (own && process.env.BOARD_MONITOR === "off" && !channelOff) return 0;
-      // As the inbox plugin's monitor in a session that hasn't joined (join.ts, AUI-489): it waits quietly, and follows
-      // the inbox once the session joins (alto inbox connect). It starts with every session, and it must not end (an ended
-      // monitor is a turn).
+      // As the inbox plugin's monitor in a session left alone (join.ts leftAlone): it waits quietly until it is stopped. It
+      // starts with every session, and it must not end (an ended monitor is a turn).
       const session = own && forMs === undefined && !channelOff ? envSession() : undefined;
-      if (session && !(await untilJoined(session))) return 0;
+      if (session && leftAlone(process.env)) return await untilStopped();
       // One plugin monitor follows the inbox per session: another that runs already keeps it, and this one waits quietly in case that one ends.
       if (session && !(await untilAlone(session))) return 0;
       const chosen = ownLane ? [] : boardsFor("quiet", flag(args, "board"));
@@ -1560,9 +1556,8 @@ async function run(command: string, args: Args, io: Out, argv: string[]): Promis
           ...(own && { identity: identityOf(), attached: () => ({ boards: attached("quiet"), triage: triageClient("quiet", identityOf()) }), open: true }),
           // The channel's first messages never reached the session: what waits is handed over again here.
           ...(channelOff && { reopen: true }),
-          // The inbox plugin's monitor: marked as the plugin's, so alto inbox connect knows it runs (listening.ts pluginKey),
-          // and it follows the inbox while the session is on it (AUI-767: a join by itself lasts as long as its reason).
-          ...(session && { plugin: true, joined: () => !!joinedOf(session, process.env) }),
+          // The inbox plugin's monitor: marked as the plugin's, so alto inbox connect knows it runs (listening.ts pluginKey).
+          ...(session && { plugin: true }),
           // The Alto CLI's keeps its lines for a restart in the session (replay.ts): ALTO_REPLAY=0 turns that off.
           ...(session && process.env.ALTO_REPLAY !== "0" && { replay: session }),
           // A record of the lane, not the agent hearing it (BOARD_HEARS=off: nomOS's feed while nom has the inbox's channel).
@@ -1668,34 +1663,14 @@ async function updateCli(io: Out, args: Args): Promise<number> {
   return ok ? 0 : 1;
 }
 
-/** How often the inbox plugin's monitor in a dormant session looks whether it has joined (a file or two on this machine). */
-const JOIN_POLL_MS = 1000;
 /** How often a second plugin monitor of a session looks whether the first still follows the inbox. */
 const ALONE_POLL_MS = 2000;
-/** How long it waits, once the session joined, for the registration `alto inbox connect` does next. */
-const REGISTER_WAIT_MS = 15_000;
-
-/**
- * The inbox plugin's monitor in a session that hasn't joined (join.ts, AUI-489): waits, saying nothing, until it joins
- * (true) or the monitor is stopped (false). `alto inbox connect` marks the session joined and then registers it, so it waits
- * for that too (a few seconds at most), and the stream reads as the session's agent from its first line.
- */
-async function untilJoined(session: string): Promise<boolean> {
-  if (joinedOf(session, process.env)) return true;
+/** Waits, saying nothing, until this process is stopped. */
+function untilStopped(): Promise<0> {
   return new Promise((resolve) => {
-    let joinedAt: number | undefined;
-    const done = (joined: boolean) => {
-      clearInterval(timer);
-      process.off("SIGINT", stop).off("SIGTERM", stop);
-      resolve(joined);
-    };
-    const stop = () => done(false);
-    const timer = setInterval(() => {
-      if (!joinedOf(session, process.env)) return;
-      joinedAt ??= Date.now();
-      const state = sessionState(session);
-      if ((state && !state.leftAt) || Date.now() - joinedAt > REGISTER_WAIT_MS) done(true);
-    }, JOIN_POLL_MS);
+    // A timer keeps the process: a signal's listener alone doesn't.
+    const alive = setInterval(() => {}, 60_000);
+    const stop = () => (clearInterval(alive), resolve(0));
     process.once("SIGINT", stop).once("SIGTERM", stop);
   });
 }

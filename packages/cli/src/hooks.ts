@@ -3,9 +3,9 @@
  * hook. A hook never fails its harness: every error is swallowed and the exit code is 0, with two deliberate exceptions:
  * `Stop` answers a block decision while outcomes on the agent's tasks are unhandled.
  *
- * The plugins call it through pluginHook: a session that hasn't joined (join.ts, AUI-489) is dormant, and every hook
- * does nothing for it (its SessionStart only notes, on this machine, that the plugin runs there). Everything below is a
- * joined session's: `alto inbox connect`, `alto inbox agent`, a named agent.
+ * The plugins call it through pluginHook: a session left alone (join.ts leftAlone) is dormant, and every hook
+ * does nothing for it (its SessionStart only notes, on this machine, that the plugin runs there). Everything below is
+ * any other session's.
  *
  * - SessionStart: registers the session as an agent on every attached inbox; prints the guide and any adoption offers
  *   as context (again after a compact). The agent's open tasks come as its stream's first events (stream.ts `open`);
@@ -67,7 +67,7 @@ import { antigravityHearing, antigravityOutput, boardHookOf, type AgyHookInput }
 import { agentMeta, agentTranscript, waitingOn } from "./background.ts";
 import { dropSessionState, position, sessionState, updateSessionState, type SessionState } from "./config.ts";
 import { connectStart } from "./connect.ts";
-import { autoJoin, dropPlugin, joinedOf, markJoined, markedAs, namedByEnv, pluginMonitor, pruneMarks, savePlugin } from "./join.ts";
+import { dropPlugin, keepMark, leftAlone, markedAs, namedByEnv, pluginMonitor, pruneMarks, savePlugin } from "./join.ts";
 import { cmd } from "./edition.ts";
 import { envHarness, envSession } from "./identity.ts";
 import { TRIAGE_LANE, triageClient } from "./triage.ts";
@@ -302,7 +302,7 @@ export async function hook(event: string, input: HookInput, options: HookOptions
 
   switch (event) {
     case "SessionStart": {
-      // The Alto CLI's sessions all join by themselves (join.ts autoJoin), most with no inbox in mind: nothing to say.
+      // Every session's hooks come here, most with no inbox in mind: nothing to say.
       if (!boards.length) return { code: 0 };
       // No inbox answering: the CLI's own copy of the guide, so the session never starts blank (it registers at a later
       // prompt or tool use, once one answers, and that prompt brings the inbox's own start).
@@ -586,9 +586,7 @@ export async function register(session: string, state: SessionState | undefined,
     const { leftAt: _left, ...was } = now ?? state ?? {};
     return { ...was, agent: first.id, name: first.name, kind: first.kind, harness, ...(first.bosun && { bosun: true as const }), ...(look && { icon: look.icon, color: look.color }), ...(launch && { launch }), lastBeatAt: late ? 0 : Date.now(), waiting: false, wake, boards: tried, ...(hooks && { prompts: hooks }) };
   });
-  // A session on an inbox has joined (join.ts, AUI-489): its hooks act for it from now on, at its resumes too, by
-  // itself while its reason holds, or for good when it joined by choice (`alto inbox connect`, `alto inbox codex`; AUI-767).
-  markJoined(session, autoJoin(options.env ?? process.env) ?? "choice");
+  keepMark(session);
   // Its start: the guide once and the session on each inbox, as the inboxes serve it, or the CLI's own copy of the guide.
   return (options.start ?? startOf)(registered.map((r) => saidBy(r.served, r.board.prefix, new URL(r.board.entry.url).host)));
 }
@@ -775,9 +773,9 @@ async function resumeRuns(session: string, state: SessionState, boards: Attached
 }
 
 /**
- * What the plugins' hooks run (`alto inbox hook <Event>`, runHook): hook() for a session that has joined (join.ts, AUI-489),
- * and nothing for a dormant one, which registers nowhere, is told nothing and beats for no agent (one registered before
- * its join lapsed leaves its inboxes first: presence.ts lapse). Its SessionStart notes
+ * What the plugins' hooks run (`alto inbox hook <Event>`, runHook): hook(), and nothing for a session
+ * left alone (join.ts leftAlone), which registers nowhere, is told nothing and beats for no agent (one registered before
+ * leaves its inboxes first: presence.ts lapse). Its SessionStart notes
  * on this machine that the plugin runs in the session, and whether the plugin has a monitor (`root`: the plugin's folder,
  * CLAUDE_PLUGIN_ROOT), so `alto inbox connect` can say how it hears the inbox; its SessionEnd tidies that up.
  */
@@ -793,15 +791,14 @@ export async function pluginHook(event: string, input: HookInput, options: HookO
       savePlugin(session, { harness, ...(root && pluginMonitor(root) && { monitor: true as const }) });
     } catch {}
   }
-  const joined = joinedOf(session, env);
   const tidy = () => {
     if (event !== "SessionEnd") return;
     dropPlugin(session);
     pruneMarks();
   };
-  if (!joined) {
+  if (leftAlone(env)) {
     dormant = true;
-    // Registered on the inboxes and off them now (its join's reason is gone): it leaves them, this once (AUI-769).
+    // Registered on the inboxes before, and left alone now: it leaves them, this once (AUI-769).
     const state = sessionState(session);
     if (state && !state.leftAt) await lapse(session, state).catch(() => {});
     tidy();
@@ -847,7 +844,7 @@ export async function runHook(event: string, args: Args): Promise<number> {
 
 /**
  * The Antigravity plugin's hook (antigravity.ts): its input as the board hook it is, run as the plugin's hooks run (a
- * conversation that hasn't joined is dormant), and the answer as Antigravity reads it, JSON always. A conversation's
+ * conversation left alone is dormant), and the answer as Antigravity reads it, JSON always. A conversation's
  * start ends with how it hears the inbox: the listener it starts (`alto inbox antigravity listen`), or the one that runs.
  */
 async function antigravityHook(event: string): Promise<number> {

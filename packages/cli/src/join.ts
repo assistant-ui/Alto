@@ -1,8 +1,10 @@
 /**
- * Whether a session follows the attached inboxes. With the alto plugin every session does, from its start (autoJoin says
- * "alto"), but one it leaves alone (leftAlone). `joined/<session>.json` in the CLI's own config directory, keyed
- * by the harness's session id, says since when and why: by itself, or by choice (`alto connect`, a registration of its
- * own). A session that said goodbye (`alto leave`) is quiet until it registers again.
+ * Whether a session follows the attached inboxes. With the alto plugin every session does, from its start, but one it
+ * leaves alone (leftAlone), which its environment says and nothing changes while it runs. A session that said goodbye
+ * (`alto leave`) is quiet until it registers again.
+ *
+ * `joined/<session>.json` in the CLI's own config directory, keyed by the harness's session id: the named agent a session
+ * registered as by hand (markAs).
  *
  * `plugins/<session>.json`: that the plugin's hooks run in the session (its SessionStart says so), the harness, and
  * whether the plugin has a monitor, as the session loaded it at its start. Claude Code reads a plugin's monitors once, as
@@ -56,36 +58,23 @@ const altosNamed = (env: NodeJS.ProcessEnv) => !!env.BOARD_AGENT && env.ALTO_AGE
  */
 export const leftAlone = (env: NodeJS.ProcessEnv) => !altosNamed(env) && !!env.BOARD_AGENT;
 
-/** Whether a session joins by itself, with no `alto connect`: every one, but one left alone. */
-export const autoJoin = (env: NodeJS.ProcessEnv): "alto" | undefined => (leftAlone(env) ? undefined : "alto");
+/** `as`: the named agent a session registered as by hand (`alto inbox agent register --named <id>`), which it is again when it is resumed. */
+type Mark = { at: number; as?: string };
+const markOf = (session: string) => readJson<Mark | undefined>(joinedFile(session), undefined)?.as;
 
-/** Why a session joined: by choice (`alto inbox connect`, the skill, a register command of its own), or autoJoin's reason. */
-type JoinedBy = "choice" | NonNullable<ReturnType<typeof autoJoin>>;
-/** `as`: the named agent it registered as by hand (`alto inbox agent register --named <id>`), which it is again when it is resumed. */
-type Mark = { at: number; by?: JoinedBy; as?: string };
-const markOf = (session: string) => readJson<Mark | undefined>(joinedFile(session), undefined);
-
-/** This session joined, and why. A choice stays until `alto inbox leave`, or MARKS_KEPT_MS after its last start: joining by itself later never replaces it. */
-export function markJoined(session: string, by: JoinedBy, named?: string): void {
-  const was = markOf(session);
-  const as = named ?? was?.as;
-  writeJson(joinedFile(session), { at: Date.now(), by: was?.by === "choice" ? "choice" : by, ...(as && { as }) } satisfies Mark);
+/** The session is that named agent, until `alto inbox leave`, or MARKS_KEPT_MS after its last start. */
+export const markAs = (session: string, as: string) => writeJson(joinedFile(session), { at: Date.now(), as } satisfies Mark);
+/** The session started: its mark, if it has one, is kept from now on. */
+export function keepMark(session: string): void {
+  const as = markOf(session);
+  if (as) markAs(session, as);
 }
 /** The named agent a session registered as by hand, before it ended and was resumed. */
 export function markedAs(session: string): Named | undefined {
-  const as = markOf(session)?.as;
+  const as = markOf(session);
   return as ? namedOf(as) : undefined;
 }
-export const dropJoined = (session: string) => rmSync(joinedFile(session), { force: true });
-
-/**
- * Whether the session is on the inbox, and why: it joined by choice, or by itself (undefined: it is left alone,
- * asked at each hook).
- */
-export function joinedOf(session: string, env: NodeJS.ProcessEnv): "joined" | "alto" | undefined {
-  if (leftAlone(env)) return undefined;
-  return markOf(session)?.by === "choice" ? "joined" : "alto";
-}
+export const dropMark = (session: string) => rmSync(joinedFile(session), { force: true });
 
 /**
  * The inbox plugin in a session, as its SessionStart hook found it. `monitor`: it has one, which starts with the session.

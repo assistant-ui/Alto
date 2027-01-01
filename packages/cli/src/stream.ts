@@ -13,8 +13,7 @@
  * one detached is let go, and with nothing attached yet it waits (AUI-436: a session started before `alto inbox attach`
  * heard nothing, and the stream its agent then ran in a background shell read its owner's next message for no one).
  * Its connection is its agent's presence (AUI-447, presence.ts): open, the agent is connected; closed 20 s with none
- * open again, the inbox and the workspace count it gone. After `alto inbox leave` it lets every lane go, and so it does while
- * its session is off the inbox (`joined`: a join by itself whose reason is gone, AUI-767).
+ * open again, the inbox and the workspace count it gone. After `alto inbox leave` it lets every lane go.
  *
  * `open`: the agent's own stream starts with what already waits on it (AUI-451; Simon: "that shouldn't be a thing that
  * the agents have to do manually"). Each lane's first read asks the inbox for it, and the inbox says it as the rows the
@@ -300,12 +299,6 @@ export async function stream(
     open?: boolean;
     /** With open: hand over what waits even when this session was handed it before (its channel dropped what it pushed). */
     reopen?: boolean;
-    /**
-     * Whether the session whose stream this is is on the inbox still (join.ts joinedOf), asked every WATCH_MS: a session
-     * that joined by itself is on it only while its reason holds (AUI-767). Once off, the stream lets every lane go: the
-     * agent's own (`attached`) waits quietly until the session joins again, one of given lanes ends.
-     */
-    joined?: () => boolean;
     /** The inbox plugin's monitor runs it: marked under the session's plugin key too (listening.ts pluginKey). */
     plugin?: boolean;
     /**
@@ -617,7 +610,7 @@ export async function stream(
       // A session that said goodbye (`alto inbox leave`, AUI-447) lets every lane go: it hears and beats no more, until it
       // registers again.
       const left = !!mine && !!sessionState(mine)?.leftAt;
-      now = options.joined && !options.joined() ? [] : options.attached ? (left ? [] : lanesOf(options.attached())) : given;
+      now = options.attached ? (left ? [] : lanesOf(options.attached())) : given;
     } catch {
       return; // A file being written: read again at the next look.
     }
@@ -645,7 +638,7 @@ export async function stream(
     started = true;
   };
   sync();
-  const watch = options.attached || options.joined ? setInterval(sync, options.watchMs ?? WATCH_MS) : undefined;
+  const watch = options.attached ? setInterval(sync, options.watchMs ?? WATCH_MS) : undefined;
   const beats = options.json ? undefined : setInterval(beat, options.beatMs ?? BEAT_MS);
   if (!options.json) beat();
   try {
