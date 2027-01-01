@@ -128,7 +128,7 @@ tool.
 The hooks decide what to do on this machine, from the session's state in `sessions/` (its pending sub-agent launches,
 runs, beats and Stop holds) and the harness's transcripts, then make each inbox call as that inbox's MCP tool: the
 agent's own (`agent.register`, `.beat`, `.idle`, `.gone`), the agent inbox, and the hook tools (`hook.register`,
-`hook.run`, `hook.outcomes`, …, which `alto inbox` doesn't list). An inbox from before them gets the REST call.
+`hook.run`, `hook.outcomes`, …, which `alto inbox` doesn't list).
 
 ## Restarts
 

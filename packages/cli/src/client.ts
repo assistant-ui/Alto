@@ -192,9 +192,9 @@ export type ToolCaller = {
    * A tool called at once, without listing the server's tools first (a hook's process lists none: one call, not
    * three): its result, its refusal thrown, "unserved" where the server is known not to serve it (no such method or
    * tool, a 404: the tool never ran), or "unanswered" when the tool may have run (no answer or an inconclusive status,
-   * exit.ts). The hooks' inbox calls (`hook`), the agent's own (agent.*: toolOf) and the agent inbox go this way. A write
-   * goes the REST way only when it is "unserved", never when "unanswered": it is sent to the tool again, with the same
-   * `once` key, so a write whose answer was lost runs once (BoardClient.hook).
+   * exit.ts). The hooks' inbox calls and the agent inbox go this way alone (BoardClient.hook); the agent's own (agent.*:
+   * toolOf) the REST way where "unserved". A write that is "unanswered" is sent to the tool again with the same `once`
+   * key, so one whose answer was lost runs once.
    */
   direct?: (client: BoardClient, name: string, args: Record<string, unknown>) => Promise<unknown>;
   /**
@@ -541,10 +541,10 @@ export class BoardClient {
 
   /** `signal` ends the read's fetch; a token renewal it waits on runs to its end (request). */
   document = (signal?: AbortSignal) => this.request<DocumentResponse>("GET", "document", undefined, false, undefined, signal);
-  /** What waits on this agent (`GET agent-inbox`, the inbox's /agent/inbox; its `agent.inbox` tool where one is called: callToolsWith). */
-  agentInbox = () => this.hook("agent.inbox", {}, () => this.request<{ items: InboxItem[]; more?: number }>("GET", "agent-inbox"));
+  /** What waits on this agent (the inbox's `agent.inbox` tool). */
+  agentInbox = () => this.hook<{ items: InboxItem[]; more?: number }>("agent.inbox", {});
   /** An item that needs nothing, with why; or the items this agent stopped with (the Stop hook let go). */
-  inboxWrite = (body: { dismiss: { id: string; why: string } } | { stopped: string[] }) => this.hook("agent.inbox.handle", body, () => this.request<{ dismissed?: string; stopped?: string[] }>("POST", "agent-inbox", body));
+  inboxWrite = (body: { dismiss: { id: string; why: string } } | { stopped: string[] }) => this.hook<{ dismissed?: string; stopped?: string[] }>("agent.inbox.handle", body);
   /** The inbox's info: `maxAttachmentBytes`, the most one file may be (the inbox protocol's 1 GB, or its host's own cap). */
   info = () => this.request<{ maxAttachmentBytes?: number }>("GET", "info");
   task = (key: string) => this.request<TaskRead>("GET", `tasks/${encodeURIComponent(key)}`);
@@ -580,18 +580,17 @@ export class BoardClient {
   }
 
   /**
-   * One call a hook makes on the inbox (hooks.ts) as the inbox's tool `name` (its MCP server's hookTools), called at
-   * once where the Alto CLI calls them (callToolsWith `direct`); else, or where the inbox has no such tool (a build
-   * from before), as `otherwise` makes it. The tool runs the routes `otherwise` calls, so both answer the same. A write
-   * (HOOK_WRITES) carries one `once` key for all its tries and goes `otherwise` only when the inbox doesn't serve the
-   * tool; one whose answer was lost is sent to the tool again (#directUntilAnswered), never written a second way.
+   * One call a hook makes on the inbox (hooks.ts), as the inbox's tool `name` (its MCP server's hookTools), called at
+   * once (callToolsWith `direct`). A write (HOOK_WRITES) carries one `once` key for all its tries and is sent again until
+   * it is answered (#directUntilAnswered); a read whose answer was lost is asked once more. None: it throws, and the
+   * hook goes on without it.
    */
-  async hook<T>(name: string, args: Record<string, unknown>, otherwise: () => Promise<T>): Promise<T> {
-    if (!toolCaller?.direct) return otherwise();
-    // A write has one key for all its tries (HOOK_WRITES); a read whose answer was lost is read the REST way.
-    const write = HOOK_WRITES.has(name);
-    const value = write ? await this.#directUntilAnswered(name, { ...args, once: crypto.randomUUID() }) : await toolCaller.direct(this, name, args);
-    return value === "unserved" || value === "unanswered" ? otherwise() : (value as T);
+  async hook<T>(name: string, args: Record<string, unknown>): Promise<T> {
+    const ask = () => toolCaller?.direct?.(this, name, args);
+    let value = HOOK_WRITES.has(name) ? await this.#directUntilAnswered(name, { ...args, once: crypto.randomUUID() }) : await ask();
+    if (value === "unanswered") value = await ask();
+    if (value === undefined || value === "unserved" || value === "unanswered") throw new Error(`${name}: the inbox gave no answer`);
+    return value as T;
   }
 
   /** One of the conversations' commands the page sends (`POST threads/commands`), as this caller: e.g. moveMessage. */

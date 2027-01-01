@@ -190,7 +190,7 @@ export async function callTool(client: BoardClient, name: string, args: Record<s
 /**
  * One call of a tool, without listing the server's tools first (callToolsWith `direct`: a hook's process makes
  * one or two calls and lists nothing). "unserved" where the server is known not to serve it (no such tool, a build from
- * before; no such method; 404, 405, 501): the tool never ran, and the call goes the REST way. "unanswered" where the
+ * before; no such method; 404, 405, 501): the tool never ran. "unanswered" where the
  * outcome is unknown (no answer, an inconclusive status, exit.ts): it may have run, so a write is sent to the tool again
  * with its same `once` key (BoardClient.hook), never the REST way. A refusal is thrown as the inbox's Refused.
  */
