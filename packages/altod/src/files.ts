@@ -10,7 +10,7 @@ import { hash } from "node:crypto";
 import { accessSync, constants, lstatSync, mkdirSync, readFileSync } from "node:fs";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { finished } from "node:stream";
 import { ReadableStream } from "node:stream/web";
 import { pinned, type Pinboard } from "@assistant-ui/pinboard";
@@ -22,6 +22,7 @@ import { HOP, boxOutbound, type Lookup } from "./egress.ts";
 import { BOX_PLATFORM, FILE_STORAGE_BYTES, NoMethodError, NotReached, boxModules, boxPlatform, boxedLiveWorker, parseHostLiveWorkerId, type BoxCaller, type BoxPlatform, type BoxedLiveWorker, type Deployed, type ScheduleRuntime, type Schedules } from "./kit.ts";
 import {
   BOX_DATABASE,
+  FULL_SYNC,
   HOST_DATABASE,
   SEAL_KEY,
   FileError,
@@ -57,6 +58,7 @@ import {
   walChange,
 } from "./sqlite-pages.ts";
 import type { WakeDetail } from "./wakes.ts";
+import { flush } from "../../host-kit/flush.ts";
 import { isPlatformHeader, roleCapOf } from "../../protocol/src/cloud-headers.ts";
 import { BUILD_CHANGED } from "../../protocol/src/screen-calls.ts";
 
@@ -350,13 +352,15 @@ function openFile(o: FilesOptions) {
     const inUse: DatabaseIdentities = { host: dataAt(hostDb) };
     const blobs = fileBlobs(getDb, join(own, "blobs"), (line) => o.onLog?.(id, line));
     // Write access can return during an RPC or a stream, after withWorker checked it.
-    function hostWrite<T>(operation: () => Promise<T>) {
+    async function hostWrite<T>(operation: () => Promise<T>) {
       try {
         if (openedReadOnly && canWrite()) reopenHostDb(file());
       } catch (e) {
         throw e instanceof FileError ? e : new HostError(messageOf(e), { cause: e });
       }
-      return operation();
+      const result = await operation();
+      await flush(own);
+      return result;
     }
     // A put or a delete that went through changes the file.
     async function blobWrite<T>(operation: () => Promise<T>) {
@@ -369,8 +373,18 @@ function openFile(o: FilesOptions) {
     const boxDb = join(boxDir(o.dataDir, id), BOX_DATABASE);
     inUse.box = dataAt(boxDb);
     let seenCommits: ReturnType<typeof commitsOf> | undefined;
+    /** The flushes of what the box committed so far. */
+    let flushed: Promise<unknown> = Promise.resolve();
+    const flushBox = () => {
+      const flushing = flush(boxDir(o.dataDir, id)).catch((e: NodeJS.ErrnoException) => {
+        // A folder that is gone is checkData's to tell.
+        if (e.code !== "ENOENT") o.onLog?.(id, `Could not make sure that its last changes outlast a power cut: ${messageOf(e)}`);
+      });
+      flushed = Promise.all([flushed, flushing]);
+    };
     // An edit check mustn't replace the app's answer or error, retry a schedule or interrupt cleanup.
     const sawCommits = (when: string) => {
+      let wrote = seenCommits !== undefined;
       try {
         if (seenCommits === undefined) return o.store.touch(id);
         const commits = commitsOf(boxDb);
@@ -384,11 +398,24 @@ function openFile(o: FilesOptions) {
               editedAt = o.now();
           } else if (commits !== seenCommits) editedAt = o.now();
           seenCommits = commits;
+          wrote = editedAt !== undefined;
         }
         o.store.touch(id, editedAt);
       } catch (error) {
         o.onLog?.(id, `Could not check for edits ${when}: ${messageOf(error)}`);
+      } finally {
+        if (wrote) flushBox();
       }
+    };
+    /**
+     * Before an answer goes out: what the call wrote is on the disk by then, or said in the log not to be. SQLite in the box
+     * syncs each commit, but not the end of its journal, nor on a Mac the drive's cache. Once for each call that wrote, as an
+     * app may make a thousand small commits in one and each would take 20 ms. What that leaves open, on a Mac alone: a power cut
+     * within a commit, whose journal the drive may not have kept when it had begun to keep the pages.
+     */
+    const kept = (when: string) => {
+      sawCommits(when);
+      return flushed;
     };
     // run() makes the kit round later alarms up to the wake gap. Between wakes, use a separate
     // instance on the same rows so wakes.ts can adjust the gap without losing the actual due time.
@@ -614,6 +641,10 @@ function openFile(o: FilesOptions) {
         );
         if (!row.ran) {
           noteData(db, o.store, row.build);
+          db.exec(FULL_SYNC);
+          // With the folders' own names, this once.
+          for (const dir of [boxDir(o.dataDir, id), own]) for (const path of [dir, dirname(dir)]) await flush(path);
+          await flush(o.dataDir);
           finishUpgrade(row);
         } else if (row.ran !== row.build) {
           const version = from?.version ?? "";
@@ -626,7 +657,7 @@ function openFile(o: FilesOptions) {
             throw blamed(e, new FileError("upgrade-failed", `This file's onUpgrade(${version}, ${record.version}) failed: ${why}`, 503));
           } finally {
             // The hook can commit before throwing, and the call that started it may stay open.
-            sawCommits("after onUpgrade()");
+            await kept("after onUpgrade()");
           }
           noteData(db, o.store, row.build);
           db.exec("DELETE FROM update_room");
@@ -751,7 +782,7 @@ function openFile(o: FilesOptions) {
       return inTurn(async () => {
         await current?.box.stop();
         await blobs.idle();
-        sawCommits("when the file stopped");
+        await kept("when the file stopped");
         current = undefined;
       });
     };
@@ -776,7 +807,7 @@ function openFile(o: FilesOptions) {
       } catch (e) {
         return answer(e, "rpc-error", 400);
       } finally {
-        sawCommits("after an RPC");
+        await kept("after an RPC");
       }
     });
     app.all("/app/*", async (c) => {
@@ -809,7 +840,7 @@ function openFile(o: FilesOptions) {
         return answer(e, "fetch-error", 500);
       } finally {
         // Check at the headers too. Writes after a stream ends, fails or is cancelled may wait for the next call or stop.
-        sawCommits("after fetch()");
+        await kept("after fetch()");
       }
     });
     const checkScheduleWrite = (scheduleId: string) => {
@@ -878,7 +909,7 @@ function openFile(o: FilesOptions) {
                 if (!checkScheduleWrite(due[0])) return;
                 admitted = true;
                 // A wake can run several handlers. Each can commit even if it throws.
-                return worker.scheduled(...due).finally(() => sawCommits("during a wake"));
+                return worker.scheduled(...due).finally(() => kept("during a wake"));
               });
               if (answer) return new NotReached(forCaller(answer.why));
             } catch (e) {
@@ -898,7 +929,7 @@ function openFile(o: FilesOptions) {
         await finishWake().catch(() => {});
         return answer(e, "wake-failed", 500);
       } finally {
-        sawCommits("after a wake");
+        await kept("after a wake");
       }
     });
     return app;

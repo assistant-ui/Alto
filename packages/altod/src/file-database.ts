@@ -2,11 +2,12 @@
 import { randomBytes } from "node:crypto";
 import { chmod, readdir, rm } from "node:fs/promises";
 import { existsSync, lstatSync, mkdirSync, readdirSync, renameSync, statSync, writeFileSync } from "node:fs";
-import { basename, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { pathToFileURL } from "node:url";
 import type { FilesOptions } from "./files.ts";
 import { Blobs, Schedules, fileBlobObjects, releaseLess, releaseOf, type Deployed, type ScheduleRuntime } from "./kit.ts";
+import { flush } from "../../host-kit/flush.ts";
 import { isDisplayVersion, parseBuild, releaseLabel } from "../../app-bundle/src/swbn/release.ts";
 import { SQLITE_BUSY, transaction } from "./sqlite.ts";
 import type { FileRow, Store } from "./store.ts";
@@ -124,13 +125,19 @@ export const schedulesIn = (
     ...(log ? { log } : {}),
   });
 
-/** A file's host SQLite. In its journal mode a commit can be undone by a power cut unless the folder is synced too (EXTRA). */
+/**
+ * A file's host SQLite. In its journal mode a commit can be undone by a power cut unless the folder is synced too (EXTRA). On a
+ * Mac that takes the drive's cache too, which fullfsync empties for the files but not for the folder: whoever needs a commit
+ * kept flushes that (files.ts). Without fullfsync for a new one, whose tables are a commit each: its first start flushes it.
+ */
 export function openHostDb(path: string, timeoutMs = LOCK_MS): DatabaseSync {
-  if (existsSync(path)) checkBeforeOpen(path);
+  const old = existsSync(path);
+  if (old) checkBeforeOpen(path);
   const db = new DatabaseSync(pathToFileURL(path), { timeout: timeoutMs });
   try {
     // Overwritten when deleted, as in the box's database: a schedule's data and an attachment's name are the app's too.
     db.exec("PRAGMA synchronous = EXTRA; PRAGMA secure_delete = ON");
+    if (old) db.exec(FULL_SYNC);
     checkPages(path, db);
     return db;
   } catch (e) {
@@ -138,6 +145,8 @@ export function openHostDb(path: string, timeoutMs = LOCK_MS): DatabaseSync {
     throw e;
   }
 }
+
+export const FULL_SYNC = "PRAGMA fullfsync = ON";
 
 export function setDeleteJournal(db: DatabaseSync) {
   // No WAL, as it had until Dec 24, 2026: its log stays beside the database when that is removed while it is open or
@@ -336,13 +345,21 @@ export class FileError extends Error {
  */
 export function fileBlobs(getDb: () => DatabaseSync, dir: string, log: (line: string) => void): Blobs {
   const atomic = (fn: () => void) => transaction(getDb(), fn);
+  const objects = fileBlobObjects(dir);
   // Without `most`, Blobs caps even a stored grant at the base room. That lets _info report it without starting this instance.
   const blobs = new Blobs({
     exec: (q, ...a) =>
       getDb()
         .prepare(q)
         .all(...a),
-    objects: fileBlobObjects(dir),
+    objects: {
+      ...objects,
+      // Not before the index that no longer names them is on the disk.
+      async delete(names) {
+        await flush(dirname(dir));
+        await objects.delete(names);
+      },
+    },
     atomic,
     log: (_, { objects, error }) => log(`Could not delete ${objects} attachment part(s) no longer used (${error}). Will retry on the next write to that attachment or when the file reopens.`),
   });

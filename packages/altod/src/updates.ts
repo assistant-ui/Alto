@@ -7,7 +7,7 @@
 // opening the file in Alto (file-builds.ts gate).
 import { constants, existsSync } from "node:fs";
 import { cp, mkdir, readdir, rename } from "node:fs/promises";
-import { basename, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import type { Alone } from "./alone.ts";
 import { keepBundle, pruneBuilds, runnableBuild } from "./bundles.ts";
 import { checkedGet, type Lookup } from "./egress.ts";
@@ -18,6 +18,7 @@ import type { Moves } from "./moved.ts";
 import type { UnstableOwner } from "./public.ts";
 import type { BuildRow, FileRow, Store } from "./store.ts";
 import { Withdrawn, type Allowed } from "./withdrawn.ts";
+import { flush, flushAll } from "../../host-kit/flush.ts";
 import { releaseLabel, sameRelease } from "../../app-bundle/src/swbn/release.ts";
 
 const FOLLOW_MS = 10 * 60_000;
@@ -40,8 +41,12 @@ const undoDir = (dataDir: string, id: string) => `${copyDir(dataDir, id)}.undo`;
 /** The same while it is being made: of no use when that is cut off. */
 const MAKING = ".making";
 
-/** As a file system can: without copying bytes where it shares them. A link an app left is copied as the link it is. */
-const copy = (from: string, to: string) => cp(from, to, { recursive: true, verbatimSymlinks: true, mode: constants.COPYFILE_FICLONE });
+/** As a file system can: without copying bytes where it shares them. A link an app left is copied as the link it is. On the disk once it resolves: what it is a copy of is written to or removed next. */
+async function copy(from: string, to: string) {
+  await cp(from, to, { recursive: true, verbatimSymlinks: true, mode: constants.COPYFILE_FICLONE });
+  await flushAll(to);
+  await flush(dirname(to));
+}
 
 const messageOf = (e: unknown) => (e instanceof Error ? e.message : String(e));
 const labelOf = (build: BuildRow) => releaseLabel(releaseOf(build.record));
@@ -271,6 +276,8 @@ export function createUpdates(o: {
       await copy(hostDir(dataDir, id), join(making, "host"));
       await removeFolder(undoDir(dataDir, id));
       await rename(making, undoDir(dataDir, id));
+      await flush(join(dataDir, "updates"));
+      await flush(dataDir);
     } catch (e) {
       await removeFolder(making);
       throw new Error(`it couldn't be copied first: ${messageOf(e)}`);

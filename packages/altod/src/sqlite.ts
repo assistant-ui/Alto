@@ -46,6 +46,21 @@ export const openingFailed = (e: unknown, dir: string) =>
     : e;
 
 /**
+ * Runs `fn`, whose commit to altod.sqlite is on the disk once it returns: what altod promises to keep, or what the next step
+ * relies on. Any other commit there (WAL, synchronous = NORMAL) is in the system's memory for a while, and a power cut takes
+ * it back. In a transaction it does nothing more: that one's commit decides.
+ */
+export function durably<T>(db: DatabaseSync, fn: () => T): T {
+  if (db.isTransaction) return fn();
+  db.exec("PRAGMA synchronous = FULL");
+  try {
+    return fn();
+  } finally {
+    db.exec("PRAGMA synchronous = NORMAL");
+  }
+}
+
+/**
  * Runs `fn` in a transaction: all of what it writes, or nothing. SQLite may have rolled it back itself (a full disk): the
  * error is then that one, not a second rollback's.
  */

@@ -8,6 +8,7 @@
 import { mkdir, readFile, readdir, rename, rm, rmdir, stat, writeFile } from "node:fs/promises";
 import { dirname, join, resolve, sep } from "node:path";
 import { base32 } from "../app-bundle/src/swbn/keys";
+import { flush } from "./flush";
 import type { BlobObjects } from "../../workers/cloud/for-hosts/runtime";
 
 const encoded = (key: string) => base32(new TextEncoder().encode(key));
@@ -26,10 +27,10 @@ export function fileBlobObjects(dir: string): BlobObjects {
   };
 
   // Whole or not at all, after a power cut too, as a replace then deletes the parts before it: written beside and flushed,
-  // then moved into place; a failed write leaves no .tmp file behind.
+  // then moved into place and its name flushed; a failed write leaves no .tmp file behind.
   const write = async (file: string, bytes: Uint8Array) => {
     const once = async () => {
-      await mkdir(dirname(file), { recursive: true, mode: 0o700 });
+      const made = await mkdir(dirname(file), { recursive: true, mode: 0o700 });
       const tmp = join(dirname(file), `.${Math.random().toString(36).slice(2)}.tmp`);
       try {
         await writeFile(tmp, bytes, { mode: 0o600, flush: true });
@@ -38,6 +39,10 @@ export function fileBlobObjects(dir: string): BlobObjects {
         await rm(tmp, { force: true });
         throw e;
       }
+      await flush(dirname(file));
+      if (!made) return;
+      await flush(root);
+      await flush(dirname(root));
     };
     try {
       await once();
