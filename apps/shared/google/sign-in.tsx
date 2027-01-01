@@ -6,7 +6,7 @@ import { AppName } from "alto-ui/app-name";
 import { errorText } from "alto-ui/error-text";
 import { Bar, ErrorLine, Icon, TextField } from "alto-ui/kit";
 import { GoogleLogo } from "alto-ui/kit/logos";
-import { useCallback, useEffect, useState, type ReactElement, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactElement, type ReactNode } from "react";
 import { callDirect, problemOf, type Problem } from "../direct";
 import { openAppFile } from "../open-file";
 import "./sign-in.css";
@@ -99,14 +99,17 @@ function App<Status>({ worker, page }: { worker: LiveWorker; page: GooglePage<St
   const [status, setStatus] = useState<Status>();
   const [problem, setProblem] = useState<Problem>();
   const [settings, setSettings] = useState(false);
+  const lastAsked = useRef(0);
   const refresh = useCallback(() => {
+    const turn = ++lastAsked.current;
     callDirect<Status>(worker, "status").then(
       (s) => {
+        if (turn !== lastAsked.current) return;
         setStatus(s);
         setProblem(undefined);
         void kept?.put(worker.id, s);
       },
-      (e) => setProblem(problemOf(e)),
+      (e) => turn === lastAsked.current && setProblem(problemOf(e)),
     );
   }, [worker, kept]);
   useEffect(() => {
@@ -116,7 +119,8 @@ function App<Status>({ worker, page }: { worker: LiveWorker; page: GooglePage<St
 
   if (!status && !problem) return <Message text="Opening…" />;
   if (!status && problem?.signIn) return <Message text={problem.text} action={{ label: "Sign in", run: refresh }} />;
-  const content = status && page.content(worker, status, () => setSettings(true));
+  // Several accounts are asked again as their page opens: a sign-in may have ended. One account's setup asks the host itself.
+  const content = status && page.content(worker, status, () => (setSettings(true), several && refresh()));
   if (content && !settings) return content;
   return (
     <>
