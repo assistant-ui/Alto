@@ -54,7 +54,7 @@ export type Turn = "you" | "agent" | "them" | "none";
 export type Press = "screened" | "called" | "no";
 export type Standing = { place: Place; turn: Turn; line: string; /** Since when it is as the line says. */ since: string; /** Since when they are at this place. */ at: string; press?: Press; /** They put it off: it waits for them, but not on top. */ later?: true };
 
-type Call = { n: 1 | 2; /** Since when they are at it. */ at?: string; invited?: string; requested?: Happened; booked?: Happened; cancelled?: string; /** It took place: since when that is known, and when it was. */ over?: string; had?: string; missed?: string; later?: string; /** They were asked for another time, and haven't answered. */ asked?: string };
+type Call = { n: 1 | 2; /** Since when they are at it. */ at?: string; invited?: string; requested?: Happened; booked?: Happened; cancelled?: string; /** It took place: since when that is known, and when it was. */ over?: string; had?: string; /** The same where only words speak of one. */ maybe?: string; missed?: string; later?: string; /** They were asked for another time, and haven't answered. */ asked?: string };
 type Booking = Happened | undefined;
 /** Whether a cancellation is of this booking. One that was moved leaves its old booking behind, whose cancellation is no news. */
 const callsOff = (cancelled: Happened, booking: Booking) => !cancelled.ref || !booking?.ref || cancelled.ref === booking.ref;
@@ -65,29 +65,33 @@ const overAt = (h: Happened) => Date.parse(h.end ?? h.start ?? h.at);
  *
  *   an invite, a time   start the call anew: all that was before it. A call that took place by then is one they had (reached)
  *   a cancellation      the time, if it is of that one. Never a call that took place
- *   it took place       that it was off, or to be moved
+ *   it took place       that it was off, or to be moved, or only maybe
  *   it didn't           the time, and that it took place: who says so knows
  *   an answer           the question
  *   the rest            nothing. To come to another call, or back, leaves each call as it was
  */
 type Part = Exclude<keyof Call, "n" | "at" | "invited">;
-const ALL: readonly Part[] = ["requested", "booked", "cancelled", "over", "had", "missed", "later", "asked"];
+const ALL: readonly Part[] = ["requested", "booked", "cancelled", "over", "had", "maybe", "missed", "later", "asked"];
 const TAKES_BACK: Partial<Record<Happened["what"], readonly Part[]>> = {
   invited: ALL,
   requested: ALL,
   booked: ALL,
   cancelled: ["requested", "booked", "missed", "later", "asked"],
-  over: ["cancelled", "missed", "asked"],
+  over: ["cancelled", "maybe", "missed", "asked"],
   missed: ALL,
   answered: ["asked"],
 };
-/** When the call was that somebody speaks of: as they say, else the time it had. */
-const spokenOf = ({ booked, requested }: Call, h: Happened) => h.start ?? (booked ?? requested)?.start ?? h.at;
+/** When the call was that somebody speaks of: as they say, else the time it had. A time still to come is none it was held at; words alone may be about it. */
+const spokenOf = ({ booked, requested, over }: Call, h: Happened) => {
+  const start = (booked ?? requested)?.start;
+  return h.start ?? (start && (Date.parse(start) <= Date.parse(h.at) || (h.unsure && !over)) ? start : h.at);
+};
 /** The call, once this happened with it. */
 function afterEvent(c: Call, h: Happened): Call {
   const is = c.booked ?? c.requested;
-  // Of a call that took place nothing is left to cancel, and words alone make none.
-  if ((h.what === "cancelled" && (c.over || !callsOff(h, is))) || h.unsure) return c;
+  // Of a call that took place nothing is left to cancel.
+  if (h.what === "cancelled" && (c.over || !callsOff(h, is))) return c;
+  if (h.unsure) return { ...c, maybe: spokenOf(c, h) };
   const left = { ...c, ...Object.fromEntries((TAKES_BACK[h.what] ?? []).map((part) => [part, undefined])) };
   if (h.what === "first" || h.what === "second") return { ...left, at: h.at };
   if (h.what === "requested" || h.what === "booked") return { ...left, [h.what]: h };
@@ -164,13 +168,17 @@ export function reached({ stage, stageAt, happened, rejection }: Pick<Candidate,
   for (const h of happened ?? []) {
     if (h.what === "first" || h.what === "second") n = h.what === "first" ? 1 : 2;
     const c = calls[n];
-    if (h.unsure) add(n, spokenOf(c, h), true);
-    // Another time starts the call anew: one that took place before is kept. An invite says that a time nobody spoke of since was none. One on another day is another.
-    else if (h.what === "requested" || h.what === "booked") add(n, took(c, Date.parse(h.at)));
-    else if (h.what === "invited" || (h.what === "over" && c.had && !sameTime(c.had, spokenOf(c, h)))) add(n, c.had);
+    // Another time or an invite starts the call anew, and one on another day is another: what took place before is kept, or maybe did. An invite says that a time nobody spoke of since was none.
+    const fresh = h.what === "requested" || h.what === "booked" || h.what === "invited";
+    const apart = (at: string | undefined) => (at && Date.parse(at) <= Date.parse(h.at) && (fresh || (h.what === "over" && !sameTime(at, spokenOf(c, h)))) ? at : undefined);
+    add(n, h.what === "requested" || h.what === "booked" ? took(c, Date.parse(h.at)) : apart(c.had));
+    add(n, apart(c.maybe), true);
     calls[n] = afterEvent(c, h);
   }
-  for (const c of Object.values(calls)) add(c.n, took(c, decided));
+  for (const c of Object.values(calls)) {
+    add(c.n, took(c, decided));
+    add(c.n, c.maybe, true);
+  }
   had.sort((a, b) => a.at.localeCompare(b.at));
   const sure = had.filter((c) => !c.unsure);
   const offer = stage === "offer" || happened?.some((h) => h.what === "offer");
