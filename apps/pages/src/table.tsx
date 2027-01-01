@@ -1,22 +1,28 @@
 // A table in a page: the kit's (EditTable). What it holds is the block's text (doc.ts's tableText), which main.tsx hands
 // it and takes back whole at every change.
 import { EditTable } from "alto-ui/kit";
-import { useMemo } from "react";
+import { memo, useMemo, useReducer } from "react";
 import { MAX, tableText } from "../shared/doc";
 import { rowsOf } from "./clip";
+import type { Editor } from "./editor";
 
 /**
  * `text`: the table's rows, as the page has them, with what this person typed in them at once: what a key is compared with
- * is always what is shown. `onWrite`: the rows as this person just made them; false where the page didn't take them. `onUndo`: the page's own Undo or Redo; whether it changed this table. `canEdit`: a viewer's table is only read.
- * `focus`: this person just made it, so the keyboard starts in its first cell. `onProblem`: a line for the person, about
- * why a change wasn't made. `onLeave`: Up or Down takes the keyboard back to the page.
+ * is always what is shown. `id`: its block, which `editor` writes, or not where the page doesn't take it. `canEdit`: a viewer's table is only read.
+ * `focus`: this person just made it, so the keyboard starts in its first cell. `say`: a line for the person, about
+ * why a change wasn't made. It is drawn again only as one of these changes: the page around it is at every key.
  */
-export function DocTable({ text, canEdit, focus, onWrite, onUndo, onLeave, onProblem }: { text: string; canEdit: boolean; focus?: boolean; onWrite: (text: string) => boolean; onUndo: (again: boolean) => boolean; onLeave: (up: boolean) => void; onProblem: (text: string) => void }) {
+export const DocTable = memo(function DocTable({ id, text, editor, canEdit, focus, say }: { id: string; text: string; editor: Editor | undefined; canEdit: boolean; focus?: boolean; say: (text: string, problem?: boolean) => void }) {
   const rows = useMemo(() => rowsOf(text), [text]);
+  const [, redraw] = useReducer((n: number) => n + 1, 0);
   const change = (made: string[][]) => {
     const written = tableText(made);
-    if (written.length > MAX.text) return onProblem(`A table holds at most ${MAX.text.toLocaleString("en-US")} characters.`), false;
-    return onWrite(written);
+    const fits = written.length <= MAX.text;
+    if (!fits) say(`A table holds at most ${MAX.text.toLocaleString("en-US")} characters.`, true);
+    const taken = fits && !!editor?.write(id, written);
+    // Nothing of it changed then, but the cell still shows what was typed: drawn again, it has its words and its caret back.
+    if (!taken) redraw();
+    return taken;
   };
-  return <EditTable label="Table" rows={rows} focus={focus} onChange={canEdit ? change : undefined} onUndo={canEdit ? onUndo : undefined} onLeave={canEdit ? onLeave : undefined} />;
-}
+  return <EditTable label="Table" rows={rows} focus={focus} onChange={canEdit ? change : undefined} onUndo={canEdit ? (again) => !!editor?.undo(again, id) : undefined} onLeave={canEdit ? (up) => editor?.leave(id, up) : undefined} />;
+});

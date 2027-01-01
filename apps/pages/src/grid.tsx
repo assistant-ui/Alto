@@ -34,7 +34,7 @@ function keyed(text: string, was: Keyed[]): Keyed[][] {
 /** A list with `gone` of it at `at` taken out, and these put there. */
 const put = <T,>(list: T[], at: number, gone: number, ...these: T[]) => [...list.slice(0, at), ...these, ...list.slice(at + gone)];
 
-/** As DocTable's. `onRemove`: its last box was deleted, and it goes with it. */
+/** `text`, `canEdit`, `focus`: as DocTable's. `onWrite`: the boxes as this person just made them; false where the page didn't take them. `onProblem`: a line for the person, about why. `onRemove`: its last box was deleted, and it goes with it. */
 export function DocGrid({ text, canEdit, focus, dark, onWrite, onRemove, onProblem }: { text: string; canEdit: boolean; focus?: boolean; dark: boolean; onWrite: (text: string) => boolean; onRemove: () => void; onProblem: (text: string) => void }) {
   // What is shown is this person's own, the moment they type it; what someone else changed meanwhile replaces it. Each
   // has a key of its own here, so one that moves keeps its code open.

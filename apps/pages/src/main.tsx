@@ -1170,7 +1170,7 @@ function Drawn({ editor, root, blocks, at, canEdit, made, ran, onRun, onAnnotate
         ) : (
           b.kind === "table" && (
             <div key={b.id} className="drawn-table" data-for={b.id} data-kind="table">
-              <DocTable text={b.text} canEdit={canEdit} focus={b.id === made} onWrite={(text) => !!editor?.write(b.id, text)} onUndo={(again) => !!editor?.undo(again, b.id)} onLeave={(up) => editor?.leave(b.id, up)} onProblem={(text) => say(text, true)} />
+              <DocTable id={b.id} text={b.text} editor={editor} canEdit={canEdit} focus={b.id === made} say={say} />
             </div>
           )
         ),
@@ -2849,7 +2849,7 @@ export function Page({ worker, keeps, onSettled }: { worker: LiveWorker; keeps?:
   useFirstContent(state ? (canEdit ? "editable" : "read-only") : connection.degraded ? "degraded" : undefined);
   useEffect(() => void (settled && onSettled()), [settled, onSettled]);
 
-  const said = (text: string, problem = true) => setToasts([{ id: Date.now(), text, problem }]);
+  const said = useCallback((text: string, problem = true) => setToasts([{ id: Date.now(), text, problem }]), []);
 
   /**
    * Sends the file an edit. One it would refuse (a block too long) is never sent: it says why, and the editor shows the
