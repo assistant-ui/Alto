@@ -57,18 +57,19 @@ function Images({ worker }: { worker: LiveWorker }) {
   const names = useProfiles(worker, [...threads.flatMap((thread) => thread.notes.map((note) => note.by.user)), me ?? ""]);
 
   const [toasts, setToasts] = useState<Toast[]>([]);
-  const say = (toast: Omit<Toast, "id">) => {
+  /** `stays`: until the person closes it. */
+  const say = (toast: Omit<Toast, "id">, stays = !!toast.action?.stays) => {
     const id = Date.now() + Math.random();
     const close = () => setToasts((all) => all.filter((one) => one.id !== id));
     setToasts((all) => [...all.filter((one) => one.action?.stays || one.text !== toast.text), { id, ...toast }]);
-    if (!toast.action?.stays && !toast.good) setTimeout(close, toast.problem ? 8000 : 5000);
+    if (!stays && !toast.good) setTimeout(close, toast.problem ? 8000 : 5000);
     return close;
   };
   // What such a toast holds is only on this page.
   const held = toasts.some((one) => one.action?.stays);
   useEffect(() => (held ? onRestart(() => false) : undefined), [held]);
   // Their no to a question of Alto's is no problem.
-  const problem = (e: unknown) => void (e instanceof CloudError && e.code === "cancelled" ? 0 : say({ text: errorText(e), problem: true }));
+  const problem = (e: unknown, stays?: boolean) => void (e instanceof CloudError && e.code === "cancelled" ? 0 : say({ text: errorText(e), problem: true }, stays));
   /** Whether it worked. If not, the page says why. */
   const run = (work: () => Promise<unknown>): Promise<boolean> =>
     work().then(

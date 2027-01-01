@@ -35,8 +35,8 @@ export type Desk = {
   };
   /** The person, by their id here. */
   me?: string;
-  /** Says on the page why something didn't work. */
-  problem: (e: unknown) => void;
+  /** Says on the page why something didn't work. `stays`: until the person closes it. */
+  problem: (e: unknown, stays?: boolean) => void;
 };
 
 /** Who wrote a comment, in words: an id says nothing, and is nobody's to know. */
@@ -207,8 +207,8 @@ export const offerPicture = (desk: () => Desk, canEdit: boolean) =>
               signal!.addEventListener("abort", () => (signal!.reason.code === "gone" ? done("late") : desk().does?.stop?.()), { once: true });
             });
             const made = await Promise.race([making, late]);
-            // The page says then what comes of it.
-            if (made === "late") making.catch((e: unknown) => desk().problem(e));
+            // The page says then what comes of it. They may look at something else by then, so why there is none stays.
+            if (made === "late") making.catch((e: unknown) => desk().problem(e, true));
             if (!made) return fail("The person stopped it, or the picture is made and the file didn't confirm it. In that case the page offers Try again. Don't make another unless they ask.");
             return { said: "", answer: made === "late" ? { note: "It is still being made. The page shows it once it is there, or why not. Say so, and don't make another." } : { done: true } };
           },
