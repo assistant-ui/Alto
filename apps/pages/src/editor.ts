@@ -149,6 +149,14 @@ function markTodos(list: HTMLElement) {
   return null;
 }
 
+/** Gives a table's heading a block of its own for Lexical, which knows <td> as one but not <th> ("TaskOwner"). */
+function apartHeading(th: HTMLElement) {
+  const line = document.createElement("div");
+  line.append(...th.childNodes);
+  th.append(line);
+  return null;
+}
+
 /** An HTML table as a table block; one with too many rows or columns has no text (#pasted). One that only lays out a page is Lexical's, which reads its words. */
 function readTable(table: HTMLTableElement) {
   if (table.parentElement?.closest("table") || table.querySelector(":is(td, th) :is(h1, h2, h3, h4, h5, h6, ul, ol, dl, img, table)")) return null;
@@ -788,7 +796,7 @@ export class Editor {
       nodes: [HeadingNode, QuoteNode, CalloutNode, ListNode, ListItemNode, LinkNode, CodeNode, HorizontalRuleNode, TableNode],
       // Underline and strike are classes on Lexical's spans; bold, italic and code are elements of their own.
       theme: { text: { underline: "u", strikethrough: "s", underlineStrikethrough: "u s" } },
-      html: { import: { del: struck, strike: struck, ul: markTodos } },
+      html: { import: { del: struck, strike: struck, ul: markTodos, th: apartHeading } },
       onError: (e) => console.error(e),
     }));
     const stop = new AbortController();
