@@ -5,7 +5,7 @@
 // It reads only what alto.files.*() gives, which the shell gives this app alone, and never a file's data.
 // Drawn with alto-ui, as nomOS and the Board are.
 import "./styles.css";
-import { alto } from "@alto-os/sdk";
+import { alto, type IndexedFile } from "@alto-os/sdk";
 import { Button, cn } from "alto-ui";
 import { ago } from "alto-ui/ago";
 import { canMove, daysLeft, fileKind, formatSize, goesForGood, sharesAgain, unlisted, type BackTo } from "alto-ui/files";
@@ -106,25 +106,31 @@ function Host({ v, view }: { v: Snapshot; view: Extract<View, { level: "host" }>
         />
       ))}
       {files.map((f) => (
-        <Entry
-          key={f.key}
-          id={f.key}
-          label={f.title}
-          app={f.app}
-          icon={<AppIcon name={f.app.name} icon={f.app.icon} />}
-          meta={fileMeta(f)}
-          cols={[fileKind(f), f.size !== undefined ? formatSize(f.size) : "", f.at !== undefined ? ago(f.at) : ""]}
-          extra={<SharedMark f={f} />}
-          selected={v.selected === f.key}
-          tabbable={at === f.key}
-          open={() => openFile(f)}
-          items={() => fileItems(f)}
-          {...(canMove(index, f) && dragProps("file", f.key))}
-        />
+        <HostFile key={f.key} f={f} movable={canMove(index, f)} meta={fileMeta(f)} opened={f.at !== undefined ? ago(f.at) : ""} selected={v.selected === f.key} tabbable={at === f.key} />
       ))}
     </>
   );
 }
+
+/** A file in its folder. Drawn again only when something about it changed: each selection redraws the page, with all there is in the folder. */
+const HostFile = memo(function HostFile({ f, movable, meta, opened, selected, tabbable }: { f: IndexedFile; movable: boolean; meta: string; opened: string; selected: boolean; tabbable: boolean }) {
+  return (
+    <Entry
+      id={f.key}
+      label={f.title}
+      app={f.app}
+      icon={<AppIcon name={f.app.name} icon={f.app.icon} />}
+      meta={meta}
+      cols={[fileKind(f), f.size !== undefined ? formatSize(f.size) : "", opened]}
+      extra={<SharedMark f={f} />}
+      selected={selected}
+      tabbable={tabbable}
+      open={() => openFile(f)}
+      items={() => fileItems(f)}
+      {...(movable && dragProps("file", f.key))}
+    />
+  );
+});
 
 function Trash({ v }: { v: Snapshot }) {
   useMinute();
