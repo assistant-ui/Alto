@@ -57,13 +57,8 @@ export function useBoardHistory({
     const refused: unknown[] = [];
     for (const { id } of op.add ?? []) adding.current.add(id);
     // A step's commands all go at once, in order: one held for an answer would land after an Undo or Redo pressed meanwhile.
-    const added: Promise<unknown>[] = [];
-    for (const batch of batches(op.add ?? [])) {
-      const one = add(batch).catch((e: unknown) => refused.push(e));
-      // But a picture's add may be made again with its data (main.tsx withPictures), and the lines joined to it go after that.
-      if (batch.some((item) => item.kind === "image")) await one;
-      else added.push(one);
-    }
+    // A picture's add may be made again with its data (main.tsx withPictures), after the change: no step changes what it adds.
+    const added = batches(op.add ?? []).map((batch) => add(batch).catch((e: unknown) => refused.push(e)));
     const changed = op.change?.length ? send.change(op.change, op.was).then(said) : undefined;
     const removed = (op.remove?.length ? removals(op.remove, op.saw) : []).map((ids) => {
       const saw = op.saw && Object.fromEntries(ids.flatMap((id) => (op.saw![id] === undefined ? [] : [[id, op.saw![id]!]])));
