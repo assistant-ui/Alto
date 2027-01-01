@@ -50,8 +50,10 @@ export const showMenu = ({ did }: App, button: HTMLElement) => {
   const { right, bottom } = button.getBoundingClientRect();
   return ask("alto:store-menu", { did, x: right, y: bottom, until: Date.now() + SHOW_MS }, SHOW_MS).then((r) => !!r);
 };
-/** To a page of Alto's, in this window. */
-export const goTo = (path: string) => void ask("alto:store-page", { path });
+/** Whether a page of Alto's may open in this window: only Alto can do that. */
+export const inAlto = () => !!shell();
+/** To a page of Alto's, in this window. False where Alto doesn't: it is from before this, or this app isn't the person's store. */
+export const goTo = (path: string) => ask("alto:store-page", { path, until: Date.now() + SHOW_MS }, SHOW_MS).then((r) => !!r);
 /** The app this tab asked to see, while the panel shows it, and the one whose menu is up. */
 export interface Shown {
   did?: string;

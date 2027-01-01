@@ -316,7 +316,7 @@ export async function cloudRequest(
       await menuFor(current, msg, liveFile?.id, msg.frame as DOMRect);
       return {};
     case "alto:store-page":
-      pageFor(current, msg.path);
+      pageFor(current, msg);
       return {};
     case "alto:agents-start":
     case "alto:agents-can-start":

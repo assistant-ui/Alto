@@ -13,7 +13,7 @@ import { newDid } from "../app-moves";
 
 export type Catalog = { href: string; icon: ReactNode };
 
-/** A link to one of Alto's pages by its path: a page of the shell's or the landing page's own, or, in the Explore app, a tab of the browser. */
+/** A link to one of Alto's pages by its path: a page of the shell's or the landing page's own, or, in the Explore app, Alto's in its window on a plain press and a tab of the browser on any other. */
 export type LinkTo = (path: string) => { href: string; onClick?: (e: MouseEvent) => void; target?: "_blank" };
 
 /** An app's menu, where there is one: `open` is whose is up, by its DID, and `show` opens it under the row's button. */

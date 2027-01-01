@@ -13,7 +13,7 @@ import "../../../workers/dashboard/explore/ds/bundle.css";
 import "../../../workers/dashboard/explore/explore.css";
 import "../../../workers/dashboard/explore/dark.css";
 import "./app.css";
-import { goTo, moreRows, onShown, showInfo, showMenu, stopped, toolsOf, type Shown } from "./shell";
+import { goTo, inAlto, moreRows, onShown, showInfo, showMenu, stopped, toolsOf, type Shown } from "./shell";
 import { AppDetails, AppSheet, type App } from "../../../workers/dashboard/explore/app-details";
 import { Apps } from "../../../workers/dashboard/explore/apps";
 import { PictureOf } from "../../../workers/dashboard/explore/app-icon";
@@ -25,8 +25,16 @@ import { STORE_NAME } from "../../../workers/dashboard/src/name";
 
 const ALTO = "https://alto-os.com";
 const LIST = `${ALTO}/explore/list.json`;
-/** A page of Alto's: a plain press goes there in Alto's window, any other as the browser has it. */
-const link = (path: string) => ({ href: ALTO + path, target: "_blank", onClick: (e: MouseEvent) => plainPress(e) && (e.preventDefault(), goTo(path)) }) as const;
+/** A page of Alto's: a plain press goes there in Alto's window. Any other, and one that Alto doesn't take, opens a tab of the browser. */
+const link = (path: string) => ({
+  href: ALTO + path,
+  target: "_blank",
+  onClick: async (e: MouseEvent) => {
+    if (!plainPress(e) || !inAlto()) return;
+    e.preventDefault();
+    if (!(await goTo(path))) await alto.openExternal(ALTO + path);
+  },
+}) as const;
 const CATALOG = { href: `${ALTO}/apps/catalog.json`, icon: <KindIcon path="catalog.json" /> };
 const words = LANGUAGES.find((l) => l.code === detected)!.strings;
 

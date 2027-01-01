@@ -101,9 +101,10 @@ export async function menuFor(asker: InstalledApp, { did, x, y, until }: { did?:
 /** The pages of Alto's that Explore's own links go to. */
 const PAGES = /^\/(?:docs(?:\/[\w-]+)?|chat|explore)$/;
 
-/** alto:store-page, on the person's press: the page of Alto's at `path`, in this window, as a link on Alto's own page goes there. */
-export function pageFor(asker: InstalledApp, path: unknown): void {
+/** alto:store-page, on the person's press: the page of Alto's at `path`, in this window, as a link on Alto's own page goes there. Not once Explore has stopped waiting (`until`) and opens it in a tab of the browser. */
+export function pageFor(asker: InstalledApp, { path, until }: { path?: unknown; until?: unknown }): void {
   mustBeTheStore(asker);
   if (typeof path !== "string" || !PAGES.test(path)) throw new CloudError("bad-request", "Explore has no link to that page.");
+  if (typeof until === "number" && Date.now() > until) throw new CloudError("late", "It took too long.");
   window.dispatchEvent(new CustomEvent(OPEN_PAGE, { detail: path }));
 }

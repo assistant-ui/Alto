@@ -180,7 +180,7 @@ The selected store can use `alto:store-rows` and `alto:store-tools` to list apps
 
 - `alto:store-show` asks Alto to show an app's details beside Explore after a press. Send `{ did: string, until?: number }`. Only Explore in the store role can ask. The side window returns `no-room`. If the deadline in Unix milliseconds has passed, Alto returns `late`. Explore uses `Date.now() + 1000` so a late answer won't open a second panel after it shows its own sheet.
 - `alto:store-menu` asks Alto to open the menu of an app the person has, after a press. Send `{ did: string, x: number, y: number, until?: number }`, with the bottom right corner of its button in Explore's page. The side window returns `no-room`, an app the person doesn't have `no-app`, and a passed deadline `late`.
-- `alto:store-page` goes to one of Alto's own pages in the same window, after a press. Send `{ path: string }`: `/docs`, a guide under it, `/chat` or `/explore`.
+- `alto:store-page` goes to one of Alto's own pages in the same window, after a press. Send `{ path: string, until?: number }` with `/docs`, a guide under it, `/chat` or `/explore`. After the deadline Alto returns `late`.
 - `alto:store-shown` tells **the requesting tab** which app it selected. It carries `did` only while the panel shows the app that tab asked for, and `menu` while that app's menu is open. Closing the panel or following it to another app clears `did`. An absent `did` doesn't tell Explore whether the panel is open.
 
 In Explore, a press on an app from Alto's own list adds it without a question. Alto asks when it isn't sure that the person pressed in Explore, and whenever another store asks.
