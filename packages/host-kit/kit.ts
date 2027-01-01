@@ -151,7 +151,7 @@ export { BUILD_CHANGED, SCREEN_ONLY, screenRefusal, screenRoute } from "../proto
 // Kit 92: a tool call may take ten minutes, through a connection too, and serve() keeps its client waiting.
 // Kit 94: a session hears only the events it is subscribed to; one from before is subscribed to all of its files'.
 export * from "../../workers/cloud/for-hosts/sessions";
-// Kit 94: a file's own tool calls, for a host agents call directly: how long one may run, and its answer kept alive.
+// Kit 95: a file's own tool calls, for a host agents call directly: how long one may run, and its answer kept alive.
 export { heldAnswer, rpcAnswerOf } from "../../workers/cloud/agents/sessions/protocol";
 export { AGENT_CALL_MS, MAX_ANSWER } from "../../workers/cloud/integrations/connections/connections";
 
@@ -162,7 +162,7 @@ export const APP_SANDBOXES = ["https://{key}.apps.auiusercontent.com"] as const;
  * Bumped when the kit's API or wire changes; a host may check it. "Kit N:" in a comment is the version whose code brought
  * what it describes (git log -S on that code), not the one that first wrote it down.
  */
-export const KIT_VERSION = 94;
+export const KIT_VERSION = 95;
 
 /**
  * The cloud's deploy checks, plus one of a host's own: it refuses an app whose backend may reach any public host

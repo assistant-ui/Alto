@@ -951,17 +951,17 @@ export declare const APP_SANDBOXES: readonly ["https://{key}.apps.auiusercontent
 
 export declare const KIT_VERSION: number;
 
-/** Kit 94: how long an agent's tool call may run, in ms. */
+/** Kit 95: how long an agent's tool call may run, in ms. */
 export declare const AGENT_CALL_MS: number;
-/** Kit 94: the most bytes of an answer that is read whole before it is passed on. */
+/** Kit 95: the most bytes of an answer that is read whole before it is passed on. */
 export declare const MAX_ANSWER: number;
 /**
- * Kit 94: `answer`, to an agent's MCP `message`. A tool call's that isn't there after ten seconds goes on as an event stream
+ * Kit 95: `answer`, to an agent's MCP `message`. A tool call's that isn't there after ten seconds goes on as an event stream
  * with progress, where the client `accept`s one. When `answer` fails, the client hears that the call may have gone through, and
  * `lost` the error.
  */
 export declare function heldAnswer(message: string | null, accept: string | null, answer: Promise<Response>, lost: (e: unknown) => void): Promise<Response>;
-/** Kit 94: the JSON-RPC answer with `id` in an MCP server's response body, JSON or an event stream. */
+/** Kit 95: the JSON-RPC answer with `id` in an MCP server's response body, JSON or an event stream. */
 export declare function rpcAnswerOf(text: string, contentType: string | null, id: number | string): { result?: unknown; error?: { code?: number; message?: string } } | undefined;
 
 // --- Host-owned sign-in (workers/cloud/identity/oauth/sign-in.ts). Kit 23.
