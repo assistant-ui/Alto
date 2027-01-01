@@ -1,4 +1,4 @@
-<a href="https://alto-os.com"><img src=".github/images/alto-banner.webp" alt="Alto: web apps as files" width="100%"></a>
+<a href="https://alto-os.com"><img src=".github/images/alto-banner.webp" alt="Alto: A home for the apps your team builds with AI." width="100%"></a>
 
 # Alto
 
