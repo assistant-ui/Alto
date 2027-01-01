@@ -8,6 +8,7 @@
 import "./styles.css";
 import { Add01Icon, StickyNote02Icon } from "@hugeicons/core-free-icons";
 import { dropDeleted, openBoard, type BoardFile, type LiveBoardFile } from "../../shared/board-file";
+import { tryAgain } from "../../shared/open-file";
 import { cloudTransport } from "@alto-os/sdk/statewire";
 import { useLiveBoard } from "../../shared/use-live-board";
 import { AppName } from "alto-ui/app-name";
@@ -228,6 +229,7 @@ function Page(shown: BoardFile) {
     <>
       <div className="alone" role="alert">
         <p>{shown.problem}</p>
+        {shown.retry && <button type="button" className="outline-btn" onClick={tryAgain(shown.retry, show)}>Try again</button>}
       </div>
       <AppBar />
     </>
@@ -237,9 +239,12 @@ function Page(shown: BoardFile) {
 async function start(): Promise<BoardFile> {
   return (await openBoard("Stickies", {
     storageKey: "stickies",
+    again: start,
     hasKept: (key) => !!kept(key),
     moveIn: (prefix) => Object.keys(localStorage).filter((key) => key === prefix || key.startsWith(`${prefix}:`)),
   })) ?? { problem: "Open Stickies from Alto's Home." };
 }
 
-void start().then((shown) => createRoot(document.getElementById("root")!).render(<Page {...shown} />));
+const root = createRoot(document.getElementById("root")!);
+const show = (shown: BoardFile) => root.render(<Page {...shown} />);
+void start().then(show);

@@ -10,6 +10,7 @@ import "./styles.css";
 import { CanvasIcon } from "@hugeicons/core-free-icons";
 import { alto, type LiveText } from "@alto-os/sdk";
 import { dropDeleted, openBoard, type BoardFile, type LiveBoardFile } from "../../shared/board-file";
+import { tryAgain } from "../../shared/open-file";
 import { cloudTransport } from "@alto-os/sdk/statewire";
 import { useLiveBoard } from "../../shared/use-live-board";
 import { useAppName } from "alto-ui/app-name";
@@ -291,7 +292,8 @@ function TemplateBoard({ items }: { items: Item[] }) {
   return <Board state={state} send={{ add: nothing, change: nothing, remove: nothing, settings: nothing, image: nothing }} canEdit={false} connection={HERE} pictures={nothing} keepPicture={nothing} onShare={nothing} />;
 }
 
-type Shown = BoardFile | { link: LiveText } | { template: Item[] };
+type Other = { link: LiveText } | { template: Item[] };
+type Shown = BoardFile<Other> | Other;
 
 function Page() {
   const [shown, setShown] = useState<Shown>();
@@ -305,6 +307,7 @@ function Page() {
     <>
       <div className="alone" role="alert">
         <p>{shown.problem}</p>
+        {shown.retry && <button type="button" className="outline-btn" onClick={tryAgain(shown.retry, setShown)}>Try again</button>}
       </div>
       <Name />
     </>
@@ -317,8 +320,9 @@ async function start(): Promise<Shown> {
   if (link) return { link };
   const template = await templateOnCard(templateItems);
   if (template) return { template };
-  return (await openBoard("Canvas", {
+  return (await openBoard<Other>("Canvas", {
     storageKey: "canvas",
+    again: start,
     hasKept(key, id) {
       const had = kept(key);
       if (!had) return false;

@@ -16,7 +16,7 @@ export async function currentFile(): Promise<Pick<LiveFile, "id"> & Partial<Pick
   }
 }
 
-/** The file's LiveWorker, or why there is none. `retry` opens the same file again, where that may work. */
+/** The file's LiveWorker, or why there is none. `retry`, where that may work, opens the same file again, or looks it up again where that failed. */
 export type Opened = { worker?: LiveWorker; problem?: string; retry?: () => Promise<Opened> };
 
 export function openAppFile(
@@ -63,7 +63,7 @@ export async function openById(id: string, said: (e: unknown) => string = errorT
 }
 
 /** The click of a failed open's Try again: the button is disabled until `retry` answers, so one open runs at a time. */
-export const tryAgain = (retry: () => Promise<Opened>, show: (next: Opened) => void) => ({ currentTarget: button }: MouseEvent<HTMLButtonElement>) => {
+export const tryAgain = <T>(retry: () => Promise<T>, show: (next: T) => void) => ({ currentTarget: button }: MouseEvent<HTMLButtonElement>) => {
   // Disabled here and not by a render, so a second click that comes at once does nothing either.
   button.disabled = true;
   void retry().then((next) => {
