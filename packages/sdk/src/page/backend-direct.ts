@@ -8,7 +8,6 @@ import { type Hello, getHello } from "./hello.ts";
 import { liveWorkerPathOf, explain } from "./sheets.ts";
 import { reportError } from "./report-error.ts";
 import { fetchUntil } from "./own-signal.ts";
-import { appAnswer } from "./answer.ts";
 
 /**
  * What this frame keeps per host its own calls reach (by CallTarget.to: a file, "server" or "site"): where that host's
@@ -98,8 +97,9 @@ export async function directBackend(h: Hello, path: string): Promise<DirectBacke
  * as any other call: it has no token that is still good, never heard which build that host runs (asking for either takes
  * time the page hasn't got), or `body` has no room beside what is still on its way (withKeepalive). Also where the host
  * refused that token or build and the page is still there to hear it, as one that was only hidden is.
+ * Any other answer is the app's as `answered` gives it (ownAnswer).
  */
-export function lastCall(path: string, { method, headers, body, signal }: { method: string; headers: Headers; body?: string; signal?: AbortSignal | null }, asEver: () => Promise<Response>): Promise<Response> {
+export function lastCall(path: string, { method, headers, body, signal }: { method: string; headers: Headers; body?: string; signal?: AbortSignal | null }, asEver: () => Promise<Response>, answered: (res: Response) => Promise<Response>): Promise<Response> {
   const id = /^\/actor\/([^/?#]+)/.exec(path)?.[1];
   const st = id === undefined ? undefined : targets.get(decodeURIComponent(id));
   const url = st?.last && backendUrlAt(st.last.host, path);
@@ -114,7 +114,7 @@ export function lastCall(path: string, { method, headers, body, signal }: { meth
     const why = await refusedFor(res);
     // Not sent again with the token the host just refused.
     if (why === "token" && st.kept?.token === token) st.kept = undefined;
-    return why ? asEver() : appAnswer(res);
+    return why ? asEver() : answered(res);
   });
 }
 

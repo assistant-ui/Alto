@@ -46,7 +46,7 @@ import { type Capability, type PermissionState, hostsLine, assistantLine, capErr
 import { type Connection, connectionFetch, githubFetch, githubPermission } from "./page/connections.ts";
 import { type AgentSession, opened, pageFile, agentWatchers, watchedAgents, startWatchingAgents, stopWatchingAgents, type DraftLog } from "./page/agents.ts";
 import { directBackend, lastCall, tokenAhead, dbatToken, shellIsHome } from "./page/backend-direct.ts";
-import { backendPath, bodyBytes, ownCall, signInFirst, portCall, tellSeen } from "./page/backend.ts";
+import { backendPath, bodyBytes, ownAnswer, ownCall, signInFirst, portCall, tellSeen } from "./page/backend.ts";
 import { type LiveWorkerEntry, liveWorkerJson, LiveWorker, share, onAccess } from "./page/live-workers.ts";
 
 export type { OAuthClient, OAuthState } from "./page/oauth.ts";
@@ -114,7 +114,7 @@ export const backend = {
     // A page that goes has no time to wait for anything, and the browser drops what it sends (WebKit, when it goes to
     // another): sent so that it outlives the page, once, or as ever where it can't be.
     const last = leaving.now && !req && method !== "GET" && (init.body == null || typeof init.body === "string") && !controlCall(path, method);
-    return last ? lastCall(path, { method, headers, signal, ...(init.body != null && { body: init.body as string }) }, asEver) : asEver();
+    return last ? lastCall(path, { method, headers, signal, ...(init.body != null && { body: init.body as string }) }, asEver, async (res) => ownAnswer(await getHello(), path, res)) : asEver();
   },
 
   /**

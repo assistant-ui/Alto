@@ -142,14 +142,22 @@ export async function bodyBytes(
 
 /**
  * One of the app's own calls (backend.fetch's data): straight to the host it reaches (callTarget) with the app's token from it.
- * The shell hears only what it shows the person (the access the answer says, an AI call it refused), and the same
- * sheets show for what the person can act on. Rejects with a CloudError when there is no host to ask ("no-broker"),
- * the host wants the person first, or the page's host isn't the file's ("wrong-host").
+ * The shell and the person hear of the answer (ownAnswer). Rejects with a CloudError when there is no host to ask
+ * ("no-broker"), the host wants the person first, or the page's host isn't the file's ("wrong-host").
  */
 export async function ownCall(path: string, init: { method: string; headers: Headers; body?: ArrayBuffer; signal?: AbortSignal | null }): Promise<Response> {
   const h = await getHello();
   if (await shellIsHome(h, path)) return portCall(path, init.method, init.headers, init.body, init.signal);
   const res = await directBackend(h, path).then((b) => directFetch(b, path, init)).catch((e: unknown) => signInFirst(h, path, e));
+  return ownAnswer(h, path, res);
+}
+
+/**
+ * The host's answer to one of the app's own calls, however it was sent, as the app gets it. The shell hears only what it
+ * shows the person (the access the answer says, an AI call it refused), and the same sheets show for what the person can
+ * act on.
+ */
+export async function ownAnswer(h: Hello, path: string, res: Response): Promise<Response> {
   const err = res.ok ? undefined : await errorOf(res.clone());
   tellSeen(h, path, res.status, {
     ...(err ? { error: err.code } : {}),
