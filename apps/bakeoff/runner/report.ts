@@ -376,7 +376,7 @@ export async function copyRuns(
     }
     await to.call("copy", { id: run.id, end: true, ticket: randomUUID() });
     copied.push(run.id);
-    tell(`Run ${run.id}: copied (${plural(log.length, "entry")}, ${plural(files.length, "file")}${run.app ? `, its app` : ""}).`);
+    tell(`Run ${run.id}: copied (${log.length} ${log.length === 1 ? "entry" : "entries"}, ${plural(files.length, "file")}${run.app ? `, its app` : ""}).`);
   }
   return { copied, left, crafts, conflicts };
 }
