@@ -1,6 +1,7 @@
 // node scripts/checks/input-keys.mjs [ref]: onKeyDown handlers on text fields (<input>, <textarea>, TextField, Textarea, Input,
 // TagField, DocEditable, what has contentEditable) must guard Escape with escapes() and Enter with composing() and commitFirst() from alto-ui/keys, so IME and macOS
 // inline predictions don't submit or close the field mid-word.
+import { posix } from "node:path";
 import { parseSync } from "vite";
 import { filesAt, readSources } from "./commit-files.mjs";
 
@@ -72,7 +73,68 @@ function keyHelpers(ast) {
   return names;
 }
 
-function checkHandler(fnNode, file, source, helpers, errors) {
+const isFunction = (node) => /^(ArrowFunctionExpression|Function(Expression|Declaration))$/.test(node?.type);
+
+/** Finds a function of the file by its name: the nearest around its use, else the last of that name anywhere (a hook's, called as hook.fn). */
+function localFunctions(ast) {
+  const all = [];
+  walk(ast, (n) => {
+    const init = n.type === "VariableDeclarator" ? n.init : n;
+    // useCallback(fn) is its fn.
+    const fn = isFunction(init) ? init : init?.type === "CallExpression" && n !== init && isFunction(init.arguments[0]) ? init.arguments[0] : undefined;
+    if (fn && n.id?.name) all.push({ name: n.id.name, fn });
+  });
+  const around = [];
+  walk(ast, (n) => isFunction(n) && around.push(n));
+  const size = (n) => n.end - n.start;
+  const holds = (n, at) => n.start <= at.start && n.end >= at.end;
+  for (const one of all) one.scope = around.filter((n) => n !== one.fn && holds(n, one.fn)).sort((a, b) => size(a) - size(b))[0] ?? ast;
+  return (name, use) => {
+    const named = all.filter((one) => one.name === name);
+    const near = named.filter((one) => use && holds(one.scope, use)).sort((a, b) => size(a.scope) - size(b.scope))[0];
+    return (near ?? named.at(-1))?.fn;
+  };
+}
+
+/** The name a call or a reference goes by: fn, calls.fn, and fn of fn(block)(e). */
+function calledName(node) {
+  if (node.type === "Identifier") return node.name;
+  if (node.type === "MemberExpression" && !node.computed) return node.property.name;
+  return node.type === "CallExpression" ? calledName(node.callee) : undefined;
+}
+
+/** The functions an onKeyDown of `here` may be, each with its file: both sides of a condition. `undefined`: one that can't be told. */
+function handlersOf(node, here) {
+  if (isFunction(node)) return [{ fn: node, from: here }];
+  if (node.type === "ConditionalExpression") return [node.consequent, node.alternate].flatMap((side) => handlersOf(side, here));
+  if (node.type === "LogicalExpression") return (node.operator === "&&" ? [node.right] : [node.left, node.right]).flatMap((side) => handlersOf(side, here));
+  if (node.type === "Literal" || (node.type === "Identifier" && node.name === "undefined")) return [];
+  const name = calledName(node);
+  for (const from of name ? [here, ...imported(here)] : []) {
+    const fn = from.find(name, from === here ? node : undefined);
+    if (fn) return [{ fn, from }];
+  }
+  return [undefined];
+}
+
+/** A handler and the file's own functions it hands its event to, and they on. */
+function withCalled(handler, find) {
+  const all = new Set([handler]);
+  for (const fn of all) {
+    const event = new Set();
+    walk(fn, (n) => isFunction(n) && n.params.length && n.params.at(-1).type === "Identifier" && event.add(n.params.at(-1).name));
+    for (const p of fn.params) if (p.type === "Identifier") event.add(p.name);
+    walk(fn, (n) => {
+      if (n.type !== "CallExpression" || !n.arguments.some((a) => a.type === "Identifier" && event.has(a.name))) return;
+      const name = calledName(n.callee);
+      const to = name && find(name, n);
+      if (to) all.add(to);
+    });
+  }
+  return [...all];
+}
+
+function checkHandler(fns, file, source, helpers, errors) {
   let rawEscapePos = -1;
   let rawEnterPos = -1;
   let hasEscapes = false;
@@ -80,7 +142,7 @@ function checkHandler(fnNode, file, source, helpers, errors) {
   let hasCommitFirst = false;
 
   const parents = new Map();
-  walk(fnNode, (n, p) => {
+  walk(fns, (n, p) => {
     parents.set(n, p);
     if (n.type === "CallExpression" && n.callee?.type === "Identifier") {
       if (helpers.escapes.has(n.callee.name)) hasEscapes = true;
@@ -112,35 +174,37 @@ function checkHandler(fnNode, file, source, helpers, errors) {
   }
 }
 
-const errors = [];
-for (const [file, source] of readSources(files, targets, maxBuffer)) {
-  if (!source.includes("onKeyDown")) continue;
-  const ast = parseSync(file, source).program;
-  const helpers = keyHelpers(ast);
-  // Collect local named functions/arrow functions in this file for `onKeyDown={fn}` references.
-  const localFns = new Map();
-  walk(ast, (n) => {
-    if (n.type === "FunctionDeclaration" && n.id?.name) localFns.set(n.id.name, n);
-    if (n.type === "VariableDeclarator" && n.id?.type === "Identifier" && (n.init?.type === "ArrowFunctionExpression" || n.init?.type === "FunctionExpression")) {
-      localFns.set(n.id.name, n.init);
-    }
-  });
+const sources = new Map(readSources(files, targets, maxBuffer));
+const parsed = new Map();
+function parse(file) {
+  if (!parsed.has(file)) {
+    const ast = parseSync(file, sources.get(file)).program;
+    parsed.set(file, { file, source: sources.get(file), ast, helpers: keyHelpers(ast), find: localFunctions(ast) });
+  }
+  return parsed.get(file);
+}
+/** The files next to this one that it imports (./mentions), where a hook's handler may be. */
+const imported = ({ file, ast }) =>
+  ast.body.flatMap((n) => (n.type === "ImportDeclaration" && n.source.value.startsWith(".") ? [`${posix.join(posix.dirname(file), n.source.value)}.tsx`] : [])).filter((f) => sources.has(f)).map(parse);
 
-  const checked = new Set();
-  walk(ast, (n) => {
+const errors = [];
+const checked = new Set();
+for (const [file, source] of sources) {
+  if (!source.includes("onKeyDown")) continue;
+  const here = parse(file);
+  walk(here.ast, (n) => {
     if (n.type !== "JSXOpeningElement") return;
     if (!FIELD_TAGS.has(tagName(n)) && !editable(n)) return;
     if (n.attributes.some((a) => a.name?.name === "type" && NO_TEXT.has(a.value?.value))) return;
-    for (const attr of n.attributes ?? []) {
-      if (attr.type !== "JSXAttribute" || attr.name?.name !== "onKeyDown") continue;
-      const expr = attr.value?.expression;
-      if (!expr) continue;
-      let target = null;
-      if (expr.type === "ArrowFunctionExpression" || expr.type === "FunctionExpression") target = expr;
-      else if (expr.type === "Identifier") target = localFns.get(expr.name) ?? null;
-      if (target && !checked.has(target)) {
-        checked.add(target);
-        checkHandler(target, file, source, helpers, errors);
+    for (const attr of n.attributes) {
+      const expr = attr.name?.name === "onKeyDown" && attr.value?.expression;
+      for (const handler of expr ? handlersOf(expr, here) : []) {
+        if (!handler) errors.push(`${file}:${lineOf(source, attr.start)}: can't tell what this onKeyDown is; write it in this file or one it imports from beside it`);
+        else if (!checked.has(handler.fn)) {
+          checked.add(handler.fn);
+          const { fn, from } = handler;
+          checkHandler(withCalled(fn, from.find), from.file, from.source, from.helpers, errors);
+        }
       }
     }
   });
