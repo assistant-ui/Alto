@@ -22,7 +22,7 @@ export type Outcome = { event: CalendarEvent | null } | { not: "changed"; event:
 export interface CalendarWriter {
   create(account: GoogleAccount, calendar: string, event: NewEvent, tell: string[]): Promise<Outcome>;
   change(account: GoogleAccount, calendar: string, seen: CalendarEvent, change: Change, tell: string[]): Promise<Outcome>;
-  /** An event as it is now: a whole series, say, by its own id. */
+  /** An event as it is now: a whole series, say, by its own id, with everybody on any of it (`alsoOn`). */
   event(account: GoogleAccount, calendar: string, id: string): Promise<Outcome>;
   /** Answers an invitation, which its organizer hears of (`tell`), and with `off` takes it off the calendar too. */
   answer(account: GoogleAccount, calendar: string, seen: CalendarEvent, answer: Answer, off: boolean, tell: string[]): Promise<Outcome>;
@@ -35,8 +35,8 @@ export interface CalendarWriter {
 const at = (value: string) => Date.parse(value);
 const words = (value: string | undefined) => (value ?? "").trim();
 
-/** The people invited, but for the one whose calendar it is. */
-export const guestsOf = (e: Pick<CalendarEvent, "attendees">) => (e.attendees ?? []).filter((a) => !a.self && !a.organizer && a.email).map((a) => a.email!.toLowerCase());
+/** The people invited, but for the one whose calendar it is: to a whole series, those on single occurrences of it too. */
+export const guestsOf = (e: Pick<CalendarEvent, "attendees" | "alsoOn">) => [...new Set([...(e.attendees ?? []).filter((a) => !a.self && !a.organizer), ...(e.alsoOn ?? [])].flatMap((a) => (a.email ? [a.email.toLowerCase()] : [])))];
 const sameSet = (a: string[], b: string[]) => a.length === b.length && new Set([...a, ...b]).size === new Set(a).size;
 
 const sameTime = (a: Time, b: Time) => a.allDay === b.allDay && at(a.start) === at(b.start) && at(a.end) === at(b.end);

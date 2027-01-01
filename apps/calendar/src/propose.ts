@@ -1,6 +1,7 @@
 // One change a person asks for, from any place on the page, as it goes from there to Google: what it does, who hears of it,
 // and the words for it. calendar-view.tsx asks first where this says so, and use-changes.ts carries it out.
 import type { Answer, CalendarEvent, Change, NewEvent } from "../backend/src/index";
+import { showMarks } from "alto-ui/hidden-marks";
 import type { Sending } from "./ask-first";
 import { clockRange, dayLabel, titleOf, whenOf } from "./parts";
 import type { CalendarInfo } from "./use-calendar";
@@ -12,8 +13,8 @@ export type Plan = { calendar: CalendarInfo; event: CalendarEvent; series?: { on
 const ANSWERS: Record<Answer, string> = { accepted: "going", tentative: "maybe", declined: "not going" };
 type Who = { name?: string; email: string };
 
-/** The guests, but for the person: who hears of a change to their own event. */
-const guestsOf = (e: CalendarEvent): Who[] => (e.attendees ?? []).flatMap((a) => (a.email && !a.self && !a.organizer ? [{ name: a.name, email: a.email.toLowerCase() }] : []));
+/** The guests, but for the person: who hears of a change to their own event, and of one to a series, those on single ones of it too. */
+const guestsOf = (e: CalendarEvent): Who[] => [...(e.attendees ?? []).filter((a) => !a.self && !a.organizer), ...(e.alsoOn ?? [])].flatMap((a) => (a.email ? [{ name: a.name, email: a.email.toLowerCase() }] : []));
 
 /** Who hears of it. */
 export function hearers({ event, act }: Plan): Who[] {
@@ -53,7 +54,8 @@ export function sendingOf(plan: Plan, zone: string): Sending {
   const title = `“${titleOf(event)}”`;
   const seen = series?.one ?? event;
   const each = people.length === 1 ? "Your guest gets" : "Each guest gets";
-  const common = { people, ...(seen.series && { all: !!series }) };
+  const some = act.do !== "answer" && event.alsoOn?.length ? `Only on single ones: ${event.alsoOn.map((p) => showMarks(p.name ?? p.email ?? "")).join(", ")}.` : "";
+  const common = { people, ...(some && { note: some }), ...(seen.series && { all: !!series }) };
   if (act.do === "create") return { ...common, title: `Invite to ${title}?`, what: `${each} an invitation from ${calendar.account}.`, lines: [{ now: when(event, zone) }, ...(event.location ? [{ now: event.location }] : [])] };
   if (act.do === "remove") return { ...common, title: `Cancel ${title}?`, what: `${each} a cancellation from ${calendar.account}.`, lines: [{ now: series ? "Every one of the series" : when(event, zone) }] };
   if (act.do === "answer") return { ...common, title: act.off ? `Decline ${title} and take it off?` : `Say “${ANSWERS[act.answer]}” to ${title}?`, what: "Who organizes it is told your answer.", lines: [{ now: series ? "Every one of the series" : when(event, zone) }] };
@@ -70,7 +72,7 @@ export function sendingOf(plan: Plan, zone: string): Sending {
       ...line(event.location, to.location, "No place"),
       ...(to.description === undefined ? [] : [{ now: to.description ? `New notes: ${to.description.length > 200 ? `${to.description.slice(0, 200)}…` : to.description}` : "The notes go" }]),
     ],
-    ...(to.move && { note: `The others move along. ${MAY_COME_BACK}` }),
+    ...(to.move && { note: `The others move along. ${MAY_COME_BACK} ${some}`.trim() }),
   };
 }
 

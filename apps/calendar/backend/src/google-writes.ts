@@ -42,6 +42,40 @@ async function read(account: GoogleAccount, path: string): Promise<GoogleEvent> 
   return raw;
 }
 
+const MOST_PAGES = 10;
+const NOT_WHOLE = "Google didn’t name everybody on this series, so it can’t be changed as a whole here. Change it in Google Calendar.";
+
+/**
+ * An event as it is to be changed. Of a series of the person's own, with the guests of every occurrence that was changed by
+ * itself: Google keeps those as events of their own, under the iCal id of the series. Nothing is done to one they can't all
+ * be read of.
+ */
+async function whole(account: GoogleAccount, calendar: string, raw: GoogleEvent): Promise<CalendarEvent> {
+  const event = toEvent(raw, calendar, true);
+  if (!Array.isArray(raw.recurrence) || !event.mine) return event;
+  const notWhole = () => new GoogleError("refused", NOT_WHOLE);
+  if (!event.uid) throw notWhole();
+  const also = new Map<string, { name?: string; email: string }>();
+  let listed = false;
+  let page: string | undefined;
+  for (let n = 0; n === 0 || page; n++) {
+    if (n === MOST_PAGES) throw notWhole();
+    const answer = await account.get(`${calendarPath(calendar)}/events?${new URLSearchParams({ iCalUID: event.uid, maxResults: "250", ...(page && { pageToken: page }) })}`);
+    if (!Array.isArray(answer.items)) throw notWhole();
+    for (const e of answer.items as GoogleEvent[]) {
+      if (e.id === raw.id) listed = true;
+      if (e.recurringEventId !== raw.id || e.status === "cancelled") continue;
+      if (e.attendeesOmitted) throw notWhole();
+      for (const a of toEvent(e, calendar, true).attendees ?? []) if (a.email && !a.self && !a.organizer) also.set(a.email.toLowerCase(), { ...(a.name && { name: a.name }), email: a.email });
+    }
+    page = typeof answer.nextPageToken === "string" && answer.nextPageToken ? answer.nextPageToken : undefined;
+  }
+  // A list without the series itself is none of it.
+  if (!listed) throw notWhole();
+  for (const guest of guestsOf(event)) also.delete(guest);
+  return also.size ? { ...event, alsoOn: [...also.values()] } : event;
+}
+
 /** What may be done to an event, and who hears of it. */
 type Rule = { may: (now: CalendarEvent) => boolean; hears: (now: CalendarEvent) => string[] };
 const OWN: Rule = { may: (now) => !!now.mine, hears: guestsOf };
@@ -57,7 +91,7 @@ async function whileSeen(account: GoogleAccount, calendar: string, seen: Calenda
   const path = eventPath(calendar, seen?.id);
   for (let again = true; ; again = false) {
     const raw = await read(account, path);
-    const now = toEvent(raw, calendar, true);
+    const now = await whole(account, calendar, raw);
     if (done(now)) return { event: now };
     if (!may(now)) throw new GoogleError("refused", "This event isn’t yours to change.");
     if (!same(now, seen)) return { not: "changed", event: now, text: CHANGED };
@@ -107,7 +141,7 @@ export const googleWriter: CalendarWriter = {
       });
     }),
 
-  event: (account, calendar, id) => outcome(async () => ({ event: toEvent(await read(account, eventPath(calendar, id)), calendar, true) })),
+  event: (account, calendar, id) => outcome(async () => ({ event: await whole(account, calendar, await read(account, eventPath(calendar, id))) })),
 
   answer: (account, calendar, seen, answer, off, tell) =>
     outcome(() => {
@@ -119,8 +153,9 @@ export const googleWriter: CalendarWriter = {
       return whileSeen(account, calendar, seen, INVITED, (now) => !off && now.response === answer, tell, async (etag, now, raw) => {
         const path = eventPath(calendar, now.id);
         if (now.response === answer) return takeOff(path, now);
-        const attendees = (raw.attendees as GoogleEvent[]).map((a) => (a.self ? { ...a, responseStatus: answer } : a));
-        return takeOff(path, toEvent(await account.send("PATCH", `${path}?${updates(tell)}`, { attendees }, etag), calendar, true));
+        // The person's own entry alone: so the others stay as they are, those Google left out of its list too.
+        const body = { attendeesOmitted: true, attendees: (raw.attendees as GoogleEvent[]).filter((a) => a.self).map((a) => ({ ...a, responseStatus: answer })) };
+        return takeOff(path, toEvent(await account.send("PATCH", `${path}?${updates(tell)}`, body, etag), calendar, true));
       });
     }),
 

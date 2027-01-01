@@ -42,6 +42,8 @@ export interface CalendarEvent {
   /** Who made it, where that is somebody else than the one whose calendar it is on. */
   organizer?: Person;
   attendees?: Attendee[];
+  /** Of a whole series: who is invited to single occurrences of it, and not to the series. A change to the series reaches them too. */
+  alsoOn?: Person[];
   /** The person's own answer, on their main calendar. */
   response?: Response;
   /** The video call's address. */
