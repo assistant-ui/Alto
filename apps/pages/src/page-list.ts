@@ -17,8 +17,8 @@ export const lists = (() => {
   let pending: Promise<Listed[]> | undefined;
   /** The pages still to be asked what they are, by their files: every one while it is undefined. What a dropped read didn't hear, the next asks. */
   let due: Set<string> | undefined;
-  /** Whether the read under way started as one of every page. */
-  let everyone = false;
+  /** Only another reload can share a reload's file lookup. */
+  let reloading = false;
   let moving = new Set<string>();
   /** If anyone requested the list, read it again when the next account is known. */
   let asked = false;
@@ -35,9 +35,11 @@ export const lists = (() => {
     return shown;
   };
   const reload = () => {
-    if (pending && everyone) return;
+    // Once pages have been asked, even a reply still on its way can predate a move.
+    if (pending && reloading && !due) return;
+    pending = undefined;
     finishFrame?.();
-    everyone = true;
+    reloading = true;
     due = undefined;
     recheckShown();
     read();
@@ -45,7 +47,7 @@ export const lists = (() => {
   /** Keep the rows in place on return, with new ones last. The next normal read sorts by recency again. */
   const refresh = () => {
     finishFrame?.();
-    everyone = false;
+    reloading = false;
     const shown = recheckShown();
     read(shown && new Map(shown.map((p, i) => [p.file.actor ?? p.file.address, i])));
   };
@@ -121,7 +123,7 @@ export const lists = (() => {
   /** After an edit a page took, only that page is asked again, with those still due. */
   const changed = (actor?: string, edit?: Pick<Edit, "parent" | "pinned"> | null) => {
     finishFrame?.();
-    if (!pending) everyone = !due;
+    reloading = false;
     pending = undefined;
     if (actor && edit !== undefined && now.pages) {
       const after = (list: Listed[]) => (edit === null ? list.filter((p) => p.file.actor !== actor) : list.map((p) => (p.file.actor === actor ? edited(p, edit) : p)));

@@ -160,7 +160,9 @@ block's words are inline Markdown (`shared/doc.ts` says how).
   picks up pages renamed, added or deleted elsewhere. It also shows
   the latest icon, pin and parent, even if a page changed twice in one
   minute or its host doesn't record when it changed. New pages appear
-  last under their parent. Reopen the panel to sort by recency again.
+  last under their parent. Reopening the panel sorts by recency and
+  checks each page's parent again, even if the previous check is
+  still running.
   If a page answered before, you can still use **More** while the panel
   checks for changes. The panel waits until you close the menu to
   reorder the rows. **Move under** waits to offer the page as a parent
