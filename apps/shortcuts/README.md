@@ -17,8 +17,8 @@ second “bread” leaves four.
 3. Choose **Copy** to paste the result elsewhere, or **Download .md** to keep a file. If the
    browser blocks copying, select the text in the preview and copy it manually.
 
-Import takes a snapshot. Paste or import again when the source changes. Switching between **Actions**
-and **Result** preserves the review. If a run fails, **Previous run** keeps the last successful list
+Import takes a snapshot, and Undo brings the old note back. Paste or import again when the source
+changes. Switching between **Actions** and **Result** preserves the review. If a run fails, **Previous run** keeps the last successful list
 and its checkmarks. The next successful run resets the checkboxes. Switching shortcuts or reloading
 clears the review.
 

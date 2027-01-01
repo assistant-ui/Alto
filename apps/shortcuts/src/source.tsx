@@ -4,6 +4,7 @@ import { errorText as message } from "alto-ui/error-text";
 import { textOf } from "alto-ui/file-text";
 import { useCodeText } from "alto-ui/use-code-text";
 import { useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { MAX_INPUT } from "../shared/model";
 import type { Change, Editor } from "./parameters";
 
@@ -31,7 +32,15 @@ export function Source({ shortcut, change, editable, report, typing }: Editor & 
       if (file.size > 4 * MAX_INPUT) throw new Error("Choose a note up to 20,000 characters.");
       const text = await textOf(file);
       if (text.length > MAX_INPUT) throw new Error("Choose a note up to 20,000 characters.");
-      change({ input: text });
+      // The field takes no typing while a file is read.
+      flushSync(() => setReading(false));
+      const note = area.current;
+      // Someone turned on Ask each run meanwhile, or this person may only look now.
+      if (!note || note.readOnly) return;
+      // As their own typing: Undo then brings the old note back.
+      own.onFocus();
+      note.setRangeText(text, 0, note.value.length, "end");
+      note.dispatchEvent(new InputEvent("input", { bubbles: true }));
     } catch (e) {
       report({ id: Date.now(), text: message(e), problem: true });
     } finally {
