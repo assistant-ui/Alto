@@ -9,7 +9,7 @@ code, a table or a divider.
   selected text) and the outline of its headings beside it where there is room.
 - **Base** (`src/base/`): Docs' copy of the parts of Base (github.com/aiellie/base) it draws with, their icons and
   their styles. Base is an app that holds its components, not a package. `node apps/docs/base.mjs <a checkout of Base>`
-  makes the copy again; nothing in `src/base` is edited by hand. Its menus are UI SDK's (`@ui-sdk/react`), its icons
+  makes the copy again; nothing in `src/base` is edited by hand, and the script stops where something was. Its menus are UI SDK's (`@ui-sdk/react`), its icons
   Hugeicons. The look is light only.
 - **The file** (`backend/`): the document in the LiveWorker's SQLite, a row per block. Every change is an edit that
   names blocks by id (`shared/doc.ts`): `put` whole blocks, `place` them after another, `remove` them. The page

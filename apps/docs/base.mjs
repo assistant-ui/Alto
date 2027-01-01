@@ -10,7 +10,10 @@
 //   - ALTO's changes to those files: where Docs needs its copy to differ from Base.
 //
 // Run it again when Base changes or Docs needs another part (add it to PARTS). src/base is never edited by hand: a change
-// goes in ALTO, or in Base.
+// goes in ALTO, in Base, or for a style in src/styles.css. base.css says at its top what the folder was when it was made
+// (markOf). Where it isn't that any more, somebody changed it since, and a new copy would lose that: this stops, until it
+// is run with --over.
+import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { copiedSources } from "../../scripts/build/copied-sources.mjs";
@@ -513,14 +516,27 @@ export function caretIn(el: HTMLElement): [number, number] | null {
   ],
 };
 
-const base = process.argv[2] && resolve(process.argv[2]);
+const [path] = process.argv.slice(2).filter((arg) => arg !== "--over");
+const base = path && resolve(path);
 if (!base || !existsSync(join(base, "src/components/DocEditor.tsx"))) {
-  console.error("base: node apps/docs/base.mjs <a checkout of Base>");
+  console.error("base: node apps/docs/base.mjs <a checkout of Base> [--over]");
   process.exit(1);
 }
 const from = join(base, "src/components");
 const app = import.meta.dirname;
 const to = join(app, "src/base");
+
+const MARK = /(?<=Made by apps\/docs\/base\.mjs: )\w+/;
+/** What the files of src/base are, in 12 characters, but for the mark itself. */
+function markOf() {
+  const hash = createHash("sha256");
+  for (const file of readdirSync(to, { recursive: true }).map((name) => name.replaceAll("\\", "/")).filter((name) => /\.\w+$/.test(name)).sort()) hash.update(`${file}\0${readFileSync(join(to, file), "utf8").replace(MARK, "")}\0`);
+  return hash.digest("hex").slice(0, 12);
+}
+if (existsSync(join(to, "base.css")) && !process.argv.includes("--over") && MARK.exec(readFileSync(join(to, "base.css"), "utf8"))?.[0] !== markOf()) {
+  console.error("base: src/base was changed by hand since it was made, and a new copy would lose that. See that each change is in ALTO or src/styles.css too (git log -p apps/docs/src/base), then run this with --over.");
+  process.exit(1);
+}
 
 // The parts and what they import, by path under src/components.
 const files = new Map();
@@ -616,7 +632,7 @@ for (const [file, source] of copies) {
 }
 writeFileSync(
   join(to, "base.css"),
-  `/* Base's Alto look, for the parts in this folder: its tokens, then its rules. Made by apps/docs/base.mjs. */
+  `/* Base's Alto look, for the parts in this folder: its tokens, then its rules. Made by apps/docs/base.mjs: 0 */
 :root {
 ${tokens.join("\n")}
 }
@@ -624,4 +640,6 @@ ${kept}
 ${moves.join("\n")}
 `,
 );
+const css = readFileSync(join(to, "base.css"), "utf8");
+writeFileSync(join(to, "base.css"), css.replace(MARK, markOf()));
 console.log(`base: ${files.size} files, ${glyphs.length} glyphs, ${rules.length} rules, in ${relative(process.cwd(), to)}`);
