@@ -81,7 +81,7 @@ function Hiring({ worker }: { worker: LiveWorker }) {
     }
   };
   const askRoles = async () => {
-    const agent = state ? agentOf(state.settings) : "";
+    const agent = state ? agentOf(state.settings) : "your agent";
     try {
       await commands.askRoles();
       say(`Asked ${agent} to read the job pages again`);
@@ -90,8 +90,10 @@ function Hiring({ worker }: { worker: LiveWorker }) {
     }
   };
 
-  const shown = state?.candidates.find((c) => c.key === key);
-  const missing = !!state && !!key && !shown;
+  // A backend from before this app began again (build 5) has a state of its own, until the file's host has the new one.
+  const before = !!state && !state.candidates;
+  const shown = state?.candidates?.find((c) => c.key === key);
+  const missing = !!state && !before && !!key && !shown;
   useEffect(() => {
     if (!missing) return;
     say("That candidate isn't in this file.");
@@ -100,6 +102,7 @@ function Hiring({ worker }: { worker: LiveWorker }) {
   }, [missing, say]);
 
   if (!state) return <Waiting connection={connection} worker={worker} loading="Loading candidates…" failed="The candidates couldn't be loaded." />;
+  if (before) return <Alone>This file is from an earlier version of Hiring, and its host still runs that one. Once the host has the new version, it opens here with an empty list.</Alone>;
   return (
     <>
       {shown ? (
