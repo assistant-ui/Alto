@@ -43,8 +43,9 @@ export type Commands = {
    * Repeating a saved id returns that picture without changing which version is shown.
    * `saw`: the id of the original there was for whoever puts this one in its place, "" for none (alto-ui/as-seen); another one put here since stays.
    * `from`: the original this one was made out of, as it showed: the marks and comments on it go along.
+   * `sent`: the look the model was shown, which an Undo while it worked doesn't change. Without it, the one it has now.
    */
-  finish(id: string, full: Size, saw?: string, from?: string): Picture;
+  finish(id: string, full: Size, saw?: string, from?: string, sent?: Partial<Look>): Picture;
   cancel(id: string): { canceled: string };
   /** Shows a version again, as it was left. */
   show(id: string): { done: true };
@@ -169,14 +170,15 @@ const ImagesHost = resource((file: ImagesFile) => {
       if (typeof type !== "string" || !KEPT.includes(type)) reject("This isn't a picture Images can keep.", "not-a-picture");
       return begin(store, id, name, type, size);
     },
-    finish(id: string, full: Size, saw?: string, from?: string) {
+    finish(id: string, full: Size, saw?: string, from?: string, sent?: Partial<Look>) {
       mayWrite(this, "put a picture here");
       const there = state.picture;
       if (there?.id === id) return there;
       if (state.versions.some((one) => one.id === id)) return onto(id).picture!;
       if (!asSeen(there?.id ?? "", saw)) reject("Someone has put another picture here since, so it stays.", "changed");
       const size = sizeOf(full);
-      const along = there && from === there.id ? carried(state.look, { w: there.w, h: there.h }, size) : undefined;
+      const was = there && { w: there.w, h: there.h };
+      const along = was && from === there.id ? carried(sent ? { ...state.look, ...lookOf(sent, was) } : state.look, was, size) : undefined;
       const [marks, threads] = [along ? state.marks.map(along.mark) : [], along ? state.threads.map(along.thread) : []];
       const original = store.finish(id, KEEP);
       edits.start(original.id, size);
