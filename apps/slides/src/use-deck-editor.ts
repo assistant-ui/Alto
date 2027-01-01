@@ -353,7 +353,8 @@ export function useDeckEditor({
     unpicked.current = false;
     const t = editor.current;
     if (!t) return;
-    undo.current = ownUndo(t, BOX);
+    // The text box drawn after Done or Present has the steps of the one before it.
+    undo.current = ownUndo(t, { ...BOX, again: () => editor.current });
     if (!moved.current) return;
     moved.current = false;
     t.setSelectionRange(...selection.current);
