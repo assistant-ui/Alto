@@ -7,6 +7,10 @@ Versions up to 0.0.10 were published as `@alto-os/host`. Those below 0.0.1 (0.0.
 
 ## Unreleased
 
+## 0.0.19
+
+- App screens (experimental): a message on a screen's line is said whole, also beside a long name.
+
 ## 0.0.18
 
 - App screens (experimental): a press that only unlocked a screen, or that didn't count because the screen had just moved or
