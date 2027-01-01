@@ -89,19 +89,22 @@ export function useBrowseVisit({
   const tabAt = useRef(new Map<string, string[]>());
   /** How far each is still to be scrolled, as what is in it comes. */
   const toScroll = useRef<Scrolled>({ ...last.scrolled });
-  /** How far down each list was left (listOf). A table not on its first page is left at its top, as its page starts over. */
-  const downAt = useRef(new Map<string, number>());
-  /** A place's list: another view, filter or order by last opened makes it another one. */
-  const listOf = (place: Place, filter: Filter, lately: boolean) => JSON.stringify([view, addressOf(place), filter, lately]);
+  /** How far down each list was left, and on which page where it is a table (listOf). */
+  const leftAt = useRef(new Map<string, { down: number; page: number }>());
+  /** The page that a list gone to was left on, until it is there. */
+  const startsOn = useRef(0);
+  /** A place's list: another view, page size, filter or order makes it another one. */
+  const listOf = (place: Place, filter: Filter, lately: boolean) => JSON.stringify([view, perPage, sort, addressOf(place), filter, lately]);
   /** What a place is gone to for (`picked`), or else the folder they go out of, where it is listed. */
   const toSee = useRef({ id: "", picked: false });
   /** Another list or search has the same box to scroll: it starts at its top, or where that list was left. */
   function startAt(next: string, id = "", picked = false) {
-    // Only a table goes across: a narrow screen draws a list in its place, with all of it on one page.
-    const [box, table] = scrollers().map(([, drawn]) => drawn);
-    const down = table && page.at ? 0 : box?.scrollTop;
-    if (!query.trim()) downAt.current.set(listOf(here, filter, lately), down ?? 0);
-    toScroll.current = { pane: downAt.current.get(next) ?? 0 };
+    const [box] = scrollers().map(([, drawn]) => drawn);
+    if (!query.trim()) leftAt.current.set(listOf(here, filter, lately), { down: box?.scrollTop ?? 0, page: page.at });
+    const left = leftAt.current.get(next);
+    toScroll.current = { pane: left?.down ?? 0 };
+    // At once, as a table that turns to another page later is at its top again.
+    setLeaf((startsOn.current = left?.page ?? 0));
     toSee.current = { id, picked };
   }
   function lookFor(text: string) {
@@ -208,18 +211,19 @@ export function useBrowseVisit({
   const page = { at: Math.min(leaf, pages - 1), of: pages, size };
   /** The page of the list that comes with a visit: it isn't the first one of another place or search. */
   const cameWith = useRef<number>(undefined);
-  // Another place, search or view starts where what is selected is, or on the first page, which another order or filter always
-  // does. What is newly selected is gone to, once it is listed: not one that stays selected as others are let go.
+  // Another place, search or view starts where what is selected is, or on the page it was left on, else the first, which another
+  // order or filter always does. What is newly selected is gone to, once it is listed: not one that stays selected as others are let go.
   const paged = { at: JSON.stringify([here, query, size, view]), by: JSON.stringify([order, filter]), seen: markedIds };
   const wasOn = useRef(paged);
   useLayoutEffect(() => {
     const { at, by, seen } = wasOn.current;
     const i = selected ? entries.findIndex((e) => e.id === selected) : -1;
     if (cameWith.current !== undefined) setLeaf(cameWith.current);
-    else if (paged.at !== at) setLeaf(i < 0 ? 0 : Math.floor(i / size));
+    else if (paged.at !== at) setLeaf(i < 0 ? startsOn.current : Math.floor(i / size));
     else if (paged.by !== by) setLeaf(0);
     else if (i >= 0 && !seen.has(selected)) setLeaf(Math.floor(i / size));
     cameWith.current = undefined;
+    if (paged.at !== at || paged.by !== by) startsOn.current = 0;
     if (there.length !== markedIds.size) {
       paged.seen = new Set(there.map((e) => e.id));
       for (const id of markedIds) if (seen.has(id)) paged.seen.add(id);
