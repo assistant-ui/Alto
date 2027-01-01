@@ -31,7 +31,7 @@ Open your **Alto Cloud** account and check **Storage**. During the developer pre
 
 **Experimental.** If you run an Alto host or have an account on one, you can keep files there. Use a host you trust with their contents. Ask its operator about backups, deletion and sharing. The host you can run yourself, `altod`, is for one person: you can’t share a file there, and apps on it get no live sockets and no notifications yet.
 
-**Is the host on this computer?** Safari can’t use an address such as `http://localhost:8787` from alto-os.com. Chrome can: choose **Allow** when it asks whether Alto may reach this computer. An `https` address works in both, and from your other devices. For `altod`, `packages/altod/README.md` in your Alto checkout shows how to put HTTPS in front.
+**Is the host on this computer?** Safari can’t use an address such as `http://localhost:8787` from alto-os.com. Chrome can: choose **Allow** when it asks whether Alto may reach this computer. An `https` address works in both, and from your other devices. For `altod`, [its guide](https://github.com/assistant-ui/alto/blob/main/packages/altod/README.md#4-https-in-front) shows how to put HTTPS in front.
 
 1. In **Manage accounts**, choose **Add account → Custom…**. Enter the address the host gave you, such as `home.example.com` or `you@home.example.com`.
 2. Choose **Continue**. Check the site, sign in there and approve Alto. If Alto couldn’t reach the host before you allowed it, choose **Continue** again.
