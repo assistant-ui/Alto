@@ -60,6 +60,18 @@ export function laid({ pages, order }: { pages?: Listed[]; order?: Listed[] }, w
 }
 export type Row = ReturnType<typeof laid>[number];
 
+/** The order `held` had, of the pages as they are now: one that is gone leaves, and new ones come last. */
+export function keptOrder(pages: Listed[] | undefined, held: Listed[]) {
+  const current = new Map(pages?.map((p) => [p.file.actor ?? p.file.address, p]));
+  const kept = held.flatMap((p) => {
+    const key = p.file.actor ?? p.file.address;
+    const latest = current.get(key);
+    current.delete(key);
+    return latest ? [{ ...p, file: latest.file }] : [];
+  });
+  return [...kept, ...current.values()];
+}
+
 /** The pages this one is inside, outermost first. */
 export function ancestors(pages: Listed[] | undefined, parent: string, file: string): Listed[] {
   const trail: Listed[] = [];
