@@ -174,7 +174,7 @@ function Notes({ worker }: { worker: LiveWorker }) {
     const seen = (text: string) => setRemoving((asked) => asked && (asked.id === note.id ? { ...asked, text } : asked));
     seen(text);
     let kept: Kept = false;
-    await run(async () => (kept = await removed.write(note, text, from)));
+    await run(async () => (kept = await removed.write(note, text, from)), note.id);
     if (!kept) seen(from);
     return kept;
   };
@@ -206,15 +206,22 @@ function Notes({ worker }: { worker: LiveWorker }) {
     assistant.show();
   };
 
-  /** Whether it worked. If not, the page says why. */
-  async function run(work: () => Promise<unknown>): Promise<boolean> {
-    setToasts([]);
+  /**
+   * Whether it worked. If not, the page says why. `field`: the note whose field saves, by itself as its person pauses, so
+   * what else is said stays, and what that field said goes once it saves.
+   */
+  async function run(work: () => Promise<unknown>, field?: number): Promise<boolean> {
+    if (field === undefined) setToasts([]);
+    // A note's ids count up from 1: none is a toast's of another kind.
+    const id = field === undefined ? Date.now() : -field;
+    const others = (all: Toast[]) => all.filter((t) => t.id !== id);
     try {
       await work();
+      if (field !== undefined) setToasts(others);
       return true;
     } catch (e) {
       // Their no to a question of Alto's is no problem.
-      if (!(e instanceof CloudError && e.code === "cancelled")) setToasts([{ id: Date.now(), text: errorText(e), problem: true }]);
+      if (!(e instanceof CloudError && e.code === "cancelled")) setToasts((all) => [...others(all), { id, text: errorText(e), problem: true }]);
       return false;
     }
   }
