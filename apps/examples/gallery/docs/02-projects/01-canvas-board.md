@@ -17,6 +17,7 @@ Choose **Shapes** and draw a circle around the station. Use **Text** for a label
 
 - To change how the next stroke looks, choose a tool and open the color dot at the end of the toolbar.
 - To change something you’ve drawn, choose **Select** and click or tap it. **Duplicate** makes a second copy. With a note selected, press Enter to edit its text.
+- To reconnect a line or arrow, select it and drag an end to another shape. Dropping it back on the same shape leaves the line in place and keeps **Redo** available.
 - For straight rows of notes, open **Settings** and turn on **Snap to the grid**. Change **Grid** for larger or smaller steps.
 
 ## Draw together

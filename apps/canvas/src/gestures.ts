@@ -492,6 +492,12 @@ export function useBoardGestures({
       return;
     }
     if (g.kind === "resize" || g.kind === "scale" || g.kind === "rotate" || g.kind === "end") {
+      if (g.kind === "end") {
+        const line = real.get(g.line.id);
+        if (line?.kind !== "line" || (joining && !real.has(joining))) return drop();
+        // A joined end follows the item wherever on it the pointer lands.
+        if (joining && joining === (g.which === "a" ? line.from : line.to)) return drop();
+      }
       if (preview) void run(settle({ change: [...preview.values()] }, items, real));
       return;
     }
