@@ -103,6 +103,10 @@ function Dump({ file, state, commands, outbox, canEdit = true, unkept: stays }: 
 
   const sync = useDumpSync({ file, state, commands });
   const voice = useVoice({ onPhrase: sync.appendPhrase, onProblem: setProblem });
+  // A viewer has no Stop button: a role taken mid-session stops the microphone, and the last words stay to be copied.
+  useEffect(() => {
+    if (!canEdit) voice.stop();
+  }, [canEdit, voice.stop]);
 
   /** Local only: fills the box with one of the demo dumps and formats it. */
   const [demos, setDemos] = useState(false);
