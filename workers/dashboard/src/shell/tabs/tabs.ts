@@ -1,5 +1,5 @@
 import type { DevApp } from "../../developer/dev-store";
-import type { EmbeddedSelection } from "../../runtime/sandbox/embeds";
+import type { EmbedOf } from "../../../../../packages/shell/src/embeds";
 import type { AppOffer } from "../../agents/assistant/offers";
 import { useSyncExternalStore } from "react";
 import { deviceStore } from "../../platform/storage/device-store";
@@ -580,7 +580,7 @@ function saidByTab<T>() {
   };
 }
 /** What is selected in it (alto.setSelection). */
-export const { set: setTabSelection, use: useTabSelection } = saidByTab<EmbeddedSelection>();
+export const { set: setTabSelection, use: useTabSelection } = saidByTab<NonNullable<ReturnType<EmbedOf["selection"]["get"]>>>();
 /** What the person's assistant may use there (alto.experimental.assistant.offer). */
 export const { set: setTabOffer, use: useTabOffer } = saidByTab<AppOffer>();
 

@@ -24,6 +24,7 @@ export { rangeAnswer } from "../app-bundle/src/swbn/range";
 export { verifyStoredBundle } from "../app-bundle/src/swbn/verify";
 import { findManifestAt, type ManifestJson } from "../app-bundle/src/swbn/boot-manifest";
 import { pathOfUrl, readWbn } from "../app-bundle/src/swbn/wbn";
+export { manifestScreens } from "../app-bundle/src/swbn/manifest";
 
 /** Kit 41: the file at `path` in a bundle verifyStoredBundle checked (its LiveWorker module, say), or undefined. */
 export function bundleFile(bytes: Uint8Array, path: string): Uint8Array | undefined {
@@ -135,7 +136,7 @@ export const APP_SANDBOXES = ["https://{key}.apps.auiusercontent.com"] as const;
  * Bumped when the kit's API or wire changes; a host may check it. "Kit N:" in a comment is the version whose code brought
  * what it describes (git log -S on that code), not the one that first wrote it down.
  */
-export const KIT_VERSION = 82;
+export const KIT_VERSION = 83;
 
 /**
  * The cloud's deploy checks, plus one of a host's own: it refuses an app whose backend may reach any public host

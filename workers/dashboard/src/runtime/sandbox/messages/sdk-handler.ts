@@ -32,7 +32,7 @@ import { grantsOf, requestPermission } from "../../permissions/permissions";
 import { outage } from "../../../../../../packages/app-bundle/src/swbn/range";
 import { sdkRequest, mustDeclare, READ_ONLY, type SdkRequestName } from "./sdk-requests";
 import type { ShellRequestReply as Reply } from "../../../../../../packages/sdk/src/page/shell-request-shapes";
-import type { EmbedOf } from "../embeds";
+import type { EmbedOf } from "../../../../../../packages/shell/src/embeds";
 import { opensScreens } from "../app-screen-hosts";
 import { brokerHello } from "../../dbat/shell";
 import { brokerHelloFor } from "../../dbat/remote";
@@ -176,7 +176,7 @@ export async function cloudRequest(
           }
         : {}),
       removed,
-      // A page another app shows (src/runtime/sandbox/embeds.ts): which app, and what is selected there now.
+      // A page another app shows (packages/shell/src/embeds.ts): which app, and what is selected there now.
       // A file's (alto.embedFile) runs as a viewer at most (`role`): @alto-os/sdk caps its own calls with it too.
       ...(embed ? { embedded: { app: embed.by, ...(embed.role ? { role: embed.role } : {}) }, selection: embed.selection.get() } : {}),
       ...(import.meta.env.VITE_APP_SCREENS === "1" && !embed && !picture && opensScreens(app) && { canEmbedData: true }),

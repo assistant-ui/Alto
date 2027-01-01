@@ -1,17 +1,10 @@
-import { readAnswer, screenType, screenTypes, type ScreenAction, type ScreenType } from "../../../../../packages/protocol/src/screen-types";
-import { namedScreen, manifestScreens } from "../../../../../packages/app-bundle/src/swbn/manifest";
-import { dataText, isCardId, type Handled } from "../../../../../packages/protocol/src/embed-data";
-import { cleanText } from "../../../../../packages/protocol/src/shown-name";
-import type { EmbedOf, EmbedShell, ScreenApp } from "./embeds";
+import { readAnswer, screenType, screenTypes, type ScreenAction, type ScreenType } from "../../protocol/src/screen-types.ts";
+import { namedScreen } from "../../app-bundle/src/swbn/manifest.ts";
+import { dataText, isCardId, type Handled } from "../../protocol/src/embed-data.ts";
+import { cleanText } from "../../protocol/src/shown-name.ts";
+import type { EmbedOf, EmbedShell, ScreenApp } from "./embeds.ts";
 
-export type { ScreenApp } from "./embeds";
-
-/** For hosts with a verified bundle's manifest but no screen index. */
-export function screensOf(manifest: unknown): ScreenApp["screens"] {
-  return manifestScreens(manifest);
-}
-
-/** listApps may use summaries. getApp reads the install again before any data goes to it.
+/** Experimental. listApps may use summaries. getApp reads the install again before any data goes to it.
  * Both must offer only apps this host trusts for screens. */
 export type ScreenHost<App extends ScreenApp = ScreenApp, Loaded extends App = App> = {
   listApps(): Promise<readonly App[]>;
@@ -37,7 +30,7 @@ export type ScreenHost<App extends ScreenApp = ScreenApp, Loaded extends App = A
   offer?(did: string): { name: string; get(): void } | undefined;
   warn(id: string, message: string): void;
   count?(event: "screen-press/control" | "screen-press/other"): void;
-  /** Pin this build. Cap every viewer call in the host. Drop an edit's alto:answer without a press known to be in its frame.
+  /** Pin this build, and run exactly embed.screen.file where it names one. Cap every viewer call in the host, to the methods the screen's manifest lists. Drop an edit's alto:answer without a press known to be in its frame.
    * With embed.screen.handled, refuse every call and give the frame no file. Say `pressed` of an alto:answer only for a press
    * the host itself knows was in its frame, once for each press, and "unknown" where it can't tell. */
   mount: EmbedShell<Loaded>["mount"];
@@ -236,7 +229,8 @@ function coverIn(box: HTMLElement, scroll: (dy: number) => void) {
   return cover;
 }
 
-export function dataSlot<App extends ScreenApp, Loaded extends App = App>(host: ScreenHost<App, Loaded>): NonNullable<EmbedShell<Loaded>["slot"]> {
+/** Experimental. The `slot` of an EmbedShell (embeds.ts): shows an entry one app keeps in the screen another app has for it. */
+export function unstable_dataSlot<App extends ScreenApp, Loaded extends App = App>(host: ScreenHost<App, Loaded>): NonNullable<EmbedShell<Loaded>["slot"]> {
   const { personNow, signOutUnderWay, chosen, chooseScreen, maker } = host;
   function screenFor(a: ScreenApp, type: ScreenType, action: ScreenAction, path?: string) {
     const [screen, duplicate] = a.screens?.filter(v => v.type === type && v.action === action) ?? [];

@@ -2,7 +2,7 @@ import { join, resolve } from "node:path";
 
 const repo = resolve(import.meta.dirname, "../..");
 
-/** The stand-in shell's page: the app's page at `src` framed, its embeds served by serveEmbeds. */
+/** The stand-in shell's page: the app's page at `src` framed, its embeds served by unstable_serveEmbeds. */
 export function stubShell(src, by, files) {
   const json = (v) => JSON.stringify(v).replace(/</g, "\\u003c");
   return `<!doctype html>
@@ -12,8 +12,7 @@ export function stubShell(src, by, files) {
 <style>html, body { margin: 0; height: 100%; } iframe { border: 0; display: block; width: 100%; height: 100%; }</style>
 <iframe class="app" src="${src.replace(/"/g, "&quot;")}"></iframe>
 <script type="module">
-import { serveEmbeds } from "/@fs${join(repo, "workers/dashboard/src/runtime/sandbox/embeds.ts")}";
-import { cleanText } from "/@fs${join(repo, "packages/protocol/src/shown-name.ts")}";
+import { unstable_serveEmbeds } from "/@fs${join(repo, "packages/shell/src/embeds.ts")}";
 import { fileToEmbed } from "/@fs${join(repo, "workers/dashboard/src/runtime/sandbox/embed-file.ts")}";
 const by = ${json(by)};
 const files = ${json(files)};
@@ -23,7 +22,7 @@ const answer = (to, d, body) => to.postMessage({ type: d.type + ":reply", id: d.
 const refusal = { error: "unavailable", message: "The stub's shell doesn't do that." };
 // The files' frames it shows, each with what embeds.ts gave it.
 const shown = new Set();
-const embeds = serveEmbeds(frame, by, post, {
+const embeds = unstable_serveEmbeds(frame, by, post, {
   find: async (did) => (files[did] ? { ...(await (await fetch(new URL("/__alto/manifest", files[did]))).json()).alto, did } : null),
   mount(box, app, path, embed, { loaded }) {
     const f = document.createElement("iframe");
@@ -34,7 +33,6 @@ const embeds = serveEmbeds(frame, by, post, {
     shown.add(page);
     return () => (shown.delete(page), f.remove());
   },
-  cleanText,
   report: (text) => console.warn("[stub shell]", text),
   async openFile(box, address, embed, { loaded, refuse }) {
     const url = files[address];

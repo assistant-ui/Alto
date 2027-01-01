@@ -11,7 +11,7 @@ import { watchAgents, type AgentsWatch } from "../../../agents/sessions/agent-st
 import { pushLog } from "../logs";
 import type { Press, TurnPress } from "../../permissions/first-open";
 import type { FramePost } from "../../../../../../packages/shell/src/sandbox-frame";
-import type { EmbedOf } from "../embeds";
+import type { EmbedOf } from "../../../../../../packages/shell/src/embeds";
 
 /** The most listeners alto.onInstalled keeps for one frame. */
 const WATCHES_MAX = 8;

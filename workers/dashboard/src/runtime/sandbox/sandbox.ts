@@ -47,7 +47,7 @@ import type { BlankError } from "../../../../sandbox/src/blank";
 import { ask as askKept, askKey, keep, keepKey } from "../../platform/storage/kept";
 import { SDK_REQUESTS, sdkRequest, READ_ONLY } from "./messages/sdk-requests";
 import { Signs, signWords } from "./sign-words";
-import type { serveEmbeds, EmbeddedSelection, EmbedOf } from "./embeds";
+import type { unstable_serveEmbeds, EmbedOf } from "../../../../../packages/shell/src/embeds";
 import { opensScreens } from "./app-screen-hosts";
 import { addShellPart, askToLeave } from "../dbat/dbcr";
 import { hostSignIn } from "./sign-in-start";
@@ -176,7 +176,7 @@ export interface LaunchHandlers {
    */
   onOpenFile?: (id: string) => void;
   /** What the app says is selected in it (alto.setSelection); null for nothing, and once its page goes. */
-  onSelection?: (selection: EmbeddedSelection | null) => void;
+  onSelection?: (selection: ReturnType<EmbedOf["selection"]["get"]>) => void;
   /** What the app offers the person's assistant (alto.experimental.assistant); null for nothing, and once its page goes. Only a tab's frame has it: nobody hears another's. */
   onOffer?: (offer: AppOffer | null) => void;
   /**
@@ -437,17 +437,17 @@ export function launch(
   }, onHide, onBlank);
 
   // The pages of other apps this frame shows, from its first alto:embed; none for a shown page.
-  let embeds: ReturnType<typeof serveEmbeds> | undefined;
+  let embeds: ReturnType<typeof unstable_serveEmbeds> | undefined;
   let documentId = 0;
   let preparing: Promise<typeof embeds> | undefined;
   const prepare = async (post: FramePost, doc: number) => {
     await started();
     if (disposed || doc !== documentId) return;
-    const [{ serveEmbeds }, { embedShell }] = await Promise.all([import("./embeds"), import("./inline-frames")]);
+    const [{ unstable_serveEmbeds }, { embedShell }] = await Promise.all([import("../../../../../packages/shell/src/embeds"), import("./inline-frames")]);
     if (disposed || doc !== documentId) return;
     const shell = await embedShell(app, hold);
     if (disposed || doc !== documentId) return;
-    embeds = serveEmbeds(iframe, { did: app.bundleId, name: app.name }, post, shell);
+    embeds = unstable_serveEmbeds(iframe, { did: app.bundleId, name: app.name }, post, shell);
     const { selected } = embeds;
     selected.subscribe(() => onSelection?.(selected.get()));
     return embeds;

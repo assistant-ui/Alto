@@ -25,7 +25,7 @@ copyFileSync(join(import.meta.dirname, "alto-host-kit.d.ts"), dts);
 console.log(`host-kit: ${js}`);
 
 const web = join(root, "dist-host", "web");
-const sandbox = "workers/dashboard/src/runtime/sandbox";
+const sandbox = "packages/shell/src";
 const declarations = join(root, "dist-host", "types");
 const modules = ["embeds", "screens"];
 const entries = modules.map(name => join(sandbox, name + ".ts"));
@@ -57,7 +57,7 @@ const copy = (flag, what, files) => {
   const head = `// Generated: ${what} at ${commit}, \`pnpm host:kit ${flag}\`). Don't edit.\n`;
   for (const [from, to] of files) {
     const source = readFileSync(from, "utf8");
-    writeFileSync(join(out, to), head + (to === "alto-screens.d.ts" ? source.replaceAll('"./embeds"', '"./alto-embeds.js"') : source));
+    writeFileSync(join(out, to), head + (to === "alto-screens.d.ts" ? source.replaceAll('"./embeds.ts"', '"./alto-embeds.js"') : source));
   }
   console.log(`host-kit: copied to ${out}`);
 };

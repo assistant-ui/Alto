@@ -33,9 +33,10 @@
 // One level: a shown page shows no other app's. The pages go with the showing app's document (a reload, a new page)
 // and with its frame.
 //
-// It imports nothing: `pnpm host:kit --web-out` ships this file as it is to a shell outside Alto (nomOS's dashboard),
-// which passes in what differs (EmbedShell): how it finds an app, how it starts a page's frame, how it cleans words that
-// are shown to people, and where a page that didn't show is reported.
+// Experimental, as @alto-os/shell/embeds: for a page that is a whole shell of its own, on the loader (loader.ts). Alto's own
+// shell uses it too. Each passes in what differs (EmbedShell): how it finds an app, how it starts a page's frame, and where
+// a page that didn't show is reported.
+import { cleanText } from "../../protocol/src/shown-name.ts";
 
 declare const __ALTO_APP_SCREENS__: boolean;
 const slots = typeof __ALTO_APP_SCREENS__ === "undefined" || __ALTO_APP_SCREENS__;
@@ -54,9 +55,9 @@ type Selection = {
   text?: string;
 };
 /** A selection as a shown page gets it: with the app it is in. */
-export type EmbeddedSelection = Selection & { app: { did: string; name: string } };
+type EmbeddedSelection = Selection & { app: { did: string; name: string } };
 
-/** A trusted install and the screens from its checked manifest. Keep id stable through updates.
+/** Experimental. A trusted install and the screens from its checked manifest. Keep id stable through updates.
  * install changes on reinstall. Older installs use their original addedAt instead. */
 export type ScreenApp = {
   id: string;
@@ -70,7 +71,7 @@ export type ScreenApp = {
   onlyNamed?: boolean;
 } & ({ install: string; addedAt?: number } | { install?: string; addedAt: number });
 
-/** What launch() needs to run a frame as a shown page: who shows it, the selection there, and its height going back. */
+/** Experimental. What launch() needs to run a frame as a shown page: who shows it, the selection there, and its height going back. */
 export type EmbedOf = {
   by: { did: string; name: string };
   selection: { get(): EmbeddedSelection | null; subscribe(fn: () => void): () => void };
@@ -79,7 +80,10 @@ export type EmbedOf = {
   onNeedsStart?(why: string): void;
   /**
    * "viewer": a shown file, a view screen or a locked screen, which runs as a viewer at most, whatever the person's role: the shell
-   * caps its calls (x-alto-role-cap), tells it so in its hello, and changes nothing for it.
+   * caps its calls (x-alto-role-cap), tells it so in its hello, and changes nothing for it. With `screen` it may call only
+   * the methods its manifest lists for that screen, on its own file: no list of the app's other files, no token for another host.
+   * Without a role the page runs with the person's full access inside another app: give its frame no permission beyond
+   * what they gave that app, and no clipboard.
    */
   role?: "viewer";
   screen?: {
@@ -88,14 +92,14 @@ export type EmbedOf = {
     card?: string;
     /** Answered already: for its page's hello too. The frame gets no file and may call nothing, not even what the screen lists. */
     handled?: { shown?: unknown; answer: unknown };
-    /** The LiveWorker the frame runs on, where the page around it named one: that file or none. */
+    /** The LiveWorker the frame runs on, where the page around it named one: exactly that file, else call fail. Never another one. */
     file?: string;
     /** `pressed`, of an answer: whether the shell knows of a press in this frame that no earlier answer used. "unknown" where the browser can't tell. Never the frame's own word. */
     message(data: Record<string, unknown>, post: (msg: unknown) => void, pressed?: boolean | "unknown"): void;
     type: string;
     action: string;
     changed(): void;
-    /** Before starting or resuming, check the fresh install too. Call changed() if it no longer fits. */
+    /** Ask before starting or resuming, and after every wait, with the fresh install too. Call changed() and stop if it no longer fits. */
     current(app?: ScreenApp): boolean;
   };
 };
@@ -118,7 +122,7 @@ const MAX_PX = 100_000;
  * isn't a path in it is left out here, and the rest stays. An app built with an SDK from before labels sends text alone:
  * its label is the lines it is on, or that it is text.
  */
-function readSelection(v: unknown, cleanText: EmbedShell<never>["cleanText"]): Selection | null {
+function readSelection(v: unknown): Selection | null {
   if (!v || typeof v !== "object") return null;
   const s = v as Record<string, unknown>;
   const said = readAddress(s.address);
@@ -168,13 +172,14 @@ function readAddress(v: unknown): string | undefined {
 
 type FileTab = { open(): void; title(): Promise<string | undefined>; whenStarted?(signal: AbortSignal): Promise<void> };
 
-/** What a shell gives serveEmbeds. */
+/** Experimental. What a shell gives unstable_serveEmbeds. */
 export type EmbedShell<App extends { embeddable?: string[] }> = {
-  /** The app with this DID, with its alto.embeddable; null when this shell has none to show. */
+  /** The app with this DID, with the alto.embeddable of its verified manifest; null when this shell has none to show. */
   find(did: string): Promise<App | null>;
   /**
    * Starts the frame of `app`'s page at `path` in `box`, as a page `embed` shows. `loaded(on)` shows or hides the box;
-   * `fail(why)` takes it away. Answers how to stop it.
+   * `fail(why)` takes it away. Answers how to stop it. Serve no embeds for this frame: a shown page shows no other app's.
+   * What it may do is in EmbedOf (`role`, `screen`), and holding it to that is the shell's part.
    */
   mount(box: HTMLDivElement, app: App, path: string, embed: EmbedOf, on: { loaded(on: boolean): void; fail(why: string): void }): Promise<() => void> | (() => void);
   /**
@@ -193,7 +198,8 @@ export type EmbedShell<App extends { embeddable?: string[] }> = {
     embed: EmbedOf,
     on: { loaded(on: boolean, tab?: FileTab): void; fail(why: string): void; refuse(why: string): void; needsStart(why: string, tab: FileTab): void; none(): void },
   ): Promise<() => void> | (() => void);
-  /** An app screen whose content comes by a separate message. A shell without this ignores both. */
+  /** An app screen whose content comes by a separate message. A shell without this ignores both. Give it only to showing
+   * apps you trust, by their exact DID: they decide where a screen lies, and they get its answers. */
   slot?(box: HTMLDivElement, by: EmbedOf["by"], post: (msg: Record<string, unknown>) => void): {
     receive(message: Record<string, unknown>): void;
     placed(seen: Rect | null, y: number): void;
@@ -201,17 +207,29 @@ export type EmbedShell<App extends { embeddable?: string[] }> = {
   };
   /** The files (`is`, by their address) that are small pictures: at most `most` at once, counted apart, so they never take a page's place. */
   pictures?: { is(address: string): boolean; /** Those behind the app's page, not over it: seen where the page is clear, so what the page has there is over them. */ under(address: string): boolean; most: number };
-  /** `text` on one line, without characters that draw nothing, at most `max` long; undefined when nothing is left. */
-  cleanText(text: string, max: number): string | undefined;
   /** A page that didn't show, in a line. */
   report(text: string): void;
 };
 
+/** What the boxes need of a stylesheet, kept here: a shell has neither Tailwind nor Alto's own styles for them. */
+function styleEmbeds() {
+  if (document.head.querySelector("style[data-alto-embeds]")) return;
+  const style = document.createElement("style");
+  style.dataset.altoEmbeds = "";
+  style.textContent = `
+.app-embed iframe { display: block; width: 100%; height: 100%; border: none; background: transparent }
+:is(.app-host, .app-pane):not(.active) .app-embed { visibility: hidden !important }
+.app-embed > .app-embed-open { position: absolute; top: 8px; left: 8px; z-index: 10; max-width: calc(100% - 16px); pointer-events: none; opacity: 0 }
+.app-embed > .app-embed-open:focus { pointer-events: auto; opacity: 1 }`;
+  document.head.append(style);
+}
+
 /**
- * The pages frame `host` (of app `by`) shows: its alto:embed, alto:embed-end and alto:selection go to `handle`;
+ * Experimental. The pages frame `host` (of app `by`) shows: its alto:embed, alto:embed-end and alto:selection go to `handle`;
  * `reset` when its document goes; `dispose` with the frame. `post` sends to the frame.
  */
-export function serveEmbeds<App extends { embeddable?: string[] }>(host: HTMLIFrameElement, by: { did: string; name: string }, post: (msg: Record<string, unknown>) => void, shell: EmbedShell<App>) {
+export function unstable_serveEmbeds<App extends { embeddable?: string[] }>(host: HTMLIFrameElement, by: { did: string; name: string }, post: (msg: Record<string, unknown>) => void, shell: EmbedShell<App>) {
+  styleEmbeds();
   // Over the frame, its size and place: the pages are clipped to it.
   const layer = document.createElement("div");
   layer.className = "app-embeds";
@@ -273,7 +291,7 @@ export function serveEmbeds<App extends { embeddable?: string[] }>(host: HTMLIFr
         whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", cursor: "pointer",
       });
     } else {
-      button.className += " absolute top-2 left-2 z-10 max-w-[calc(100%-1rem)] pointer-events-none opacity-0 focus:pointer-events-auto focus:opacity-100";
+      button.className += " app-embed-open";
       // Keep the button focused through the click in Safari.
       button.onmousedown = (event) => event.preventDefault();
     }
@@ -284,7 +302,7 @@ export function serveEmbeds<App extends { embeddable?: string[] }>(host: HTMLIFr
     label.textContent = "Open this file";
     button.append(label);
     void tab.title().then((title) => {
-      const name = title && shell.cleanText(title, MAX_LABEL);
+      const name = title && cleanText(title, MAX_LABEL);
       if (name) label.textContent = `Open ${name}`;
     }, () => {});
     return button;
@@ -394,7 +412,7 @@ export function serveEmbeds<App extends { embeddable?: string[] }>(host: HTMLIFr
     selected,
     handle(data: Record<string, unknown>) {
       if (data.type === "alto:selection") {
-        const s = readSelection(data.selection, shell.cleanText);
+        const s = readSelection(data.selection);
         selection = s && { ...s, app: by };
         for (const fn of [...heard]) fn();
         return;
@@ -423,7 +441,7 @@ export function serveEmbeds<App extends { embeddable?: string[] }>(host: HTMLIFr
       if ([...shown.values()].filter((s) => picture(s.address) === few).length >= (few ? shell.pictures!.most : MAX_EMBEDS)) return;
       // The page's frame goes in here, hidden until it has loaded, the slot's light or dark around it.
       const box = document.createElement("div");
-      box.className = "app-embed [&_iframe]:block [&_iframe]:w-full [&_iframe]:h-full [&_iframe]:[border:none] [&_iframe]:bg-transparent [.app-host:not(.active)_&]:invisible! [.app-pane:not(.active)_&]:invisible!";
+      box.className = "app-embed";
       Object.assign(box.style, { position: "absolute", left: "0", top: "0", pointerEvents: "auto", visibility: "hidden", colorScheme: "light dark" });
       place(box, rect, seen);
       (behind && address !== undefined && shell.pictures!.under(address) ? behind : layer).append(box);

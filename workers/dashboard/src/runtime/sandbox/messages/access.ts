@@ -6,7 +6,7 @@ import { getLiveFile, type LiveFile } from "../../../files/livefile/records";
 import { DRAFT_DAY_OVER, tellLost, tellRefused } from "../../../lib/guest";
 import { DRAFT_ANSWER } from "../../../../../../packages/protocol/src/guest-calls";
 import type { FramePost } from "../../../../../../packages/shell/src/sandbox-frame";
-import type { EmbedOf } from "../embeds";
+import type { EmbedOf } from "../../../../../../packages/shell/src/embeds";
 import type { LaunchHandlers, AccessProblem } from "../sandbox";
 
 /** How long a draft made without an account may not answer before anything is said. */

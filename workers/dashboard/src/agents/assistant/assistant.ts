@@ -3,7 +3,7 @@
 // signed out, or where the app isn't on this device, it is Chat, which comes with Alto (public-apps.ts CHAT_ENTRY).
 import { useMemo } from "react";
 import { mayChange } from "../../apps/drafts/draft-changers";
-import type { EmbeddedSelection } from "../../runtime/sandbox/embeds";
+import type { EmbedOf } from "../../../../../packages/shell/src/embeds";
 import { ROLES } from "../../../../../packages/app-bundle/src/app-roles";
 import { CHAT_ENTRY } from "../../apps/catalog/public-apps";
 import { pickedApp, roleHolder, type Holder } from "../../account/role-holder";
@@ -59,7 +59,7 @@ const MAX_NAME = 200;
 /** What is in front, as the assistant hears it: @alto-os/sdk's AssistantContext, and what is selected there. */
 export interface Glance {
   context: { app: { did: string; name: string }; file?: { name: string }; draft?: string } | null;
-  selection: EmbeddedSelection | null;
+  selection: ReturnType<EmbedOf["selection"]["get"]>;
   /** What the app there offers the assistant to work with (offers.ts). */
   offer: AppOffer | null;
 }

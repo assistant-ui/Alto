@@ -19,8 +19,8 @@ import { OPEN_LIVE_FILE } from "../../shell/shell-actions";
 import { stillHere } from "../../shell/tabs/navigation/still-here";
 import { SCREEN_APPS } from "./app-screen-hosts";
 import { pushLog } from "./logs";
-import type { EmbedShell } from "./embeds";
-import { dataSlot as slot } from "./screens";
+import type { EmbedShell } from "../../../../../packages/shell/src/embeds";
+import { unstable_dataSlot as slot } from "../../../../../packages/shell/src/screens";
 
 const trusted = (app: Pick<AppSummary, "remote" | "bundleId">) => !app.remote && Object.hasOwn(SCREEN_APPS, app.bundleId);
 /** Without a file named, a screen opens on its app's home file, of an app the person added. One with many files would be a guess. */

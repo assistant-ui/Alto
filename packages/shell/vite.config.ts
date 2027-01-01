@@ -24,6 +24,9 @@ export default defineConfig({
         loader: here("./src/loader.ts"),
         // <AltoApp>: React stays out of index's modules, so a site without React can use embedApp.
         react: here("./src/react.ts"),
+        // A shell of its own that shows one app's page, or its screen for an entry, inside another app. Apart, so only a page with screens loads them.
+        embeds: here("./src/embeds.ts"),
+        screens: here("./src/screens.ts"),
         server: here("./src/server.ts"),
       },
       formats: ["es"],

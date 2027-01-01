@@ -71,6 +71,18 @@
       "readErrorReports"
     ]
   },
+  "pending": {
+    "./embeds": {
+      "EmbedOf": "experimental, for a page that is a shell of its own; waits for a yes",
+      "EmbedShell": "experimental, for a page that is a shell of its own; waits for a yes",
+      "ScreenApp": "experimental, for a page that is a shell of its own; waits for a yes",
+      "unstable_serveEmbeds": "experimental, for a page that is a shell of its own; waits for a yes"
+    },
+    "./screens": {
+      "ScreenHost": "experimental, for a page that is a shell of its own; waits for a yes",
+      "unstable_dataSlot": "experimental, for a page that is a shell of its own; waits for a yes"
+    }
+  },
   "approvedBy": {
     ".": "Simon, Dec 29, AUI-1455 step 2, \"Approved\": unstable_tool and unstable_ToolError, a site's own data and actions for the app it embeds; experimental",
     "./react": "Simon, Dec 18, AUI-1099: AltoApp and AltoAppProps (were AppOSApp, AppOSAppProps), with no aliases"

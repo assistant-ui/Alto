@@ -9,6 +9,7 @@ The same signed app on two websites gets two local copies. A website can inspect
 | Check or apply a signed update | [`stageApp`](#stageapp) |
 | Refresh the publisher record | [`checkKeys`](#trust) |
 | Build a custom shell | [`loadApp`](#loadapp) |
+| Show one app inside another | [`unstable_serveEmbeds`](#experimental-one-app-inside-another) (experimental) |
 | Sign in through a compatible file host | [`unstable_dbatBroker`](#experimental-sign-in) (experimental) |
 
 If your site sets a Content Security Policy, [allow the frame and bundle hosts](#/embed-options/keep-copies-separate). For `did:web` or `did:plc`, include the publisher’s key directory in the page’s connection policy. An app that opens online can still fail the next time you open it offline.
@@ -114,6 +115,39 @@ Other `LoadOptions` are optional.
 | `openExternal(url)` | Open the link immediately and return whether it opened. If you pass it to a parent, return a promise that resolves to `{ error, message }` on refusal or nothing on success. By default the loader allows external HTTPS links without embedded credentials. |
 
 Read `frame.origin` (initially empty) and `frame.app` (initially undefined). Use `navigate(path)` for app navigation, `reboot(path?)` for a reload, `setColorScheme(next)` to update the theme and `post(message, transfer?)` for app messages. Call `recheckAllow()` after withdrawing a feature. The frame can reload. Use `erase()` and `destroy()` as for [`embedApp`](01-shell-api.md#embedapp).
+
+## Experimental: one app inside another
+
+*Unreleased.* A custom shell built on `loadApp` can answer an app’s `alto.embed`. This interface can change. Your page draws the second app’s frame over the first, so the first can’t read or cover the second.
+
+```js
+import { unstable_serveEmbeds } from "@alto-os/shell/embeds";
+
+const embeds = unstable_serveEmbeds(iframe, { did, name }, message => frame.post(message), {
+  find: async did => installed.get(did) ?? null,
+  mount(box, app, path, embed, { loaded, fail }) {
+    // Put an iframe in box, run app at path with loadApp, then call loaded(true).
+    return () => { /* Stop it. */ };
+  },
+  report: message => console.warn(message),
+});
+```
+
+- Hand it the app’s `alto:embed`, `alto:embed-end`, `alto:embed-data` and `alto:selection` messages from `onMessage` with `embeds.handle(data)`. Call `embeds.reset()` in `onUnload` and `embeds.dispose()` when the frame goes.
+- `find` returns an app with the `embeddable` paths from its **verified** manifest. Other paths are refused.
+- Without `embed.role`, the page runs with the person’s full access inside another app. Give its frame only the permissions the person gave that app, without the clipboard.
+- When `embed.role` is `"viewer"`, hold every call of that frame to what a viewer may do.
+- Don’t serve embeds for a frame you mounted this way. A shown page shows no other app.
+- Both modules add a `<style>` element. A Content Security Policy has to allow it.
+- Without `openFile`, an app’s `alto.embedFile` shows a refusal.
+
+`unstable_dataSlot(host)` from `@alto-os/shell/screens` makes the shell’s `slot`, which shows an entry in the screen another app declares for it. `ScreenHost` lists what it needs from your page. Your page enforces the rest:
+
+- Set `slot` only for showing apps you trust, by exact DID. They place the screen and receive its answers.
+- If `embed.screen.file` names a file, run the frame on exactly that file or call `fail`.
+- Limit a screen with `role: "viewer"` to the methods its manifest lists, on its own file. Don’t give it a list of the app’s other files or a token for another host.
+- Ask `embed.screen.current()` before starting and after every wait. Stop when it returns `false`.
+- If `embed.screen.handled` is set, give the frame no file and refuse every call.
 
 ## Experimental sign-in
 

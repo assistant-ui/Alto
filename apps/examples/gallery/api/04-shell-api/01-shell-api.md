@@ -7,6 +7,7 @@ The **shell** is what shows and runs apps. Alto’s own window is one, and your 
 | `@alto-os/shell/react` | A frame with a loading state, an error state and permission prompts in React 19 |
 | `@alto-os/shell` | A frame you manage, [copies and updates](02-shell-loader.md) and [AI services](03-shell-services.md) |
 | `@alto-os/shell/loader` | [A custom shell](02-shell-loader.md#loadapp) that handles app requests itself |
+| `@alto-os/shell/embeds`, `@alto-os/shell/screens` | [One app inside another](02-shell-loader.md#experimental-one-app-inside-another) in a custom shell (experimental, unreleased) |
 | `@alto-os/shell/server` | [AI responses and error reports](03-shell-services.md#airesponse) on your server |
 
 ## AltoApp

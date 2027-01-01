@@ -86,6 +86,10 @@ export declare function verifyStoredBundle(
 export declare function bundleFile(bytes: Uint8Array, path: string): Uint8Array | undefined;
 /** Kit 47: the manifest of a bundle verifyStoredBundle checked, found as that check finds it, or undefined. */
 export declare function bundleManifest(bytes: Uint8Array): Record<string, unknown> | undefined;
+/** Kit 83: the screens a bundle's manifest (bundleManifest) declares for other apps, alto.screens, checked; undefined for none. */
+export declare function manifestScreens(
+  manifest: unknown,
+): { path: string; title: string; calls?: string[]; type?: string; action?: string; input?: string; output?: string }[] | undefined;
 /** Sets the response's range headers. A selected range ends at the first byte to exclude. */
 export declare function rangeAnswer(
   rangeHeader: string | null,

@@ -21,7 +21,7 @@ import { newTryFile, triedInCloud } from "../../files/trying/try-files";
 import { alreadyOffered } from "../../apps/install/offered";
 import { PRODUCT_NAME } from "../../name";
 import { frameAllowFor } from "../permissions/permissions";
-import type { EmbedOf, EmbedShell } from "./embeds";
+import type { EmbedOf, EmbedShell } from "../../../../../packages/shell/src/embeds";
 import { opensScreens } from "./app-screen-hosts";
 import { placeGoneIn } from "../../apps/updates/place-gone";
 import { fileToEmbed } from "./embed-file";
@@ -246,7 +246,6 @@ export async function embedShell(app: InstalledApp, hold?: Hold): Promise<EmbedS
       const viewer = { ...embed, onNeedsStart: (why: string) => on.needsStart(why, tab) };
       return shownIn(box, (on) => frameIn(box, target, viewer, on, { liveFile, hold }), { ...on, loaded: (show) => on.loaded(show, tab) });
     },
-    cleanText,
     report: (text) => pushLog(app.id, { level: "error", text, time: Date.now() }),
   };
   if (import.meta.env.VITE_APP_SCREENS === "1" && opensScreens(app)) shell.slot = (await import("./app-screens")).dataSlot(shell);
