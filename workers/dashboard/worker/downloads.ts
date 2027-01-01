@@ -58,9 +58,18 @@ const MAC_KINDS: Record<string, { type: string; altoBuild: boolean }> = {
 };
 const MAC_FILE = new RegExp(`^/(desktop|agentbase)/((Alto|Agentbase)-mac(-[0-9a-f]{16})?\\.(${Object.keys(MAC_KINDS).join("|")}))$`);
 
+/** A build handed to a few people: in a folder of the bucket under a name of chance, which is nowhere but with them. The manifest, or a build's own file. */
+const CHANNEL_FILE = /^\/(desktop\/[0-9a-f]{32}\/app(?:\.(json)|-[0-9a-f]{16}\.(zip|blocks)))$/;
+
 /** GET or HEAD for anyone. The newest zip and disk image lead to a build's own address so a download can resume. */
 export async function macDownload(request: Request, env: Env, pathname: string): Promise<Response> {
   const notFound = () => Response.json({ error: "not-found" }, { status: 404 });
+  const [, channelKey, manifestKind, buildKind] = CHANNEL_FILE.exec(pathname) ?? [];
+  if (channelKey) {
+    const answer = await bucketFile(request, env, channelKey, MAC_KINDS[(manifestKind ?? buildKind)!]!.type, !!buildKind, notFound);
+    if (answer.ok) answer.headers.set("X-Robots-Tag", "noindex");
+    return answer;
+  }
   const [, folder, name, app, build, kind] = MAC_FILE.exec(pathname) ?? [];
   if (!folder || !name || MAC_APPS[folder] !== app || (build && kind === "json") || !env.DOWNLOADS) return notFound();
   const { type, altoBuild } = MAC_KINDS[kind!]!;
@@ -78,9 +87,18 @@ export async function macDownload(request: Request, env: Env, pathname: string):
     if (!hash || of !== app || as !== want) return notFound();
     return new Response(null, { status: 302, headers: { Location: location, "Cache-Control": "no-store" } });
   }
-  const key = `${folder}/${name}`;
-  const download = request.method === "GET" && !(build && request.headers.has("Range")) ? await env.DOWNLOADS.get(key) : undefined;
-  const object = download === undefined ? await env.DOWNLOADS.head(key) : download;
+  const answer = await bucketFile(request, env, `${folder}/${name}`, type, !!build, notFound);
+  if (answer.ok && (kind === "zip" || kind === "dmg")) answer.headers.set("Content-Disposition", `attachment; filename="${app}.${kind}"`);
+  return answer;
+}
+
+/** GET or HEAD of a file of the bucket. `build`: its name is its bytes', so it is kept for good and can be had in parts. */
+async function bucketFile(request: Request, env: Env, key: string, type: string, build: boolean, notFound: () => Response): Promise<Response> {
+  if (request.method !== "GET" && request.method !== "HEAD") return new Response(null, { status: 405, headers: { Allow: "GET, HEAD" } });
+  const bucket = env.DOWNLOADS;
+  if (!bucket) return notFound();
+  const download = request.method === "GET" && !(build && request.headers.has("Range")) ? await bucket.get(key) : undefined;
+  const object = download === undefined ? await bucket.head(key) : download;
   if (!object) return notFound();
   const headers = new Headers({
     "Content-Type": object.httpMetadata?.contentType ?? type,
@@ -89,7 +107,6 @@ export async function macDownload(request: Request, env: Env, pathname: string):
     "Cache-Control": build ? "public, max-age=31536000, immutable" : "no-cache",
     "X-Content-Type-Options": "nosniff",
   });
-  if (kind === "zip" || kind === "dmg") headers.set("Content-Disposition", `attachment; filename="${app}.${kind}"`);
   if (build) {
     if (!download) return immutableFile(request, env, key, object.size, headers, notFound);
     headers.set("Accept-Ranges", "bytes");
