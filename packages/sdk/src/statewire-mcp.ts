@@ -12,7 +12,7 @@ type ValueOf<S extends Schema> = ReturnType<typeof useStatewireMcpEvent<S>> exte
  * as the file is opened in it, because it is what an agent opens the file for, such as a person asking it for something.
  * Alto reads it at that moment only, for a file's first five; the person and the agent can end it, and it stays ended.
  */
-export const useMcpEvent = <const Args extends Schema = { type: "object"; properties: {} }, const Payload extends Schema & { readonly type: "object" } = { type: "object" }>({
+export const unstable_useMcpEvent = <const Args extends Schema = { type: "object"; properties: {} }, const Payload extends Schema & { readonly type: "object" } = { type: "object" }>({
   onOpen,
   ...definition
 }: {

@@ -10,7 +10,7 @@ Versions below 0.0.1 (0.0.50 and down) were published as `@assistant-ui/appos`, 
 
 - An app whose host has nobody signed in says "You aren't signed in to Alto here. Sign in to go on." in the error
   `login_required`, in place of "Sign in to your Alto host first." Your app needs a new build for this.
-- Experimental. `useMcpEvent` from `@alto-os/sdk/statewire/mcp`: Statewire's own with `onOpen`. In an agent session an agent now
+- Experimental: it may change or go at any time. `unstable_useMcpEvent` from `@alto-os/sdk/statewire/mcp`: Statewire's own with `onOpen`. In an agent session an agent now
   hears only the events it subscribed to; `onOpen: true` subscribes it to this one as your file is opened. Mark what an
   agent opens your file for, five events at most. The agent and the person can end it. Needs `statewire` 0.38.16.
 - In Firefox, a save that an app sends with `alto.backend.fetch` or `liveWorker.fetch` as its page is hidden (`visibilitychange`)
