@@ -58,6 +58,9 @@ export function Sticky({ note, canEdit, placed, focus, onWrite, onFull, onPaint,
     if (held && !held.dragging && held.x === note.x && held.y === note.y) setHeld(undefined);
   }, [held, note.x, note.y]);
   const at = held ?? note;
+  /** Ends a drag without a drop. A handle taken away in the middle (view only now, a list, the sticky removed) gets no pointerup. */
+  const letGo = useRef<() => void>(undefined);
+  useEffect(() => (canEdit && placed ? () => letGo.current?.() : undefined), [canEdit, placed]);
 
   /** Lets it go at `to`: it stays there, unless the board refuses. */
   const drop = (to: { x: number; y: number }) => {
@@ -68,20 +71,44 @@ export function Sticky({ note, canEdit, placed, focus, onWrite, onFull, onPaint,
   function grab(e: PointerEvent<HTMLButtonElement>) {
     if (e.button !== 0) return;
     e.preventDefault();
+    letGo.current?.();
     const handle = e.currentTarget;
     handle.setPointerCapture(e.pointerId);
-    const from = { px: e.clientX, py: e.clientY, x: at.x, y: at.y };
-    let to = { x: from.x, y: from.y };
-    const move = (ev: globalThis.PointerEvent) => {
-      to = place(from.x + ev.clientX - from.px, from.y + ev.clientY - from.py);
+    const sheet = handle.parentElement!;
+    const ground = sheet.parentElement!;
+    const page = ground.parentElement!;
+    // Measured on the board, not in the window: the board can scroll under a sticky in hand.
+    const pointer = { x: e.clientX, y: e.clientY };
+    const from = ground.getBoundingClientRect();
+    const start = { x: at.x - pointer.x + from.left, y: at.y - pointer.y + from.top };
+    let to = { x: at.x, y: at.y };
+    const follow = () => {
+      const box = ground.getBoundingClientRect();
+      to = place(start.x + pointer.x - box.left, start.y + pointer.y - box.top);
+      // The ground it made by going past the edge stays till it is let go: shrinking, it would scroll, and carry it along.
+      ground.style.width = `${Math.max(box.width, to.x + sheet.offsetWidth)}px`;
+      ground.style.height = `${Math.max(box.height, to.y + sheet.offsetHeight)}px`;
       setHeld({ ...to, dragging: true });
     };
-    const end = () => {
+    const move = (ev: globalThis.PointerEvent) => {
+      pointer.x = ev.clientX;
+      pointer.y = ev.clientY;
+      follow();
+    };
+    const off = (letGo.current = () => {
+      letGo.current = undefined;
+      page.removeEventListener("scroll", follow);
       handle.removeEventListener("pointermove", move);
       handle.removeEventListener("pointerup", end);
       handle.removeEventListener("pointercancel", end);
+      ground.style.width = ground.style.height = "";
+      setHeld(undefined);
+    });
+    const end = () => {
+      off();
       drop(to);
     };
+    page.addEventListener("scroll", follow);
     handle.addEventListener("pointermove", move);
     handle.addEventListener("pointerup", end);
     handle.addEventListener("pointercancel", end);
