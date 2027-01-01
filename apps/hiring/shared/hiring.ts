@@ -138,8 +138,10 @@ export type Candidate = {
   rejection?: { requestedAt?: string; outbox?: string; at?: string; sentAt?: string };
   /** The invite a person wrote on the page, until it is in the Outbox. */
   inviteAsked?: { at: string; to: string; subject?: string; text: string };
-  /** What a person asked last that couldn't be done, and why. `words`: the invite they wrote, to start from again. */
-  refused?: { what: HiringAsk; why: string; at: string; words?: { subject?: string; text: string } };
+  /** An invite a person wrote that wasn't filed: kept until they send another, whatever else is asked or done. */
+  inviteWords?: { subject?: string; text: string };
+  /** What a person asked that couldn't be done, and why, until that is asked again or done. */
+  refused?: Partial<Record<HiringAsk, { why: string; at: string }>>;
   /** The invite in the Outbox: its item there, and when it was sent. */
   interview?: { outbox: string; at: string; sentAt?: string };
   /** Where the person and their agent talk about them: an address. */
@@ -155,7 +157,7 @@ export const HIRING_ASKS = ["screen", "reject", "invite"] as const;
 export type HiringAsk = (typeof HIRING_ASKS)[number];
 
 /** A candidate as the list has them, without what they wrote. `rev` is another one after each change. */
-export type Listed = Omit<Candidate, "messages" | "notes" | "inviteAsked"> & { inviteAskedAt?: string; rev: number };
+export type Listed = Omit<Candidate, "messages" | "notes" | "inviteAsked" | "inviteWords"> & { inviteAskedAt?: string; rev: number };
 
 /** What is this file's own. `agent`: the agent's name. `links`: the job pages. `booking`: where an invited one picks a time. */
 export type HiringSettings = { agent?: string; links?: { label: string; url: string }[]; booking?: string; signature?: string };

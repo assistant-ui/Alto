@@ -9,7 +9,7 @@ import { ArrowLeft, ArrowUpRight, AtSign, Check, ChevronDown, CodeXml, FileText,
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import type { Statewire } from "statewire";
 import type { Commands, State } from "../backend/src/host";
-import { candidateLabel, HIRING_STAGES, interviewDraft, ownHosts, roleTitle, SOURCE_LABELS, stageLabel, type Candidate, type HiringFile, type HiringLink, type HiringMessage, type HiringSettings, type HiringSource, type HiringStage, type Listed } from "../shared/hiring";
+import { candidateLabel, HIRING_ASKS, HIRING_STAGES, interviewDraft, ownHosts, roleTitle, SOURCE_LABELS, stageLabel, type Candidate, type HiringAsk, type HiringFile, type HiringLink, type HiringMessage, type HiringSettings, type HiringSource, type HiringStage, type Listed } from "../shared/hiring";
 import { GithubSection } from "./github";
 import { agentOf, ago, day, first, LoadingRows, Minute, NameMissing, SourceIcon, StageDot } from "./parts";
 import { ProfileSection } from "./profile";
@@ -23,7 +23,7 @@ const kb = (n?: number) => (n === undefined ? "" : n > 1024 * 1024 ? `${(n / 102
 
 /** Where an application that came in by itself is from, after "added <date>". */
 const ADDED_FROM: Record<HiringSource, string> = { gmail: " from your mail", outlook: " from your mail", linkedin: " from LinkedIn", beeper: " from your chats", other: "" };
-const REFUSED = { screen: "They weren't screened.", reject: "The rejection wasn't drafted.", invite: "The invite isn't in the Outbox." } as const;
+const REFUSED: Record<HiringAsk, string> = { screen: "They weren't screened.", reject: "The rejection wasn't drafted.", invite: "The invite isn't in the Outbox." };
 /** As a small button looks, for what stands in its place. */
 const IN_OUTBOX = "inline-flex h-control items-center gap-1 px-2.5 text-meta font-medium whitespace-nowrap";
 
@@ -38,8 +38,9 @@ async function saveFile(worker: LiveWorker, f: HiringFile) {
 
 /** The invite to a 15-minute intro call, written out: the person edits it and presses Send, which gives it to the agent for the Outbox, as their words. */
 function InviteEditor({ c, settings, onClose, onSend }: { c: Candidate; settings: HiringSettings; onClose: () => void; onSend: (text: string, subject?: string) => Promise<unknown> }) {
-  // One that couldn't be filed starts from their words again.
-  const [draft] = useState(() => ({ ...interviewDraft(c, settings), ...c.refused?.words }));
+  const [fresh] = useState(() => interviewDraft(c, settings));
+  // One that wasn't filed starts from their words again.
+  const [draft] = useState({ ...fresh, ...c.inviteWords });
   const [subject, setSubject] = useState(draft.subject ?? "");
   const [text, setText] = useState(draft.text);
   const [sending, setSending] = useState(false);
@@ -73,6 +74,22 @@ function InviteEditor({ c, settings, onClose, onSend }: { c: Candidate; settings
       <Textarea value={text} onChange={(e) => setText(e.target.value)} aria-label="Message" className="min-h-40" data-hiring-invite-text />
       {error && <ErrorLine className="text-xs">{error}</ErrorLine>}
       <div className="flex items-center justify-end gap-1.5">
+        {c.inviteWords && (
+          <Button
+            type="button"
+            size="sm"
+            variant="ghost"
+            className="mr-auto"
+            onClick={() => {
+              setSubject(fresh.subject ?? "");
+              setText(fresh.text);
+            }}
+            disabled={sending}
+            data-hiring-invite-fresh
+          >
+            Start over
+          </Button>
+        )}
         <Button type="button" size="sm" variant="ghost" onClick={onClose} disabled={sending}>
           Cancel
         </Button>
@@ -225,11 +242,16 @@ export function CandidatePage({ c, state, worker, commands, undo, say, onBack, o
             )}
           </div>
 
-          {c.refused && (
-            <p role="status" className="-mt-3 text-xs text-pretty text-amber-700 dark:text-amber-400" data-hiring-refused>
-              {REFUSED[c.refused.what]} {showMarks(c.refused.why)}
-            </p>
-          )}
+          {HIRING_ASKS.map((what) => {
+            const no = c.refused?.[what];
+            return (
+              no && (
+                <p key={what} role="status" className="-mt-3 text-xs text-pretty text-amber-700 dark:text-amber-400" data-hiring-refused={what}>
+                  {REFUSED[what]} {showMarks(no.why)}
+                </p>
+              )
+            );
+          })}
 
           {inviting && whole && !c.interview?.outbox && !c.inviteAskedAt && <InviteEditor c={whole} settings={settings} onClose={() => setInviting(false)} onSend={invite} />}
 

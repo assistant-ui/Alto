@@ -137,8 +137,8 @@ const INSTRUCTIONS =
 
 /** What the page's list shows. */
 function listed(c: Candidate, rev: number): Listed {
-  const { messages: _messages, notes: _notes, inviteAsked, refused, ...rest } = c;
-  return { ...rest, ...(refused && { refused: { what: refused.what, why: refused.why, at: refused.at } }), files: c.files.map(({ text: _text, ...f }) => f), ...(inviteAsked && { inviteAskedAt: inviteAsked.at }), rev };
+  const { messages: _messages, notes: _notes, inviteAsked, inviteWords: _words, ...rest } = c;
+  return { ...rest, files: c.files.map(({ text: _text, ...f }) => f), ...(inviteAsked && { inviteAskedAt: inviteAsked.at }), rev };
 }
 
 /** What a person waits for from the agent. */

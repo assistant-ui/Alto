@@ -76,6 +76,15 @@ const bounded = (input: CandidateInput, ours: readonly string[]): CandidateInput
 /** Which file one is, among a candidate's: its attachment, else its mail and name (two mails may each bring a resume.pdf). */
 const fileId = (f: HiringFile) => f.attachment ?? (f.mailId ? `${f.mailId}/${f.name}` : f.name);
 
+/** What couldn't be done, but for these: they are asked again, or done, or no longer wanted. */
+function without(refused: Candidate["refused"], ...asks: HiringAsk[]): Candidate["refused"] {
+  const left = Object.entries(refused ?? {}).filter(([what]) => !asks.includes(what as HiringAsk));
+  return left.length ? Object.fromEntries(left) : undefined;
+}
+
+/** The invite they wrote, as it is kept when it isn't filed. */
+const wordsOf = ({ subject, text }: NonNullable<Candidate["inviteAsked"]>) => ({ ...(subject && { subject }), text });
+
 function addMessage(list: readonly HiringMessage[], m: HiringMessage): HiringMessage[] {
   if (list.some((x) => x.at === m.at && x.from === m.from && x.text === m.text)) return [...list];
   return [...list, m].sort((a, b) => a.at.localeCompare(b.at)).slice(-MAX_MESSAGES);
@@ -112,6 +121,11 @@ export class Store {
     sql(`CREATE INDEX IF NOT EXISTS hiring_refs_key ON hiring_refs (key)`);
     // settings, roles (when they were last read), rolesAsked, lastKey, "github:" and a key, "drop:" and an attachment whose bytes have to go, and "in:" and a blob of an import that isn't done.
     sql(`CREATE TABLE IF NOT EXISTS hiring_meta (k TEXT PRIMARY KEY, v TEXT NOT NULL)`);
+    // What couldn't be done was once one for all asks, with the invite's words in it.
+    for (const row of sql(`SELECT data FROM hiring_candidates WHERE json_extract(data, '$.refused.what') IS NOT NULL`)) {
+      const { refused, ...c } = this.#parse(row) as Candidate & { refused: { what: HiringAsk; why: string; at: string; words?: Candidate["inviteWords"] } };
+      this.#save({ ...c, ...(refused.words && { inviteWords: refused.words }), refused: { [refused.what]: { why: refused.why, at: refused.at } } });
+    }
   }
 
   // ── Reading ──
@@ -290,7 +304,7 @@ export class Store {
     if (input.conversation !== undefined && (said || !c.conversation)) c.conversation = input.conversation || undefined;
     if (input.notes !== undefined && (said || !c.notes)) c.notes = input.notes || undefined;
     const at = new Date().toISOString();
-    if (input.summary?.trim() && (said || !c.summary)) c.summary = { text: input.summary.trim(), by, at };
+    if (input.summary?.trim() && (said || !c.summary)) Object.assign(c, { summary: { text: input.summary.trim(), by, at }, refused: without(c.refused, "screen") });
     if (input.stage && said && input.stage !== c.stage) Object.assign(c, { stage: input.stage, stageAt: at, stageBy: by });
     return c;
   }
@@ -322,7 +336,7 @@ export class Store {
     if (!text.trim()) throw no("The note is empty.", "empty");
     const at = new Date().toISOString();
     const c = this.get(key);
-    return this.#save({ ...c, summary: { text: text.trim(), by, at }, screenRequestedAt: undefined, ...(c.stage === "new" && { stage: "screened", stageAt: at, stageBy: by }) });
+    return this.#save({ ...c, summary: { text: text.trim(), by, at }, screenRequestedAt: undefined, refused: without(c.refused, "screen"), ...(c.stage === "new" && { stage: "screened", stageAt: at, stageBy: by }) });
   }
 
   /** A location they had none for is filled in from it. */
@@ -362,24 +376,25 @@ export class Store {
   }
 
   askScreen(key: string): Candidate {
-    return this.#save({ ...this.get(key), refused: undefined, screenRequestedAt: new Date().toISOString() });
+    const c = this.get(key);
+    return this.#save({ ...c, refused: without(c.refused, "screen"), screenRequestedAt: new Date().toISOString() });
   }
 
   askReject(key: string): Candidate {
     const c = this.get(key);
     if (c.rejection?.outbox) throw no(`A rejection for ${candidateLabel(c)} is in the Outbox already (${c.rejection.outbox}).`, "already");
-    const { inviteAsked: _, refused: _no, ...rest } = c;
-    return this.#save({ ...rest, rejection: { requestedAt: new Date().toISOString() } });
+    const { inviteAsked, ...rest } = c;
+    return this.#save({ ...rest, ...(inviteAsked && { inviteWords: wordsOf(inviteAsked) }), refused: without(c.refused, "reject", "invite"), rejection: { requestedAt: new Date().toISOString() } });
   }
 
-  /** The person's newest word counts, here and in askReject: what they asked for before, and isn't in the Outbox yet, is off. */
+  /** The person's newest word counts, here and in askReject: what they asked for before, and isn't in the Outbox yet, is off. An invite's words stay. */
   askInvite(key: string, text: string, subject?: string): Candidate {
     const c = this.get(key);
     if (c.interview || c.inviteAsked) throw no(`${candidateLabel(c)} was invited already${c.interview ? ` (${c.interview.outbox} in the Outbox)` : ""}.`, "already");
     const { to } = interviewDraft(c, {});
     if (!to) throw no(`${candidateLabel(c)} has no mail, chat or address to reply to.`, "no-address");
-    const { rejection, refused: _, ...rest } = c;
-    return this.#save({ ...rest, ...(rejection?.outbox && { rejection }), inviteAsked: { at: new Date().toISOString(), to, ...(subject?.trim() && { subject: subject.trim() }), text } });
+    const { rejection, inviteWords: _, ...rest } = c;
+    return this.#save({ ...rest, refused: without(c.refused, "reject", "invite"), ...(rejection?.outbox && { rejection }), inviteAsked: { at: new Date().toISOString(), to, ...(subject?.trim() && { subject: subject.trim() }), text } });
   }
 
   /** What a person asked can't be done: it no longer stands as asked, and the page says why. `at`: when they asked; one they asked since stays. */
@@ -388,28 +403,28 @@ export class Store {
     const { inviteAsked, rejection } = c;
     const asked = { screen: c.screenRequestedAt, reject: rejection?.outbox ? undefined : rejection?.requestedAt, invite: inviteAsked?.at }[what];
     if (!asked || (at !== undefined && at !== asked)) return c;
-    const words = what === "invite" && inviteAsked ? { ...(inviteAsked.subject && { subject: inviteAsked.subject }), text: inviteAsked.text } : undefined;
-    return this.#save({ ...c, ...{ screen: { screenRequestedAt: undefined }, reject: { rejection: undefined }, invite: { inviteAsked: undefined } }[what], refused: { what, why, at: new Date().toISOString(), ...(words && { words }) } });
+    const off = { screen: { screenRequestedAt: undefined }, reject: { rejection: undefined }, invite: { inviteAsked: undefined, ...(inviteAsked && { inviteWords: wordsOf(inviteAsked) }) } }[what];
+    return this.#save({ ...c, ...off, refused: { ...c.refused, [what]: { why, at: new Date().toISOString() } } });
   }
 
   // ── The Outbox, as somebody says it ──
 
   /** Their rejection is in the Outbox: they move to Rejected once it is sent. */
   rejected(key: string, outbox: string): Candidate {
-    const { interview, refused: _, ...rest } = this.get(key);
+    const { interview, ...rest } = this.get(key);
     const was = rest.rejection;
     if (was?.outbox === outbox) return this.get(key);
     if (rest.inviteAsked) throw no(`The person wants them invited since. Withdraw ${outbox}.`, "changed");
     // An item taken for an invite that is their rejection: that record goes.
-    return this.#save({ ...rest, ...(interview && interview.outbox !== outbox && { interview }), rejection: { ...(was?.requestedAt && { requestedAt: was.requestedAt }), outbox, at: new Date().toISOString() } });
+    return this.#save({ ...rest, refused: without(rest.refused, "reject", "invite"), ...(interview && interview.outbox !== outbox && { interview }), rejection: { ...(was?.requestedAt && { requestedAt: was.requestedAt }), outbox, at: new Date().toISOString() } });
   }
 
   /** Their invite is in the Outbox: they move to Interviewing once it is sent. */
   invited(key: string, outbox: string): Candidate {
-    const { inviteAsked, refused: _, ...c } = this.get(key);
+    const { inviteAsked, ...c } = this.get(key);
     if (c.interview?.outbox === outbox) return this.get(key);
     if (!inviteAsked && c.rejection?.requestedAt && !c.rejection.outbox) throw no(`The person wants them rejected since. Withdraw ${outbox}.`, "changed");
-    return this.#save({ ...c, interview: { outbox, at: new Date().toISOString() } });
+    return this.#save({ ...c, refused: without(c.refused, "reject", "invite"), interview: { outbox, at: new Date().toISOString() } });
   }
 
   /** An item that was theirs went out. One that is neither their rejection nor their invite moves nobody: a no must never read as a yes. */
