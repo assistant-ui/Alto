@@ -1,10 +1,10 @@
-// node scripts/checks/input-keys.mjs [ref]: onKeyDown handlers on text fields (<input>, <textarea>, TextField, Textarea, Input)
-// must guard Escape with escapes() and Enter with composing() and commitFirst() from alto-ui/keys, so IME and macOS
+// node scripts/checks/input-keys.mjs [ref]: onKeyDown handlers on text fields (<input>, <textarea>, TextField, Textarea, Input,
+// TagField, DocEditable, what has contentEditable) must guard Escape with escapes() and Enter with composing() and commitFirst() from alto-ui/keys, so IME and macOS
 // inline predictions don't submit or close the field mid-word.
 import { parseSync } from "vite";
 import { filesAt, readSources } from "./commit-files.mjs";
 
-const FIELD_TAGS = new Set(["input", "textarea", "TextField", "Textarea", "Input"]);
+const FIELD_TAGS = new Set(["input", "textarea", "TextField", "Textarea", "Input", "TagField", "DocEditable"]);
 /** An <input> of these types has no words in it. */
 const NO_TEXT = new Set(["button", "checkbox", "color", "date", "datetime-local", "file", "month", "radio", "range", "reset", "submit", "time", "week"]);
 const [ref = "HEAD"] = process.argv.slice(2);
@@ -46,6 +46,9 @@ function onlyRepeats(node) {
   if (node?.type === "LogicalExpression" && node.operator === "&&") return onlyRepeats(node.left) || onlyRepeats(node.right);
   return node?.type === "MemberExpression" && !node.computed && node.property?.name === "repeat";
 }
+
+/** Whether an element has contentEditable, other than {false}. */
+const editable = (opening) => opening.attributes.some((a) => a.name?.name === "contentEditable" && a.value?.expression?.value !== false);
 
 function lineOf(source, pos) {
   let line = 1;
@@ -126,7 +129,7 @@ for (const [file, source] of readSources(files, targets, maxBuffer)) {
   const checked = new Set();
   walk(ast, (n) => {
     if (n.type !== "JSXOpeningElement") return;
-    if (!FIELD_TAGS.has(tagName(n))) return;
+    if (!FIELD_TAGS.has(tagName(n)) && !editable(n)) return;
     if (n.attributes.some((a) => a.name?.name === "type" && NO_TEXT.has(a.value?.value))) return;
     for (const attr of n.attributes ?? []) {
       if (attr.type !== "JSXAttribute" || attr.name?.name !== "onKeyDown") continue;

@@ -1,6 +1,6 @@
 import { ArrowUp02Icon, Mic01Icon } from "@hugeicons/core-free-icons";
 import { memo, useRef, useState, type ReactNode } from "react";
-import { composing } from "../input/keys";
+import { commitFirst, composing } from "../input/keys";
 import { IconButton } from "./icon-button";
 import "./prompt-box.css";
 
@@ -30,7 +30,7 @@ export function PromptBox({ label = "Say what you want done", children, add, onS
         suppressContentEditableWarning
         onInput={() => setEmpty(!read())}
         onKeyDown={(e) => {
-          if (composing(e) || e.key !== "Enter" || e.shiftKey) return;
+          if (composing(e) || e.key !== "Enter" || e.shiftKey || commitFirst(e)) return;
           e.preventDefault();
           send();
         }}
