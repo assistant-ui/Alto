@@ -26,6 +26,7 @@ import { lastAnswer } from "alto-ui/last-answer";
 import { composing, escapes, shortcutKey } from "alto-ui/keys";
 import { type Gap, gapAfter, gapIndex, gapKey, gapOf } from "alto-ui/gap";
 import { carryCaret } from "alto-ui/lay-blocks";
+import type { TableIds } from "alto-ui/tables";
 import {
   $addUpdateTag,
   $createLineBreakNode,
@@ -79,7 +80,7 @@ import {
   type TextFormatType,
 } from "lexical";
 import { withoutBom } from "../../shared/bom";
-import { apply, block, BLOCKS, CODES, diff, emptyPage, filesFrom, lineBreaks, LISTS, lookOf, MAX, numbered, readEdit, same, sameLook, SOLIDS, startOf, tableApart, tableText, tagsAfter, type Block, type Edit, type Kind, type Look, type Page, type PageLook } from "../shared/doc";
+import { apply, block, BLOCKS, CODES, diff, emptyPage, filesFrom, lineBreaks, LISTS, lookOf, MAX, numbered, readEdit, same, sameLook, SOLIDS, startOf, tableApart, tableText, tagsAfter, withIds, type Block, type Edit, type Kind, type Look, type Page, type PageLook } from "../shared/doc";
 import { firstNumbers, fromText, isMarkdownPaste, MEDIA_LINE, toHtml, toPlain, toText, type Loose } from "./clip";
 import { BIT, colorOf, dateOf, fromMarkdown, inAlto, isTag, length, linkAt, linkOf, pageOf, plain, slice, tidy, toMarkdown, type Color, type Mark, type Run } from "../shared/inline";
 
@@ -266,6 +267,8 @@ let copying = false;
 class TableNode extends DecoratorNode<null> {
   __kind: Drawn;
   __text: string;
+  /** A table's ids: it has them from the start, also pasted without. */
+  __ids: TableIds | undefined;
   static getType() {
     return "pages-drawn";
   }
@@ -277,18 +280,19 @@ class TableNode extends DecoratorNode<null> {
     };
   }
   static clone(node: TableNode) {
-    return new TableNode(node.__kind, node.__text, node.__key);
+    return new TableNode(node.__kind, node.__text, node.__ids, node.__key);
   }
-  static importJSON(json: SerializedLexicalNode & { kind?: string; text?: string }) {
-    return new TableNode(isDrawn(json.kind) ? json.kind : "table", typeof json.text === "string" ? json.text : "");
+  static importJSON(json: SerializedLexicalNode & { kind?: string; text?: string; ids?: TableIds }) {
+    return new TableNode(isDrawn(json.kind) ? json.kind : "table", typeof json.text === "string" ? json.text : "", json.ids);
   }
-  constructor(kind: Drawn = "table", text = "", key?: NodeKey) {
+  constructor(kind: Drawn = "table", text = "", ids?: TableIds, key?: NodeKey) {
     super(key);
     this.__kind = kind;
     this.__text = text;
+    this.__ids = withIds({ id: "", kind, text, ids }).ids;
   }
   exportJSON() {
-    return { ...super.exportJSON(), kind: this.__kind, text: this.__text };
+    return { ...super.exportJSON(), kind: this.__kind, text: this.__text, ids: this.__ids };
   }
   getKind(): Drawn {
     return this.getLatest().__kind;
@@ -296,8 +300,14 @@ class TableNode extends DecoratorNode<null> {
   getText(): string {
     return this.getLatest().__text;
   }
-  setText(text: string) {
-    this.getWritable().__text = text;
+  getIds(): TableIds | undefined {
+    return this.getLatest().__ids;
+  }
+  /** `ids`: of a table, for the rows and columns in `text`. */
+  setText(text: string, ids?: TableIds) {
+    const node = this.getWritable();
+    node.__text = text;
+    node.__ids = withIds({ id: "", kind: node.__kind, text, ids }).ids;
   }
   createDOM() {
     return document.createElement("div");
@@ -401,9 +411,10 @@ const worded = (b: { kind: Kind }) => !CODES.includes(b.kind) && !SOLIDS.include
 const nothing = (blocks: Loose[]) => blocks.every((b) => worded(b) && !b.text);
 /** The language Lexical's code node has when it is math: how the two kinds of code are told apart in its tree. */
 const MATH = "math";
-const loose = (kind: Kind, runs: Run[], more: { checked?: boolean; indent?: number; start?: number } & Look = {}): Loose => ({
+const loose = (kind: Kind, runs: Run[], more: { checked?: boolean; indent?: number; start?: number; ids?: TableIds } & Look = {}): Loose => ({
   kind,
   text: kind === "divider" ? "" : CODES.includes(kind) || SOLIDS.includes(kind) ? plain(runs) : toMarkdown(runs),
+  ...(kind === "table" && more.ids && { ids: more.ids }),
   ...(kind === "todo" && more.checked && { checked: true as const }),
   ...(LISTS.includes(kind) && more.indent ? { indent: Math.min(more.indent, MAX.indent) } : {}),
   ...(kind === "number" && startOf(more.start) !== undefined && { start: more.start }),
@@ -508,7 +519,7 @@ const $row = (item: ListItemNode, kind: Kind, depth: number, runs = $runs(item),
 function $blockOf(node: LexicalNode): Loose | undefined {
   if ($isListNode(node)) return undefined;
   if ($isHorizontalRuleNode(node)) return loose("divider", []);
-  if ($isTableNode(node)) return loose(node.getKind(), [{ text: node.getText(), marks: 0 }]);
+  if ($isTableNode(node)) return loose(node.getKind(), [{ text: node.getText(), marks: 0 }], { ids: node.getIds() });
   if ($isCodeNode(node)) return loose(node.getLanguage() === MATH ? "math" : "code", [{ text: node.getTextContent(), marks: 0 }]);
   if ($isHeadingNode(node)) return loose(node.getTag() === "h1" ? "h1" : node.getTag() === "h2" ? "h2" : "h3", $runs(node));
   if ($isQuoteNode(node)) return loose("quote", $runs(node));
@@ -546,7 +557,7 @@ function $nodes<B extends Loose>(blocks: B[], made: (node: LexicalNode, block: B
   for (const b of blocks) {
     if (!LISTS.includes(b.kind)) {
       lists = [];
-      const node = b.kind === "divider" ? $createHorizontalRuleNode() : isDrawn(b.kind) ? new TableNode(b.kind, b.text) : (b.kind === "math" ? $createCodeNode(MATH) : b.kind === "code" ? $createCodeNode() : b.kind === "callout" ? new CalloutNode(b) : b.kind === "quote" ? $createQuoteNode() : b.kind === "text" ? $createParagraphNode() : $createHeadingNode(b.kind as "h1" | "h2" | "h3")).append(...$inline(runsOf(b)));
+      const node = b.kind === "divider" ? $createHorizontalRuleNode() : isDrawn(b.kind) ? new TableNode(b.kind, b.text, b.ids) : (b.kind === "math" ? $createCodeNode(MATH) : b.kind === "code" ? $createCodeNode() : b.kind === "callout" ? new CalloutNode(b) : b.kind === "quote" ? $createQuoteNode() : b.kind === "text" ? $createParagraphNode() : $createHeadingNode(b.kind as "h1" | "h2" | "h3")).append(...$inline(runsOf(b)));
       out.push(node);
       made(node, b);
       continue;
@@ -972,7 +983,7 @@ export class Editor {
             if (drawn(b, this.blocks[i])) return;
             const row = $getNodeByKey(this.#keys.get(b.id)!);
             if ($isTableNode(row)) {
-              row.setText(b.text);
+              row.setText(b.text, b.ids);
               this.#from.set(b.id, b);
             }
             if (!$isElementNode(row)) return;
@@ -1410,15 +1421,15 @@ export class Editor {
     return this.#redo.length > 0;
   }
 
-  /** Takes back this person's last change, or with `again` makes it once more: only the blocks it touched, as they were. Answers whether that changed the text of block `id`, such as the table whose cell asked. */
+  /** Takes back this person's last change, or with `again` makes it once more: only the blocks it touched, as they were. Answers whether that changed block `id`, such as the table whose cell asked. */
   undo(again = false, id = ""): boolean {
     const step = this.#editable && (again ? this.#redo : this.#undo).pop();
     if (!step) return false;
-    const was = this.#block(id)?.text;
+    const was = this.#block(id);
     this.#turn(step, again);
     this.#opts.onSelect();
-    const now = this.#block(id)?.text;
-    return now !== undefined && now !== was;
+    const now = this.#block(id);
+    return !!now && !same(now, was);
   }
 
   /** What the assistant changed that waits for this person's Accept or Undo. An undo of theirs takes the mark with it, and a redo brings it back. */
@@ -1481,16 +1492,16 @@ export class Editor {
 
   /**
    * Takes a step back, or makes it `again`, and puts it on the other list. `now`: the page as it is, and its answer the page
-   * with that done beside the blocks. A table changed again since in the same place would be there twice, as it is, or with both words in one cell: its cells that
-   * were stay as they are, or all of it where it has other rows or columns too, a line says so, and the step is without them from then on.
+   * with that done beside the blocks. A table changed again since in the same place would have both words in one cell: its cells that were, and
+   * a row or column somebody wrote in, stay as they are, a line says so, and the step is without them from then on.
    */
   #turn(step: Step, again: boolean, now = this.#opts.page()): Page {
     const { put, from } = this.#turned(step, again).change;
     const apart = (b: Block) => tableApart(from?.find((was) => was.id === b.id), b, this.#block(b.id)!);
-    const isTwice = (b: Block) => apart(b)?.text !== b.text || edited(this.blocks, { put: [b], from }).length > this.blocks.length;
+    const isTwice = (b: Block) => !same(apart(b), b) || edited(this.blocks, { put: [b], from }).length > this.blocks.length;
     const twice = put?.filter((b) => SOLIDS.includes(b.kind) && this.#block(b.id) && isTwice(b));
     if (twice?.length) {
-      const some = twice.flatMap((b) => apart(b) ?? []).filter((b) => !isTwice(b));
+      const some = twice.map(apart).filter((b) => !isTwice(b));
       step = unread(step, { put: twice.filter((b) => !some.some((one) => one.id === b.id)) });
       const side = again ? "after" : "before";
       step = { ...step, [side]: { ...step[side], blocks: step[side].blocks.map((b) => some.find((one) => one.id === b.id) ?? b) } };
@@ -1678,13 +1689,13 @@ export class Editor {
    * The row stays the row it was, so what draws it keeps its place and its focus. False: the page didn't take it (#check
    * said why), and what draws the row shows what it had.
    */
-  write(id: string, text: string): boolean {
+  write(id: string, text: string, ids?: TableIds): boolean {
     const key = this.#keys.get(id);
     if (!this.#editable || !key) return false;
     this.#editor.update(
       () => {
         const row = $getNodeByKey(key);
-        if ($isTableNode(row)) row.setText(text);
+        if ($isTableNode(row)) row.setText(text, ids);
       },
       { tag: this.#elsewhere(), discrete: true },
     );

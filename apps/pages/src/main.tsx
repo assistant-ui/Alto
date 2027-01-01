@@ -113,7 +113,7 @@ import { useStatewire, type Statewire, type StatewireClient } from "statewire";
 import { isFromBefore, joinTyping, notKept, useKeepUnsent } from "../../shared/use-keep-unsent";
 import { useFirstContent } from "../../shared/first-content";
 import type { SandboxFile } from "../../shared/sandbox/files";
-import { addComment, answeredSince, apply, CODES, COMMENTS, diff, editComment, emptyPage, filesFrom, fromPage, gridText, MAX, mediaText, numbered, skillName, reactComment, readComment, readEdit, removeComment, resolveComment, sandboxText, PROJECT, SOLIDS, tableText, type Block, type CommentInput, type Edit, type Kind, type Media, type Where, type PageLook } from "../shared/doc";
+import { addComment, answeredSince, apply, CODES, COMMENTS, diff, editComment, emptyPage, filesFrom, fromPage, gridText, MAX, mediaText, numbered, skillName, reactComment, readComment, readEdit, removeComment, resolveComment, sandboxText, PROJECT, SOLIDS, tableText, withIdsOn, type Block, type CommentInput, type Edit, type Kind, type Media, type Where, type PageLook } from "../shared/doc";
 import type { Commands, State } from "../backend/src/host";
 import { isSeen, type Named, type Seen } from "../shared/named";
 import { GLYPHS } from "../shared/glyphs";
@@ -1170,7 +1170,7 @@ function Drawn({ editor, root, blocks, at, canEdit, made, ran, onRun, onAnnotate
         ) : (
           b.kind === "table" && (
             <div key={b.id} className="drawn-table" data-for={b.id} data-kind="table">
-              <DocTable id={b.id} text={b.text} editor={editor} canEdit={canEdit} focus={b.id === made} say={say} />
+              <DocTable id={b.id} text={b.text} ids={b.ids} editor={editor} canEdit={canEdit} focus={b.id === made} say={say} />
             </div>
           )
         ),
@@ -2741,8 +2741,9 @@ export function Page({ worker, keeps, onSettled }: { worker: LiveWorker; keeps?:
   const [transport] = useState(() => cloudTransport<State, Commands>(worker));
   const [files] = useState(() => new PageFiles(worker));
   const { state: served, getState, commands, invoke, connection, setContext } = useStatewire<State | undefined, Commands>({ transport, optimistic, ...unsent.keeps });
-  // A file still served by a build from before pages had files, or could be skills, says none.
-  const state = useMemo(() => served && { ...served, files: served.files ?? {}, skill: served.skill ?? null, look: served.look ?? {} }, [served]);
+  const [tables] = useState(() => new Map<string, Block>());
+  // A file still served by a build from before pages had files, or could be skills, or tables had ids, says none.
+  const state = useMemo(() => served && withIdsOn({ ...served, files: served.files ?? {}, skill: served.skill ?? null, look: served.look ?? {} }, tables), [served, tables]);
   // The copy kept of the page (kept-copy.ts), where one may be: written as the file says what is on it. It shows when the
   // file can't be reached as the page opens, and goes when the file says no then (open.tsx).
   useEffect(() => void (keeps && state && keepCopy(keeps, { ...state, peers: [] })), [keeps, state]);

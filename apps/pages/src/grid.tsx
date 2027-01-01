@@ -6,7 +6,6 @@ import { Icon, IconButton, Item, Line, Menu, Sub } from "alto-ui/kit";
 import kit from "alto-ui/kit/all.css?inline";
 import { themed } from "alto-ui/kit/theme";
 import { useRefusedCaret } from "alto-ui/refused-caret";
-import { carriedIds, newId } from "alto-ui/table-ids";
 import { useCodeText } from "alto-ui/use-code-text";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { GRID, gridText, MAX, type Cell } from "../shared/doc";
@@ -24,12 +23,22 @@ const HEADS = { light: head("light"), dark: head("dark") };
 
 const EMPTY: Cell = { name: "", html: "" };
 type Keyed = Cell & { key: number };
-/** The boxes of `text`, each with the key it had in `was`, by what it says: as a table of a row each. One that can't be told from another has a new one, so nothing open on it goes on to a box that isn't it. */
+let keys = 0;
+const newKey = () => ++keys;
+/** The boxes of `text`, each with the key it had in `was`, by what it says. One that can't be told from another has a new one, so nothing open on it goes on to a box that isn't it. */
 function keyed(text: string, was: Keyed[]): Keyed[][] {
   const rows = gridIn(text);
-  const says = (cells: Cell[]) => cells.map(({ name, html }) => [name, html]);
-  const keys = carriedIds(says(was), says(rows.flat()), { rows: was.map((cell) => cell.key), columns: [0, 1] }).rows;
-  return rows.map((row) => row.map((cell) => ({ ...cell, key: keys.shift()! })));
+  const says = (cells: Cell[]) => cells.map(({ name, html }) => JSON.stringify([name, html]));
+  const [before, after] = [says(was), says(rows.flat())];
+  const only = (all: string[], one: string) => (all.indexOf(one) === all.lastIndexOf(one) ? all.indexOf(one) : -1);
+  // As many as there were, and none that stayed as it was is elsewhere: boxes were only written in.
+  const inPlace = before.length === after.length && before.every((one, i) => one === after[i] || !after.includes(one));
+  let i = 0;
+  return rows.map((row) => row.map((cell) => {
+    const at = inPlace ? i : only(after, after[i]!) < 0 ? -1 : only(before, after[i]!);
+    i++;
+    return { ...cell, key: was[at]?.key ?? newKey() };
+  }));
 }
 /** A list with `gone` of it at `at` taken out, and these put there. */
 const put = <T,>(list: T[], at: number, gone: number, ...these: T[]) => [...list.slice(0, at), ...these, ...list.slice(at + gone)];
@@ -64,7 +73,7 @@ export function DocGrid({ text, canEdit, focus, dark, onWrite, onRemove, onProbl
   /** Puts a new box in row `r`, before the one at `c`; with no `c`, in a row of its own before that row. */
   const add = (cell: Cell, r: number, c?: number) => {
     if (full) return onProblem(`HTML holds at most ${GRID.cells} boxes.`);
-    const made = { name: cell.name, html: cell.html, key: newId() };
+    const made = { name: cell.name, html: cell.html, key: newKey() };
     const kept = change(c === undefined ? put(rows, r, 0, [made]) : put(rows, r, 1, put(rows[r]!, c, 0, made)));
     if (kept && !cell.html) (show(made.key, true), setFresh(made.key));
   };
@@ -85,7 +94,7 @@ export function DocGrid({ text, canEdit, focus, dark, onWrite, onRemove, onProbl
   const rowOf = useRef(new Map<number, number>()).current;
   const named = new Set<number>();
   const names = rows.map((row) => {
-    const name = row.map((cell) => rowOf.get(cell.key)).find((one) => one !== undefined && !named.has(one)) ?? newId();
+    const name = row.map((cell) => rowOf.get(cell.key)).find((one) => one !== undefined && !named.has(one)) ?? newKey();
     named.add(name);
     for (const cell of row) rowOf.set(cell.key, name);
     return name;

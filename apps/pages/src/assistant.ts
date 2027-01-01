@@ -4,7 +4,7 @@ import { tooling, WHOLE, type Change, type OwnTool } from "alto-ui/assistant";
 import { missingIn, strayField } from "alto-ui/agent-blocks";
 import { notDone } from "alto-ui/as-seen";
 import { apart, fileLines, losing } from "alto-ui/gone";
-import { apply, fileRevs, gridRows, mediaOf, metadataOf, readEdit, revOf, revsOf, sandboxFiles, tableRows, unreadIn, type Block, type Comment, type Edit, type Page, type PageLook } from "../shared/doc";
+import { apply, fileRevs, gridRows, mediaOf, metadataOf, readEdit, revOf, revsOf, sandboxFiles, tableRows, unreadIn, withoutIds, type Block, type Comment, type Edit, type Page, type PageLook } from "../shared/doc";
 import { toMarkdown } from "../shared/inline";
 import { EDIT, READ } from "../shared/tools";
 import { cut } from "../../../packages/protocol/src/cut";
@@ -34,7 +34,7 @@ export function pageOf(desk: Desk): Page {
   const blocks = desk.editor?.held ?? desk.page.order.map((id) => desk.page.blocks[id]!);
   return { ...desk.page, blocks: Object.fromEntries(blocks.map((b) => [b.id, b])), order: blocks.map((b) => b.id) };
 }
-const blocksOf = (page: Page): Block[] => page.order.map((id) => page.blocks[id]!);
+const blocksOf = (page: Page): Block[] => page.order.map((id) => withoutIds(page.blocks[id]!));
 
 /** A long page's blocks, to find the ones to read by: those whose text is cut, with … at its end, have no rev. */
 function cutShort(blocks: Block[]): object[] {

@@ -8,7 +8,7 @@ import { holds, kept, rebase, stretch, wordsOf } from "./rebase";
  * `mine`, changed from `base`, over the file as it is now (`theirs`): both changes (alto-ui/rebase). Where both changed
  * the same words theirs stay, and the lines written in `mine` go below, so nobody's words go. `move` takes an offset
  * in `mine` to the new text, for the caret. `line`: a text of one line (a table's cell): what two wrote in an empty one
- * stands side by side, `mine` first, as the file has it (alto-ui/lay-blocks' bothCells). `later`: of two alike, `mine` is the one
+ * stands side by side, `mine` first, as the file has it (alto-ui/tables' laidCell). `later`: of two alike, `mine` is the one
  * that came to the file later, and stands below (above, in one line): its page knows, once the file has answered the first
  * words from there. That answer is `below`: `mine` were the first words of their writer, and somebody else's stood there.
  */

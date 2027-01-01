@@ -4,11 +4,10 @@ import { useLayoutEffect, useRef, useState, type ClipboardEvent, type KeyboardEv
 import { flushSync } from "react-dom";
 import { TABLE } from "../files/file-rules";
 import { commitFirst, composing, shortcutKey } from "../input/keys";
-import { cellGap, fillCell, gapKey, type CellGap } from "../text/gap";
+import { gapKey } from "../text/gap";
 import { carriedSelection, lay } from "../text/lay";
-import { movedCell } from "../text/lay-blocks";
 import { stretch } from "../text/rebase";
-import { actedRows, useTableIds } from "../text/table-ids";
+import { acted, carriedIds, cellGap, cellIn, fillCell, idsFor, sameIds, tableOf, type CellGap, type Table, type TableIds } from "../text/tables";
 import { cx } from "./cx";
 import { Icon } from "./icons";
 import { Item, Line, Menu } from "./menu";
@@ -33,8 +32,8 @@ function atEdge(field: HTMLTextAreaElement, up: boolean) {
   return edge;
 }
 
-/** `rows`: its cells, as many in each, the first row its headings. Without `onChange` it is only read. The row and the column the keyboard is in have a grip, whose menu inserts, moves and deletes, and Tab past the last cell makes a row. `focus`: the keyboard starts in its first cell. `onChange` answers false for rows it doesn't take. Someone else may change `rows` while the keyboard is in a cell: the caret stays in its words, also when their cell is somewhere else by then. `onUndo`: Undo, or with `again` Redo, is the page's own, which knows the rows and columns too; it answers whether it changed these rows, and the keyboard stays in them then. Without it, it is the browser's. `onLeave`: Up on the first line of the first row or Down on the last line of the last row leaves the table. */
-export function EditTable({ label, rows, focus, onChange, onUndo, onLeave }: { label: string; rows: string[][]; focus?: boolean; onChange?: (rows: string[][]) => void | boolean; onUndo?: (again: boolean) => boolean; onLeave?: (up: boolean) => void }) {
+/** `rows`: its cells, as many in each, the first row its headings. `ids`: one for each row and column, where more than one person changes them: a cell keeps its element, and with it its Undo and its open menu, wherever it goes. Without, they are told from what the cells say. Without `onChange` it is only read. The row and the column the keyboard is in have a grip, whose menu inserts, moves and deletes, and Tab past the last cell makes a row. `focus`: the keyboard starts in its first cell. `onChange` gets the rows and their ids, and answers false for rows it doesn't take. Someone else may change `rows` while the keyboard is in a cell: the caret stays in its words, also when their cell is somewhere else by then. `onUndo`: Undo, or with `again` Redo, is the page's own, which knows the rows and columns too; it answers whether it changed these rows, and the keyboard stays in them then. Without it, it is the browser's. `onLeave`: Up on the first line of the first row or Down on the last line of the last row leaves the table. */
+export function EditTable({ label, rows, ids: given, focus, onChange, onUndo, onLeave }: { label: string; rows: string[][]; ids?: TableIds; focus?: boolean; onChange?: (rows: string[][], ids: TableIds) => void | boolean; onUndo?: (again: boolean) => boolean; onLeave?: (up: boolean) => void }) {
   const node = useRef<HTMLDivElement>(null);
   const wide = rows[0]!.length;
   /** The cell the keyboard goes to once the rows are drawn again. */
@@ -42,9 +41,13 @@ export function EditTable({ label, rows, focus, onChange, onUndo, onLeave }: { l
   const cell = ({ r, c }: At) => node.current?.querySelector<HTMLTextAreaElement>(`[data-cell="${r}:${c}"]`);
   /** What the cell the keyboard is in shows, and where the caret is in it. */
   const shown = useRef({ words: "", from: 0, to: 0 });
-  /** Each row and column has an id for as long as it is there: a cell keeps its element, and with it its Undo and its open menu, wherever it goes. A menu closes as its cell goes, or another is the first, which has the grips. */
-  const ids = useTableIds(rows);
-  const key = (r: number, c: number) => `${ids.now.rows[r]} ${ids.now.columns[c]}`;
+  /** The table as last drawn or made here. */
+  const last = useRef<Table>(undefined);
+  /** A menu closes as its cell goes, or another is the first, which has the grips. */
+  const ids = idsFor(rows, given) ?? (last.current ? (JSON.stringify(last.current.rows) === JSON.stringify(rows) ? last.current.ids : carriedIds(rows, last.current)) : tableOf(rows, undefined).ids);
+  const table: Table = { rows, ids };
+  last.current = table;
+  const key = (r: number, c: number) => `${ids.rows[r]} ${ids.columns[c]}`;
   /** The cell a word is being composed in (Japanese, an accent), and what it shows until that is done. */
   const [composed, setComposed] = useState<{ key: string; words: string }>();
   const look = (field: HTMLTextAreaElement) => void (shown.current = { words: field.value, from: field.selectionStart, to: field.selectionEnd });
@@ -54,22 +57,22 @@ export function EditTable({ label, rows, focus, onChange, onUndo, onLeave }: { l
   const gap = useRef<CellGap | undefined>(undefined);
   /** An Undo here is what changes the rows. */
   const undone = useRef(false);
-  /** The rows as last drawn. */
-  const drawn = useRef(rows);
+  /** The rows as last drawn, and their ids. */
+  const drawn = useRef(table);
   useLayoutEffect(() => {
     const was = drawn.current;
-    drawn.current = rows;
-    if (rows === was) return;
+    drawn.current = table;
+    if (rows === was.rows && sameIds(ids, was.ids)) return;
     const mine = undone.current;
     undone.current = false;
     if (next.current) return;
     // Someone else put in, took out or moved a row or a column: the keyboard goes along with the cell it is in.
     if (!held.current) return;
-    const to = movedCell(was, rows, held.current);
+    const to = cellIn(was.ids, ids, held.current);
     // Taken out itself: the cell in its place is another one, and nothing is typed into that unasked.
     if (!to && mine) return void cell({ r: Math.min(held.current.r, rows.length - 1), c: Math.min(held.current.c, wide - 1) })?.focus({ preventScroll: true });
     if (!to) {
-      gap.current = cellGap(was, rows, held.current);
+      gap.current = cellGap(was.ids, ids, held.current);
       held.current = undefined;
       return node.current?.focus({ preventScroll: true });
     }
@@ -106,24 +109,27 @@ export function EditTable({ label, rows, focus, onChange, onUndo, onLeave }: { l
     to.setSelectionRange(to.value.length, to.value.length);
   });
   /** `to`: where the keyboard goes then. */
-  const change = (made: string[][], to?: At) => {
-    if (onChange?.(made) !== false) next.current = to;
+  const change = (made: Table, to?: At) => {
+    const was = last.current;
+    last.current = made;
+    if (onChange?.(made.rows, made.ids) === false) last.current = was;
+    else next.current = to;
   };
   /** The first words typed after that go in a row or column of their own, where it was. */
   const fillGap = (e: KeyboardEvent | ClipboardEvent) => {
     const does = gap.current && onChange && document.activeElement === node.current ? gapKey(e.nativeEvent) : undefined;
     if (!does) return;
     if (does === "nothing") return e.preventDefault();
-    const to = fillCell(rows, gap.current!);
+    const to = fillCell(table, gap.current!);
     gap.current = undefined;
     // A field that gets the keyboard in the middle of a paste doesn't get what is pasted.
     if ("clipboardData" in e) {
       e.preventDefault();
-      to.rows[to.r]![to.c] = e.clipboardData.getData("text/plain").replace(/\r\n?/g, "\n");
+      to.table.rows[to.r]![to.c] = e.clipboardData.getData("text/plain").replace(/\r\n?/g, "\n");
     }
-    flushSync(() => change(to.rows));
+    flushSync(() => change(to.table));
     cell(to)?.focus({ preventScroll: true });
-    const end = to.rows[to.r]![to.c]!.length;
+    const end = to.table.rows[to.r]![to.c]!.length;
     cell(to)?.setSelectionRange(end, end);
   };
   const type = (r: number, c: number, field: HTMLTextAreaElement, how = "") => {
@@ -135,7 +141,7 @@ export function EditTable({ label, rows, focus, onChange, onUndo, onLeave }: { l
     const words = lay(shown.current.words, field.value, rows[r]![c]!, true).text;
     if (composed) setComposed({ key: key(r, c), words: field.value });
     look(field);
-    change(rows.map((row, i) => (i === r ? row.map((was, j) => (j === c ? words : was)) : row)));
+    change({ ids, rows: rows.map((row, i) => (i === r ? row.map((was, j) => (j === c ? words : was)) : row)) });
   };
   const moved = <T,>(list: T[], from: number, to: number) => {
     const out = [...list];
@@ -143,7 +149,7 @@ export function EditTable({ label, rows, focus, onChange, onUndo, onLeave }: { l
     return out;
   };
   /** A change of the table's shape. */
-  const act = (make: (rows: string[][]) => string[][], to: At) => change(actedRows(ids, make), to);
+  const act = (make: (rows: string[][]) => string[][], to: At) => change(acted(table, make), to);
   const addRow = (r: number) => rows.length < TABLE.rows && act((rows) => [...rows.slice(0, r), Array.from({ length: wide }, () => ""), ...rows.slice(r)], { r, c: at?.c ?? 0 });
   const addColumn = (c: number) => wide < TABLE.columns && act((rows) => rows.map((row) => [...row.slice(0, c), "", ...row.slice(c)]), { r: at?.r ?? 0, c });
   const moveRow = (r: number, to: number) => act((rows) => moved(rows, r, to), { r: to, c: at?.c ?? 0 });
@@ -247,11 +253,11 @@ export function EditTable({ label, rows, focus, onChange, onUndo, onLeave }: { l
         <table className="cells-grid" style={{ minWidth: wide * 96 }}>
           <tbody>
             {rows.map((row, r) => (
-              <tr key={ids.now.rows[r]} className="cells-row">
+              <tr key={ids.rows[r]} className="cells-row">
                 {row.map((words, c) => {
                   return (
                     // No th: a row that comes to be the first would lose its cells' elements.
-                    <td key={ids.now.columns[c]} role={r ? undefined : "columnheader"} className={cx("cells-cell", !r && "is-header")}>
+                    <td key={ids.columns[c]} role={r ? undefined : "columnheader"} className={cx("cells-cell", !r && "is-header")}>
                       {onChange && !r && grip("column", c)}
                       {onChange && !c && grip("row", r)}
                       {/* The field is as high as its words: they are written again under it, unseen, and it takes the room they do. */}

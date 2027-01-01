@@ -25,9 +25,10 @@ import { leftOf, markOf, revsOfParts, unreadParts, type Unread } from "alto-ui/a
 import { REACTIONS, TABLE } from "alto-ui/file-rules";
 import { lay, layLine } from "alto-ui/lay";
 import { isOneLine, oneLine } from "alto-ui/one-line";
-import { bothCells, cellsApart, eitherWay, layBlocks, overfills, type Blocks } from "alto-ui/lay-blocks";
+import { eitherWay, layBlocks, overfills, type Blocks } from "alto-ui/lay-blocks";
 import { hunksOf, lineHunks, type Hunk } from "alto-ui/line-hunks";
 import { rebase, stretch, wordsOf } from "alto-ui/rebase";
+import { idsFor, laidTables, sameIds, tableBeside, tableOf, withIds as tableWithIds, withIdsIn, withIdsOn as tablesOn, type Table, type TableIds } from "alto-ui/tables";
 import { BIT, colorOf, fromMarkdown, isTag, MARKS, plain, toMarkdown, type Run } from "./inline";
 
 export const KINDS = ["text", "h1", "h2", "h3", "bullet", "number", "todo", "quote", "callout", "code", "math", "sandbox", "app", "grid", "example", "media", "table", "divider"] as const;
@@ -73,6 +74,8 @@ export type Block = {
   kind: Kind;
   /** Its words, as inline Markdown; a code block's are plain; a table's are its rows (tableText) a sandbox's its files (sandboxText), an app's the page of it that shows (appPage), and a grid's its rows of boxes (gridText), and a media block's what its file is (mediaText). A divider's is "". */
   text: string;
+  /** An id for each of a table's rows and columns, which two people's changes are laid together by (alto-ui/tables). Every table in the file and on a page has them (withIds, readEdit); what an agent sends and reads doesn't. */
+  ids?: TableIds;
   /** A ticked to-do. */
   checked?: true;
   /** How far in a list's row is set, from 1. Left out at the edge. */
@@ -523,7 +526,9 @@ export function block(input: unknown): Block {
   if (kind === "app" && !appPage(given)) throw new Error("An app block's text is an app's DID and the path of a page in it: did:web:alto-os.com:apps:kit/components.");
   // A table is kept as tableText writes it, so two that hold the same are the same text. One with no text is one cell.
   // A sandbox is kept as sandboxText writes it, the same way: HTML alone becomes its one page.
-  const text = kind === "table" ? tableText(given ? tableRows(given) : []) : kind === "sandbox" ? sandboxText(sandboxFiles(given)) : kind === "grid" ? gridText(given ? gridRows(given) : []) : kind === "media" ? mediaText(mediaOf(given)) : inlineText(kind, given);
+  const rows = kind === "table" ? (given ? tableRows(given) : [[""]]) : undefined;
+  const ids = rows && idsFor(rows, b.ids);
+  const text = rows ? tableText(rows) : kind === "sandbox" ? sandboxText(sandboxFiles(given)) : kind === "grid" ? gridText(given ? gridRows(given) : []) : kind === "media" ? mediaText(mediaOf(given)) : inlineText(kind, given);
   // What is kept can be longer than what was sent: JSON's quotes and escapes.
   if (text.length > MAX.text) throw new Error(`A block holds at most ${MAX.text.toLocaleString("en-US")} characters.`);
   const indent = LISTS.includes(kind) && Number.isInteger(b.indent) ? Math.min(Math.max(b.indent as number, 0), MAX.indent) : 0;
@@ -532,7 +537,7 @@ export function block(input: unknown): Block {
   const color = kind === "callout" ? COLORS.find((c) => c === b.color) : undefined;
   const ink = kind === "callout" ? COLORS.find((c) => c === b.ink) : undefined;
   const icon = kind === "callout" && typeof b.icon === "string" && (EMOJI.test(b.icon) || GLYPH.test(b.icon)) ? b.icon : undefined;
-  return { id: id(b.id), kind, text, ...(kind === "todo" && b.checked === true && { checked: true as const }), ...(indent > 0 && { indent }), ...(start !== undefined && { start }), ...(color && { color }), ...(ink && { ink }), ...(icon && { icon }) };
+  return { id: id(b.id), kind, text, ...(ids && { ids }), ...(kind === "todo" && b.checked === true && { checked: true as const }), ...(indent > 0 && { indent }), ...(start !== undefined && { start }), ...(color && { color }), ...(ink && { ink }), ...(icon && { icon }) };
 }
 
 /** A block kept by an older page, also when sent back as the base of an edit. */
@@ -549,6 +554,28 @@ export function keptBlock(b: Block): Block {
   return text === b.text ? b : { ...b, text };
 }
 
+/** A table block's rows, where they can be read. */
+function rowsIn(b: Omit<Block, "id">): string[][] | undefined {
+  try {
+    return b.kind === "table" ? (b.text ? tableRows(b.text) : [[""]]) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+const tableIn = (b: Block, from?: Table): Table | undefined => {
+  const rows = rowsIn(b);
+  return rows && tableOf(rows, b.ids, from);
+};
+/** A block as a file holds it: a table kept or made without ids has some now (alto-ui/tables). */
+export const withIds = (b: Block): Block => tableWithIds(b, rowsIn);
+/** A page's blocks from its file (alto-ui/tables). */
+export const withIdsOn = <P extends Page>(page: P, last: Map<string, Block>): P => {
+  const blocks = tablesOn(page.blocks, last, rowsIn);
+  return blocks === page.blocks ? page : { ...page, blocks };
+};
+/** A block as an agent reads it. */
+export const withoutIds = ({ ids: _, ...b }: Block): Block => b;
+
 /** A callout's look, of a block or on its own. */
 export type Look = Pick<Block, "color" | "ink" | "icon">;
 export const lookOf = (b: Look): Look => ({ color: b.color, ink: b.ink, icon: b.icon });
@@ -557,10 +584,10 @@ export const sameLook = (a: Look, b: Look): boolean => a.color === b.color && a.
 /** What an agent names a block by: another once anything in it is (alto-ui/agent-blocks). */
 export const revOf = (b: Block): string => {
   try {
-    return markOf(block(b));
+    return markOf(withoutIds(block(b)));
   } catch {
     // Kept from before a rule it breaks: as it is. It can be read, and replaced.
-    return markOf(b);
+    return markOf(withoutIds(b));
   }
 };
 /** The same of each of the page's files, by its path. */
@@ -572,7 +599,7 @@ export const fileRevs = revsOfParts;
  */
 export function unreadIn(page: Pick<Page, "blocks" | "files">, edit: Edit, sent: unknown): Unread[] {
   const files = unreadParts(page.files, edit.files ?? {}, (sent as { fileRevs?: unknown } | null)?.fileRevs, (path) => `File ${path}`);
-  return [...unreadBlocks(page.blocks, edit, sent as { put?: unknown; revs?: unknown }, { revOf, says: BLOCKS.says }), ...files];
+  return [...unreadBlocks(page.blocks, edit, sent as { put?: unknown; revs?: unknown }, { revOf, says: BLOCKS.says, shown: withoutIds }), ...files];
 }
 /** The revs of what an edit put there, for its answer. */
 export function revsOf(page: Pick<Page, "blocks" | "files">, edit: Edit): { revs?: Record<string, string>; fileRevs?: Record<string, string> } {
@@ -582,7 +609,7 @@ export function revsOf(page: Pick<Page, "blocks" | "files">, edit: Edit): { revs
 }
 
 /** Whether two blocks hold the same. */
-export const same = (a: Block | undefined, b: Block | undefined): boolean => a === b || (!!a && !!b && a.id === b.id && a.kind === b.kind && a.text === b.text && a.checked === b.checked && a.indent === b.indent && a.start === b.start && sameLook(a, b));
+export const same = (a: Block | undefined, b: Block | undefined): boolean => a === b || (!!a && !!b && a.id === b.id && a.kind === b.kind && a.text === b.text && a.checked === b.checked && a.indent === b.indent && a.start === b.start && sameIds(a.ids, b.ids) && sameLook(a, b));
 
 /** What changes in how a page is set, read from what a caller sent. false is as good as null: the plain one. */
 function readLook(input: unknown): NonNullable<Edit["look"]> {
@@ -692,7 +719,6 @@ export function readEdit(input: unknown, page: Page): Edit {
     return { id: id(which), after: after === null || after === undefined ? null : id(after) };
   });
   const remove = list(e.remove, "remove").map(id);
-  if (put.length) edit.put = put;
   if (place.length) edit.place = place;
   if (remove.length) edit.remove = remove;
   if (e.words !== undefined) {
@@ -707,7 +733,9 @@ export function readEdit(input: unknown, page: Page): Edit {
   // Only compared with, never kept: one that is no block is as good as none.
   const named = new Set([...put.map((b) => b.id), ...remove]);
   const from = (Array.isArray(e.from) ? (e.from as (Block | null)[]) : []).filter((b): b is Block => !!b && named.has(b.id) && KINDS.includes(b.kind) && typeof b.text === "string" && b.text.length <= MAX.text);
-  if (from.length) edit.from = from.map(keptBlock);
+  const given = withIdsIn(put, from.map(keptBlock), page.blocks, rowsIn);
+  if (put.length) edit.put = given.put;
+  if (from.length) edit.from = given.from;
   const over = overfills(page, edit, BLOCKS, (b) => b.text.length, MAX.chars);
   if (over) throw new Error(over === "blocks" ? full : `A page holds at most ${MAX.chars.toLocaleString("en-US")} characters. Start another page for the rest.`);
   return edit;
@@ -920,18 +948,15 @@ function bothBoxes(from: string, mine: string, now: string): string | undefined 
 /** `mine` and `now`, each changed from `from`, as one block's words with both changes. Undefined where both changed the same ones. */
 function both(kind: Kind, from: string, mine: string, now: string): string | undefined {
   if (mine === from) return now;
-  // Two tables alike may each have one person's first letter in the same cell (bothCells).
-  if (now === from || (now === mine && kind !== "table")) return mine;
+  if (now === from || now === mine) return mine;
   // Every kind by its name: one whose text is JSON is never laid together as if it were words.
   switch (kind) {
-    case "table": {
-      const cells = bothCells(tableRows(from), tableRows(mine), tableRows(now));
-      return cells && tableText(cells);
-    }
     case "sandbox":
       return bothFiles(from, mine, now);
     case "grid":
       return bothBoxes(from, mine, now);
+    // A table's rows are told apart by their ids (BLOCKS).
+    case "table":
     case "app":
     case "media":
     case "divider":
@@ -966,11 +991,12 @@ function both(kind: Kind, from: string, mine: string, now: string): string | und
   }
 }
 
-/** The table `mine`, changed from `from`, without what can't stand beside `now` (cellsApart): as it is where they are not three tables, or there is nothing to change. Undefined where both changed its shape, or one wrote in a row or column the other took out. */
-export function tableApart(from: Block | undefined, mine: Block, now: Block): Block | undefined {
-  if (!from || [from, mine, now].some((b) => b.kind !== "table") || mine.text === now.text) return mine;
-  const cells = cellsApart(tableRows(from.text), tableRows(mine.text), tableRows(now.text));
-  return cells && { ...mine, text: tableText(cells) };
+/** The table `mine`, changed from `from`, without what can't stand beside `now` (tableBeside): as it is where they are not three tables, or there is nothing to change. */
+export function tableApart(from: Block | undefined, mine: Block, now: Block): Block {
+  const [was, my, there] = [from && tableIn(from), tableIn(mine), tableIn(now)];
+  if (!was || !my || !there || same(mine, now)) return mine;
+  const { rows, ids } = tableBeside(was, my, there);
+  return { ...mine, text: tableText(rows), ids };
 }
 
 /** How two people's changes to one block are laid together (alto-ui/lay-blocks). */
@@ -985,6 +1011,12 @@ export const BLOCKS: Blocks<Block> = {
     // Words and a table (or a rule) are not laid together.
     if (mine.kind !== now.kind && (SOLIDS.includes(mine.kind) || SOLIDS.includes(now.kind))) return undefined;
     try {
+      const was = tableIn(from);
+      const [my, there] = [tableIn(mine, was), tableIn(now, was)];
+      if (was && my && there) {
+        const { rows, ids } = laidTables(was, my, there);
+        return block({ ...eitherWay(from, mine, now), text: tableText(rows), ids });
+      }
       const text = both(mine.kind, from.text, mine.text, now.text);
       return text === undefined ? undefined : block({ ...eitherWay(from, mine, now), text });
     } catch {
