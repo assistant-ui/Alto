@@ -59,6 +59,7 @@ import { platformKeys } from "./identity/keys";
 import { BUNDLE_MAX_BYTES } from "../../packages/app-bundle/src/swbn/updates";
 import { CLIENT_IP_HEADER, GUEST_HEADER, GUEST_SET_HEADER, PERSON_HEADER } from "../../packages/protocol/src/cloud-headers";
 import { ipBucket, NO_NEW_LINKS } from "../dashboard/src/files/livefile/protocol";
+import { withKeptKeys } from "./identity/auth/accounts-keys";
 import { guestCookie, guestOf, isGuest } from "./files/guests/guest-id";
 import { handOverRoute } from "./files/sharing/hand-over";
 import { guestApp, guestBusy, guestRoute, guestToken } from "./files/guests/guest";
@@ -68,6 +69,16 @@ function didIn(segment: string): string | undefined {
   const did = safeDecode(segment);
   return parseDid(did) ? did : undefined;
 }
+
+/** accounts asked for its keys while a sign-in waits: logged, as the kept copy should make it rare. */
+const askAccounts: typeof fetch = async (input, init) => {
+  const at = Date.now();
+  try {
+    return await fetch(input, init);
+  } finally {
+    log("accounts-keys-asked", { ms: Date.now() - at });
+  }
+};
 
 let verifyShared: ReturnType<typeof sharedVerify> | undefined;
 
@@ -412,7 +423,7 @@ export class ShellEntry extends WorkerEntrypoint<Env> {
     if (!/^(Bearer|DPoP) /.test(request.headers.get("authorization") ?? "")) return undefined;
     // This host's auth adapter (workers/cloud/identity/auth/auth.ts): assistant-ui accounts.
     // Shared between requests, safely (workers/cloud/identity/auth/auth.ts, sharedVerify): this request is kept alive until its verify is done.
-    verifyShared ??= sharedVerify(() => accountsAuth({ issuer: this.env.AUI_ISSUER, audience: this.env.AUI_AUDIENCE.split(/\s+/).filter(Boolean) }), (error) => log("verify-retry", { error }));
+    verifyShared ??= sharedVerify(() => accountsAuth({ issuer: this.env.AUI_ISSUER, audience: this.env.AUI_AUDIENCE.split(/\s+/).filter(Boolean), fetch: withKeptKeys(this.env.ACCOUNTS_KEYS, this.env.AUI_ISSUER, askAccounts) }), (error) => log("verify-retry", { error }));
     const p = await verifyShared(request, (promise) => this.ctx.waitUntil(promise));
     if (p && isGuest(p.id)) return undefined;
     // Made by a page of somebody signed in here before: another person's account never takes it.

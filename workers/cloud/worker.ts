@@ -23,6 +23,7 @@ export { MintStore } from "./apps/publishing/mint-store";
 // every person's account (wrangler's renamed_classes), which is Simon's to run.
 export { ConnectionsAccount as GithubAccount } from "./integrations/connections/account";
 import { settleAdminChanges } from "./identity/accounts/admin-changes";
+import { keepAccountsKeys } from "./identity/auth/accounts-keys";
 import { amount } from "./files/storage/person-storage";
 import { log } from "./platform/log";
 import type { Env } from "./platform/config";
@@ -72,11 +73,16 @@ export default {
     return new Response("Not found\n", { status: 404 });
   },
   /**
-   * The cloud's cleanup (wrangler.jsonc triggers): OAuth client registrations no consent page has used for 90 days
+   * Every three minutes, accounts' keys (accounts-keys.ts), and nothing else.
+   * Once an hour the cloud's cleanup (wrangler.jsonc triggers): OAuth client registrations no consent page has used for 90 days
    * go, what the Discord gate no longer needs, and the records of accounts deleted 6 months ago. And what an admin's change
    * still needs, when it was cut off.
    */
-  async scheduled(_event: unknown, _env: Env, ctx: { exports: CloudExports }): Promise<void> {
+  async scheduled(event: { cron: string }, env: Env, ctx: { exports: CloudExports }): Promise<void> {
+    if (event.cron === "*/3 * * * *") {
+      if (env.ACCOUNTS_KEYS) await keepAccountsKeys(env.ACCOUNTS_KEYS, env.AUI_ISSUER);
+      return;
+    }
     const r = await ctx.exports.OAuthClients.getByName("dcr").sweep();
     log("retention", { what: "oauth-registrations", ...r });
     await ctx.exports.Directory.getByName("all").discordSweep();

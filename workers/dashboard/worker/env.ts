@@ -1,4 +1,5 @@
 import type { RateLimitBinding } from "../../cloud/platform/config";
+import type { AccountsKeys } from "../../cloud/identity/auth/accounts-keys";
 import { type Upload } from "../store-uploads";
 import { type DbatCloud } from "./dbat/dbat";
 import { type GuestCloud } from "../guest";
@@ -26,6 +27,8 @@ export interface Env {
   AUI_ENV?: string;
   /** A local accounts for `pnpm dev` (http://localhost:3000); aui-auth refuses it in place of production's. */
   AUI_ISSUER?: string;
+  /** accounts' public keys as the cloud keeps them (accounts-keys.ts): a KV namespace, only read here. */
+  ACCOUNTS_KEYS?: AccountsKeys;
   /** The oidc_tokens binding for accounts (wrangler.jsonc): each token proves this Worker's origin. Has no signer under wrangler dev. */
   ACCOUNTS_OIDC?: { getToken(): Promise<string> };
   /** Set (https://alto-os.com): the shell moved there, and its page loads on any other origin redirect (movedTo). */

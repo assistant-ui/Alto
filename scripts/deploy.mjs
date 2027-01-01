@@ -200,6 +200,8 @@ if (step === "build") {
     ["sandbox build", "pnpm", ["sandbox:build"]],
     // The app backends' modules, which live in strings no build reads, load in workerd (check-runtime.mjs).
     ["runtime check", "node", ["--no-warnings", "scripts/check-runtime.mjs"]],
+    // A withdrawn sign-in key ends when it should, with the auth library this build carries (check-accounts-keys.mjs).
+    ["accounts' keys check", "node", ["--no-warnings", "scripts/check-accounts-keys.mjs"]],
   ]);
   if (r.ok) cpSync(explore, "workers/dashboard/dist", { recursive: true });
   if (r.ok && existsSync(env.ALTO_BUILD_READS)) {

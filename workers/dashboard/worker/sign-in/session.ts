@@ -6,6 +6,7 @@ import { membersOnly, refusal } from "../../members-only";
 import { END_SIGN_IN, SIGNED_IN_COOKIE } from "../../../../packages/protocol/src/cloud-headers";
 import { emailVerifiedIn, dropsToken, renewOnce, withoutBody, type RenewalStore, type TokenNames } from "./renewal";
 import { signInUnread, signInUnsure } from "./sign-in-state";
+import { withKeptKeys } from "../../../cloud/identity/auth/accounts-keys";
 import { endBrokerCookie } from "../dbat/dbat";
 import { guestIn, namingGuest } from "../../guest";
 import { discordRefusal } from "./discord-gate";
@@ -48,7 +49,7 @@ function signInOf(env: Env, request: Request): Auth {
       auth: createAuth({
         ...where,
         oidcToken: proof && { getToken: () => timed("proof", () => proof.getToken()) },
-        fetch: (input, init) => timed(new URL(input instanceof Request ? input.url : input).pathname.split("/").at(-1)!, () => fetch(input, init)),
+        fetch: withKeptKeys(env.ACCOUNTS_KEYS, where.issuer, (input, init) => timed(new URL(input instanceof Request ? input.url : input).pathname.split("/").at(-1)!, () => fetch(input, init))),
         errorPath: "/",
         afterLogoutPath: "/",
       }),

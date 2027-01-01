@@ -92,8 +92,10 @@
   // Without it, notices stay in the Inbox and nothing is pushed.
   // The Discord gate (discord.ts): ALTO_DISCORD_CLIENT_SECRET and ALTO_DISCORD_BOT_TOKEN, secrets of the Discord application
   // ALTO_DISCORD_CLIENT_ID names.
-  // The cleanup, hourly (worker.ts scheduled).
-  "triggers": { "crons": ["23 * * * *"] },
+  // accounts' public keys, which the cloud keeps and both Workers check sign-ins with (identity/auth/accounts-keys.ts).
+  "kv_namespaces": [{ "binding": "ACCOUNTS_KEYS", "id": "2746a7731a07425d84800ecc1a83d1e6" }],
+  // The cleanup, hourly, and accounts' keys, every three minutes (worker.ts scheduled).
+  "triggers": { "crons": ["23 * * * *", "*/3 * * * *"] },
   // Store-only app folders (feeds, bundles) are read through the dashboard's StoreFiles entrypoint.
   "services": [{ "binding": "STORE_FILES", "service": "appos", "entrypoint": "StoreFiles" }],
   // The shell's timings (shellTimings), per person: one or two each time the page hides.

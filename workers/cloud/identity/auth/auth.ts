@@ -100,7 +100,7 @@ export async function proofKey(proof: string, method: string, urls: string[], no
 }
 
 /** assistant-ui accounts: access tokens for this host's audience, verified against accounts' key set. */
-export function accountsAuth(config: { issuer: string; audience: string | string[] }): AuthAdapter {
+export function accountsAuth(config: { issuer: string; audience: string | string[]; fetch?: typeof fetch }): AuthAdapter {
   const verifier = createVerifier({ ...config, dpopReplay });
   const person = (p: Principal | null): Person | null => {
     if (!p || p.kind !== "user" || p.actor) return null;

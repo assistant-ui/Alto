@@ -60,6 +60,8 @@
     // A signed-out visitor's error reports (the Worker's guestErrorReports), per address.
     { "name": "GUEST_REPORT_LIMIT", "namespace_id": "4170202", "simple": { "limit": 10, "period": 60 } }
   ],
+  // accounts' public keys, which the cloud keeps (workers/cloud/identity/auth/accounts-keys.ts). Read only here.
+  "kv_namespaces": [{ "binding": "ACCOUNTS_KEYS", "id": "2746a7731a07425d84800ecc1a83d1e6" }],
   // Sign-in proves this Worker's origin to accounts with its Cloudflare OIDC token: no key to rotate.
   "oidc_tokens": [{ "binding": "ACCOUNTS_OIDC", "audience": "https://accounts.assistant-ui.com" }],
   // The door writes its own log lines only: Cloudflare's line per request is off, and a request that failed gets one

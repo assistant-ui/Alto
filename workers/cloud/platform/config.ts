@@ -1,5 +1,6 @@
 import { FILE_STORAGE_BYTES } from "../runtime";
 import type { SealingEnv } from "../ai-keys";
+import type { AccountsKeys } from "../identity/auth/accounts-keys";
 
 export interface Env extends SealingEnv {
   LOADER: WorkerLoader;
@@ -20,6 +21,8 @@ export interface Env extends SealingEnv {
   HANDLES_LIMIT?: RateLimitBinding;
   /** The accounts origin whose access tokens the shell presents. */
   AUI_ISSUER: string;
+  /** accounts' public keys, kept near every instance (accounts-keys.ts): a KV namespace. */
+  ACCOUNTS_KEYS?: AccountsKeys;
   /** The dashboards' resources (space-separated): each one's origin client id. */
   AUI_AUDIENCE: string;
   /** The cloud's own client at accounts, which asks it about people again (accounts-membership.ts). */

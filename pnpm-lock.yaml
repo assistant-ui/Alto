@@ -8,6 +8,7 @@ overrides:
   ws: 8.23.4
 
 patchedDependencies:
+  authical@0.0.5: 361b3dc73e65539a9dbcdb960d1c4a20047eb4587de4b12894240725d96b5b44
   unkernel: df128ae41e968e259976845fb04f076456603d0861ba7b17bfcc48bbdf551268
 
 importers:
@@ -8166,13 +8167,13 @@ snapshots:
 
   aui-auth@0.5.5(hono@4.13.28)(next@16.5.3(@opentelemetry/api@1.9.1)(@types/node@26.6.12)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(react@19.3.1):
     dependencies:
-      authical: 0.0.5
+      authical: 0.0.5(patch_hash=361b3dc73e65539a9dbcdb960d1c4a20047eb4587de4b12894240725d96b5b44)
     optionalDependencies:
       hono: 4.13.28
       next: 16.5.3(@opentelemetry/api@1.9.1)(@types/node@26.6.12)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       react: 19.3.1
 
-  authical@0.0.5: {}
+  authical@0.0.5(patch_hash=361b3dc73e65539a9dbcdb960d1c4a20047eb4587de4b12894240725d96b5b44): {}
 
   bail@2.0.2: {}
 

@@ -42,3 +42,6 @@ overrides:
 # file's real end. Its JavaScript only, not the kernel, whose source is kept as it's published (apps/code/linux/source.ts).
 patchedDependencies:
   unkernel: patches/unkernel.patch
+  # authical (under aui-auth), its dist/verify.js as 0.0.6 has it: a kept key set counts from when accounts gave it, which
+  # workers/cloud/identity/auth/accounts-keys.ts needs (scripts/check-accounts-keys.mjs). Goes with an aui-auth on 0.0.6.
+  authical@0.0.5: patches/authical.patch
