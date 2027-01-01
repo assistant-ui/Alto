@@ -410,6 +410,9 @@ const response = await altod.unstable_asOwner(new Request(url), { app });
   Alto on a new device can't load the app. Whoever knows a build's hash can then read it. Every `x-alto-*` header that says who is
   calling is dropped. Only these two are read: `x-alto-client-hash`, the build the caller's page runs, and
   `x-alto-role-cap: viewer`, which can only lower the role. Without the first, the call runs on the build the file has.
+  A call to a file's MCP server, `/mcp`, runs on the build the file has too, whatever it names. Your program's own calls and
+  its owner's reach it, and the app sees who is calling as on its other paths. One that only shows a file
+  (`cap`, `x-alto-role-cap: viewer`) doesn't unless it is an agent's, and a screen's never does.
   A build sent once isn't here for good (see what altod keeps, above). On `409 bundle-unknown`, send it again, or name none.
   `caller` says the rest:
   - `app`: the DID of the app whose files the call may reach, its first one or the one it moved to. Another app's file is a 404.

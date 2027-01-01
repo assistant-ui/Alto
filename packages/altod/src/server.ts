@@ -521,9 +521,15 @@ async function startAltod(options: StartOptions, startup: AsyncDisposableStack) 
     }
     if (by.agent && (isMcpPath(first) || (first === "agent" && rest.length === 1 && store.build(row.build)?.record.mcp))) {
       const file = await settledFile(id);
-      return file instanceof Response ? file : agentMcp(request, file, rest, by);
+      return file instanceof Response ? file : mcpCall(request, file, rest, by);
     }
-    if (isMcpPath(first)) return fail(404, "no-mcp", "This host serves a file's MCP to signed-in agents only (alto attach).");
+    // The program's own calls and its owner's, which nothing else here makes (asOwner). As an agent's, they run on the file's
+    // build, whatever build they name, and move it to none.
+    if (by.inProcess && !cap && isMcpPath(first)) {
+      const file = await settledFile(id);
+      return file instanceof Response ? file : mcpCall(request, file, rest, by);
+    }
+    if (isMcpPath(first)) return fail(404, "no-mcp", by.inProcess ? "A call that only shows a file doesn't reach its MCP server." : "This host serves a file's MCP to signed-in agents only (alto attach).");
     if (isUpgrade(request)) return noSockets();
     const refused = await checkBuild(id, request, by, !cap);
     if (refused) return refused;
@@ -603,11 +609,11 @@ async function startAltod(options: StartOptions, startup: AsyncDisposableStack) 
     if (path !== "agent" && !isMcpPath(rest[0] ?? "")) return fail(404, "not-on-host", "An agent reaches a file's /agent and /mcp on this host, nothing else of it.");
     const file = await settledFile(asked.id);
     if (file instanceof Response) return file;
-    return agentMcp(request, file, rest, { ended: () => (agent.live() ? undefined : signInEnded()), agent: agent.agent });
+    return mcpCall(request, file, rest, { ended: () => (agent.live() ? undefined : signInEnded()), agent: agent.agent });
   }
 
-  /** An agent's call to a file's /agent or /mcp, on the build the file is on. */
-  async function agentMcp(request: Request, file: FileRow, rest: string[], by: Caller): Promise<Response> {
+  /** A call to a file's /agent or /mcp, an agent's or the program's, on the build the file is on. */
+  async function mcpCall(request: Request, file: FileRow, rest: string[], by: Caller): Promise<Response> {
     const path = rest.join("/");
     if ((path !== "agent" && path !== "mcp") || !store.build(file.build)?.record.mcp) return fail(404, "no-mcp", "This app serves no MCP here (alto.mcp, at /mcp).");
     if (path === "agent") return request.method === "GET" ? json({ surface: "mcp" }) : fail(405, "method", "GET.");
