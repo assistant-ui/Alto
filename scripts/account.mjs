@@ -154,11 +154,13 @@ try {
       const typed = await rl.question(`\nThis can't be undone. Type the address the request came from${email ? "" : " (none is kept: type the id)"}: `);
       rl.close();
       if (typed.trim().toLowerCase() !== (email ?? user).toLowerCase()) throw new Error("That isn't this account's: nothing was deleted.");
+      // A file that can't be written stops it here, before anything is deleted.
+      if (lines) appendFileSync(lines, "", { mode: 0o600 });
       for (let at = undefined; at !== null; ) {
         const r = await call({ op: "run", user, all, by, at, skip, unlist: flags.has("--unlist"), abuse: flags.has("--abuse") });
-        if (lines) for (const p of r.passed) appendFileSync(lines, `${p.file} went to ${p.to}\n`, { mode: 0o600 });
         for (const d of r.did) console.log(`  ${d}`);
         for (const f of r.failed) console.log(`  FAILED: ${f}`);
+        if (lines) for (const p of r.passed) appendFileSync(lines, `${p.file} went to ${p.to}\n`, { mode: 0o600 });
         at = r.next;
       }
       console.log(`\nDeleted from the cloud, and every app's store asked again: nothing is left${skip.length ? `, but for the ${skip.length} left out` : ""}. The account stays shut out. Now the sign-in account and the rest of the runbook.`);
