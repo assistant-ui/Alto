@@ -135,10 +135,13 @@ export function keepScroll(key: string, box: Element = document.scrollingElement
   /** From the left and the top, until it is there. */
   let to: [number, number] | undefined;
   let at: [number, number] = [0, 0];
+  /** `at` before the last scrolls, and till when a print goes back to it. */
   let before = at;
-  let clampedAt = -Infinity;
-  /** `at` as a print began. */
+  let until = 0;
+  /** Where it was, or was going, as a print began. */
   let printed = at;
+  /** Runs for a second after a print: till then it is kept at `printed`. */
+  let late: ReturnType<typeof setTimeout> | undefined;
   let soon: ReturnType<typeof setTimeout> | undefined;
   try {
     const kept: unknown = JSON.parse(sessionStorage.getItem(name) ?? "null");
@@ -157,10 +160,13 @@ export function keepScroll(key: string, box: Element = document.scrollingElement
     }
   };
   const scrolled = () => {
+    // The browser may scroll to the caret as the frame gets its height back.
+    if (late) return go();
     // On its way there, or in a frame that is hidden, which says 0.
     if (to || !box.clientHeight) return;
-    before = at;
-    clampedAt = at[1] > box.scrollHeight - box.clientHeight + 1 || at[0] > box.scrollWidth - box.clientWidth + 1 ? performance.now() : -Infinity;
+    const now = performance.now();
+    if (now >= until) [before, until] = [at, now + 60];
+    if (before[1] > box.scrollHeight - box.clientHeight + 1 || before[0] > box.scrollWidth - box.clientWidth + 1) until = now + 300;
     at = [box.scrollLeft, box.scrollTop];
     soon ??= setTimeout(save, 100);
   };
@@ -168,23 +174,23 @@ export function keepScroll(key: string, box: Element = document.scrollingElement
     if (!to) return;
     const [left, top] = to;
     box.scrollTo({ left, top, behavior: "instant" });
-    if (box.scrollLeft >= left - 1 && box.scrollTop >= top - 1) arrived();
+    if (!late && box.scrollLeft >= left - 1 && box.scrollTop >= top - 1) arrived();
   };
   const grown = new ResizeObserver(go);
   const arrived = () => {
-    to = undefined;
+    clearTimeout(late);
+    late = to = undefined;
     grown.disconnect();
   };
-  // Growing the frame for paper can send a scroll just before `beforeprint`. Go back one only if the old place
-  // no longer fit, so even a single scroll to the top by the person printing counts.
-  let late: ReturnType<typeof setTimeout> | undefined;
+  // Growing the frame for paper can send a scroll or two just before `beforeprint`: from a place that no longer fit, or
+  // so short before that no person made them, as the frame may have its old height again by then.
   const printing = () => {
     clearTimeout(late);
-    if (performance.now() - clampedAt < 300) at = before;
-    printed = at;
+    late = undefined;
+    if (performance.now() < until) at = before;
+    printed = to ?? at;
   };
   const onScreen = () => {
-    if (!printed[0] && !printed[1]) return;
     to = printed;
     // The box may get its height back only after this. Where it is too short by then, it stays as near as it came.
     grown.observe(box);
