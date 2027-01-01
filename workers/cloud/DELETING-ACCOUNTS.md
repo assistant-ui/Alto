@@ -44,7 +44,8 @@ the real cloud, ending a real Google sign-in, an app's own token being refused.
 6. `node scripts/account.mjs delete <id>` (with `--unlist` if they publish apps; with `--abuse` only if we close the account
    ourselves for breaking our terms: then no file of theirs passes to somebody on it, and the record says so from then on,
    also for later runs without it): shows the plan, asks for the address the request came from, and deletes. With
-   `--lines=<file>` it also writes what it did into a file of yours: which file went to whom is kept nowhere else. Delete
+   `--lines=<file>` it also writes which shared file went to whom, and nothing else, into a file of yours: that is kept
+   nowhere else. What else it did, and what `FAILED`, it only prints. Delete
    that file once the deletion is verified (its last run ends without `FAILED`, step 7 is done), 30 days after it at most. A line
    `NOT DELETED, it is @…'s now` is a file that passed to somebody on it: an editor who can't take it (closing, full, 50 files
    of that app) or once declined it is left out, and with none left it is deleted. If it stops, or a line says `FAILED`, run it again: it goes on from what is left. It ends
@@ -95,8 +96,8 @@ And whoever writes a person's handle or name into somebody else's Inbox takes it
 - Server logs, 7 days. Cloudflare's recovery history, up to 30 days. The sign-in database's at Neon, about two weeks: a
   daily snapshot is kept for 14 days.
 - Our emails with them, the request itself too, for as long as we need them.
-- The operator's file of what a deletion did, which file went to whom (`--lines`): until the deletion is verified, 30 days at
-  most. The privacy policy has to say so before the first real deletion that writes one.
+- The operator's file of which shared file went to whom (`--lines`), and nothing else in it: until the deletion is verified,
+  30 days at most.
 - What is taken out of our error tracker or our email stays in the encrypted backups at Backblaze for more than a year:
   12 monthly ones, and 60 days after they go.
 - If the sign-in account goes too: its id and the date, in the sign-in site's staff log and list of events, for good.

@@ -9,8 +9,8 @@
 //   cancel { user }
 //   due    {}                   every account asked for, with its dates
 //   lock   { user, by }         after the 30 days: shuts the account out
-//   run    { user, all, by, at?, unlist?, skip?, abuse? }   deletes the next part, and answers { did, failed, next }: call again with at: next
-//                               until null. Safe to stop and start over: each part looks at what is still there. `skip`: what
+//   run    { user, all, by, at?, unlist?, skip?, abuse? }   deletes the next part, and answers { did, passed, failed, next }: call again with at: next
+//                               until null. `passed`: the files that went to somebody on them, { file, to } each, also in `did`. Safe to stop and start over: each part looks at what is still there. `skip`: what
 //                               failed, as it was named, to leave out for good. `abuse`: we close the account ourselves, and
 //                               no file of theirs passes to somebody on it (hand-over.ts). Kept in the closing's record from the first
 //                               run that says it: one started again without it passes nothing on either
@@ -358,11 +358,12 @@ export class Operator extends WorkerEntrypoint<Env> {
     if (await readShut(this.env.BLOBS)) throw new Error("Nothing was deleted. A file is being restored (RESTORE.md), and may be one of theirs: finish that first.");
   }
 
-  async #run(user: string, all: All, at: At, unlist: boolean, by: string, skip: ReadonlySet<string>, passOn: boolean): Promise<{ did: string[]; failed: string[]; next: At | null }> {
+  async #run(user: string, all: All, at: At, unlist: boolean, by: string, skip: ReadonlySet<string>, passOn: boolean): Promise<{ did: string[]; passed: { file: string; to: string }[]; failed: string[]; next: At | null }> {
     const x = this.#x;
     const did: string[] = [];
+    const passed: { file: string; to: string }[] = [];
     const failed: string[] = [];
-    const to = (next: Omit<At, "failed"> | null) => ({ did, failed, next: next && { ...next, failed: (at.failed ?? 0) + failed.length } });
+    const to = (next: Omit<At, "failed"> | null) => ({ did, passed, failed, next: next && { ...next, failed: (at.failed ?? 0) + failed.length } });
     const handle = async (id: string) => (((await this.#dir.handleOf(id)) as string | null)?.replace(/^/, "@") ?? id);
     const following = PARTS[PARTS.indexOf(at.part) + 1];
     const next = following ? { part: following } : null;
@@ -398,9 +399,11 @@ export class Operator extends WorkerEntrypoint<Env> {
             // people, which may be behind. They leave it in the next part, as any file of other people's. Never deleted after
             // that: it refuses a purge for anybody but its owner.
             if (passOn) {
-              const passed: { to: string } | { none: true } = await within(() => appRunner(x, app!, f).platformPassOn(user), PURGE_MS);
-              if ("to" in passed) {
-                did.push(`file ${place}: NOT DELETED, it is ${await handle(passed.to)}'s now`);
+              const heir: { to: string } | { none: true } = await within(() => appRunner(x, app!, f).platformPassOn(user), PURGE_MS);
+              if ("to" in heir) {
+                const whom = await handle(heir.to);
+                passed.push({ file: place, to: whom });
+                did.push(`file ${place}: NOT DELETED, it is ${whom}'s now`);
                 gone++;
                 continue;
               }

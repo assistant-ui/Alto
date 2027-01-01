@@ -10,8 +10,9 @@
 //   node scripts/account.mjs delete <who> [--unlist] [--skip="<what failed>"]…                70 minutes later: shows the plan, asks, deletes
 //                                                                  [--abuse] we close it ourselves: no file passes to somebody on it.
 //                                                                  The account's record keeps it for every later run
-//                                                                  --lines=<file> appends what the run did, line by line, to a file
-//                                                                  of yours: keep it with the request's email, and delete it with that
+//                                                                  --lines=<file> writes which shared file went to whom, and nothing
+//                                                                  else, to a file of yours. Delete it once the deletion is verified,
+//                                                                  30 days after it at most (step 6)
 //   node scripts/account.mjs reopen <who>                           lets a deleted account in again, empty
 //   node scripts/account.mjs wake <app DID>                         starts every file of an app once (onUpgrade runs)
 //
@@ -37,12 +38,8 @@ const from = [...flags].find((f) => f.startsWith("--from="))?.slice("--from=".le
 const given = (flag) => [...flags].filter((f) => f.startsWith(flag)).map((f) => f.slice(flag.length));
 /** What failed for good, by the name the run gave it: left out, and written into the account's record. */
 const skip = given("--skip=");
-/** Where a deletion's lines are kept, on this machine alone: which file went to whom is written nowhere else. */
+/** Where to write which shared file went to whom, on this machine alone: it is kept nowhere else. Nothing more goes in: the privacy policy says what it holds. */
 const [lines] = given("--lines=");
-const done = (line) => {
-  console.log(line);
-  if (lines) appendFileSync(lines, `${line}\n`, { mode: 0o600 });
-};
 const pass = Object.fromEntries(
   given("--pass=").map((p) => {
     const at = p.lastIndexOf("=");
@@ -157,11 +154,11 @@ try {
       const typed = await rl.question(`\nThis can't be undone. Type the address the request came from${email ? "" : " (none is kept: type the id)"}: `);
       rl.close();
       if (typed.trim().toLowerCase() !== (email ?? user).toLowerCase()) throw new Error("That isn't this account's: nothing was deleted.");
-      if (lines) appendFileSync(lines, `\n${new Date().toISOString()} delete ${user} by ${by}\n`, { mode: 0o600 });
       for (let at = undefined; at !== null; ) {
         const r = await call({ op: "run", user, all, by, at, skip, unlist: flags.has("--unlist"), abuse: flags.has("--abuse") });
-        for (const d of r.did) done(`  ${d}`);
-        for (const f of r.failed) done(`  FAILED: ${f}`);
+        if (lines) for (const p of r.passed) appendFileSync(lines, `${p.file} went to ${p.to}\n`, { mode: 0o600 });
+        for (const d of r.did) console.log(`  ${d}`);
+        for (const f of r.failed) console.log(`  FAILED: ${f}`);
         at = r.next;
       }
       console.log(`\nDeleted from the cloud, and every app's store asked again: nothing is left${skip.length ? `, but for the ${skip.length} left out` : ""}. The account stays shut out. Now the sign-in account and the rest of the runbook.`);
