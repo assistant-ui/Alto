@@ -64,7 +64,7 @@ export async function render(unasked = false) {
             ? insightsView()
             : view === "clone"
               ? cloneView()
-              : reposView());
+              : reposView(unasked));
   } catch (e) {
     if (unasked && owed && mine === renderSeq) return render();
     // The header and the bar, read above, are still drawn.

@@ -4,6 +4,7 @@ import { BookMarked, Plus } from "lucide-react";
 import { type ReactNode } from "react";
 import { showMarks } from "alto-ui/hidden-marks";
 import { newFile } from "alto-ui/new-file";
+import { isRetryable } from "alto-ui/retry";
 import { When } from "./ui";
 import { render } from "./render";
 import { say } from "./say";
@@ -59,7 +60,7 @@ function RepoRow({ f, kind }: { f: AppFile; kind: "changed" | "opened" }) {
 }
 
 /** Your repositories (every one you own or that is shared with you) and the ones opened here lately. */
-export async function reposView(): Promise<ReactNode> {
+export async function reposView(unasked: boolean): Promise<ReactNode> {
   // Its own toolbar: a repository may be named "New repository" too, as every new one is at first.
   const top = (
     <div role="toolbar" aria-label="Repositories" className={TOOLBAR}>
@@ -76,6 +77,7 @@ export async function reposView(): Promise<ReactNode> {
   try {
     [all, recent] = await Promise.all([alto.files.list(), alto.files.recent({ limit: 5 })]);
   } catch (e) {
+    if (unasked && isRetryable(e)) throw e;
     const outside = e instanceof CloudError && e.code === "no-shell";
     return (
       <section className={NARROW}>
