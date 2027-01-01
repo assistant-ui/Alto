@@ -227,6 +227,8 @@ function coverIn(box: HTMLElement, scroll: (dy: number) => void) {
   cover.scrollTop = 50000;
   let last = cover.scrollTop;
   cover.onscroll = () => {
+    // Taken away, it is back at 0. Nobody scrolled it there.
+    if (!cover.isConnected) return;
     const dy = cover.scrollTop - last;
     last = cover.scrollTop;
     if (dy) scroll(dy);
