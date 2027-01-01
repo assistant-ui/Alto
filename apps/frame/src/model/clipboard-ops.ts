@@ -1,6 +1,6 @@
-import { invert, localMatrix, parentMatrix, transformVector } from "../../shared/model/geometry";
+import { invert, localMatrix, parentMatrix, rectsIntersect, transformVector, worldBounds } from "../../shared/model/geometry";
 import { newId } from "../../shared/model/id";
-import { childrenOf, isContainer, keysAbove, keysAt, subtree, topLevelIds } from "../../shared/model/tree";
+import { ancestorsOf, childrenOf, isContainer, keysAbove, keysAt, subtree, topLevelIds } from "../../shared/model/tree";
 import type { ClipboardData, Doc, Op, SceneNode } from "../../shared/model/types";
 import { placementIn, sortByOrder } from "./hierarchy-ops";
 
@@ -43,7 +43,10 @@ export function copyNodes(doc: Doc, ids: readonly string[]): ClipboardData | und
   return { kind: "frame/nodes", version: 1, roots, sourceParents, nodes };
 }
 
-/** Pastes clipboard nodes with fresh ids at the same place on screen, in their original parent when it exists. */
+/**
+ * Pastes clipboard nodes with fresh ids at the same place on screen, in their original parent when it exists. A frame
+ * moved since, which would clip a paste there out of sight, leaves it at the top.
+ */
 export function pasteOps(doc: Doc, clip: ClipboardData): { ops: Op[]; newIds: string[] } {
   const byId = new Map(clip.nodes.map((n) => [n.id, n]));
   const source: Doc = { ...doc, nodes: Object.fromEntries(clip.nodes.map((n) => [n.id, n])) };
@@ -52,7 +55,12 @@ export function pasteOps(doc: Doc, clip: ClipboardData): { ops: Op[]; newIds: st
   const perParent = new Map<string | null, string[]>();
   for (const id of clip.roots) {
     const wanted = clip.sourceParents[id] ?? null;
-    const parentId = wanted !== null && doc.nodes[wanted] && isContainer(doc.nodes[wanted]) ? wanted : null;
+    const parent = wanted === null ? undefined : doc.nodes[wanted];
+    const root = byId.get(id);
+    // An auto layout frame places what is pasted into it itself.
+    const box = parent?.type === "frame" && parent.layoutDirection !== "none" ? worldBounds(doc, parent) : root && worldBounds(source, root);
+    const clipped = parent && box && [parent, ...ancestorsOf(doc, parent.id)].some((a) => a.type === "frame" && a.clipsContent && !rectsIntersect(box, worldBounds(doc, a)));
+    const parentId = parent && isContainer(parent) && !clipped ? parent.id : null;
     perParent.set(parentId, [...(perParent.get(parentId) ?? []), id]);
   }
   for (const [parentId, roots] of perParent) {
