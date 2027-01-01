@@ -189,7 +189,7 @@ export function askLine(text: string): string {
 }
 
 /** A name that may be a page of theirs, with what ends a sentence after it. */
-const HOST = /\.(?:com|io|dev|me|ai|app|co|org|net|in|sh|xyz|tech|site|page|so)[.-]*$/i;
+const HOST = /\.(?:com|io|dev|me|ai|app|co|org|net|in|sh|xyz|tech|site|page|so)-*$/i;
 const SKIP_HOSTS = /(?:^|\.)(?:google\.com|gmail\.com|googleusercontent\.com|outlook\.com|live\.com|office\.com|microsoft\.com|aka\.ms|calendly\.com|cal\.com|zoom\.us|w3\.org|schema\.org|gstatic\.com|apple\.com|icloud\.com)$/i;
 
 /** A Google redirect's target (`google.com/url?q=…`), else the link as is. */
@@ -205,7 +205,7 @@ function unwrap(url: string) {
 export function linksIn(text: string, ours: readonly string[] = []): HiringLink[] {
   const found: HiringLink[] = [];
   const seen = new Set<string>();
-  for (const m of text.matchAll(/(?:https?:\/\/)?([a-z0-9][a-z0-9.-]*)(\/[^\s<>()"'\],]*)?/gi)) {
+  for (const m of text.matchAll(/(?:https?:\/\/)?([a-z0-9][a-z0-9-]*(?:\.[a-z0-9-]+)*)(\/[^\s<>()"'\],]*)?/gi)) {
     const [whole, name, path = ""] = m;
     // A mail address has a host in it, too, and a path with an @ is somebody's name somewhere.
     if (whole.length > 2000 || text[m.index - 1] === "@" || text[m.index + whole.length] === "@" || path.includes("@") || !HOST.test(name!)) continue;

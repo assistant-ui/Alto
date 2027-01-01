@@ -62,8 +62,8 @@ const MAX_FILES = 40;
 const no = (message: string, code: string) => new StatewireReject(message, { code });
 const clean = (s: string | undefined, max = 300) => (s ?? "").replace(/\s+/g, " ").trim().slice(0, max);
 const norm = (email: string | undefined) => email?.trim().toLowerCase() || undefined;
-/** What is given, with their words cut to what is kept: a stranger wrote them, and all that looks through them here has that bound. */
-const bounded = (input: CandidateInput): CandidateInput => ({ ...input, ...(input.message !== undefined && { message: input.message.slice(0, MAX_TEXT) }) });
+/** What is given, with their words cut to what is kept, and the links of all of them: one cut in half would be somebody else's page. */
+const bounded = (input: CandidateInput, ours: readonly string[]): CandidateInput => (input.message === undefined ? input : { ...input, message: input.message.slice(0, MAX_TEXT), links: mergeLinks(input.links ?? [], linksIn(input.message, ours)) });
 /** Which file one is, among a candidate's: its attachment, else its mail and name (two mails may each bring a resume.pdf). */
 const fileId = (f: HiringFile) => f.attachment ?? (f.mailId ? `${f.mailId}/${f.name}` : f.name);
 
@@ -206,7 +206,7 @@ export class Store {
 
   /** Adds a candidate, or, where the same mail, chat or address is here, brings that one up to date. */
   add(sent: CandidateInput, by: HiringActor): { candidate: Candidate; created: boolean } {
-    const input = { ...bounded(sent), role: this.#role(sent.role) };
+    const input = { ...bounded(sent, this.#ours()), role: this.#role(sent.role) };
     const name = clean(input.name, 120);
     const at = new Date().toISOString();
     const was = this.#known(input);
@@ -235,7 +235,7 @@ export class Store {
       ...(input.link && { link: input.link }),
       ...(input.subject && { subject: clean(input.subject) }),
       ...(input.archiveId && { archiveId: input.archiveId }),
-      links: mergeLinks(input.links ?? [], linksIn(input.message ?? "", this.#ours())).slice(0, MAX_LINKS),
+      links: (input.links ?? []).slice(0, MAX_LINKS),
       files: mergeFiles([], input.files ?? []),
       ...(input.summary?.trim() && { summary: { text: input.summary.trim(), by, at } }),
       stage: input.stage ?? "new",
@@ -271,7 +271,7 @@ export class Store {
     if (input.subject && !c.subject) c.subject = clean(input.subject);
     // The first message's own: another mail's id beside this one's would mix up their files.
     if (input.archiveId && !c.archiveId && (!input.mailId || input.mailId === c.mailId)) c.archiveId = input.archiveId;
-    if (input.links?.length || input.message) c.links = mergeLinks(c.links, [...(input.links ?? []), ...linksIn(input.message ?? "", this.#ours())]).slice(0, MAX_LINKS);
+    if (input.links?.length) c.links = mergeLinks(c.links, input.links).slice(0, MAX_LINKS);
     if (input.files?.length) c.files = mergeFiles(c.files, input.files);
     if (input.conversation !== undefined && (said || !c.conversation)) c.conversation = input.conversation || undefined;
     if (input.notes !== undefined && (said || !c.notes)) c.notes = input.notes || undefined;
@@ -282,7 +282,7 @@ export class Store {
   }
 
   update(key: string, sent: CandidateInput, by: HiringActor): Candidate {
-    const input = { ...bounded(sent), role: this.#role(sent.role) };
+    const input = { ...bounded(sent, this.#ours()), role: this.#role(sent.role) };
     const c = this.#patched(this.get(key), input, by);
     const message = this.#message(input, new Date().toISOString());
     if (message) c.messages = addMessage(c.messages, message);
