@@ -3,7 +3,7 @@
 import { StatewireReject } from "statewire/host";
 import { tool } from "statewire/mcp";
 
-type Schema = {
+export type Schema = {
   type?: string | readonly string[];
   enum?: readonly unknown[];
   maxLength?: number;
@@ -19,7 +19,7 @@ type Schema = {
 const typeOf = (v: unknown) => (v === null ? "null" : Array.isArray(v) ? "array" : Number.isInteger(v) ? "integer" : typeof v);
 
 /** What is wrong with it first. */
-function wrong(schema: Schema, v: unknown, at: string): string | undefined {
+export function wrong(schema: Schema, v: unknown, at: string): string | undefined {
   const is = typeOf(v);
   const types = [schema.type ?? is].flat();
   if (!types.includes(is) && !(is === "integer" && types.includes("number"))) return `${at} has to be ${types.join(" or ")}`;

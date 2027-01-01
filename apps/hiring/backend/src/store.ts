@@ -54,6 +54,19 @@ export type CandidateInput = {
   conversation?: string;
 };
 
+/** A file's everything, as /export answers it and /import takes it. `hiring`: of which form it is. */
+export type Whole = {
+  hiring: 1;
+  candidates: Candidate[];
+  refs: { ref: string; key: string }[];
+  github: Record<string, HiringGithub>;
+  roles: HiringRole[];
+  rolesSync?: { at: string; error?: string };
+  rolesAsked?: string;
+  settings: HiringSettings;
+  lastKey: number;
+};
+
 const MAX_TEXT = 20_000;
 const MAX_MESSAGES = 50;
 const MAX_LINKS = 20;
@@ -403,6 +416,39 @@ export class Store {
     const { rejection, interview, ...c } = this.get(key);
     const off = (r: { outbox?: string; sentAt?: string } | undefined) => r?.outbox === outbox && !r.sentAt;
     return this.#save({ ...c, ...(rejection && !off(rejection) && { rejection }), ...(interview && !off(interview) && { interview }) });
+  }
+
+  // ── All of it ──
+
+  /** Everything the file has but the bytes of the files candidates sent: with its dates, and who did what. */
+  whole(): Whole {
+    const metas = this.#sql(`SELECT k, v FROM hiring_meta WHERE k LIKE 'github:%'`);
+    return {
+      hiring: 1,
+      candidates: this.all(),
+      refs: this.#sql(`SELECT ref, key FROM hiring_refs ORDER BY ref`).map((r) => ({ ref: String(r.ref), key: String(r.key) })),
+      github: Object.fromEntries(metas.map((r) => [String(r.k).slice("github:".length), JSON.parse(String(r.v)) as HiringGithub])),
+      roles: this.roles(),
+      rolesSync: this.rolesSync(),
+      rolesAsked: this.rolesAsked(),
+      settings: this.settings(),
+      lastKey: this.#meta<number>("lastKey") ?? 0,
+    };
+  }
+
+  /** Nobody was ever added, and nothing was set. */
+  empty = () => ["hiring_candidates", "hiring_roles", "hiring_refs", "hiring_meta"].every((table) => !this.#sql(`SELECT 1 FROM ${table} LIMIT 1`).length);
+
+  /** Another file's whole(), into an empty one. */
+  load(from: Whole) {
+    for (const c of from.candidates) this.#save(c);
+    for (const { ref, key } of from.refs) this.#sql(`INSERT INTO hiring_refs (ref, key) VALUES (?, ?) ON CONFLICT (ref) DO UPDATE SET key = excluded.key`, ref, key);
+    for (const [key, found] of Object.entries(from.github)) this.#setMeta(`github:${key}`, found);
+    for (const r of from.roles) this.#sql(`INSERT INTO hiring_roles (id, data, open, first_at) VALUES (?, ?, ?, ?)`, r.id, JSON.stringify(r), r.open ? 1 : 0, r.firstSeenAt);
+    this.#setMeta("roles", from.rolesSync);
+    this.#setMeta("rolesAsked", from.rolesAsked);
+    this.setSettings(from.settings);
+    this.#setMeta("lastKey", Math.max(from.lastKey, ...from.candidates.map((c) => Number(c.key.slice(3)))));
   }
 
   // ── Files and removal ──
