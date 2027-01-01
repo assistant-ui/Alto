@@ -135,7 +135,7 @@ in ASCII letters is read out of such text: `メールはtaro@example.comまで` 
 It reads numbers next to Japanese, Chinese and Korean letters, as in `合計1200円`, but not ones joined to letters of
 other scripts, such as `iPhone15`. A `−` or `+` after such a letter is kept (`前年比−10%`), except
 after a number with its unit: `100円−30円` gives `100` and `30`, and `3月売上−10%` gives `3` and `−10%`. What follows both
-numbers is their unit, whatever it is (`1200株−300株`, `50㎡−30㎡`); with `100円−30`, `units` in `src/extract.ts` lists the common ones. A hyphen isn't: in `コロナ-19`
+numbers is their unit, whatever it is (`1200株−300株`, `50㎡−30㎡`), but not a slash or an “and” between values (`10℃/−3℃/5℃` and `5と−3と2` keep the minus); with `100円−30`, `units` in `src/extract.ts` lists the common ones. A hyphen isn't: in `コロナ-19`
 it joins the two.
 It keeps fractions (`1/2`, `1⁄2`, `⅝`) and mixed numbers (`4⅜`, `1 1/2`, `-4 3⁄4`) as written.
 It keeps ranges such as `.5–.75`, `1 1/2–2 1/2` and `2e-6–3e-4` as one item each.

@@ -314,8 +314,10 @@ const phones = [
 // The unit shows by itself where the same letters or symbols follow both numbers (“1200株−300株”, “50㎡−30㎡”). Each use
 // names its group: a name may be in an expression once. The least are taken, so “1万株−3000株” is two numbers of 株.
 const tenThousands = "[十百千万萬億亿兆십백천만억조]";
+// What ends the letters there goes between values instead: a slash, or “and” (“10℃/−3℃/5℃”, “5と−3と2”).
+const listing = "[/とやのはがをにもへで和与與及或과와및]";
 const notSameUnit = (name: string) =>
-  String.raw`(?!(?<=\p{N}[%‰]?${space}?${tenThousands}{0,3}${space}?(?<${name}>[\p{L}\p{M}\p{So}′″²³/]{1,8}?))[−+]` +
+  String.raw`(?!(?<=\p{N}[%‰]?${space}?${tenThousands}{0,3}${space}?(?<${name}>[\p{L}\p{M}°℃℉′″²³\u3300-\u33ff/]{1,8}?))(?<!${listing})[−+]` +
   String.raw`(?:${currencySymbol}${space}?)?\p{N}[\p{N}.,/'’\u00a0\u202f]*[%‰]?${space}?${tenThousands}{0,3}${space}?\k<${name}>)`;
 // Else (“100円−30”, “10個−3本”) by these, the common ones.
 const units = [
