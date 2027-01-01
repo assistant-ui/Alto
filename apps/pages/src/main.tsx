@@ -558,10 +558,18 @@ function Skill({ name, about, canEdit, onChange }: { name: string; about: string
   );
 }
 
+/** Even appending a row can move a choice between pointerup and click. The sheet grows upward and the submenu can flip. */
+function holdHeight(list: HTMLDivElement | null) {
+  if (!list) return;
+  list.style.height = `${list.offsetHeight}px`;
+  return () => void list.style.removeProperty("height");
+}
+
 /** The pages one can go under. Those inside it aren't here. One that may be is here, off, so the rows stay in place as pages answer. */
 function MoveParents({ rows, page, move }: { rows: Row[]; page: Listed; move: (parent: string) => void }) {
+  const narrow = useNarrow();
   const { none, choices } = moveParents(rows, page);
-  return (
+  const items = (
     <>
       <Item checked={none} onSelect={() => move("")}>
         No page
@@ -573,6 +581,7 @@ function MoveParents({ rows, page, move }: { rows: Row[]; page: Listed; move: (p
       ))}
     </>
   );
+  return narrow ? <div ref={holdHeight}>{items}</div> : items;
 }
 
 /**
@@ -585,13 +594,24 @@ function MoveParents({ rows, page, move }: { rows: Row[]; page: Listed; move: (p
 function PageList({ here, onMake, onChange, say }: { here: string; onMake: (edit: Edit) => void; onChange: (actor: string, edit: Edit) => Promise<unknown>; say: (text: string, problem?: boolean) => void }) {
   // Moving a row in the DOM takes its open menu out of the browser's top layer. Sort after it closes, but keep the actions current.
   const [atMenu, setAtMenu] = useState<string>();
+  const hold = useNarrow() && atMenu ? holdHeight : undefined;
   const { pages, rows, failed, reload } = usePages(!!atMenu);
   useEffect(reload, [reload]);
   useEffect(() => onPageBack(lists.refresh), []);
   // Even adding at the end moves every row up on a phone, where the sheet grows from the bottom.
   const [pressed, setPressed] = useState<Row[]>();
-  const release = () => setPressed(undefined);
-  if (pressed && !pages) release();
+  const tap = useRef<number>(undefined);
+  const release = () => {
+    clearTimeout(tap.current);
+    setPressed(undefined);
+  };
+  useEffect(() => () => clearTimeout(tap.current), []);
+  // Touch sends pointerup and pointerleave before it finds the row to click. Only a tap with no click needs the timeout.
+  const up = (e: ReactPointerEvent) => {
+    if (e.pointerType !== "touch") return release();
+    tap.current = window.setTimeout(release, 500);
+  };
+  if (pressed && !pages) setPressed(undefined);
   if (atMenu && !pages?.some((p) => p.file.actor === atMenu)) setAtMenu(undefined);
   const shown = pressed ?? rows;
   if (!pages && failed)
@@ -627,23 +647,31 @@ function PageList({ here, onMake, onChange, say }: { here: string; onMake: (edit
       </Item>
     </Menu>
   );
+  const key = (p: Listed) => p.file.actor ?? p.file.address;
   const row = (p: Row, depth: number) => (
     <div
-      key={p.file.actor ?? p.file.address}
+      key={key(p)}
       ref={listRow}
       data-list-address={p.file.address}
       style={{ paddingLeft: depth * 16 }}
-      onPointerDown={() => setPressed(shown)}
-      onPointerUp={release}
+      onPointerDown={() => {
+        clearTimeout(tap.current);
+        setPressed(rows);
+      }}
+      onPointerUp={up}
       onPointerCancel={release}
-      onPointerLeave={release}
+      onPointerLeave={(e) => e.pointerType !== "touch" && release()}
+      onClickCapture={release}
     >
       <SidebarItem
         icon={p.icon ? undefined : File01Icon}
         media={p.icon ? <PageMark icon={p.icon} /> : undefined}
         selected={p.file.actor === here}
         end={p.file.actor && (p.byName !== "waiting" || p.answeredBefore) ? menu(p) : undefined}
-        onClick={() => void (p.file.actor !== here && alto.files.open(p.file.address).catch(problem))}
+        onClick={() => {
+          const file = pressed ? pages?.find((page) => key(page) === key(p))?.file : p.file;
+          if (file && file.actor !== here) void alto.files.open(file.address).catch(problem);
+        }}
       >
         {p.title || "Untitled"}
       </SidebarItem>
@@ -666,11 +694,15 @@ function PageList({ here, onMake, onChange, say }: { here: string; onMake: (edit
     >
       {pinned.length > 0 && (
         <SidebarSection label="Pinned">
-          <div className="page-rows">{pinned.map((p) => row(p, 0))}</div>
+          <div ref={hold} className="page-rows">
+            {pinned.map((p) => row(p, 0))}
+          </div>
         </SidebarSection>
       )}
       <SidebarSection label="All pages">
-        <div className="page-rows">{shown.map((p) => row(p, p.depth))}</div>
+        <div ref={hold} className="page-rows">
+          {shown.map((p) => row(p, p.depth))}
+        </div>
       </SidebarSection>
     </SkeletonReveal>
   );

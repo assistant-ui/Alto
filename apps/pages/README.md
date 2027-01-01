@@ -166,7 +166,11 @@ block's words are inline Markdown (`shared/doc.ts` says how).
   If a page answered before, you can still use **More** while the panel
   checks for changes. The panel waits until you close the menu to
   reorder the rows. **Move under** waits to offer the page as a parent
-  until its place is known.
+  until its place is known. On a phone, the panel and the open menu
+  keep their height so a new or restored page doesn't move a choice
+  under your finger. Scroll in **Move under** to reach new choices.
+  A tap on a page opens it by its latest name. If the page was
+  deleted during the tap, nothing opens.
 - **Subpages and links.** A page can be inside another (its `parent`), and a
   link can go to another of the person's pages (`page:<file id>`). If an older
   list saved only a file name like `Plan (2)`, **@**, **Link** and
