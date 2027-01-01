@@ -688,10 +688,11 @@ function Sheet({ worker }: { worker: LiveWorker }) {
     else composedIn(text);
   }
 
-  /** Ends a composition before a click moves the selection, as leaving a text box does: its text stays in its cell. */
+  /** Ends a composition before a click moves the selection, as leaving a text box does: its text stays in its cell. One that puts a reference in goes on. */
   function endComposition() {
     const input = editorInput.current;
-    if (!composition.current || !input) return;
+    const edit = editingRef.current;
+    if (!composition.current || !input || (edit && referenceSpot(edit))) return;
     input.blur();
     input.focus({ preventScroll: true });
   }
@@ -1202,7 +1203,7 @@ function Sheet({ worker }: { worker: LiveWorker }) {
     if (!p) return;
     // Kept from taking the focus, so an edit stays open while a click points at cells for its formula.
     e.preventDefault();
-    if (!editingRef.current || !referenceSpot(editingRef.current)) endComposition();
+    endComposition();
     if (hold({ do: "press", p, shift: e.shiftKey, n: moves.n })) return focusGrid();
     pressCell(p, e.shiftKey);
   }
@@ -1228,7 +1229,7 @@ function Sheet({ worker }: { worker: LiveWorker }) {
     if (at) return selectHeader(e, at);
     const p = cellAt(e.target);
     if (!p) return;
-    if (!editingRef.current || !referenceSpot(editingRef.current)) endComposition();
+    endComposition();
     if (!hold({ do: "tap", p, n: moves.n })) tapCell(p);
   }
 
@@ -1250,8 +1251,19 @@ function Sheet({ worker }: { worker: LiveWorker }) {
     headerCell(at, e.shiftKey);
   }
 
-  /** A column's letter (`c`), a row's number (`r`) or the corner (neither): all of it; with Shift, from the active cell's. */
+  /**
+   * A column's letter (`c`), a row's number (`r`) or the corner (neither): all of it is selected; with Shift, from the
+   * active cell's. In a formula being typed a column or a row is a reference, and the corner nothing: it has the formula in it.
+   */
   function headerCell(at: { r?: number; c?: number }, shift: boolean) {
+    const edit = editingRef.current;
+    const spot = edit && referenceSpot(edit);
+    if (edit && spot) {
+      const from = shift ? edit.pointing?.anchor : undefined;
+      if (at.c !== undefined) point(edit, spot, { r: 0, c: from?.c ?? at.c }, { r: MAX_ROWS - 1, c: at.c });
+      else if (at.r !== undefined) point(edit, spot, { r: from?.r ?? at.r, c: 0 }, { r: at.r, c: MAX_COLS - 1 });
+      return;
+    }
     if (!commit()) return;
     if (at.c !== undefined) {
       setActive({ r: 0, c: shift ? active.c : at.c });
