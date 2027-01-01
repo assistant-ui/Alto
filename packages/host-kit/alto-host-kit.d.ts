@@ -951,6 +951,8 @@ export interface OAuthDefinition {
   params: Record<string, string>;
   clientId: string;
   clientSecret?: string;
+  /** Kit 86: which of the file's sign-ins with this client, each kept apart. Keep it in a definition you change. */
+  account?: string;
 }
 /** A client the owner gave, bound to the token URL and authorize origin it was given for. */
 export interface KeptClient {
@@ -1027,15 +1029,18 @@ export interface OldSignInRow {
 export interface KeptSignIns {
   /**
    * Pass the answer on to the page whole. Kit 80: error "refused": the provider doesn't take the app's client. `kept`: the
-   * file still has a sign-in whose renewal was refused so; the page then offers to forget it (op "sign-out").
+   * file still has a sign-in whose renewal was refused so; the page then offers to forget it (op "sign-out"). Kit 86:
+   * `account`: the definition's, which the page takes as the host keeping several.
    */
-  state(def: unknown): Promise<{ status: "needs-client" } | { status: "signed-in" } | { status: "signed-out"; own: boolean; error?: string; kept?: true }>;
+  state(def: unknown): Promise<{ status: "needs-client" } | { status: "signed-in"; account?: string } | { status: "signed-out"; account?: string; own: boolean; error?: string; kept?: true }>;
   start(def: unknown, input: { state: string; redirectUri: string }): Promise<{ url: string } | { error: "needs-client" }>;
   /** The flow kept the definition it started with. */
   finish(input: { state: string; code?: string; error?: string }): Promise<{ ok: true } | { error: string }>;
   /** Kit 79: whether a sign-in at this token URL was kept, with any client. It may have run out since: state() tells. */
   keptAt(token: string): boolean;
   signOut(def: unknown): Promise<void>;
+  /** Kit 86: op "forget-client": every sign-in with the definition's client goes, whatever its account. */
+  signOutClient(def: unknown): Promise<void>;
   /** As the file is deleted: each sign-in ended where its row says; a row goes only once its provider said so. */
   signOutAll(): Promise<{ ended: number; failed: number }>;
   /** The platform call oauthToken's answer: a fresh access token, none while not signed in, or what token() throws in the app. */

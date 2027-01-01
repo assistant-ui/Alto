@@ -125,7 +125,7 @@ export function keptSignIns(host: SignInHost) {
     return (await open(key, `sign-in:${name}`, row.value)) as T | undefined;
   };
   const drop = (name: string) => host.rows.delete(name);
-  const keyOf = (def: OAuthDefinition) => `${def.token}\n${def.clientId}`;
+  const keyOf = (def: OAuthDefinition) => `${def.token}\n${def.clientId}${def.account ? `\n${def.account}` : ""}`;
   const checked = (raw: unknown): OAuthDefinition => {
     const def = oauthDefinition(raw);
     if (typeof def === "string") throw new Refused(`oauth: ${def}`);
@@ -227,15 +227,16 @@ export function keptSignIns(host: SignInHost) {
     const flows = host.rows.names("flow:").map((name) => ({ name, at: host.rows.get(name)?.at ?? 0 })).sort((a, b) => b.at - a.at);
     for (const [i, f] of flows.entries()) if (i >= MOST_FLOWS - 1 || f.at < Date.now() - OAUTH_FLOW_MS) drop(f.name);
   };
-  const state = async (raw: unknown): Promise<{ status: "needs-client" } | { status: "signed-in" } | { status: "signed-out"; own: boolean; error?: string; kept?: true }> => {
+  const state = async (raw: unknown): Promise<{ status: "needs-client" } | { status: "signed-in"; account?: string } | { status: "signed-out"; account?: string; own: boolean; error?: string; kept?: true }> => {
     const def = checked(raw);
     const client = await clientOf(def);
     if (!client) return { status: "needs-client" };
+    const account = def.account ? { account: def.account } : {};
     const t = await tokensOf(def, client);
-    if (t && !t.refused) return { status: "signed-in" };
+    if (t && !t.refused) return { status: "signed-in", ...account };
     const error = await get<string>(`error:${keyOf(def)}`);
     if (error) drop(`error:${keyOf(def)}`);
-    return { status: "signed-out", own: client.own, ...(typeof error === "string" ? { error } : t ? { error: "refused" } : {}), ...(t ? { kept: true } : {}) };
+    return { status: "signed-out", ...account, own: client.own, ...(typeof error === "string" ? { error } : t ? { error: "refused" } : {}), ...(t ? { kept: true } : {}) };
   };
   const expiry = (answer: Record<string, unknown>) => (typeof answer.expires_in === "number" ? { expires: Date.now() + answer.expires_in * 1000 } : {});
   const tokenOf = async (def: OAuthDefinition): Promise<string | undefined> => {
@@ -355,6 +356,18 @@ export function keptSignIns(host: SignInHost) {
       drop(`tokens:${keyOf(def)}`);
       drop(`error:${keyOf(def)}`);
       if (t && def.revoke) await revoke(def.revoke, t);
+    },
+    /**
+     * The client is forgotten: every sign-in with it goes, whatever its account, and is ended where its row says
+     * (revokeOf). One that stayed would be signed in again as the same client is given another time.
+     */
+    async signOutClient(raw: unknown): Promise<void> {
+      const { account: _, ...def } = checked(raw);
+      const mine = (kind: string) => host.rows.names(`${kind}:${keyOf(def)}`).filter((name) => name === `${kind}:${keyOf(def)}` || name.startsWith(`${kind}:${keyOf(def)}\n`));
+      for (const name of mine("error")) drop(name);
+      const kept = await Promise.all(mine("tokens").map(async (name) => ({ name, t: await get<Tokens>(name) })));
+      for (const { name } of kept) drop(name);
+      await Promise.all(kept.map(({ t }) => t && revokeOf(t)).map((url, i) => url && revoke(url, kept[i]!.t!)));
     },
     /**
      * Every sign-in of the file, which is being deleted: no app names them, so each is ended where its row says (revokeOf). A row goes only once

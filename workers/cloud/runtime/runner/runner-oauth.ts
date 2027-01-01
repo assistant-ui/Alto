@@ -65,7 +65,7 @@ export class RunnerOAuth {
       }
       case "forget-client":
         await store.setOauthConfig(meta.owner, def.clientId, null);
-        await (await this.#file.signIns()).signOut(def);
+        await (await this.#file.signIns()).signOutClient(def);
         log("oauth-client", { app: meta.app, set: false });
         return state();
       case "sign-out":

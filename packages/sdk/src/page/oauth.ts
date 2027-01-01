@@ -2,6 +2,8 @@
 // snapshot it answers. Every call goes to the file's host from the app's own origin (backend.fetch), never through
 // the shell; the shell only takes the tab to the host's start page, which goes on to the provider.
 
+import { CloudError } from "./cloud-error.ts";
+
 /**
  * Experimental. A provider an app signs in to, described once and passed by the page (liveWorker.oauth(client)) and the
  * backend (env.alto.oauth(client).token()) alike. No id or secret in it: clientId and clientSecret NAME config values
@@ -22,6 +24,11 @@ export interface OAuthClient {
   clientId: string;
   /** The NAME of the config value that holds the client secret, ending in _CLIENT_SECRET; left out for a PKCE-only client. */
   clientSecret?: string;
+  /**
+   * For a file that signs in to several accounts of one provider: a name of the app's own for this one (small letters,
+   * digits and dashes, 64 at most). Each name is a sign-in of its own, and so is a client without one.
+   */
+  account?: string;
 }
 
 /**
@@ -31,7 +38,8 @@ export interface OAuthClient {
  *   - signed-out: signIn() from a tap takes the tab to the provider and back (rejects "declined" when the person
  *     stays). `error` is how the last try ended, told once. "refused": the provider doesn't take the app's client. Of a
  *     new sign-in that is told once too; of the file's own, which it won't renew, as long as the file keeps it, and
- *     signOut() then forgets it. forgetClient() when the client is the owner's own.
+ *     signOut() then forgets it. forgetClient() when the client is the owner's own: it
+ *     signs the file out of every account with that client.
  *   - signed-in: the backend's env.alto.oauth(client).token() answers a token.
  */
 export type OAuthState<C extends OAuthClient = OAuthClient> =
@@ -39,7 +47,7 @@ export type OAuthState<C extends OAuthClient = OAuthClient> =
   | { status: "signed-out"; error?: "denied" | "scope" | "refused" | "failed"; signIn(): Promise<void>; forgetClient?(): Promise<OAuthState<C>>; signOut?(): Promise<OAuthState<C>> }
   | { status: "signed-in"; signOut(): Promise<OAuthState<C>> };
 
-type Answer = { status: "needs-client"; redirectUri: string } | { status: "signed-out"; own?: boolean; kept?: true; error?: "denied" | "scope" | "refused" | "failed" } | { status: "signed-in" };
+type Answer = { status: "needs-client"; redirectUri: string } | { status: "signed-out"; account?: string; own?: boolean; kept?: true; error?: "denied" | "scope" | "refused" | "failed" } | { status: "signed-in"; account?: string };
 
 export interface OAuthDeps {
   /** One sign-in call to the file (POST <file>/_oauth { op, client, input }), its JSON answer; throws CloudError. */
@@ -51,8 +59,10 @@ export interface OAuthDeps {
 /** A start made ahead, so the tap goes straight to the shell; used within 9 minutes (the host keeps a flow 10). */
 const AHEAD_MS = 9 * 60_000;
 
-export function oauthSnapshot<C extends OAuthClient>(deps: OAuthDeps, answer: Answer): OAuthState<C> {
-  const next = async (op: string, input?: unknown) => oauthSnapshot<C>(deps, (await deps.call(op, input)) as Answer);
+/** `account`: the client's. A host that doesn't say it back would take this for the sign-in without a name. */
+export function oauthSnapshot<C extends OAuthClient>(deps: OAuthDeps, answer: Answer, account?: string): OAuthState<C> {
+  if (answer.status !== "needs-client" && answer.account !== account) throw new CloudError("unsupported", "This file's host keeps one account of each provider.");
+  const next = async (op: string, input?: unknown) => oauthSnapshot<C>(deps, (await deps.call(op, input)) as Answer, account);
   if (answer.status === "needs-client") return { status: "needs-client", redirectUri: answer.redirectUri, setClient: (client) => next("set-client", client) };
   if (answer.status === "signed-in") return { status: "signed-in", signOut: () => next("sign-out") };
   const start = () => deps.call("start") as Promise<{ startUrl: string }>;

@@ -18,9 +18,11 @@
 // The file's calls (AppRunner `_oauth`, from the app's own origin with its DBAT token): POST { op, client, input? }
 //   op "state"          anyone who may call the file: { status: "needs-client", redirectUri } | { status: "signed-out", error?, own, kept? } | { status: "signed-in" }
 //   op "set-client"     the owner in person: input { id, secret? }, kept by the host, never handed back
-//   op "forget-client"  the owner in person: forgets their client, and signs out
+//   op "forget-client"  the owner in person: forgets their client, and signs out every account of this file with it
 //   op "sign-out"       the owner in person: revokes (when the client names a revoke URL) and forgets the tokens
 //   op "start"          the owner in person: { startUrl }, a flow for 10 minutes, once
+// A client may name an `account`, one of several sign-ins with it, each kept apart. "state" says the name back: a host from
+// before that takes it for the one without a name, and the page then asks no further (packages/sdk/src/page/oauth.ts).
 // The host's routes, from the person's browser, signed in to the host:
 //   GET /dbcr/<DID>/start?flow=…[&redirect_uri&state: the shell's way back]   sets the flow cookie, 302 to the provider
 //   GET /dbcr/<DID>/callback?code&state (or ?error&state)                     the code to the file's sign-ins, 302 back to the shell
@@ -56,6 +58,8 @@ export interface OAuthDefinition {
   params: Record<string, string>;
   clientId: string;
   clientSecret?: string;
+  /** Which of the file's sign-ins with this client: each name is one of its own, and none is one too. */
+  account?: string;
 }
 
 /** The longest token URL: a sign-in is kept under it (kept-sign-ins.ts), and a host's keys have a limit. */
@@ -90,6 +94,7 @@ export function oauthDefinition(raw: unknown): OAuthDefinition | string {
   if (token.length > TOKEN_URL_CHARS) return `token is at most ${TOKEN_URL_CHARS} characters.`;
   if (typeof d.clientId !== "string" || !CLIENT_ID_NAME.test(d.clientId)) return "clientId names a config value ending in _CLIENT_ID (like GOOGLE_CLIENT_ID), not the id.";
   if (d.clientSecret !== undefined && (typeof d.clientSecret !== "string" || !CLIENT_SECRET_NAME.test(d.clientSecret))) return "clientSecret names a config value ending in _CLIENT_SECRET (like GOOGLE_CLIENT_SECRET), not the secret.";
+  if (d.account !== undefined && (typeof d.account !== "string" || !/^[a-z0-9-]{1,64}$/.test(d.account))) return "account is a short name of the app's own: small letters, digits and dashes.";
   const scopes = d.scopes;
   if (!Array.isArray(scopes) || scopes.length > MAX_SCOPES || !scopes.every((s) => typeof s === "string" && /^[\x21\x23-\x5b\x5d-\x7e]{1,512}$/.test(s))) return "scopes is a list of the provider's scopes.";
   const params: Record<string, string> = {};
@@ -103,7 +108,7 @@ export function oauthDefinition(raw: unknown): OAuthDefinition | string {
       params[k] = v;
     }
   }
-  return { authorize, token, ...(revoke && revokesFor(revoke, token) ? { revoke } : {}), scopes: scopes as string[], params, clientId: d.clientId, ...(typeof d.clientSecret === "string" ? { clientSecret: d.clientSecret } : {}) };
+  return { authorize, token, ...(revoke && revokesFor(revoke, token) ? { revoke } : {}), scopes: scopes as string[], params, clientId: d.clientId, ...(typeof d.clientSecret === "string" ? { clientSecret: d.clientSecret } : {}), ...(typeof d.account === "string" ? { account: d.account } : {}) };
 }
 
 /** Providers whose sign-in page is on another host than their token URL: an app that lists the second may send its person to the first. */

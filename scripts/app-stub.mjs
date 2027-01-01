@@ -177,7 +177,7 @@ export async function startStub(app, { env = {}, platform: more = {}, files = {}
     }
     if (op === "forget-client" || op === "sign-out") {
       if (op === "forget-client") oauthClients.delete(def.clientId);
-      await stubFile.signIns.signOut(def);
+      await stubFile.signIns[op === "forget-client" ? "signOutClient" : "signOut"](def);
       return state();
     }
     if (op !== "start") return sendJson(res, 400, { error: "bad-op" });

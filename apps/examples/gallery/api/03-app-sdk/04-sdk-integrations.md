@@ -43,6 +43,12 @@ export const client = {
 
 This example needs `login.example.com` in `alto.network`. Include the API hostname too if it’s different. For the redirect URL use the host’s address followed by `/dbcr/<app DID>/callback`. The host can also provide the exact address at setup.
 
+### Several accounts
+
+To keep more than one account of a provider in a file, give each client an `account`, a name of your own in small letters, digits and dashes: `{ ...client, account: "work" }`. Each name has a sign-in of its own, and so has a client without one. Pass the same client in the LiveWorker. Keep the list of names in your file’s storage. A host that keeps one account rejects with `unsupported`.
+
+If someone picks the same account twice, both sign-ins can share one grant at the provider. Signing one of them out may then end the other. `forgetClient()` signs the file out of every account with that client.
+
 ### Sign in on the page
 
 Read `OAuthState` when the file opens and again after a redirect. Show actions only to the owner. In an owner’s view, put a hidden `<button id="sign-in" hidden>Sign in</button>` and a `<p id="message" role="status"></p>` on the page. Wire up the button for the signed-out state.
