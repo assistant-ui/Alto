@@ -180,7 +180,7 @@ function missingLine(ready: Readiness): string {
 
 /**
  * The form's answer: the inbox's URL, alone or in the dialog's whole Run line pasted (`alto attach '<url>' --pair <code>
- * && alto agent`, an older one's `alto inbox attach <url> && alto inbox agent`), out of its quotes, and that line's pairing code.
+ * && alto agent`), out of its quotes, and that line's pairing code.
  */
 function answered(value: string | undefined): { url: string; pair?: string } {
   const line = (value ?? "")

@@ -15,8 +15,8 @@ const fix = process.argv.includes("--fix");
 
 // A command may be named through cmd() in a different file. Collect those names and the dispatch cases before checking
 // any strings. These are the inboxes' tools, which the CLI's code doesn't list.
-const COMMANDS = new Set("show log thread note start finish claim ack watch unwatch move edit ending snooze rank step run".split(" "));
-const NAMED = /(?<![\w$.@/-]|alto )board ([a-z][a-z-]*)\b(?!'s|-)/g;
+const COMMANDS = new Set("show log thread note start finish claim ack watch unwatch move edit ending snooze rank step run <command>".split(" "));
+const NAMED = /(?<![\w$.@/-])(?:alto )?board ([a-z][a-z-]*|<command>)(?!'s|[\w-])/g;
 // Some commands are nouns too: "the board channel", "a list of board events" are words, not commands. Those count only
 // in backticks, or as a line's own name before a colon (board channel: …).
 const NOUNS = new Set(["channel", "events"]);
@@ -24,10 +24,15 @@ const counts = (c, text, at) => COMMANDS.has(c) && (!NOUNS.has(c) || text[at - 1
 const named = (text) => [...text.matchAll(NAMED)].find((m) => counts(m[1], text, m.index));
 
 const sources = [];
+/** Lines, comments and help too, that say a name that is gone. */
+let gone = 0;
 for (const file of readdirSync(src, { recursive: true })) {
   if (!file.endsWith(".ts") || file.endsWith(".test.ts") || file === "edition.ts") continue;
   const path = join(src, file);
   const text = readFileSync(path, "utf8");
+  text.split("\n").forEach((line, i) => {
+    if (/\balto board\b/.test(line)) gone++, console.error(`packages/cli/src/${file}:${i + 1}: says alto board: its name is alto inbox`);
+  });
   const tree = parseAst(text, { lang: "ts" });
   const strings = [];
   const visit = (node, help = false) => {
@@ -99,4 +104,5 @@ if (found && !fix) {
   console.error(`cli-hints: ${found} string(s) name a board command outside cmd(). node scripts/checks/cli-hints.mjs --fix rewrites them.`);
   process.exit(1);
 }
+if (gone) process.exit(1);
 if (fix) console.log(`cli-hints: rewrote ${found} string(s) through cmd().`);

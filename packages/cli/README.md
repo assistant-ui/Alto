@@ -27,13 +27,11 @@ The Alto site serves the package (`/alto-cli.tgz`) and which release it is (`/al
 the same CLI under it too (`/appos-cli.*`, and `/alto-cli.json` answers them 404 so they ask there): one update brings
 such a CLI to the current one, and the next moves it to `alto-cli`, installed beside it, with the `alto` command and the
 Claude Code plugin moved over and the old folder removed. Nothing to do by hand. The first `alto attach` in a terminal asks once whether to
-install two things, and keeps the answer; elsewhere it only attaches, and names the command that installs them, `alto
-setup`. They are the Alto plugin in Claude Code for every session (`claude plugin install alto@alto`, from this package's own marketplace, `.claude-plugin/marketplace.json`; an install under its ids before the
+install the Alto plugin in Claude Code for every session, and keeps the answer; elsewhere it only attaches, and names
+the command that installs it, `alto setup` (`claude plugin install alto@alto`, from this package's own marketplace, `.claude-plugin/marketplace.json`; an install under its ids before the
 Alto rename, `appos@appos` from marketplace `appos`, is taken out first, and the next command of a CLI that finds one
-moves it so), and a `board` command beside
-`alto` when no `board` is on the PATH. Once `board` is that command, it takes the Inbox CLI's plugin
-(`board@agentbase`) out of Claude Code: its hooks would run alto a second time. `alto setup` does all of it at any
-time. A computer that has the plugin is asked nothing.
+moves it so). It also takes the old Inbox CLI's plugin (`board@agentbase`) out of Claude Code. A computer that has the
+plugin is asked nothing.
 
 Switching from the Inbox CLI installed with npm is one line, which the Inbox CLI says once a day and npm's last
 `@agentbase/board` offers to run (there with the release's URL in place of npm's package):

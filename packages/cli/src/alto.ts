@@ -51,8 +51,7 @@ Every command:
                                   An inbox goes to Inbox's commands; a file of an app with an MCP server runs as
                                   its app's name (--as: another), its tools as alto <name> <tool> --<arg> <value>.
                                   The first time in a terminal, it asks whether to install the Alto plugin in Claude
-                                  Code and a board command too (alto setup installs them at any time). Elsewhere it
-                                  only attaches.
+                                  Code too (alto setup does at any time). Elsewhere it only attaches.
 ${groupHelp("files")}
   … --re <item>                   On any command: the write handles that item (the inbox marks it handled).
   alto detach <name>              Let a file go (an inbox: alto inbox detach <PREFIX>).
@@ -60,9 +59,8 @@ ${groupHelp("files")}
   alto <name> <tool words> [<args>] [--<arg> <value>] … [--json]
                                   Call one (step.done is alto <name> step done): positionals and flags from its
                                   schema, --<arg>-file <path|-> for any text. <tool> --help describes one.
-  alto setup [--no-plugin] [--no-shim]
-                                  Install the Alto plugin in Claude Code for every session, in place of the old board
-                                  CLI's plugin, and a board command (when the name is free).
+  alto setup                      Install the Alto plugin in Claude Code for every session, in place of the old Inbox
+                                  CLI's plugin.
   alto setup --codex [--codex-home <dir>] | --antigravity
                                   Put the Alto plugin in Codex (on, its hooks trusted, as Codex's /hooks would) or
                                   in Antigravity (on), so their sessions follow your inboxes too.
@@ -148,7 +146,7 @@ export async function alto(given: string[], io: Out = std): Promise<number> {
     return 2;
   }
   const [command = "help", ...rest] = argv;
-  if (copied && command !== "hook" && command !== "stream" && command !== "monitor") io.err(`alto: copied the old board CLI's settings from ${copied} (it stays as it was).`);
+  if (copied && command !== "hook" && command !== "stream" && command !== "monitor") io.err(`alto: copied the old Inbox CLI's settings from ${copied} (it stays as it was).`);
   // `alto <command> --help` prints that command's part of the help and runs nothing: agents probe with it. An attached
   // file's name (its tools) and a command of alto inbox answer --help themselves. alto agent passes its arguments on to the coding
   // agent, so only its first one asks this. A -h after -- is an argument, not a question.
@@ -192,7 +190,11 @@ export async function alto(given: string[], io: Out = std): Promise<number> {
           return 1;
         }
       }
-      const { notes } = await setup({ plugin: !rest.includes("--no-plugin"), shim: !rest.includes("--no-shim") });
+      if (rest.length) {
+        io.err(`alto setup doesn't take ${shellWord(rest[0]!)}. It takes --codex [--codex-home <dir>], --antigravity, or nothing.`);
+        return 2;
+      }
+      const { notes } = await setup();
       for (const note of notes) io.out(note);
       return 0;
     }
@@ -235,7 +237,7 @@ export async function alto(given: string[], io: Out = std): Promise<number> {
   return afterAttach(await board(argv, io), io, command);
 }
 
-/** After an attach that worked, the first one here offers the Claude Code plugin and the board command. */
+/** After an attach that worked, the first one here offers the Claude Code plugin. */
 async function afterAttach(code: number, io: Out, command = "attach"): Promise<number> {
   if (command === "attach" && code === 0) await offerSetup(io.out);
   return code;

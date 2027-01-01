@@ -49,7 +49,7 @@ function stampIn(dir: string): number | undefined {
 
 /**
  * npm beside the Node running this (the one that installed it, usually), else the PATH's; its first error line on
- * failure. POSIX only, as the CLI is: its plugin hooks, monitor and inbox shim are sh.
+ * failure. POSIX only, as the CLI is: its plugin hooks and monitor are sh.
  */
 const runNpm = (args: string[], started: (child: ChildProcess) => void): Promise<void> =>
   new Promise((resolve, reject) => {

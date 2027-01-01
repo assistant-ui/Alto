@@ -1,19 +1,13 @@
 /**
  * `alto setup`, which the first `alto attach` in a terminal offers (offerSetup): the Alto plugin in
- * Claude Code for every session, and the `board` shim.
+ * Claude Code for every session.
  *   - The plugin: this package is its own marketplace (`.claude-plugin/marketplace.json`, the plugin in `plugin/`), so
  *     `claude plugin marketplace add <this package>` then `claude plugin install alto@alto --scope user` (its ids before
  *     the Alto rename, appos@appos from marketplace appos, are taken out first: refreshPlugin moves an install). The
  *     marketplace is this package's folder, so Claude Code loads the plugin in place from <package>/plugin: a package
  *     update reaches it at the next session start or /reload-plugins. The plugin is only shims that run `alto hook`
  *     and `alto stream`.
- *   - The shim: a `board` command beside `alto` that runs `alto board …`, so `board …` and Inbox's texts keep
- *     working. Only when no `board` is on the PATH (the Board CLI installed, say): a taken name is never replaced.
- *   - The board plugin (board@agentbase), once `board` is this shim: its hooks
- *     run `board hook`, which would then be alto a second time in every session, so setup takes it out of Claude Code.
- *     While the Board CLI is the `board` on the PATH (a named agent's, a checkout's) the plugin is that CLI's and stays:
- *     it is dormant in a session that hasn't joined it, and a session it runs is one alto leaves alone
- *     (boardCliSession), so no session runs two streams.
+ *   - The old board plugin (board@agentbase) goes out of Claude Code: every inbox refuses the CLI it runs.
  * `setup.json` in the config folder says it ran, or was declined ({ declined: true }), so attach asks once.
  *
  * `alto setup --codex [--codex-home <dir>]` and `alto setup --antigravity` put the same plugin in those harnesses
@@ -36,7 +30,7 @@ import { configDir, readJson, writeJson } from "./config.ts";
 import { CLI_DIR } from "./update.ts";
 import { AntigravityError, installAntigravity } from "./antigravity.ts";
 import { CodexError, installCodex } from "./codex.ts";
-import { boardIsAlto, installShim, otherAlto } from "./board-shim.ts";
+import { otherAlto } from "./on-path.ts";
 
 const configHome = () => process.env.XDG_CONFIG_HOME ?? join(homedir(), ".config");
 
@@ -253,7 +247,7 @@ async function removeBoardPlugin(): Promise<string | undefined> {
   const claude = process.env.BOARD_CLAUDE || onPath("claude");
   if (!claude) return undefined;
   const removed = await run(claude, ["plugin", "uninstall", BOARD_PLUGIN_ID, "--scope", "user"]);
-  return removed.code === 0 ? `Took the old board plugin out of Claude Code: the Alto plugin does its work, and board is alto's command now.` : undefined;
+  return removed.code === 0 ? `Took the old board plugin out of Claude Code: the Alto plugin does its work.` : undefined;
 }
 
 /** Puts the Alto plugin in Claude Code for every session (user scope). */
@@ -276,23 +270,21 @@ async function installPlugin(): Promise<{ ok: boolean; note: string }> {
   return { ok: true, note: "The Alto plugin is in Claude Code for every session: sessions you start from now on follow your attached inboxes. In a session already running, /reload-plugins loads its hooks." };
 }
 
-/** `alto setup`: the plugin and the shim; notes each. */
-export async function setup(options: { plugin?: boolean; shim?: boolean } = {}): Promise<{ notes: string[] }> {
+/** `alto setup`: the plugin; notes what it did. */
+export async function setup(): Promise<{ notes: string[] }> {
   const notes: string[] = [];
-  const other = options.plugin === false ? undefined : otherAlto();
+  const other = otherAlto();
   if (other) notes.push(other);
-  const plugin = options.plugin === false ? undefined : await installPlugin();
-  if (plugin) notes.push(plugin.note);
-  const shim = options.shim === false ? undefined : installShim();
-  if (shim) notes.push(shim.note);
-  const removed = plugin?.ok && boardIsAlto() ? await removeBoardPlugin() : undefined;
+  const plugin = await installPlugin();
+  notes.push(plugin.note);
+  const removed = plugin.ok ? await removeBoardPlugin() : undefined;
   if (removed) notes.push(removed);
   writeJson(setupFile(), {});
   return { notes };
 }
 
-/** What a first attach says where nobody can be asked, and after a no: the one line that installs both. */
-const SETUP_LATER = "To install the Alto plugin in Claude Code and the board command: alto setup";
+/** What a first attach says where nobody can be asked, and after a no. */
+const SETUP_LATER = "To install the Alto plugin in Claude Code: alto setup";
 
 /**
  * After the first `alto attach` here: asks once, in a terminal, whether to run setup, and keeps the answer. Nothing is
@@ -305,15 +297,9 @@ export async function offerSetup(say: (line: string) => void, tty = Boolean(proc
   if (installedPlugin() !== undefined || installedPlugin(OLD_PLUGIN_ID) !== undefined) return writeJson(setupFile(), {});
   if (!tty) return say(SETUP_LATER);
   const p = await import("@clack/prompts");
-  // Only what setup would do here: a board command of another CLI's keeps its name, and then its plugin stays too.
-  const free = boardIsAlto();
-  const replaces = free && installedPlugin(BOARD_PLUGIN_ID) !== undefined ? " It replaces the old board plugin you have." : "";
+  const replaces = installedPlugin(BOARD_PLUGIN_ID) !== undefined ? " It replaces the old board plugin you have." : "";
   const yes = await p.confirm({
-    message: [
-      free ? "Install these on this computer too?" : "Install this on this computer too?",
-      `Alto plugin for Claude Code: every session follows the inboxes you attach.${replaces}`,
-      ...(free ? ["board command: board <command> is short for alto board <command>."] : []),
-    ].join("\n"),
+    message: `Install the Alto plugin for Claude Code too? Every session then follows the inboxes you attach.${replaces}`,
   });
   if (p.isCancel(yes)) return say(SETUP_LATER);
   if (!yes) {

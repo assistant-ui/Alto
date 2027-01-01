@@ -5,6 +5,8 @@ The Alto site serves the newest build, and an installed CLI updates itself to it
 
 ## 0.1.6, built from Dec 27, 2026
 
+- `alto setup` no longer adds a `board` command, and the one it added before is removed: say `alto inbox <command>`. Its
+  `--no-plugin` and `--no-shim` are gone.
 - `alto inbox place` takes a message and a task, and nothing else. For new work, run `alto inbox add '<title>'` first and
   place the message on that task. `--new`, `--with`, `--alone`, `--text`, `--session` and `--back` are gone.
 - Your own private Triage list is gone from the CLI: `alto inbox triage` lists what waits in your inboxes, and

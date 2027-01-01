@@ -48,7 +48,7 @@ import { LOADED_MS, builtIn, cliIn, cliName, linkRelease, pointAt, releasesDir, 
 import { alive as isAlive } from "./proc.ts";
 import { RELEASE_KEYS, sha256Of, verifyRelease } from "./release.ts";
 import { refreshPlugin, retireOldPackage } from "./setup.ts";
-import { refreshShim } from "./board-shim.ts";
+import { removeBoardCommand } from "./on-path.ts";
 import { siteOf } from "./site.ts";
 import { CLI_DIR, RUNNING_DIR, autoUpdateOff, contractOnDisk, installOf, newerVersion, updateCommand } from "./update.ts";
 
@@ -257,7 +257,7 @@ export function startUpdate(options: { force?: boolean } = {}): boolean {
   try {
     if (installOf(CLI_DIR).kind === "npm") {
       refreshPlugin();
-      refreshShim();
+      removeBoardCommand();
       retireOldPackage();
     }
   } catch {
