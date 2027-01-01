@@ -82,8 +82,8 @@ export const asText = (text: string) => (FORMULA_LIKE.test(text) ? `'${text}` : 
 
 const NEGATIVE = new RegExp(String.raw`^([${CURRENCIES}]?)\s*\((.*)\)$`);
 const SPACED = new RegExp(String.raw`^(-?[${CURRENCIES}])\s+`);
-/** Its zero, a dash after the sign: " $ -   ". */
-const ZERO = new RegExp(String.raw`^([${CURRENCIES}])\s+-$`);
+/** Its zero, a dash after the sign: " $ -   " as copied, " $-   " in a CSV file that Excel saved. */
+const ZERO = new RegExp(String.raw`^([${CURRENCIES}])\s*-$`);
 /** A number in an accounting format as Sheets spells it: " $ (1,234.50) " is -$1,234.50, " $ 5.00 " is $5.00, " $ -   " is $0. Undefined for other text. */
 function accounting(field: string): string | undefined {
   const spelled = narrow(field);
