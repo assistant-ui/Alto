@@ -8,6 +8,7 @@ import { useDark } from "alto-ui/kit/theme";
 import { mergeLines } from "alto-ui/merge-lines";
 import type { useOnce } from "alto-ui/once";
 import { ownKept } from "alto-ui/own-kept";
+import { pageStep } from "alto-ui/own-undo";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import type { useStatewire } from "statewire";
@@ -192,6 +193,29 @@ export function Editor({ component: opened, icon, components, commands, once, co
       setSaving(false);
     }
   };
+  /** Whether this editor is still up: its Undo steps outlast it. */
+  const up = useRef(false);
+  useLayoutEffect(() => ((up.current = true), () => void (up.current = false)), []);
+  /** The files as FileEditor made them. One it took out is a step for Undo. */
+  const change = (files: SandboxFile[]) => {
+    const at = draft.files.findIndex((f) => !files.some((g) => g.path === f.path));
+    if (files.length < draft.files.length) {
+      const file = draft.files[at]!;
+      pageStep(function back() {
+        const now = latest.current.files;
+        if (!up.current || now.length >= SANDBOX.files || now.some((f) => f.path === file.path)) return;
+        setDraft((d) => ({ ...d, files: d.files.toSpliced(at, 0, file) }));
+        return () => {
+          // Written in since (by the assistant, say), it stays.
+          if (!up.current || !latest.current.files.some((f) => f.path === file.path && f.text === file.text)) return;
+          setDraft((d) => ({ ...d, files: d.files.filter((f) => f.path !== file.path) }));
+          return back;
+        };
+      });
+    }
+    setDraft((d) => ({ ...d, files }));
+    return true;
+  };
   const svg = svgOf(draft.files);
   const run = () => setRan((was) => ({ files: draft.files, runs: (was?.runs ?? 0) + 1 }));
   const remove = async () => {
@@ -221,7 +245,7 @@ export function Editor({ component: opened, icon, components, commands, once, co
           </Field>
         </div>
         <div className="editor-code">
-          <FileEditor name="registry" files={draft.files} most={SANDBOX.files} canEdit dark={dark} onChange={(files) => (setDraft((d) => ({ ...d, files })), true)} onProblem={(text) => say({ text, problem: true })} />
+          <FileEditor name="registry" files={draft.files} most={SANDBOX.files} canEdit dark={dark} onChange={change} onProblem={(text) => say({ text, problem: true })} />
         </div>
         <div className="editor-view">
           {svg ? (
