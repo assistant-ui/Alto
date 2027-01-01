@@ -447,10 +447,13 @@ export class Store {
   }
   /** Those that wait come into the file, which is empty, with the rest of it. The bytes of their files are here; what else came with them has to go. */
   load({ roles, rolesSync, rolesAsked, settings, lastKey }: Head) {
-    this.#sql(`INSERT INTO hiring_candidates (key, n, email, stage, data, created_at) SELECT key, n, email, stage, data, created_at FROM hiring_import`);
-    this.#sql(`INSERT INTO hiring_refs (ref, key) SELECT r.value, i.key FROM hiring_import i, json_each(i.refs) r`);
-    this.#sql(`INSERT INTO hiring_meta (k, v) SELECT 'github:' || key, github FROM hiring_import WHERE github IS NOT NULL`);
-    this.clearWaiting();
+    // One after another: all at once, the file would hold each of them twice, and it has room for 256 MB.
+    for (const { key } of this.#sql(`SELECT key FROM hiring_import ORDER BY n`)) {
+      this.#sql(`INSERT INTO hiring_candidates (key, n, email, stage, data, created_at) SELECT key, n, email, stage, data, created_at FROM hiring_import WHERE key = ?`, key);
+      this.#sql(`INSERT INTO hiring_refs (ref, key) SELECT r.value, i.key FROM hiring_import i, json_each(i.refs) r WHERE i.key = ?`, key);
+      this.#sql(`INSERT INTO hiring_meta (k, v) SELECT 'github:' || key, github FROM hiring_import WHERE key = ? AND github IS NOT NULL`, key);
+      this.#sql(`DELETE FROM hiring_import WHERE key = ?`, key);
+    }
     for (const r of roles) this.#sql(`INSERT INTO hiring_roles (id, data, open, first_at) VALUES (?, ?, ?, ?)`, r.id, JSON.stringify(r), r.open ? 1 : 0, r.firstSeenAt);
     this.#setMeta("roles", rolesSync);
     this.#setMeta("rolesAsked", rolesAsked);

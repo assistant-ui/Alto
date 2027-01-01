@@ -151,7 +151,8 @@ freezes the page around it. Run it only after a press, never in a list or a prev
 
 **Where an app runs.** It is a sandboxed frame: no full screen, print, `alert`, `confirm`, `prompt` or reading the
 clipboard, and a request is at most 1 MB. `env.alto.blobs` takes that much in one `put`, so an app whose files are at
-most 1 MB sends each in one request, with no parts. A model call is `alto.LanguageModel`, on the person's own key
+most 1 MB sends each in one request, with no parts. A file's SQLite holds 256 MB, and what a change
+copies inside it counts twice until it is over. A model call is `alto.LanguageModel`, on the person's own key
 (`apps/code/src/language-model.ts`). A plain link to another site opens in a new tab by itself, as
 `alto.openExternal` does, and a mail or phone link in the person's own program, so an app
 needs no link handler of its own; one it does need leaves those alone. `alto.openExternal` opens `https` links only; when
