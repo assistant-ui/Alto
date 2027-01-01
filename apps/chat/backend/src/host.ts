@@ -143,6 +143,9 @@ export class Store {
   copy(chat: string, as: string) {
     this.#sql(`INSERT INTO messages (chat, id, body) SELECT ?, id, body FROM messages WHERE chat = ? ORDER BY n`, as, chat);
     this.#sql(`INSERT INTO turns (chat, turn) SELECT ?, turn FROM turns WHERE chat = ? ORDER BY n`, as, chat);
+    // Nobody writes in the copy: an answer still being written has ended there.
+    const stop = JSON.stringify({ code: "closed", message: "The conversation was forked before this answer was finished." });
+    this.#sql(`UPDATE messages SET body = json_set(json_remove(body, '$.going'), '$.stop', json(?)) WHERE chat = ? AND json_extract(body, '$.going') IS NOT NULL`, stop, as);
   }
 
   remove(chat: string) {
