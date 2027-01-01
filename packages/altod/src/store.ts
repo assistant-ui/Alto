@@ -16,7 +16,7 @@ import {
 import type { Release } from "../../app-bundle/src/swbn/release.ts";
 import type { FileLog } from "./log.ts";
 import { signInRecords } from "./signin-records.ts";
-import { SQLITE_BUSY, diskFull, durably, openingFailed, transaction } from "./sqlite.ts";
+import { SQLITE_BUSY, diskFull, openingFailed, transaction, unsynced } from "./sqlite.ts";
 import { MIN_PAGE_BYTES, checkBeforeOpen, checkPages } from "./sqlite-pages.ts";
 import type { Allowed } from "./withdrawn.ts";
 import { CURRENT_DB, OLD_DB, checkPlace, justMade } from "./data-folder.ts";
@@ -181,9 +181,9 @@ function initializeStore(db: DatabaseSync, onLog?: FileLog) {
     if ((e as { errcode?: number }).errcode !== SQLITE_BUSY) throw e;
     db.exec("BEGIN IMMEDIATE; COMMIT; PRAGMA journal_mode = WAL");
   }
-  // fullfsync: on a Mac, SQLite's syncs (each checkpoint's, and those of `durably`) also empty the drive's cache.
+  // Each commit is on the disk once it returns, but for those `unsynced`. fullfsync: on a Mac, that takes emptying the drive's cache.
   db.exec(`
-    PRAGMA synchronous = NORMAL;
+    PRAGMA synchronous = FULL;
     PRAGMA fullfsync = ON;
     CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS tokens (hash TEXT PRIMARY KEY, jkt TEXT NOT NULL, client_id TEXT NOT NULL, client_origin TEXT NOT NULL, created INTEGER NOT NULL, used INTEGER);
@@ -238,11 +238,7 @@ function initializeStore(db: DatabaseSync, onLog?: FileLog) {
 
   function recordEdit(id: string, at: number, lastReason?: string) {
     try {
-      db.prepare("UPDATE files SET updated = ? WHERE id = ? AND updated < ?").run(
-        at,
-        id,
-        fileMinute(at),
-      );
+      unsynced(db, () => db.prepare("UPDATE files SET updated = ? WHERE id = ? AND updated < ?").run(at, id, fileMinute(at)));
       pendingEdits.delete(id);
     } catch (e) {
       if (!onLog) throw e;
@@ -382,19 +378,16 @@ function initializeStore(db: DatabaseSync, onLog?: FileLog) {
       const r = db.prepare("SELECT * FROM files WHERE did = ? AND home = 1").get(did);
       return r ? listedFile(r) : undefined;
     },
-    /** Taken back by a power cut, it would leave the file's folders with nothing that names them. */
     addFile(row: FileRow) {
-      durably(db, () =>
-        db.prepare("INSERT INTO files (id, did, class, build, ran, home, created, updated) VALUES (?, ?, ?, ?, ?, ?, ?, ?)").run(
-          row.id,
-          row.did,
-          row.className,
-          row.build,
-          row.ran,
-          row.home ? 1 : 0,
-          row.created,
-          row.updated,
-        ),
+      db.prepare("INSERT INTO files (id, did, class, build, ran, home, created, updated) VALUES (?, ?, ?, ?, ?, ?, ?, ?)").run(
+        row.id,
+        row.did,
+        row.className,
+        row.build,
+        row.ran,
+        row.home ? 1 : 0,
+        row.created,
+        row.updated,
       );
     },
     /** Moves a file to another build. Leaves `updated` alone: a new build isn't a change to the file, and what its onUpgrade writes is seen as one (files.ts). */
@@ -412,19 +405,17 @@ function initializeStore(db: DatabaseSync, onLog?: FileLog) {
      * Moves a file to `build`, noting what it ran: until endUpdate or undoUpdate, only the update's own start reaches it.
      * The note is of the copy of its folders made for this update (updates.ts undoDir). file_updates has one of the copy
      * from before its last update that went well (copyDir), until dropCopyNote.
-     * On the disk before the new build writes, else nothing would say that the copy is to be put back.
      */
     beginUpdate({ id, build: from, ran, ranMark }: FileRow, build: Allowed) {
-      const begin = () => {
+      transaction(db, () => {
         db.prepare("INSERT INTO updates_begun (id, build, ran, ran_mark) VALUES (?, ?, ?, ?)").run(id, from, ran, ranMark);
         this.moveTo(id, build);
-      };
-      durably(db, () => transaction(db, begin));
+      });
     },
-    /** The update went well. `at`: its copy is to take the place of the one before (copyMoved); without, it is of no more use. On the disk before calls come in, else the copy would be put back over what they write. */
+    /** The update went well. `at`: its copy is to take the place of the one before (copyMoved); without, it is of no more use. */
     endUpdate(id: string, at?: number) {
       if (at === undefined) db.prepare("DELETE FROM updates_begun WHERE id = ?").run(id);
-      else durably(db, () => db.prepare("UPDATE updates_begun SET ended = ? WHERE id = ?").run(at, id));
+      else db.prepare("UPDATE updates_begun SET ended = ? WHERE id = ?").run(at, id);
     },
     /** The updates that went well and whose copy isn't in its place yet. */
     updatesEnded: (): string[] => db.prepare("SELECT id FROM updates_begun WHERE ended IS NOT NULL").all().map((r) => r.id as string),
@@ -445,16 +436,15 @@ function initializeStore(db: DatabaseSync, onLog?: FileLog) {
     setHeld(id: string, held: FileRow["held"]) {
       db.prepare("UPDATE files SET held = ? WHERE id = ?").run(held && JSON.stringify(held), id);
     },
-    atomic: (fn: () => void) => durably(db, () => transaction(db, fn)),
+    atomic: (fn: () => void) => transaction(db, fn),
     /** The files with a copy from before an update that went well before `at`, or ever. */
     updatesDone: (at = Number.MAX_SAFE_INTEGER): string[] => db.prepare("SELECT id FROM file_updates WHERE done = 1 AND at < ?").all(at).map((r) => r.id as string),
-    /** The file's row as it was before the update, on the disk before the copy goes. `failed`: the build, if its own code failed. */
+    /** The file's row as it was before the update. `failed`: the build, if its own code failed. */
     undoUpdate(id: string, failed?: string) {
-      const undo = () => {
+      transaction(db, () => {
         db.prepare("UPDATE files SET (build, ran, ran_mark) = (SELECT build, ran, ran_mark FROM updates_begun WHERE id = files.id), failed = coalesce(?, failed) WHERE id = ? AND id IN (SELECT id FROM updates_begun WHERE ended IS NULL)").run(failed ?? null, id);
         this.endUpdate(id);
-      };
-      durably(db, () => transaction(db, undo));
+      });
     },
     updatesUnderWay(): string[] {
       return db.prepare("SELECT id FROM updates_begun WHERE ended IS NULL").all().map((r) => r.id as string);
@@ -471,18 +461,16 @@ function initializeStore(db: DatabaseSync, onLog?: FileLog) {
     touch,
     /** Takes a file's row away and leaves its folders: past the trigger, which would have them removed. */
     dropFile(id: string) {
-      const drop = () => {
+      transaction(db, () => {
         db.prepare("DELETE FROM files WHERE id = ?").run(id);
         db.prepare("DELETE FROM file_deletions WHERE id = ?").run(id);
         this.dropUpdates(id);
-      };
-      durably(db, () => transaction(db, drop));
+      });
       pendingEdits.delete(id);
     },
     beginFileDeletion(id: string, did: string): boolean {
       // The trigger records the cleanup in the same transaction that takes the file out of view.
-      // On the disk before its folders go: a row that came back would name a file without its data.
-      const remove = () => durably(db, () => db.prepare("DELETE FROM files WHERE id = ? AND did = ?").run(id, did).changes !== 0);
+      const remove = () => db.prepare("DELETE FROM files WHERE id = ? AND did = ?").run(id, did).changes !== 0;
       let removed: boolean;
       try {
         removed = remove();
@@ -509,11 +497,12 @@ function initializeStore(db: DatabaseSync, onLog?: FileLog) {
     },
 
     addReports(did: string, at: number, reports: ErrorReport[]) {
-      transaction(db, () => {
+      const add = () => {
         const insert = db.prepare("INSERT INTO reports (did, at, code, message, route, count) VALUES (?, ?, ?, ?, ?, ?)");
         for (const r of reports) insert.run(did, at, r.code, r.message, r.route ?? null, r.count);
         db.prepare("DELETE FROM reports WHERE did = ? AND n NOT IN (SELECT n FROM reports WHERE did = ? ORDER BY n DESC LIMIT ?)").run(did, did, REPORTS_PER_APP);
-      });
+      };
+      unsynced(db, () => transaction(db, add));
     },
     reports(did: string): (ErrorReport & { at: number })[] {
       return db

@@ -1,6 +1,6 @@
 import type { DatabaseSync } from "node:sqlite";
 import type { Login } from "./kit.ts";
-import { durably, transaction } from "./sqlite.ts";
+import { transaction, unsynced } from "./sqlite.ts";
 
 export interface Owner {
   /** The user id LiveWorkers see as `user`: made once, never shown as a name. */
@@ -43,7 +43,7 @@ export function signInRecords(db: DatabaseSync) {
       return db.prepare(`INSERT INTO sessions (id, secret, created, expires) SELECT ?, ?, ?, ? WHERE ${OWNER_PASSWORD} = ?`).run(id, secret, created, expires, password).changes === 1;
     },
     renewSession(id: string, expires: number) {
-      db.prepare("UPDATE sessions SET expires = ? WHERE id = ?").run(expires, id);
+      unsynced(db, () => db.prepare("UPDATE sessions SET expires = ? WHERE id = ?").run(expires, id));
     },
     endSession(id: string) {
       db.prepare("DELETE FROM sessions WHERE id = ?").run(id);
@@ -65,8 +65,10 @@ export function signInRecords(db: DatabaseSync) {
       return r ? (JSON.parse(r.v as string) as Owner) : undefined;
     },
     createOwner(owner: Owner): boolean {
-      const add = db.prepare("INSERT INTO meta (k, v) VALUES ('owner', ?) ON CONFLICT (k) DO NOTHING");
-      return durably(db, () => add.run(JSON.stringify(owner)).changes === 1);
+      const { changes } = db
+        .prepare("INSERT INTO meta (k, v) VALUES ('owner', ?) ON CONFLICT (k) DO NOTHING")
+        .run(JSON.stringify(owner));
+      return changes === 1;
     },
     /** In place, as `altod passwd` may be changing the password from another process. Nobody is signed out. */
     renameOwner(name: string) {
@@ -82,7 +84,7 @@ export function signInRecords(db: DatabaseSync) {
         db.exec("DELETE FROM tokens; DELETE FROM sessions; DELETE FROM brokers; DELETE FROM families; DELETE FROM spent; DELETE FROM shells");
         db.exec("DELETE FROM meta WHERE k IN ('auth:logins', 'auth:devices')");
       };
-      durably(db, () => transaction(db, write, "BEGIN IMMEDIATE"));
+      transaction(db, write, "BEGIN IMMEDIATE");
     },
 
     token(hash: string): TokenRow | undefined {
@@ -98,7 +100,7 @@ export function signInRecords(db: DatabaseSync) {
       );
     },
     usedToken(hash: string, at: number) {
-      db.prepare("UPDATE tokens SET used = ? WHERE hash = ?").run(at, hash);
+      unsynced(db, () => db.prepare("UPDATE tokens SET used = ? WHERE hash = ?").run(at, hash));
     },
     /**
      * Signs one shell out, and with it every sign-in on the host's own pages and every app token's cookie: a sign-in
@@ -110,14 +112,13 @@ export function signInRecords(db: DatabaseSync) {
       const row = db.prepare("SELECT client_origin FROM tokens WHERE hash = ?").get(hash);
       if (!row) return false;
       const origin = row.client_origin as string;
-      const revoke = () => {
+      transaction(db, () => {
         db.prepare("DELETE FROM tokens WHERE hash = ?").run(hash);
         db.exec("DELETE FROM sessions; DELETE FROM brokers; DELETE FROM families; DELETE FROM spent");
         if (!db.prepare("SELECT 1 FROM tokens WHERE client_origin = ? LIMIT 1").get(origin)) {
           db.prepare("DELETE FROM shells WHERE origin = ?").run(origin);
         }
-      };
-      durably(db, () => transaction(db, revoke));
+      });
       return true;
     },
     /** Every sign-in: its hash (whose start names it to the owner), whom it's for, and when it was made and last used. */
@@ -156,8 +157,7 @@ export function signInRecords(db: DatabaseSync) {
     },
     /** Signs one agent out, and so ends every token made from its login. */
     endLogin(id: string): boolean {
-      const end = db.prepare("UPDATE meta SET v = json_remove(v, ?1) WHERE k = 'auth:logins' AND json_type(v, ?1) IS NOT NULL");
-      return durably(db, () => end.run(`$."${id}"`).changes === 1);
+      return db.prepare("UPDATE meta SET v = json_remove(v, ?1) WHERE k = 'auth:logins' AND json_type(v, ?1) IS NOT NULL").run(`$."${id}"`).changes === 1;
     },
   };
 }

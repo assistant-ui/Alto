@@ -315,10 +315,10 @@ If a part is missing or the byte count differs from `size`, the stream fails wit
 some bytes. The remaining parts stay on disk. Restore the missing or damaged parts and call `blobs.get(key)` again.
 
 **After a power cut** or a crash of the whole computer, a host still has all it answered for: what an app saved in a call,
-a schedule, an attachment, a new file, a deletion, a new password, a device signed out. altod answers only once that is on
+a schedule, an attachment, a new file, a deletion, a new password, a sign-in, a sign-out. altod answers only once that is on
 the disk. On a Mac that includes the drive's own cache, which takes 5 to 10 ms more for each call that writes, and longer for
 an attachment or a schedule. What an app writes outside a call, as while it streams an answer, is sure once its next call is
-answered. An update that was cut off is undone at the next start. A new sign-in may have to be made again.
+answered. An update that was cut off is undone at the next start.
 Keep backups all the same: a drive can lose what it said it kept, and on a Mac a cut in the very moment an app writes can damage
 that file's database.
 
