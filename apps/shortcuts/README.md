@@ -95,6 +95,7 @@ right panel holds the actions and result.
 It removes the `>` in `> Apples` and keeps it in comparisons like `>= 5`, `> -5 °C`, `> .75`, `> €5`,
 `> ½ cup`, `>= ½` and `> US$5`.
 Even a single task like `1. - [ ] Bread` or `1. [x] Bread` becomes `Bread`.
+It cleans each line, so it can also come before **Split text**.
 Like **Meeting tasks**, it accepts a single tab or Unicode space in place of the space in `[ ]`.
 It skips empty bullets (`-`, `*`, `+` or `–`) and checkboxes without a label, such as `- [ ]` and `[x]`.
 A number on its own, like `2.`, stays in the list.

@@ -155,7 +155,8 @@ export async function run(shortcut: Shortcut, input: string, signal: AbortSignal
         break;
       }
       case "clean":
-        items = withoutMarkers(items)
+        // Each line has its own markers, and a note may come here before Split text.
+        items = withoutMarkers(items.flatMap((item) => item.split("\n")))
           .map((item) => item.replace(/\s+/g, " ").trim())
           .filter(Boolean);
         break;
