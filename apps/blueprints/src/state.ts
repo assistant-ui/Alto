@@ -3,6 +3,8 @@
 // while you write or an action is on its way.
 import { errorText } from "alto-ui/error-text";
 import { ownKept, type Own } from "alto-ui/own-kept";
+import { keepPlaces, type Places } from "alto-ui/places";
+import { flushSync } from "react-dom";
 import { isOwner, keepPlace, onNavigate } from "./page";
 import { liveRead, load, routeOf, type Asking, type BlueprintShown, type HistoryShown, type Rule, type Shown } from "./routes";
 
@@ -30,6 +32,10 @@ export function onShown(draw: () => void) {
 let visit = 0;
 /** A route is being read, and the screen is still the one before it. */
 let opening = false;
+/** Where each history entry was left (alto-ui/places). */
+let places: Places;
+/** The route coming is one you were on (Back, Forward, a reload): it goes where you left it, once it is drawn. */
+let returning = true;
 /**
  * Reads the address's route whole and shows it: at the start, on a step in the page (go), on Back and Forward, and when
  * you ask for what's newer. What's on screen stays until then.
@@ -51,19 +57,38 @@ export async function show() {
   opening = false;
   if (shown?.name === "blueprint" && !shown.front && route.name === "blueprint" && route.id === shown.page.id && route.focus === undefined) {
     // Back before History opened. The save reads the page itself and keeps the words if it fails.
-    if (saving || shown.busy) return catchUp();
+    if (saving || shown.busy) return arrive(shown);
     // Keep an unsent rule, including the text its author originally saw.
     if (shown.rule) {
-      if (next.name === "problem") return setShown({ ...shown, failed: next.text });
+      if (next.name === "problem") return arrive({ ...shown, failed: next.text });
       if (next.name === "blueprint") next = { ...next, rule: shown.rule };
     }
   }
-  setShown(next);
+  // A problem takes the page's place until "Try again" reads it.
+  if (next.name === "problem") return setShown(next);
+  arrive(next);
+}
+/** Shows what the address's route is now, where you left it when you come back to it. */
+function arrive(next: Shown) {
+  if (!returning) return setShown(next);
+  returning = false;
+  flushSync(() => setShown(next));
+  places.goToPlace();
 }
 /** Shows the address's route from here on: now, and as it changes. */
 export function openRoutes() {
-  onNavigate(show);
-  window.addEventListener("popstate", show);
+  // The browser would go back before the route is read, so no further than the screen it leaves is long.
+  places = keepPlaces({ key: `blueprints:places:${fileId}`, page: () => location.pathname + location.search });
+  onNavigate(() => {
+    returning = false;
+    // The address is the new entry's from here on: its top isn't noted as the place of the one before.
+    places.leavePlace();
+    void show();
+  });
+  window.addEventListener("popstate", () => {
+    returning = true;
+    void show();
+  });
   void show();
 }
 

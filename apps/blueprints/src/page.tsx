@@ -33,9 +33,9 @@ export const post = <T,>(path: string, body: unknown) => call<T>(path, { method:
 let navigate = () => {};
 /** What go() runs once the address changed: the page reads its route again. */
 export const onNavigate = (fn: () => void) => void (navigate = fn);
-/** To one of the page's routes; `replace`: in place of this one (a step through what waits, which Back skips). */
+/** To one of the page's routes; `replace`: in place of this one (a step through what waits, which Back skips). `entry`: its id for alto-ui/places. */
 export function go(path: string, replace = false) {
-  if (location.pathname + location.search !== path) history[replace ? "replaceState" : "pushState"](null, "", path);
+  if (location.pathname + location.search !== path) history[replace ? "replaceState" : "pushState"]({ entry: crypto.randomUUID() }, "", path);
   window.scrollTo(0, 0);
   navigate();
 }
