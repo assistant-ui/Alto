@@ -67,6 +67,10 @@ Anything else is refused at `start`, before altod serves.
 - **Runs only code a signed bundle carries.** Each build the shell sends is checked with Alto's own deploy checks:
   the signature, and the app's DID and its keys (did:key, or did:web fetched from its publisher). A build older than
   one altod already keeps is kept too, so a device that still has an older version of the app can open its files.
+  A build its publisher withdrew is refused (`withdrawn`, 409): one below the lowest build its DID document allows
+  (`minimumBuild`), unless it is kept here already and sent again. No new file is made on a withdrawn build either, nor on one
+  below what a build kept here allows, or whose key the document no longer lists. For that altod reads the document at most every
+  10 minutes, and goes by what it read last when it can't, also after a restart. The log then says so. Files that run such a build already go on.
   The no-downgrade rule is each file's: once a file has run, it never moves to an older build.
   Only a program that runs altod can put it on one ([`unstable_runBuild`](#inside-another-program-experimental)).
   altod runs the LiveWorker module out of a kept build, and nothing else. A download tries `<hash>.wbn` first.
@@ -420,7 +424,8 @@ const response = await altod.unstable_asOwner(new Request(url), { app });
   (`cap`, `x-alto-role-cap: viewer`) doesn't unless it is an agent's, and a screen's never does.
   Name the `agent` when you pass on an agent's call: without it the app takes the call for its owner's own, and can't tell
   that no person made it.
-  A build sent once isn't here for good (see what altod keeps, above). On `409 bundle-unknown`, send it again, or name none.
+  A build sent once isn't here for good (see what altod keeps, above). On `409 bundle-unknown`, send it again, or name none:
+  one that its publisher withdrew meanwhile isn't taken again (`409 withdrawn`), and a call that names none runs all the same.
   `caller` says the rest:
   - `app`: the DID of the app whose files the call may reach, its first one or the one it moved to. Another app's file is a 404.
   - `origin`: the web origin your door checked. The app sees it as `Origin`, and in `env.alto.origins`.

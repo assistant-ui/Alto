@@ -18,6 +18,7 @@ import {
   verifyStoredBundle,
 } from "./kit.ts";
 import type { BuildRow, Store } from "./store.ts";
+import { checkFloor } from "./withdrawn.ts";
 import { cleanText } from "../../protocol/src/shown-name.ts";
 
 const bundlePath = (dataDir: string, hash: string) => join(dataDir, "builds", `${hash}.wbn`);
@@ -348,6 +349,8 @@ export async function keepBundle(
   if (!record.backend) throw new DeployError("That app has no LiveWorkers (alto.actors), so it has nothing to run here.", "no-backend", 422);
 
   const current = kept ?? o.store.build(hash);
+  // One that is kept is sent again for the files that run it, and none of them has another to run.
+  if (!current) checkFloor(record, record.identity.floor);
   const row = current ?? { hash, did, record, kept: o.now };
   await keepFiles(o.dataDir, row, signed, current !== undefined);
   // The app's move was taken meanwhile: under the newer DID alone, no file would find this build.

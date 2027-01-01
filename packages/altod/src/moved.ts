@@ -7,6 +7,7 @@ import { checkedGet, type Lookup } from "./egress.ts";
 import { readCapped } from "./http.ts";
 import { DeployError, buildFloorFromDidDocument, committedMove, fetchDidDocument, keysFromDidDocument, labelForId, parseDid, releaseLess, releaseOf, signedBundleId, updateFeedsFromDidDocument } from "./kit.ts";
 import type { BuildRow, Store } from "./store.ts";
+import { Withdrawn, checkFloor, statedFloor } from "./withdrawn.ts";
 import { releaseLabel } from "../../app-bundle/src/swbn/release.ts";
 
 /** committedMove's own default. */
@@ -18,6 +19,8 @@ const CALL_AGE_MS = 60_000;
 const ROUND_AGE_MS = 60 * 60_000;
 /** How soon a list that couldn't be read is asked for again. */
 const FAILED_AGE_MS = 10_000;
+/** How old a publisher's word on a build may be when a new file is made on it, as the shell's own (KEYS_RECHECK_MS). */
+const PUBLISHER_AGE_MS = 10 * 60_000;
 /** The most moves of one app followed at once, as the cloud does. */
 const MOST_MOVES = 16;
 
@@ -101,33 +104,70 @@ export function createMoves(o: { store: Store; lookup: Lookup; now: () => number
     return undefined;
   }
 
+  type Said = { keys: string[]; floor?: number };
+  /** The last read of each DID's document, and when: a new file asks at most once in PUBLISHER_AGE_MS. */
+  const publishers = new Map<string, { at: number; answer: Promise<Said | string> }>();
+  /** The last read that answered: a later one that can't be made must not bring a withdrawn build back, nor altod's end (store.meta). */
+  const answered = new Map<string, Said & { at: number }>();
+  const lastSaid = (id: string) => answered.get(id) ?? store.meta<Said & { at: number }>(`publisher:${id}`);
+  /** The keys a DID lists and the lowest build it allows, as read at most `age` ago, or why that can't be read. */
+  async function publisherSays(id: string, age: number): Promise<Said | string> {
+    for (let last; (last = publishers.get(id)); ) {
+      const unread = typeof (await last.answer) === "string";
+      // Somebody who waited for the same read has asked again meanwhile.
+      if (publishers.get(id) !== last) continue;
+      if (o.now() - last.at < (unread ? Math.min(age, FAILED_AGE_MS) : age)) return last.answer;
+      break;
+    }
+    const at = o.now();
+    const answer = (async () => {
+      const res = await askDocument(id).catch((e: unknown) => String((e as Error)?.message ?? e));
+      if (typeof res === "string") return res;
+      if (res.status >= 500) return String(res.status);
+      // No document is an answer too: nobody stands behind the app.
+      const doc: unknown = res.ok ? await res.json() : undefined;
+      const floor = buildFloorFromDidDocument(doc, id);
+      const said = { keys: keysFromDidDocument(doc, id), ...(floor !== undefined ? { floor } : {}) };
+      answered.set(id, { ...said, at });
+      try {
+        store.setMeta(`publisher:${id}`, { ...said, at });
+      } catch (e) {
+        o.log(`${id}: could not keep what its document says now: ${String((e as Error)?.message ?? e)}`);
+      }
+      return said;
+    })();
+    publishers.set(id, { at, answer });
+    return answer;
+  }
+
+  /** What was read last of the DID that signed `build`: here, or when a build of it was kept. */
+  function lastRead({ did, record: { identity } }: BuildRow): Said {
+    const kept = store.builds(did).map((b) => b.record.identity).filter((i) => i.id === identity.id).reduce((a, b) => (b.verifiedAt > a.verifiedAt ? b : a), identity);
+    const said = lastSaid(identity.id);
+    return said && said.at >= kept.verifiedAt ? said : kept;
+  }
+
   return {
     /**
-     * Whether a build kept here may still be put under a file, as its publisher says now: a key that signed it is listed,
-     * and it isn't below the lowest build allowed, the DID document's or one a kept build states (alto.minimumBuild). Throws
-     * why not. Answers what couldn't be read, when that is so: then it goes by what was last read.
+     * Whether a build kept here may still be put under a file, as its publisher says now, or said at most `age` ago: a key
+     * that signed it is listed, and it isn't below the lowest build allowed, the DID document's or one that a build kept here states. Throws why not. Answers what
+     * couldn't be read, when that is so: then it goes by what was last read.
      */
-    async stillAllowed(build: BuildRow): Promise<string | undefined> {
+    async stillAllowed(build: BuildRow, age = 0): Promise<string | undefined> {
       const { id, method, signers } = build.record.identity;
-      const name = `Version ${releaseLabel(releaseOf(build.record))} of the app`;
-      const kept = store.builds(build.did).filter((b) => b.record.identity.id === id);
-      const last = kept.reduce((a, b) => (b.record.identity.verifiedAt > a.record.identity.verifiedAt ? b : a), build).record.identity;
-      let { keys, floor = 0 } = last;
-      let unread: string | undefined;
-      if (method !== "key") {
-        const res = await askDocument(id).catch((e: unknown) => String((e as Error)?.message ?? e));
-        if (typeof res === "string" || res.status >= 500) unread = `Its publisher couldn't be asked now whether that build is withdrawn (${typeof res === "string" ? res : res.status})`;
-        else {
-          // No document is an answer too: nobody stands behind the app.
-          const doc: unknown = res.ok ? await res.json() : undefined;
-          keys = keysFromDidDocument(doc, id);
-          floor = buildFloorFromDidDocument(doc, id) ?? 0;
-        }
-      }
-      if (!signers.some((k) => keys.includes(k))) throw new Error(`${name} is withdrawn: its publisher no longer lists the key it is signed with.`);
-      for (const { record } of kept) if (record.minimumBuild && record.identity.signers.some((k) => keys.includes(k))) floor = Math.max(floor, record.minimumBuild);
-      if ((build.record.build ?? 0) < floor) throw new Error(`${name} is withdrawn: its publisher allows none below build ${floor}.`);
-      return unread;
+      const now = method === "key" ? build.record.identity : await publisherSays(id, age);
+      const { keys, floor } = typeof now === "string" ? lastRead(build) : now;
+      if (!signers.some((k) => keys.includes(k))) throw new Withdrawn(build, "its publisher no longer lists the key it is signed with");
+      checkFloor(build.record, Math.max(floor ?? 0, statedFloor(store, build, keys)));
+      return typeof now === "string" ? `Its publisher couldn't be asked now whether that build is withdrawn (${now})` : undefined;
+    },
+    /** The same for a new file, as read at most PUBLISHER_AGE_MS ago. What couldn't be read is said once, until it can. */
+    async allowsNew(build: BuildRow): Promise<void> {
+      const about = `new ${build.record.identity.id}`;
+      const unread = await this.stillAllowed(build, PUBLISHER_AGE_MS);
+      if (unread && said.get(about) !== unread) o.log(`${build.did}: a new file is made on ${releaseLabel(releaseOf(build.record))} by what was last read. ${unread}.`);
+      if (unread) said.set(about, unread);
+      else said.delete(about);
     },
     /**
      * The DID an app is kept under here, or undefined when that can't be told now: Alto's list is out of reach, or names a

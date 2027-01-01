@@ -64,6 +64,7 @@ import { fileMinute, holdFolder, openStore, type FileRow } from "./store.ts";
 import { checkPlace, storePath } from "./data-folder.ts";
 import { LinkedBoxDatabase } from "./sqlite-pages.ts";
 import { createMoves } from "./moved.ts";
+import { Withdrawn } from "./withdrawn.ts";
 import { createUpdates, holdOf, type NotStarted } from "./updates.ts";
 import { createWakes, type NotWoken, type WakeDetail } from "./wakes.ts";
 
@@ -678,6 +679,7 @@ async function startAltod(options: StartOptions, startup: AsyncDisposableStack) 
       const hash = request.headers.get("x-alto-client-hash");
       if (!hash) return fail(400, "client-version", "Send x-alto-client-hash: the hash of the build the shell runs.");
       const build = await keptBuild({ store, dataDir }, hash);
+      const withdrawn = build?.did === app ? await moves.allowsNew(build).then(() => undefined, (e: unknown) => e) : undefined;
       // The app's move was taken meanwhile: a file under the newer DID alone would be one nobody finds.
       if (store.keptDid(app) !== app) return api(request, did, by);
       if (!build || build.did !== app) return fail(409, "bundle-unknown", "Send this build of the app first.", { hash });
@@ -689,6 +691,8 @@ async function startAltod(options: StartOptions, startup: AsyncDisposableStack) 
       // An Alto still on a DID the app moved from opens the files there are, and makes none.
       const moved = movedSince(build.record, store.didsOf(app));
       if (moved) return fail(409, "moved", `This app moved to ${moved}. Make the file from there.`, { to: moved });
+      if (withdrawn instanceof Withdrawn) return fail(withdrawn.status, withdrawn.code, withdrawn.message);
+      if (withdrawn) throw withdrawn;
       const at = now();
       const file: FileRow = {
         id: `${className}-${b64url(randomBytes(16))}`,

@@ -169,8 +169,8 @@ export function createUpdates(o: {
       waitsFor.delete(app);
       return build;
     } catch (e) {
-      // A check that couldn't be made (503) is no refusal. The keys a DID lists may change, and an app may move to the DID that signed it; the bundle's bytes never do.
-      holdBack(app, key, e, e instanceof DeployError && e.status !== 503 && !["identity", "wrong-app"].includes(e.code));
+      // A check that couldn't be made (503) is no refusal. The keys a DID lists may change, and the lowest build it allows, and an app may move to the DID that signed it; the bundle's bytes never do.
+      holdBack(app, key, e, e instanceof DeployError && e.status !== 503 && !["identity", "wrong-app", "withdrawn"].includes(e.code));
       throw e;
     }
   }
