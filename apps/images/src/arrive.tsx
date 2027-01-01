@@ -34,7 +34,7 @@ type Retry = {
   finish: boolean;
 };
 type Asked = Wanted & { model: string };
-type Made = { words: string; stopping: AbortController; from?: string; sentAs?: Partial<Look>; missingKey?: string; retry?: Retry };
+type Made = Required<Wanted> & { stopping: AbortController; from?: string; sentAs?: Partial<Look>; missingKey?: string; retry?: Retry };
 
 /**
  * What the page says at its top. One goes after a few seconds, and an equal one takes its place. `stays`: it goes only as the person closes it.
@@ -90,7 +90,7 @@ export function useArrive({ worker, state, picture, shown, whole, why, look, siz
       const { file, size, resized } = taken;
       const inVersions = (state: State | undefined) => state?.versions.some((one) => one.id === id);
       const saved = () => {
-        if (made) onMade(made.words);
+        if (made) onMade(made);
         if (retry) {
           // The page may still show the previous picture when finish answers. A later one keeps its title and history.
           const latest = wire.getState();
@@ -201,7 +201,7 @@ export function useArrive({ worker, state, picture, shown, whole, why, look, siz
       const sentAs = from && { crop: look.crop, turn: look.turn, flip: look.flip, size: look.size };
       const { file, drawn } = await make({ words, model, shape, of }, stopping.signal);
       const missingKey = drawn && model !== CLAUDE ? modelOf(model).by : undefined;
-      return await bring(file, { words, stopping, from: from?.id, sentAs, missingKey });
+      return await bring(file, { words, change, shape, stopping, from: from?.id, sentAs, missingKey });
     } catch (e) {
       if (stopping.signal.aborted) return false;
       throw e;

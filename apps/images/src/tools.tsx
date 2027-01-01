@@ -134,14 +134,14 @@ const PARTS = [0.25, 0.5, 0.75, 1, 1.5, 2];
 export function ResizeOptions({ look, full, size, onSize, onDone, onCancel }: { look: Look; full: Size; size: Size; onSize: (size: Size | null) => void; onDone: () => void; onCancel: () => void }) {
   const [locked, setLocked] = useState(true);
   const is = natural(look, full);
-  /** The last size that was made in a shape that is kept. Whole pixels are a little off it, and would be farther off with each size made of the one before. */
+  /** Unlocked edits set the shape. Locked edits keep it so pixel rounding doesn't accumulate. */
   const last = useRef<{ size: Size; shape: Size }>(undefined);
   const like = (Math.abs((size.w * is.h) / is.w - size.h) < 1 || Math.abs((size.h * is.w) / is.h - size.w) < 1) && is;
   const shape = last.current?.size.w === size.w && last.current.size.h === size.h ? last.current.shape : like || size;
   /** No larger than a picture may be, with its shape kept where it is locked. */
   const put = (to: Size) => {
     const next = fitted(to);
-    last.current = locked ? { size: next, shape } : undefined;
+    last.current = { size: next, shape: locked ? shape : next };
     onSize(next);
   };
   return (

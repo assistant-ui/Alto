@@ -70,13 +70,15 @@ export function ImageBar({ worker, state, picture, shown, whole, look, size, mar
     saved(blob, saveName(name, wish.kind === "jpeg" ? ".jpg" : `.${wish.kind}`, "Picture"));
   };
   const copy = async (wish: Pick<Wish, "by" | "marks">) => {
+    const png = out({ ...wish, kind: "png" });
     try {
       // Handed over while it is made: Safari takes nothing that comes after a wait.
-      await navigator.clipboard.write([new ClipboardItem({ "image/png": out({ ...wish, kind: "png" }) })]);
-      say({ text: "Copied", good: true });
+      await navigator.clipboard.write([new ClipboardItem({ "image/png": png })]);
     } catch {
+      await png;
       throw new Error("The browser blocked copying the picture. Download it instead.");
     }
+    say({ text: "Copied", good: true });
   };
 
   return (

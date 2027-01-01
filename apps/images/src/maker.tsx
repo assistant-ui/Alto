@@ -20,31 +20,52 @@ const HINTS = ["Describe a picture", "A paper boat on a still lake at dawn", "A 
 /** What a template puts in the box. */
 export type Start = { words: string; shape: Shape };
 
-/** What is written in the box of a file, until a picture is made of it: `onMade` with what was sent. */
-export type Words = { words: string; onWords: (words: string) => void; onMade: (sent: string) => void };
-/** Another picture, another tool and a page that starts again take the box away, so the words are kept in this browser, for the person alone. */
+type Draft = Required<Wanted>;
+const same = (a: Draft | undefined, b: Draft) => a?.words === b.words && a.change === b.change && a.shape === b.shape;
+
+/** The whole request stays in the box until a picture is made of it. */
+export type Words = { words: Draft | undefined; onWords: (next: Draft | undefined) => void; onMade: (sent: Draft) => void };
+/** Another picture, another tool and a page that starts again take the box away, so the draft is kept in this browser, for the person alone. */
 export function useWords(file: string): Words {
   const key = `words:${file}`;
-  const [own] = useState(() => ownKept({ left: () => show(""), known: () => show((now) => now || read()) }));
-  const read = () => own.kept<string>(key) ?? "";
+  const [own] = useState(() => ownKept({ left: () => show(undefined), known: () => show((now) => now ?? read()) }));
+  const read = (): Draft | undefined => {
+    const saved = own.kept<unknown>(key);
+    // Older drafts kept only the words.
+    if (typeof saved === "string") return { words: saved, change: false, shape: pickedShape() };
+    if (!saved || typeof saved !== "object" || !("words" in saved) || typeof saved.words !== "string" || !("change" in saved) || typeof saved.change !== "boolean") return;
+    const shape = "shape" in saved && SHAPES.find((one) => one.name === saved.shape);
+    if (shape) return { words: saved.words, change: saved.change, shape };
+  };
   const [words, show] = useState(read);
   const now = useRef(words);
   now.current = words;
-  const onWords = (next: string) => {
-    if (next.trim()) own.keep(key, next);
-    // Another window's words, written since, stay.
-    else if (own.kept(key) === now.current) own.keep(key, undefined);
+  const onWords = (next: Draft | undefined) => {
+    if (next?.words.trim()) own.keep(key, { ...next, shape: next.shape.name });
+    // Another window's draft, written since, stays.
+    else if (now.current && same(read(), now.current)) own.keep(key, undefined);
     show(next);
   };
-  return { words, onWords, onMade: (sent) => now.current.trim() === sent && onWords("") };
+  const onMade = (sent: Draft) => {
+    const draft = now.current;
+    if (draft && same({ ...draft, words: draft.words.trim() }, sent)) onWords(undefined);
+  };
+  return { words, onWords, onMade };
 }
 
 /** `start`: what is in it at first, and anew with another one. `tool`: over a picture, which the words can be about. `onFiles`: pictures of their own, pasted or dropped here. */
-export function Maker({ words, onWords, start, tool, busy, onMake, onFiles, onClose }: Pick<Words, "words" | "onWords"> & { start?: Start; tool?: boolean; busy: boolean; onMake: (wanted: Wanted) => void; onFiles?: (files: File[]) => void; onClose?: () => void }) {
+export function Maker({ words: draft, onWords, start, tool, busy, onMake, onFiles, onClose }: Pick<Words, "words" | "onWords"> & { start?: Start; tool?: boolean; busy: boolean; onMake: (wanted: Wanted) => void; onFiles?: (files: File[]) => void; onClose?: () => void }) {
   const form = useRef<HTMLFormElement>(null);
-  const [change, setChange] = useState(!!tool);
+  // Before there are words, the choices last only while the box is open.
+  const [empty, setEmpty] = useState(() => ({ words: "", change: !!tool, shape: pickedShape() }));
+  const { words, shape, change: edit } = draft ?? empty;
+  const change = !!tool && edit;
   const [model, setModel] = useState(pickedModel);
-  const [shape, setShape] = useState(pickedShape);
+  const update = (patch: Partial<Draft>) => {
+    const next = { words, change, shape, ...patch };
+    if (!next.words) setEmpty(next);
+    onWords(next.words ? next : undefined);
+  };
   useEffect(() => {
     if (!tool) return;
     const field = form.current!.querySelector("textarea")!;
@@ -55,8 +76,7 @@ export function Maker({ words, onWords, start, tool, busy, onMake, onFiles, onCl
     if (!start) return;
     // It goes before what they typed themselves, and in place of the template's that was there.
     const own = words.slice(promptIn(words).length).trim();
-    onWords(own ? `${start.words} ${own}` : start.words);
-    setShape(start.shape);
+    onWords({ words: own ? `${start.words} ${own}` : start.words, change: false, shape: start.shape });
     const field = form.current!.querySelector("textarea")!;
     // Their own details go after it.
     const frame = requestAnimationFrame(() => (field.focus(), field.setSelectionRange(field.value.length, field.value.length), form.current!.scrollIntoView({ block: "nearest", behavior: "smooth" })));
@@ -71,7 +91,7 @@ export function Maker({ words, onWords, start, tool, busy, onMake, onFiles, onCl
         label={change ? "What should change in the picture" : "Describe a picture"}
         hints={change ? ["Say what should change"] : HINTS}
         text={words}
-        onText={onWords}
+        onText={(words) => update({ words })}
         held={busy}
         onSend={() => onMake({ words: words.trim(), change, shape })}
         onFiles={onFiles}
@@ -81,10 +101,10 @@ export function Maker({ words, onWords, start, tool, busy, onMake, onFiles, onCl
           <>
             {tool && (
               <Menu label="What it makes" width={220} side="top" trigger={<TrayButton icon={change ? PencilEdit02Icon : ImageAdd02Icon} label={change ? "Change this one" : "Make a new one"} on />}>
-                <Item icon={PencilEdit02Icon} checked={change} onSelect={() => setChange(true)}>
+                <Item icon={PencilEdit02Icon} checked={change} onSelect={() => update({ change: true })}>
                   Change this one
                 </Item>
-                <Item icon={ImageAdd02Icon} checked={!change} onSelect={() => setChange(false)}>
+                <Item icon={ImageAdd02Icon} checked={!change} onSelect={() => update({ change: false })}>
                   Make a new one
                 </Item>
               </Menu>
@@ -92,7 +112,7 @@ export function Maker({ words, onWords, start, tool, busy, onMake, onFiles, onCl
             {!change && (
               <Menu label="Shape" width={190} side={tool ? "top" : "bottom"} trigger={<TrayButton icon={iconOf(shape)} label={shape.name} />}>
                 {SHAPES.map((one) => (
-                  <Item key={one.name} icon={iconOf(one)} end={one.ratio} checked={one === shape} onSelect={() => (setShape(one), keep("shape", one.name))}>
+                  <Item key={one.name} icon={iconOf(one)} end={one.ratio} checked={one === shape} onSelect={() => (update({ shape: one }), keep("shape", one.name))}>
                     {one.name}
                   </Item>
                 ))}
