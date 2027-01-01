@@ -116,5 +116,3 @@ export const AI_GATEWAY_PATH = "/alto/ai-gateway/v1/language-model";
 export const AI_INSTEAD_PATH = "/alto/ai-gateway/v1/instead";
 /** On each call to the holder: what the person said to that question for the calling app, "google,!openai", or "none" yet. */
 export const AI_INSTEAD_HEADER = "ai-gateway-instead";
-/** AI_GATEWAY_PATH before the Alto rename, the only one a holder built before it serves: the host's call falls back to it. */
-export const OLD_AI_GATEWAY_PATH = "/appos/ai-gateway/v1/language-model";

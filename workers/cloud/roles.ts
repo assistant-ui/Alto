@@ -23,7 +23,7 @@ import { readRequestCapped } from "./platform/bodies";
 import { isPlatformHeader } from "../../packages/protocol/src/cloud-headers";
 import type { Call } from "./runtime/requests";
 import { log } from "./platform/log";
-import { AI_GATEWAY_PATH, AI_INSTEAD_HEADER, AI_INSTEAD_PATH, OLD_AI_GATEWAY_PATH, ROLES, isRole, lacksHome, mayHoldRole, type RoleName, type RolesState } from "../../packages/app-bundle/src/app-roles";
+import { AI_GATEWAY_PATH, AI_INSTEAD_HEADER, AI_INSTEAD_PATH, ROLES, isRole, lacksHome, mayHoldRole, type RoleName, type RolesState } from "../../packages/app-bundle/src/app-roles";
 import { MAX_AI_REQUEST } from "../../packages/protocol/src/ai-call";
 import { BUILT_IN, onlyClaude, otherThanClaude, withProvider, type InsteadAnswers, type OtherProvider } from "../../packages/ai/src/providers";
 import { parseDid } from "../../packages/app-bundle/src/swbn/identity";
@@ -128,12 +128,7 @@ export async function aiByRole(
   const headers = new Headers({ "content-type": "application/json", "ai-language-model-streaming": String(call.streaming) });
   if (call.modelId) headers.set("ai-language-model-id", withProvider(call.modelId.replace(/[^\x20-\x7e]/g, "?")));
   headers.set(AI_INSTEAD_HEADER, Object.entries(granted.instead).map(([use, { ok }]) => (ok ? use : `!${use}`)).join(",") || "none");
-  let res = await toHolder(exports, { user, role: "ai-gateway", holder, caller, path: AI_GATEWAY_PATH, headers, body, signal: call.signal });
-  // A holder on a build from before the Alto rename serves only the old path, and answers 404 at the new one.
-  if (res.status === 404) {
-    await res.body?.cancel().catch(() => {});
-    res = await toHolder(exports, { user, role: "ai-gateway", holder, caller, path: OLD_AI_GATEWAY_PATH, headers, body, signal: call.signal });
-  }
+  const res = await toHolder(exports, { user, role: "ai-gateway", holder, caller, path: AI_GATEWAY_PATH, headers, body, signal: call.signal });
   if (res.status === 403) {
     const said = (await res.clone().json().catch(() => null)) as { error?: { code?: string; asked?: string } } | null;
     if (said?.error?.code === "other-provider" && said.error.asked) await grant.refusedProvider(said.error.asked);

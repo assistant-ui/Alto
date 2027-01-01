@@ -33,8 +33,8 @@ import { byUse, keyFault, MAX_KEYS, modelFault, nextKey, restUntil, untilAnswer,
 import { googlePicture, makesPictures, openaiPictures } from "./pictures";
 import { PROVIDERS, standIn, type Provider } from "../../shared/providers";
 
-/** The paths the host sends the role's calls to (AI_GATEWAY_PATH), and the one before the Alto rename. */
-const ROLE_PATHS = new Set(["/alto/ai-gateway/v1/language-model", "/appos/ai-gateway/v1/language-model"]);
+/** The path the host sends the role's calls to (AI_GATEWAY_PATH). */
+const ROLE_PATH = "/alto/ai-gateway/v1/language-model";
 
 /** Which question the person is to be asked about the calling app, if any (AI_INSTEAD_PATH). */
 const INSTEAD_PATH = "/alto/ai-gateway/v1/instead";
@@ -220,7 +220,7 @@ export class Gateway extends DurableObject {
 
   async fetch(request: Request): Promise<Response> {
     const { pathname } = new URL(request.url);
-    if (!ROLE_PATHS.has(pathname) && pathname !== INSTEAD_PATH) return new Response("Not found", { status: 404 });
+    if (pathname !== ROLE_PATH && pathname !== INSTEAD_PATH) return new Response("Not found", { status: 404 });
     const caller = this.#caller();
     // Only the host's own call for the role carries serving, and only to its owner's home file.
     if (caller?.serving?.role !== "ai-gateway" || caller.role !== "owner") return gatewayError(403, "invalid_request_error", "Only Alto sends AI calls here.");
