@@ -1507,7 +1507,7 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
         return first.focus();
       }
       if (!(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey) return;
-      if (e.key === "/") setCommands((open) => !open);
+      if (e.key === "/") void (e.repeat || setCommands((open) => !open));
       else if (shortcutKey(e) === "d" && !e.repeat) setDark(!isDark());
       else if (shortcutKey(e) === "a" && root.current!.contentEditable === "false" && root.current!.checkVisibility() && !(e.target as Element).closest("input, textarea, [contenteditable='true'], [role='dialog']")) getSelection()!.selectAllChildren(root.current!);
       else return;

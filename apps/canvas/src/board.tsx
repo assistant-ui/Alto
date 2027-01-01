@@ -382,8 +382,9 @@ export function Board({ state, send, canEdit, connection, pictures, keepPicture,
     if (!canEdit) return;
     if (mod && key === "z") return done(), undo(!e.shiftKey);
     if (mod && key === "y") return done(), undo(false);
-    if (mod && key === "d") return done(), actions.duplicate();
-    if (mod && key === "g") return done(), picked.length > 1 || e.shiftKey ? actions.group(!e.shiftKey) : undefined;
+    // Once for a key that is held.
+    if (mod && key === "d") return done(), e.repeat || actions.duplicate();
+    if (mod && key === "g") return done(), !e.repeat && (picked.length > 1 || e.shiftKey) ? actions.group(!e.shiftKey) : undefined;
     if (mod) return;
     const nextTool = KEY_TO_TOOL.get(key);
     if (nextTool) return setTool(nextTool);

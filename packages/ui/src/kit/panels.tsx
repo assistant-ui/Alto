@@ -200,7 +200,8 @@ export function Panels({ left, right, bottom, headers = {}, headerBorder = {}, g
       const side = (Object.keys(SIDES) as Side[]).find((one) => has(one) && SIDES[one].key === shortcutKey(e));
       if (!side) return;
       e.preventDefault();
-      toggle(side);
+      // Once for a key that is held.
+      if (!e.repeat) toggle(side);
     };
   });
   useEffect(() => {

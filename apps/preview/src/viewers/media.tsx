@@ -27,9 +27,9 @@ export default function Media(props: ViewerProps & { audio?: boolean }) {
     if (e.metaKey || e.ctrlKey || e.altKey) return;
     // With Shift, a letter is no shortcut here.
     const key = e.shiftKey ? e.key : shortcutKey(e);
-    if (key === " " || key === "k") return toggle(), true;
+    if (key === " " || key === "k") return e.repeat || toggle(), true;
     if (e.key === "ArrowRight" || e.key === "ArrowLeft") return seek(at + (e.key === "ArrowRight" ? 5 : -5)), true;
-    if (key === "m") return setMuted((m) => !m), true;
+    if (key === "m") return e.repeat || setMuted((m) => !m), true;
   });
 
   return (

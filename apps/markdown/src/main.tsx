@@ -50,7 +50,8 @@ const pickerRef = (el: HTMLInputElement | null) => void (picker = el);
 document.addEventListener("keydown", (e) => {
   if ((e.metaKey || e.ctrlKey) && shortcutKey(e) === "e") {
     e.preventDefault();
-    toggleEditing();
+    // Once for a key that is held.
+    if (!e.repeat) toggleEditing();
   }
 });
 

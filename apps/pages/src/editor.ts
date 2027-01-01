@@ -1974,7 +1974,7 @@ export class Editor {
       if (key === "k" && !e.shiftKey) return take(() => this.#opts.onLink());
       if (key === "enter") {
         const todo = this.chosen()?.ids.find((id) => this.#block(id)?.kind === "todo");
-        if (todo) return take(() => this.check(todo));
+        if (todo) return take(() => e.repeat || this.check(todo));
       }
       return;
     }

@@ -139,7 +139,7 @@ export function listenCanvas(input: CanvasInput) {
       return;
     }
     if (target.closest("textarea, input") || e.metaKey || e.ctrlKey) return;
-    if (shortcutKey(e) === "c") return input.onToggleCommenting();
+    if (shortcutKey(e) === "c") return e.repeat || input.onToggleCommenting();
     const pan = PAN_KEYS[e.key];
     const zoom = ZOOM_KEYS[e.key];
     if ((!pan && !zoom) || (target !== document.body && !target.closest(".viewport"))) return;

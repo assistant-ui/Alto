@@ -489,7 +489,8 @@ export function Panels({ right, bottom, headers = {}, names, sizes, keep, childr
       const side = SIDES.find((side) => has[side] && PANELS[side].key === shortcutKey(event));
       if (!side) return;
       event.preventDefault();
-      value.toggle(side);
+      // Once for a key that is held.
+      if (!event.repeat) value.toggle(side);
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);

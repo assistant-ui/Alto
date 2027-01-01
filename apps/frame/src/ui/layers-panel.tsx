@@ -66,8 +66,9 @@ export function LayersPanel() {
         F2: () => setRenaming(node.id),
         Delete: () => deleteSelection(editor),
         Backspace: () => deleteSelection(editor),
-        h: () => setProps(node, { visible: !node.visible }),
-        l: () => setProps(node, { locked: !node.locked }),
+        // Once for a key that is held.
+        h: () => e.repeat || setProps(node, { visible: !node.visible }),
+        l: () => e.repeat || setProps(node, { locked: !node.locked }),
       }),
     };
     const run = !e.metaKey && !e.ctrlKey && !e.altKey ? (keys[e.key] ?? (e.shiftKey ? undefined : keys[shortcutKey(e)])) : undefined;

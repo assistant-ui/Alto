@@ -57,8 +57,9 @@ export function useKeyboard(editor: Editor) {
       if (mod) {
         if (key === "z") return handled(), e.shiftKey ? editor.redo() : editor.undo();
         if (key === "y") return handled(), editor.redo();
-        if (key === "d") return handled(), duplicateSelection(editor);
-        if (key === "g") return handled(), e.shiftKey ? ungroupSelection(editor) : groupSelection(editor);
+        // Once for a key that is held.
+        if (key === "d") return handled(), e.repeat || duplicateSelection(editor);
+        if (key === "g") return handled(), e.repeat || (e.shiftKey ? ungroupSelection(editor) : groupSelection(editor));
         if (key === "a") return handled(), selectAll(editor);
         if (e.code === "BracketRight") return handled(), reorderSelection(editor, "forward");
         if (e.code === "BracketLeft") return handled(), reorderSelection(editor, "backward");

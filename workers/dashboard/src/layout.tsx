@@ -294,7 +294,7 @@ export function Layout() {
     const onKey = (e: KeyboardEvent) => {
       if (shortcutKey(e) !== "k" || !(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey || e.defaultPrevented) return;
       e.preventDefault();
-      setFinding((was) => !was && !document.querySelector("dialog:modal"));
+      if (!e.repeat) setFinding((was) => !was && !document.querySelector("dialog:modal"));
     };
     // Developer's gooey plus.
     const asked = () => setFinding(true);

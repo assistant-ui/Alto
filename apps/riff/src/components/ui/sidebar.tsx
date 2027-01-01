@@ -105,7 +105,8 @@ function SidebarProvider({
         !event.altKey
       ) {
         event.preventDefault()
-        toggleSidebar()
+        // Once for a key that is held.
+        if (!event.repeat) toggleSidebar()
       }
     }
 
