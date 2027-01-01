@@ -194,6 +194,8 @@ export class Accounts {
       const token = await this.#token(name, googleCalendarChanges);
       if (token !== undefined && (await this.#address(token)) === address) return this.#with(token);
     }
+    const tokens = await Promise.all(names.map((name) => this.#token(name)));
+    if (tokens.every((token) => token === undefined)) throw new GoogleError("read-only", `Google’s sign-in for ${address} has ended. Sign in again first.`);
     throw new GoogleError("read-only", `Calendar may only read ${address}. Let it change events first.`);
   }
 

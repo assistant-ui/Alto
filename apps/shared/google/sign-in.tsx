@@ -127,7 +127,8 @@ function App<Status>({ worker, page }: { worker: LiveWorker; page: GooglePage<St
   if (!status && problem?.signIn) return <Message text={problem.text} action={{ label: "Sign in", run: refresh }} />;
   // Several accounts are asked again as their page opens: a sign-in may have ended. One account's setup asks the host itself.
   const content = status && page.content(worker, status, () => (setSettings(true), several && refresh()), shown.current);
-  if (content) shown.current = true;
+  // Once the accounts page took its place, nothing of it is left to keep.
+  shown.current = !!content && !settings;
   if (content && !settings) return content;
   const accounts = (several && status && several.of(status).accounts) ?? [];
   return (

@@ -8,7 +8,7 @@
 // Changing something asks first for an account that may only be read (allow-changes.tsx). With nobody else on an event, a
 // change is made at once and can be undone (use-changes.ts). Anything somebody else hears of is asked about once more, and
 // so is which of a series is meant (propose(), ask-first.tsx).
-import { CloudError, type LiveWorker } from "@alto-os/sdk";
+import { alto, CloudError, type LiveWorker } from "@alto-os/sdk";
 import { Add01Icon, Alert02Icon, ArrowLeft01Icon, ArrowRight01Icon, Layers01Icon } from "@hugeicons/core-free-icons";
 import { errorText } from "alto-ui/error-text";
 import { keep, kept } from "alto-ui/kept";
@@ -140,13 +140,23 @@ export function CalendarView({ worker, accounts, onAccount }: { worker: LiveWork
   const dirty = useRef(false);
   /** What waits for the person to give up what they typed. */
   const [leaving, setLeaving] = useState<() => void>();
+  /** Every way out of a form goes through here, so that nothing typed goes unasked. Those Alto and the browser take are below. */
   const leave = (then: () => void) => void (busy || (writing && dirty.current ? setLeaving(() => then) : then()));
+  useEffect(() => {
+    const warn = (e: BeforeUnloadEvent) => dirty.current && e.preventDefault();
+    addEventListener("beforeunload", warn);
+    const off = alto.onRestart(() => (dirty.current ? false : undefined));
+    return () => (off(), removeEventListener("beforeunload", warn));
+  }, []);
+  const onAccounts = () => leave(onAccount);
+  /** Asks for an account to be changed from here: that takes the tab to Google. */
+  const askToChange = (asking: { address?: string }) => leave(() => setAsking(asking));
   const signIn = (address: string) =>
     leave(
       () =>
         void signInAgain(worker, address).then(
           // Google's client is gone: the accounts page asks for it.
-          (can) => can || onAccount(),
+          (can) => can || onAccounts(),
           (e) => (e instanceof CloudError && e.code === "declined") || changes.say({ problem: true, text: "Couldn’t sign in to Google", detail: errorText(e) }),
         ),
     );
@@ -185,13 +195,16 @@ export function CalendarView({ worker, accounts, onAccount }: { worker: LiveWork
     setWriting({ id: newId() });
   };
   const newNow = () => {
-    if (!canMake) return setAsking({});
+    if (!canMake) return askToChange({});
     const day = days.includes(today) ? today : days[0]!;
     const start = wallInstant(day, day === today ? Math.min(Math.ceil((wallMinutes(Date.now()) + 1) / 30) * 30, 23 * 60) : 9 * 60);
-    startNew({ start, end: start + 30 * 60_000, allDay: false });
+    const at = { start, end: start + 30 * 60_000, allDay: false };
+    // A new one's form stays, and its time moves.
+    if (writing && !writing.event) startNew(at);
+    else leave(() => startNew(at));
   };
   const edit = (e: CalendarEvent) => {
-    if (!cal.canChange(e)) return setAsking({ address: cal.calendarOf(e)?.account });
+    if (!cal.canChange(e)) return askToChange({ address: cal.calendarOf(e)?.account });
     setProblem(undefined);
     dirty.current = false;
     setWriting({ id: eventKey(e), event: e });
@@ -269,24 +282,34 @@ export function CalendarView({ worker, accounts, onAccount }: { worker: LiveWork
   const remove = (e: CalendarEvent) => {
     const calendar = cal.calendarOf(e);
     if (!calendar) return;
-    if (!calendar.writes) return setAsking({ address: calendar.account });
+    if (!calendar.writes) return askToChange({ address: calendar.account });
     propose({ calendar, event: e, act: isInvited(e) && e.response !== "declined" ? { do: "answer", answer: "declined", off: true } : { do: "remove" } });
   };
   const answer = (e: CalendarEvent, to: Answer) => {
     const calendar = cal.calendarOf(e)!;
-    if (!calendar.writes) return setAsking({ address: calendar.account });
+    if (!calendar.writes) return askToChange({ address: calendar.account });
     propose({ calendar, event: e, act: { do: "answer", answer: to, off: false } });
   };
   const save = (typed: Typed) => {
     const event = writing!.event;
+    const into = event ? cal.calendarOf(event) : typed.calendar;
+    if (!into) {
+      const was = cal.calendars.find((c) => c.key === typed.key);
+      const [why, first] = !was
+        ? ["The account this is for isn’t connected any more", "add it"]
+        : cal.signedOut.includes(was.account)
+          ? [`Google’s sign-in for ${was.account} has ended`, "sign in again"]
+          : [`Calendar may only read ${was.account}`, undefined];
+      const way = !event && inReach.length ? "Pick another calendar for it." : `Open Calendar in another tab${first ? `, ${first}` : ""} and let it change events, then save here: what you typed stays.`;
+      return setProblem(`${why}, so this isn’t saved. ${way}`);
+    }
     const { summary, location, description, time } = typed;
     if (event) {
       const to = changeOf(event, typed, zone);
       if (!Object.keys(to).length) return stopWriting();
-      return propose({ calendar: cal.calendarOf(event)!, event: writing!.now ?? event, form: true, act: { do: "change", to } });
+      return propose({ calendar: into, event: writing!.now ?? event, form: true, act: { do: "change", to } });
     }
-    const { calendar } = typed;
-    if (!calendar) return;
+    const calendar = into;
     // Who makes it is no guest of theirs.
     const guests = typed.guests.filter((g) => g !== calendar.account.toLowerCase());
     const make = { id: writing!.id, summary, ...time, guests, ...(zone && { timeZone: zone }), ...(location && { location }), ...(description && { description }) };
@@ -388,7 +411,7 @@ export function CalendarView({ worker, accounts, onAccount }: { worker: LiveWork
                         <Line />
                       </div>
                     ))}
-                    <Item onSelect={onAccount}>Google accounts…</Item>
+                    <Item onSelect={onAccounts}>Google accounts…</Item>
                   </Menu>
                 </div>
               </div>
@@ -414,6 +437,11 @@ export function CalendarView({ worker, accounts, onAccount }: { worker: LiveWork
               </Tip>
             ))}
           </ScrollFade>
+        )}
+        {!accounts.length && (
+          <div className="cal-message">
+            <Notice tone="problem" title="No Google account is connected any more." action={{ label: "Google accounts", run: onAccounts }} />
+          </div>
         )}
         {cal.signedOut.map((address) => (
           <div key={address} className="cal-message">

@@ -12,7 +12,7 @@ import type { CalendarInfo } from "./use-calendar";
 
 /** The times as the fields have them, on this device's clock. `endDay`: an all-day event's last day. */
 type Times = { day: DayKey; from: string; endDay: DayKey; to: string; allDay: boolean };
-export type Typed = { summary: string; location: string; description: SavedNotes; time: Time; guests: string[]; calendar: CalendarInfo | undefined };
+export type Typed = { summary: string; location: string; description: SavedNotes; time: Time; guests: string[]; /** Where a new one goes: undefined, where the one picked (`key`) can't take it any more. */ calendar: CalendarInfo | undefined; key?: string };
 
 const pad2 = (n: number) => String(n).padStart(2, "0");
 const clockOf = (ms: number) => `${pad2(Math.floor(wallMinutes(ms) / 60))}:${pad2(wallMinutes(ms) % 60)}`;
@@ -106,7 +106,7 @@ export function EventForm({ event, span, allDay, zone, calendars = [], busy, pro
   const save = () => {
     if (busy || backwards) return;
     if (wrong) return setTries(tries + 1);
-    onSave({ summary: form.summary.trim(), location: form.location.trim(), description: form.description.trim() as SavedNotes, time: timeOf(spanOf(times), times.allDay), guests: [...new Set(guests.map((g) => g.toLowerCase()))], calendar });
+    onSave({ summary: form.summary.trim(), location: form.location.trim(), description: form.description.trim() as SavedNotes, time: timeOf(spanOf(times), times.allDay), guests: [...new Set(guests.map((g) => g.toLowerCase()))], calendar, key: event?.calendar ?? key });
   };
   const time = (label: string, value: string, onChange: (value: string) => void) => (
     <label className="field cal-clock">
@@ -151,7 +151,7 @@ export function EventForm({ event, span, allDay, zone, calendars = [], busy, pro
             <Switch label="All day" on={times.allDay} onChange={(allDay) => setTimes({ ...times, allDay, endDay: !allDay && times.endDay === times.day && minutesOf(times.to) <= minutesOf(times.from) ? addDays(times.day, 1) : times.endDay })} />
           </div>
         </div>
-        {!event && calendars.length > 1 && (
+        {!event && calendars.length > (calendar ? 1 : 0) && (
           <Field label="Calendar">
             <ChoiceField value={key} options={calendars.map((c) => ({ value: c.key, label: c.main || calendars.every((o) => o.account === c.account) ? c.label : `${c.label} (${c.account})`, media: <Dot hue={c.hue} /> }))} onChange={(to) => (setKey(to), onDirty(true))} />
           </Field>
