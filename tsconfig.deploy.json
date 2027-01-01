@@ -1,0 +1,4 @@
+{
+  "extends": "./tsconfig.json",
+  "include": ["workers/cloud", "workers/dashboard", "workers/sandbox"]
+}

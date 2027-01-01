@@ -2,7 +2,8 @@
 // Alto's deploy, in steps, as the deploy runner (infra/deploy-runner) runs them from the commit it deploys, so a
 // step changed here ships with its commit.
 //   node scripts/deploy.mjs build <dir>    packs the CLI into <dir>/cli and builds the dashboard and sandbox, side by
-//                                          side, and loads the app backends' runtime
+//                                          side, checks the types of the three Workers
+//                                          (tsconfig.deploy.json) and loads the app backends' runtime
 //                                          modules in workerd (check-runtime.mjs). No secret.
 //   node scripts/deploy.mjs pack <dir>     packs the CLI alone, as build does: the runner packs a new release a second
 //                                          time, from a clean install, and signs it only when both are the same bytes.
@@ -96,7 +97,7 @@ function part(label, cmd, args) {
       else console.log(`--- ${head}`);
       process.stdout.write(out.endsWith("\n") || !out ? out : `${out}\n`);
       if (gh && ok) console.log("::endgroup::");
-      done({ label, ok, ms, skipped: /is unchanged \(/.test(out), network: code === NETWORK_EXIT && !timedOut, error: ok ? undefined : head });
+      done({ label, ok, ms, skipped: /is unchanged \(/.test(out), network: code === NETWORK_EXIT && !timedOut, error: ok ? undefined : [head, /^.*: error TS\d+: .*$/m.exec(out)?.[0]].filter(Boolean).join(": ") });
     };
     child.on("error", (e) => ((out += e.message), end(127)));
     child.on("close", end);
@@ -198,6 +199,8 @@ if (step === "build") {
     ["dashboard build", "pnpm", ["dashboard:build:shell"]],
     ["explore build", "pnpm", ["explore:build", "--outDir", explore]],
     ["sandbox build", "pnpm", ["sandbox:build"]],
+    // What the three Workers are built from, in any folder; an error in an app alone stops no deploy. The CLI's pack checks its own.
+    ["types check", "tsc", ["--noEmit", "-p", "tsconfig.deploy.json"]],
     // The app backends' modules, which live in strings no build reads, load in workerd (check-runtime.mjs).
     ["runtime check", "node", ["--no-warnings", "scripts/check-runtime.mjs"]],
     // A withdrawn sign-in key ends when it should, with the auth library this build carries (check-accounts-keys.mjs).
