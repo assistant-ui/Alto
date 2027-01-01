@@ -443,3 +443,19 @@ export function apply(doc: Design, changes: Op[]): Design {
   }
   return readDesign(next);
 }
+
+/** Whether two values of a design are the same. An open page isn't sent a change of the order of keys, but for a style's, which is drawn by it. */
+function same(a: unknown, b: unknown, ordered = false): boolean {
+  if (a === b) return true;
+  if (!a || !b || typeof a !== "object" || typeof b !== "object") return false;
+  const [x, y] = [a as Record<string, unknown>, b as Record<string, unknown>];
+  const keys = Object.keys(x), others = Object.keys(y);
+  return keys.length === others.length && keys.every((k, i) => (ordered ? others[i] === k : Object.hasOwn(y, k)) && same(x[k], y[k], k === "style"));
+}
+
+/** `doc` with `changes`, or nothing where they leave it as it was. The revision goes up only for the former, in the file and at once on the page. */
+export function edited(doc: Design, changes: Op[]): Design | undefined {
+  // As the file gets them: what holds undefined isn't sent.
+  const next = apply(doc, JSON.parse(JSON.stringify(changes)));
+  return same(next, readDesign(doc)) ? undefined : next;
+}
