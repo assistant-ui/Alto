@@ -3,8 +3,25 @@ import { useRef, type ChangeEvent } from "react";
 import { flushSync } from "react-dom";
 import { midWord } from "./keys";
 
-/** What was typed after `sent`, words that were taken: `now` without them. All of `now` where it begins otherwise, as nobody can tell then what is new. */
-export const typedAfter = (now: string, sent: string): string => (now.startsWith(sent) ? now.slice(sent.length).trimStart() : now);
+/**
+ * Words that went from a field, while it has begun with them ever since (`saw`, at each change of it): what comes after
+ * them is new. Once it began otherwise nobody can tell, also where it begins with them again: the next ones may be alike.
+ */
+export class SentWords {
+  readonly words: string;
+  #stand = true;
+  constructor(words: string) {
+    this.words = words;
+  }
+  /** Answers whether it still does. */
+  saw(now: string): boolean {
+    return (this.#stand &&= now.startsWith(this.words));
+  }
+  /** What was typed after them: the field's `now` without them, or all of it. */
+  after(now: string): string {
+    return this.saw(now) ? now.slice(this.words.length).trimStart() : now;
+  }
+}
 
 /**
  * A field whose words stay until they were taken. Spread `field` on the input or textarea, and call `sending` as its words
@@ -14,24 +31,24 @@ export const typedAfter = (now: string, sent: string): string => (now.startsWith
 export function useSentWords<F extends HTMLInputElement | HTMLTextAreaElement>(text: string, setText: (text: string) => void, clear: (left: string, was: string) => void = (left) => setText(left)) {
   const now = useRef(text);
   now.current = text;
-  /** What was sent, while the field has begun with it ever since: what comes after it is new. */
-  const sent = useRef("");
-  if (!text.startsWith(sent.current)) sent.current = "";
+  /** What was sent, and the field still begins with. */
+  const sent = useRef(new Set<SentWords>());
+  for (const one of sent.current) if (!one.saw(text)) sent.current.delete(one);
   /** There while a word is being composed in the field (Japanese, an accent), which a new value would break. Settles as it ends. */
   const composed = useRef<Promise<void>>(undefined);
   const end = useRef<() => void>(undefined);
   const ended = () => ((composed.current = undefined), end.current?.());
   const ref = useRef<F>(null);
   const sending = () => {
-    const gone = (sent.current = text);
+    const gone = new SentWords(text);
+    sent.current.add(gone);
     return async () => {
       while (composed.current) await composed.current;
       const el = ref.current;
       // The field's own value: Firefox sends the last input of a composition after its end.
       const all = el?.value ?? now.current;
-      const left = typedAfter(all, gone);
-      // Changed meanwhile, also where it begins with them again: all of it stays.
-      if (left === all || (!sent.current && all !== gone)) return;
+      const left = all === gone.words ? "" : gone.after(all);
+      if (left === all) return;
       const by = all.length - left.length;
       const at = el && el === document.activeElement && ([el.selectionStart! - by, el.selectionEnd! - by, el.selectionDirection!] as const);
       // At once: a key before the next draw would bring the old words back.

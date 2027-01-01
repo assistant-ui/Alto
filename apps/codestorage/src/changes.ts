@@ -1,7 +1,7 @@
 import { CloudError } from "@alto-os/sdk";
 import { confirm } from "alto-ui";
 import { onPageAway } from "alto-ui/on-page-away";
-import { typedAfter } from "alto-ui/sent-words";
+import { SentWords } from "alto-ui/sent-words";
 import { type Author, type Entry, plainIdent } from "../shared/git";
 import { ownKept, type Own } from "alto-ui/own-kept";
 import { channel } from "./store";
@@ -42,10 +42,15 @@ export let changes: Staged = new Map();
 /** What each changed path was (its blob id, or null: none) on the commit its first edit began on: put() notes it. */
 let bases = new Map<string, string | null>();
 export let message = "";
+/** The message of the commit that is on its way, as the box has it. */
+let sent: SentWords | undefined;
 /** What was just committed, and the message's box that still begins with it, until the bar is drawn anew. */
-let taken: { said: string; box: Element | null } | undefined;
+let taken: { sent: SentWords; box: Element | null } | undefined;
 /** `box`: the one it was typed in. */
-export const setMessage = (next: typeof message, box?: Element) => void (message = box && box === taken?.box ? typedAfter(next, taken.said) : next);
+export function setMessage(next: typeof message, box?: Element) {
+  message = box && box === taken?.box ? taken.sent.after(next) : next;
+  sent?.saw(message);
+}
 /** Which ones that question, and their answer, is about. */
 let asked: string[] = [];
 let draftTimer: ReturnType<typeof setTimeout> | undefined;
@@ -87,6 +92,7 @@ export const oneLine = (text: string) => text.replaceAll("\n", " ");
 function takeMessage(next: string): boolean {
   const mine = message;
   message = next;
+  sent?.saw(oneLine(next));
   const box = document.querySelector<HTMLInputElement>("[data-commit-message]");
   if (!box) return false;
   const { selectionStart, selectionEnd } = box;
@@ -386,6 +392,7 @@ export async function commit(at: string, typed?: { name: HTMLInputElement; email
   }
   // As it is at the press: what is typed from here on is for the next one.
   const said = message;
+  const words = (sent = new SentWords(oneLine(said)));
   committing = true;
   say(`Committing ${plural(changes.size, "change")}…`, 0);
   try {
@@ -418,8 +425,8 @@ export async function commit(at: string, typed?: { name: HTMLInputElement; email
     setEditingAuthor(false);
     // What was staged or written meanwhile, here or in another window, isn't in it.
     changes = new Map([...changes].filter(([p, data]) => !staged.has(p) || !same(staged.get(p), data)));
-    taken = { said: oneLine(said), box: document.querySelector("[data-commit-message]") };
-    message = message === said ? "" : typedAfter(message, taken.said);
+    taken = { sent: words, box: document.querySelector("[data-commit-message]") };
+    message = message === said ? "" : words.after(message);
     setEditing(false);
     // One of them changed again, here or there, was changed on this commit: at the next, nobody else has changed it since.
     for (const [p, blob] of blobs) if (changes.has(p)) bases.set(p, blob);
@@ -433,6 +440,7 @@ export async function commit(at: string, typed?: { name: HTMLInputElement; email
     fail(e);
   } finally {
     committing = false;
+    sent = undefined;
     redraw();
   }
 }

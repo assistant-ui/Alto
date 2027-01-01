@@ -9,7 +9,7 @@ import { errorText } from "alto-ui/error-text";
 import { ErrorLine } from "alto-ui/kit/error-line";
 import { Button, confirm, Input } from "alto-ui";
 import { Notice } from "alto-ui/kit/notice";
-import { typedAfter } from "alto-ui/sent-words";
+import { useSentWords } from "alto-ui/sent-words";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { createRoot } from "react-dom/client";
 import type { SavedKey, Usage } from "../backend/src/index";
@@ -40,12 +40,15 @@ function afterRemoval(provider: Provider, keys: SavedKey[]): string {
 /** A provider's keys, each by its last four, and a field to add one. Calls stay on one until it rests. */
 function ProviderKeys({ provider, keys, onChange }: { provider: Provider; /** Every provider's. */ keys: SavedKey[]; onChange: (work: () => Promise<SavedKey[]>) => Promise<boolean> }) {
   const [draft, setDraft] = useState("");
+  const { field, sending } = useSentWords<HTMLInputElement>(draft, setDraft);
   const { name, placeholder } = PROVIDERS[provider];
   const saved = keys.filter((k) => k.provider === provider);
   const save = (e: FormEvent) => {
     e.preventDefault();
     const key = draft.trim();
-    if (key) void onChange(() => worker!.call<SavedKey[]>("setKey", provider, key)).then((ok) => ok && setDraft((now) => typedAfter(now, draft)));
+    if (!key) return;
+    const taken = sending();
+    void onChange(() => worker!.call<SavedKey[]>("setKey", provider, key)).then((ok) => ok && taken());
   };
   return (
     <div className="border-b py-1.5">
@@ -80,9 +83,8 @@ function ProviderKeys({ provider, keys, onChange }: { provider: Provider; /** Ev
           spellCheck={false}
           aria-label={saved.length ? `Another ${name} API key` : `${name} API key`}
           placeholder={saved.length ? `Another key (${placeholder})` : placeholder}
-          value={draft}
+          {...field}
           className="h-control flex-1"
-          onChange={(e) => setDraft(e.target.value)}
         />
         <Button type="submit" variant="secondary" disabled={!draft.trim()}>
           {saved.length ? "Add" : "Save"}
