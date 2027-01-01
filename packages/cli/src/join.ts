@@ -1,6 +1,6 @@
 /**
  * Whether a session follows the attached inboxes. With the alto plugin every session does, from its start (autoJoin says
- * "alto"), but one the Board CLI runs (boardCliSession). `joined/<session>.json` in the CLI's own config directory, keyed
+ * "alto"), but one it leaves alone (leftAlone). `joined/<session>.json` in the CLI's own config directory, keyed
  * by the harness's session id, says since when and why: by itself, or by choice (`alto connect`, a registration of its
  * own). A session that said goodbye (`alto leave`) is quiet until it registers again.
  *
@@ -49,15 +49,14 @@ const pluginFile = (session: string) => join(configDir(), "plugins", `${safe(ses
 const altosNamed = (env: NodeJS.ProcessEnv) => !!env.BOARD_AGENT && env.ALTO_AGENT === env.BOARD_AGENT;
 
 /**
- * A session the Board CLI runs, which the Alto CLI leaves alone so no session registers twice or runs two streams: a
- * named agent's that wasn't given to this one (altosNamed; BOARD_AGENT or BOARD_JOIN=on, or a folder a standing agent
- * registered in), and one the Board CLI's `board agent` started (BOARD_LAUNCH without ALTO_LAUNCH, which `alto agent`
- * sets beside it, agent.ts).
+ * A named agent's session that wasn't given to this CLI (altosNamed): one of an agent's own helpers, which acts under its
+ * name (BOARD_AGENT) and must not take its events, or a session in a folder a standing agent registered in. It is left
+ * alone, so no agent registers twice or hears through two streams.
  */
-export const boardCliSession = (env: NodeJS.ProcessEnv, cwd: string) => !altosNamed(env) && (!!env.BOARD_AGENT || env.BOARD_JOIN === "on" || (!!env.BOARD_LAUNCH && env.ALTO_LAUNCH !== "1") || !!namedFor(cwd));
+export const leftAlone = (env: NodeJS.ProcessEnv, cwd: string) => !altosNamed(env) && (!!env.BOARD_AGENT || !!namedFor(cwd));
 
-/** Whether a session joins by itself, with no `alto connect`: every one, but a Board CLI session's. */
-export const autoJoin = (env: NodeJS.ProcessEnv, cwd: string): "alto" | undefined => (boardCliSession(env, cwd) ? undefined : "alto");
+/** Whether a session joins by itself, with no `alto connect`: every one, but one left alone. */
+export const autoJoin = (env: NodeJS.ProcessEnv, cwd: string): "alto" | undefined => (leftAlone(env, cwd) ? undefined : "alto");
 
 /** Why a session joined: by choice (`alto inbox connect`, the skill, a register command of its own), or autoJoin's reason. */
 type JoinedBy = "choice" | NonNullable<ReturnType<typeof autoJoin>>;
@@ -71,11 +70,11 @@ export function markJoined(session: string, by: JoinedBy): void {
 export const dropJoined = (session: string) => rmSync(joinedFile(session), { force: true });
 
 /**
- * Whether the session is on the inbox, and why: it joined by choice, or by itself (undefined: a Board CLI session's,
+ * Whether the session is on the inbox, and why: it joined by choice, or by itself (undefined: it is left alone,
  * asked at each hook). `here`: where the session is now; its folder is the one it started in (startedIn).
  */
 export function joinedOf(session: string, env: NodeJS.ProcessEnv, here: string): "joined" | "alto" | undefined {
-  if (boardCliSession(env, startedIn(session, here))) return undefined;
+  if (leftAlone(env, startedIn(session, here))) return undefined;
   return readJson<Mark | undefined>(joinedFile(session), undefined)?.by === "choice" ? "joined" : "alto";
 }
 

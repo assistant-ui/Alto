@@ -227,7 +227,7 @@ export async function runAntigravity(options: AntigravityOptions): Promise<numbe
   const extra = options.extra ?? [];
   // Each conversation it starts joins by itself (join.ts autoJoin) and keeps this launch's id, for its goodbye.
   const launch = randomUUID();
-  const childEnv = { ...env, BOARD_LAUNCH: launch, ALTO_LAUNCH: "1", BOARD_CWD: cwd };
+  const childEnv = { ...env, BOARD_LAUNCH: launch, BOARD_CWD: cwd };
   let child: ChildProcess;
   const ignoreSigint = () => {};
   if (options.headless) {

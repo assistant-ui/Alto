@@ -456,7 +456,7 @@ export async function runAgent(rest: string[], io: Out, options: AgentOptions): 
   const began = Date.now();
   return new Promise((resolve) => {
     let settled = false;
-    const child = spawn(launch.bin, launch.args, { stdio: "inherit", env: { ...env, ...launch.env, BOARD_LAUNCH: id, ALTO_LAUNCH: "1", ...(status && { INBOX_CHANNEL_STATUS: status }) } });
+    const child = spawn(launch.bin, launch.args, { stdio: "inherit", env: { ...env, ...launch.env, BOARD_LAUNCH: id, ...(status && { INBOX_CHANNEL_STATUS: status }) } });
     const keep = () => {};
     const pass = (signal: NodeJS.Signals) => child.kill(signal);
     process.on("SIGINT", keep).on("SIGTERM", pass).on("SIGHUP", pass);
