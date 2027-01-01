@@ -48,11 +48,12 @@ export function usePainted(worker: LiveWorker, picture: Given | null | undefined
 
   const asked = `${strokes.map((one) => one.id).join()}|${JSON.stringify(cut)}`;
   useEffect(() => {
-    if (!painter) return;
+    // Until another picture is here, what was done to it isn't painted on the one before.
+    if (!painter || painter.id !== id) return;
     let gone = false;
     setWorking(true);
     const late = setTimeout(() => setSlow(true), 300);
-    const { id, with: made } = painter;
+    const { with: made } = painter;
     last.current = made
       .paint(strokes, cut)
       .then((painted) => void (!gone && painted && show({ id, painted, strokes, full: made.full })))
@@ -68,9 +69,10 @@ export function usePainted(worker: LiveWorker, picture: Given | null | undefined
       });
     return () => {
       gone = true;
+      made.stop();
       clearTimeout(late);
     };
-  }, [painter, asked]);
+  }, [painter, id, asked]);
 
   const whole = async (): Promise<Shown> => {
     for (let asked; asked !== last.current; ) await (asked = last.current);

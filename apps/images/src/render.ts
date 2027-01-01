@@ -56,6 +56,11 @@ export class Painter {
     return next;
   }
 
+  /** What it was asked for isn't wanted any more: the worker is free for what is. */
+  stop() {
+    this.#asked++;
+  }
+
   async #paint(strokes: readonly Stroke[], cut: Cut | null, wanted: () => boolean): Promise<Painted | undefined> {
     const filled = await this.#fill(strokes.filter((one) => one.kind === "fill"), wanted);
     if (!filled) return undefined;
