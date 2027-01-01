@@ -18,9 +18,7 @@ Remote images appear as links with the image's title, so opening the document
 doesn't request the image from its host.
 An autolink such as `<https://example.org/?a=1&amp;b=2>` keeps the address as written.
 
-Long lines in code blocks scroll sideways on screen and wrap on paper.
-Markdown measures the extra lines at the full column width so Alto can print
-the rest of the document. The column fits on A4 with 1 cm margins.
+Long lines of code and wide tables scroll sideways on screen and wrap on paper.
 
 Install: `https://appos.assistant-ui.workers.dev/?install=/apps/markdown/markdown.wbn`.
 Release: `pnpm app publish markdown` has Mint sign the next build and uploads it to the App Store.

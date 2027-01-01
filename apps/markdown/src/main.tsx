@@ -79,7 +79,7 @@ function Markdown() {
   const read = v.started && !editing ? v.worker?.id : undefined;
   useLayoutEffect(() => (read ? keepScroll(read, main.current!) : undefined), [read]);
   return (
-    <div className="relative flex h-dvh flex-col overflow-clip">
+    <div className="flex h-dvh flex-col">
       <MoveNotes moved={moved} />
       <header className="flex min-h-bar shrink-0 items-center gap-1 border-b bg-background px-2 pt-[env(safe-area-inset-top)]">
         <Button variant="ghost" size="sm" title="New document" onClick={() => void newDocument()}>
@@ -173,30 +173,7 @@ function Page({ text }: { text: string }) {
     return { look, job: { now: made === undefined ? undefined : back(made) } };
   }, [text]);
   const { made: html, working: reading } = useWithin(reader, job);
-  const page = useRef<HTMLElement>(null);
-  useLayoutEffect(() => {
-    const doc = page.current;
-    if (!doc) return;
-    const blocks = [...doc.querySelectorAll("pre")];
-    if (!blocks.length) return;
-    // Measure all the blocks together, before the person can scroll them sideways.
-    const height = () => blocks.reduce((sum, block) => sum + block.offsetHeight, 0);
-    const screen = height();
-    doc.classList.add("on-sheet");
-    const extra = height() - screen;
-    doc.classList.remove("on-sheet");
-    if (extra <= 0) return;
-    doc.style.setProperty("--extra-lines", `${extra}px`);
-    return () => void doc.style.removeProperty("--extra-lines");
-  }, [html]);
-  if (html !== undefined)
-    return (
-      <article
-        ref={page}
-        className={cn("doc prose", look)}
-        dangerouslySetInnerHTML={{ __html: html }}
-      />
-    );
+  if (html !== undefined) return <article className={cn("doc prose", look)} dangerouslySetInnerHTML={{ __html: html }} />;
   return (
     <article className={cn("doc prose", look)}>
       {!reading && <p>This is too much to show as a page. This is its text.</p>}

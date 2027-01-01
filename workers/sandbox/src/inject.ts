@@ -9,6 +9,7 @@ import { atLinkClick } from "./link-click.ts";
 import { keepaliveScript } from "./keepalive.ts";
 import { hideWorkerScript } from "./hide-worker.ts";
 import { keepMargins } from "./observer-margins.ts";
+import { paperHeight } from "./paper-height.ts";
 import { eventSourceScript } from "./event-source.ts";
 import { cookiesScript } from "./cookies.ts";
 import type { EmptyMessage } from "../../../packages/protocol/src/empty-reason.ts";
@@ -44,7 +45,7 @@ import { postToShell } from "../../../packages/protocol/src/shell-requests.ts";
  * as this one. That parent is this app's own running page, never a shell, so the agent does nothing there: no logs,
  * no path, no keys, nothing from above. Only the app's top page talks to Alto.
  */
-function altoAgent(parent: string | null, cleanPath: typeof appPath, tokenKey: string, slowSpots: typeof watchSlowSpots, pageReports: typeof watchPageReports, use: typeof watchUse, blank: typeof watchBlank, linkClick: typeof atLinkClick, sendToShell: typeof postToShell, margins: typeof keepMargins) {
+function altoAgent(parent: string | null, cleanPath: typeof appPath, tokenKey: string, slowSpots: typeof watchSlowSpots, pageReports: typeof watchPageReports, use: typeof watchUse, blank: typeof watchBlank, linkClick: typeof atLinkClick, sendToShell: typeof postToShell, margins: typeof keepMargins, onPaper: typeof paperHeight) {
   if (window.parent === window) return;
   try {
     // Throws for a parent on any other origin. Checked before the frame's name, which the parent chooses.
@@ -960,24 +961,31 @@ function altoAgent(parent: string | null, cleanPath: typeof appPath, tokenKey: s
   });
   // The page's height with what scrolls in it, in CSS pixels, for the shell's print styles. Said ahead: a browser can lay
   // the shell out for paper before a page asked at `beforeprint` has answered. Counted: the document, <main>, what holds
-  // it, and a text box in <main> more than half the window high. Measured half a second after the last added or removed
-  // node, input or size change.
+  // it, and a text box in <main> more than half the window high; or <main> on paper (paper-height.ts), where that is
+  // higher. Measured half a second after the last added or removed node, input, size change or font.
   let measuring: ReturnType<typeof setTimeout> | undefined;
   const measured = new WeakSet<Element>();
+  const paper = onPaper();
   const sizes = new ResizeObserver(() => measure());
+  const nodes = new MutationObserver(() => measure());
   const measure = () => {
     clearTimeout(measuring);
     measuring = setTimeout(() => {
       const main = document.querySelector("main");
       const boxes: Element[] = [...(main?.querySelectorAll("textarea") ?? [])].filter((box) => box.clientHeight > innerHeight / 2);
+      // With such a text box the page is an editor, and a copy would take long.
+      const sheet = main && !boxes.length ? paper(main) : 0;
       for (let el: Element | null = main ?? document.documentElement; el; el = el.parentElement) boxes.push(el);
-      post({ type: "alto:page-size", height: innerHeight + Math.max(...boxes.map((el) => el.scrollHeight - el.clientHeight)) });
+      // The copy it measured is no change of the page's.
+      nodes.takeRecords();
+      post({ type: "alto:page-size", height: Math.max(sheet, innerHeight + Math.max(...boxes.map((el) => el.scrollHeight - el.clientHeight))) });
       for (const el of [document.documentElement, document.body, main, ...(main?.children ?? [])])
         if (el && !measured.has(el)) sizes.observe((measured.add(el), el));
     }, 500);
   };
-  new MutationObserver(measure).observe(document, { childList: true, subtree: true });
+  nodes.observe(document, { childList: true, subtree: true });
   for (const type of ["input", "resize"]) window.addEventListener(type, measure, { capture: true, passive: true });
+  document.fonts?.addEventListener("loadingdone", measure);
   measure();
   // The margins of the app's IntersectionObservers, which browsers leave out in a frame (observer-margins.ts). Another
   // site may give this one any size and place, so there they stay out.
@@ -1238,7 +1246,7 @@ function hideFileDialogs() {
  * cookies (cookies.ts).
  */
 export function agentSource(parent: string | null, companion?: string): string {
-  const agent = `(${altoAgent.toString()})(${JSON.stringify(parent)}, (raw) => (${checkAppPath.toString()})(raw, ${JSON.stringify(RESERVED_PREFIX)}), ${JSON.stringify(FRAME_TOKEN_KEY)}, ${watchSlowSpots.toString()}, ${watchPageReports.toString()}, ${watchUse.toString()}, ${watchBlank.toString()}, ${atLinkClick.toString()}, ${postToShell.toString()}, ${keepMargins.toString()});`;
+  const agent = `(${altoAgent.toString()})(${JSON.stringify(parent)}, (raw) => (${checkAppPath.toString()})(raw, ${JSON.stringify(RESERVED_PREFIX)}), ${JSON.stringify(FRAME_TOKEN_KEY)}, ${watchSlowSpots.toString()}, ${watchPageReports.toString()}, ${watchUse.toString()}, ${watchBlank.toString()}, ${atLinkClick.toString()}, ${postToShell.toString()}, ${keepMargins.toString()}, ${paperHeight.toString()});`;
   // After the agent, which throws on a page it stops: that page answers nobody.
   const responder = companion ? `(${companionResponder.toString()})(${JSON.stringify(companion)}, ${JSON.stringify(COMPANION_PATH)});` : "";
   return keepaliveScript() + hideWorkerScript() + `(${hideFileDialogs.toString()})();` + eventSourceScript() + cookiesScript() + agent + downloadsScript() + responder;

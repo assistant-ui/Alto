@@ -51,17 +51,11 @@ export default function Text({ reader, name, onReady, onFail }: ViewerProps) {
   useLayoutEffect(() => (text === undefined ? undefined : keepScroll(reader.original.id, scroller.current!)), [reader, text === undefined]);
   const reading = !!Document && view === "read";
   return (
-    <div className="text">
+    <>
       <main ref={scroller} className="text-scroll" data-wrap={wrap || reading || undefined}>
         {text !== undefined && (Document && reading ? <Document text={text} /> : <Code bare code={text} language={size <= COLORED ? language : ""} title={name} />)}
         {size > MOST && <p className="quiet">This is its first 2 MB. Download it for the rest.</p>}
       </main>
-      {/* Out of sight: as high as the code is on paper, for the height Alto prints (text.css). */}
-      {text !== undefined && !reading && (
-        <div className="code-block is-bare on-sheet" aria-hidden>
-          <pre>{text}</pre>
-        </div>
-      )}
       {text !== undefined && (
         <Tools label="Text">
           {Document && (
@@ -87,6 +81,6 @@ export default function Text({ reader, name, onReady, onFail }: ViewerProps) {
           <CopyButton text={text} label={size > MOST ? "Copy the first 2 MB" : "Copy all"} />
         </Tools>
       )}
-    </div>
+    </>
   );
 }
