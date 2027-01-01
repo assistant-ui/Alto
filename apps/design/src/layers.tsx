@@ -16,7 +16,8 @@ type PagesProps = {
 };
 
 function Pages({ pageScroll, pages, page, revision, manage, choose }: PagesProps) {
-  const [draft, setDraft] = useState<{ id: string; type: "create" | "rename"; name: string }>();
+  /** `was`: the name Rename opened with. Left as it was, there is nothing to send: someone else's new name stays. */
+  const [draft, setDraft] = useState<{ id: string; type: "create" | "rename"; name: string; was?: string }>();
   /** The page Delete asks about, and the file as it was seen then: what somebody else adds meanwhile doesn't go with it. */
   const [removing, remove] = useState<{ page: Sheet; revision: number }>();
   const [saving, save] = useState(false);
@@ -55,7 +56,7 @@ function Pages({ pageScroll, pages, page, revision, manage, choose }: PagesProps
           <Icon name={File01Icon} /><span>{p.name}</span>
         </button>
         {manage && <Menu label={"Options for " + p.name} trigger={<IconButton icon={MoreHorizontalIcon} label={"Options for " + p.name} />}>
-          <Item onSelect={() => setDraft({ id: p.id, type: "rename", name: p.name })}>Rename page…</Item>
+          <Item onSelect={() => setDraft({ id: p.id, type: "rename", name: p.name, was: p.name })}>Rename page…</Item>
           <Item onSelect={() => void manage(p.id, { type: "create", name: cut(p.name, 95) + " copy", copy: true })}>Duplicate page</Item>
           {!!i && <Item onSelect={() => void manage(p.id, { type: "reorder", index: i - 1 })}>Move up</Item>}
           {i < pages.length - 1 && <Item onSelect={() => void manage(p.id, { type: "reorder", index: i + 1 })}>Move down</Item>}
@@ -67,6 +68,7 @@ function Pages({ pageScroll, pages, page, revision, manage, choose }: PagesProps
       <form className="design-form" onSubmit={async (e) => {
         e.preventDefault();
         if (saving || !draft.name.trim()) return;
+        if (draft.name.trim() === draft.was) return setDraft(undefined);
         const form = e.currentTarget;
         save(true);
         if (await manage(draft.id, { type: draft.type, name: draft.name })) {
