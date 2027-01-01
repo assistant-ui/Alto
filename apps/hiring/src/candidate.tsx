@@ -205,6 +205,12 @@ export function CandidatePage({ c, state, worker, commands, undo, say, onBack, o
                           {c.summary ? "Screen again" : `Ask ${agent} to screen`}
                         </DropdownMenuItem>
                       )}
+                      {!settings.approve && s.place === "screening" && !s.press && !c.interview && !c.inviteAskedAt && (
+                        <DropdownMenuItem onSelect={() => void decide(c, "next")} data-hiring-invite-anyway>
+                          <Send />
+                          Invite
+                        </DropdownMenuItem>
+                      )}
                       {!settings.approve && s.press !== "screened" && s.press !== "called" && !c.rejection && OPEN_STAGES.includes(c.stage) && (
                         <DropdownMenuItem onSelect={() => void decide(c, "no")} data-hiring-reject>
                           <X />
