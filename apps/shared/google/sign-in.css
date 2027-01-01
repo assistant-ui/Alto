@@ -24,6 +24,9 @@
 .google-setup .card {
   padding: 16px;
 }
+.google-setup .card + .card {
+  margin-top: 12px;
+}
 .google-setup h2 {
   font: 500 14px/20px var(--font);
 }

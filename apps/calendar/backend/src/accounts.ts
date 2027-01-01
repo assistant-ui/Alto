@@ -58,13 +58,18 @@ export class Accounts {
     return to;
   }
 
-  /** `ended`, the sign-in of `address`, is signed in again, under `name`: that one in its place among the accounts. */
-  #renew(ended: string, name: string, address: string) {
-    const rows = this.#rows();
+  /** `address` is signed in under `name`, and `ended` are sign-ins of it that are over: those go, and `name` stands where the first of them all did. */
+  #renew(ended: string[], name: string, address: string) {
+    const its = this.#rows().flatMap((row) => (row.address === address ? [row.name] : []));
     // Disconnected meanwhile.
-    if (![ended, name].every((n) => rows.some((row) => row.name === n && row.address === address))) return;
-    this.#sql.exec("DELETE FROM accounts WHERE name = ?", name);
-    this.#sql.exec("UPDATE accounts SET name = ? WHERE name = ?", name, ended);
+    if (!its.includes(name)) return;
+    const over = its.filter((n) => ended.includes(n));
+    const [first] = its;
+    for (const n of over) if (n !== first) this.#sql.exec("DELETE FROM accounts WHERE name = ?", n);
+    if (first !== undefined && over.includes(first)) {
+      this.#sql.exec("DELETE FROM accounts WHERE name = ?", name);
+      this.#sql.exec("UPDATE accounts SET name = ? WHERE name = ?", name, first);
+    }
     this.#sql.exec("INSERT OR IGNORE INTO accounts (name) VALUES ('')");
   }
 
@@ -127,7 +132,7 @@ export class Accounts {
     for (const account of accounts.values()) {
       if (isUnread(account)) continue;
       const [name = ""] = account.names;
-      for (const over of account.names.filter((n) => ended.includes(n))) this.#renew(over, name, account.address);
+      if (account.names.some((n) => ended.includes(n))) this.#renew(ended, name, account.address);
       account.names = account.names.filter((n) => !ended.includes(n));
     }
     const failed = now.find((n) => "e" in n);

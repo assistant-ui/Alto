@@ -132,13 +132,6 @@ export function CalendarView({ worker, accounts, onAccount }: { worker: LiveWork
   const [asking, setAsking] = useState<{ address?: string }>();
   useAllowed(worker, accounts, (good, text, detail) => changes.say({ [good ? "good" : "problem"]: true, text, detail }));
 
-  const signIn = (address: string) =>
-    void signInAgain(worker, address).then(
-      // Google's client is gone: the accounts page asks for it.
-      (can) => can || onAccount(),
-      (e) => (e instanceof CloudError && e.code === "declined") || changes.say({ problem: true, text: "Couldn’t sign in to Google", detail: errorText(e) }),
-    );
-
   const [writing, setWriting] = useState<Writing>();
   /** Where what is written is drawn on the grid. */
   const [draft, setDraft] = useState<Draft>();
@@ -148,6 +141,15 @@ export function CalendarView({ worker, accounts, onAccount }: { worker: LiveWork
   /** What waits for the person to give up what they typed. */
   const [leaving, setLeaving] = useState<() => void>();
   const leave = (then: () => void) => void (busy || (writing && dirty.current ? setLeaving(() => then) : then()));
+  const signIn = (address: string) =>
+    leave(
+      () =>
+        void signInAgain(worker, address).then(
+          // Google's client is gone: the accounts page asks for it.
+          (can) => can || onAccount(),
+          (e) => (e instanceof CloudError && e.code === "declined") || changes.say({ problem: true, text: "Couldn’t sign in to Google", detail: errorText(e) }),
+        ),
+    );
   const stopWriting = () => {
     setLeaving(undefined);
     setWriting(undefined);

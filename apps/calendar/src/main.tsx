@@ -21,5 +21,6 @@ void openGoogleApp<{ accounts: SignedIn[]; waiting?: string }>({
     add: async (worker) => (await callDirect<{ name: string }>(worker, "addAccount")).name,
     forget: (worker, names) => callDirect(worker, "forgetAccount", names),
   },
-  content: (worker, { accounts }, onSettings) => accounts.some((a) => !a.ended) ? <CalendarView worker={worker} accounts={accounts} onAccount={onSettings} /> : null,
+  // Once it is there it stays, whatever ends: somebody may be writing in it. It says so itself.
+  content: (worker, { accounts }, onSettings, shown) => accounts.some((a) => shown || !a.ended) ? <CalendarView worker={worker} accounts={accounts} onAccount={onSettings} /> : null,
 }).then((app) => createRoot(document.getElementById("root")!).render(app));
