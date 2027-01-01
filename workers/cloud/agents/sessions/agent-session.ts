@@ -296,10 +296,12 @@ export class AgentSession extends DurableObject<Env> {
     let step = "stop";
     try {
       if (!(await this.#stop())) throw new Error("Its agent isn't stopped yet.");
+      const placed: { host: string } | null = await this.ctx.exports.AgentTrace.getByName(id).placement(owner);
+      // What its host's object still has of it, such as why it didn't go on once.
+      if (placed && HOST_ID.test(placed.host)) await this.ctx.exports.AgentbaseHost.getByName(placed.host).stop(owner, id);
       step = "hide";
       // One that runs out of Trash by itself hides nothing: nobody pressed, and its conversation may have gone on since.
-      const placed: { host: string } | null = this.ctx.storage.kv.get("pressed") ? await this.ctx.exports.AgentTrace.getByName(id).placement(owner) : null;
-      if (placed && HOST_ID.test(placed.host)) await this.ctx.exports.AgentbaseHost.getByName(placed.host).hideSession(owner, id, this.ctx.storage.kv.get("hide"));
+      if (placed && HOST_ID.test(placed.host) && this.ctx.storage.kv.get("pressed")) await this.ctx.exports.AgentbaseHost.getByName(placed.host).hideSession(owner, id, this.ctx.storage.kv.get("hide"));
       step = "trace";
       await this.ctx.exports.AgentTrace.getByName(id).forget(owner);
       step = "list";

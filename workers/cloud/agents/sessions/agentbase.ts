@@ -204,7 +204,7 @@ export interface HostSession {
   private?: true;
   /** It went on in this session after an end, by the signed resume with this nonce. */
   resumed?: string;
-  /** That didn't start (`error`): the session is back in Trash, and another may be asked for. */
+  /** That didn't start (`error`): the session is back in Trash, and another may be asked for. It goes from here at the host's next hello, or as the session is deleted. */
   failed?: true;
   at: number;
 }
@@ -611,7 +611,8 @@ export class AgentbaseHost extends DurableObject<Env> {
   #noteEnded(s: HostSession | undefined) {
     if (!isConversation(s?.conversation)) return;
     if (this.#isApart(s!)) this.#kv.put(`private:${s!.conversation!}`, true);
-    const ended = this.#kv.get<Record<string, { conversation: string; at: number }>>("ended") ?? {};
+    // The newest last, also one that had ended before.
+    const { [s!.id]: _, ...ended } = this.#kv.get<Record<string, { conversation: string; at: number }>>("ended") ?? {};
     const kept = Object.entries({ ...ended, [s!.id]: { conversation: s!.conversation!, at: Date.now() } }).filter(([, e]) => e.at > Date.now() - ENDED_KEPT_MS);
     this.#kv.put("ended", Object.fromEntries(kept.slice(-ENDED_KEPT)));
     // It was taken out of Chat while its agent ran.
@@ -1021,6 +1022,8 @@ export class AgentbaseHost extends DurableObject<Env> {
       // What waits comes after this, each question anew.
       this.#kv.delete("questions");
       if (approvers) for (const a of this.#kv.get<ApproverKey[]>("approvers") ?? []) this.#send(ws, { t: "approver", ...a });
+      // Whoever asked for it has read why by now. Its stop waits until the host says that it ended.
+      for (const s of Object.values(this.#sessions())) if (s.failed) this.stop(this.#host()!.owner, s.id);
       if (Array.isArray(m.sessions)) for (const s of m.sessions.slice(0, MAX_SESSIONS)) this.#state(s as Record<string, unknown>);
       if (added) for (const d of this.#devices()) this.#send(ws, { t: "device", ...d });
       // What the host may have missed: each in order, on this socket.
@@ -1034,7 +1037,6 @@ export class AgentbaseHost extends DurableObject<Env> {
       }
       // One that waits is asked about again: it may have become too old meanwhile.
       for (const id of Object.keys(this.#sessions())) {
-        if (this.#sessions()[id]!.failed) this.#send(ws, { t: "session.stop", id });
         this.#commandAll(ws, id);
         if (this.#kv.get(`leave:${id}`)) this.#send(ws, { t: "session.unplace", id });
         this.#keepApart(id);
