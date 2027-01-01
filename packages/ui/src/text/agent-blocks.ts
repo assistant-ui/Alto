@@ -9,13 +9,13 @@ const recordOf = (value: unknown): Record<string, unknown> => (typeof value === 
 
 /**
  * The blocks an agent's `edit` would write over or remove without having read them as they are. One that is there already
- * as it is sent, whole, is its own call, sent again. `edit` is what was made of what it `sent`.
+ * as it is sent, whole, is its own call, sent again. `edit` is what was made of what it `sent`. `shown`: a block as it reads it.
  */
 export function unreadBlocks<B extends { id: string }>(
   blocks: Readonly<Record<string, B>>,
   edit: { put?: readonly B[]; remove?: readonly string[] },
   sent: Sent,
-  of: { revOf(block: B): string; says(block: B): string },
+  of: { revOf(block: B): string; says(block: B): string; shown?(block: B): object },
 ): Unread[] {
   const named = { ...recordOf(sent?.revs) };
   for (const b of Array.isArray(sent?.put) ? sent.put : []) {
@@ -29,7 +29,7 @@ export function unreadBlocks<B extends { id: string }>(
     // It was there as the agent read it: put there now, what somebody has deleted would be back.
     if (!there) return to.has(id) && !gone.has(id) && named[id] !== undefined ? [{ what: `Block ${id}`, named: named[id], text: "", gone: true }] : [];
     const now = of.revOf(there);
-    return !of.says(there) || now === named[id] || (!gone.has(id) && now === to.get(id)) ? [] : [{ what: `Block ${id}`, named: named[id], now, text: JSON.stringify(there) }];
+    return !of.says(there) || now === named[id] || (!gone.has(id) && now === to.get(id)) ? [] : [{ what: `Block ${id}`, named: named[id], now, text: JSON.stringify(of.shown?.(there) ?? there) }];
   });
 }
 

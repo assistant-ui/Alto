@@ -2,11 +2,12 @@
 // file has them. A document is a title and blocks in an order. Every change is an Edit, which names
 // blocks by id: two people's edits to different blocks both stay, and so do their edits to different words of one block.
 // Where both changed the same words, both versions stand, one below the other, or in a table side by side in their cell (alto-ui/lay-blocks).
-import { bothCells, eitherWay, layBlocks, overfills, type Blocks } from "alto-ui/lay-blocks";
+import { eitherWay, layBlocks, overfills, type Blocks } from "alto-ui/lay-blocks";
 import { markOf } from "alto-ui/as-seen";
 import { layLine } from "alto-ui/lay";
 import { isOneLine } from "alto-ui/one-line";
 import { rebase } from "alto-ui/rebase";
+import { idsFor, laidTables, tableOf, withIds as tableWithIds, withIdsIn, withIdsOn as tablesOn, type Table, type TableIds } from "alto-ui/tables";
 
 export const TYPES = ["paragraph", "h1", "h2", "h3", "check", "bullet", "numbered", "quote", "callout", "code", "divider", "table"] as const;
 export const MARKS = ["bold", "italic", "underline", "strike", "code"] as const;
@@ -21,6 +22,8 @@ export type Block = {
   checked?: boolean;
   /** A table's cells, row by row. */
   rows?: string[][];
+  /** An id for each of a table's rows and columns, which two people's changes are laid together by (alto-ui/tables). Every table in the file and on a page has them (withIds, readEdit); what an agent sends and reads doesn't. */
+  ids?: TableIds;
   /** Marks on the whole block. */
   marks?: (typeof MARKS)[number][];
 };
@@ -70,13 +73,26 @@ function block(input: unknown): Block {
     const rows = b.rows;
     const fits = (row: unknown) => Array.isArray(row) && row.length <= MAX.columns && row.every((cell) => typeof cell === "string" && cell.length <= MAX.cell);
     if (!Array.isArray(rows) || rows.length > MAX.rows || !rows.every(fits)) throw new Error(`A table is at most ${MAX.rows} rows of ${MAX.columns} cells, ${MAX.cell} characters each.`);
-    return { id: id(b.id), type, rows: (rows as string[][]).map((row) => [...row]) };
+    const ids = idsFor(rows as string[][], b.ids);
+    return { id: id(b.id), type, rows: (rows as string[][]).map((row) => [...row]), ...(ids && { ids }) };
   }
   const text = b.text ?? "";
   if (typeof text !== "string" || text.length > MAX.text) throw new Error(`A block holds at most ${MAX.text} characters.`);
   const marks = MARKS.filter((mark) => Array.isArray(b.marks) && b.marks.includes(mark));
   return { id: id(b.id), type, text, ...(type === "check" && b.checked === true && { checked: true }), ...(marks.length && { marks }) };
 }
+
+const rowsOf = (b: Block) => b.rows;
+const tableIn = ({ rows, ids }: Block, from?: Table): Table => tableOf(rows!, ids, from);
+/** A block as a file holds it: a table kept or made without ids has some now (alto-ui/tables). */
+export const withIds = (b: Block): Block => tableWithIds(b, rowsOf);
+/** A page's blocks from its file (alto-ui/tables). */
+export const withIdsOn = (doc: Doc, last: Map<string, Block>): Doc => {
+  const blocks = tablesOn(doc.blocks, last, rowsOf);
+  return blocks === doc.blocks ? doc : { ...doc, blocks };
+};
+/** A block as an agent reads it. */
+export const withoutIds = ({ ids: _, ...b }: Block): Block => b;
 
 /**
  * An Edit read from what a caller sent, for the document it is about to change: only what a document holds, within
@@ -97,7 +113,6 @@ export function readEdit(input: unknown, doc: Doc): Edit {
     return { id: id(which), after: after === null || after === undefined ? null : id(after) };
   });
   const remove = list(e.remove, "remove").map(id);
-  if (put.length) edit.put = put;
   if (place.length) edit.place = place;
   if (remove.length) edit.remove = remove;
   // Only compared with, never kept: one that is no block is as good as none.
@@ -109,7 +124,9 @@ export function readEdit(input: unknown, doc: Doc): Edit {
       return [];
     }
   });
-  if (from.length) edit.from = from;
+  const given = withIdsIn(put, from, doc.blocks, rowsOf);
+  if (put.length) edit.put = given.put;
+  if (from.length) edit.from = given.from;
   const over = overfills(doc, edit, BLOCKS, chars, MAX.chars);
   if (over) throw new Error(over === "blocks" ? `A document holds at most ${MAX.blocks} blocks.` : `A document holds at most ${MAX.chars.toLocaleString("en-US")} characters. Start another document for the rest.`);
   return edit;
@@ -118,10 +135,10 @@ export function readEdit(input: unknown, doc: Doc): Edit {
 /** What an agent names a block by: another once anything in it is (alto-ui/agent-blocks). */
 export const revOf = (b: Block): string => {
   try {
-    return markOf(block(b));
+    return markOf(withoutIds(block(b)));
   } catch {
     // Kept from before a rule it breaks: as it is. It can be read, and replaced.
-    return markOf(b);
+    return markOf(withoutIds(b));
   }
 };
 
@@ -137,8 +154,10 @@ export const BLOCKS: Blocks<Block> = {
   both(from, mine, now) {
     const more = eitherWay(from, mine, now);
     if (mine.rows || now.rows) {
-      const rows = from.rows && mine.rows && now.rows && bothCells(from.rows, mine.rows, now.rows);
-      return rows && rows.length <= MAX.rows && rows.every((row) => row.length <= MAX.columns && row.every((cell) => cell.length <= MAX.cell)) ? { ...more, rows } : undefined;
+      if (!from.rows || !mine.rows || !now.rows) return undefined;
+      const was = tableIn(from);
+      const { rows, ids } = laidTables(was, tableIn(mine, was), tableIn(now, was)).table;
+      return rows.length <= MAX.rows && rows.every((row) => row.length <= MAX.columns && row.every((cell) => cell.length <= MAX.cell)) ? { ...more, rows, ids } : undefined;
     }
     if (mine.type !== now.type && (mine.type === "divider" || now.type === "divider")) return undefined;
     const laid = rebase(from.text ?? "", mine.text ?? "", now.text ?? "");

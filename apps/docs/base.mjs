@@ -202,7 +202,9 @@ ${`${ROW}                    {menu}\n${ROW_END}`.replace(/^ {14}/gm, "")}});
     ["() => move(index, -1)", "() => latest.current.move(index, -1)"],
     ["index < blocks.length - 1 ? () => move(index, 1) : undefined", "last ? undefined : () => latest.current.move(index, 1)"],
     ["onDelete={() => remove(index)}", "onDelete={() => latest.current.remove(index)}"],
-    ["=> update(block.id, { rows })}", "=> latest.current.update(block.id, { rows })}"],
+    ["onChange={(rows) => update(block.id, { rows })}", "ids={block.ids} onChange={(rows, ids) => latest.current.update(block.id, { rows, ids })}"],
+    ["  rows?: string[][];\n", "  rows?: string[][];\n  /** An id for each of its rows and columns. */\n  ids?: TableIds;\n"],
+    ["import { commitFirst, composing, escapes } from 'alto-ui/keys';\n", "import { commitFirst, composing, escapes } from 'alto-ui/keys';\nimport type { TableIds } from 'alto-ui/tables';\n"],
     ["=> update(block.id, { checked:", "=> latest.current.update(block.id, { checked:"],
     // A block that Undo or Redo brings back is another element: its name lets its typing's Undo go on there.
     ["      as={TAGS[block.type as keyof typeof TAGS]}\n", "      as={TAGS[block.type as keyof typeof TAGS]}\n      name={block.id}\n"],
@@ -223,32 +225,25 @@ ${`${ROW}                    {menu}\n${ROW_END}`.replace(/^ {14}/gm, "")}});
 `,
 `import { useLayoutEffect, useRef, useState } from 'react';
 import { carried } from 'alto-ui/lay';
-import { movedCell } from 'alto-ui/lay-blocks';
-import { actedRows, useTableIds, type TableIds } from 'alto-ui/table-ids';
+import { acted, cellIn, tableOf, type TableIds } from 'alto-ui/tables';
 `,
     ],
     [
 `  const run = (action: DocTableAction, index: number) => setRows(applyDocTableAction(rows, action, index));
 `,
-`  /* Each row and column has an id for as long as it is there, so a cell keeps its element, and with it its Undo, wherever it goes. */
-  const { ids, local } = useTableIds(rows, known.get(id));
-  known.set(id, ids);
-  const run = (action: DocTableAction, index: number) => {
-    setRows(actedRows(ids, (grid) => applyDocTableAction(grid, action, index)));
-  };
+`  const run = (action: DocTableAction, index: number) => setTable(acted(table, (cells) => applyDocTableAction(cells, action, index)));
   /* A menu is its row's or column's, whatever its number is now. It closes with the one somebody else took out. */
-  if (menu !== null && !ids.now.rows.includes(menu) && !ids.now.columns.includes(menu)) setMenu(null);
+  if (menu !== null && !now.rows.includes(menu) && !now.columns.includes(menu)) setMenu(null);
 
   /* Someone else put in, took out or moved a row or a column: the keyboard goes along with the cell it is in. Looked at before this draw. */
   const root = useRef<HTMLDivElement>(null);
-  const drawn = useRef(rows);
+  const drawn = useRef(now);
   const held = heldCell(root.current);
   useLayoutEffect(() => {
     const was = drawn.current;
-    drawn.current = rows;
-    /* A menu action and its Undo keep the focused element. Text alone cannot tell identical cells apart. */
-    if (!held || local || JSON.stringify(was) === JSON.stringify(rows)) return;
-    const to = movedCell(was, rows, held);
+    drawn.current = now;
+    if (!held) return;
+    const to = cellIn(was, now, held);
     const cell = to && cellAt(root.current, to);
     if (cell && cell === document.activeElement) return;
     /* Taken out itself: the cell in its place is another one, and nothing is typed into that unasked. */
@@ -259,30 +254,41 @@ import { actedRows, useTableIds, type TableIds } from 'alto-ui/table-ids';
 `,
     ],
     // A menu is kept by its row's or column's id: by number, Delete would take out whichever has that number by then.
-    ["const [menu, setMenu] = useState<string | null>(null);", "const [menu, setMenu] = useState<number | null>(null);"],
-    ["const id = `${axis}-${index}`;", "const id = (axis === 'row' ? ids.now.rows : ids.now.columns)[index]!;"],
-    ['<tr key={r} className="os-doc-table-row">', '<tr key={ids.now.rows[r]} className="os-doc-table-row">'],
+    ["const [menu, setMenu] = useState<string | null>(null);", "const [menu, setMenu] = useState<string | null>(null);"],
+    ["const id = `${axis}-${index}`;", "const id = (axis === 'row' ? now.rows : now.columns)[index]!;"],
+    ['<tr key={r} className="os-doc-table-row">', '<tr key={now.rows[r]} className="os-doc-table-row">'],
     // Changing td to th when the first row goes would unmount the surviving cells and lose their typing history.
     ["const Cell = header && r === 0 ? 'th' : 'td';", "const heading = header && r === 0;"],
     [
       `<Cell key={c} scope={Cell === 'th' ? 'col' : undefined} className={cx('os-doc-table-cell', Cell === 'th' && 'is-header')}`,
-      `<td key={ids.now.columns[c]} role={heading ? 'columnheader' : undefined} className={cx('os-doc-table-cell', heading && 'is-header')}`,
+      `<td key={now.columns[c]} role={heading ? 'columnheader' : undefined} className={cx('os-doc-table-cell', heading && 'is-header')}`,
     ],
     ["</Cell>", "</td>"],
-    // A table that Undo or Redo brings back goes on with its ids, so its cells keep their names, and with them their Undo.
+    // Its ids are the file's (alto-ui/tables).
     [
 `export interface DocTableProps {
 `,
-`/** The ids of every table drawn so far, by its id: one that Undo or Redo brings back goes on with them. */
-const known = new Map<string, TableIds>();
-
-export interface DocTableProps {
+`export interface DocTableProps {
   /** Names it among the page's tables. */
   id: string;
+  /** An id for each row and column, by which a cell keeps its element, and with it its Undo, wherever it goes. */
+  ids?: TableIds;
 `,
     ],
-    ["DocTable({ value, defaultValue", "DocTable({ id, value, defaultValue"],
-    ['<DocEditable className="os-doc-table-text"', '<DocEditable name={`$${ids.now.rows[r]} ${ids.now.columns[c]}`} className="os-doc-table-text"'],
+    ["onChange?: (rows: string[][]) => void;", "onChange?: (rows: string[][], ids: TableIds) => void;"],
+    ["DocTable({ value, defaultValue", "DocTable({ id, value, ids, defaultValue"],
+    [
+`  const [raw, setRows] = useControlled(value, defaultValue, onChange);
+  const rows = normalizeDocRows(raw);
+`,
+`  const [raw, setTable] = useControlled<{ rows: string[][]; ids?: TableIds }>(value && { rows: value, ids }, { rows: defaultValue }, (to) => onChange?.(to.rows, to.ids!));
+  const table = tableOf(normalizeDocRows(raw.rows), raw.ids);
+  const { rows, ids: now } = table;
+`,
+    ],
+    ["setRows(rows.map((row, i)", "setTable({ ids: now, rows: rows.map((row, i)"],
+    ["(j === c ? text : cell)) : row)));", "(j === c ? text : cell)) : row)) });"],
+    ['<DocEditable className="os-doc-table-text"', '<DocEditable name={`$${id} ${now.rows[r]} ${now.columns[c]}`} className="os-doc-table-text"'],
     [
 `<div className={cx('os-doc-table', readOnly && 'is-readonly', className)} onPointerLeave`,
 `<div ref={root} className={cx('os-doc-table', readOnly && 'is-readonly', className)} onPointerLeave`,

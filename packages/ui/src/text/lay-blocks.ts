@@ -2,9 +2,10 @@
 // laid over the block as it is now. What each of them wrote stays. Where both changed the same words, both versions
 // stand, one below the other: what becomes of those is decided here alone (layBlocks' `beside`). The file and every page
 // on it run the same edits through this, so they come to the same document.
-import { beganTwice, carried, standsAt } from "./lay";
+import { beganTwice, carried } from "./lay";
 import { hunksOf } from "./line-hunks";
 import { rebase, stretch } from "./rebase";
+import { laidCell } from "./tables";
 
 /** What a document says of its blocks. */
 export interface Blocks<B extends { id: string }> {
@@ -133,18 +134,6 @@ function laidLines(was: string[][], sides: [Side, Side]): Line[] {
     all.splice(next++, 0, line(o, i, from));
   }
   return all.length ? all : [{ was: -1, at: [-1, -1] }];
-}
-/** What a cell says where two wrote in it, `mine` and `there`, each changed from `was`. `clash`: both changed the same words, and both versions stand in it. */
-function laidCell(was: string, mine: string, there: string): { text: string; clash?: true } {
-  // Two who began in one empty cell wrote two things: a space keeps them apart, the one who writes now first, so the caret stays with its words. The spaces they typed stay: the next key is changed from the words as they are.
-  if (beganTwice(was, mine, there, true)) return { text: `${mine} ${there}` };
-  if (mine === was || mine === there) return { text: there };
-  if (there === was) return { text: mine };
-  // Its words stand there whole, beside another's: which of two alike they are ("A A") makes no difference.
-  const at = standsAt(was, there, true);
-  if (at >= 0) return { text: there.slice(0, at) + mine + there.slice(at + was.length) };
-  const laid = rebase(was, mine, there);
-  return laid.lost ? { text: [mine, there].filter((words) => words.trim()).join(" "), clash: true } : { text: laid.text };
 }
 const squared = (rows: string[][]) => {
   const wide = Math.max(0, ...rows.map((row) => row.length));

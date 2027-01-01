@@ -1,8 +1,8 @@
 import { MARKS, type Block, type Doc, type Edit } from "../shared/doc";
 import { gapAfter, gapOf } from "alto-ui/gap";
-import { restores, type Restore } from "alto-ui/table-ids";
+import { laidTables, sameIds, tableOf, type Table } from "alto-ui/tables";
 
-export type Step = { list: Block[] } | { block: Block; before: string[] } | { id: string; restore: Restore } | { was: Block; is: Block; line?: string } | { swapped: [string, string] } | { split: Block; rest: Block };
+export type Step = { list: Block[] } | { block: Block; before: string[] } | { table: Block; before: Block } | { was: Block; is: Block; line?: string } | { swapped: [string, string] } | { split: Block; rest: Block };
 
 /** What a block is besides its words. */
 const look = (b?: Block) => b && JSON.stringify([b.type, !!b.checked, MARKS.filter((mark) => b.marks?.includes(mark))]);
@@ -23,9 +23,8 @@ export function stepOf(blocks: Block[], edit: Edit): Step | undefined {
     const i = blocks.findIndex((b) => b.id === placed.id);
     if (blocks[i + 1]?.id === placed.after) return { swapped: [placed.id, placed.after] };
   }
-  const restore = put?.rows && restores.get(put.rows);
-  if (restore) return { id: put.id, restore };
   const was = put && blocks.find((b) => b.id === put.id);
+  if (put?.rows && was?.rows && !sameIds(put.ids, was.ids)) return { table: put, before: was };
   if (!was) return put && { list: edit.put! };
   if (look(was) === look(put)) return line && { split: put, rest: line };
   // A "/" menu pick takes the "/…" with it. A divider or a table put last also brings a line to go on in.
@@ -61,9 +60,12 @@ export function undoEdit(step: Step, { blocks, order }: Doc, text?: string): Edi
     const unused = added?.type === "paragraph" && !added.text && !added.marks ? [added] : [];
     return { put: [{ ...now, type: was.type, checked: was.checked, marks: was.marks }], remove: unused.map((b) => b.id), from: [now, ...unused] };
   } else {
-    const now = blocks[step.id];
-    const rows = now?.rows && step.restore(now.rows);
-    if (rows) return { put: [{ ...now, rows }], from: [now] };
+    // A row or column is the same one wherever it is by now: only what the step did with it is taken back, and one somebody wrote in since stays.
+    const now = blocks[step.table.id];
+    if (!now?.rows) return;
+    const [is, was, there] = [step.table, step.before, now].map(({ rows, ids }) => tableOf(rows!, ids)) as [Table, Table, Table];
+    const { rows, ids } = laidTables(is, was, there).table;
+    if (!sameIds(ids, there.ids)) return { put: [{ ...now, rows, ids }], from: [now] };
   }
 }
 

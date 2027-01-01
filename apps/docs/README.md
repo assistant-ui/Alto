@@ -53,8 +53,7 @@ Cmd+Z or Ctrl+Z takes back what you did last, one step at a time until you reloa
 duplicating, deleting, moving, ticking or restyling a block, splitting one with Enter, changing its kind, pasting a
 list, or adding, moving or deleting a table row or column. Press Shift too to do it again.
 
-Edits by others stay. If somebody changed the same kind, tick, style or place since, or Docs can no longer tell which
-cells go where, Undo leaves the document alone. An added block, or the lower half of a split one, stays once
+Edits by others stay. If somebody changed the same kind, tick, style or place since, Undo leaves the document alone. An added block, or the lower half of a split one, stays once
 somebody else has written in it, and so does an added row or column. So does any row or column somebody is writing in
 just as you delete it.
 

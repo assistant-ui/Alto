@@ -143,6 +143,7 @@
     "./plain-ruby": "./src/markdown/plain-ruby.ts",
     "./retry": "./src/storage/retry.ts",
     "./table-ids": "./src/text/table-ids.ts",
+    "./tables": "./src/text/tables.ts",
     "./xml-text": "./src/text/xml-text.ts",
     "./zip-name": "./src/files/zip-name.ts",
     "./print.css": "./src/print.css",

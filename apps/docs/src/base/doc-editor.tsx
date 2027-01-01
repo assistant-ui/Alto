@@ -1,5 +1,6 @@
 import { memo, useEffect, useLayoutEffect, useRef, useState, type Dispatch, type KeyboardEvent, type ReactNode, type RefObject, type SetStateAction } from 'react';
 import { commitFirst, composing, escapes } from 'alto-ui/keys';
+import type { TableIds } from 'alto-ui/tables';
 import { DocBlockHandle } from './doc-block-handle';
 import { DocSelectionToolbar, type DocTextFormat } from './doc-selection-toolbar';
 import { DOC_BLOCK_LABELS, DOC_SLASH_BLOCKS, DOC_TEXT_BLOCKS, DocSlashMenu, filterSlashItems, type DocBlockType, type DocSlashItem } from './doc-slash-menu';
@@ -20,6 +21,8 @@ export interface DocBlock {
   checked?: boolean;
   /** A table's cells, row by row. */
   rows?: string[][];
+  /** An id for each of its rows and columns. */
+  ids?: TableIds;
   /** Marks set on the whole block. This stand-in has no marks on part of a block. */
   marks?: DocTextFormat[];
 }
@@ -182,7 +185,7 @@ const DocRow = memo(function DocRow({ block, index, last, only, number, readOnly
         />
       )}
       {block.type === 'divider' ? <hr className="os-doc-editor-rule" /> : null}
-      {block.type === 'table' ? <DocTable id={block.id} value={block.rows ?? []} readOnly={readOnly} onChange={(rows) => latest.current.update(block.id, { rows })} /> : null}
+      {block.type === 'table' ? <DocTable id={block.id} value={block.rows ?? []} ids={block.ids} readOnly={readOnly} onChange={(rows, ids) => latest.current.update(block.id, { rows, ids })} /> : null}
       {block.type === 'check' ? (
         <input
           type="checkbox"

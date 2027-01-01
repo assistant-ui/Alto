@@ -1,9 +1,8 @@
 import { useLayoutEffect, useRef, useState, type ClipboardEvent, type KeyboardEvent } from 'react';
 import { flushSync } from 'react-dom';
-import { cellGap, fillCell, gapKey, type CellGap } from 'alto-ui/gap';
+import { gapKey } from 'alto-ui/gap';
 import { carried } from 'alto-ui/lay';
-import { movedCell } from 'alto-ui/lay-blocks';
-import { actedRows, useTableIds, type TableIds } from 'alto-ui/table-ids';
+import { acted, cellGap, cellIn, fillCell, tableOf, type CellGap, type TableIds } from 'alto-ui/tables';
 import { DropdownItem, DropdownMenu } from './dropdown-menu';
 import { Icon, type IconName } from './icon';
 import { MenuSeparator } from './menu';
@@ -69,18 +68,17 @@ const COLUMN_MENU: readonly { action: DocTableAction; label: string; icon: IconN
   { action: 'column-move-right', label: 'Move column right', icon: 'arrow-right-02' },
 ];
 
-/** The ids of every table drawn so far, by its id: one that Undo or Redo brings back goes on with them. */
-const known = new Map<string, TableIds>();
-
 export interface DocTableProps {
   /** Names it among the page's tables. */
   id: string;
   /** The cells, row by row, as plain text. Pass it with onChange to own them yourself. */
   value?: string[][];
+  /** An id for each row and column, by which a cell keeps its element, and with it its Undo, wherever it goes. */
+  ids?: TableIds;
   /** The cells at first, when uncontrolled. Default: a 3 by 3 grid of empty cells. */
   defaultValue?: string[][];
-  /** Called with the whole grid after a cell is edited or a row or column is added, moved or deleted. */
-  onChange?: (rows: string[][]) => void;
+  /** Called with the whole grid and its ids after a cell is edited or a row or column is added, moved or deleted. */
+  onChange?: (rows: string[][], ids: TableIds) => void;
   /** Sets the first row as the header row. Default true. */
   header?: boolean;
   /** Stops editing and hides the row and column controls. */
@@ -111,26 +109,22 @@ function heldCell(root: HTMLElement | null) {
 /** The table block of a document: hairlines, a muted header row, and cells edited in place as plain text. The row
     under the pointer or caret shows a handle at its start and the column one at its top; each opens a menu to insert,
     move or delete. Bars along the bottom and the end add a row or a column. The menus are Base's DropdownMenu. */
-export function DocTable({ id, value, defaultValue = EMPTY, onChange, header = true, readOnly, showAdd = true, label = 'Table', className }: DocTableProps) {
-  const [raw, setRows] = useControlled(value, defaultValue, onChange);
-  const rows = normalizeDocRows(raw);
+export function DocTable({ id, value, ids, defaultValue = EMPTY, onChange, header = true, readOnly, showAdd = true, label = 'Table', className }: DocTableProps) {
+  const [raw, setTable] = useControlled<{ rows: string[][]; ids?: TableIds }>(value && { rows: value, ids }, { rows: defaultValue }, (to) => onChange?.(to.rows, to.ids!));
+  const table = tableOf(normalizeDocRows(raw.rows), raw.ids);
+  const { rows, ids: now } = table;
   const width = rows[0].length;
   const [at, setAt] = useState<{ r: number; c: number } | null>(null);
-  const [menu, setMenu] = useState<number | null>(null);
+  const [menu, setMenu] = useState<string | null>(null);
 
-  const setCell = (r: number, c: number, text: string) => setRows(rows.map((row, i) => (i === r ? row.map((cell, j) => (j === c ? text : cell)) : row)));
-  /* Each row and column has an id for as long as it is there, so a cell keeps its element, and with it its Undo, wherever it goes. */
-  const { ids, local } = useTableIds(rows, known.get(id));
-  known.set(id, ids);
-  const run = (action: DocTableAction, index: number) => {
-    setRows(actedRows(ids, (grid) => applyDocTableAction(grid, action, index)));
-  };
+  const setCell = (r: number, c: number, text: string) => setTable({ ids: now, rows: rows.map((row, i) => (i === r ? row.map((cell, j) => (j === c ? text : cell)) : row)) });
+  const run = (action: DocTableAction, index: number) => setTable(acted(table, (cells) => applyDocTableAction(cells, action, index)));
   /* A menu is its row's or column's, whatever its number is now. It closes with the one somebody else took out. */
-  if (menu !== null && !ids.now.rows.includes(menu) && !ids.now.columns.includes(menu)) setMenu(null);
+  if (menu !== null && !now.rows.includes(menu) && !now.columns.includes(menu)) setMenu(null);
 
   /* Someone else put in, took out or moved a row or a column: the keyboard goes along with the cell it is in. Looked at before this draw. */
   const root = useRef<HTMLDivElement>(null);
-  const drawn = useRef(rows);
+  const drawn = useRef(now);
   const held = heldCell(root.current);
   const gap = useRef<CellGap>(undefined);
   /* A row or column of their own takes the first words typed after somebody took the one with the caret out, where it was. */
@@ -138,24 +132,23 @@ export function DocTable({ id, value, defaultValue = EMPTY, onChange, header = t
     const does = gap.current && !readOnly && document.activeElement === root.current ? gapKey(event.nativeEvent) : undefined;
     if (!does) return;
     if (does === 'nothing') return event.preventDefault();
-    const to = fillCell(rows, gap.current!);
+    const to = fillCell(table, gap.current!);
     gap.current = undefined;
-    flushSync(() => setRows(to.rows));
+    flushSync(() => setTable(to.table));
     const cell = cellAt(root.current, to);
     cell?.focus({ preventScroll: true });
     if (cell) window.getSelection()?.collapse(cell, 0);
   };
   useLayoutEffect(() => {
     const was = drawn.current;
-    drawn.current = rows;
-    /* A menu action and its Undo keep the focused element. Text alone cannot tell identical cells apart. */
-    if (!held || local || JSON.stringify(was) === JSON.stringify(rows)) return;
-    const to = movedCell(was, rows, held);
+    drawn.current = now;
+    if (!held) return;
+    const to = cellIn(was, now, held);
     const cell = to && cellAt(root.current, to);
     if (cell && cell === document.activeElement) return;
     /* Taken out itself: the cell in its place is another one, and nothing is typed into that unasked. The table has the keyboard until words come in. */
     if (!cell) {
-      gap.current = cellGap(was, rows, held);
+      gap.current = cellGap(was, now, held);
       return root.current?.focus({ preventScroll: true });
     }
     cell.focus({ preventScroll: true });
@@ -163,7 +156,7 @@ export function DocTable({ id, value, defaultValue = EMPTY, onChange, header = t
   });
 
   const handle = (axis: 'row' | 'column', index: number) => {
-    const id = (axis === 'row' ? ids.now.rows : ids.now.columns)[index]!;
+    const id = (axis === 'row' ? now.rows : now.columns)[index]!;
     const items = axis === 'row' ? ROW_MENU : COLUMN_MENU;
     const count = axis === 'row' ? rows.length : width;
     const shown = menu === id || (menu == null && at != null && (axis === 'row' ? at.r : at.c) === index);
@@ -206,14 +199,14 @@ export function DocTable({ id, value, defaultValue = EMPTY, onChange, header = t
         <table className="os-doc-table-grid" aria-label={label}>
           <tbody>
             {rows.map((row, r) => (
-              <tr key={ids.now.rows[r]} className="os-doc-table-row">
+              <tr key={now.rows[r]} className="os-doc-table-row">
                 {row.map((cell, c) => {
                   const heading = header && r === 0;
                   return (
-                    <td key={ids.now.columns[c]} role={heading ? 'columnheader' : undefined} className={cx('os-doc-table-cell', heading && 'is-header')} onPointerEnter={() => setAt({ r, c })} onFocus={() => setAt({ r, c })}>
+                    <td key={now.columns[c]} role={heading ? 'columnheader' : undefined} className={cx('os-doc-table-cell', heading && 'is-header')} onPointerEnter={() => setAt({ r, c })} onFocus={() => setAt({ r, c })}>
                       {!readOnly && r === 0 ? handle('column', c) : null}
                       {!readOnly && c === 0 ? handle('row', r) : null}
-                      <DocEditable name={`$${ids.now.rows[r]} ${ids.now.columns[c]}`} className="os-doc-table-text" value={cell} readOnly={readOnly} label={`Row ${r + 1}, column ${c + 1}`} onChange={(text) => setCell(r, c, text)} />
+                      <DocEditable name={`$${id} ${now.rows[r]} ${now.columns[c]}`} className="os-doc-table-text" value={cell} readOnly={readOnly} label={`Row ${r + 1}, column ${c + 1}`} onChange={(text) => setCell(r, c, text)} />
                     </td>
                   );
                 })}

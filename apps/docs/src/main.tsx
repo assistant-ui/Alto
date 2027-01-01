@@ -29,7 +29,7 @@ import { cut } from "../../../packages/protocol/src/cut";
 import { isFromBefore, joinTyping, useKeepUnsent } from "../../shared/use-keep-unsent";
 import { showApp } from "../../shared/show-app";
 import { typedName } from "../../shared/typed-name";
-import { apply, BLOCKS, diff, MAX, readEdit, type Block, type Edit } from "../shared/doc";
+import { apply, BLOCKS, diff, MAX, readEdit, withIds, withIdsOn, type Block, type Edit } from "../shared/doc";
 import type { Commands, State } from "../backend/src/host";
 import { DocEditor } from "./base/doc-editor";
 import { DocOutline, type DocOutlineHeading } from "./base/doc-outline";
@@ -84,7 +84,9 @@ const writtenIn = ({ put = [], title }: Edit): Record<string, string> => ({
 function Doc({ worker }: { worker: LiveWorker }) {
   const kept = useKeepUnsent<Commands>(worker, ({ params: [edit] }, answer) => (answer ? undefined : writtenIn(edit)), joinTyping);
   const [transport] = useState(() => cloudTransport<State, Commands>(worker));
-  const { state, commands, connection } = useStatewire<State | undefined, Commands>({ transport, optimistic, ...kept.keeps });
+  const { state: said, commands, connection } = useStatewire<State | undefined, Commands>({ transport, optimistic, ...kept.keeps });
+  const [tables] = useState(() => new Map<string, Block>());
+  const state = said && withIdsOn(said, tables);
   const canEdit = useCanWrite(worker);
   const [saving, setSaving] = useState(0);
   const [problem, setProblem] = useState<string>();
@@ -155,7 +157,7 @@ function Doc({ worker }: { worker: LiveWorker }) {
     const now = shown.current!;
     // A block split again is joined by the same rule as the first time, and a table goes back by its own.
     const own = stepOf(blocks, edit);
-    const back = (own && ("restore" in own || (text !== undefined && !edit.remove?.length)) && own) || diff(now.order.flatMap((id) => now.blocks[id] ?? []), blocks);
+    const back = (own && ("table" in own || (text !== undefined && !edit.remove?.length)) && own) || diff(now.order.flatMap((id) => now.blocks[id] ?? []), blocks);
     // A divider or a table came or went: what is typed next goes in the line that was it, or in the one after it.
     const [put] = edit.put ?? [];
     if (put && state.blocks[put.id] && (state.blocks[put.id]!.text === undefined) !== (now.blocks[put.id]?.text === undefined)) {
@@ -257,7 +259,9 @@ function Doc({ worker }: { worker: LiveWorker }) {
     <DocEditor
       key={refused.times}
       value={visible}
-      onChange={(next) => {
+      onChange={(made) => {
+        // A table made here has its ids from the start.
+        const next = made.map(withIds);
         const edit = diff(blocks, next);
         // START has the same id for everyone: two who begin an empty document at once write in one block, each from nothing.
         // An empty document's line is on screen and not in the file yet: Undo is told what changed on screen.

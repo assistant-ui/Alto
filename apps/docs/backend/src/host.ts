@@ -18,7 +18,7 @@ import { tool, useMcpEvent, useMcpServer } from "statewire/mcp";
 import { missingIn, revsAfter, strayField, unreadBlocks } from "alto-ui/agent-blocks";
 import { notDone } from "alto-ui/as-seen";
 import { oneLine } from "alto-ui/one-line";
-import { apply, BLOCKS, MARKS, MAX, readEdit, revOf, TYPES, type Block, type Doc, type Edit } from "../../shared/doc";
+import { apply, BLOCKS, MARKS, MAX, readEdit, revOf, TYPES, withIds, withoutIds, type Block, type Doc, type Edit } from "../../shared/doc";
 import type { Atomic } from "../../../shared/statewire-app";
 import { wholeCommands } from "../../../shared/whole-commands";
 
@@ -46,7 +46,7 @@ export class Store {
 
   read(): Doc {
     const [row] = this.#sql(`SELECT ids FROM doc`);
-    const blocks = Object.fromEntries(this.#sql(`SELECT id, data FROM blocks`).map((r) => [String(r.id), JSON.parse(String(r.data)) as Block]));
+    const blocks = Object.fromEntries(this.#sql(`SELECT id, data FROM blocks`).map((r) => [String(r.id), withIds(JSON.parse(String(r.data)) as Block)]));
     return { title: this.title(), blocks, order: (JSON.parse(String(row?.ids ?? "[]")) as string[]).filter((id) => blocks[id]) };
   }
 
@@ -131,7 +131,7 @@ const DocsHost = resource((file: DocsFile) => {
     if (mark !== undefined) throw new StatewireReject(`There is no mark ${JSON.stringify(mark)}. Nothing of the edit was done. The marks are ${MARKS.join(", ")}.`, { code: "invalid" });
     const stray = strayField(sent as Edit, edit, FIELDS);
     if (stray) throw new StatewireReject(stray, { code: "invalid" });
-    const unread = unreadBlocks(state.blocks, edit, sent as Edit, { revOf, says: BLOCKS.says });
+    const unread = unreadBlocks(state.blocks, edit, sent as Edit, { revOf, says: BLOCKS.says, shown: withoutIds });
     if (unread.length) throw new StatewireReject(notDone(...unread), { code: "stale" });
     return edit;
   };
@@ -144,7 +144,7 @@ const DocsHost = resource((file: DocsFile) => {
         description: "The document's title and its blocks, in order, each with its rev, which edit asks for.",
         parameters: { type: "object", properties: {} },
         annotations: { readOnlyHint: true },
-        execute: () => ({ title: state.title, blocks: state.order.map((id) => ({ ...state.blocks[id]!, rev: revOf(state.blocks[id]!) })) }),
+        execute: () => ({ title: state.title, blocks: state.order.map((id) => ({ ...withoutIds(state.blocks[id]!), rev: revOf(state.blocks[id]!) })) }),
       }),
       edit: tool({
         description: `Changes the document. put: blocks that are new or changed, whole (a new one goes last unless place names it). place: where blocks go, one after another, each after another block's id or first (null). remove: ids. A block that has words is replaced or removed only as you read it: with its rev in put, and in revs, by id, for those of remove. Where somebody has changed one since, nothing of the edit is done, and the refusal has what it says now, with its rev. A rev with a block that somebody has deleted since is refused too. A document holds at most ${MAX.blocks} blocks of ${MAX.text} characters, ${MAX.chars} in all. Answers how many blocks it has, and by id the new revs of those it put. missing: ids in remove and place, after too, that are no block of it; the rest is done.`,
