@@ -6,10 +6,11 @@ export async function hashKey(key: string): Promise<string> {
   return toBase64Url(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(key))));
 }
 
-/** The key a WebSocket request offers in its subprotocols, after `prefix` (browsers can't set headers on WebSockets). */
-export function keyFromProtocols(header: string | null, prefix: string): string | undefined {
-  for (const p of (header ?? "").split(",").map((s) => s.trim())) {
-    if (p.startsWith(prefix)) return p.slice(prefix.length);
-  }
-  return undefined;
+/**
+ * What a WebSocket request offers in its subprotocols: the key, after `prefix` (browsers can't set headers on WebSockets),
+ * and the protocol beside it, which the answer names, as a browser drops a socket that answers with one its page didn't offer.
+ */
+export function offeredIn(header: string | null, prefix: string): { key?: string; protocol?: string } {
+  const offered = (header ?? "").split(",").map((s) => s.trim()).filter(Boolean);
+  return { key: offered.find((p) => p.startsWith(prefix))?.slice(prefix.length), protocol: offered.find((p) => !p.startsWith(prefix)) };
 }

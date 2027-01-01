@@ -27,7 +27,6 @@ import { loggedAlarm } from "../../alarm-error";
 import { readRequestCapped } from "../../platform/bodies";
 import {
   FILE_KEY_HEADER,
-  FILE_PROTOCOL,
   GC_MS,
   MAX_FILE_BYTES,
   MAX_PEERS,
@@ -41,7 +40,7 @@ import {
   parseClientMessage,
   type FileMessage,
 } from "../../../dashboard/src/files/livefile/protocol";
-import { hashKey, keyFromProtocols } from "./room-keys";
+import { hashKey, offeredIn } from "./room-keys";
 import { timingSafeEqual } from "../../b64";
 import { fail, json } from "../../answers";
 
@@ -123,7 +122,8 @@ export class LiveFile extends DurableObject {
 
   async fetch(request: Request): Promise<Response> {
     const upgrade = request.headers.get("upgrade")?.toLowerCase() === "websocket";
-    const meta = await this.#check(upgrade ? keyFromProtocols(request.headers.get("sec-websocket-protocol"), FILE_KEY_PROTOCOL) : request.headers.get(FILE_KEY_HEADER));
+    const { key, protocol } = offeredIn(request.headers.get("sec-websocket-protocol"), FILE_KEY_PROTOCOL);
+    const meta = await this.#check(upgrade ? key : request.headers.get(FILE_KEY_HEADER));
     if (meta instanceof Response) return meta;
     if (request.method === "PUT") return this.#put(meta, request);
     const at = (meta.at ??= Date.now());
@@ -140,7 +140,7 @@ export class LiveFile extends DurableObject {
     const peers = this.#peers();
     this.#send(server, { t: "welcome", rev: meta.rev, data, peers, at });
     if (!watches) this.#broadcast({ t: "peers", peers }, server);
-    return new Response(null, { status: 101, webSocket: client, headers: { "Sec-WebSocket-Protocol": FILE_PROTOCOL } } as ResponseInit);
+    return new Response(null, { status: 101, webSocket: client, headers: protocol ? { "Sec-WebSocket-Protocol": protocol } : {} } as ResponseInit);
   }
 
   /** A write over plain HTTP (agents): compare-and-set when baseRev is given; or { restore: rev }, a kept revision. */

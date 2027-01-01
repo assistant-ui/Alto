@@ -63,8 +63,6 @@ const isShellCode = (code: string): boolean => (SHELL_CODES as readonly string[]
 export const reportEvent = (line: Record<string, unknown>): "shell-count" | "client-error" => (line.app === SHELL_APP && isCount(line.code) ? "shell-count" : "client-error");
 /** A shell build as index.html names it (error-filing.ts shellBuild): a commit's first 12 hex digits, or "dev". */
 const SHELL_BUILD = /^(?:[0-9a-f]{12}|dev)$/;
-/** The shell's name in a report before the Alto rename, which tabs on an older shell still send. */
-const OLD_SHELL_APP = "appos-shell";
 
 /**
  * What a report names an app from a URL by (packages/protocol/src/remote-app-url.ts), which has no DID: its URL's origin and its origin
@@ -75,7 +73,7 @@ export const urlAppReportId = (base: string, label: string): string => `${new UR
 const URL_APP_RE = /^https?:\/\/[a-z0-9.-]+(?::\d{1,5})?#[a-z2-7]{52}$/;
 /** True for an app as a report may name it: a DID, an app from a URL's urlAppReportId, or SHELL_APP. */
 const isReportApp = (app: unknown): app is string =>
-  typeof app === "string" && (app === SHELL_APP || app === OLD_SHELL_APP || URL_APP_RE.test(app) || !!parseDid(app));
+  typeof app === "string" && (app === SHELL_APP || URL_APP_RE.test(app) || !!parseDid(app));
 export const MAX_REPORTS = 20;
 const MAX_CODE = 60;
 const MAX_MESSAGE = 300;

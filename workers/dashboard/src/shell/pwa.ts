@@ -246,12 +246,12 @@ async function whenIdle(again = false) {
 }
 
 // The new version's worker deletes the old version's caches as it activates, and a tab still running the old version
-// loads its lazy files from them. So a tab holds "appos-shell" shared while it runs and hasn't agreed, and the update
+// loads its lazy files from them. So a tab holds "alto-shell" shared while it runs and hasn't agreed, and the update
 // activates only when no tab holds it. An agreeing tab never queues for the lock, where a tab taking its agreement
 // back would wait behind it: it only takes it whole if no one holds it now (ifAvailable), checks it still agrees, and
 // then posts SKIP_WAITING; else it tries again in a second. Each agreeing tab then reloads into the new version.
 // Without Web Locks, a tab agrees for itself alone.
-export const SHELL_LOCK = "appos-shell"; // cross-tab: tabs on the previous build hold it, so its "appos" stays
+export const SHELL_LOCK = "alto-shell";
 let shellHeld = false;
 let releaseShell = () => {};
 /** Resolves once this tab's shared hold has gone. */
@@ -308,7 +308,7 @@ let askedAt = 0;
 /** How long Update waits for its update to activate before reloading anyway, into the newest page from the network. */
 const RELOAD_WAIT_MS = 1000;
 
-/** Takes the agreement back, unless the update is already activating: this tab holds "appos-shell" again. A look that still runs gives none. */
+/** Takes the agreement back, unless the update is already activating: this tab holds "alto-shell" again. A look that still runs gives none. */
 function withdraw() {
   looks++;
   if (!agreed || activating || asked) return;

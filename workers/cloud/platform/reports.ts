@@ -8,7 +8,7 @@ import { log } from "./log";
 
 /**
  * Errors in the signed-in person's shell and its apps' pages: { app, reports }, `app` a
- * DID, an app from a URL's urlAppReportId or "alto-shell" ("appos-shell" from an older shell), each report one client-error line in Workers Logs (shell-count for one of the shell's counts). Who
+ * DID, an app from a URL's urlAppReportId or "alto-shell", each report one client-error line in Workers Logs (shell-count for one of the shell's counts). Who
  * sent it isn't logged.
  */
 export async function errorReports(request: Request): Promise<Response> {
