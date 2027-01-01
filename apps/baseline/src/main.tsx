@@ -64,6 +64,9 @@ const SUGGESTED = {
 /** The widest the chat's panel is made. */
 const MOST = 480;
 
+/** Note errors use negative ids and other actions use timestamps, leaving zero for Copy as text. */
+const COPIED = 0;
+
 /** The field the person is in, if any, with what it says and where the caret is. */
 function field() {
   const el = document.activeElement as HTMLTextAreaElement | null;
@@ -84,6 +87,18 @@ function Notes({ worker }: { worker: LiveWorker }) {
   const kept = useKeepUnsent<Commands>(worker, ({ method, params }, answer): Record<string, string> => (answer ? {} : method === "change" ? { [params[0]]: params[1] } : method === "add" ? { [params[0]]: params[0] } : {}));
   const [transport] = useState(() => cloudTransport<State, Commands>(worker));
   const [toasts, setToasts] = useState<Toast[]>([]);
+  const onCopied = () =>
+    setToasts((all) => [
+      ...all.filter((t) => t.id !== COPIED),
+      { id: COPIED, text: "Copied", good: true },
+    ]);
+  // A note saving changes the list. Only another copy starts the wait over.
+  const copied = toasts.find((t) => t.id === COPIED);
+  useEffect(() => {
+    if (!copied) return;
+    const done = setTimeout(() => setToasts((all) => all.filter((t) => t !== copied)), 1500);
+    return () => clearTimeout(done);
+  }, [copied]);
   const { state, getState, commands, invoke, connection, outbox, setContext } = useStatewire<State | undefined, Commands>({
     transport,
     optimistic,
@@ -313,7 +328,7 @@ function Notes({ worker }: { worker: LiveWorker }) {
           )}
         </SkeletonReveal>
       )}
-      <Bar open={state && { file: worker.id, text: () => [...state.notes].reverse().map((note) => note.text).join("\n\n"), canEdit, people, run, onCopied: () => setToasts([{ id: Date.now(), text: "Copied", good: true }]) }} />
+      <Bar open={state && { file: worker.id, text: () => [...state.notes].reverse().map((note) => note.text).join("\n\n"), canEdit, people, run, onCopied }} />
       {flagged.length > 0 && !answering && (
         <Flag
           els={() => flagged.map((note) => document.querySelector(`.note[data-id="${note.id}"]`))}
