@@ -1,8 +1,8 @@
 /**
  * Sign-in. An inbox lives on a host, and the inbox's URL names it: the CLI signs in with that host and nobody else.
  * Every Alto host serves the same door for a CLI:
- * - the device grant (`/api/auth/device/*`) on the host's own origin, so the person approves the code where the host
- *   says (`aui-auth/cli` with the host's origin as client and app, and as audience, except on a personal host: `auth`);
+ * - the device grant (`/api/auth/device/*`) on the host's own origin; the person approves the code on the host's page, or
+ *   for the Alto site on its sign-in server's (`approval`) (`aui-auth/cli` with the host's origin as client and app, and as audience, except on a personal host: `auth`);
  * - the issuer whose userinfo names the person: the one the host's `/.well-known/oauth-protected-resource` lists
  *   (RFC 9728, `authorization_servers`), else the host itself (a personal host is its own provider);
  * - `POST <host>/api/cloud/cli/token`, which trades the device access token for an app token for one actor.
@@ -28,6 +28,7 @@ import { cli, defaultCredentialsFile } from "aui-auth/cli";
 import { configDir, readJson, writeJson, type BoardEntry } from "./config.ts";
 import { inconclusive } from "./exit.ts";
 import { shellWord } from "./shell.ts";
+import { DEFAULT_SITE, OLD_SITE, siteOf } from "./site.ts";
 
 const REFRESH_BEFORE_MS = 5 * 60_000;
 const CLI_PATH = "/api/cloud/cli/";
@@ -286,6 +287,22 @@ export const userName = (user: unknown) => {
 };
 
 /**
+ * Where the person approves a sign-in `host` started, and its code, as this CLI says them. The page is the host's own.
+ * Only the Alto site's (or a site's on this machine, or ALTO_SITE's) may be on the sign-in server it names, accounts: any
+ * other host could name that server too, and hand out a code of a sign-in somebody else waits for.
+ */
+export function approval(host: string, authorization: unknown): { page: string; code: string } {
+  const a = (authorization ?? {}) as Record<string, unknown>;
+  const given = String(a.verificationUriComplete ?? a.verification_uri_complete ?? a.verificationUri ?? a.verification_uri);
+  const code = String(a.userCode ?? a.user_code);
+  const page = URL.canParse(given) ? new URL(given) : undefined;
+  if (!page || !/^[A-Za-z0-9-]{4,32}$/.test(code)) throw new Error(`${host} started a sign-in without a page and a code to approve it with. Nothing was signed in.`);
+  const named = [DEFAULT_SITE, OLD_SITE, hostOf(siteOf())].includes(host) || isLoopback(host) ? hostIssuer(host) : undefined;
+  if (page.origin !== host && page.origin !== named) throw new Error(`${host} wants this sign-in approved at ${page.origin}, which isn't its own page. Don't approve a code for it there: it could sign somebody else in as you. Nothing was signed in.`);
+  return { page: `${page.origin}${page.pathname}${page.search}`, code };
+}
+
+/**
  * Signs in with the host of a URL, for the app it names (`auth`): the host's issuer is looked up again, then the device
  * grant runs on the host's origin, and `say` gets the link and the code to approve, a line for each poll that got no
  * answer (`guardSignIn`: the same code is polled again until it expires), then who signed in. The inbox
@@ -295,8 +312,8 @@ export async function signIn(url: string, say: (line: string) => void): Promise<
   const host = hostOf(url);
   await discoverIssuer(host);
   const user = await (await auth(url, fetch, undefined, say)).login((authorization) => {
-    const a = authorization as unknown as Record<string, string | undefined>;
-    say(`Open ${a.verificationUriComplete ?? a.verification_uri_complete ?? a.verificationUri ?? a.verification_uri} and confirm the code ${a.userCode ?? a.user_code}. Waiting…`);
+    const { page, code } = approval(host, authorization);
+    say(`Open ${page} and confirm the code ${code}. Waiting…`);
   });
   say(`Signed in to ${host}${user ? ` as ${userName(user)}` : ""}.`);
 }

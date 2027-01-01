@@ -31,7 +31,7 @@ import { mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:f
 import { hostname } from "node:os";
 import { dirname, join } from "node:path";
 import { Usage, flag, has, parseArgs } from "./args.ts";
-import { SignedOut, deviceHeaders, unstoppable } from "./auth.ts";
+import { SignedOut, approval, deviceHeaders, unstoppable } from "./auth.ts";
 import { configDir, readJson, writeJson } from "./config.ts";
 import { defaultCredentialsFile } from "aui-auth/cli";
 import { Refused, answerOf, hostOrigin, personalSignIn, type Out } from "./host.ts";
@@ -224,8 +224,8 @@ export async function sessionCommand(argv: string[], io: Out): Promise<number> {
     case "login": {
       if (!at.personal) throw new Usage(`${host} runs no agent sessions of its own: on the Alto site, sign in with alto login.`);
       await (await sessionsLogin(host, io.out)).login((authorization) => {
-        const a = authorization as unknown as Record<string, string | undefined>;
-        io.out(`Open ${a.verificationUriComplete ?? a.verification_uri_complete ?? a.verificationUri ?? a.verification_uri} and approve the code ${a.userCode ?? a.user_code} (use your agent sessions there). Waiting…`);
+        const { page, code } = approval(host, authorization);
+        io.out(`Open ${page} and approve the code ${code} (use your agent sessions there). Waiting…`);
       });
       io.out(`Signed in to ${host}: this machine's agent can use your agent sessions there.`);
       return 0;

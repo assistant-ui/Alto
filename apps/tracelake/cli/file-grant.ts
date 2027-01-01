@@ -24,7 +24,7 @@ import { createHash } from "node:crypto";
 import { mkdirSync, openSync, closeSync, readFileSync, rmSync, statSync, writeSync } from "node:fs";
 import { hostname } from "node:os";
 import { join } from "node:path";
-import { guardSignIn, unstoppable } from "../../../packages/cli/src/auth.ts";
+import { approval, guardSignIn, unstoppable } from "../../../packages/cli/src/auth.ts";
 import { configDir, readJson, writeJson } from "../../../packages/cli/src/config.ts";
 
 /** Alto's own client for CLIs (workers/cloud/identity/oauth/oauth.ts ALTO_CLIENTS). */
@@ -93,8 +93,8 @@ export async function signInToFile(
   const res = await fetch(meta.device_authorization_endpoint, form({ client_id: CLI_CLIENT, resource, device_name: device }));
   const started = (await res.json().catch(() => ({}))) as Record<string, unknown>;
   if (!res.ok || typeof started.device_code !== "string") throw new Error(`${meta.issuer} didn't start the sign-in: ${String(started.error_description ?? started.error ?? res.status)}`);
-  const link = String(started.verification_uri_complete ?? started.verification_uri);
-  options.say(`Open ${link} and confirm the code ${String(started.user_code)}. Waiting…`);
+  const { page, code } = approval(meta.issuer, started);
+  options.say(`Open ${page} and confirm the code ${code}. Waiting…`);
   let interval = Math.max(1, Number(started.interval) || 5) * 1000;
   const until = Date.now() + (Number(started.expires_in) || 1800) * 1000;
   // A poll that gets no answer says so, waits (never past the code's end) and reads as pending.

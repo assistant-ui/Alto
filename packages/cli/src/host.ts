@@ -25,7 +25,7 @@ import { join } from "node:path";
 import { defaultCredentialsFile } from "aui-auth/cli";
 import { Usage, flag, has, parseArgs } from "./args.ts";
 import { callersMistake } from "./exit.ts";
-import { SignedOut, discoverIssuer, hostIssuer, isLoopback, keptSignIn, loginCommand, signInFetch } from "./auth.ts";
+import { SignedOut, approval, discoverIssuer, hostIssuer, isLoopback, keptSignIn, loginCommand, signInFetch } from "./auth.ts";
 import { configDir, readJson } from "./config.ts";
 import { shellWord } from "./shell.ts";
 import { signedInSite } from "./site.ts";
@@ -204,8 +204,8 @@ export async function hostCommand(argv: string[], io: Out): Promise<number> {
       const host = hostOrigin(args[0]);
       await discoverIssuer(host);
       await (await hostLogin(host, io.out)).login((authorization) => {
-        const a = authorization as unknown as Record<string, string | undefined>;
-        io.out(`Open ${a.verificationUriComplete ?? a.verification_uri_complete ?? a.verificationUri ?? a.verification_uri} and approve the code ${a.userCode ?? a.user_code} (list apps, make files, send builds). Waiting…`);
+        const { page, code } = approval(host, authorization);
+        io.out(`Open ${page} and approve the code ${code} (list apps, make files, send builds). Waiting…`);
       });
       io.out(`Signed in to ${host}: this machine's agent can list apps, make files and send builds.`);
       return 0;
