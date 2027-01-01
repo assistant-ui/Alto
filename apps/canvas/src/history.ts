@@ -5,7 +5,7 @@ import { useRef, useState } from "react";
 import { settle, type Item } from "../shared/board";
 import type { ById } from "../shared/geometry";
 import type { Send } from "./board";
-import { batches, inverse, removals, sawIn, unlessChanged, type Op } from "./ops";
+import { batches, changesNothing, inverse, removals, sawIn, unlessChanged, type Op } from "./ops";
 
 /** One step of undo: what was done, and what takes it back. */
 export type Step = { undo: Op; redo: Op };
@@ -17,12 +17,12 @@ export function useBoardHistory({
   real,
   send,
   flash,
-  onRefused,
+  clearGesture,
 }: {
   real: ById;
   send: Send;
   flash: (text: string) => void;
-  onRefused: () => void;
+  clearGesture: () => void;
 }) {
   // Undo and redo: each step is what was done and what takes it back, as commands.
   const steps = useRef<Step[]>([]);
@@ -72,6 +72,11 @@ export function useBoardHistory({
   async function run(op: Op, record = true, before: ById = real, onChanged?: Changed, say?: (e: unknown) => void): Promise<boolean> {
     if (!op.add?.length && !op.change?.length && !op.remove?.length) return true;
     if (op.remove?.length) op = settle(op, [...real.values()], real);
+    // Let go where it was, or the same color picked again: nothing to send, and no step that would end Redo.
+    if (record && changesNothing(op, real)) {
+      clearGesture();
+      return true;
+    }
     const seen = (by: ById) => (op.remove?.length && !op.saw ? { ...op, saw: sawIn(op.remove.flatMap((id) => by.get(id) ?? [])) } : op);
     // Done again it takes away what its undo brought back: the items as they were in `before`.
     if (record) push({ undo: inverse(op, before), redo: seen(before) });
@@ -90,7 +95,7 @@ export function useBoardHistory({
       return true;
     } catch (e) {
       // Refused: what the gesture left over the board goes, so nothing that isn't on it stays drawn.
-      onRefused();
+      clearGesture();
       say(e);
       // One still on its way as the connection ended is sent once it is back: it isn't given again.
       return carriedOut(e) === "no";

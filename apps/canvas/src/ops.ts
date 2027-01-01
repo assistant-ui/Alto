@@ -12,6 +12,15 @@ export const newId = () => crypto.randomUUID().replaceAll("-", "").slice(0, 16);
 /** The words in these items, by their ids. */
 export const sawIn = (items: readonly Item[]): Record<string, string> => Object.fromEntries(items.flatMap((item) => ("text" in item ? [[item.id, item.text]] : [])));
 
+/** Whether `op` leaves the board as it is: only changes, each to what its item has already. */
+export const changesNothing = (op: Op, byId: ById) =>
+  !op.add?.length &&
+  !op.remove?.length &&
+  !!op.change?.every((patch) => {
+    const item = byId.get(patch.id) as Record<string, unknown> | undefined;
+    return item && Object.entries(patch).every(([key, value]) => (value ?? null) === (item[key] ?? null));
+  });
+
 /** The Op that takes `op` back, on the board as it is before it. */
 export function inverse(op: Op, byId: ById): Op {
   return {
