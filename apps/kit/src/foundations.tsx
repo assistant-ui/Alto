@@ -38,7 +38,7 @@ const TYPE: [size: number, line: number, weight: number, use: string][] = [
   [13, 18, 400, "Everything else: controls, menus, rows"],
   [12, 16, 400, "Labels over fields, small print"],
 ];
-const CORNERS: [px: number, use: string][] = [[10, "Field"], [14, "Message"], [16, "Panel, card"], [18, "Menu"], [20, "Dialog"], [999, "Button, pill"]];
+const CORNERS: [px: number, use: string][] = [[14, "Message"], [16, "Field, panel, card"], [18, "Menu"], [20, "Dialog"], [999, "Button, pill"]];
 const GAPS: [px: number, use: string][] = [[2, "Inside a pill"], [6, "Between pills"], [8, "Things that belong together"], [12, "Inside a card"], [32, "Between groups"]];
 const MOTION: [ms: number, use: string][] = [[80, "Hover, and a popup leaving"], [150, "A popup coming in, a toast leaving"], [220, "Something opening or closing in place"], [250, "A toast coming in"], [300, "A panel sliding in"]];
 
