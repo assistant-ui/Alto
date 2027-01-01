@@ -93,9 +93,9 @@ function typed(was: string, now: string, caret: number): Hunk {
 /** How a kind of field is read and written. `caret`: its end, in the text. `again`: the element drawn in place of one that went, if its steps go on there. */
 export type Words<El extends HTMLElement> = { read: (el: El) => string; caret: (el: El) => number; write: (el: El, text: string, caret: number) => void; editable: (el: El) => boolean; again?: (el: El) => HTMLElement | null };
 
-/** Takes a page's own change back, and answers what does it again, if anything does. False: not now, so the step stays. */
-export type Take = () => Take | false | void;
-/** What one press takes back or does again. A run of typing is one, a change for each key. */
+/** Takes a page's own change back, and answers what does it again, if anything does. False: not now, so the step stays. `text`: what the field it changed too (pageStep) is to say then. */
+export type Take = (text?: string) => Take | false | void;
+/** What one press takes back or does again. A run of typing is one, a change for each key. With both, `take` writes what `edits` say. */
 type Step = { field?: Field; edits: Edit[]; take?: Take };
 /** The most steps kept, as in a browser. */
 const MOST = 1000;
@@ -186,8 +186,8 @@ class Field<El extends HTMLElement = any> {
     return h;
   }
 
-  /** It may say something else now, by somebody else's change: call it as soon as the field shows that. */
-  heard() {
+  /** It may say something else now, by somebody else's change: call it as soon as the field shows that. `stacks`: whose steps were made before it. */
+  heard(stacks = [undos, redos]) {
     const [was, now] = [this.text, this.words.read(this.el)];
     if (now === was) return;
     const found = theirs(was, now);
@@ -195,7 +195,7 @@ class Field<El extends HTMLElement = any> {
     // Moved into one another they would say something else.
     const change = apply(whole, was) === now ? whole : found;
     this.text = now;
-    for (const steps of [undos, redos]) {
+    for (const steps of stacks) {
       let their = change;
       for (const step of steps.toReversed()) {
         if (step.field !== this) continue;
@@ -218,21 +218,16 @@ function press(back: boolean): boolean {
   // Not in a field out of sight, such as another tab's: its steps wait there.
   const at = from.findLastIndex(({ field }) => !field || (field.el.isConnected && field.el.getClientRects().length));
   const step = from[at];
-  if (step?.take) {
-    const again = step.take();
-    if (again === false) return false;
-    from.splice(at, 1);
-    run = undefined;
-    if (again) to.push({ edits: [], take: again });
-    return true;
+  if (!step) return false;
+  const { field, take } = step;
+  if (!take) {
+    if (!field?.words.editable(field.el)) return false;
+    if (document.activeElement !== field.el) field.el.focus({ preventScroll: true });
   }
-  if (!step?.field || !step.field.words.editable(step.field.el)) return false;
+  field?.heard();
   from.splice(at, 1);
   run = undefined;
-  const { field } = step;
-  if (document.activeElement !== field.el) field.el.focus({ preventScroll: true });
-  field.heard();
-  const was = field.text;
+  const was = field?.text ?? "";
   let [text, caret] = [was, 0];
   const undone: Edit[] = [];
   for (const edit of step.edits) {
@@ -240,14 +235,27 @@ function press(back: boolean): boolean {
     text = apply(edit, text);
     if (other.length) (undone.unshift(other), (caret = other.at(-1)!.to));
   }
-  to.push({ field, edits: undone });
+  const other: Step = { field, edits: undone };
+  to.push(other);
+  if (take) {
+    // The page draws the field as it takes its change back: only what differs from `text` then is somebody else's.
+    if (field) field.text = text;
+    const again = take(field && text);
+    if (again) other.take = again;
+    else to.pop();
+    if (again === false) {
+      from.splice(at, 0, step);
+      if (field) field.text = was;
+    } else field?.heard(again ? undefined : [from]);
+    return again !== false;
+  }
   // Somebody else has taken all of it out already. Or a step of the page's own did, such as a menu pick of the "/…" typed for it: no press is for that.
   if (text === was) return !paged || press(back);
-  field.text = text;
+  field!.text = text;
   writing = true;
   try {
-    field.words.write(field.el, text, caret);
-    field.el.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: back ? "historyUndo" : "historyRedo" }));
+    field!.words.write(field!.el, text, caret);
+    field!.el.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: back ? "historyUndo" : "historyRedo" }));
   } finally {
     writing = false;
   }
@@ -347,11 +355,13 @@ export function ownUndo<El extends HTMLElement>(el: El, words: Words<El>): Field
   return field ?? new Field(el, words);
 }
 
-/** A change the page made that is no typing, the last thing done: Undo takes it back in its turn. */
-export function pageStep(take: Take) {
+/** A change the page makes that is no typing, the last thing done: Undo takes it back in its turn. `el`: a field that it has say `text`, not drawn yet. */
+export function pageStep(take: Take, el?: HTMLElement | null, text = "") {
   if (!listens) listen();
   listens = paged = true;
-  undos.push({ edits: [], take });
+  const field = el ? fields.get(el) : undefined;
+  undos.push({ field, edits: field ? [inverse([differs(field.text, text)], field.text)] : [], take });
+  if (field) field.text = text;
   if (undos.length > MOST) undos.shift();
   redos.length = 0;
   run = undefined;

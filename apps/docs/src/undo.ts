@@ -2,19 +2,21 @@ import { MARKS, type Block, type Doc, type Edit } from "../shared/doc";
 import { gapAfter } from "alto-ui/gap";
 import { deletedLines, type Restore } from "alto-ui/table-ids";
 
-export type Step = { list: Block[] } | { block: Block; above: string[] } | { id: string; restore: Restore } | { was: Block; is: Block; line?: string } | { swapped: [string, string] };
+export type Step = { list: Block[] } | { block: Block; above: string[] } | { id: string; restore: Restore } | { was: Block; is: Block; line?: string } | { swapped: [string, string] } | { split: Block; rest: Block };
 
 /** What a block is besides its words. */
 const look = (b?: Block) => b && JSON.stringify([b.type, !!b.checked, MARKS.filter((mark) => b.marks?.includes(mark))]);
 
-/** What Undo takes back of an edit made in `blocks`: a delete, a move, a tick, a "/" pick or a change of kind or style. Typing has its own steps (alto-ui/own-undo). */
+/** What Undo takes back of an edit made in `blocks`: a delete, a move, a tick, a "/" pick, a change of kind or style, or a block added or split. Typing has its own steps (alto-ui/own-undo). */
 export function stepOf(blocks: Block[], edit: Edit): Step | undefined {
   const removed = edit.remove?.[0];
   if (removed) {
     const i = blocks.findIndex((b) => b.id === removed);
     if (blocks[i]) return { block: blocks[i], above: blocks.slice(0, i).map((b) => b.id) };
   }
-  const put = edit.put?.[0];
+  // Redo lists the halves in document order. Someone may have moved the new one before the original.
+  const [first, second, more] = edit.put ?? [];
+  const [put, line] = second && edit.from?.[0]?.id === second.id ? [second, first] : [first, second];
   // A move is two neighbors changing places: diff places the one that was first after the other.
   const placed = edit.place?.[0];
   if (placed?.after && !put) {
@@ -24,16 +26,16 @@ export function stepOf(blocks: Block[], edit: Edit): Step | undefined {
   const restore = put?.rows && deletedLines.get(put.rows);
   if (restore) return { id: put.id, restore };
   const was = put && blocks.find((b) => b.id === put.id);
-  if (!was || look(was) === look(put)) return;
+  if (!was) return put && { list: edit.put! };
+  if (look(was) === look(put)) return line && { split: put, rest: line };
   // A "/" menu pick takes the "/…" with it. A divider or a table put last also brings a line to go on in.
   const picked = !!was.text?.startsWith("/") && !put.text;
-  const [, line, more] = edit.put!;
   const other = picked ? more || (line && blocks.some((b) => b.id === line.id)) : line || edit.place?.length || was.text !== put.text;
   return other ? undefined : { was, is: put, line: line?.id };
 }
 
-/** Make the inverse against the document as it is now. Someone else's edits stay. */
-export function undoEdit(step: Step, { blocks, order }: Doc): Edit | undefined {
+/** Make the inverse against the document as it is now. Someone else's edits stay. `text`: what a split block says again. */
+export function undoEdit(step: Step, { blocks, order }: Doc, text?: string): Edit | undefined {
   if ("list" in step) {
     const from = step.list.filter((b) => JSON.stringify(blocks[b.id]) === JSON.stringify(b));
     if (from.length) return { remove: from.map((b) => b.id), from };
@@ -45,6 +47,11 @@ export function undoEdit(step: Step, { blocks, order }: Doc): Edit | undefined {
     const [first, second] = step.swapped;
     const i = order.indexOf(second);
     if (i >= 0 && order[i + 1] === first) return { place: [{ id: first, after: order[i - 1] ?? null }] };
+  } else if ("split" in step) {
+    // Only while what Enter moved down is as it was: else its words would stand twice.
+    const { split, rest } = step;
+    const [now, next] = [blocks[split.id], blocks[rest.id]];
+    if (now?.text !== undefined && JSON.stringify(next) === JSON.stringify(rest)) return { put: [{ ...now, text: text ?? now.text }], remove: [rest.id], from: [now, next!] };
   } else if ("is" in step) {
     const { was, is, line } = step;
     const now = blocks[is.id];
