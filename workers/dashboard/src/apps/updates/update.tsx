@@ -17,8 +17,8 @@ const ID = 0;
 /** With nothing in use the page moves by itself, in less than this (applyWhenQuiet): no toast flashes by before that. */
 const BY_ITSELF_MS = 2000;
 
-/** A new version waits, as a toast that stays until it is pressed or put away. */
-export function useUpdateToast(): { toast?: Toast; onClose: () => void } {
+/** A new version waits, as a toast that stays until it is pressed or put away. Over an open app there is none: it would cover the app's own controls, and the update waits among the notifications. */
+export function useUpdateToast(overApp: boolean): { toast?: Toast; onClose: () => void } {
   const update = useUpdate();
   const waits = !!update && !update.dismissed;
   const [shown, setShown] = useState(false);
@@ -31,7 +31,7 @@ export function useUpdateToast(): { toast?: Toast; onClose: () => void } {
   const desktop = !!update?.desktop;
   const run = update?.run;
   const toast = useMemo((): Toast | undefined => {
-    if (!waits || !shown) return undefined;
+    if (!waits || !shown || overApp) return undefined;
     if (updating) return { id: ID, busy: true, text: "Updating…" };
     return {
       id: ID,
@@ -44,6 +44,6 @@ export function useUpdateToast(): { toast?: Toast; onClose: () => void } {
           void Promise.resolve(run!()).catch(() => {}).then(() => desktop && setUpdating(false));
         }, stays: true },
     };
-  }, [waits, shown, updating, desktop, run]);
+  }, [waits, shown, overApp, updating, desktop, run]);
   return { toast, onClose: () => dismissUpdate(desktop) };
 }

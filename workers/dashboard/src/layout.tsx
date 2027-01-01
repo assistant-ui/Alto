@@ -446,7 +446,7 @@ export function Layout() {
   const [pageBeside, setPageBeside] = useState<PanePanels>({ taken: 0, sheet: false });
   const besidePage = useMemo(() => (place && !allTabs ? { place, tell: setPageBeside } : undefined), [place, allTabs]);
   const onPane = !!active && isPagePane(active) && !side && !panePanels.frame;
-  /** An app is under the chat's floating panel: the one in front, beside it, or a draft's page or an app `alto dev` serves, which have no tab. */
+  /** An app is under the chat's floating panel, and under what the shell says: the one in front, beside it, or a draft's page or an app `alto dev` serves, which have no tab. */
   const appUnder = (inApp && !onPane) || location.pathname.startsWith("/dev/");
   // With the sidebar shut, the window's first buttons (.nav-bar) are over the page while the header is put away, where Customize is at the other end. An app has its own bar there, so over one they come and go with the header.
   const navOnPage = barHides && !allTabs && !nav.open && !(appUnder || side);
@@ -502,7 +502,7 @@ export function Layout() {
            (.app-host) and the panels start under it. It starts where the open sidebar ends, and with that shut leaves room
            for the window's first buttons (.nav-bar). It is one row, of what is open: Back and Forward (while the sidebar is shut they are among those first buttons), the apps' and files' tabs, and after the last
            one a new tab, whose page is where one goes from and searches. The shell's own pages have no tab
-           here: the sidebar has them. At its end are, while there are any, Update (a new version waits), the agents pinned
+           here: the sidebar has them. At its end are, while there are any, the agents pinned
            to it (PinnedAgents) and Home's Tips; then Search while the sidebar is shut, all tabs and More, a menu of panels, as one group. It has,
            with a keyboard, no button for the assistant: over an open app its keys open it;
            nor for the person, who is in the page's corner and the sidebar. A phone's is the same
@@ -699,7 +699,7 @@ export function Layout() {
       <NoStoreTab />
       {add.dialogs}
       <DropToInstall />
-      <Said />
+      <Said overApp={appUnder} />
       <NoticesCorner />
       <LazyPart name="drafts-left">
         <DraftsLeft />

@@ -61,7 +61,7 @@ export function Chrome({ app, open }: { app: MiniApp; open?: string }) {
     <Router location={location.pathname} navigator={toAlto}>
       <Suspense fallback={null}>
         {menu && <AppMenu app={app} open={open} />}
-        <Said />
+        <Said overApp />
         <LazyPart name="allow" title="Alto's question" resetOn={allowWanted} onFail={allowNotNow}>
           <AllowSheet />
         </LazyPart>
