@@ -132,7 +132,7 @@ function App<Status>({ worker, page }: { worker: LiveWorker; page: GooglePage<St
           {several && status && several.of(status).accounts.length > 0 ? (
             <GoogleAccounts worker={worker} client={client} words={words} {...several.of(status)} several={several} problem={problem} onChange={refresh} />
           ) : (
-            <GoogleSetup worker={worker} client={client} words={words} account={status && page.account(status)} problem={problem?.text} onChange={refresh} onSignedOut={kept && (() => kept.clear(worker))} />
+            <GoogleSetup worker={worker} client={client} words={words} account={status && page.account(status)} problem={problem} onChange={refresh} onSignedOut={kept && (() => kept.clear(worker))} />
           )}
         </div>
       </main>
@@ -201,29 +201,29 @@ function GoogleAccounts({ worker, client, words, accounts, waiting, several, pro
       {backendProblem && (
         <>
           <ErrorLine>{backendProblem.text}</ErrorLine>
-          <ProblemButton problem={backendProblem} disabled={busy} onRetry={onChange} />
+          <ProblemButton problem={backendProblem} disabled={busy} onRetry={() => (setProblem((own) => (own === backendProblem.text ? undefined : own)), onChange())} />
         </>
       )}
     </div>
   );
 }
 
-type SetupProps = { worker: LiveWorker; client: GoogleClient; account?: string; problem?: string; words: GoogleWords; onChange: () => void; onSignedOut?: () => unknown };
+type SetupProps = { worker: LiveWorker; client: GoogleClient; account?: string; problem?: Problem; words: GoogleWords; onChange: () => void; onSignedOut?: () => unknown };
 
 /**
  * The app's Google sign-in: where it stands (worker.oauth(client)) and the one next step. `account`: who is signed in,
- * as the app's backend says; `problem`: why the backend couldn't say (Google refused, a refresh failed), with Try again.
+ * as the app's backend says; `problem`: why the backend couldn't say (Google refused, a refresh failed), with its way on.
  * `onChange` after a step that changes it; `onSignedOut` forgets what the page kept.
  */
 function GoogleSetup({ worker, client, account, problem: backendProblem, words, onChange, onSignedOut }: SetupProps) {
   const { service, api, scope, yours } = words;
   const [state, setState] = useState<OAuthState<GoogleClient>>();
-  const [stepProblem, setProblem] = useState<string>();
+  const [stepProblem, setProblem] = useState<Problem>();
   const problem = stepProblem ?? backendProblem;
   const [id, setId] = useState("");
   const [secret, setSecret] = useState("");
   const load = useCallback(() => {
-    worker.oauth(client).then(setState, (e) => setProblem(errorText(e)));
+    worker.oauth(client).then(setState, (e) => setProblem(problemOf(e)));
   }, [worker, client]);
   useEffect(load, [load]);
   // A step's own problem is retried by its button; a backend's, or a sign-in state that didn't load (the host away), here.
@@ -233,17 +233,10 @@ function GoogleSetup({ worker, client, account, problem: backendProblem, words, 
     onChange();
   };
   const problemLine = problem && (
-    <ErrorLine>
-      {problem}
-      {(!stepProblem || !state) && (
-        <>
-          {" "}
-          <button type="button" className="tb" onClick={retry}>
-            Try again
-          </button>
-        </>
-      )}
-    </ErrorLine>
+    <>
+      <ErrorLine>{problem.text}</ErrorLine>
+      {(!stepProblem || !state) && <ProblemButton problem={problem} onRetry={retry} />}
+    </>
   );
   const step = (work: () => Promise<OAuthState<GoogleClient> | void>, after?: () => unknown) =>
     void work().then(
@@ -253,7 +246,7 @@ function GoogleSetup({ worker, client, account, problem: backendProblem, words, 
         await after?.();
         onChange();
       },
-      (e) => (e instanceof CloudError && e.code === "declined" ? undefined : setProblem(errorText(e))),
+      (e) => (e instanceof CloudError && e.code === "declined" ? undefined : setProblem(problemOf(e))),
     );
 
   if (!state) return problemLine || <p>Opening…</p>;
