@@ -223,6 +223,12 @@ function checkData(
   // Once it opens again its schedules may be others.
   o.unarmed.add(id);
   if (!missing.length) throw new FileError("box-stopped", "This file's data was replaced on this host. Call it again to open what is there now.", 503);
+  if (missing.length === 1 && missing[0] === sealPath) {
+    // Its data is all there, and an older copy of it would be a loss: a file's key never changes, so the key alone will do.
+    const line = `Did not open this file because its sealing key is missing. Leave its folders as they are. If a program that runs altod gave the key, start altod with that program's sealKey again. Otherwise stop altod and put back ${sealPath} alone, from any backup of this file.`;
+    logFailure(wakeDetail.getStore(), line, () => o.onLog?.(id, line));
+    throw new FileError("seal-key-missing", "This file's sealing key is missing on this host, so it can't open. Its data is still there: don't replace it with an older copy. altod's log says how to give the key back.", 409);
+  }
   const line = `Did not open this file because its data is missing or incomplete at ${missing.join(", ")}. Stop altod first, then replace the file's whole boxes/${id} and host/${id} folders from a backup (README, "Attachment storage and backups").`;
   logFailure(wakeDetail.getStore(), line, () => o.onLog?.(id, line));
   throw new FileError(

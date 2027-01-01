@@ -282,7 +282,9 @@ For a new host, use `init` with an empty folder.
 If a file has run, altod refuses to open it when `liveworker.sqlite`, `host.sqlite` or `seal-key` is missing or isn't a
 regular file. The same goes for a database shorter than SQLite's smallest page (512 bytes) or a `seal-key` that
 isn't exactly 43 bytes long. Calls get `data-missing` (409), schedules wait, and the log names the affected path.
-altod leaves the files in place.
+altod leaves the files in place. When only the key is missing, calls get `seal-key-missing` (409) instead. Then keep the
+folders: a file's key never changes, so put back `seal-key` alone, from any backup of the file, with altod stopped. If a
+program that runs altod [gives the key](#inside-another-program-experimental), start altod with that again.
 
 A file that has never run gets its `seal-key` at its first start. If the key is missing or incomplete while anything else
 is already kept for the file, altod refuses it in the same way: what is there may need the key it had.
@@ -379,7 +381,7 @@ const response = await altod.unstable_asOwner(new Request(url), { app });
 - **`sealKey(file)`** gives the key an app seals with (`env.alto.sealKey()`): 32 bytes as 43 base64url characters, always
   the same for a file. altod asks at each call and keeps it nowhere, so a copy of the data folder doesn't open what apps
   sealed. What you throw goes to altod's log, so never put the key in an error. Back the key up apart: without it nothing does. altod refuses a file that has a `seal-key` of its own as well
-  (`two-seal-keys`, 409), and, should you later leave `sealKey` out, a file that ran without one (`data-missing`, 409).
+  (`two-seal-keys`, 409), and, should you later leave `sealKey` out, a file that ran without one (`seal-key-missing`, 409; give `sealKey` again).
   Without `sealKey`, altod makes each file a key and keeps it in the data folder.
 - `storageBytes` (256 MB) and `attachmentBytes` (1 GB) say how much each file's database and its attachments may take.
 - The data folder is made at the first start. A folder that belongs to another user id, or that has files and no
