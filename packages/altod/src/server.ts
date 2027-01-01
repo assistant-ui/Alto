@@ -237,7 +237,7 @@ async function startAltod(options: StartOptions, startup: AsyncDisposableStack) 
   // Pinboard's routes are never served: only this process calls them (worker.fetch below), so the attestation local
   // mode turns off guards nothing here, and its "not for production" banner and refusal don't apply.
   process.env.PINBOARD_ALLOW_DEV_IN_PRODUCTION ??= "1";
-  const openOptions = { dataDir, unarmed, onLog };
+  const openOptions = { dataDir, unarmed, onLog, ...(program?.sealKey ? { sealKey: program.sealKey } : {}) };
   const hostCallSecret = b64url(randomBytes(32));
   const worker = createWorker({
     hosts: {

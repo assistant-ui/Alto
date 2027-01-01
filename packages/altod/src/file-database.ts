@@ -19,6 +19,9 @@ export const HOST_DATABASE = "host.sqlite";
 export const SEAL_KEY = "seal-key";
 /** Its 32 bytes in base64url. */
 const SEAL_KEY_BYTES = 43;
+/** Exactly as 32 bytes encode: another last character would stand for the same bytes. */
+export const isSealKey = (key: unknown): key is string =>
+  typeof key === "string" && key.length === SEAL_KEY_BYTES && Buffer.from(key, "base64url").toString("base64url") === key;
 /** The LiveWorker's storage in its box's folder (box-entry.ts DATABASE). */
 export const BOX_DATABASE = "liveworker.sqlite";
 

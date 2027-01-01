@@ -65,6 +65,11 @@ export interface UnstableOwner {
    * altod's log alone.
    */
   hostCall?: (file: HostedFile) => ((name: string, payload: unknown) => unknown) | undefined;
+  /**
+   * The file's sealing key (env.alto.sealKey()): 32 bytes as 43 base64url characters, always the same for a file. Asked
+   * at each call; altod keeps it nowhere. Without it altod makes each file a key of its own and keeps it in the data folder.
+   */
+  sealKey?: (file: HostedFile) => string | Promise<string>;
 }
 
 /** Who a call in process is from: the owner, whom the calling program checked itself. */

@@ -7,7 +7,7 @@
 // evicted and its folders removed (server.ts finishDeletion), so an instance started for it after that creates nothing.
 import { AsyncLocalStorage } from "node:async_hooks";
 import { hash } from "node:crypto";
-import { accessSync, constants, readFileSync } from "node:fs";
+import { accessSync, constants, lstatSync, mkdirSync, readFileSync } from "node:fs";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -30,6 +30,7 @@ import {
   expectsHostDb,
   fileBlobs,
   hostDir,
+  isSealKey,
   makeSealKey,
   makeUpdateRoom,
   noteData,
@@ -109,6 +110,7 @@ export interface FilesOptions {
   /** What HOST_CALL_HEADER says on the owner program's own calls. */
   hostCallSecret: string;
   hostCall?: UnstableOwner["hostCall"];
+  sealKey?: UnstableOwner["sealKey"];
 }
 
 /** The most a file's own SQLite may hold, in MB, unless the owner says otherwise (--storage-mb): the cloud's. */
@@ -193,7 +195,8 @@ function logFailure(wake: WakeDetail | undefined, reason: string, log: () => voi
  * Refuses a file that has run and has lost a piece of its data (a backup without one of its folders, a disk that isn't
  * mounted): opened, it would get a new, empty one in its place, as if nothing were wrong. Every altod has made all
  * three before it recorded `ran`. With neither `ran` nor a box database, only the sealing key is required here,
- * after makeSealKey had a chance to create it. A file whose databases differ from the ones in `open` must reopen.
+ * after makeSealKey had a chance to create it. Where the owner program gives the key, none may lie here: what the app
+ * sealed would open with one of the two, and nothing says which. A file whose databases differ from the ones in `open` must reopen.
  */
 function checkData(
   o: OpenOptions,
@@ -209,7 +212,12 @@ function checkData(
   const missing = dbPaths.filter((_, i) => !identities[i]);
   const [box, host] = identities;
   const sealPath = join(own, SEAL_KEY);
-  if (!dataAt(sealPath)) missing.push(sealPath);
+  if (!o.sealKey && !dataAt(sealPath)) missing.push(sealPath);
+  if (o.sealKey && lstatSync(sealPath, { throwIfNoEntry: false })) {
+    const line = `Did not open this file because it has a sealing key at ${sealPath}, and the program that runs altod gives it one too. Find out which of them it was sealed with, and keep that one.`;
+    logFailure(wakeDetail.getStore(), line, () => o.onLog?.(id, line));
+    throw new FileError("two-seal-keys", "This file has two sealing keys on this host, so it can't open. altod's log says more.", 409);
+  }
   const replaced = ran && open && (host !== open.host || (open.box && box !== open.box));
   if (!missing.length && !replaced) return dbPaths;
   // Once it opens again its schedules may be others.
@@ -224,7 +232,7 @@ function checkData(
   );
 }
 
-type OpenOptions = Pick<FilesOptions, "dataDir" | "unarmed" | "onLog">;
+type OpenOptions = Pick<FilesOptions, "dataDir" | "unarmed" | "onLog" | "sealKey">;
 
 /** Only for a closed file. Reading a header here could drop SQLite's locks on an open database. */
 export function checkColdData(o: OpenOptions, file: FileRow) {
@@ -294,7 +302,10 @@ function openFile(o: FilesOptions) {
     if (!owner) throw new Error(`altod has no owner in ${o.dataDir}. Run: ${altodCommand("init", o.dataDir)}`);
     const own = hostDir(o.dataDir, id);
     const sealPath = join(own, SEAL_KEY);
-    if (!opened.ran) makeSealKey(o.dataDir, id);
+    if (!opened.ran) {
+      if (o.sealKey) mkdirSync(own, { recursive: true, mode: 0o700 });
+      else makeSealKey(o.dataDir, id);
+    }
     checkData(o, opened);
     const hostDb = join(own, HOST_DATABASE);
     let db = openHostDb(hostDb);
@@ -381,22 +392,32 @@ function openFile(o: FilesOptions) {
         throw openError(o, id, e);
       }
     };
-    const hostCall = o.hostCall?.({ app: opened.did, id });
-    const answerHostCall = async (name: unknown, payload: unknown) => {
-      if (typeof name !== "string") throw new TypeError("A host call's name is a string.");
+    const hosted = { app: opened.did, id };
+    const hostCall = o.hostCall?.(hosted);
+    const fromProgram = async <T>(what: string, ask: () => T): Promise<Awaited<T>> => {
       try {
-        return await hostCall!(name, payload);
+        return await ask();
       } catch (e) {
         // The owner program's own trouble, which may quote what only it knows. What the app may hear, it answers.
-        o.onLog?.(id, `the host call ${JSON.stringify(name.slice(0, 64))} failed: ${messageOf(e)}`);
+        o.onLog?.(id, `${what} failed: ${messageOf(e)}`);
         throw new Error("This host couldn't answer, and its log says why.");
       }
     };
+    const answerHostCall = async (name: unknown, payload: unknown) => {
+      if (typeof name !== "string") throw new TypeError("A host call's name is a string.");
+      return fromProgram(`the host call ${JSON.stringify(name.slice(0, 64))}`, () => hostCall!(name, payload));
+    };
+    const programSealKey = () =>
+      fromProgram("the program's sealKey", async () => {
+        const key: unknown = await o.sealKey!(hosted);
+        if (!isSealKey(key)) throw new Error("it is 32 bytes as 43 base64url characters.");
+        return key;
+      });
     const offered = {
       profiles: () => people,
       // As the cloud's platformMembers: members and roles leave the owner out, and this host has nobody else.
       members: () => ({ owner: owner.id, members: [], roles: {} }),
-      sealKey: () => readFileSync(sealPath, "utf8"),
+      sealKey: () => (o.sealKey ? programSealKey() : readFileSync(sealPath, "utf8")),
       blobPut: (key: unknown, bytes: Uint8Array, options?: { type?: unknown; append?: unknown }) =>
         blobWrite(() => blobs.put(key, bytes, options)),
       blobHead: (key: unknown) => blobs.head(key),
