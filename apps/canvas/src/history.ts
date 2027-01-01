@@ -52,19 +52,24 @@ export function useBoardHistory({
     // One that can't be added keeps nothing else of the step away, and is said at the end.
     const refused: unknown[] = [];
     for (const { id } of op.add ?? []) adding.current.add(id);
-    for (const batch of batches(op.add ?? [])) await add(batch).catch((e: unknown) => refused.push(e));
-    if (op.change?.length) {
-      const made = (await send.change(op.change, op.was)) as { ids?: string[]; below?: string[] } | undefined;
-      onChanged?.(made?.ids, made?.below);
+    // A step's commands all go at once, in order: one held for an answer would land after an Undo or Redo pressed meanwhile.
+    const added: Promise<unknown>[] = [];
+    for (const batch of batches(op.add ?? [])) {
+      const one = add(batch).catch((e: unknown) => refused.push(e));
+      // But a picture's add may be made again with its data (main.tsx withPictures), and the lines joined to it go after that.
+      if (batch.some((item) => item.kind === "image")) await one;
+      else added.push(one);
     }
-    if (op.remove?.length) {
-      const kept: string[] = [];
-      for (const ids of removals(op.remove, op.saw)) {
-        const saw = op.saw && Object.fromEntries(ids.flatMap((id) => (op.saw![id] === undefined ? [] : [[id, op.saw![id]!]])));
-        kept.push(...((((await send.remove(ids, saw)) ?? {}) as { kept?: string[] }).kept ?? []));
-      }
-      if (kept.length) flash(kept.length > 1 ? "Someone has written in some of those since, so they stay." : "Someone has written in that since, so it stays.");
-    }
+    const changed = op.change?.length ? (send.change(op.change, op.was) as Promise<{ ids?: string[]; below?: string[] } | undefined>) : undefined;
+    const removed = (op.remove?.length ? removals(op.remove, op.saw) : []).map((ids) => {
+      const saw = op.saw && Object.fromEntries(ids.flatMap((id) => (op.saw![id] === undefined ? [] : [[id, op.saw![id]!]])));
+      return send.remove(ids, saw) as Promise<{ kept?: string[] } | undefined>;
+    });
+    const [made, answers] = await Promise.all([changed, Promise.all(removed)]);
+    if (changed) onChanged?.(made?.ids, made?.below);
+    const kept = answers.flatMap((answer) => answer?.kept ?? []);
+    if (kept.length) flash(kept.length > 1 ? "Someone has written in some of those since, so they stay." : "Someone has written in that since, so it stays.");
+    await Promise.all(added);
     if (refused.length) throw refused[0];
   };
 
