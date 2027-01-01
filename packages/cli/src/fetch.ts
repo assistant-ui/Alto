@@ -5,8 +5,8 @@
 
 /** How long a server may take to begin its answer, unless the caller knows that it takes longer. */
 const ANSWER_MS = 25_000;
-/** How long an answer's text may take from then. A file's bytes may take longer: Node ends one that stands still for 5 minutes. */
-const TEXT_MS = 60_000;
+/** How long an answer may stand still once it began. One that still brings bytes, however slowly, is never cut. */
+const STILL_MS = 60_000;
 
 /** A request that got no answer in time. Anything but a read may still have been done: it says so, unless it may be sent again (`repeatable`). */
 export class NoAnswer extends Error {
@@ -28,13 +28,28 @@ async function ended(input: RequestInfo | URL, init?: RequestInit, answerMs = AN
   if (init?.signal || (body && typeof body !== "string" && !(body instanceof URLSearchParams))) return globalThis.fetch(input, init);
   const late = new AbortController();
   const end = (ms: number) => setTimeout(() => late.abort(new NoAnswer(new URL(input instanceof Request ? input.url : input).host, !/^(GET|HEAD)$/i.test(init?.method ?? "GET"))), ms).unref();
-  const timer = end(answerMs);
+  let timer = end(answerMs);
   try {
     const response = await globalThis.fetch(input, { ...init, signal: late.signal });
-    if (/json|event-stream|^text\//.test(response.headers.get("content-type") ?? "")) end(TEXT_MS);
-    return response;
-  } finally {
+    if (!response.body) return response;
+    const again = () => {
+      clearTimeout(timer);
+      timer = end(STILL_MS);
+    };
+    again();
+    const body = response.body.pipeThrough(
+      new TransformStream<Uint8Array, Uint8Array>({
+        transform(chunk, into) {
+          again();
+          into.enqueue(chunk);
+        },
+        flush: () => clearTimeout(timer),
+      }),
+    );
+    return new Response(body, response);
+  } catch (error) {
     clearTimeout(timer);
+    throw error;
   }
 }
 export { ended as fetch };
