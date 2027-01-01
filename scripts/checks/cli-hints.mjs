@@ -101,7 +101,7 @@ if (found && !fix) {
 }
 if (fix) console.log(`cli-hints: rewrote ${found} string(s) through cmd().`);
 
-// A name that is gone from the CLI, its docs or its pages in the guide (after --fix: what it can't rewrite).
+// The board command is gone even for subcommands the CLI doesn't list. Report what --fix can't rewrite.
 const root = join(import.meta.dirname, "../..");
 const removed =
   /\balto\s+board\b|`board`\s+(?:commands?|shortcut|CLI)\b|`board\s+(?=([^\s`]+)(?:\s[^`]*)?`)/g;
@@ -111,15 +111,15 @@ for (const dir of ["packages/cli/src", "packages/cli/docs", "apps/examples/galle
     const path = join(root, dir, file);
     // Read across wrapped comments, keeping the newlines so the report points to the start of the command.
     const text = readFileSync(path, "utf8").replace(/\n[ \t]*(?:\*|\/\/)[ \t]*/g, "\n");
-    const lines = new Map();
+    const reports = new Set();
     for (const match of text.matchAll(removed)) {
-      if (match[1] && !COMMANDS.has(match[1])) continue;
       // join.ts names the separate Board CLI that started the session.
       if (path === join(src, "join.ts") && text.startsWith("`board agent`", match.index)) continue;
-      lines.set(text.slice(0, match.index).split("\n").length, match[1] ?? "<command>");
+      const line = text.slice(0, match.index).split("\n").length;
+      reports.add(`${dir}/${file}:${line}: names board: use alto inbox ${match[1] ?? "<command>"}`);
     }
-    for (const [line, command] of lines) {
-      console.error(`${dir}/${file}:${line}: names board: use alto inbox ${command}`);
+    for (const report of reports) {
+      console.error(report);
       process.exitCode = 1;
     }
   }

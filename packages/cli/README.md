@@ -158,9 +158,10 @@ The Inbox module (`alto inbox …`, and the top-level commands `src/edition.ts` 
 package is where they are changed. `docs/contract.md` says what it needs from an inbox. `src/pasted.ts` comes from assistant-ui/inbox: it is the Inbox engine's, taken at one commit of inbox's main by
 `pnpm -C packages/cli sync:pasted <an inbox checkout>` (`pasted.json` records it, and the pre-push hook refuses an edit
 made here). A line the code prints names an Inbox command through `cmd()` (`src/edition.ts`): `cmd("log")` prints as
-`alto inbox log`. The pre-push check takes command names from the cases in `src/cli.ts`, calls to `cmd()` under `src`,
+`alto inbox log`. For hints, the pre-push check takes command names from the cases in `src/cli.ts`, calls to `cmd()` under `src`,
 and its own list of the inboxes' tools. Run `node scripts/checks/cli-hints.mjs --fix` from the repo root
-to rewrite bare commands in hints.
+to rewrite bare commands in hints. The check also reports backticked commands starting with `board` in the CLI source,
+docs and guide, even when the subcommand is missing from that list. Change those examples to `alto inbox <command>` by hand.
 
 ## Develop
 
