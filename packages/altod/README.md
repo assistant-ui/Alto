@@ -24,6 +24,10 @@ altod init --name "Your Name"  # asks for the password that approves Alto here
 altod start                    # http://localhost:8787
 ```
 
+**Alto's pages need altod 0.0.11 or later from its next releases on.** They reach a file over a WebSocket alone, which
+earlier versions refuse. Files on an older altod then stay as they are, but don't open until you update it: run
+`npm install -g @alto-os/altod` and start altod again.
+
 **From an Alto checkout**, use pnpm 11 (`npm install -g pnpm@11`). Run these commands from the checkout root.
 
 ```sh
