@@ -8,7 +8,7 @@
 # a build, record or request to a storage DID (keptDid), or awaits a dashboard IndexedDB write with req() (committed()) or a transaction's oncomplete with no abort (done()), or forks an app outside fork-flow.tsx, or writes an app's red error line other than with the kit's ErrorLine, or changes @alto-os/shell's boot messages without a new version, or pastes a kit token's value into the shell's
 # tailwind.css, gives a toast a class toasts.css lacks, leaves a kit stylesheet out of all.css or imports it twice, or sets the kit's dark tokens apart for a dark device and the
 # shell's dark (scripts/checks/check-kit-tokens.mjs), or writes a Tailwind utility against a template's ${…} where Tailwind
-# can't read it (scripts/checks/check-class-words.mjs), or changes the kit with a piece a server can't render (apps/registry/check.ts), or reads a key's isComposing outside alto-ui/keys, or looks for the kit's dialogs by dialog[open], or calls in an app's backend what only the cloud has, or lists an app (catalog.json, unlisted-apps.ts) whose DID no longer
+# can't read it (scripts/checks/check-class-words.mjs), or changes the kit with a piece a server can't render (apps/registry/check.ts), or reads a key's isComposing outside alto-ui/keys, or reads Enter or Escape in a text field without alto-ui/keys (scripts/checks/input-keys.mjs), or looks for the kit's dialogs by dialog[open], or calls in an app's backend what only the cloud has, or lists an app (catalog.json, unlisted-apps.ts) whose DID no longer
 # parses, or whose manifest names a DID its move isn't committed to, or whose catalog disagrees with the apps or with public-apps.ts (scripts/checks/catalog.mjs),
 # or whose AGENTS.md files name a path that isn't there (packages/land/agents-paths.mjs).
 # No typecheck (Simon, Dec 12): a build error is caught when the release builds.
@@ -199,7 +199,7 @@ while read -r _ local_sha remote_ref remote_sha; do
   # editor's own isComposing() is another thing.
   raw=$(search -nE 'isComposing([^(A-Za-z0-9_]|$)' 'apps/*.ts' 'apps/*.tsx' 'packages/*.ts' 'packages/*.tsx' 'workers/*.ts' 'workers/*.tsx' ':!packages/ui/src/input/keys.ts') || status=1
   refuse_matches "$raw" "pre-push: a key's isComposing is read only in packages/ui/src/input/keys.ts; use composing, commitFirst and escapes from alto-ui/keys:"
-  # Text fields (<input>, <textarea>, TextField, Textarea) guard Escape with escapes() and Enter with composing() and commitFirst().
+  # Text fields (<input>, <textarea>, TextField, Textarea, Input) guard Escape with escapes() and Enter with composing() and commitFirst().
   node scripts/checks/input-keys.mjs "$local_sha" & track_check
   # An app's backend also runs on people's own hosts and on the stand-in its release is built with, which throw at what
   # only a Durable Object in the cloud has (packages/host-kit/durable-sql.ts CLOUD_CTX, CLOUD_STORAGE).

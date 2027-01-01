@@ -218,10 +218,10 @@ export default function Pdf({ reader, name, onReady, onFail }: ViewerProps) {
                 onChange={(e) => find(e.target.value)}
                 onKeyDown={(e) => {
                   if (e.key !== "Enter") return;
-                  if (composing(e)) return e.preventDefault();
-                  if (commitFirst(e) || !e.shiftKey) return;
+                  // Not by the form, which the Enter that commitFirst presses again doesn't submit.
                   e.preventDefault();
-                  if (found?.total) find(query.current, "previous");
+                  if (composing(e) || commitFirst(e)) return;
+                  if (found?.total) find(query.current, e.shiftKey ? "previous" : "next");
                 }}
               />
               {found && query.current && <span className="field-unit">{found.total ? `${found.current} of ${found.total}` : "None"}</span>}

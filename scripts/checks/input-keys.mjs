@@ -1,16 +1,17 @@
-// node scripts/checks/input-keys.mjs [ref]: onKeyDown handlers on text fields (<input>, <textarea>, TextField, Textarea)
+// node scripts/checks/input-keys.mjs [ref]: onKeyDown handlers on text fields (<input>, <textarea>, TextField, Textarea, Input)
 // must guard Escape with escapes() and Enter with composing() and commitFirst() from alto-ui/keys, so IME and macOS
 // inline predictions don't submit or close the field mid-word.
 import { parseSync } from "vite";
 import { filesAt, readSources } from "./commit-files.mjs";
 
-const FIELD_TAGS = new Set(["input", "textarea", "TextField", "Textarea"]);
-const IGNORED = new Set(["apps/docs/base.mjs"]);
+const FIELD_TAGS = new Set(["input", "textarea", "TextField", "Textarea", "Input"]);
+/** An <input> of these types has no words in it. */
+const NO_TEXT = new Set(["button", "checkbox", "color", "date", "datetime-local", "file", "month", "radio", "range", "reset", "submit", "time", "week"]);
 const [ref = "HEAD"] = process.argv.slice(2);
 const maxBuffer = 256 << 20;
 
 const files = filesAt(ref, ["apps", "packages/ui/src", "workers/dashboard"], maxBuffer);
-const targets = [...files.keys()].filter((f) => f.endsWith(".tsx") && !IGNORED.has(f));
+const targets = [...files.keys()].filter((f) => f.endsWith(".tsx"));
 
 function walk(node, visit, parent = null) {
   if (!node || typeof node !== "object") return;
@@ -113,12 +114,7 @@ function checkHandler(fnNode, file, source, helpers, errors) {
 const errors = [];
 for (const [file, source] of readSources(files, targets, maxBuffer)) {
   if (!source.includes("onKeyDown")) continue;
-  let ast;
-  try {
-    ast = parseSync(file, source).program;
-  } catch {
-    continue;
-  }
+  const ast = parseSync(file, source).program;
   const helpers = keyHelpers(ast);
   // Collect local named functions/arrow functions in this file for `onKeyDown={fn}` references.
   const localFns = new Map();
@@ -133,6 +129,7 @@ for (const [file, source] of readSources(files, targets, maxBuffer)) {
   walk(ast, (n) => {
     if (n.type !== "JSXOpeningElement") return;
     if (!FIELD_TAGS.has(tagName(n))) return;
+    if (n.attributes.some((a) => a.name?.name === "type" && NO_TEXT.has(a.value?.value))) return;
     for (const attr of n.attributes ?? []) {
       if (attr.type !== "JSXAttribute" || attr.name?.name !== "onKeyDown") continue;
       const expr = attr.value?.expression;
