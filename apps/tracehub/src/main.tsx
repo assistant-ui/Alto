@@ -24,11 +24,10 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
   Button,
-  CommandLine,
   PANEL,
 } from "alto-ui";
 import { useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
-import { useCliLogin } from "../../shared/cli-login";
+import { CliLoginLine, useCliLogin } from "../../shared/cli-login";
 import { showApp } from "../../shared/show-app";
 import type { TraceDocument, TraceSession } from "../upstream/src/protocol/pages";
 import { traceDocument, type StoredTrace } from "../upstream/tracehub/src/storage/traces";
@@ -83,20 +82,12 @@ function Connect({ login }: { login: ReturnType<typeof useCliLogin> }) {
   return (
     <div className={`${PANEL} my-4 text-meta`}>
       <p className="mb-2 font-medium text-body">Upload traces here from the tracehub CLI</p>
-      {login?.failed !== undefined ? (
-        <Notice tone="problem" title="Couldn't read this file's address" action={login.retry && { label: "Try again", run: login.retry }}>{login.failed}</Notice>
-      ) : login ? (
-        <>
-          <p className="mb-2">In a terminal (Node 22.13 or newer), run</p>
-          <CommandLine line={login.line} />
-          <p className="mt-2">
-            It installs tracehub in ~/.local/bin and sets it up for this file: sign in to GitHub, allow the CLI in the browser, and install its Git hooks. Your next push uploads the traces of its commits here.{" "}
-            <code className="font-mono">tracehub upgrade</code> updates it from this app.
-          </p>
-        </>
-      ) : (
-        <p className={MUTED}>This file has no address yet, so the command can't name it.</p>
-      )}
+      <CliLoginLine login={login} muted={MUTED} before={<p className="mb-2">In a terminal (Node 22.13 or newer), run</p>}>
+        <p className="mt-2">
+          It installs tracehub in ~/.local/bin and sets it up for this file: sign in to GitHub, allow the CLI in the browser, and install its Git hooks. Your next push uploads the traces of its commits here.{" "}
+          <code className="font-mono">tracehub upgrade</code> updates it from this app.
+        </p>
+      </CliLoginLine>
       <p className={`mt-2 ${MUTED}`}>People this file is shared with can read a repository's traces if they have write access to it on GitHub. Uploading also needs edit access to this file.</p>
     </div>
   );
