@@ -249,6 +249,15 @@ export function checkColdData(o: OpenOptions, file: FileRow) {
   if (box && shortWithoutRecovery(box)) throw shortBoxPage();
 }
 
+/** A start that failed, as every call that waited for it hears it. */
+class StartFailed extends Error {
+  readonly why: unknown;
+  constructor(why: unknown) {
+    super("The file didn't start.");
+    this.why = why;
+  }
+}
+
 interface Live {
   box: Sandbox.Instance;
   worker: BoxedLiveWorker;
@@ -645,11 +654,31 @@ function openFile(o: FilesOptions) {
       current = undefined;
     };
 
+    /** Why a call gets no box, in words for its caller. */
+    const noBox = (e: unknown) => {
+      if (e instanceof FileError) return e;
+      if (e instanceof LinkedBoxDatabase) {
+        return boxRefused(
+          `${e.message} Stop altod and keep the current database in the box's folder as a regular file with a link count of one.`,
+        );
+      }
+      // A filesystem error can come from any step before the box runs.
+      const error =
+        e instanceof SandboxError
+          ? e
+          : new SandboxError("start-failed", messageOf(e), { cause: e });
+      logBoxError(error, wakeDetail.getStore());
+      return forCaller(error);
+    };
+    /** The last start that failed. */
+    let failed: { build: string; at: number; why: StartFailed } | undefined;
+
     // Admit calls in turn but run them together. A build switch holds the turn until the old calls answer
     // (for fetch, at the headers), so no more can enter the old box while it drains.
     const withWorker = async <T>(run: (worker: BoxedLiveWorker) => Promise<T>): Promise<T> => {
       // A shell may have signed out while we were waiting to switch builds.
       wake?.();
+      const came = performance.now();
       const worker = await inTurn(async () => {
         let row = file();
         while (current) {
@@ -681,33 +710,28 @@ function openFile(o: FilesOptions) {
         }
         // An update can write before the first call reaches the box.
         if (openedReadOnly && canWrite()) reopenHostDb(row);
+        // That start was this call's too: each call that waited for it would start the same build again, one after another.
+        if (!current && failed?.build === row.build && came < failed.at) throw failed.why;
         if (!current) {
-          // Own the box before recording the upgrade so a failed write leaves it available for retry and shutdown.
-          current = await start(row);
-          finishUpgrade(row);
-          if (current.updating) {
-            await stopForRestart();
+          try {
+            // Own the box before recording the upgrade so a failed write leaves it available for retry and shutdown.
             current = await start(row);
+            finishUpgrade(row);
+            if (current.updating) {
+              await stopForRestart();
+              current = await start(row);
+            }
+            inUse.box = dataAt(boxDb);
+            o.onStarted?.(id);
+          } catch (e) {
+            failed = { build: row.build, at: performance.now(), why: new StartFailed(noBox(e)) };
+            throw failed.why;
           }
-          inUse.box = dataAt(boxDb);
-          o.onStarted?.(id);
         }
         calls++;
         return current.worker;
       }).catch((e: unknown) => {
-        if (e instanceof FileError) throw e;
-        if (e instanceof LinkedBoxDatabase) {
-          throw boxRefused(
-            `${e.message} Stop altod and keep the current database in the box's folder as a regular file with a link count of one.`,
-          );
-        }
-        // A filesystem error can come from any step before the box runs.
-        const error =
-          e instanceof SandboxError
-            ? e
-            : new SandboxError("start-failed", messageOf(e), { cause: e });
-        logBoxError(error, wakeDetail.getStore());
-        throw forCaller(error);
+        throw e instanceof StartFailed ? e.why : noBox(e);
       });
       try {
         return await run(worker);
