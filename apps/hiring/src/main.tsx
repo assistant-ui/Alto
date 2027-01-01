@@ -14,7 +14,7 @@ import { useStatewire, type Statewire } from "statewire";
 import type { Commands, State } from "../backend/src/host";
 import { showApp } from "../../shared/show-app";
 import { candidateLabel, type Listed } from "../shared/hiring";
-import { callsOf, offerWord, spotName, spotOf, withHappened, type Happened, type Spot } from "../shared/progress";
+import { atFirst, callsOf, offerWord, spotName, spotOf, withHappened, type Happened, type Spot } from "../shared/progress";
 import { CandidatePage } from "./candidate";
 import { List, type Filter } from "./list";
 import { agentOf } from "./parts";
@@ -36,6 +36,7 @@ function optimistic(draft: State, command: Statewire.Command<Commands>) {
     const call = spot === "first" || spot === "second";
     Object.assign(c, { stage: call ? "interviewing" : spot === "screening" ? (c.summary ? "screened" : "new") : spot, stageAt: at, stageBy: "person" });
     if (call && spotOf(c) !== spot) happens(spot);
+    c.firstAt = atFirst(c);
   } else if (command.method === "decide") {
     const [, what] = command.params;
     if (what === "offer") Object.assign(c, { stage: "offer", stageAt: at, stageBy: "person" });

@@ -41,6 +41,7 @@ const CANDIDATE = object(
     stopAt: AT,
     summary: object({ text: summary, by: BY, at: AT, proof: PROOF }, "text", "by", "at"),
     stageAt: AT,
+    firstAt: { ...AT, type: ["string", "null"] },
     stageBy: BY,
     screenRequestedAt: AT,
     rejection: object({ requestedAt: AT, outbox: OUTBOX, at: AT, goesAt: AT, sentAt: AT }),

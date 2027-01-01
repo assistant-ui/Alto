@@ -53,7 +53,7 @@ export type Turn = "you" | "agent" | "them" | "none";
 export type Press = "screened" | "called" | "no";
 export type Standing = { place: Place; turn: Turn; line: string; /** Since when it is as the line says. */ since: string; /** Since when they are at this place. */ at: string; press?: Press; /** They put it off: it waits for them, but not on top. */ later?: true };
 
-type Call = { n: 1 | 2; /** When they last came to it (since when they are at the first: firstSince). */ at?: string; invited?: string; requested?: Happened; booked?: Happened; cancelled?: string; /** It took place: since when that is known, and when it was. */ over?: string; had?: string; missed?: string; later?: string; /** They were asked for another time, and haven't answered. */ asked?: string };
+type Call = { n: 1 | 2; /** When they last came to it (since when they are at the first: Candidate.firstAt). */ at?: string; invited?: string; requested?: Happened; booked?: Happened; cancelled?: string; /** It took place: since when that is known, and when it was. */ over?: string; had?: string; missed?: string; later?: string; /** They were asked for another time, and haven't answered. */ asked?: string };
 type Booking = Happened | undefined;
 /** Whether a cancellation is of this booking. One that was moved leaves its old booking behind, whose cancellation is no news. */
 const callsOff = (cancelled: Happened, booking: Booking) => !cancelled.ref || !booking?.ref || cancelled.ref === booking.ref;
@@ -107,19 +107,38 @@ export function callOf(happened: readonly Happened[] | undefined): Call {
   }
   return calls[n];
 }
-/**
- * Back from the second call, people are at the first since they first came to it; if they never were, since the move. They
- * came to it, or straight to the second, as their stage says, and an undone offer or no dates that anew: a move to it that
- * is known from before counts then.
- */
-const firstSince = ({ stageAt, happened }: Pick<Candidate, "stageAt" | "happened">) => {
-  const moves = (happened ?? []).filter((h) => h.what === "first" || h.what === "second");
-  const straight = moves.findLast((h) => Date.parse(h.at) <= Date.parse(stageAt))?.what === "second";
-  const first = moves.find((h) => h.what === "first")?.at;
-  return first && (straight || Date.parse(first) < Date.parse(stageAt)) ? first : stageAt;
+/** Whether a question brings them from the first call back to screening: while no time is picked. */
+const backByAsking = (before: readonly Happened[]) => {
+  const call = callOf(before);
+  return call.n === 1 && !call.booked && !call.requested && !call.over;
 };
+/** When they came to the first call, as far as what happened up to their stage tells it. The invite or call their stage dates from found them at screening: what was before it counts no more. */
+function toldFirst({ stageAt, happened = [] }: Pick<Candidate, "stageAt" | "happened">): string | undefined {
+  let at: string | undefined;
+  happened.forEach((h, i) => {
+    if (h.what === "second" || Date.parse(h.at) > Date.parse(stageAt)) return;
+    const before = happened.slice(0, i);
+    if (h.what === "asked" ? backByAsking(before) : pastScreening(h) && Date.parse(h.at) === Date.parse(stageAt)) at = undefined;
+    if (h.what === "first" || (pastScreening(h) && callOf(before).n === 1)) at ??= h.at;
+  });
+  return at;
+}
+/**
+ * Candidate.firstAt, as it is now: set when they come to the first call, kept through the second and a decision, and
+ * cleared by screening alone. One kept from before there was any gets the best that is known.
+ */
+export function atFirst(c: Pick<Candidate, "stage" | "stageAt" | "firstAt" | "happened">): string | null {
+  if (c.stage === "new" || c.stage === "screened") return null;
+  const at = c.firstAt === undefined ? toldFirst(c) : c.firstAt;
+  if (c.stage !== "interviewing") return at ?? null;
+  // They came with their stage, or, where that brought them straight to the second call, with the move back from it. One told late may be earlier.
+  const moves = (c.happened ?? []).filter((h) => h.what === "first" || h.what === "second");
+  const straight = moves.findLast((h) => Date.parse(h.at) <= Date.parse(c.stageAt))?.what === "second";
+  const came = straight ? moves.find((h) => h.what === "first" && Date.parse(h.at) > Date.parse(c.stageAt))?.at : c.stageAt;
+  return (at && !(came && Date.parse(came) < Date.parse(at)) ? at : came) ?? null;
+}
 /** Since when they are at the call they are at. */
-const atSince = (c: Pick<Candidate, "stageAt" | "happened">, call: Call) => (call.n === 1 ? firstSince(c) : (call.at ?? c.stageAt));
+const atSince = (c: Pick<Candidate, "stageAt" | "firstAt">, call: Call) => (call.n === 1 ? c.firstAt : call.at) ?? c.stageAt;
 /** The move to the second call, where nothing of that call stands since: no invite, no time and no call. It can be taken back then. */
 export function bareSecond(happened: readonly Happened[] | undefined): Happened | undefined {
   const moves = (happened ?? []).findLastIndex((h) => h.what === "first" || h.what === "second");
@@ -157,10 +176,7 @@ export function afterIt(c: Pick<Candidate, "stage" | "stageAt" | "interview" | "
   happened.forEach((h, i) => {
     if (!more.some((x) => sameEvent(x, h)) || Date.parse(h.at) < Date.parse(stageAt)) return;
     if (pastScreening(h) && (stage === "new" || stage === "screened")) [stage, stageAt] = ["interviewing", h.at];
-    else if (h.what === "asked" && stage === "interviewing") {
-      const call = callOf(happened.slice(0, i));
-      if (call.n === 1 && !call.booked && !call.requested && !call.over) [stage, stageAt, interview] = ["screened", h.at, undefined];
-    }
+    else if (h.what === "asked" && stage === "interviewing" && backByAsking(happened.slice(0, i))) [stage, stageAt, interview] = ["screened", h.at, undefined];
   });
   const second = secondSince(happened);
   if (second && interview && Date.parse(second) > Date.parse(interview.at)) interview = undefined;
@@ -235,7 +251,7 @@ export function reachedWords(r: Reached, settings: Pick<HiringSettings, "calls" 
   return `after ${/call$/.test(name) ? "the " : ""}${name}, ${dayWords(last.at, timeZone)}`;
 }
 
-type Who = Pick<Candidate, "stage" | "stageAt" | "summary" | "screenRequestedAt" | "rejection" | "interview" | "happened" | "receivedAt"> & { stopAt?: string; inviteAsked?: { at: string }; inviteAskedAt?: string };
+type Who = Pick<Candidate, "stage" | "stageAt" | "firstAt" | "summary" | "screenRequestedAt" | "rejection" | "interview" | "happened" | "receivedAt"> & { stopAt?: string; inviteAsked?: { at: string }; inviteAskedAt?: string };
 /** Where they stand, now. `timeZone`: whose clock a time is said by, the reader's own unless it is given. `dates`: no "2 days ago" or "tomorrow", for a place where the words stay. */
 export function standing(c: Who, settings: Pick<HiringSettings, "agent" | "calls" | "offer">, now: number, { timeZone, dates }: { timeZone?: string; dates?: boolean } = {}): Standing {
   const s = stands(c, settings, now, timeZone, dates);
