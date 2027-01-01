@@ -15,8 +15,16 @@ import { withSignatures } from "../../app-bundle/src/swbn/sections.ts";
 import { fromBase64 } from "../../app-bundle/src/swbn/keys.ts";
 import { readManifest } from "../../app-bundle/src/swbn/manifest.ts";
 
-/** Alto's Mint, or another Alto's. */
-export const MINT_HOST = process.env.MINT_HOST || ownSite();
+/** Alto's Mint, or another Alto's (MINT_HOST): an origin. Another that can't be one ends the command here, on a line that doesn't quote it. */
+export const MINT_HOST = process.env.MINT_HOST ? originOf(process.env.MINT_HOST) : ownSite();
+
+function originOf(address: string): string {
+  const url = URL.parse(address);
+  if (url && /^https?:$/.test(url.protocol) && !url.username && !url.password) return url.origin;
+  console.error("MINT_HOST isn't an address Mint can be asked at. Set it to an http or https address with no user name or password in it, such as https://alto-os.com.");
+  process.exit(2);
+}
+
 /** The biggest build signed in one request: the cloud's MAX_DEPLOY_BYTES. */
 const WHOLE_MAX = 30 * 1024 * 1024;
 /** Parts sent at once. */
@@ -51,7 +59,7 @@ export interface MintSigned {
  * with the login still good, or a MINT_TOKEN that can't be a header, which the error never quotes).
  */
 export async function mintHeaders(host: string, method: string, url: string): Promise<Record<string, string>> {
-  if (process.env.MINT_TOKEN && new URL(url).origin === new URL(MINT_HOST).origin) {
+  if (process.env.MINT_TOKEN && new URL(url).origin === MINT_HOST) {
     // A secret read from a file often ends in a line break.
     const token = process.env.MINT_TOKEN.trim();
     if (!/^[\x21-\x7e]+$/.test(token)) throw new MintUnreachable("MINT_TOKEN isn't a token: it's blank, or has a space, a line break or a non-ASCII character in it. The request wasn't sent.");

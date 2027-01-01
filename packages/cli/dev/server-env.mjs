@@ -128,7 +128,7 @@ function mintFor(flag, cloud) {
   const origin = URL.parse(cloud)?.origin;
   if (ALTO_CLOUD.includes(origin)) {
     // MINT_TOKEN goes to MINT_HOST alone (mintHeaders), the same Mint at either address.
-    const token = process.env.MINT_TOKEN && URL.parse(MINT_HOST)?.origin;
+    const token = process.env.MINT_TOKEN && MINT_HOST;
     return ALTO_CLOUD.includes(token) ? token : origin;
   }
   die(`alto secrets without --key: name the Mint that holds the app's key with --mint <origin> (the Alto cloud's is ${DEFAULT_SITE}).`);

@@ -239,7 +239,7 @@ async function main() {
   switch (command) {
     case "login":
       // A new sign-in goes to alto-os.com, also where only the older address is signed in (ownSite).
-      await signIn(process.env.MINT_HOST || DEFAULT_SITE, say);
+      await signIn(process.env.MINT_HOST ? HOST : DEFAULT_SITE, say);
       return;
     case "store": {
       const answer = args[0] ? await call("create-store", { store: args[0] }) : await call("store");
