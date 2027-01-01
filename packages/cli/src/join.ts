@@ -17,8 +17,8 @@ type Named = { id: string; name: string; bosun?: true };
 const namedFile = () => join(configDir(), "named.json");
 /**
  * The named agents registered here, each under `agent:<id>`: the name its sessions keep. Which session is one of them is
- * said by its environment alone (namedByEnv), never by its folder. Entries used to be kept by folder; those are kept by
- * the agent's id from the first read on.
+ * said by its environment (namedByEnv) or by itself (markedAs), never by its folder. Entries used to be kept by folder;
+ * those are kept by the agent's id from the first read on.
  */
 function namedAgents(): Record<string, Named> {
   const all = readJson<Record<string, Named>>(namedFile(), {});
@@ -30,9 +30,9 @@ function namedAgents(): Record<string, Named> {
 }
 /** BOARD_AGENT in the session's environment: that named agent, wherever the session starts (as registered, if it was). */
 export function namedByEnv(env: NodeJS.ProcessEnv = process.env): Named | undefined {
-  const id = env.BOARD_AGENT;
-  return id ? namedAgents()[`agent:${id}`] ?? { id, name: id } : undefined;
+  return env.BOARD_AGENT ? namedOf(env.BOARD_AGENT) : undefined;
 }
+const namedOf = (id: string): Named => namedAgents()[`agent:${id}`] ?? { id, name: id };
 /** `alto inbox agent register --named <id>`: the agent as registered. */
 export const saveNamed = (named: Named) => writeJson(namedFile(), { ...namedAgents(), [`agent:${named.id}`]: named });
 /** `alto inbox rename`: the named agent `id` is called `name` now. */
@@ -60,12 +60,21 @@ export const autoJoin = (env: NodeJS.ProcessEnv): "alto" | undefined => (leftAlo
 
 /** Why a session joined: by choice (`alto inbox connect`, the skill, a register command of its own), or autoJoin's reason. */
 type JoinedBy = "choice" | NonNullable<ReturnType<typeof autoJoin>>;
-type Mark = { at: number; by?: JoinedBy };
+/** `as`: the named agent it registered as by hand (`alto inbox agent register --named <id>`), which it is again when it is resumed. */
+type Mark = { at: number; by?: JoinedBy; as?: string };
+const markOf = (session: string) => readJson<Mark | undefined>(joinedFile(session), undefined);
 
 /** This session joined, and why. A choice stays until `alto inbox leave`: joining by itself later never replaces it. */
-export function markJoined(session: string, by: JoinedBy): void {
-  if (by !== "choice" && readJson<Mark | undefined>(joinedFile(session), undefined)?.by === "choice") return;
-  writeJson(joinedFile(session), { at: Date.now(), by } satisfies Mark);
+export function markJoined(session: string, by: JoinedBy, named?: string): void {
+  const was = markOf(session);
+  if (by !== "choice" && was?.by === "choice") return;
+  const as = named ?? was?.as;
+  writeJson(joinedFile(session), { at: Date.now(), by, ...(as && { as }) } satisfies Mark);
+}
+/** The named agent a session registered as by hand, before it ended and was resumed. */
+export function markedAs(session: string): Named | undefined {
+  const as = markOf(session)?.as;
+  return as ? namedOf(as) : undefined;
 }
 export const dropJoined = (session: string) => rmSync(joinedFile(session), { force: true });
 
@@ -75,7 +84,7 @@ export const dropJoined = (session: string) => rmSync(joinedFile(session), { for
  */
 export function joinedOf(session: string, env: NodeJS.ProcessEnv): "joined" | "alto" | undefined {
   if (leftAlone(env)) return undefined;
-  return readJson<Mark | undefined>(joinedFile(session), undefined)?.by === "choice" ? "joined" : "alto";
+  return markOf(session)?.by === "choice" ? "joined" : "alto";
 }
 
 /**

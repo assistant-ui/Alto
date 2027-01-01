@@ -67,7 +67,7 @@ import { antigravityHearing, antigravityOutput, boardHookOf, type AgyHookInput }
 import { agentMeta, agentTranscript, waitingOn } from "./background.ts";
 import { dropSessionState, position, sessionState, updateSessionState, type SessionState } from "./config.ts";
 import { connectStart } from "./connect.ts";
-import { autoJoin, dropPlugin, joinedOf, markJoined, namedByEnv, pluginMonitor, pruneMarks, savePlugin } from "./join.ts";
+import { autoJoin, dropPlugin, joinedOf, markJoined, markedAs, namedByEnv, pluginMonitor, pruneMarks, savePlugin } from "./join.ts";
 import { cmd } from "./edition.ts";
 import { envHarness, envSession } from "./identity.ts";
 import { TRIAGE_LANE, triageClient } from "./triage.ts";
@@ -314,7 +314,7 @@ export async function hook(event: string, input: HookInput, options: HookOptions
       // Whatever still runs for this session ends with it: its own run and any sub-agent's SubagentStop didn't end.
       if (state?.runs && !state.leftAt) await Promise.allSettled(Object.entries(state.runs).flatMap(([id, runs]) => runs.map((run) => endRun(boards, run, id, "the session ended"))));
       // Its goodbye (AUI-447): it disconnects at once, on its inboxes and in its owner's workspace. A named agent too: it
-      // keeps its tasks, and its next session is it again. One that left already said it.
+      // keeps its tasks, and this session is it again when it is resumed (join.ts markedAs). One that left already said it.
       if (!state?.leftAt) await goodbye({ agent, session }, "exit", boards);
       dropSessionState(session);
       return { code: 0 };
@@ -556,7 +556,7 @@ export async function registerWith(board: Attached, id: string, session: string 
  * (startOf, unless `alto inbox connect` says it its own way).
  */
 export async function register(session: string, state: SessionState | undefined, boards: Attached[], cwd: string, harness: Harness, options: { wake?: Wake; env?: NodeJS.ProcessEnv; start?: (served: (Served | undefined)[]) => string }, late = false): Promise<string | undefined> {
-  const named = state?.kind === "named" ? { id: state.agent, name: state.name, bosun: state.bosun } : namedByEnv(options.env);
+  const named = state?.kind === "named" ? { id: state.agent, name: state.name, bosun: state.bosun } : namedByEnv(options.env) ?? (state ? undefined : markedAs(session));
   const id = named?.id ?? session;
   // A new session agent's name and look (AUI-447): picked once, apart from its owner's other agents, and kept in its
   // state so every inbox has the same. A named agent keeps its name, and each inbox gives it the look its id gives.

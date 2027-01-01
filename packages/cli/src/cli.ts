@@ -1242,7 +1242,7 @@ async function agentCommand(io: Out, args: Args): Promise<number | void> {
       // Registered again after `alto inbox leave`: here again (leftAt goes).
       if (session) updateSessionState(session, (now) => ({ ...(now ?? previous), leftAt: undefined, agent: agent.id, name: agent.name, kind: agent.kind, harness: agent.harness, ...(agent.bosun && { bosun: true }) }));
       // Registered by hand: it has joined (join.ts), so the plugin's hooks act for it.
-      if (session) markJoined(session, "choice");
+      if (session) markJoined(session, "choice", named);
       io.out(has(args, "json") ? JSON.stringify({ ok: true, board: board.prefix, agent }) : `Registered on ${board.prefix} as ${agent.name} (${agent.kind} agent ${agent.id}${agent.bosun ? ", gets Bosun events" : ""}).`);
     }
     if (named) saveNamed({ id: named, name: flag(args, "name") ?? named, ...(has(args, "bosun") && { bosun: true as const }) });
