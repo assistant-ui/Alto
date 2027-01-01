@@ -5,6 +5,11 @@ Versions up to 0.0.10 were published as `@alto-os/host`. Those below 0.0.1 (0.0.
 `/__appos/` paths. Their entries below use Alto's names for the same things. 0.0.1 still had `<AppOSApp>`
 (`AppOSAppProps`) and the `appos:` messages, `x-appos-*` headers and `/__appos/` paths; 0.0.2 renamed them.
 
+## 0.0.24
+
+- Nothing changes in this package. It marks the commit that a host takes its host kit from: kit 101, with which a host takes a
+  page's live connection to a file.
+
 ## 0.0.23
 
 - Nothing changes in this package. It marks the commit that a host takes its host kit from.
