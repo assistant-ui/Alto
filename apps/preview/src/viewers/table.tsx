@@ -109,7 +109,7 @@ export default function Table(props: ViewerProps) {
       const { text, clean } = wordsOf(bytes, encodingOf(bytes));
       const by = tsv ? "\t" : separatorOf(text);
       const all = parse(text, by);
-      if (!all.length) return tell.current.onFail("This table is empty.");
+      if (!all.length) return tell.current.onFail("This table is empty.", "none");
       setSigns(by === ";" ? decimalSignsOf(all, numberOf, commaNumberOf) : []);
       setRows(all);
       setClean(clean);
