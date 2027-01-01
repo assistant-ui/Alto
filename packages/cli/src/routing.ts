@@ -1,7 +1,7 @@
 /**
  * An inbox's routing rule: which new work it takes. The templates a new inbox can start from (`alto inbox attach` and `alto inbox
- * setup --routing-template <name>`), and each attached board's rule as `board
- * routing` shows it. The guide that tells an agent how to read the rules is the inbox's own (apps/inbox/src/prompts.ts).
+ * setup --routing-template <name>`), and each attached board's rule as `alto inbox routing` shows it. The guide that tells
+ * an agent how to read the rules is the inbox's own (apps/inbox/src/prompts.ts).
  */
 
 /** Routing rule templates a new inbox can start from. The owner edits the text. */

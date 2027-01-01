@@ -101,14 +101,25 @@ if (found && !fix) {
 }
 if (fix) console.log(`cli-hints: rewrote ${found} string(s) through cmd().`);
 
-// A name that is gone, in any line of the CLI, its docs or its pages in the guide (after --fix: what it can't rewrite).
+// A name that is gone from the CLI, its docs or its pages in the guide (after --fix: what it can't rewrite).
 const root = join(import.meta.dirname, "../..");
-let gone = 0;
+const removed =
+  /\balto\s+board\b|`board`\s+(?:commands?|shortcut|CLI)\b|`board\s+(?=([^\s`]+)(?:\s[^`]*)?`)/g;
 for (const dir of ["packages/cli/src", "packages/cli/docs", "apps/examples/gallery/docs/06-developer-tools", "apps/examples/gallery/api/05-cli"])
   for (const file of readdirSync(join(root, dir), { recursive: true })) {
     if (!/\.(ts|md)$/.test(file)) continue;
-    readFileSync(join(root, dir, file), "utf8").split("\n").forEach((line, i) => {
-      if (/\balto board\b|`board` (commands?|shortcut|CLI)\b/.test(line)) gone++, console.error(`${dir}/${file}:${i + 1}: names board: the inbox's commands are alto inbox <command>`);
-    });
+    const path = join(root, dir, file);
+    // Read across wrapped comments, keeping the newlines so the report points to the start of the command.
+    const text = readFileSync(path, "utf8").replace(/\n[ \t]*(?:\*|\/\/)[ \t]*/g, "\n");
+    const lines = new Map();
+    for (const match of text.matchAll(removed)) {
+      if (match[1] && !COMMANDS.has(match[1])) continue;
+      // join.ts names the separate Board CLI that started the session.
+      if (path === join(src, "join.ts") && text.startsWith("`board agent`", match.index)) continue;
+      lines.set(text.slice(0, match.index).split("\n").length, match[1] ?? "<command>");
+    }
+    for (const [line, command] of lines) {
+      console.error(`${dir}/${file}:${line}: names board: use alto inbox ${command}`);
+      process.exitCode = 1;
+    }
   }
-if (gone) process.exit(1);
