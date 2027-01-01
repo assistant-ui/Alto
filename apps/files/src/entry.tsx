@@ -133,7 +133,8 @@ export function Entry(p: { id: string; optionId?: string; label: string; icon: R
         if (to) {
           e.preventDefault();
           to.focus();
-        } else if (e.key === "Enter") open();
+        } else if (e.repeat) return; // Held down, a key acts once: by its next repeat the keyboard is on another row.
+        else if (e.key === "Enter") open();
         else if (e.key === "Delete" || (e.key === "Backspace" && e.metaKey)) items().find((i) => i.danger)?.run();
         else if (e.key === "F2") items().find((i) => i.label === "Rename…")?.run();
         else if (e.key === "ContextMenu" || (e.key === "F10" && e.shiftKey)) {
