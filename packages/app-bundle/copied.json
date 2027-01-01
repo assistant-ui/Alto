@@ -1,7 +1,0 @@
-{
-  "identity": "src/swbn/identity.ts",
-  "integrity": "src/swbn/integrity.ts",
-  "range": "src/swbn/range.ts",
-  "digest": "src/swbn/digest.ts",
-  "network": "src/swbn/network.ts"
-}
