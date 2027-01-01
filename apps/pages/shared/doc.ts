@@ -194,6 +194,8 @@ export type Edit = {
    * stays (apply); without it, the change wins whole.
    */
   from?: Block[];
+  /** Undo or Redo made it (alto-ui/lay-blocks). */
+  undoes?: true;
   /** Files of its code that are new or changed, each whole by its path; null takes one away. */
   files?: Record<string, string | null>;
   /**
@@ -708,6 +710,7 @@ export function readEdit(input: unknown, page: Page): Edit {
   const named = new Set([...put.map((b) => b.id), ...remove]);
   const from = (Array.isArray(e.from) ? (e.from as (Block | null)[]) : []).filter((b): b is Block => !!b && named.has(b.id) && KINDS.includes(b.kind) && typeof b.text === "string" && b.text.length <= MAX.text);
   if (from.length) edit.from = from.map(keptBlock);
+  if (put.length && e.undoes === true) edit.undoes = true;
   const over = overfills(page, edit, BLOCKS, (b) => b.text.length, MAX.chars);
   if (over) throw new Error(over === "blocks" ? full : `A page holds at most ${MAX.chars.toLocaleString("en-US")} characters. Start another page for the rest.`);
   return edit;
@@ -918,14 +921,14 @@ function bothBoxes(from: string, mine: string, now: string): string | undefined 
 }
 
 /** `mine` and `now`, each changed from `from`, as one block's words with both changes. Undefined where both changed the same ones. */
-function both(kind: Kind, from: string, mine: string, now: string): string | undefined {
+function both(kind: Kind, from: string, mine: string, now: string, undoes?: boolean): string | undefined {
   if (mine === from) return now;
   // Two tables alike may each have one person's first letter in the same cell (bothCells).
   if (now === from || (now === mine && kind !== "table")) return mine;
   // Every kind by its name: one whose text is JSON is never laid together as if it were words.
   switch (kind) {
     case "table": {
-      const cells = bothCells(tableRows(from), tableRows(mine), tableRows(now));
+      const cells = bothCells(tableRows(from), tableRows(mine), tableRows(now), undoes);
       return cells && tableText(cells);
     }
     case "sandbox":
@@ -981,11 +984,11 @@ export const BLOCKS: Blocks<Block> = {
   same,
   max: MAX.text,
   most: MAX.blocks,
-  both(from, mine, now) {
+  both(from, mine, now, undoes) {
     // Words and a table (or a rule) are not laid together.
     if (mine.kind !== now.kind && (SOLIDS.includes(mine.kind) || SOLIDS.includes(now.kind))) return undefined;
     try {
-      const text = both(mine.kind, from.text, mine.text, now.text);
+      const text = both(mine.kind, from.text, mine.text, now.text, undoes);
       return text === undefined ? undefined : block({ ...eitherWay(from, mine, now), text });
     } catch {
       // Too long together, or no such block any more, or one that was words before both made it something else.

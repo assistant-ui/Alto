@@ -151,7 +151,7 @@ function Doc({ worker }: { worker: LiveWorker }) {
     if (!edit) return;
     const at = caretNow();
     const gone = at && edit.remove?.includes(at.id) ? at : undefined;
-    flushSync(() => send(edit));
+    flushSync(() => send({ ...edit, undoes: true }));
     const now = shown.current!;
     // A block split again is joined by the same rule as the first time, and a table goes back by its own.
     const own = stepOf(blocks, edit);

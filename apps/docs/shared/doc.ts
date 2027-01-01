@@ -38,6 +38,8 @@ export type Edit = {
   remove?: string[];
   /** The blocks of `put` and `remove` as they were where the change was made. What somebody else changed in one since stays (apply); without it, the change wins whole. */
   from?: Block[];
+  /** Undo or Redo made it (alto-ui/lay-blocks). */
+  undoes?: true;
 };
 
 // `chars` is all the blocks' text and cells together. The file's host loads the whole document (SQLite's rows, then its
@@ -110,6 +112,7 @@ export function readEdit(input: unknown, doc: Doc): Edit {
     }
   });
   if (from.length) edit.from = from;
+  if (put.length && e.undoes === true) edit.undoes = true;
   const over = overfills(doc, edit, BLOCKS, chars, MAX.chars);
   if (over) throw new Error(over === "blocks" ? `A document holds at most ${MAX.blocks} blocks.` : `A document holds at most ${MAX.chars.toLocaleString("en-US")} characters. Start another document for the rest.`);
   return edit;
@@ -134,10 +137,10 @@ export const BLOCKS: Blocks<Block> = {
   same,
   max: MAX.text,
   most: MAX.blocks,
-  both(from, mine, now) {
+  both(from, mine, now, undoes) {
     const more = eitherWay(from, mine, now);
     if (mine.rows || now.rows) {
-      const rows = from.rows && mine.rows && now.rows && bothCells(from.rows, mine.rows, now.rows);
+      const rows = from.rows && mine.rows && now.rows && bothCells(from.rows, mine.rows, now.rows, undoes);
       return rows && rows.length <= MAX.rows && rows.every((row) => row.length <= MAX.columns && row.every((cell) => cell.length <= MAX.cell)) ? { ...more, rows } : undefined;
     }
     if (mine.type !== now.type && (mine.type === "divider" || now.type === "divider")) return undefined;
