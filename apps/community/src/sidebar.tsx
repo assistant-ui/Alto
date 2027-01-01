@@ -88,6 +88,7 @@ export function ChannelList({ categories, inCategory, open, unread, mentions, is
 }) {
   const { closeSheet, toggle } = usePanels();
   const [dragging, setDragging] = useState<Channel>();
+  /** The line where a drop goes: "above" or "below", and the channel's id. */
   const [over, setOver] = useState<string>();
 
   const drop = (category: string | null, index: number) => (e: DragEvent) => {
@@ -102,17 +103,23 @@ export function ChannelList({ categories, inCategory, open, unread, mentions, is
     onMove(dragging, category, from >= 0 && from < index ? index - 1 : index);
     setDragging(undefined);
   };
+  const half = (e: DragEvent) => {
+    const { top, height } = e.currentTarget.getBoundingClientRect();
+    return e.clientY < top + height / 2 ? "above" : "below";
+  };
+  /** Over a list but none of its rows: a drop goes to its end. */
+  const overEnd = (list: Channel[]) => (e: DragEvent) => dragging && (e.preventDefault(), setOver(`below ${list.at(-1)?.id}`));
   const row = (c: Channel, i: number, list: Channel[]) => (
     <div
       key={c.id}
       className="channel-row"
       data-unread={unread(c) || undefined}
-      data-over={over === c.id || undefined}
+      data-over={["above", "below"].find((side) => over === `${side} ${c.id}`)}
       draggable={isAdmin}
       onDragStart={(e) => (setDragging(c), e.dataTransfer.setData("text/plain", c.id), (e.dataTransfer.effectAllowed = "move"))}
       onDragEnd={() => (setDragging(undefined), setOver(undefined))}
-      onDragOver={(e) => dragging && (e.preventDefault(), setOver(c.id))}
-      onDrop={drop(c.category, i)}
+      onDragOver={(e) => dragging && (e.preventDefault(), e.stopPropagation(), setOver(`${half(e)} ${c.id}`))}
+      onDrop={(e) => drop(c.category, half(e) === "above" ? i : i + 1)(e)}
     >
       <SidebarItem
         selected={c.id === open}
@@ -185,13 +192,13 @@ export function ChannelList({ categories, inCategory, open, unread, mentions, is
         )
       }
     >
-      <div className="channel-top" onDragOver={(e) => dragging && e.preventDefault()} onDrop={drop(null, top.length)}>
+      <div className="channel-top" onDragOver={overEnd(top)} onDrop={drop(null, top.length)}>
         {top.map((c, i) => row(c, i, top))}
       </div>
       {categories.map((cat, ci) => {
         const list = inCategory(cat.id);
         return (
-          <div key={cat.id} onDragOver={(e) => dragging && e.preventDefault()} onDrop={drop(cat.id, list.length)}>
+          <div key={cat.id} onDragOver={overEnd(list)} onDrop={drop(cat.id, list.length)}>
             <SidebarSection
               label={cat.name}
               end={
