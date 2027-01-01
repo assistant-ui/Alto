@@ -261,7 +261,7 @@ function File({ worker }: { worker: LiveWorker }) {
         <button className="outline-btn" onClick={() => reload(retry + 1)}>Try again</button></div> :
       !state && connection.degraded ? <Waiting worker={worker} connection={connection} what="design" /> :
       <SkeletonReveal loading={!state} skeleton={<div className="alone"><Skeleton width={240} height={160} /></div>}>
-        {state && <main className="design-editor"><Editor key={state.page} {...{ views, pageScroll, layersOpen, showLayers, choose, manage, importPages, backup, worker, state, canEdit, me, selectedIds, select, people, edit, run }} earlier={altos && <EarlierChats assistant={assistant} app="Design" />}>
+        {state && <main className="design-editor"><Editor key={state.page} writing={sent.counted > 0} waiting={waiting > 0} {...{ views, pageScroll, layersOpen, showLayers, choose, manage, importPages, backup, worker, state, canEdit, me, selectedIds, select, people, edit, run }} earlier={altos && <EarlierChats assistant={assistant} app="Design" />}>
           {altos ? <AltoEyes /> : <AskAlto assistant={assistant} placeholder={canEdit ? "Work with this design" : "Ask about this design"} mayRestart={mayRestart} />}
         </Editor></main>}
       </SkeletonReveal>}

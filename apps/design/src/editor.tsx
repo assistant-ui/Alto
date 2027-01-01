@@ -53,6 +53,8 @@ type Props = {
   worker: LiveWorker; state: State; selectedIds: string[]; select: (ids: string[]) => void; canEdit: boolean; me?: string;
   people: HerePerson[]; edit: (changes: Op[] | "undo" | "redo", revision?: number) => Promise<boolean>;
   run: (work: () => Promise<unknown>) => Promise<boolean>;
+  /** An edit of this page's, or an Undo, Redo or change to the pages, isn't answered. */
+  writing: boolean; waiting: boolean;
 };
 type ModalState =
   | { kind: "import-pages" }
@@ -67,7 +69,7 @@ const shapes = [
   { name: "Line", icon: MinusSignIcon, width: "100%", height: 1, borderRadius: 0 },
 ];
 
-export function Editor({ importPages, views, pageScroll, layersOpen, showLayers, choose, manage, backup, worker, state, selectedIds, select, canEdit, me, people, edit, run, children, earlier }: Props) {
+export function Editor({ importPages, views, pageScroll, layersOpen, showLayers, choose, manage, backup, worker, state, selectedIds, select, canEdit, me, people, edit, run, writing, waiting, children, earlier }: Props) {
   useDrawing(state);
   const { doc } = state;
   const narrow = useNarrow();
@@ -113,8 +115,9 @@ export function Editor({ importPages, views, pageScroll, layersOpen, showLayers,
   const ids = chosen.map((n) => n.id);
   const lock = current?.lock ?? others.find((n) => n.locked);
   const close = () => open((now) => (now === modal ? undefined : now));
-  const undo = !!me && state.undo === me;
-  const redo = !!me && state.redo === me;
+  // The file hasn't said yet whose step a write on its way leaves. It takes what follows in order, and says why where it can't.
+  const undo = !!me && (state.undo === me || writing || waiting);
+  const redo = !!me && (state.redo === me || waiting);
   function inspect(on: boolean) {
     showRight(on);
     if (on && !split) showLayers(false);
