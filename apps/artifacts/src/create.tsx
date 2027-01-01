@@ -2,6 +2,7 @@
 import { Add01Icon, ChartHistogramIcon, DashboardSquare01Icon, File02Icon, GameController03Icon, Globe02Icon, Image01Icon, LayoutTable01Icon, Presentation01Icon, PuzzleIcon, Upload01Icon, Video01Icon } from "@hugeicons/core-free-icons";
 import { textOf } from "alto-ui/file-text";
 import { type AnyIcon, Dialog, Icon, Item, Line, Menu } from "alto-ui/kit";
+import { ownKept } from "alto-ui/own-kept";
 import { useRef, useState, type FormEvent } from "react";
 import type { Artifact } from "../backend/src/host";
 import { cleanTitle, htmlProblem, KINDS, MAX_CHARS, MAX_TITLE, titleProblem, type Kind } from "../shared/kinds";
@@ -108,12 +109,27 @@ export function CreateMenu({ onKind, onFile }: { onKind: (kind: Kind) => void; o
 /** What Create's form is open for: a new object each time, so a late answer closes only the one it was sent from. */
 export type Making = { kind: Kind };
 
+const EMPTY = { title: "", html: "" };
+const isEmpty = ({ title, html }: typeof EMPTY) => !title && !html;
+/** What is in Create's form until it is made: kept in this browser for the person alone, so the form of a page that starts again has it. */
+function useForm() {
+  const KEY = "artifacts:new";
+  const [own] = useState(() => ownKept({ left: () => show(EMPTY), known: () => show((now) => (isEmpty(now) ? read() : now)) }));
+  const read = () => own.kept<typeof EMPTY>(KEY) ?? EMPTY;
+  const [draft, show] = useState(read);
+  const set = (next: typeof EMPTY) => {
+    show(next);
+    own.keep(KEY, isEmpty(next) ? undefined : next);
+  };
+  return [draft, set] as const;
+}
+
 /** Create's form for an artifact of `kind`: its title and its HTML. Closed without `making`. `onMake`: whether it was made; what was refused stays in the form. */
 export function NewArtifact({ making, onClose, onMake }: { making: Making | undefined; onClose: () => void; onMake: (draft: Draft) => Promise<boolean> }) {
   const kind = making?.kind;
   const shown = useRef(making);
   shown.current = making;
-  const [draft, setDraft] = useState({ title: "", html: "" });
+  const [draft, setDraft] = useForm();
   // The kind it was last opened for, so the title doesn't change while the dialog closes.
   const [last, setLast] = useState<Kind>("site");
   if (kind && kind !== last) setLast(kind);
@@ -142,19 +158,19 @@ export function NewArtifact({ making, onClose, onMake }: { making: Making | unde
         onSubmit={(e: FormEvent) => {
           e.preventDefault();
           if (!ready || !kind) return;
-          void onMake({ ...draft, kind }).then((made) => made && (!shown.current || shown.current === making) && setDraft({ title: "", html: "" }));
+          void onMake({ ...draft, kind }).then((made) => made && (!shown.current || shown.current === making) && setDraft(EMPTY));
         }}
       >
         <label className="panel-named">
           <span>Title</span>
           <span className="field">
-            <input autoComplete="off" value={draft.title} onChange={(e) => setDraft((now) => ({ ...now, title: e.target.value }))} />
+            <input autoComplete="off" value={draft.title} onChange={(e) => setDraft({ ...draft, title: e.target.value })} />
           </span>
         </label>
         <label className="panel-named">
           <span>HTML</span>
           <span className="field">
-            <textarea className="html" spellCheck={false} autoCapitalize="off" autoCorrect="off" value={draft.html} onChange={(e) => setDraft((now) => ({ ...now, html: e.target.value }))} />
+            <textarea className="html" spellCheck={false} autoCapitalize="off" autoCorrect="off" value={draft.html} onChange={(e) => setDraft({ ...draft, html: e.target.value })} />
           </span>
         </label>
       </form>

@@ -1,5 +1,5 @@
 // Writing a component: its name, a note on when to use it, and its files, beside how it looks. Nothing changes for the
-// others until Save, so what is written here is this page's own until then.
+// others until Save. Until then this browser keeps what is written here, for the person alone (alto-ui/own-kept).
 import { ArrowLeft02Icon, Delete02Icon, PlayIcon } from "@hugeicons/core-free-icons";
 import { onRestart } from "alto-ui/restart";
 import { errorText, refusedAs } from "alto-ui/error-text";
@@ -7,6 +7,7 @@ import { Bar, Confirm, Field, Icon, IconButton, TextField, Toasts, type Toast } 
 import { useDark } from "alto-ui/kit/theme";
 import { mergeLines } from "alto-ui/merge-lines";
 import type { useOnce } from "alto-ui/once";
+import { ownKept } from "alto-ui/own-kept";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import type { useStatewire } from "statewire";
@@ -60,7 +61,9 @@ function merged(base: Draft, mine: Draft, theirs: Draft): { draft: Draft; clash:
   return { draft: { title, about, files }, clash };
 }
 
-export function Editor({ component: opened, icon, components, commands, once, connection, runs, onTyped, onDraw, onClose }: {
+export function Editor({ component: opened, icon, components, commands, once, connection, runs, onTyped, onDraw, onClose: closed, file }: {
+  /** The registry's LiveWorker. */
+  file: string;
   /** The one to change, as it was when it was opened; none for a new one. */
   component?: Component;
   /** A new one is an icon. */
@@ -82,13 +85,28 @@ export function Editor({ component: opened, icon, components, commands, once, co
   const dark = useDark();
   const [component, setComponent] = useState(opened);
   const now = component && components.find((c) => c.id === component.id);
-  const [base, setBase] = useState<Draft & { version: number }>(component ?? { ...START, ...(icon && { files: ICON }), version: 0 });
-  const [draft, setDraft] = useState<Draft>(() => plain(base));
+  const key = `registry:edit:${file}:${opened?.id ?? (icon ? "icon" : "new")}`;
+  const [kept] = useState(() => ownKept({ left() {}, known: () => bring.current() }));
+  type Kept = { base: Draft & { version: number }; draft: Draft };
+  const [left] = useState(() => kept.kept<Kept>(key));
+  const [base, setBase] = useState<Kept["base"]>(left?.base ?? component ?? { ...START, ...(icon && { files: ICON }), version: 0 });
+  const [draft, setDraft] = useState<Draft>(() => left?.draft ?? plain(base));
   /** Which new one this is, for `once`. */
   const [dialog] = useState(() => crypto.randomUUID());
   const latest = useRef(draft);
   latest.current = draft;
   const dirty = !same(draft, base);
+  /** Opened before it was known who it is, it has what they left here as soon as that is known. */
+  const bring = useRef(() => {});
+  bring.current = () => {
+    const left = dirty ? undefined : kept.kept<Kept>(key);
+    if (left) (setBase(left.base), setDraft(left.draft));
+  };
+  useEffect(() => kept.keep(key, dirty ? { base, draft } : undefined), [dirty, base, draft]);
+  const onClose = () => {
+    kept.keep(key, undefined);
+    closed();
+  };
   /**
    * What the person last had here of their own alone, since something else wrote in it: an assistant, or somebody else's save taken in. Back at
    * that, by Undo or by hand, it is theirs again. "" for never: it holds what no press covers, however they type on.

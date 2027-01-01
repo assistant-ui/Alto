@@ -190,6 +190,7 @@ export function Team({ worker }: { worker: LiveWorker }) {
       <>
         <Editor
           key={editing.component?.id ?? "new"}
+          file={worker.id}
           component={editing.component}
           icon={editing.icon}
           components={state.components}
