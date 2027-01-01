@@ -401,8 +401,8 @@ function Chats({ state, loading, commands, outbox, connection, canEdit, worker, 
     return held;
   };
 
-  /** Asks the model about `messages`, and keeps what it answers under `id`, in the place of `again`, the answer that was there. */
-  async function run(chat: string, messages: Message[], id: string, { id: turn, file }: Asking, about?: Head["made"], again?: Message) {
+  /** Asks the model about `messages`, and keeps what it answers under `id`, in the place of `again`, the answer that was there: that stays until there is something in the new one. */
+  async function run(chat: string, messages: Message[], id: string, { id: turn, file }: Asking, about?: Head["made"], again?: Answer) {
     if (now.current.runs[chat]) return;
     const stop = new AbortController();
     const progress = streamed({ parts: [] });
@@ -416,6 +416,11 @@ function Chats({ state, loading, commands, outbox, connection, canEdit, worker, 
     };
     const message = (extra: Partial<Answer>): Answer => {
       const { parts, model: answered } = progress.get();
+      if (!parts.length && again?.parts.length) {
+        const { stop, going, ...was } = again;
+        // One that was never finished ends as this does.
+        return { ...was, ...(extra.going || going ? extra : stop && { stop }) };
+      }
       return { id, from: "assistant", parts, ...(again && { again: true }), ...(answered && !sameModel(model, answered) && { model: answered }), ...extra };
     };
     const how = { run: newId(), ...(again && { over: markOf(again) }) };
@@ -463,6 +468,8 @@ function Chats({ state, loading, commands, outbox, connection, canEdit, worker, 
       over = true;
     }
     const last = message(ended ? { stop: ended } : {});
+    // The answer that was there stays as it was.
+    if (ended && last.stop !== ended && !stop.signal.aborted) problem(new Error(ended.message));
     put(chat, last);
     setRuns((all) => ({ ...all, [chat]: { ...all[chat]!, over: true } }));
     await writing.catch(() => {});
