@@ -25,20 +25,30 @@ const EMPTY: Cell = { name: "", html: "" };
 type Keyed = Cell & { key: number };
 let keys = 0;
 const newKey = () => ++keys;
-/** The boxes of `text`, each with the key it had in `was`, by what it says. One that can't be told from another has a new one, so nothing open on it goes on to a box that isn't it. */
-function keyed(text: string, was: Keyed[]): Keyed[][] {
+/**
+ * The boxes of `text`, each with the key it had in `old`, by what it says. The rows above and below a change keep theirs. In between, boxes that say
+ * the same keep theirs in their order, the first the first's: which of them came, went or moved can't be told, and a new key would close what is open on all.
+ */
+function keyed(text: string, old: Keyed[][]): Keyed[][] {
   const rows = gridIn(text);
+  const was = old.flat();
   const says = (cells: Cell[]) => cells.map(({ name, html }) => JSON.stringify([name, html]));
   const [before, after] = [says(was), says(rows.flat())];
-  const only = (all: string[], one: string) => (all.indexOf(one) === all.lastIndexOf(one) ? all.indexOf(one) : -1);
   // As many as there were, and none that isn't as it was has come elsewhere: boxes were only written in. One like it that was there already is another.
   const inPlace = before.length === after.length && before.every((one, i) => one === after[i] || !after.some((now, j) => now === one && before[j] !== one));
-  let i = 0;
-  return rows.map((row) => row.map((cell) => {
-    const at = inPlace ? i : only(after, after[i]!) < 0 ? -1 : only(before, after[i]!);
-    i++;
-    return { ...cell, key: was[at]?.key ?? newKey() };
-  }));
+  if (inPlace) return rows.map((row) => row.map((cell) => ({ ...cell, key: was.shift()!.key })));
+  const alike = (a?: Cell[], b?: Cell[]) => !!a && !!b && JSON.stringify(says(a)) === JSON.stringify(says(b));
+  let top = 0;
+  while (alike(old[top], rows[top])) top++;
+  let end = 0;
+  while (end < Math.min(old.length, rows.length) - top && alike(old.at(-1 - end), rows.at(-1 - end))) end++;
+  const left = new Map<string, number[]>();
+  const between = old.slice(top, old.length - end).flat();
+  says(between).forEach((one, i) => left.set(one, [...(left.get(one) ?? []), between[i]!.key]));
+  return rows.map((row, r) => {
+    const same = r < top ? old[r] : r >= rows.length - end ? old[r - rows.length + old.length] : undefined;
+    return row.map((cell, c) => ({ ...cell, key: same?.[c]?.key ?? left.get(says([cell])[0]!)?.shift() ?? newKey() }));
+  });
 }
 /** A list with `gone` of it at `at` taken out, and these put there. */
 const put = <T,>(list: T[], at: number, gone: number, ...these: T[]) => [...list.slice(0, at), ...these, ...list.slice(at + gone)];
@@ -56,7 +66,7 @@ export function DocGrid({ text, canEdit, focus, dark, onWrite, onRemove, onProbl
   useEffect(() => {
     if (text === mine.current) return;
     mine.current = text;
-    setRows((was) => keyed(text, was.flat()));
+    setRows((was) => keyed(text, was));
   }, [text]);
   /** Makes these its boxes; false where the page has no room for them, once the person was told why. */
   const change = (to: typeof rows) => {
