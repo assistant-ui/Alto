@@ -394,7 +394,9 @@ export async function commit(at: string, typed?: { name: HTMLInputElement; email
   try {
     // The changes go on `tip` only (expect): a path a commit since changed under them stops the commit, once. It then
     // counts as changed on `tip`, so committing again puts this version over theirs.
-    let tip = await repo.head(at);
+    // Read now: from the head the page last read, the server refuses the commit wherever the branch moved since.
+    // Where it can't be read, that one still does: `expect` holds it to the branch not having moved.
+    let tip = await (server ? server.headNow(at).catch(() => repo.head(at)) : repo.head(at));
     // Deleted elsewhere: a commit would start it again with no history, holding the changed files alone.
     if (!tip && (await repo.branches()).length) {
       await showAgain();
