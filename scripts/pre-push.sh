@@ -162,7 +162,7 @@ while read -r _ local_sha remote_ref remote_sha; do
   node scripts/checks/check-kit-tokens.mjs || status=1
   # No Tailwind utility written against a template's ${…} or after its }: Tailwind never makes one it can't read as a word.
   node scripts/checks/check-class-words.mjs || status=1
-  # Every app the catalog lists, and those the App Store doesn't show (unlisted-apps.ts), still parses as a DID: an app whose DID
+  # Every app the catalog lists, and those it no longer offers (unlisted-apps.ts), still parses as a DID: an app whose DID
   # stops parsing leaves the catalog and stops opening for everyone who has it.
   node --input-type=module -e '
     import { readFileSync } from "node:fs";
