@@ -7,7 +7,7 @@ The **shell** is what shows and runs apps. Alto’s own window is one, and your 
 | `@alto-os/shell/react` | A frame with a loading state, an error state and permission prompts in React 19 |
 | `@alto-os/shell` | A frame you manage, [copies and updates](02-shell-loader.md) and [AI services](03-shell-services.md) |
 | `@alto-os/shell/loader` | [A custom shell](02-shell-loader.md#loadapp) that handles app requests itself |
-| `@alto-os/shell/embeds`, `@alto-os/shell/screens` | [One app inside another](02-shell-loader.md#experimental-one-app-inside-another) in a custom shell (experimental, unreleased) |
+| `@alto-os/shell/embeds`, `@alto-os/shell/screens` | [One app inside another](02-shell-loader.md#experimental-one-app-inside-another) in a custom shell (experimental) |
 | `@alto-os/shell/server` | [AI responses and error reports](03-shell-services.md#airesponse) on your server |
 
 ## AltoApp
@@ -72,7 +72,7 @@ These settings belong to one embed. To change them, destroy it and create anothe
 | `sandbox` | Sandbox origin template containing `{key}`. Most sites can omit it. |
 | `salt` | A stable private value for a signed copy. See [copy origins](02-shell-loader.md#copyorigin). |
 | `unstable_network` | Experimental. `"none"` [keeps the app from other servers](#/embed-an-app/keep-the-app-from-other-servers), or doesn’t open it. |
-| `path` | Experimental, unreleased. [Open a page](#choose-a-screen) at an exact app pathname. Omit to open the start page. |
+| `path` | Experimental. [Open a page](#choose-a-screen) at an exact app pathname. Omit to open the start page. |
 | `trustStore` | Where the site remembers app identity and update history. See [trust](02-shell-loader.md#trust). |
 | `spendStore` | Where the page keeps AI usage estimates. See [spending](03-shell-services.md#spending). |
 
@@ -80,7 +80,7 @@ These settings belong to one embed. To change them, destroy it and create anothe
 
 ## Choose a screen
 
-**Experimental, unreleased.** Open a page at its path in the app. Let a person or agent suggest an operation such as replying to a thread. Look up the authorized thread and choose the bundle, page, input and tools in trusted code.
+**Experimental.** Open a page at its path in the app. Let a person or agent suggest an operation such as replying to a thread. Look up the authorized thread and choose the bundle, page, input and tools in trusted code.
 
 A site can open any page of your app directly, so each page must check its own input and never perform an action just because it opened.
 

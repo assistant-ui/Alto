@@ -118,7 +118,7 @@ Read `frame.origin` (initially empty) and `frame.app` (initially undefined). Use
 
 ## Experimental: one app inside another
 
-*Unreleased.* A custom shell built on `loadApp` can answer an app’s `alto.embed`. This interface can change. Your page draws the second app’s frame over the first, so the first can’t read or cover the second.
+A custom shell built on `loadApp` can answer an app’s `alto.embed`. This interface can change. Your page draws the second app’s frame over the first, so the first can’t read or cover the second.
 
 ```js
 import { unstable_serveEmbeds } from "@alto-os/shell/embeds";

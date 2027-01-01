@@ -1,7 +1,7 @@
 {
   "packages": [
-    "@alto-os/sdk@0.0.18",
-    "@alto-os/shell@0.0.15"
+    "@alto-os/sdk@0.0.19",
+    "@alto-os/shell@0.0.16"
   ],
   "covered": {
     "@alto-os/sdk": [
@@ -40,6 +40,8 @@
       "unstable_tool"
     ],
     "@alto-os/shell/loader": [],
+    "@alto-os/shell/embeds": [],
+    "@alto-os/shell/screens": [],
     "@alto-os/shell/react": [
       "AltoApp",
       "AltoAppProps"
