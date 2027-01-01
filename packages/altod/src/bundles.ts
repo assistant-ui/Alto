@@ -321,7 +321,7 @@ function moduleOf(bytes: Uint8Array, record: BuildRow["record"]): Uint8Array | u
 }
 
 export async function keepBundle(
-  o: { store: Store; dataDir: string; now: number; lookup?: Lookup; heard: (identity: BuildRow["record"]["identity"]) => void },
+  o: { store: Store; dataDir: string; now: number; lookup?: Lookup; heard: (identity: BuildRow["record"]["identity"], at: number) => void },
   did: string,
   hash: string,
   bytes: Uint8Array,
@@ -348,7 +348,7 @@ export async function keepBundle(
   if (record.did !== did) throw new DeployError(`That bundle is ${record.did}, not ${did}, the app this request is for.`, "wrong-app", 422);
   if (!record.backend) throw new DeployError("That app has no LiveWorkers (alto.actors), so it has nothing to run here.", "no-backend", 422);
 
-  o.heard(record.identity);
+  o.heard(record.identity, o.now);
   const current = kept ?? o.store.build(hash);
   // One that is kept is sent again for the files that run it, and none of them has another to run.
   if (!current) checkFloor(record, record.identity.floor);

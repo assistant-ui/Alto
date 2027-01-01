@@ -120,13 +120,17 @@ export function createMoves(o: { store: Store; lookup: Lookup; now: () => number
       return undefined;
     }
   }
-  function keepSaid(id: string, said: Said & { at: number }) {
+  /** `at`: when it was asked. Not over an answer to a later question, which may be a withdrawal; one from the future is a clock set back since. Whether it is kept. */
+  function keepSaid(id: string, said: Said & { at: number }): boolean {
+    const last = lastSaid(id);
+    if (last && last.at > said.at && last.at <= o.now()) return false;
     answered.set(id, said);
     try {
       store.setMeta(`publisher:${id}`, said);
     } catch (e) {
       o.log(`${id}: could not keep what its document says now: ${String((e as Error)?.message ?? e)}`);
     }
+    return true;
   }
   /** The keys a DID lists and the lowest build it allows, as read at most `age` ago, or why that can't be read. */
   async function publisherSays(id: string, age: number): Promise<Said | string> {
@@ -134,7 +138,9 @@ export function createMoves(o: { store: Store; lookup: Lookup; now: () => number
       const unread = typeof (await last.answer) === "string";
       // Somebody who waited for the same read has asked again meanwhile.
       if (publishers.get(id) !== last) continue;
-      if (o.now() - last.at < (unread ? Math.min(age, FAILED_AGE_MS) : age)) return last.answer;
+      // Below 0 where the clock was set back since.
+      const old = o.now() - last.at;
+      if (old >= 0 && old < (unread ? Math.min(age, FAILED_AGE_MS) : age)) return last.answer;
       break;
     }
     const at = o.now();
@@ -184,12 +190,11 @@ export function createMoves(o: { store: Store; lookup: Lookup; now: () => number
       if (recent) said.set(`allow ${id}`, unread);
       return { build: allowed, unread };
     },
-    /** What a bundle's check has just read of its DID, kept as an answer, whether that bundle is then taken or not. */
-    heard({ id, method, keys, floor, verifiedAt }: BuildRow["record"]["identity"]): void {
+    /** What a bundle's check has just read of its DID, kept as an answer, whether that bundle is then taken or not. `at`: when that check began. */
+    heard({ id, method, keys, floor }: BuildRow["record"]["identity"], at: number): void {
       if (method === "key") return;
       const said = { keys, ...(floor !== undefined ? { floor } : {}) };
-      keepSaid(id, { ...said, at: verifiedAt });
-      publishers.set(id, { at: verifiedAt, answer: Promise.resolve(said) });
+      if (keepSaid(id, { ...said, at })) publishers.set(id, { at, answer: Promise.resolve(said) });
     },
     /**
      * The DID an app is kept under here, or undefined when that can't be told now: Alto's list is out of reach, or names a
