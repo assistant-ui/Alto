@@ -108,11 +108,10 @@ async function came(part: string, at: string, bytes: Uint8Array, { store, files 
   const rows = part === "rows";
   if (!rows && !ID.test(part)) return refuse(400, "bad-id", "A file's id is att_ and up to 100 letters, digits, dashes or underscores.");
   const before = Number(at);
-  if (before !== 0 && before !== store.coming(rows ? ROWS : part)?.size) return refuse(409, "gap", "That part doesn't go on from the ones before it. Start again with at=0.");
   const size = before + bytes.length;
   const most = rows ? MAX_ROWS : MAX_FILE;
   if (size > most) return refuse(413, "too-big", `${rows ? "An import's rows are" : "A file is"} at most ${most >> 20} MB.`);
-  await files.take(rows ? ROWS : part, bytes, before);
+  if (!(await files.take(rows ? ROWS : part, bytes, before))) return refuse(409, "gap", "That part doesn't go on from the ones before it. Start again with at=0.");
   return Response.json({ size });
 }
 

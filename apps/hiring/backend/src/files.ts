@@ -66,16 +66,18 @@ export class Files {
     });
   }
 
-  /** Keeps bytes of an import, after `at` of them; they are nobody's until it is done. */
-  async take(blob: string, bytes: Uint8Array, at = 0): Promise<void> {
+  /** Keeps bytes of an import, after `at` of them; they are nobody's until it is done. False: it isn't `at` that came before. */
+  async take(blob: string, bytes: Uint8Array, at: number): Promise<boolean> {
     const blobs = this.#blobs()!;
     // A sweep may be deleting what an import before this one left by the same name.
     await this.#swept;
+    if (at && at !== this.#store.coming(blob)?.size) return false;
     this.#store.dropped(blob);
     // Cut off in between, nobody knows how much of it is there: it has to start again.
     this.#store.setComing(blob, { at: Date.now(), size: -1 });
     for (let n = 0; n < bytes.length; n += PART) await blobs.put(blob, bytes.subarray(n, n + PART), at + n ? { append: true } : {});
     this.#store.setComing(blob, { at: Date.now(), size: at + bytes.length });
+    return true;
   }
 
   /** An import's rows, as they came. */
@@ -117,7 +119,7 @@ export class Files {
   }
 
   /** Deletes the bytes that have to go, one sweep after another. What fails is tried again the next time. */
-  sweep = (): Promise<void> => (this.#swept = this.#swept.then(() => this.#sweep()));
+  sweep = (): Promise<void> => (this.#swept = this.#swept.then(() => this.#sweep()).catch(() => console.error("Hiring: a sweep of files that have to go failed")));
 
   async #sweep(): Promise<void> {
     // Once the command it is called in is over: one that is refused keeps its files.
