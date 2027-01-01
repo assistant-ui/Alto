@@ -30,8 +30,8 @@ export function createPinsController(deps: PinsControllerDeps) {
   let pinsShown = 0;
   /** The newest read that has answered, which `pinsFailed` is from. */
   let pinsAnswered = 0;
-  /** The latest read of the pins failed: with none shown, Pins says so rather than that there are none. */
-  let pinsFailed = false;
+  /** The latest read of the pins failed, undefined until one has answered: with none shown, Pins says which rather than that there are none. */
+  let pinsFailed: boolean | undefined;
   let panelOpen = false;
   let sending = false;
   /** The comment being written: where its box stands in the viewport, and what it's on. */
@@ -221,7 +221,7 @@ export function createPinsController(deps: PinsControllerDeps) {
     forget() {
       if (draft) draft = { ...draft, problem: undefined };
       pins = [];
-      pinsFailed = false;
+      pinsFailed = undefined;
       pinsShown = pinsAnswered = pinsRead;
       const registry = deps.getRegistry();
       if (!registry?.pins) panelOpen = false;

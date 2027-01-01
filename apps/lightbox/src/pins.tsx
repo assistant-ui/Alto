@@ -10,7 +10,7 @@ export function Pins({
 }: {
   registry: Registry | undefined;
   pins: PinState[];
-  pinsFailed: boolean;
+  pinsFailed: boolean | undefined;
   onSelect: (pin: PinState) => void;
 }) {
   const groups = registry ? pinsByScene(registry.scenes, pins) : [];
@@ -19,7 +19,7 @@ export function Pins({
       <h2 className="text-title">Pins</h2>
       {!groups.length && (
         <p className="mt-2 text-muted-foreground">
-          {pinsFailed ? "Couldn't read the pins. Open Pins again to retry." : registry?.feedback ? "No pins yet. Choose Comment, then click a frame." : "This source takes no pins."}
+          {pinsFailed ? "Couldn't read the pins. Open Pins again to retry." : registry?.pins && pinsFailed === undefined ? "Reading the pins…" : registry?.feedback ? "No pins yet. Choose Comment, then click a frame." : "This source takes no pins."}
         </p>
       )}
       {groups.map((g) => (
