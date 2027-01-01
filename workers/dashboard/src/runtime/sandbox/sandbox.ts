@@ -136,7 +136,7 @@ export interface OpenTiming {
 
 /** The step the app asked for, or no step when the shell refuses it. */
 export type StepReply = (move?: object) => void;
-export type LocationHandler = (path: string, step: { push: boolean; replaced: boolean; state?: unknown; owned?: unknown; loaded?: unknown; returned?: number; leaving: boolean; from?: [number, number]; by?: number; reply?: StepReply }) => boolean | void;
+export type LocationHandler = (path: string, step: { push: boolean; replaced: boolean; state?: unknown; owned?: unknown; loaded?: unknown; returned?: number; navigated: boolean; leaving: boolean; from?: [number, number]; by?: number; reply?: StepReply }) => boolean | void;
 
 export interface LaunchHandlers {
   onError: (message: string, code?: string) => void;
@@ -151,7 +151,7 @@ export interface LaunchHandlers {
    * state, unless it comes after one whose history the shell owned. `replaced`: the page is in place of the last one, on the same entry of the app's (an older sandbox doesn't say so).
    * `owned`: whether the page says
    * the shell owns it now, and `loaded`: whether this is the page's first report (both undefined from an older sandbox,
-   * and as the page sent them). `returned`: when it began to load, for a Back or Forward of the browser's. `leaving`: it goes to `path`, another page of the app's, which reports next. `from`: how
+   * and as the page sent them). `returned`: when it began to load, for a Back or Forward of the browser's. `navigated`: a link, a form or location made this load, so it is no reload (an older sandbox doesn't say). `leaving`: it goes to `path`, another page of the app's, which reports next. `from`: how
    * far the page it left was scrolled. `by`: the app's own history.go(by). True when a step was added or a `by` started.
    * When a `by` starts, the tab answers `reply` as the step arrives. Otherwise the shell answers it here.
    */
@@ -795,6 +795,7 @@ export function launch(
             owned: data.owned,
             loaded: data.loaded,
             returned: Number.isFinite(data.returned) ? (data.returned as number) : undefined,
+            navigated: data.navigated === true,
             leaving: data.leaving === true,
             by,
             reply,
