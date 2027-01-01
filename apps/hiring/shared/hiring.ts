@@ -131,6 +131,8 @@ export type Candidate = {
   summary?: { text: string; by: HiringActor; at: string; /** What makes them strong, in one line, and where it can be seen. */ proof?: { text: string; url?: string } };
   stage: HiringStage;
   stageAt: string;
+  /** When they came to the first call; null: not since screening. The store sets it (atFirst). */
+  firstAt?: string | null;
   stageBy: HiringActor;
   /** When a person asked for a screening; cleared when the note lands. */
   screenRequestedAt?: string;

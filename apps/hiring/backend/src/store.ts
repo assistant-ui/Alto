@@ -25,7 +25,7 @@ import {
   type HiringStage,
 } from "../../shared/hiring";
 import type { HiringGithub } from "../../shared/github";
-import { afterIt, afterMove, movedBack, notAhead, spotOf, withHappened, type Happened, type Spot } from "../../shared/progress";
+import { afterIt, afterMove, atFirst, movedBack, notAhead, spotOf, withHappened, type Happened, type Spot } from "../../shared/progress";
 
 type Query = (query: string, ...bindings: unknown[]) => Record<string, unknown>[];
 
@@ -161,6 +161,8 @@ export class Store {
       const c = this.#parse(row);
       this.#save({ ...c, happened: tookPlace(c.happened!) });
     }
+    // Since when somebody is at the first call was once worked out each time.
+    for (const row of sql(`SELECT data FROM hiring_candidates WHERE json_type(data, '$.firstAt') IS NULL`)) this.#save(this.#parse(row));
   }
 
   // ── Reading ──
@@ -220,7 +222,8 @@ export class Store {
 
   #ours = () => ownHosts(this.settings(), this.roles());
 
-  #save(c: Candidate, refs: readonly string[] = []): Candidate {
+  #save(is: Candidate, refs: readonly string[] = []): Candidate {
+    const c = { ...is, firstAt: atFirst(is) };
     this.#sql(
       `INSERT INTO hiring_candidates (key, n, email, stage, data, created_at) VALUES (?, ?, ?, ?, ?, ?)
        ON CONFLICT (key) DO UPDATE SET email = excluded.email, stage = excluded.stage, data = excluded.data`,
@@ -565,7 +568,8 @@ export class Store {
   clearWaiting() {
     this.#sql(`DELETE FROM hiring_import`);
   }
-  wait({ candidate: c, refs, github }: One) {
+  wait({ candidate, refs, github }: One) {
+    const c = { ...candidate, firstAt: atFirst(candidate) };
     this.#sql(`INSERT INTO hiring_import (key, n, email, stage, data, created_at, refs, github) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, c.key, Number(c.key.slice(3)), norm(c.email) ?? null, c.stage, JSON.stringify(c), c.createdAt, JSON.stringify(refs), github ? JSON.stringify(github) : null);
   }
   /** Those that wait come into the file, which is empty, with the rest of it. The bytes of their files are here; what else came with them has to go. */
