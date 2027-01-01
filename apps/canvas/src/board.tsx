@@ -204,13 +204,12 @@ export function Board({ state, send, canEdit, connection, pictures, keepPicture,
   /** Picks what comes later than it was asked for, unless something was picked, taken or written since (`was`: acts then). The next key is meant for that. */
   const pickLate = (was: number, ids: string[]) => void (acts.current === was && takeSel(ids));
 
-  /** Puts copies of `of` on the board, `by` down and right of where they were, and picks them. Answers whether the board took them, or undefined where it is full. */
+  /** Puts copies of `of` on the board, `by` down and right of where they were, and picks them. */
   function paste(of: readonly Item[], by: number) {
     if (!of.length || full(of.length)) return;
     const made = copies(of, byId, by, by, top());
-    const taken = run({ add: made });
+    run({ add: made });
     setSel(made.map((i) => i.id));
-    return taken;
   }
   /** What was copied, and how many times it was pasted since: each lands a step further. */
   const clip = useRef<{ id: string; items: Item[]; times: number }>(undefined);
@@ -227,7 +226,7 @@ export function Board({ state, send, canEdit, connection, pictures, keepPicture,
     e.clipboardData?.setData(COPIED, JSON.stringify({ id, items, images: Object.fromEntries(images) }));
     if (e.type === "cut" && canEdit) actions.remove();
   });
-  const onPaste = useEvent(async (e: ClipboardEvent) => {
+  const onPaste = useEvent((e: ClipboardEvent) => {
     // Prevented: an item's words took it (onLong), and are left by now.
     if (e.defaultPrevented || elsewhere(e.target) || !canEdit) return;
     e.preventDefault();
@@ -255,9 +254,7 @@ export function Board({ state, send, canEdit, connection, pictures, keepPicture,
         mine.items = mine.items.map((i) => ({ ...i, x: R(i.x + dx), y: R(i.y + dy) }));
         mine.times = -1;
       }
-      // Refused, the next paste brings the pictures again, as pasteFrom's does: the board may not have them.
-      if ((await paste(mine.items, 24 * ++mine.times)) === false && those && clip.current === mine) clip.current = undefined;
-      return;
+      return paste(mine.items, 24 * ++mine.times);
     }
     addWords(text, { x: at.x - 120, y: at.y });
   });
@@ -286,11 +283,10 @@ export function Board({ state, send, canEdit, connection, pictures, keepPicture,
     const from: ById = new Map(all.map((i) => [i.id, i]));
     const box = union(of.map((i) => boundsOf(i, from)));
     const made = copies(of, from, at.x - box.x - box.w / 2, at.y - box.y - box.h / 2, top()).map((i) => (i.kind === "image" ? { ...i, image: names.get(i.image)! } : i));
-    const taken = run({ add: made });
-    // The next paste of it lands a step further. After a refusal it brings its pictures again: the board may not have them.
-    const clipped = (clip.current = { id, items: made, times: 0 });
+    run({ add: made });
+    // The next paste of it lands a step further.
+    clip.current = { id, items: made, times: 0 };
     pickLate(was, made.map((i) => i.id));
-    if (!(await taken) && clip.current === clipped) clip.current = undefined;
   }
   /** Puts pasted words on the board and picks them: in one text at `at`, or in as many as they need side by side, in the order they are read. `into`: the item they were pasted into and don't fit. `pick`: pickLate, where they come late. */
   function addWords(text: string, at: Pt, into?: { blank: boolean }, pick: (ids: string[]) => void = setSel) {

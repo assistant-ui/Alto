@@ -27,6 +27,7 @@ import type { Commands } from "../backend/src/host";
 import type { Statewire } from "statewire";
 import { Board, HERE, type Send } from "./board";
 import { LinkBoard } from "./link-board";
+import { useGiveMissing } from "./missing";
 import { dropKept, kept, LocalBoard, MOVE_WORDS, moveOf, unset } from "./local-board";
 import { batches, newId } from "./ops";
 import { fold, QUEUE } from "./queue";
@@ -157,19 +158,8 @@ function LiveBoard(board: LiveBoardFile) {
   const sown = useRef(!first);
   const send = useRef<Send>(sent);
   send.current = first ? sowing(sent, first, sown) : sent;
-  // An Undo can bring a picture back whose data the file has let go of: whichever page has it sends it, once for each time it is asked for.
-  const given = useRef<string[]>([]);
-  useEffect(() => {
-    const asked = missing?.split(" ") ?? [];
-    given.current = given.current.filter((id) => asked.includes(id));
-    if (!canEdit) return;
-    for (const id of asked) {
-      const data = images.current[id];
-      if (!data || given.current.includes(id)) continue;
-      given.current.push(id);
-      void send.current.image(id, data).catch((e: unknown) => alto.reportError("picture-not-given", e));
-    }
-  }, [missing, canEdit]);
+  // Past a draft's queue, which doesn't say whether the file took it.
+  const giving = useGiveMissing({ missing: state?.missing, dataOf: (id) => images.current[id], give: (id, data) => sendMove("image", id, data), ready: canEdit && line.status === "connected" });
   const keepPicture = useCallback((id: string, data: string) => {
     images.current = { ...images.current, [id]: data };
     return send.current.image(id, data);
@@ -213,9 +203,9 @@ function LiveBoard(board: LiveBoardFile) {
         peers={others}
         onPresence={here && there ? onPresence : undefined}
         onShare={() => (begun?.made() === false ? alto.share() : alto.share(worker.id))}
-        note={moved.toast ?? note}
+        note={moved.toast ?? giving.toast ?? note}
         kept={kept}
-        onCloseNote={(id) => (onCloseNote(id), moved.close(id))}
+        onCloseNote={(id) => (onCloseNote(id), moved.close(id), giving.close(id))}
       />
       <MoveQuestion question={moved.question} />
     </>

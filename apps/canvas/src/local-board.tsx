@@ -56,7 +56,7 @@ export function moveOf(key: string, to: string, board: () => State, send: MoveSe
       for (const item of items(parts)) {
         const data = item.kind === "image" ? localStorage.getItem(pictureKey(key, item.image)) : null;
         if (item.kind === "image" && data) await send("image", item.image, data);
-        // One whose picture this browser lost would be refused, and the rest with it.
+        // One whose picture this browser lost would show nothing.
         if (item.kind !== "image" || data) whole.push(item);
       }
       if (whole.length) await send("add", whole);
