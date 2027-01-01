@@ -1,12 +1,12 @@
-import type { Block, Doc, Edit } from "../shared/doc";
+import { MARKS, type Block, type Doc, type Edit } from "../shared/doc";
 import { deletedLines, type Restore } from "alto-ui/table-ids";
 
-export type Step = { list: Block[]; under: EventTarget } | { block: Block; above: string[] } | { id: string; restore: Restore } | { was: Block; is: Block };
+export type Step = { list: Block[]; under: EventTarget } | { block: Block; above: string[] } | { id: string; restore: Restore } | { was: Block; is: Block; line?: string };
 
 /** What a block is besides its words. */
-const look = (b: Block) => JSON.stringify([b.type, !!b.checked, b.marks ?? []]);
+const look = (b: Block) => JSON.stringify([b.type, !!b.checked, MARKS.filter((mark) => b.marks?.includes(mark))]);
 
-/** Consecutive deletes, ticks and changes of kind or style go back one at a time. Any other edit ends the run. */
+/** Consecutive deletes, ticks, "/" picks and changes of kind or style go back one at a time. Any other edit ends the run. */
 export function afterEdit(steps: Step[], blocks: Block[], edit: Edit): Step[] {
   const previous = steps[0] && "list" in steps[0] ? [] : steps;
   const removed = edit.remove?.[0];
@@ -18,8 +18,12 @@ export function afterEdit(steps: Step[], blocks: Block[], edit: Edit): Step[] {
   const restore = put?.rows && deletedLines.get(put.rows);
   if (restore) return [...previous, { id: put.id, restore }];
   const was = put && blocks.find((b) => b.id === put.id);
-  const restyled = was && edit.put!.length === 1 && !edit.place?.length && was.text === put.text && look(was) !== look(put);
-  return restyled ? [...previous, { was, is: put }] : [];
+  if (!was || look(was) === look(put)) return [];
+  // A "/" menu pick takes the "/…" with it. A divider or a table put last also brings a line to go on in.
+  const picked = !!was.text?.startsWith("/") && !put.text;
+  const [, line, more] = edit.put!;
+  const other = picked ? more || (line && blocks.some((b) => b.id === line.id)) : line || edit.place?.length || was.text !== put.text;
+  return other ? [] : [...previous, { was, is: put, line: line?.id }];
 }
 
 /** Make the inverse against the document as it is now. Someone else's edits stay. */
@@ -31,9 +35,13 @@ export function undoEdit(step: Step, blocks: Doc["blocks"]): Edit | undefined {
     const { block, above } = step;
     if (!blocks[block.id]) return { put: [block], place: [{ id: block.id, after: above.findLast((id) => blocks[id]) ?? null }] };
   } else if ("is" in step) {
-    const { was, is } = step;
+    const { was, is, line } = step;
     const now = blocks[is.id];
-    if (now && look(now) === look(is)) return { put: [{ ...now, type: was.type, checked: was.checked, marks: was.marks }], from: [now] };
+    if (!now || look(now) !== look(is) || JSON.stringify(now.rows) !== JSON.stringify(is.rows)) return;
+    // The line a pick brought goes too, unless it has been used since.
+    const added = line ? blocks[line] : undefined;
+    const unused = added?.type === "paragraph" && !added.text && !added.marks ? [added] : [];
+    return { put: [{ ...now, type: was.type, checked: was.checked, marks: was.marks }], remove: unused.map((b) => b.id), from: [now, ...unused] };
   } else {
     const now = blocks[step.id];
     const rows = now?.rows && step.restore(now.rows);
