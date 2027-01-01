@@ -1,10 +1,13 @@
 // The one line that installs an app's CLI (manifest alto.cli, published beside its DID document) and signs it in to
-// the file the page runs, by the file's address: what Tracelake's Import, Harvest's footer, and TraceHub's setup show.
+// the file the page runs, by the file's address: what Tracelake's Import, Harvest's footer, and TraceHub's setup show,
+// each with CliLoginLine.
 // An agent can run the line too: the CLI prints a link for the file's owner to approve, and waits.
 import { alto, type LiveWorker } from "@alto-os/sdk";
+import { CommandLine } from "alto-ui";
 import { errorText } from "alto-ui/error-text";
+import { Notice } from "alto-ui/kit/notice";
 import { isRetryable } from "alto-ui/retry";
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 
 const DEFAULT_ARGS = ["login"] as const;
 
@@ -42,4 +45,11 @@ export function useCliLogin(worker: LiveWorker, command: string, args: readonly 
     };
   }, [worker, command, argsKey, tries]);
   return login;
+}
+
+/** What useCliLogin answered. `before` and `children` go around the line, only where there is one. */
+export function CliLoginLine({ login, muted, before, children }: { login: CliLogin | null; muted?: string; before?: ReactNode; children?: ReactNode }) {
+  if (login?.failed !== undefined) return <Notice tone="problem" title="Couldn't read this file's address" action={login.retry && { label: "Try again", run: login.retry }}>{login.failed}</Notice>;
+  if (!login) return <p className={muted}>This file has no address on its host yet, so the command can't name it.</p>;
+  return <>{before}<CommandLine line={login.line} />{children}</>;
 }

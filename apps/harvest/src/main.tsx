@@ -12,14 +12,13 @@
 import "./styles.css";
 import type { LiveWorker } from "@alto-os/sdk";
 import { cloudTransport } from "@alto-os/sdk/statewire";
-import { Button, CommandLine } from "alto-ui";
+import { Button } from "alto-ui";
 import { errorText } from "alto-ui/error-text";
-import { Notice } from "alto-ui/kit/notice";
 import { Toasts } from "alto-ui/kit/toasts";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useCanWrite } from "alto-ui/live";
 import { useStatewire } from "statewire";
-import { useCliLogin } from "../../shared/cli-login";
+import { CliLoginLine, useCliLogin } from "../../shared/cli-login";
 import { showApp } from "../../shared/show-app";
 import type { Dashboard, Item, Page, Source, State } from "../backend/src/model";
 import { ItemRow, type Asking } from "./item-row";
@@ -323,7 +322,7 @@ function HowAgentsPost({ worker }: { worker: LiveWorker }) {
   return (
     <footer className="mx-auto flex max-w-3xl flex-col gap-2 px-gutter pt-4 pb-8 text-meta text-muted-foreground">
       <p>Agents post with the harvest CLI. In a terminal (Node 22.18 or newer), run</p>
-      {how?.failed !== undefined ? <Notice tone="problem" title="Couldn't read this file's address" action={how.retry && { label: "Try again", run: how.retry }}>{how.failed}</Notice> : how ? <CommandLine line={how.line} /> : <p>This file has no address on its host yet, so the command can't name it.</p>}
+      <CliLoginLine login={how} />
       <p>
         It installs harvest in ~/.local/bin and signs it in to this file: open the link it prints and approve. Then harvest "&lt;text&gt;" posts, or harvest - posts stdin.
       </p>

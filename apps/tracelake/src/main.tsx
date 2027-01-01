@@ -9,11 +9,11 @@
 import "./styles.css";
 import { alto, CloudError, type LiveWorker, type LiveWorkerInfo } from "@alto-os/sdk";
 import { cloudTransport } from "@alto-os/sdk/statewire";
-import { Button, CommandLine, cn } from "alto-ui";
+import { Button, cn } from "alto-ui";
 import { ChevronLeft, Terminal } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import { useStatewire } from "statewire";
-import { useCliLogin } from "../../shared/cli-login";
+import { CliLoginLine, useCliLogin } from "../../shared/cli-login";
 import { showApp } from "../../shared/show-app";
 import { openPage, usePlace as usePlaceAt } from "../../shared/place";
 import manifest from "../manifest.json";
@@ -22,7 +22,6 @@ import type { Session } from "../backend/src/store";
 import { SessionPage } from "./viewer";
 import { ago } from "alto-ui/ago";
 import { errorText } from "alto-ui/error-text";
-import { Notice } from "alto-ui/kit/notice";
 import { ErrorLine } from "alto-ui/kit/error-line";
 import { Waiting } from "alto-ui/live";
 import { useMinute } from "alto-ui/use-minute";
@@ -185,7 +184,7 @@ function Import({ worker }: { worker: LiveWorker }) {
   return (
     <section aria-label="Import from your machine" className="flex flex-col gap-2 text-meta">
       <p>Import a machine's Claude Code and Antigravity sessions: in a terminal there (Node 22.18 or newer), run</p>
-      {login?.failed !== undefined ? <Notice tone="problem" title="Couldn't read this file's address" action={login.retry && { label: "Try again", run: login.retry }}>{login.failed}</Notice> : login ? <CommandLine line={login.line} /> : <p className="text-muted-foreground">This file has no address on its host yet, so the command can't name it.</p>}
+      <CliLoginLine login={login} muted="text-muted-foreground" />
       <p className="text-muted-foreground">
         It installs <code className="font-mono">tracelake</code> in ~/.local/bin and signs it in to this file only: open the link it prints and approve. Then run{" "}
         <code className="font-mono">tracelake import</code> whenever you like; it sends only what's new.
