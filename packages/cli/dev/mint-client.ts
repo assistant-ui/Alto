@@ -65,12 +65,19 @@ export async function mintHeaders(host: string, method: string, url: string): Pr
     if (!/^[\x21-\x7e]+$/.test(token)) throw new MintUnreachable("MINT_TOKEN isn't a token: it's blank, or has a space, a line break or a non-ASCII character in it. The request wasn't sent.");
     return { authorization: `Bearer ${token}` };
   }
+  // What the server itself answered last: a renewal's 4xx that keeps the login reaches us as a 503 (guardRefresh).
+  let answered: number | undefined;
+  const seen: typeof fetch = async (input, init) => {
+    const res = await fetch(input, init);
+    answered = res.status;
+    return res;
+  };
   try {
-    return await deviceHeaders(host, method, url);
+    return await deviceHeaders(host, method, url, seen);
   } catch (e) {
     // The status alone, not the provider's words for it.
     let why: string;
-    if (e instanceof AccountsRequestError) why = `it answered ${e.status}`;
+    if (e instanceof AccountsRequestError) why = `it answered ${answered ?? e.status}`;
     else if (e instanceof TypeError && e.message === "fetch failed") why = saidLine(fetchMessage(e), 100);
     else if (e instanceof TypeError && e.message === "terminated") why = "connection closed during the reply";
     else if (e instanceof DOMException && e.name === "TimeoutError") why = "timed out";
