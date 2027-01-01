@@ -48,7 +48,7 @@
             answer.textContent = data.name;
           }
           else if (!hasDraft && !answer.textContent) {
-            answer.textContent = action === "edit" ? "Use an app that can edit this draft." : "Use an app that can answer this entry.";
+            answer.textContent = action === "edit" ? "This draft can't be edited in an app right now." : "This entry can't be answered in an app right now.";
           }
         },
         onAnswer(result, from, shown) {

@@ -95,8 +95,9 @@ type SlotReply = { id: string } & (
  *
  * `onUnavailable` also runs when none of the person's apps has a screen for the entry, or when the screen can't be
  * opened. For a `view` entry, draw your own view. It doesn't run where Alto offers to get the app named in `app`. For `edit` and
- * `respond`, an app that only shows the entry may still open. No answer comes until they add one that can give it, so offer
- * your own way to answer. `onAnswer` may still run after that: remove the slot, or take only the first answer.
+ * `respond`, offer your own way to answer: none may come from here. An app that only shows the entry may still open. You don't
+ * hear which it was, so don't say that an app is missing. `onAnswer` may still run after that: remove the slot, or take only
+ * the first answer.
  *
  * An answer is what the app says, not the person's word. `from.pressed` is Alto's: true for a press in the screen that no
  * earlier answer used, false for none, "unknown" where the browser can't tell (Safari, Firefox). An older Alto says nothing. It doesn't say what was
