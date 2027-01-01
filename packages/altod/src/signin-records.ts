@@ -2,7 +2,7 @@ import type { DatabaseSync } from "node:sqlite";
 import type { Login } from "./kit.ts";
 import { transaction } from "./sqlite.ts";
 
-interface Owner {
+export interface Owner {
   /** The user id LiveWorkers see as `user`: made once, never shown as a name. */
   id: string;
   name: string;

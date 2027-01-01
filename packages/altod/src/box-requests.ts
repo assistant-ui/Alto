@@ -1,4 +1,3 @@
-import type { AgentCaller } from "./agents.ts";
 import { AGENT_HEADER, CAPACITY_REFUSAL, REFUSAL_HEADER, fail, json, readBytes, withCors } from "./http.ts";
 import { ROLE_CAP_HEADER, isProxyHeader } from "../../protocol/src/cloud-headers.ts";
 
@@ -10,16 +9,27 @@ export const SIGN_IN_ENDED = new Error("The sign-in this answer was streaming to
 /** The refusal for a caller whose sign-in or app token has ended since its request began; undefined while it lasts. */
 export type Ended = () => Response | undefined;
 
-export function boxRequests(maxBoxes: number, callFile: (id: string, request: Request, ended: Ended) => Promise<Response>) {
-  /** A request for the app's own code, at the file's path `rest`, with a body of at most `max` bytes. `agent`: the agent of the owner's it is from. `cap`: the most it runs as, where its token says so. */
+/** Who a call to a file is from: the owner, by one of this host's doors. Made by the door, never read from the request. */
+export interface Caller {
+  ended: Ended;
+  /** The most it runs as, where its token says so. */
+  cap?: "viewer" | undefined;
+  /** The agent of the owner's it is from, by name. */
+  agent?: string | undefined;
+  /** From the program altod runs in (server.ts asOwner), so it may name no build: the file's own runs it. */
+  inProcess?: true;
+  /** That program's own call: the app sees the role `host` beside `owner`. */
+  host?: boolean;
+}
+
+export function boxRequests(maxBoxes: number, callFile: (id: string, request: Request, by: Caller) => Promise<Response>) {
+  /** A request for the app's own code, at the file's path `rest`, with a body of at most `max` bytes. */
   async function toApp(
     request: Request,
     id: string,
     rest: string[],
     max: number,
-    ended: Ended,
-    agent?: AgentCaller,
-    cap?: "viewer",
+    by: Caller,
   ): Promise<Response> {
     const method = request.method;
     const bytes = method === "GET" || method === "HEAD" ? null : await readBytes(request, max);
@@ -33,15 +43,15 @@ export function boxRequests(maxBoxes: number, callFile: (id: string, request: Re
     const headers = new Headers(request.headers);
     for (const k of ["authorization", "dpop", "cookie", "host", AGENT_HEADER]) headers.delete(k);
     for (const k of Array.from(headers.keys())) if (k.startsWith("pinboard-") || k.startsWith("pinned-") || isProxyHeader(k)) headers.delete(k);
-    if (agent) headers.set(AGENT_HEADER, agent.agent);
+    if (by.agent) headers.set(AGENT_HEADER, by.agent);
     // The file's own handler reads the cap from the call (files.ts callerOf): a token's is put there, whatever the caller sent.
-    if (cap) headers.set(ROLE_CAP_HEADER, cap);
+    if (by.cap) headers.set(ROLE_CAP_HEADER, by.cap);
     // The file's own path, as the shell sent it (already free of dot segments): never decoded and encoded again, which
     // would turn %252e%252e into a ".." the internal URL resolves. The URL it makes must stay inside this file.
     const url = new URL(request.url);
     const inner = new URL(`${INTERNAL}/${id}/app/${rest.join("/")}${url.search}`);
     if (!inner.pathname.startsWith(`/file/${id}/app/`) || /\\|%5c/i.test(inner.pathname)) return fail(400, "bad-path", "Not a path of this live file.");
-    return fromBoxes(await callFile(id, new Request(inner, { method, headers, body }), ended));
+    return fromBoxes(await callFile(id, new Request(inner, { method, headers, body }), by));
   }
 
   /**

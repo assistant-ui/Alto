@@ -1,0 +1,75 @@
+// altod's published types: its options, the host it starts, and what a program that runs altod inside its own process
+// gives it and may ask of it (README, "Inside another program"). What is named unstable_ or Unstable is experimental:
+// it changes without notice.
+
+export interface AltodOptions {
+  /** Where altod keeps everything: its records, the builds, each file's box folder and the host's folder for it. */
+  dataDir: string;
+  /** The origin shells reach this host at: https://<host> (http only for localhost or 127.0.0.1). */
+  origin: string;
+  /** Says it's a server that stays up (alto_always_on): Alto's New counts it as one. */
+  alwaysOn?: boolean;
+  /** Says it's on the owner's own network (alto_local_network): its apps' frames get the local network. */
+  localNetwork?: boolean;
+  /** callMs: wall time for one call into a file's box, and for starting it. memoryMb: the box's memory before it's stopped. */
+  limits?: { callMs?: number; memoryMb?: number };
+  /** The most each file's own SQLite may hold: the cloud's 256 MB unless given. */
+  storageBytes?: number;
+  /** How long a file's box stays up with no requests. */
+  idleTimeoutMs?: number;
+  /** The most files whose boxes run at once; past it a call to another file stops the one idle longest, or gets 503 host-busy when none is idle. */
+  maxBoxes?: number;
+  /** Each line about a file, its app's own among them: as the app wrote it, so make it safe before you print it. */
+  onLog?: (file: string, line: string) => void;
+  log?: (line: string) => void;
+  /** The program altod runs in, in place of a password and altod's own doors. */
+  unstable_owner?: UnstableOwner;
+}
+
+/** A host that runs. */
+export interface Altod {
+  readonly origin: string;
+  /** Answers a request at the host's doors. With unstable_owner it has none, and every request gets 404. */
+  fetch(request: Request): Promise<Response>;
+  /** Wakes files for their schedules from now on: call it once the host is serving. */
+  start(): void;
+  /** Stops every box. Each file stays. */
+  close(): Promise<void>;
+  /**
+   * A call by the program altod runs in, which has checked who it is from: a request on alto-host/v1
+   * (`<origin>/alto-host/v1/actor/<file id>/…`, `/bundles/<hash>`, `/actors`, `/files`), answered as a shell's is. A call
+   * to a file that names no build in x-alto-client-hash runs on the one the file has. Needs unstable_owner.
+   */
+  unstable_asOwner(request: Request, caller?: UnstableCaller): Promise<Response>;
+}
+
+/** A file here, and the app it is a file of, by its DID. */
+export interface HostedFile {
+  app: string;
+  id: string;
+}
+
+/** The program altod runs in, which answers for who its owner is. With it, altod has no password and serves no door of its own. */
+export interface UnstableOwner {
+  /** The user id every app here sees as its caller. It names the owner in what apps save, so it never changes. */
+  id: string;
+  name: string;
+  /**
+   * What answers a file's env.alto.host.call(name, payload), asked once each time the file opens. Undefined: the file has
+   * no env.alto.host. `name` and `payload` are the app's word. The app gets what it returns (JSON); what it throws goes to
+   * altod's log alone.
+   */
+  hostCall?: (file: HostedFile) => ((name: string, payload: unknown) => unknown) | undefined;
+}
+
+/** Who a call in process is from: the owner, whom the calling program checked itself. */
+export interface UnstableCaller {
+  /** The app whose files it may reach, by its DID: never the request's own word. Left out, only the list of files answers. */
+  app?: string;
+  /** The web origin it came from, where the program checked that. The app sees it as Origin, and in env.alto.origins. */
+  origin?: string;
+  /** The owner's agent it is from: 1 to 32 lowercase letters, digits and dashes. The app sees via "cli" and this name. */
+  agent?: string;
+  /** The program's own call, never one it passes on: the app sees the roles `owner` and `host`. */
+  host?: boolean;
+}

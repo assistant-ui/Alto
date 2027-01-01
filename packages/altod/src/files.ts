@@ -19,7 +19,7 @@ import { Hono } from "hono";
 import { codePath, runnableBuild } from "./bundles.ts";
 import { altodCommand } from "./commands.ts";
 import { HOP, boxOutbound, type Lookup } from "./egress.ts";
-import { BOX_PLATFORM, FILE_STORAGE_BYTES, NoMethodError, NotReached, boxModules, boxPlatform, boxedLiveWorker, type BoxPlatform, type BoxedLiveWorker, type Deployed, type ScheduleRuntime, type Schedules } from "./kit.ts";
+import { BOX_PLATFORM, FILE_STORAGE_BYTES, NoMethodError, NotReached, boxModules, boxPlatform, boxedLiveWorker, type BoxCaller, type BoxPlatform, type BoxedLiveWorker, type Deployed, type ScheduleRuntime, type Schedules } from "./kit.ts";
 import {
   BOX_DATABASE,
   HOST_DATABASE,
@@ -39,9 +39,10 @@ import {
   setDeleteJournal,
   settleBuild,
 } from "./file-database.ts";
-import { AGENT_HEADER, REFUSAL_HEADER } from "./http.ts";
+import { AGENT_HEADER, HOST_CALL_HEADER, REFUSAL_HEADER } from "./http.ts";
 import type { FileLog } from "./log.ts";
 import { noRoomToOpen } from "./sqlite.ts";
+import type { UnstableOwner } from "./public.ts";
 import type { FileRow, Store } from "./store.ts";
 import {
   LinkedBoxDatabase,
@@ -103,6 +104,9 @@ export interface FilesOptions {
    * Alto makes a frame's origin from the app and the shell's own salt, so only a token names it.
    */
   appOrigins?: (did: string) => readonly string[];
+  /** What HOST_CALL_HEADER says on the owner program's own calls. */
+  hostCallSecret: string;
+  hostCall?: UnstableOwner["hostCall"];
 }
 
 /** The most a file's own SQLite may hold, in MB, unless the owner says otherwise (--storage-mb): the cloud's. */
@@ -375,6 +379,17 @@ function openFile(o: FilesOptions) {
         throw openError(o, id, e);
       }
     };
+    const hostCall = o.hostCall?.({ app: opened.did, id });
+    const answerHostCall = async (name: unknown, payload: unknown) => {
+      if (typeof name !== "string") throw new TypeError("A host call's name is a string.");
+      try {
+        return await hostCall!(name, payload);
+      } catch (e) {
+        // The owner program's own trouble, which may quote what only it knows. What the app may hear, it answers.
+        o.onLog?.(id, `the host call ${JSON.stringify(name.slice(0, 64))} failed: ${messageOf(e)}`);
+        throw new Error("This host couldn't answer, and its log says why.");
+      }
+    };
     const offered = {
       profiles: () => people,
       // As the cloud's platformMembers: members and roles leave the owner out, and this host has nobody else.
@@ -389,6 +404,8 @@ function openFile(o: FilesOptions) {
       schedule: (at: unknown, data: unknown, options?: unknown) =>
         hostWrite(() => schedules.schedule(at, data, options)),
       cancelSchedule: (schedule: unknown) => hostWrite(() => schedules.cancel(schedule)),
+      // Absent, so is env.alto.host (attachOf).
+      ...(hostCall ? { hostCall: answerHostCall } : {}),
     } satisfies BoxPlatform;
     /** A call of `offered` as the box makes it: a file error stays in the log, as the app may pass on what a call says. */
     const pathless = ([name, call]: [string, (...args: never[]) => unknown]) => [
@@ -405,8 +422,18 @@ function openFile(o: FilesOptions) {
       },
     ];
     const platform = boxPlatform(Object.fromEntries(Object.entries(offered).map(pathless)));
-    /** Who a call is for: the owner, or a viewer when the call says it is one at most (a file shown inside another app). */
-    const callerOf = (request: Request) => ({ user: owner.id, roles: [roleCapOf(request) ?? "owner"] });
+    /**
+     * Who a call is for: the owner, or a viewer when the call says it is one at most (a file shown inside another app).
+     * An agent's call is its person's, marked as the cloud marks a CLI call (caller().via). The owner program's own has
+     * the role `host` too, which only the secret callFile puts there gives.
+     */
+    const callerOf = (request: Request): BoxCaller => {
+      const { headers } = request;
+      const cap = roleCapOf(request);
+      const agent = headers.get(AGENT_HEADER);
+      const roles = cap ? [cap] : headers.get(HOST_CALL_HEADER) === o.hostCallSecret ? ["owner", "host"] : ["owner"];
+      return { user: owner.id, roles, ...(agent ? { via: "cli", agent } : {}) };
+    };
 
     const originsOf = (did: string) =>
       new Set([...o.store.shellOrigins(), ...(o.appOrigins?.(did) ?? [])]);
@@ -528,7 +555,7 @@ function openFile(o: FilesOptions) {
           return response;
         };
         const attach = (origins: string[]) =>
-          boxedLiveWorker(fetch, attachOf(record, row, owner.id, origins), { pieceMs: o.limits.callMs });
+          boxedLiveWorker(fetch, { ...attachOf(record, row, owner.id, origins), ...(hostCall ? { hostCalls: true as const } : {}) }, { pieceMs: o.limits.callMs });
         const worker = attach(origins);
         const live: Live = { box, build: row.build, origins, attach, dead: false, updating, worker };
         // Pinboard rejects the attach first. By the time box.stopped resolves with the same error, the wake can be over.
@@ -702,15 +729,13 @@ function openFile(o: FilesOptions) {
       const url = new URL(c.req.url);
       const path = url.pathname.slice("/app".length) || "/";
       const headers = new Headers(c.req.raw.headers);
-      const agent = headers.get(AGENT_HEADER);
-      for (const k of Array.from(headers.keys())) if (isPlatformHeader(k)) headers.delete(k);
       const caller = callerOf(c.req.raw);
+      for (const k of Array.from(headers.keys())) if (isPlatformHeader(k)) headers.delete(k);
       headers.set("x-alto-user", caller.user);
       headers.set("x-alto-roles", caller.roles.join(","));
-      // An agent's call is its person's. Mark it as the cloud marks a CLI call (caller().via).
-      if (agent) {
-        headers.set("x-alto-via", "cli");
-        headers.set("x-alto-agent", agent);
+      if (caller.via) {
+        headers.set("x-alto-via", caller.via);
+        headers.set("x-alto-agent", caller.agent!);
       }
       const method = c.req.method;
       const body = c.req.raw.body === null ? null : await c.req.arrayBuffer();
