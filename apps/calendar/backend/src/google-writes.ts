@@ -4,7 +4,7 @@
 import { GoogleError, type GoogleAccount } from "../../../shared/google/account";
 import { calendarPath, ID, toEvent, type CalendarEvent, type GoogleEvent } from "./google";
 import { movedSeries } from "./series";
-import { checkTold, guestsOf, has, isAs, organizerOf, same, type CalendarWriter, type Outcome, type Time } from "./writes";
+import { checkTold, guestsOf, has, isAs, organizerOf, same, type CalendarWriter, type Change, type Outcome, type Time } from "./writes";
 
 function eventPath(calendar: string, id: unknown) {
   if (typeof id !== "string" || !ID.test(id) || id === "." || id === "..") throw new GoogleError("invalid", "Name an event.");
@@ -144,7 +144,7 @@ export const googleWriter: CalendarWriter = {
       const rules = (raw: GoogleEvent): string[] => (Array.isArray(raw.recurrence) ? raw.recurrence : []);
       /** The same change, a series' move as times of its first. */
       const moved = move && movedSeries(seen, move);
-      const wanted = moved ? { ...rest, time: moved.time } : rest;
+      const wanted: Omit<Change, "move"> = moved ? { ...rest, time: moved.time } : rest;
       return whileSeen(account, calendar, seen, OWN, (now) => has(now, wanted), tell, async (etag, now, raw) => {
         const { time, ...words } = wanted;
         const recurrence = moved?.rule?.(rules(raw));
