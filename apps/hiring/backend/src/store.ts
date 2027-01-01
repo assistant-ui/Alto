@@ -104,6 +104,8 @@ export class Store {
     sql(`CREATE INDEX IF NOT EXISTS hiring_candidates_email ON hiring_candidates (email)`);
     // An import's candidates until all of them are in: each with their refs and GitHub, as JSON.
     sql(`CREATE TABLE IF NOT EXISTS hiring_import (key TEXT PRIMARY KEY, n INTEGER NOT NULL, email TEXT, stage TEXT NOT NULL, data TEXT NOT NULL, created_at TEXT NOT NULL, refs TEXT NOT NULL, github TEXT)`);
+    // One that was stopped while it was read left some there.
+    this.clearWaiting();
     // What a candidate is found by: "mail:" and "chat:" with their ids.
     sql(`CREATE TABLE IF NOT EXISTS hiring_refs (ref TEXT PRIMARY KEY, key TEXT NOT NULL)`);
     sql(`CREATE INDEX IF NOT EXISTS hiring_refs_key ON hiring_refs (key)`);
@@ -437,7 +439,9 @@ export class Store {
   allComing = () => this.#sql(`SELECT k, v FROM hiring_meta WHERE k LIKE 'in:%'`).map((r) => ({ blob: String(r.k).slice("in:".length), ...(JSON.parse(String(r.v)) as Coming) }));
 
   /** An import's candidates wait in a table of their own until all of them are read. */
-  clearWaiting = () => void this.#sql(`DELETE FROM hiring_import`);
+  clearWaiting() {
+    this.#sql(`DELETE FROM hiring_import`);
+  }
   wait({ candidate: c, refs, github }: One) {
     this.#sql(`INSERT INTO hiring_import (key, n, email, stage, data, created_at, refs, github) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, c.key, Number(c.key.slice(3)), norm(c.email) ?? null, c.stage, JSON.stringify(c), c.createdAt, JSON.stringify(refs), github ? JSON.stringify(github) : null);
   }

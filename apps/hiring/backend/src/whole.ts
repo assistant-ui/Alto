@@ -1,11 +1,12 @@
 // All of a file at once, to keep it or to bring it into another: with its dates and who did what, which the tools, whose
 // every write is now and the agent's, can't say. For its owner in person alone (index.ts).
 //
-//   GET  /export               a line of JSON for the file (store.ts Head), then one for each candidate (One). The bytes of
-//                              the files they sent go one by one: GET /files/<attachment>
-//   PUT  /import/<attachment>  the bytes of one of them
-//   PUT  /import/rows?at=<n>   the export's lines, gzipped or not, in parts of any length: a host takes 1 MB at a time.
-//                              `at`: how many bytes went before; 0 starts again
+//   GET  /export               a line of JSON for the file (store.ts Head), then one for each candidate (One), and { end: <n> },
+//                              how many they were: without it, some are missing. The bytes of the files they sent go
+//                              one by one: GET /files/<attachment>
+//   PUT  /import/rows?at=<n>   the export's lines, gzipped or not
+//   PUT  /import/<attachment>?at=<n>   the bytes of one of the files. Both in parts of any length: a host takes 1 MB at a
+//                              time. `at`: how many bytes went before; 0 starts again
 //   POST /import               brings all that came into the file
 //
 // An import goes into an empty file, and nothing of it shows before the POST, which does it whole or not at all: one that
@@ -66,13 +67,14 @@ const refuse = (status: number, error: string, message: string) => Response.json
 export function exported(request: Request, store: Store): Response {
   if (request.method !== "GET") return refuse(405, "method", "GET.");
   const keys = store.keys();
-  let head = true;
+  let n = -1;
   const body = new ReadableStream<Uint8Array>({
     pull(to) {
-      const row = head ? store.head() : keys.length ? store.one(keys.shift()!) : null;
-      head = false;
-      if (row === null) return to.close();
+      const key = n < 0 ? undefined : keys.shift();
+      const row = n < 0 ? store.head() : key === undefined ? { end: n } : store.one(key);
+      if (row) n++;
       to.enqueue(new TextEncoder().encode(row ? `${JSON.stringify(row)}\n` : ""));
+      if (row && "end" in row) to.close();
     },
   });
   return new Response(body, { headers: { "content-type": "application/x-ndjson", "cache-control": "private, no-store", "x-content-type-options": "nosniff" } });
@@ -100,18 +102,18 @@ export async function imported(request: Request, file: HiringFile): Promise<Resp
 }
 
 async function came(part: string, at: string, bytes: Uint8Array, { store, files }: HiringFile): Promise<Response> {
+  // Somebody was added while the bytes came.
+  if (!store.empty()) return notEmpty();
   if (!bytes.length) return refuse(400, "empty", "That part is empty.");
-  if (part !== "rows") {
-    if (!ID.test(part)) return refuse(400, "bad-id", "A file's id is att_ and up to 100 letters, digits, dashes or underscores.");
-    if (bytes.length > MAX_FILE) return refuse(413, "too-big", `A file is at most ${MAX_FILE >> 20} MB.`);
-    await files.take(part, bytes);
-    return Response.json({ attachment: part, size: bytes.length });
-  }
+  const rows = part === "rows";
+  if (!rows && !ID.test(part)) return refuse(400, "bad-id", "A file's id is att_ and up to 100 letters, digits, dashes or underscores.");
   const before = Number(at);
-  if (before !== 0 && before !== store.coming(ROWS)?.size) return refuse(409, "gap", "That part doesn't go on from the ones before it. Start again with at=0.");
-  if (before + bytes.length > MAX_ROWS) return refuse(413, "too-big", `An import's rows are at most ${MAX_ROWS >> 20} MB.`);
-  await files.take(ROWS, bytes, before);
-  return Response.json({ size: before + bytes.length });
+  if (before !== 0 && before !== store.coming(rows ? ROWS : part)?.size) return refuse(409, "gap", "That part doesn't go on from the ones before it. Start again with at=0.");
+  const size = before + bytes.length;
+  const most = rows ? MAX_ROWS : MAX_FILE;
+  if (size > most) return refuse(413, "too-big", `${rows ? "An import's rows are" : "A file is"} at most ${most >> 20} MB.`);
+  await files.take(rows ? ROWS : part, bytes, before);
+  return Response.json({ size });
 }
 
 /** What is wrong with an import, in words that name a place in it and never what stands there. */
@@ -138,12 +140,18 @@ async function* lines(stream: ReadableStream<Uint8Array>): AsyncGenerator<unknow
 async function readAll(rows: ReadableStream<Uint8Array>, store: Store): Promise<{ head: Head; candidates: number }> {
   let head: Head | undefined;
   let n = 0;
+  let end: number | undefined;
   const seen = new Set<string>();
   const once = (what: string, id: string) => {
     if (seen.has(`${what} ${id}`)) throw new Wrong(`the same ${what} is in it twice`);
     seen.add(`${what} ${id}`);
   };
   for await (const line of lines(rows)) {
+    if (end !== undefined) throw new Wrong("it goes on after its end");
+    if (head && typeof line === "object" && line && "end" in line) {
+      end = Number(line.end);
+      continue;
+    }
     const why = head ? wrong(ONE, line, `candidate ${n + 1}`) : wrong(HEAD, line, "the first line");
     if (why) throw new Wrong(why);
     if (!head) {
@@ -163,6 +171,7 @@ async function readAll(rows: ReadableStream<Uint8Array>, store: Store): Promise<
     store.wait(one);
   }
   if (!head) throw new Wrong("there is nothing in it");
+  if (end !== n) throw new Wrong(end === undefined ? "its end is missing" : "it says another number of candidates than it has");
   return { head, candidates: n };
 }
 
