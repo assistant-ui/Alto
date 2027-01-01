@@ -2,6 +2,7 @@ import { FileUploadIcon, Note01Icon } from "@hugeicons/core-free-icons";
 import { Confirm, Icon, Notice, Switch, useDraft, type Toast } from "alto-ui/kit";
 import { errorText as message } from "alto-ui/error-text";
 import { textOf } from "alto-ui/file-text";
+import { useCodeText } from "alto-ui/use-code-text";
 import { useRef, useState } from "react";
 import { MAX_INPUT } from "../shared/model";
 import type { Change, Editor } from "./parameters";
@@ -20,6 +21,9 @@ export function Source({ shortcut, change, editable, report, typing }: Editor & 
   const picker = useRef<HTMLInputElement>(null);
   const [reading, setReading] = useState(false);
   const [remove, setRemove] = useState<Change>();
+  const readOnly = !editable || reading;
+  // Someone else's change to the note leaves the caret by the words it was at.
+  const { area, text, type, forget: _, ...own } = useCodeText(shortcut.input, readOnly, (input) => typing.type({ input }));
   async function load(file: File) {
     setReading(true);
     try {
@@ -63,15 +67,20 @@ export function Source({ shortcut, change, editable, report, typing }: Editor & 
       {!shortcut.ask && (
         <div className="field">
           <textarea
+            {...own}
+            ref={area}
             id="note"
             aria-label="Saved note"
             aria-describedby="note-privacy"
             aria-invalid={shortcut.input.length > MAX_INPUT || undefined}
-            readOnly={!editable || reading}
-            value={shortcut.input}
-            onBlur={draft.onBlur}
+            readOnly={readOnly}
+            value={text}
+            onBlur={() => {
+              own.onBlur();
+              draft.onBlur();
+            }}
             onChange={(e) => {
-              typing.type({ input: e.target.value });
+              type(e.target.value);
               draft.onChange(e);
             }}
             placeholder="Type or paste a note…"

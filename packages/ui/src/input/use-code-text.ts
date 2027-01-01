@@ -59,8 +59,9 @@ export function useCodeText(saved: string, readOnly: boolean, onType: (text: str
       composes.current = false;
       behind.current = undefined;
     }
-    if (caret) {
-      area.current!.setSelectionRange(...carriedSelection(typed.current, text, ...caret));
+    // The textarea may have gone with the change.
+    if (caret && area.current) {
+      area.current.setSelectionRange(...carriedSelection(typed.current, text, ...caret));
     }
     typed.current = file;
   }, [file, readOnly]);
