@@ -9,6 +9,7 @@ import { alto } from "@alto-os/sdk";
 import { Button, cn } from "alto-ui";
 import { ago } from "alto-ui/ago";
 import { canMove, daysLeft, fileKind, formatSize, goesForGood, sharesAgain, unlisted, type BackTo } from "alto-ui/files";
+import { onPageBack } from "alto-ui/on-page-away";
 import { useMinute } from "alto-ui/use-minute";
 import { memo, useMemo, useSyncExternalStore, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
@@ -266,10 +267,8 @@ window.addEventListener("keydown", (e) => {
   } else if (back) up();
 });
 
-// Back from another app: what changed there.
-document.addEventListener("visibilitychange", () => {
-  if (document.visibilityState === "visible") void load().then(() => (getShown().view.level === "trash" ? loadTrash() : undefined));
-});
+// Back from another app, or from a window beside this one: what changed there.
+onPageBack(() => void load().then(() => (getShown().view.level === "trash" ? loadTrash() : undefined)));
 createRoot(document.getElementById("root")!).render(<Files />);
 say("Loading…");
 void load();
