@@ -13,9 +13,9 @@
  * What a pasted prompt can't give stays with the plugin and its hooks (approvals relayed to Inbox, an unattended
  * start), and the text says so in one line. Nothing here imports Node: Inbox's Connect dialog shows connectPrompt.
  *
- * With the inbox plugin in the session (AUI-489: it is on for every session and dormant until one joins, join.ts),
- * `alto inbox connect` is how a session joins, and the plugin brings its events: in Claude Code its monitor, which starts
- * with the session; in Codex its Stop hook, as each turn ends. The plugin's hooks relay its approvals once it has joined.
+ * With the inbox plugin, a session follows the inboxes from its start (join.ts): `alto inbox connect` registers it again
+ * and says how it hears them. The plugin brings its events: in Claude Code its monitor, which starts with the session; in
+ * Codex its Stop hook, as each turn ends. The plugin's hooks relay its approvals.
  */
 import { cmd } from "./edition.ts";
 import { GUIDE, OWNER_WORDS_RULE, joinParts, type Served, type Wake } from "./prompts.ts";

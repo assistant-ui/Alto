@@ -209,6 +209,8 @@ class SessionStream {
   }
   /** Subscribes the session to every row of the inboxes open in it, each event once a run. The files of any other app stay as they are. */
   async #subscribe(signal: AbortSignal) {
+    // Asks each open file what it has to hear now: files.list says what it had when last asked, and its app may have more since.
+    await this.#tool("events.list", {}, signal).catch(() => {});
     const { files } = (await this.#tool("files.list", {}, signal)) as { files: { alias: string; app: string; events: string[]; subscriptions: string[] }[] };
     const apps = new Set([...this.#feeds.keys()].map(appAt));
     await Promise.allSettled(

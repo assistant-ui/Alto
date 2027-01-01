@@ -4,7 +4,7 @@
  *
  * - The inbox plugin for Antigravity (`antigravity-plugin/`, installed by `alto setup --antigravity` with `agy plugin
  *   install`): its hooks run `alto inbox hook <Event> --harness antigravity`, which this file turns into the plugin's own
- *   hooks (hooks.ts) and back. SessionStart registers a joined conversation and gives it the inbox's start;
+ *   hooks (hooks.ts) and back. SessionStart registers a conversation and gives it the inbox's start;
  *   PreInvocation at a turn's first model call is UserPromptSubmit ("Card: KEY", an inbox attached later, a beat);
  *   PostToolUse beats; Stop says idle and hands the conversation its news while no listener runs. Antigravity has no
  *   hook for a session's end, for sub-agents or for a permission prompt: none of those reach the inbox from the plugin.

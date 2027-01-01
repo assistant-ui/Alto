@@ -8,7 +8,7 @@
  * and token in the environment). Checked with Antigravity CLI 1.5.24: a message wakes an idle conversation as a new
  * turn, and one sent while a turn runs reaches that turn (after its current tool call). No other process can send one.
  *
- * - A conversation not on the inbox yet (no plugin, or it hadn't joined) joins here: it is registered as the plugin's
+ * - A conversation not on the inbox yet (no plugin) joins here: it is registered as the plugin's
  *   SessionStart registers it, and its start is the first message. With the plugin it registered already and has it.
  * - One listener per conversation: a second one says so and ends (the first one's stream mark, listening.ts).
  * - Antigravity leaves a daemon running when agy exits, and has no hook for a session's end. So the listener watches
@@ -167,7 +167,7 @@ export async function runListen(options: ListenOptions): Promise<number> {
     options.out(`${LISTEN_COMMAND}: one runs for this conversation already (${state.name}); it brings the inbox's events. Nothing to do.`);
     return 0;
   }
-  // Not on the inbox yet (no plugin, or it hadn't joined): it joins here, and its start is the first message.
+  // Not on the inbox yet (no plugin, or it said goodbye): it joins here, and its start is the first message.
   if (!state || state.leftAt) {
     const start = await hook("SessionStart", { session_id: session, cwd, source: "startup" }, { harness: "antigravity", wake: "mcp", env, start: (served) => connectStart(served, antigravityHearing(true)) });
     state = sessionState(session);
