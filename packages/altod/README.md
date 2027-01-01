@@ -3,6 +3,9 @@
 **An Alto host you run yourself, on a Mac, a Linux machine, or a Linux VM at home or in the cloud: each live file
 runs walled off in a box of its own.**
 
+**Highly experimental.** Any 0.0.x version may change its options, its commands or how it keeps files without notice, so pin
+an exact version and keep a backup of the data folder.
+
 Alto opens an app's files on a host: the Alto cloud by default, or any host you add in Manage accounts. altod is
 one you run yourself. Alto's shell signs in to it, sends it each app's signed build, and calls each file's
 LiveWorker there. The LiveWorker is the app's own code, unchanged. altod runs it in a box that can't read your files,
@@ -22,7 +25,8 @@ that opens. `start` prints the exact address to type. To use it from your other 
 [on Linux](#run-it-on-linux-a-vm-a-server-or-a-machine-at-home), [on a Mac](#run-it-on-a-mac). Safari needs that on
 this computer too when Alto is at `https://alto-os.com`: it lets no https page reach `http://localhost`.
 
-Nothing installs an `altod` command: `altod <command>` here is short for `node packages/altod/src/cli.ts <command>`,
+With npm, no checkout is needed: `npm install -g @alto-os/altod` installs the command `altod`, then run `altod init` and `altod start`.
+A checkout installs no such command: `altod <command>` here is short for `node packages/altod/src/cli.ts <command>`,
 run in the checkout.
 
 It needs Node 24 or later and pnpm 11. On Linux, it also needs bubblewrap. altod runs the kit `pnpm host:kit` last
@@ -359,10 +363,10 @@ Restore the missing parts to their original folder and restart altod. The next a
 ## Inside another program (experimental)
 
 A server that already knows its owner can run altod in its own process, in place of altod's password and sign-in pages.
-Everything named `unstable_` here changes without notice. `pnpm altod:build` builds the package's `dist/`.
+Everything named `unstable_` here changes without notice.
 
 ```ts
-import { createAltod } from "./packages/altod/dist/index.js";
+import { createAltod } from "@alto-os/altod";
 
 const altod = await createAltod({
   dataDir: "/srv/me/altod",

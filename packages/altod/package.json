@@ -1,8 +1,7 @@
 {
-  "name": "altod",
-  "version": "0.0.0",
-  "private": true,
-  "description": "An Alto host for your own machine, macOS or Linux: each LiveWorker file runs in its own walled box.",
+  "name": "@alto-os/altod",
+  "version": "0.0.1",
+  "description": "Highly experimental. An Alto host for your own machine, macOS or Linux: each LiveWorker file runs in its own walled box.",
   "license": "MIT",
   "repository": {
     "type": "git",

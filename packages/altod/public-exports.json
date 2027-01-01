@@ -1,0 +1,12 @@
+{
+  "approved": {
+    ".": [
+      "Altod",
+      "AltodOptions",
+      "createAltod"
+    ]
+  },
+  "approvedBy": {
+    ".": "Simon's coordinator agent, Dec 31: the package's first names; what is unstable_ in their types is experimental"
+  }
+}
