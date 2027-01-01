@@ -15,7 +15,7 @@ Try it with this [sample timetable (PDF)](https://alto-os.com/explore/docs/Timet
 Open the uploaded file in Library. Alto adds the app it needs.
 
 - **Markdown** lets you edit small text files ending in `.md` or `.markdown`. Choose **Edit**, change a line and choose **Done**.
-- **Preview** displays PDFs, photos, video, audio, tables and code. It keeps the original file even when it can’t display it.
+- **Preview** displays PDFs, photos, video, audio, tables and code. If Preview can’t read the file, choose **Try again** to reopen it without reloading the page. You can also choose **Download** to keep the original, even for a file type Preview can’t display.
 
 ## Send someone a PDF
 

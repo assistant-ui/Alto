@@ -225,14 +225,26 @@ function Shown({ reader, name, onDownload }: { reader: Reader; name: string; onD
   const [share, setShare] = useState(0);
   const kind = kindOf(name, reader.original.type);
   const { icon, View } = KINDS[kind];
+  function reopen() {
+    setReady(false);
+    setShare(0);
+    setWhy(undefined);
+  }
   // Another name may bring another viewer.
-  useEffect(() => (setReady(false), setWhy(undefined)), [kind]);
+  useEffect(reopen, [kind]);
   if (!View || why)
     return (
       <NoViewer icon={icon} name={name} why={why ?? `${formatSize(reader.original.size)}. There is no viewer for this kind of file yet.`}>
-        <button type="button" className="solid-btn" onClick={onDownload}>
-          Download
-        </button>
+        <div className="alone-do">
+          {View && (
+            <button type="button" className="outline-btn" onClick={reopen}>
+              Try again
+            </button>
+          )}
+          <button type="button" className="solid-btn" onClick={onDownload}>
+            Download
+          </button>
+        </div>
       </NoViewer>
     );
   return (

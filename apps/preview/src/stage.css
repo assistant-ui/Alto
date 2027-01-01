@@ -95,7 +95,7 @@
   line-height: 20px;
   overflow-wrap: anywhere;
 }
-.notice-page > :is(button, .field, .progress) {
+.notice-page > :is(button, .alone-do, .field, .progress) {
   margin-top: 8px;
 }
 .notice-page > .field {
