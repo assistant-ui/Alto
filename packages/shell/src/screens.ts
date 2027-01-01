@@ -87,6 +87,11 @@ function styleSlot(box: HTMLElement) {
 .alto-screen .as-says { background: color-mix(in srgb, #2f6fed 16%, transparent) }
 .alto-screen .as-says .as-maker { display: none }
 .alto-screen .as-says .as-status { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--ink); font-weight: 500 }
+.alto-screen .as-line { container-type: inline-size }
+@container (max-width: 340px) {
+  .alto-screen .as-says .as-tile { display: none }
+  .alto-screen .as-says > .as-quiet:last-child { padding: 0 4px }
+}
 .alto-screen .as-body { position: absolute; inset: 28px 0 0; overflow: hidden }
 .alto-screen .as-pages, .alto-screen .as-frame, .alto-screen .as-cover { position: absolute; inset: 0 }
 .alto-screen .as-pages, .alto-screen .as-cover { overflow-y: auto }
@@ -383,7 +388,7 @@ export function unstable_dataSlot<App extends ScreenApp, Loaded extends App = Ap
       const status = part("span", "as-status", views ? "View" : unlocked ? "" : locked);
       status.setAttribute("role", "status");
       // A press that did nothing in the app is always said, and stays said until one does. On the line: under or over the
-      // screen it would move what the person is about to press again.
+      // screen it would move what the person is about to press again. Words that fit beside "Open with…" in a 320 px window.
       let said = "";
       const show = (text: string) => { status.textContent = said || text; };
       const say = (text: string) => {
@@ -508,7 +513,7 @@ export function unstable_dataSlot<App extends ScreenApp, Loaded extends App = Ap
               const answer = screen.action === "respond" ? readAnswer(screen.type, data, value)?.answer : value;
               if (!answer || typeof answer !== "object" || Array.isArray(answer)) {
                 host.warn(app.id, `Alto dropped an invalid ${screen.type}/${screen.action} answer.`);
-                say(`${notDone}: that can't be used here`);
+                say("Can't be used here");
                 return;
               }
               say("");
@@ -526,7 +531,7 @@ export function unstable_dataSlot<App extends ScreenApp, Loaded extends App = Ap
             scroll(dy);
             window.setTimeout(() => {
               if (!live() || quietAt || box.getBoundingClientRect().top !== top) return;
-              say(`${notDone}. Scroll to see all of it`);
+              say("Scroll to see all of it");
             }, 350);
           };
           cover.onclick = (e) => {
