@@ -86,6 +86,13 @@ export class HookQueue extends DurableObject {
     this.ctx.storage.sql.exec("DELETE FROM deliveries WHERE instr(headers, ?) > 0", JSON.stringify([HOOK_ID, id]));
   }
 
+  /** It comes again later, unless this was its last try (RELAY_LIMITS.keepMs). */
+  #failed({ seq, last }: { seq: number; last?: true }) {
+    if (!last) return this.#queue.later(seq);
+    this.#queue.ack(undefined, [seq]);
+    log("hook-given-up", {});
+  }
+
   async alarm(): Promise<void> {
     await loggedAlarm("HookQueue", async () => {
       this.#queue.expire();
@@ -96,13 +103,13 @@ export class HookQueue extends DurableObject {
           res = await toWebhook(appRunner(this.ctx.exports, file!.app, file!), hookRequest(d.headers, fromBase64(d.body), d.search));
         } catch (e) {
           log("hook-again-failed", { message: e instanceof Error ? e.message.slice(0, 200) : String(e) });
-          this.#queue.later(d.seq);
+          this.#failed(d);
           continue;
         }
         await res?.body?.cancel().catch(() => {});
         // Taken, or refused for good: its address is gone, or the app says that it isn't for it.
         if (res && isTaken(res.status)) this.#queue.ack(undefined, [d.seq]);
-        else this.#queue.later(d.seq);
+        else this.#failed(d);
         // The file can't take any just now: the others aren't tried before the next alarm.
         if (!res) break;
       }
