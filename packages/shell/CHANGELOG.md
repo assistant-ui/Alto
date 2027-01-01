@@ -9,6 +9,9 @@ Versions up to 0.0.10 were published as `@alto-os/host`. Those below 0.0.1 (0.0.
 
 - A `did:plc` app's signing key is read only at `<did>#alto` in its DID document. `<did>#appos`, its name before December 18,
   2026, no longer counts: a publisher whose PLC log sets only that adds `verificationMethods.alto`.
+- Experimental: when a tool your site offers an app (`unstable_tools`) listens to its `signal`, what the listener reaches is
+  let go as the call ends. Before, it stayed in memory until the app's page went, for every call. So the `signal` of a call
+  that has ended no longer aborts when the app's page goes.
 
 ## 0.0.20
 

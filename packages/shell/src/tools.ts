@@ -18,7 +18,7 @@ interface ToolContext {
    * refuses what isn't in here. It starts empty, is this embed's alone, and ends when the app's page is loaded again.
    */
   shown: Set<string>;
-  /** Aborted when the page goes or a site withdraws this page's tool. An unfinished call still counts toward the limit of 20. */
+  /** Aborted when the page goes or a site withdraws this page's tool before the call has ended. An unfinished call still counts toward the limit of 20. */
   signal: AbortSignal;
 }
 
@@ -110,11 +110,15 @@ export function serveTools(iframe: HTMLIFrameElement, offered: () => Tools | und
     // Replacing a function during validation retires it. After dispatch, an inline React tool
     // may have re-rendered as a result of its own write. Only a withdrawal revokes that call.
     let dispatched = false;
-    const revoked = new AbortController();
-    const signal = AbortSignal.any([gone.signal, revoked.signal]);
+    // The call's own signal. One that follows `gone` (AbortSignal.any) stays as long as the app's page does, with all
+    // that a tool's listener on it reaches, and Safari can keep it longer (packages/sdk/src/page/on-abort.ts).
+    const own = new AbortController();
+    const { signal } = own;
+    const abort = () => own.abort();
+    gone.signal.addEventListener("abort", abort);
     const recheck = () => {
       const current = find(data.tool);
-      if (!current || (!dispatched && current !== tool)) revoked.abort();
+      if (!current || (!dispatched && current !== tool)) abort();
     };
     pending.add(recheck);
     running++;
@@ -128,10 +132,11 @@ export function serveTools(iframe: HTMLIFrameElement, offered: () => Tools | und
       if (signal.aborted || !find(data.tool)) throw notOffered();
       return output.value;
     } catch (error) {
-      throw revoked.signal.aborted ? notOffered() : error;
+      throw signal.aborted ? notOffered() : error;
     } finally {
       running--;
       pending.delete(recheck);
+      gone.signal.removeEventListener("abort", abort);
     }
   };
 
