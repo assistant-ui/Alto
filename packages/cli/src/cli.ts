@@ -425,6 +425,38 @@ function hostsFor(args: Args): string[] {
 const AFTER_ATTACH = `Next: start Claude Code. With the alto plugin (alto setup puts it in Claude Code), every session
 follows this inbox from its start. Any other agent: tell it to run "alto skill" and follow what it prints.`;
 
+/** What every task key of an inbox starts with (protocol.ts TASK_KEY_PATTERN). */
+const PREFIX = /^[A-Z][A-Z0-9]{1,9}$/;
+
+/** Refuses a prefix that no inbox can be kept under: one no key can start with, or a name of the workspace's. */
+function checkPrefix(prefix: string): void {
+  if (!PREFIX.test(prefix)) throw new Usage(`${JSON.stringify(prefix).slice(0, 40)} isn't a task prefix (2–10 capitals or digits, a capital first), so this inbox can't be attached.`);
+  if (namesWorkspace(prefix, [])) throw new Usage(`${prefix} is a name of your workspace, so no inbox can be attached as ${prefix}.`);
+}
+
+/** Whether two CLI URLs are one inbox: a personal host writes its id with the host's name before it, or without. */
+const sameInbox = (a: string, b: string) => sameBoardUrl(a, b) || (sameBoardUrl(`${hostOf(a)}/-`, `${hostOf(b)}/-`) && actorOfUrl(a) !== undefined && actorOfUrl(a) === actorOfUrl(b));
+
+/**
+ * Refuses to keep the inbox at `url` under `prefix` when that name is taken: by the workspace (checkPrefix), or by another
+ * inbox attached here or linked in the workspace. An inbox says its own prefix, and every command for KEY-n goes to the
+ * one attached under it. One attached here already isn't looked up again.
+ */
+async function takePrefix(io: Out, prefix: string, url: string, human: boolean): Promise<void> {
+  checkPrefix(prefix);
+  const here = boards()[prefix];
+  if (here && sameInbox(here.url, url)) return;
+  if (here) throw new Usage(`Two inboxes can't share a prefix here: ${prefix} is already the prefix of ${here.name}, another inbox. Detach it first: ${cmd("detach")} ${shellWord(prefix)}`);
+  const workspace = personalTriage();
+  if (!workspace) return;
+  const linked = await signingIn(io, workspace.url, () => linkedInboxes(io, prefix), human).catch((error: unknown) => {
+    if (error instanceof SignedOut || error instanceof Usage || isUpdateRequired(error)) throw error;
+    throw new Error(`Your workspace couldn't say whether it links another inbox as ${prefix} (${said(error)}), so this one wasn't attached. Try again in a minute.`);
+  });
+  const other = linked.find((b) => !sameInbox(b.entry.url, url));
+  if (other) throw new Usage(`Your workspace links another inbox as ${prefix} (at ${new URL(other.entry.url).host}), so this one (at ${new URL(url).host}) wasn't attached.`);
+}
+
 /** `closing`: false leaves out its two closing lines (the routing rule, AFTER_ATTACH), for a caller that says its own. */
 async function attach(io: Out, args: Args, human = true, closing = true): Promise<void> {
   const raw = need(args._[0], "the inbox's URL");
@@ -455,15 +487,15 @@ async function attach(io: Out, args: Args, human = true, closing = true): Promis
     const template = flag(args, "routing-template") ?? "personal";
     const routing = ROUTING_TEMPLATES[template];
     if (!routing) throw new Usage(`No routing template "${template}". Templates: ${Object.keys(ROUTING_TEMPLATES).join(", ")}.`);
+    await takePrefix(io, prefix, url, human);
     await client.command("board.setup", { name, prefix, routing });
     doc = await client.document();
   }
   const board = doc.board!;
+  await takePrefix(io, board.prefix, url, human);
   const all = boards();
-  const clash = all[board.prefix];
-  if (clash && !sameBoardUrl(clash.url, url)) throw new Usage(`Two inboxes can't share a prefix here: ${board.prefix} is already the prefix of ${clash.name}, another inbox. Detach it first: ${cmd("detach")} ${shellWord(board.prefix)}`);
   // What is kept under this prefix keeps its URL: the one found above may be from a prefix the inbox had before.
-  all[board.prefix] = { ...entry, url: clash?.url ?? url, name: board.name };
+  all[board.prefix] = { ...entry, url: all[board.prefix]?.url ?? url, name: board.name };
   saveBoards(all);
   io.out(`Attached ${board.name} (${board.prefix}) as ${memberName(doc, doc.viewer.member)}, ${doc.viewer.role}.`);
   // The device the Connect dialog was open on (AUI-465): paired as it attaches, the first setup's auto-pair. A code no
@@ -566,6 +598,7 @@ async function workspaceCommand(io: Out, args: Args): Promise<number> {
         const board = new BoardClient(boardEntry, io.err, identityOf());
         const doc = await signingIn(io, linked.url, () => board.document());
         if (!doc.board) throw new Error("it isn't set up yet");
+        checkPrefix(linked.prefix);
         if (doc.board.prefix !== linked.prefix) throw new Error(`its prefix is ${doc.board.prefix} now: attach it again (${cmd("attach")} <its URL>) and link it (${cmd("workspace")} link ${shellWord(doc.board.prefix)})`);
         saveBoards({ ...boards(), [linked.prefix]: { ...boardEntry, name: doc.board.name } });
         io.out(`${linked.prefix}  ${doc.board.name}: attached, as ${memberName(doc, doc.viewer.member)}, ${doc.viewer.role}.`);
