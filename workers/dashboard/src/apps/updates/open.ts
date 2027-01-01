@@ -5,7 +5,6 @@ import { backendApp } from "../../runtime/backend/app";
 import { runningBuild } from "../../runtime/live-workers/files";
 import { bootTarget } from "../../runtime/sandbox/origins";
 import { compareReleases } from "../../../../../packages/app-bundle/src/swbn/release";
-import { CLOUD, parseLiveWorkerId } from "../../../../../packages/protocol/src/live-workers";
 import { heldFor, releaseOf, takesUpdates, updateMode } from "./feed";
 import { running } from "./one-at-a-time";
 import { checkForUpdate } from "./check";
@@ -59,13 +58,13 @@ export async function appForLaunch(id: string, preloaded?: InstalledApp, { asked
 }
 
 /**
- * The backend of the open file `actor` may run a newer build than its page: the cloud moves files to a release soon
- * after it is out. The page gets it too: the newest build in the app's feed, when that is the backend's or above, is
+ * The backend of the open file `actor` may run a newer build than its page: the cloud and a person's own host move files
+ * to a release soon after it is out. The page gets it too: the newest build in the app's feed, when that is the backend's or above, is
  * applied as if the person had opened the app again. Only for an app that updates by itself, with every check of an
  * update; a feed that doesn't list the backend's build yet changes nothing.
  */
 export async function matchBackend(app: InstalledApp, actor: string): Promise<void> {
-  if (parseLiveWorkerId(actor)?.host !== CLOUD || !navigator.onLine || !takesUpdates(app) || updateMode(app) !== "auto") return;
+  if (!navigator.onLine || !takesUpdates(app) || updateMode(app) !== "auto") return;
   const runs = await runningBuild(backendApp(app), actor);
   if (!runs || compareReleases(runs, releaseOf(app)) <= 0) return;
   const reaches = async () => {
