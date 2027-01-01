@@ -260,7 +260,8 @@ export function parsePins(raw: unknown): PinState[] {
   return list.slice(0, 5000).flatMap((p: Record<string, unknown>): PinState[] => {
     const id = str(p?.id, 100);
     const scene = str(p?.scene, 200);
-    const comment = str(p?.comment, 8000);
+    // A long one is cut, not dropped: the source keeps it, and Send has already said it went.
+    const comment = str(p?.comment, Infinity)?.slice(0, 8000);
     if (!id || !scene || !comment || !ALL_DEVICES.includes(p.device as Device) || !ALL_SCHEMES.includes(p.scheme as Scheme)) return [];
     if (typeof p.x !== "number" || typeof p.y !== "number") return [];
     const url = str(p.url, 2000);
