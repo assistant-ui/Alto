@@ -119,12 +119,13 @@ export async function cloudRequest(
     if (quiet) return quiet;
     throw new CloudError("read-only", READ_ONLY);
   }
-  // A view or locked screen has its own file at most, and an answered card none: neither hears of the app's others. A token
-  // of another host can't say which screen it is for, and would read all the app has there.
-  if (embed?.screen && embed.role === "viewer") {
-    const elsewhere = () => !onShellHost(typeof msg.to === "string" ? msg.to : liveFile?.actor);
+  // A view or locked screen has its own file at most, and an answered card none: neither hears of the app's others, nor
+  // reaches the host of any.
+  const screen = embed?.role === "viewer" ? embed.screen : undefined;
+  if (screen) {
+    const elsewhere = () => msg.to !== undefined && msg.to !== liveFile?.actor && !onShellHost(typeof msg.to === "string" ? msg.to : undefined);
     if (msg.type === "alto:files-list" || msg.type === "alto:files-recent" ||
-        ((msg.type === "alto:dbat-broker" || msg.type === "alto:dbat-build") && (embed.screen.handled || elsewhere())))
+        ((msg.type === "alto:dbat-broker" || msg.type === "alto:dbat-build") && (screen.handled || elsewhere())))
       throw new CloudError("screen-call", SCREEN_ONLY);
   }
   const readCurrent = () => (loadCurrent ? loadCurrent() : getApp(app.id).then((a) => a ?? app));
@@ -530,7 +531,7 @@ export async function cloudRequest(
     }
     case "alto:dbat-broker":
       // An app's own call to a file on another host, or to its server: that host's broker, framed here the first time.
-      return brokerHelloFor(await callActor(msg.to, liveFile?.actor), picture || embed?.role === "viewer", asks) satisfies Promise<Reply<"alto:dbat-broker">>;
+      return brokerHelloFor(await callActor(msg.to, liveFile?.actor), picture || embed?.role === "viewer", asks, !!screen) satisfies Promise<Reply<"alto:dbat-broker">>;
     case "alto:dbat-connect":
       // An app whose target's host refused its token (login_required, consent_required): "Connect <host>", then its
       // broker again. Only the shell's question and the host's own page: the app learns only whether to ask again.

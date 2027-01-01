@@ -13,6 +13,7 @@
 // An app asks the broker itself, window to window, on the host's origin exactly; the token comes back the same way. This
 // page never sees an app's token. The broker's answer to this page's own ask is a token for the site, which this page
 // drops: nothing takes one yet.
+import type { ScreenFrame } from "../../protocol/src/screen-calls.ts";
 import { webOrigin } from "../../protocol/src/web-origin.ts";
 
 export interface DbatBrokerOptions {
@@ -105,6 +106,18 @@ export const brokerTakesSecrets = (broker: DbatBroker) => takes.get(broker);
  */
 const unnamed = new WeakMap<DbatBroker, () => boolean>();
 export const nameOnlyWithSecrets = (broker: DbatBroker, when: () => boolean) => void unnamed.set(broker, when);
+
+/**
+ * Which view or locked screen one of this page's frames is, if any: the host's broker puts it in that frame's token, and
+ * the host takes only what the screen lists, on its build. Throws for a window that is no frame of this page's. Set as
+ * the broker is made. A host from before this (brokerTakesScreens) hands such a frame no token.
+ */
+const screens = new WeakMap<DbatBroker, (frame: Window) => Promise<ScreenFrame> | undefined>();
+export const saysScreens = (broker: DbatBroker, of: (frame: Window) => Promise<ScreenFrame> | undefined) => void screens.set(broker, of);
+
+/** Whether the broker's page, as it last said it is ready, puts a frame's screen in its token. */
+const takesScreens = new WeakMap<DbatBroker, boolean>();
+export const brokerTakesScreens = (broker: DbatBroker) => takesScreens.get(broker) === true;
 
 /** Whether the host's metadata names a broker: false when the host said it has none (404, or metadata without one), undefined when it gave no answer to go by. */
 const named = new WeakMap<DbatBroker, Promise<boolean | undefined>>();
@@ -204,6 +217,7 @@ export function unstable_dbatBroker(options: DbatBrokerOptions): DbatBroker {
       const secret = (d as { secrets?: unknown }).secrets === true;
       // Said once, it stays: a broker says ready again after its Allow tap, some without the word.
       takes.set(broker, secret || takes.get(broker) === true);
+      takesScreens.set(broker, (d as { screens?: unknown }).screens === true);
       show(false);
       // By this very word, not the kept one: the page in the frame may since be one from before them.
       if (!secret && unnamed.get(broker)?.()) return;
@@ -214,8 +228,17 @@ export function unstable_dbatBroker(options: DbatBrokerOptions): DbatBroker {
       // secret must be one it made, for a frame that is still there, given by that frame's own origin. Anything else
       // gets no cap, and the broker then hands out no token.
       const of = typeof d.secret === "string" ? secrets.get(d.secret) : undefined;
-      const live = of && !of.frame.closed && of.origin === d.origin;
-      frame.contentWindow?.postMessage({ type: "dbat:kind", id: d.id, ...(live && { cap: options.shows(of.frame) }) }, host);
+      const live = () => !!of && !destroyed && !of.frame.closed && of.origin === d.origin;
+      const answer = (kind?: { cap: "viewer" | null; screen?: ScreenFrame }) => frame.contentWindow?.postMessage({ type: "dbat:kind", id: d.id, ...kind }, host);
+      if (!of || !live()) return answer();
+      const cap = options.shows(of.frame);
+      // An app's own frame, or a screen the person unlocked.
+      if (cap === null) return answer({ cap });
+      void (async () => {
+        const screen = await screens.get(broker)?.(of.frame);
+        // Nothing of it goes to a page that wouldn't put the screen in the token.
+        answer(live() && (!screen || brokerTakesScreens(broker)) ? { cap, screen } : undefined);
+      })().catch(() => answer());
     } else if (d?.type === "dbat:token") {
       show(false);
       options.onReady?.();

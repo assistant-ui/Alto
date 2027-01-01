@@ -1,4 +1,5 @@
 import { CloudError } from "../../platform/cloud/request";
+import { onShellHost } from "../../../../../packages/protocol/src/file-host";
 import { CLOUD, parseLiveWorkerId } from "../../../../../packages/protocol/src/live-workers";
 import { routeLiveWorker } from "../live-workers/hosts";
 import { ROLE_CAP_HEADER, isPlatformHeader } from "../../../../../packages/protocol/src/cloud-headers";
@@ -32,7 +33,8 @@ export async function frameRequest(m: FrameRequest, frame: BackendFrame, signal:
   const screen = frame.screen && await frame.screen;
   let res: Response;
   if (!url) res = jsonError(400, "bad-path", "Not a backend path.");
-  else if (screen && (path !== m.path || !screenRoute(screen.file, method, path))) res = jsonError(403, "screen-call", SCREEN_ONLY);
+  // Another host takes a screen's call from its page alone, whose token says which screen it is: one through here couldn't.
+  else if (screen && (path !== m.path || !screenRoute(screen.file, method, path) || !onShellHost(screen.file))) res = jsonError(403, "screen-call", SCREEN_ONLY);
   else if (!METHODS.has(method)) res = jsonError(405, "method", `${m.method} is not allowed.`);
   // A read-only frame (a file another app shows) makes no new file and joins no link either; what else it may, the host says.
   else if (cap && method !== "GET" && method !== "HEAD" && /^\/actors(?:[/?]|$)|^\/actor\/[^/?]+\/_join(?:[/?]|$)/.test(path)) res = jsonError(403, "read-only", "This file is shown inside another app, read-only.");

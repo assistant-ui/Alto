@@ -1,6 +1,6 @@
 // Which of this page's app frames only show a file (a picture of it, or a file another app shows): launch() says so of
 // each frame it runs. This host's broker asks before it hands a frame its app's token (the dashboard Worker's DBAT broker,
-// capOf), and the token of one that only shows says so itself, so the cloud holds every call made with it to reading,
+// kindOf), and the token of one that only shows says so itself, so the cloud holds every call made with it to reading,
 // whatever the frame's page sends.
 import type { ScreenFrame } from "../../../../../packages/protocol/src/screen-calls";
 
@@ -9,7 +9,7 @@ const running = new Map<HTMLIFrameElement, { shows: boolean; screen?: Promise<Sc
 declare global {
   interface Window {
     dbatCapOf?: typeof capOfWindow;
-    dbatScreenOf?: (source: Window) => Promise<ScreenFrame> | undefined;
+    dbatScreenOf?: typeof screenOfWindow;
   }
 }
 
@@ -29,10 +29,13 @@ export function capOfWindow(asks: unknown): "viewer" | null {
 }
 // The broker, a page of this origin in a frame here, calls it with each window it is about to hand a token.
 window.dbatCapOf = capOfWindow;
-window.dbatScreenOf = (source) => {
+window.dbatScreenOf = screenOfWindow;
+
+/** The view or locked screen the window `source` is in, if any. Other hosts' brokers get it from this page too (remote.ts). */
+export function screenOfWindow(source: Window): Promise<ScreenFrame> | undefined {
   // A child of a screen belongs to the same launch.
   while (source.parent && source.parent !== window && source.parent !== source) source = source.parent;
   for (const [iframe, frame] of running) if (iframe.contentWindow === source) return frame.screen;
   // A window that no running frame holds (one that an app opened, say) can't tell whose it is: no token.
   throw new Error("no frame");
-};
+}
