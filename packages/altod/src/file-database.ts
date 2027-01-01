@@ -1,5 +1,6 @@
 // The host database for one file holds its schedules, build notes and attachment index.
 import { randomBytes } from "node:crypto";
+import { chmod, readdir, rm } from "node:fs/promises";
 import { existsSync, lstatSync, mkdirSync, readdirSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -24,6 +25,19 @@ export const isSealKey = (key: unknown): key is string =>
   typeof key === "string" && key.length === SEAL_KEY_BYTES && Buffer.from(key, "base64url").toString("base64url") === key;
 /** The LiveWorker's storage in its box's folder (box-entry.ts DATABASE). */
 export const BOX_DATABASE = "liveworker.sqlite";
+
+/** Removes a folder of a file's whose box is stopped, also where its app made folders in it that can't be written. */
+export async function removeFolder(path: string): Promise<void> {
+  const gone = () => rm(path, { recursive: true, force: true });
+  const open = async (dir: string) => {
+    await chmod(dir, 0o700);
+    for (const entry of await readdir(dir, { withFileTypes: true })) if (entry.isDirectory()) await open(join(dir, entry.name));
+  };
+  await gone().catch(async () => {
+    if (lstatSync(path).isDirectory()) await open(path);
+    await gone();
+  });
+}
 
 /** Identifies a file's database or sealing key so we can tell when it's been replaced. */
 export function dataAt(path: string): string | undefined {

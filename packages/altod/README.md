@@ -399,6 +399,8 @@ const response = await altod.unstable_asOwner(new Request(url), { app });
   Without `sealKey`, altod makes each file a key and keeps it in the data folder.
 - **`updates(app)`** says how an app's files follow its feed: `"same-hosts"` as above, `"all"` for a publisher you trust
   (a build that reaches more hosts is taken too), or `"none"`, which leaves them where a call puts them.
+  While an update starts a file, every other call to it waits. So if its `onUpgrade` makes a host call that has your program
+  call that same file, both wait until the start's time limit.
   **`onUpdateProblem({ app, id, message })`** hears what the log says about updates, with `id` when it is about one file.
 - **`altod.unstable_takeFile({ app, id, build, home, created, updated })`** takes over a file from another host. Put its
   folders in place first, `boxes/<id>/` and `host/<id>/` with their databases, and send its build (`PUT /bundles/<hash>`).

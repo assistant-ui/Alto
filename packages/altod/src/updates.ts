@@ -5,12 +5,12 @@
 // tried on the file again. An update that lets the app's backend reach more hosts waits for the owner, who takes it by
 // opening the file in Alto (file-builds.ts gate).
 import { constants, existsSync } from "node:fs";
-import { cp, mkdir, rename, rm } from "node:fs/promises";
+import { cp, mkdir, readdir, rename } from "node:fs/promises";
 import { join } from "node:path";
 import type { Alone } from "./alone.ts";
 import { keepBundle, runnableBuild } from "./bundles.ts";
 import { checkedGet, type Lookup } from "./egress.ts";
-import { boxDir, hostDir } from "./file-database.ts";
+import { boxDir, hostDir, removeFolder } from "./file-database.ts";
 import { readBytes } from "./http.ts";
 import { DeployError, MAX_BUNDLE_BYTES, MAX_FEED_BYTES, addedHosts, bytesHash, followedFeed, hostsText, parseUpdateManifest, pickUpdate, releaseLess, releaseOf, type UpdateEntry } from "./kit.ts";
 import type { UnstableOwner } from "./public.ts";
@@ -22,7 +22,9 @@ const FEED_MS = 10_000;
 const BUNDLE_MS = 60_000;
 
 /** A file's folders as they were before its last update. */
-export const copyDir = (dataDir: string, id: string) => join(dataDir, "updates", id);
+const copyDir = (dataDir: string, id: string) => join(dataDir, "updates", id);
+/** The same while it is being made: of no use when that is cut off. */
+const MAKING = ".making";
 
 /** As a file system can: without copying bytes where it shares them. A link an app left is copied as the link it is. */
 const copy = (from: string, to: string) => cp(from, to, { recursive: true, verbatimSymlinks: true, mode: constants.COPYFILE_FICLONE });
@@ -56,6 +58,7 @@ export function createUpdates(o: {
   let on = false;
   let timer: NodeJS.Timeout | undefined;
   let round: Promise<void> = Promise.resolve();
+  let stopping = new AbortController();
   /** What was last said of an app or a file, until it is over: each is said once. */
   const said = new Map<string, string>();
   /** A build that isn't what its feed says, by app: not fetched again while the feed lists it. */
@@ -76,7 +79,7 @@ export function createUpdates(o: {
 
   async function get(url: string, most: number, ms: number): Promise<Uint8Array<ArrayBuffer>> {
     const at = new URL(url);
-    const res = await checkedGet(at, o.lookup, { signal: AbortSignal.timeout(ms) });
+    const res = await checkedGet(at, o.lookup, { signal: AbortSignal.any([stopping.signal, AbortSignal.timeout(ms)]) });
     if (res.status !== 200) {
       await res.body?.cancel();
       throw new Error(`${at.host} answered ${res.status}.`);
@@ -132,7 +135,8 @@ export function createUpdates(o: {
 
   async function moveFile(id: string, to: BuildRow, all: boolean): Promise<void> {
     const file = store.file(id);
-    if (!file || !on) return;
+    // One whose last update isn't undone yet is no state to copy: the copy there is the only good one.
+    if (!file || !on || store.updateUnderWay(id)) return;
     const why = waits(file, to, all);
     if (why !== undefined) return problem(file.did, id, why || undefined);
     await o.close(id);
@@ -143,16 +147,16 @@ export function createUpdates(o: {
       return problem(file.did, id, `it can't be updated, as it can't open: ${messageOf(e)}`);
     }
     // Another altod's round can't be here: one holds the folder.
-    const making = `${copyDir(dataDir, id)}.making`;
+    const making = copyDir(dataDir, id) + MAKING;
     try {
-      await rm(making, { recursive: true, force: true });
+      await removeFolder(making);
       await mkdir(making, { recursive: true, mode: 0o700 });
       await copy(boxDir(dataDir, id), join(making, "box"));
       await copy(hostDir(dataDir, id), join(making, "host"));
-      await rm(copyDir(dataDir, id), { recursive: true, force: true });
+      await removeFolder(copyDir(dataDir, id));
       await rename(making, copyDir(dataDir, id));
     } catch (e) {
-      await rm(making, { recursive: true, force: true });
+      await removeFolder(making);
       return problem(file.did, id, `it stays on its build, as it couldn't be copied before the update: ${messageOf(e)}`);
     }
     if (!on || !store.file(id)) return;
@@ -185,7 +189,7 @@ export function createUpdates(o: {
     }
     for (const [part, to] of [["box", boxDir(dataDir, id)], ["host", hostDir(dataDir, id)]] as const) {
       const from = join(copyDir(dataDir, id), part);
-      await rm(to, { recursive: true, force: true });
+      await removeFolder(to);
       await copy(from, to);
     }
     store.undoUpdate(id, failed);
@@ -214,7 +218,7 @@ export function createUpdates(o: {
       for (const { id } of to ? files : []) {
         // Asked first, so a file with nothing to do isn't held.
         const file = store.file(id);
-        if (!file || !on) continue;
+        if (!file || !on || store.updateUnderWay(id)) continue;
         const why = waits(file, to!, all);
         if (why !== undefined) problem(app, id, why || undefined);
         else await alone.run(id, () => moveFile(id, to!, all)).catch((e: unknown) => problem(app, id, `its update failed: ${messageOf(e)}`));
@@ -229,6 +233,8 @@ export function createUpdates(o: {
   return {
     /** Before the host serves: an update that altod's end cut off is undone, and tried again in the next round. */
     async settle() {
+      const kept = join(dataDir, "updates");
+      for (const name of existsSync(kept) ? await readdir(kept) : []) if (name.endsWith(MAKING)) await removeFolder(join(kept, name));
       for (const id of store.updatesUnderWay()) {
         try {
           await putBack(id);
@@ -239,17 +245,24 @@ export function createUpdates(o: {
     },
     start() {
       on = true;
+      stopping = new AbortController();
       next(0);
     },
     async stop() {
       on = false;
       clearTimeout(timer);
+      stopping.abort(new Error("altod is stopping."));
       await round;
     },
+    /** Undoes an update of the file that is still under way, before its folders are given to someone. Alone with the file. */
+    async finish(id: string) {
+      if (store.updateUnderWay(id)) await putBack(id);
+    },
     /** What an update kept of a file that is going. */
-    forget: async (id: string) => {
+    async forget(id: string) {
       said.delete(id);
-      await rm(copyDir(dataDir, id), { recursive: true, force: true });
+      await removeFolder(copyDir(dataDir, id));
+      await removeFolder(copyDir(dataDir, id) + MAKING);
     },
   };
 }

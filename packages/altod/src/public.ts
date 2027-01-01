@@ -50,7 +50,8 @@ export interface Altod {
    * here and its folders stay. Needs unstable_owner.
    */
   unstable_takeFile(file: TakenFile): Promise<void>;
-  /** Gives a file up: its box stops and altod knows it no more, but both its folders stay. Nothing happens for one that isn't here. Needs unstable_owner. */
+  /** Gives a file up: its box stops and altod knows it no more, but both its folders stay. Nothing happens for one that isn't here. Throws
+   * when an update of it failed and couldn't be undone yet. Needs unstable_owner. */
   unstable_leaveFile(file: HostedFile): Promise<void>;
 }
 

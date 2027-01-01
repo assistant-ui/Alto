@@ -3,7 +3,6 @@
 // which runs in a Pinboard instance with a walled box of its own (files.ts).
 import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync } from "node:fs";
-import { rm } from "node:fs/promises";
 import { join } from "node:path";
 import { createWorker } from "@assistant-ui/pinboard";
 import { SandboxError } from "@assistant-ui/pinboard/sandbox";
@@ -27,7 +26,7 @@ import {
   type BoxLimits,
   type FilesOptions,
 } from "./files.ts";
-import { FileError, attachmentRoom, boxDir, hostDir } from "./file-database.ts";
+import { FileError, attachmentRoom, boxDir, hostDir, removeFolder } from "./file-database.ts";
 import { AGENT_HEADER, CAPACITY_REFUSAL, HOST_CALL_HEADER, REFUSAL_HEADER, atOrigin, cors, fail, json, preflight, readBytes } from "./http.ts";
 import {
   AGENT_NAME,
@@ -224,8 +223,8 @@ async function startAltod(options: StartOptions, startup: AsyncDisposableStack) 
   async function removeFile(id: string) {
     if (!parseHostLiveWorkerId(id)) throw new Error("Invalid file id in the deletion queue.");
     await stopFile(id);
-    await rm(boxDir(dataDir, id), { recursive: true, force: true });
-    await rm(hostDir(dataDir, id), { recursive: true, force: true });
+    await removeFolder(boxDir(dataDir, id));
+    await removeFolder(hostDir(dataDir, id));
     store.finishFileDeletion(id);
   }
   for (const id of store.pendingFileDeletions()) {
@@ -755,6 +754,7 @@ async function startAltod(options: StartOptions, startup: AsyncDisposableStack) 
     if (!program) throw new Error("unstable_leaveFile needs unstable_owner.");
     await alone.run(id, async () => {
       if (store.file(id)?.did !== app) return;
+      await updates.finish(id);
       await stopFile(id);
       store.dropFile(id);
       log(`gave up ${id} (${app}); its folders stay`);
