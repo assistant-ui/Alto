@@ -17,7 +17,7 @@ import { HAPPENED, MAX_HAPPENED } from "../../shared/progress";
 import { ID, MAX_BYTES as MAX_FILE, ROWS } from "./files";
 import { wrong, type Schema } from "./held";
 import { FIELDS, GITHUB, list, object, PROFILE_FIELDS, PROOF, ROLE, SETTINGS, text, time, url, type HiringFile } from "./host";
-import type { Head, One, Store } from "./store";
+import { tookPlace, type Head, type One, type Store } from "./store";
 
 /** The most one candidate's line has of characters: 40 files with 200,000 each, 50 messages and the rest, as JSON may write them. */
 const MAX_LINE = 64 << 20;
@@ -44,7 +44,7 @@ const CANDIDATE = object(
     stageBy: BY,
     screenRequestedAt: AT,
     rejection: object({ requestedAt: AT, outbox: OUTBOX, at: AT, goesAt: AT, sentAt: AT }),
-    happened: list(object({ at: AT, what: { type: "string", enum: HAPPENED }, start: AT, end: AT, ref: text(200), unsure: { type: "boolean" }, told: AT }, "at", "what"), MAX_HAPPENED),
+    happened: list(object({ at: AT, what: { type: "string", enum: HAPPENED }, start: AT, end: AT, ref: text(200), told: AT }, "at", "what"), MAX_HAPPENED),
     inviteAsked: object({ at: AT, to: text(500), subject: text(300), text: text(8000), standard: { type: "boolean" } }, "at", "to", "text"),
     inviteWords: object({ subject: text(300), text: text(8000) }, "text"),
     refused: object(Object.fromEntries(HIRING_ASKS.map((what) => [what, object({ why: text(200), at: AT }, "why", "at")]))),
@@ -157,6 +157,9 @@ async function readAll(rows: ReadableStream<Uint8Array>, store: Store): Promise<
       end = Number(line.end);
       continue;
     }
+    // An older file's export.
+    const c = (line as Partial<One> | null)?.candidate;
+    if (Array.isArray(c?.happened)) c.happened = tookPlace(c.happened);
     const why = head ? wrong(ONE, line, `candidate ${n + 1}`) : wrong(HEAD, line, "the first line");
     if (why) throw new Wrong(why);
     if (!head) {

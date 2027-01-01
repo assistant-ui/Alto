@@ -132,6 +132,9 @@ function mergeFiles(a: readonly HiringFile[], b: readonly HiringFile[]): HiringF
   return out;
 }
 
+/** What is kept from when a call that only words spoke of was among it (`unsure`): that is nothing that happened. */
+export const tookPlace = (happened: readonly Happened[]) => happened.filter((h) => !(h as { unsure?: true } | null)?.unsure);
+
 export class Store {
   readonly #sql: Query;
 
@@ -153,6 +156,10 @@ export class Store {
     for (const row of sql(`SELECT data FROM hiring_candidates WHERE json_extract(data, '$.refused.what') IS NOT NULL`)) {
       const { refused, ...c } = this.#parse(row) as Candidate & { refused: { what: HiringAsk; why: string; at: string; words?: Candidate["inviteWords"] } };
       this.#save({ ...c, ...(refused.words && { inviteWords: refused.words }), refused: { [refused.what]: { why: refused.why, at: refused.at } } });
+    }
+    for (const row of sql(`SELECT data FROM hiring_candidates WHERE EXISTS (SELECT 1 FROM json_each(data, '$.happened') WHERE json_extract(value, '$.unsure'))`)) {
+      const c = this.#parse(row);
+      this.#save({ ...c, happened: tookPlace(c.happened!) });
     }
   }
 

@@ -21,14 +21,13 @@ export const HAPPENED = ["asked", "answered", "ready", "first", "second", "invit
  *   later      a person decides about them later
  *   offer      they got what comes after the second call. Comes with that stage by itself
  * `start`, `end`: of a requested or booked call. `ref`: what it is known by where it is from (an item, a booking).
- * `unsure`: of an over one, where only words speak of a call: it may have been none, and counts as none.
  * `told`: the time it was told with, where that was still to come: `at` is when it was told then.
  */
-export type Happened = { at: string; what: (typeof HAPPENED)[number]; start?: string; end?: string; ref?: string; unsure?: true; told?: string };
+export type Happened = { at: string; what: (typeof HAPPENED)[number]; start?: string; end?: string; ref?: string; told?: string };
 /** The most that is kept of one candidate. */
 export const MAX_HAPPENED = 100;
 
-const sameEvent = (a: Happened, b: Happened) => (a.told ?? a.at) === (b.told ?? b.at) && a.what === b.what && a.ref === b.ref && a.start === b.start && a.end === b.end && !a.unsure === !b.unsure;
+const sameEvent = (a: Happened, b: Happened) => (a.told ?? a.at) === (b.told ?? b.at) && a.what === b.what && a.ref === b.ref && a.start === b.start && a.end === b.end;
 /** What happened, by its time, each once. */
 export function withHappened(list: readonly Happened[] | undefined, more: readonly Happened[]): Happened[] {
   const all = [...(list ?? [])];
@@ -89,8 +88,8 @@ const spokenOf = ({ booked, requested }: Call, h: Happened) => {
 /** The call, once this happened with it. */
 function afterEvent(c: Call, h: Happened): Call {
   const is = c.booked ?? c.requested;
-  // Of a call that took place nothing is left to cancel, and words alone make none.
-  if ((h.what === "cancelled" && (c.over || !callsOff(h, is))) || h.unsure) return c;
+  // Of a call that took place nothing is left to cancel.
+  if (h.what === "cancelled" && (c.over || !callsOff(h, is))) return c;
   const left = { ...c, ...Object.fromEntries((TAKES_BACK[h.what] ?? []).map((part) => [part, undefined])) };
   if (h.what === "first" || h.what === "second") return { ...left, at: h.at };
   if (h.what === "requested" || h.what === "booked") return { ...left, [h.what]: h };
@@ -113,7 +112,7 @@ export function bareSecond(happened: readonly Happened[] | undefined): Happened 
   const moves = (happened ?? []).findLastIndex((h) => h.what === "first" || h.what === "second");
   const since = happened?.slice(Math.max(moves, 0)) ?? [];
   const call = callOf(since);
-  const had = since.some((h) => h.what === "over" && !h.unsure);
+  const had = since.some((h) => h.what === "over");
   return moves < 0 || call.n === 1 || call.invited || call.requested || call.booked || had ? undefined : happened![moves];
 }
 /** The round they came to last, when that was the second: an invite from before it was to the first. */
@@ -122,8 +121,8 @@ const secondSince = (happened: readonly Happened[] | undefined) => {
   return last?.what === "second" ? last.at : undefined;
 };
 const PAST_SCREENING: ReadonlySet<Happened["what"]> = new Set(["first", "second", "invited", "requested", "booked", "over"]);
-/** Whether it can only happen with somebody who is past screening. A call that may have been none can with anybody. */
-const pastScreening = (h: Happened) => PAST_SCREENING.has(h.what) && !h.unsure;
+/** Whether it can only happen with somebody who is past screening. */
+const pastScreening = (h: Happened) => PAST_SCREENING.has(h.what);
 
 /**
  * What of a candidate is another once this happened, too: an invite or a call brings them from screening to the first call;
@@ -166,7 +165,7 @@ export function reached({ stage, stageAt, happened, rejection }: Pick<Candidate,
     const c = calls[n];
     // Another time or an invite starts the call anew, and one on another day is another: what took place before is kept. An invite says that a time nobody spoke of since was none.
     if (h.what === "requested" || h.what === "booked") add(n, took(c, Date.parse(h.at)));
-    else if (h.what === "invited" || (h.what === "over" && !h.unsure && c.had && !sameTime(c.had, spokenOf(c, h)))) add(n, c.had);
+    else if (h.what === "invited" || (h.what === "over" && c.had && !sameTime(c.had, spokenOf(c, h)))) add(n, c.had);
     calls[n] = afterEvent(c, h);
   }
   for (const c of Object.values(calls)) add(c.n, took(c, decided));
