@@ -13,7 +13,7 @@ import { register, registerWith, runHook } from "./hooks.ts";
 import { shellFlag, shellWord } from "./shell.ts";
 import { envHarness, envSession, identityOf } from "./identity.ts";
 import { NotFound } from "./mcp/app.ts";
-import { askTool, inboxCommands, inboxTool, linkedInboxes, messageAt } from "./mcp/board-app.ts";
+import { askTool, inboxCommands, linkedInboxes, messageAt } from "./mcp/board-app.ts";
 import { serveChannel } from "./channel.ts";
 import { channelWatch } from "./channel-check.ts";
 import { AGENT_SUBCOMMANDS, launches, mistaken, runAgent, type Setup } from "./agent.ts";
@@ -27,7 +27,7 @@ import { runCodexWake } from "./codex-wake.ts";
 import { settledSteps } from "./settled.ts";
 import { TRIAGE_LANE, triageClient, personalTriage, savePersonalTriage } from "./triage.ts";
 import { WorkspaceClient, actorOfUrl, findWorkspace, workspaceText, type WorkspaceInfo } from "./workspace.ts";
-import { SESSION_ID, STAYS_IN_SESSION, citeQuote, sessionName, sessionText, severalOpen, type OpenSession, type Session, type SessionMessage, type SessionView } from "./session.ts";
+import { SESSION_ID, STAYS_IN_SESSION, sessionText, severalOpen, type OpenSession, type Session, type SessionMessage, type SessionView } from "./session.ts";
 import { findAttachment } from "./attachment.ts";
 import { NO_WORKSPACE, said } from "./places.ts";
 import { readSecret, redact, redactedText } from "./redact.ts";
@@ -688,71 +688,6 @@ async function inASession(io: Out, id: string): Promise<string | undefined> {
   const entry = personalTriage();
   if (!entry || !/^m_[\w-]+$/.test(id)) return undefined;
   return (await sessionMessage(new WorkspaceClient(entry, io.err, identityOf()), id).catch(() => undefined))?.session.id;
-}
-
-/** The argument list without these flags and their values (as parseArgs reads them: a value unless another flag follows). */
-function withoutFlags(argv: readonly string[], names: readonly string[]): string[] {
-  const out: string[] = [];
-  for (let i = 0; i < argv.length; i++) {
-    const a = argv[i]!;
-    if (a === "--") {
-      out.push(...argv.slice(i));
-      break;
-    }
-    const name = a.startsWith("--") ? a.slice(2).split("=")[0]! : "";
-    if (!names.includes(name)) {
-      out.push(a);
-      continue;
-    }
-    if (!a.includes("=") && i + 1 < argv.length && !argv[i + 1]!.startsWith("--")) i++;
-  }
-  return out;
-}
-
-/**
- * `alto inbox add '<title>' --message <id>` where `id` is one of the owner's messages in a session (AUI-480; the owner, Nov
- * 28: "if you start tasks, you should be able to cite me: 'I created this thread because of this ask'"). The message
- * stays in the session. The task is filed on its inbox as any alto inbox add (the inbox's own command), its description
- * opening with his words quoted (which session, when, a link to his message there): where it came from, not a message
- * of his on the task. Then the session has its agent's reply under his message, "started <task>", with the task's
- * chip (session.started, which puts the task in that session too). Undefined: `id` is no session's message here (a
- * task's conversation's: the inbox's own add, as before).
- */
-async function addFromSession(io: Out, args: Args, argv: string[]): Promise<number | undefined> {
-  const id = flag(args, "message")?.trim();
-  const entry = personalTriage();
-  if (!id || !entry || !/^m_[\w-]+$/.test(id)) return undefined;
-  const client = new WorkspaceClient(entry, io.err, identityOf());
-  const named = sessionFlag(args);
-  const found = (await sessionMessage(client, id, named).catch(() => undefined)) ?? (named ? await sessionMessage(client, id).catch(() => undefined) : undefined);
-  if (!found) return undefined;
-  const { message: m, session } = found;
-  if (named && session.id !== named) throw new Usage(`${id} is in the session ${session.id}, not ${named}: a task started from it joins its own (${shellFlag("session", session.id)}). Nothing was filed.`);
-  if (m.by) throw new Usage(`${id} is ${m.by}'s message: a task starts from your owner's own words. Nothing was filed.`);
-  if (has(args, "no-session")) throw new Usage(`${id} is in the session ${session.id}: a task started from it joins that session (drop --no-session). Nothing was filed.`);
-  if (session.state === "ended") throw new Usage(`The session ${session.id} has ended: a task starts from a message of an open one. Nothing was filed.`);
-  const board = boardFor(io.err, { board: flag(args, "board") });
-  const own = flag(args, "description");
-  const description = [citeQuote(m, session), ...(own?.trim() ? [own] : [])].join("\n\n");
-  // The inbox files it into the session itself (its --session effect): here, it's the agent's reply under his message.
-  const [, ...rest] = withoutFlags(argv, ["message", "session", "description"]);
-  let filed: string | undefined;
-  // Called at the address attached here: his words go to no other inbox a workspace links under its prefix. The flags
-  // come first, as what follows a `--` is the title's.
-  const code = await inboxTool(["add", "--description", description, "--session", session.id, ...withoutFlags(rest, ["board"])], io, {
-    board,
-    filed: (key) => {
-      if (TASK_KEY_PATTERN.test(key) && key.startsWith(`${board.prefix}-`)) filed = key;
-    },
-  });
-  if (code !== 0 || !filed) return code;
-  const title = (await board.client.task(filed).catch(() => undefined))?.task.title ?? args._.join(" ");
-  const r = await client.sessionCommand("session.started", { id: m.id, board: board.prefix, task: filed, title }).catch((error: unknown) => {
-    io.err(`${filed} is filed, but the session didn't say it started: ${error instanceof Error ? error.message : String(error)}. ${cmd("session")} say ${shellFlag("session", session.id)} ${shellFlag("reply-to", m.id)} '…' answers him there.`);
-    return undefined;
-  });
-  if (r) io.err(`${filed} started from ${m.id}: the session ${sessionName(session)} shows it under that message, and has the task. ${id} stays in the session: answer there (${cmd("session")} say ${shellFlag("session", session.id)} '…').`);
-  return code;
 }
 
 /**
@@ -1682,10 +1617,6 @@ async function run(command: string, args: Args, io: Out, argv: string[]): Promis
       return runHook(need(args._[0], "a hook event"), args);
     case "update":
       return updateCli(io, args);
-    case "add": {
-      // alto inbox add --message <one of the owner's session messages> (AUI-480): cited, never moved. Any other add is the inbox's alone.
-      return (await addFromSession(io, args, argv)) ?? (await inboxTool(argv, io));
-    }
     default: {
       const meant = ({ task: `${cmd("show")} <KEY>`, list: cmd("tasks") } as Record<string, string | undefined>)[command];
       throw new Usage(`Unknown command "${command}".${meant ? ` Did you mean: ${meant}?` : ""} See: ${cmd("help")}${anyAttached() ? "" : `. No inbox is attached here to run it: ${cmd("attach <url>")}`}`);

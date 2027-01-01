@@ -5,31 +5,25 @@
  * (`tasks`) runs on each. No workspace here: the inboxes attached here (boards.json).
  *
  * What isn't a tool runs in the Inbox module: the commands it has itself (its LOCAL: stream, hook, agent, move --to, …;
- * session, thread and triage, which check their owner's words here) and `add --message`, told from their words alone, so they
- * never touch the network to be routed. While the workspace can't be reached (asked for 15 s, then for a minute without a wait: spanToolNames) the inboxes
+ * session, thread and triage, which check their owner's words here), told from their words alone, so they never touch the
+ * network to be routed. While the workspace can't be reached (asked for 15 s, then for a minute without a wait: spanToolNames) the inboxes
  * attached here are asked directly. `alto inbox --help` lists the tools.
- *
- * Three things the module did around an inbox's command are done here too: a named date given to
- * `--until` (the workspace's), an agent's ending that names another inbox's task, and a
- * task the inbox filed into its person's session (the tool's `_meta["board/session"]`, as the module's session line).
  */
 import { BOOLEANS, Usage, flag, parseArgs } from "../args.ts";
 import { NONE, sameBoardUrl, type Attached } from "../boards.ts";
 import { boards, sessionState } from "../config.ts";
 import { BoardClient, LOOK_WAIT_MS, WRITE_RETRY_MS } from "../client.ts";
 import { main as boardModule, LOCAL } from "../cli.ts";
-import { withNamedDates, type NamedDate } from "../dates.ts";
 import { envSession, identityOf } from "../identity.ts";
 import { personalTriage } from "../triage.ts";
 import { ask, fileThatHas, linkedFiles, runSpan, spanToolNames, spelled, toolNamed, type McpFile, type Span, type SpanOptions } from "./app.ts";
 import { cmd } from "../edition.ts";
-import { movedEndingRefusal } from "../moved-ending.ts";
-import { SESSION_ID, sessionName } from "../session.ts";
+import { SESSION_ID } from "../session.ts";
 import { viewArgs } from "../view.ts";
 import { textFromStdin } from "../stdin-text.ts";
 import { NO_WORKSPACE } from "../places.ts";
 import { INBOX, isTriage, NEXT } from "../text.ts";
-import { shellFlag, shellWord } from "../shell.ts";
+import { shellFlag } from "../shell.ts";
 import { notePosted } from "../trust.ts";
 import { CLI_VERSION } from "../update.ts";
 import { WorkspaceClient } from "../workspace.ts";
@@ -113,35 +107,6 @@ function noteReply(prefix: string, id: string, args: Record<string, unknown>, fo
   notePosted(prefix, id, { task, text: typeof args.text === "string" ? args.text : "", replyTo: typeof args.replyTo === "string" ? args.replyTo : target, files });
 }
 
-/** A task the inbox filed goes into its person's session only if it belongs to that inbox. */
-const after: NonNullable<SpanOptions["after"]> = async (file, result, io) => {
-  const asked = result._meta?.["board/session"];
-  const workspace = personalTriage();
-  if (!Array.isArray(asked) || !workspace) return;
-  for (const s of asked as { attach?: unknown; id?: unknown }[]) {
-    const key = typeof s?.attach === "string" && s.attach.length <= 40 ? s.attach : undefined;
-    if (!key || (file.name && !key.startsWith(`${file.name}-`))) continue;
-    const named = typeof s.id === "string" && s.id.length <= 200 ? s.id : undefined;
-    try {
-      const client = new WorkspaceClient(workspace, io.err, identityOf());
-      if (!named) {
-        const r = await client.sessionCommand("session.join", { keys: [key] });
-        if (r.session) io.err(`${key} is in your owner's current session ${sessionName(r.session)} (alto inbox session detach ${shellWord(key)} ${shellFlag("session", r.session.id)} takes it out).`);
-        continue;
-      }
-      const session = (await client.session(named)).session;
-      if (!session || session.state === "ended") {
-        io.err(`${key} is in no session: ${named} has ended.`);
-        continue;
-      }
-      await client.sessionCommand("session.attach", { keys: [key], session: named });
-      io.err(`${key} is attached to the session ${sessionName(session)} (alto inbox session detach ${shellWord(key)} ${shellFlag("session", named)} takes it out).`);
-    } catch {
-      // No workspace reachable: the task is filed all the same.
-    }
-  }
-};
-
 /**
  * What a person wrote (a reply, a draft, a quote) goes to one inbox, by its address, and none is searched for it: any
  * inbox could say that it has the message, and would get the words. For a command that names none: the only one
@@ -162,7 +127,6 @@ const optionsFor = (io: Out, waitMs = WRITE_RETRY_MS): SpanOptions => ({
   wait: { ms: waitMs, say: io.err },
   send: (file) => sendTo(io, file),
   upload: (file, files) => clientFor(io, file).withUploads(files, async (ids) => ids),
-  after,
   noFiles: true,
   part: attachedFirst,
   hint: (code) => (Object.hasOwn(NEXT, code) && !NEXT[code]!.includes("KEY") ? NEXT[code] : undefined),
@@ -190,7 +154,7 @@ function unbeaten(argv: readonly string[]): string | undefined {
 
 /**
  * Whether a command line is the module's whatever Inbox's files serve: one of its own commands (LOCAL: hook,
- * stream, session, thread, attachment get, …), `add --message` (addFromSession), help.
+ * stream, session, thread, attachment get, …), help.
  * Told from the words alone, so those commands never touch the network to be routed.
  */
 function moduleOnly(argv: readonly string[]): boolean {
@@ -200,7 +164,7 @@ function moduleOnly(argv: readonly string[]): boolean {
   if (first === "session") return readsSession(second);
   if (first === "agent" && second && AGENT_TOOLS.has(second)) return false;
   if (first === "move") return argv.some((a) => a === "--to" || a.startsWith("--to="));
-  return LOCAL.has(first) || (first === "add" && argv.some((a) => a === "--message" || a.startsWith("--message=")));
+  return LOCAL.has(first);
 }
 
 const FOOTER = "\nOn this machine too: alto inbox help lists every command, the ones that aren't tools (stream, hook, session, thread, triage, agent, …) with them.";
@@ -243,28 +207,6 @@ export async function inboxCommands(io: Out): Promise<void> {
   else io.err(UNREACHABLE);
 }
 
-/**
- * One of the inboxes' tools for a command of the module's. `on`: at that attached inbox's own address alone, `filed`
- * hearing the task it asks to be put in a session, in place of `after`.
- */
-export async function inboxTool(argv: string[], io: Out, on?: { board: Attached; filed: (key: string) => void }): Promise<number> {
-  const span: Span = on ? { parts: [partOf(on.board.prefix, on.board.entry)] } : boardSpan();
-  if (!span.root && !span.parts.length) throw new Usage(NONE);
-  const inboxes = await reachable(span, io);
-  if (!inboxes) {
-    io.err(UNREACHABLE);
-    return 1;
-  }
-  return runSpan(COMMAND, inboxes.span, argv, io, {
-    ...optionsFor(io),
-    ...(on && {
-      after: async (_file, result) => {
-        for (const s of (result._meta?.["board/session"] ?? []) as { attach?: unknown }[]) if (typeof s?.attach === "string") on.filed(s.attach);
-      },
-    }),
-  });
-}
-
 /** `alto inbox …`: a tool over MCP, or the Inbox module's command. */
 export async function boardCommand(line: string[], io: Out): Promise<number> {
   // A dotted name is the inbox's own tool, but this one: the CLI's command checks a signed file's bytes.
@@ -294,25 +236,15 @@ export async function boardCommand(line: string[], io: Out): Promise<number> {
   if (!name) return boardModule(argv, io);
   let given = argv;
   if (!argv.includes("--help") && !argv.includes("-h")) {
-    const workspace = personalTriage();
     // A lone `-` is the text on stdin, as in the module's commands.
     if (name.name === "views.check") {
       const words = ["check", ...argv.slice(argv[0] === "views.check" ? 1 : 2)];
       given = ["views", ...viewArgs(parseArgs(words, BOOLEANS), words)];
     }
-    given = await withNamedDates(textFromStdin(given), async () => (workspace ? (await askTool<{ dates: NamedDate[] }>(io, undefined, "dates.list", {})).dates : []));
-    const [command, ...rest] = given;
-    const parsed = parseArgs(rest, BOOLEANS);
+    given = textFromStdin(given);
+    const parsed = parseArgs(given.slice(1), BOOLEANS);
     // The tool takes the rule alone: an inbox's prefix before it would become its first word.
     if (name.name === "routing.set" && Object.hasOwn(boards(), parsed._[1]?.toUpperCase() ?? "")) throw new Usage(`Name the inbox with --board: ${cmd("routing")} set '<text>' ${shellFlag("board", parsed._[1]!.toUpperCase())}. Nothing was sent.`);
-    if (identityOf().agent) {
-      const prefixes = span.root ? Object.keys(boards()) : span.parts.map((p) => p.name);
-      const moved = movedEndingRefusal(command!, parsed, prefixes);
-      if (moved) {
-        io.err(moved);
-        return 2;
-      }
-    }
   }
   let reply: string | undefined;
   let task: string | undefined;
@@ -330,10 +262,9 @@ export async function boardCommand(line: string[], io: Out): Promise<number> {
       reply = `m_${once}`;
       noteReply(file.name, reply, args, task);
     },
-    async after(file, result, io) {
+    async after(_file, result, io) {
       const id = (result.structuredContent as { id?: unknown } | undefined)?.id;
       if (reply && typeof id === "string" && id !== reply) io.err("The inbox gave this reply another id than the one sent, so agents here will see it as unverified.");
-      await after(file, result, io);
     },
   });
   const note = code === 0 ? unbeaten(given) : undefined;

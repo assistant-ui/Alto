@@ -8,7 +8,7 @@
  *
  *   alto inbox session                       the open one: title, its tasks and its thread
  *   alto inbox session start|say|rename|doc|attach|detach|reopen|end|list   the workspace's own tools (mcp/board-app.ts)
- *   alto inbox add '<title>' --message <id>  a task started from one of his session messages, citing it (cli.ts addFromSession);
+ *   alto inbox add '<title>' --message <id>  a task started from one of his session messages, citing it (the inbox's tool, with the workspace's word: apps/inbox/src/statewire/first.ts);
  *                                       his messages in a session never move to a task (AUI-480)
  *
  * Its news comes on the workspace's lane (`alto inbox stream`, `alto inbox stream --board TRIAGE`): sessionBrief below.
@@ -16,7 +16,6 @@
 import { cmd } from "./edition.ts";
 import type { MessageMode } from "./protocol.ts";
 import { when } from "./when.ts";
-import { clipPasted } from "./pasted.ts";
 import { saidLine } from "./printable.ts";
 import { shellFlag } from "./shell.ts";
 import { DICTATED, UNVERIFIED_ASK, UNVERIFIED_LINE, fileLine, getFile, modeAsk, word, type Check } from "./text.ts";
@@ -93,24 +92,6 @@ const SESSION_SAY = (sid: string, id?: string) => `${cmd("session")} say --sessi
 /** The refusal of a move of one of the owner's session messages (alto inbox place): nothing moved. */
 export const STAYS_IN_SESSION = (id: string, sid?: string) =>
   `${id} was sent in your owner's session ${sid ?? "<session id>"}, so it stays there: nothing was moved. ${SESSION_MESSAGE_RULE(id, sid === undefined ? "--session <session id>" : shellFlag("session", sid))}`;
-
-/** The longest part of his words a task's description quotes (the rest: "…"; the session has them whole). */
-const CITE_MAX = 4000;
-
-/**
- * Where a task started from one of the owner's session messages came from (AUI-480), as its description opens: his
- * words quoted, then which session and when, "your message" linking back to it. Never a message of his on the task. The
- * link is Inbox page's own route (apps/inbox/src/ui/route.ts: that session's thread, at that message), written as
- * a path: the page opens it in place, on whatever host shows it (AUI-531: a host URL the CLI knows, its CLI route, is
- * no page).
- */
-export function citeQuote(m: Pick<SessionMessage, "id" | "text" | "at">, s: Pick<Session, "id" | "title">): string {
-  // An agent works from the description too: what he pasted stays marked (the page takes the marks out).
-  const words = clipPasted(m.text, CITE_MAX);
-  const quoted = words.replace(/\r\n?/g, "\n").split("\n").map((l) => `> ${l}`.trimEnd()).join("\n");
-  const at = `/inbox?thread=SESSION&session=${encodeURIComponent(s.id)}&message=${encodeURIComponent(m.id)}`;
-  return `${quoted}\n\nFrom [your message](${at}) in the session ${sessionName(s)}, ${when(m.at)}.`;
-}
 
 /** The session as `alto inbox session` prints it. `checks`: each of the owner's messages' signature check (AUI-465). */
 export function sessionText(view: SessionView, last = 30, checks?: ReadonlyArray<Check | undefined>): string {

@@ -89,12 +89,6 @@ export function triageText(found: { board: string; message: Message; doc: Pick<D
 /** An ending's name as people read it: the wire value `dropped` is the page's Cancelled. */
 const endingName = (kind: string) => (kind === "dropped" ? "cancelled" : kind);
 
-/** The wire value for a --kind the caller typed: `cancelled` is sent as `dropped`. */
-export const endingKind = (kind: string) => (kind === "cancelled" ? "dropped" : kind);
-
-/** How a task can end, as the inbox's hints name them in `--reason` (`same-as` and the rest, dashes or not). */
-export const ENDING_WORDS = new Set(["done", "no_longer_actionable", "dropped", "cancelled", "untracked", "same_as"]);
-
 /** What to do next after a refusal, by its code (KEY: the command's task key), as the CLI and the inbox's own commands say it. */
 export const NEXT: Record<string, string> = {
   not_set_up: `Set it up: ${cmd("setup")} --name '<name>' --prefix <PREFIX>`,
