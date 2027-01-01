@@ -170,9 +170,10 @@ interface Run {
 
 /**
  * Chat's pages in this browser: the one in a tab and the one in the assistant's panel. The one that answers tells the
- * others how far it is, as another may be what the person looks at: the panel, once a new app is shown beside it.
+ * others how far it is, as another may be what the person looks at: the panel, once a new app is shown beside it. `over`: what
+ * it came to, which is being saved; `now` is null once it is.
  */
-type Told = { chat: string; now: Progress | null } | { stop: string } | { look: string };
+type Told = { chat: string; now: Progress | null } | { chat: string; over: Answer } | { stop: string } | { look: string };
 const pages = new BroadcastChannel("chat-pages");
 const tellPages = (what: Told) => pages.postMessage(what);
 
@@ -199,7 +200,7 @@ function Chats({ state, loading, commands, outbox, connection, canEdit, worker, 
   const [writing, setWriting] = useState(false);
   const [runs, setRuns] = useState<Record<string, Run>>({});
   /** Answers other pages here are writing. */
-  const [others, setOthers] = useState<Record<string, Streamed>>({});
+  const [others, setOthers] = useState<Record<string, Run>>({});
   // What the person has in front, while Alto shows this page beside it.
   const [front, setFront] = useState<AssistantContext | null>(null);
   const [selection, setSelection] = useState<EmbeddedSelection | null>(null);
@@ -329,17 +330,21 @@ function Chats({ state, loading, commands, outbox, connection, canEdit, worker, 
     };
   }, [loading, state.chats, known, worker]);
 
-  const running: Run | undefined = open ? (runs[open] ?? (others[open] && { now: others[open], stop: () => tellPages({ stop: open }) })) : undefined;
+  const running: Run | undefined = open ? (runs[open] ?? others[open]) : undefined;
   useEffect(() => {
     const hear = ({ data }: MessageEvent<Told>) => {
       if ("stop" in data) now.current.runs[data.stop]?.stop();
       else if ("look" in data) go(data.look);
-      else if (!data.now) setOthers(({ [data.chat]: _, ...rest }) => rest);
+      else if ("over" in data) {
+        const { chat, over } = data;
+        if (now.current.held[chat]) put(chat, over);
+        setOthers((all) => (all[chat] ? { ...all, [chat]: { ...all[chat], over: true } } : all));
+      } else if (!data.now) setOthers(({ [data.chat]: _, ...rest }) => rest);
       else {
         const { chat, now: next } = data;
         const there = now.current.others[chat];
-        if (there) there.set(next);
-        else setOthers((all) => ({ ...all, [chat]: streamed(next) }));
+        if (there) there.now.set(next);
+        else setOthers((all) => ({ ...all, [chat]: { now: streamed(next), stop: () => tellPages({ stop: chat }) } }));
       }
     };
     pages.addEventListener("message", hear);
@@ -478,6 +483,7 @@ function Chats({ state, loading, commands, outbox, connection, canEdit, worker, 
     if (ended && last.stop !== ended && !stop.signal.aborted) problem(new Error(ended.message));
     put(chat, last);
     setRuns((all) => ({ ...all, [chat]: { ...all[chat]!, over: true } }));
+    tellPages({ chat, over: last });
     await writing.catch(() => {});
     await save(chat, last, how).catch((e: unknown) => {
       // What stays is shown.
