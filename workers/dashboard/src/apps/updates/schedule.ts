@@ -29,6 +29,7 @@ export function startUpdateChecks(): () => void {
     if (Date.now() - movesAt >= (await import("../moves/did-moves")).MOVES_EVERY_MS) await follow();
     // Apps made here on an old key: each scan, as one in use waits until it isn't.
     await (await import("../moves/device-moves")).moveDeviceApps();
+    await import("./swbn").then((m) => m.countSwbn()).catch(() => {});
     const apps = await listApps().catch(() => [] as AppSummary[]);
     for (const app of apps) {
       if (stopped) return;

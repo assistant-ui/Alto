@@ -1,4 +1,4 @@
-import { getApp, updateApp } from "../records/store";
+import { getApp, listApps, updateApp } from "../records/store";
 import { type InstalledApp } from "../records/model";
 import { sha512Hex } from "../../../../../packages/app-bundle/src/swbn/digest";
 import { namedBundle } from "../../../../../packages/app-bundle/src/swbn/integrity";
@@ -7,6 +7,9 @@ import { readCbor } from "../../../../../packages/app-bundle/src/swbn/cbor";
 import { UpdateError } from "../../../../../packages/app-bundle/src/swbn/updates";
 import { replaceBundle } from "../install/install-bundle";
 import { fetchBundle } from "../bundles/bytes";
+import { bundleUrl } from "../../../../../packages/protocol/src/bundle-url";
+import { firstToday } from "../../platform/storage/daily";
+import { fileShellCount } from "../../platform/telemetry/error-filing";
 import { feedUrl } from "./feed";
 import { checkForUpdate } from "./check";
 import { askHeld } from "./held";
@@ -24,12 +27,25 @@ export function onSwbn(app: Pick<InstalledApp, "bundle" | "bundleHash">): boolea
   return head.length === SWBN_MAGIC.length && SWBN_MAGIC.every((b, i) => head[i] === b);
 }
 
+/** Once a day per browser, how many apps it keeps as a .swbn: counts alone, never which (error-reports.ts COUNT_CODES). */
+export async function countSwbn(): Promise<void> {
+  if (!(await firstToday("swbn-apps-counted"))) return;
+  let n = 0;
+  for (const a of await listApps()) {
+    // A build named by its hash isn't read for it.
+    const app = a.bundleHash ? { bundleHash: a.bundleHash, bundle: new ArrayBuffer(0) } : await getApp(a.id);
+    if (app && onSwbn(app)) n++;
+  }
+  fileShellCount("swbn-apps/checked", 1);
+  fileShellCount("swbn-apps/installed", n);
+}
+
 /**
  * An app kept here as a .swbn (onSwbn), moved to a build its sandbox opens before it launches, its data kept as any
  * update keeps it: its feed's newest build, installed now whatever its update setting (every App Store app has a .wbn
  * build); else, for an app this device signed (made here, or installed unsigned), its own files signed again with its
  * key as its next build. Else it can't open until its publisher sends a new build: it says so (App info's problem, and
- * the error the open shows), and nothing else changes. Remove after Jan 12, 2027, with the App Store's .swbn address.
+ * the error the open shows), and nothing else changes. It can go once countSwbn finds none on any device.
  */
 export async function moveFromSwbn(stored: InstalledApp): Promise<InstalledApp> {
   let app = stored;
@@ -82,7 +98,9 @@ export async function moveFromSwbn(stored: InstalledApp): Promise<InstalledApp> 
 /** The .swbn bytes of an app its host serves, checked against the SHA-512 its record names. */
 async function keptSwbn(app: InstalledApp): Promise<Uint8Array> {
   if (!app.bundleUrl || !app.bundleHash) throw new UpdateError(`${app.name}'s build isn't on this device or a host.`);
-  const bytes = new Uint8Array(await fetchBundle(app.bundleUrl));
+  // The Alto cloud's builds had an address on the shell's origin (/api/cloud/bundles/<DID>/<hash>) then.
+  const ours = new URL(app.bundleUrl, location.origin).pathname.startsWith("/api/cloud/bundles/");
+  const bytes = new Uint8Array(await fetchBundle(ours ? bundleUrl(app.bundleId, app.bundleHash) : app.bundleUrl));
   if ((await sha512Hex(bytes)) !== app.bundleHash) throw new UpdateError(`${app.bundleUrl} isn't the build ${app.name} runs.`);
   return bytes;
 }
