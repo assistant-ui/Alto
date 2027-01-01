@@ -23,6 +23,7 @@ import { keep, kept } from "alto-ui/kept";
 import "alto-ui/kit/mark-space";
 import { ChevronLeft, ChevronRight, Layers, Loader2 } from "lucide-react";
 import { Fragment, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { ProblemButton } from "../../shared/problem-button";
 import type { CalendarEvent, SignedIn } from "../backend/src/index";
 import { Agenda } from "./agenda";
 import { dayOf, dayStart, deviceZone, endMs, eventKey, JOIN_EARLY_MS, keyAction, startMs, stepAnchor, visibleDays, type CalendarView as View } from "./calendar";
@@ -268,9 +269,7 @@ export function CalendarView({ worker, accounts, onAccount }: { worker: LiveWork
           {cal.problem && (
             <div role="alert" className="mx-3 mb-2 flex items-center gap-2 rounded-lg bg-destructive/10 px-3 py-2 text-sm text-destructive">
               <span className="min-w-0 flex-1 break-words">{cal.problem.text}</span>
-              <Button variant="outline" size="sm" onClick={cal.refresh}>
-                {cal.problem.signIn ? "Sign in" : "Try again"}
-              </Button>
+              <ProblemButton problem={cal.problem} onRetry={cal.refresh} />
             </div>
           )}
           {cal.more && <div className="mx-3 mb-2 text-xs text-muted-foreground">Some events aren't shown: there are more than Google hands out at once.</div>}

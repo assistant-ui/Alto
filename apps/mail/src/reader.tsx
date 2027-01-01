@@ -7,6 +7,7 @@ import { ErrorLine, Icon } from "alto-ui/kit";
 import { useMinute } from "alto-ui/use-minute";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { callDirect, problemOf, type Problem } from "../../shared/direct";
+import { ProblemButton } from "../../shared/problem-button";
 import type { InnerMessage, Kept, Late, MailBody, MailMessage, MailPart, MailSummary } from "../backend/src/index";
 import { keptGet, keptPut } from "./kept";
 import { safeMailHtml } from "./safe-html";
@@ -264,11 +265,7 @@ export function Reader({ worker, id, onOpen, onBack }: { worker: LiveWorker; id:
   // This read failed: what is shown is from before it.
   const late = problem ? { at: shown?.late?.at, why: problem.text } : shown?.late;
   // Pressing its row again reads nothing. The button goes with the press, so the focus moves off it first.
-  const wayOn = (
-    <button className={problem?.signIn ? "solid-btn" : "muted-btn"} onClick={() => (page.current!.focus(), retry())}>
-      {problem?.signIn ? "Sign in" : "Try again"}
-    </button>
-  );
+  const wayOn = <ProblemButton problem={problem} onRetry={() => (page.current!.focus(), retry())} />;
   return (
     <article ref={page} tabIndex={-1} aria-label="Message" className="mail-reader">
       <div className="mail-back">

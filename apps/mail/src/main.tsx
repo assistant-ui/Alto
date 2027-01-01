@@ -11,6 +11,7 @@ import { ErrorLine, Sidebar, SidebarItem, TextField } from "alto-ui/kit";
 import { GoogleBar, openGoogleApp } from "../../shared/google/sign-in";
 import { gmail } from "../../shared/google/clients";
 import { callDirect, problemOf, type Problem } from "../../shared/direct";
+import { ProblemButton } from "../../shared/problem-button";
 import { ago } from "alto-ui/ago";
 import { useMinute } from "alto-ui/use-minute";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
@@ -138,11 +139,7 @@ function Mailbox({ worker, status, onSettings }: { worker: LiveWorker; status: S
             ))}
           </div>
           {(why || shown?.stale) && <ErrorLine>{shown ? `Last updated ${ago(shown.at)}. ` : ""}{why?.text ?? shown?.stale}</ErrorLine>}
-          {why && (
-            <button className={why.signIn ? "solid-btn" : "muted-btn"} disabled={loading} onClick={() => setAgain((n) => n + 1)}>
-              {why.signIn ? "Sign in" : "Try again"}
-            </button>
-          )}
+          {why && <ProblemButton problem={why} disabled={loading} onRetry={() => setAgain((n) => n + 1)} />}
           {shown?.skipped?.map((s) => (
             <p key={s.account} className="mail-meta">
               {s.account}: {s.error}
