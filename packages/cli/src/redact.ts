@@ -51,7 +51,7 @@ const notThere = (error: unknown) => error instanceof Refused && (error.code ===
 /** Takes the secret (`read`) out of the message in the inbox `wanted` names, which it says first (`say`); the answer gives the counts, never the secret. */
 export async function redact(onWait: OnWait, id: string, read: () => string, wanted: string, workspace: WorkspaceClient | undefined, linked: Linked, say: (line: string) => void): Promise<Redacted> {
   const own: RedactPlace | undefined = workspace && { kind: "workspace", prefix: TRIAGE_LANE, client: workspace };
-  const [place] = await placesNamed(onWait, wanted, own, (b): RedactPlace => ({ kind: "board", prefix: b.prefix, host: new URL(b.entry.url).host, client: b.client }), linked, { strict: true });
+  const { places: [place] } = await placesNamed(onWait, wanted, own, (b): RedactPlace => ({ kind: "board", prefix: b.prefix, host: new URL(b.entry.url).host, client: b.client }), linked, { strict: true });
   const where = place!.kind === "workspace" ? "your workspace" : `${place!.prefix} (${place!.host})`;
   say(`The secret goes to ${where}, for its message ${id}.`);
   const secret = read();

@@ -65,6 +65,8 @@ async function firstPlace<P, T>(
 export type Linked = (prefix?: string) => Promise<Attached[]>;
 type Asked<P, T> = Awaited<ReturnType<typeof firstPlace<P, T>>>;
 
+/** The places to ask, and why the workspace couldn't say what it links, where that was let go (`unlisted`): another inbox of the name may be there. */
+type Named<P> = { places: P[]; unlisted?: unknown };
 const ADDRESS = /^https?:\/\//i;
 
 /**
@@ -74,23 +76,24 @@ const ADDRESS = /^https?:\/\//i;
  * several is refused, with the address of each, which no inbox can take. `strict`: so is any name while the workspace
  * can't say what it links.
  */
-export async function placesNamed<P>(onWait: OnWait, wanted: string | undefined, own: P | undefined, asBoard: (board: Attached) => P, linked: Linked, { boards = attached(onWait, identityOf()), strict = false }: { boards?: Attached[]; strict?: boolean } = {}): Promise<P[]> {
+export async function placesNamed<P>(onWait: OnWait, wanted: string | undefined, own: P | undefined, asBoard: (board: Attached) => P, linked: Linked, { boards = attached(onWait, identityOf()), strict = false }: { boards?: Attached[]; strict?: boolean } = {}): Promise<Named<P>> {
   if (!wanted) {
     if (!own && !boards.length) throw new Usage(NONE);
-    return [...(own ? [own] : []), ...boards.map(asBoard)];
+    return { places: [...(own ? [own] : []), ...boards.map(asBoard)] };
   }
   const workspace = own && personalTriage();
   const line = (what: string, url: string) => `  ${what} (${new URL(url).host}): --board ${shellWord(url)}`;
   const inbox = (b: Attached) => line(`the inbox ${b.prefix}`, b.entry.url);
   if (ADDRESS.test(wanted)) {
-    if (workspace && sameBoardUrl(workspace.url, wanted)) return [own!];
+    if (workspace && sameBoardUrl(workspace.url, wanted)) return { places: [own!] };
     const at = (b: Attached) => sameBoardUrl(b.entry.url, wanted);
     const found = boards.find(at) ?? (workspace && (await linked()).find(at));
     if (!found) throw new Usage(`No inbox of yours is at ${wanted}. Nothing was sent.`);
-    return [asBoard(found)];
+    return { places: [asBoard(found)] };
   }
   const prefix = wanted.toUpperCase();
   const inboxes = boards.filter((b) => b.prefix === prefix);
+  let unlisted: unknown;
   if (workspace) {
     try {
       for (const b of await linked(prefix)) if (!inboxes.some((here) => sameBoardUrl(here.entry.url, b.entry.url))) inboxes.push(b);
@@ -98,14 +101,15 @@ export async function placesNamed<P>(onWait: OnWait, wanted: string | undefined,
       // An inbox attached here, or the workspace by name, is found without the links: only `strict` needs them then.
       if (strict ? needsAction(error) : !inboxes.length && !namesRoot(prefix, workspaceNames(workspace), [])) throw error;
       if (strict) throw new Usage([`${prefix} may mean more than one place: your workspace couldn't say which inboxes it links (${said(error)}). Nothing was sent. Name the one you mean by its address:`, line("your workspace", workspace.url), ...inboxes.map(inbox)].join("\n"));
+      unlisted = error;
     }
   }
   // Read after the links, which brings the workspace's names up to date.
   const named = namesRoot(prefix, workspaceNames(workspace), []);
   if (Number(!!named) + inboxes.length > 1) throw new Usage([`${prefix} can mean more than one place. Nothing was sent. Name the one you mean by its address:`, ...(named && workspace ? [line("your workspace", workspace.url)] : []), ...inboxes.map(inbox)].join("\n"));
   if (named && !own) throw new Usage(NO_WORKSPACE);
-  if (named) return [own!];
-  if (inboxes.length) return [asBoard(inboxes[0]!)];
+  if (named) return { places: [own!], unlisted };
+  if (inboxes.length) return { places: [asBoard(inboxes[0]!)], unlisted };
   throw new Usage(`No attached inbox has the prefix ${prefix}. Attached: ${[...boards.map((b) => b.prefix), ...(own ? ["TRIAGE (your workspace)"] : [])].join(", ") || "none"}.`);
 }
 
@@ -124,17 +128,18 @@ export async function findPlace<P extends { prefix: string; workspace?: true }, 
   alone: (error: unknown) => boolean = notThere,
 ): Promise<Asked<P, T>> {
   const boards = attached(onWait, identityOf());
-  const places = await placesNamed(onWait, wanted, own, asBoard, linked, { boards });
+  const { places, unlisted } = await placesNamed(onWait, wanted, own, asBoard, linked, { boards });
   // Discovery can fail. What is found in the workspace or here does not depend on it.
   const searchLinks = !wanted && !!own;
   const r = await firstPlace(places, ask, notThere, searchLinks ? () => true : alone);
   if (r.found) return r;
+  if (unlisted !== undefined) r.failed.push(unlistedBy(own!, unlisted));
   if (searchLinks) {
     const links = await linked().catch((error: unknown) => {
       if (!r.failed.length) throw error;
       // A sign-in or update request from discovery comes after those from the lookups.
       if (needsAction(error)) throw combinedFailure([...r.failed, { place: own, error }]);
-      if (!r.failed.some((f) => f.place === own)) r.failed.push({ place: own, error: new Error(`it couldn't list its inboxes: ${said(error)}`) });
+      if (!r.failed.some((f) => f.place === own)) r.failed.push(unlistedBy(own, error));
       return [];
     });
     const others = links.filter((b) => !boards.some((here) => sameBoardUrl(here.entry.url, b.entry.url)));
@@ -150,6 +155,8 @@ export async function findPlace<P extends { prefix: string; workspace?: true }, 
   return r;
 }
 
+/** The workspace, which couldn't say what it links: a sign-in or update request as it is. */
+const unlistedBy = <P>(place: P, error: unknown) => ({ place, error: needsAction(error) ? error : new Error(`it couldn't list its inboxes: ${said(error)}`) });
 type Failure = { place: { prefix: string; workspace?: true }; error: unknown };
 
 export function said(error: unknown): string {

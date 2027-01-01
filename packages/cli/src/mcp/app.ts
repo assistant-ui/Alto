@@ -10,8 +10,7 @@
  * MCP server. `alto inbox` is a person's Inbox workspace and the inboxes it links. A tool goes to:
  *   1. the file `--<flag>` names (the flag is the `alto/files` value: `--board AUI`), taken out before the tool sees it;
  *   2. the root, for a tool only the root has;
- *   3. by the argument the command says (`routeBy`), else the tool (`alto/routeBy: "<arg>"`): the file whose name prefixes
- *      that argument's value (`AUI-12`: AUI);
+ *   3. by the argument the command says (`routeBy`): the file whose name prefixes its value (`AUI-12`: AUI);
  *   4. for one that only reads and that every file marks `alto/across`, every file: `merge` (their answers a blank line
  *      apart, --json one object, arrays joined), `lines` (one after another, --json one list), `first` (the root, then
  *      each file, until one answers);
@@ -168,7 +167,7 @@ export type SpanOptions = {
   part?: (part: Span["parts"][number]) => Span["parts"][number];
   /** The one file a call goes to that is never asked of several (`named`: the one it names): its name, or it throws, before anything is sent. Undefined for any other call. */
   alone?: (tool: string, args: Record<string, unknown>, named?: string) => Promise<string | undefined>;
-  /** The argument whose prefix names a call's file, where the command knows it itself: no file's list says another (`alto/routeBy`). */
+  /** The argument whose prefix names a call's file, which the command says itself: a file's list could name another. */
   routeBy?: string;
   /** What to do about a refusal of this code, for one that doesn't say (`next`). */
   hint?: (code: string) => string | undefined;
@@ -286,6 +285,7 @@ async function relayed(to: McpFile, name: unknown, args: Record<string, unknown>
   if (!t) throw new Error(`it takes no ${String(name).slice(0, 60)}`);
   return callOn(to, t, args, meta, o);
 }
+const whyFailed = (error: unknown) => (error instanceof Error ? error.message : String(error));
 /** Why an answer is a refusal. */
 const whyRefused = (answer: Result) => toolRefusal(answer)?.message ?? textOf(answer);
 
@@ -583,14 +583,29 @@ async function spanTools(span: Span, o: SpanOptions, fresh = false): Promise<{ t
   return { tools, rootTools: names, rootNames: listed?.names ?? [], parts, ...(flag && { flag }), ...(instructions !== undefined && { instructions }) };
 }
 
+/** The files a call goes to (`go`; none: it is for one, and the caller names it), and those whose list nobody knows here (`unread`, each with why). */
+type Across = { how: "merge" | "lines" | "first"; go: Span["parts"]; unread: { name: string; error: unknown }[] };
 /**
- * Whether every file says that its tool `name` reads and goes across in this way (`alto/across`). The tools of a span are
- * the first file's that answers, and its word alone mustn't send what was typed to the others, or to itself. A file that
- * can't be asked is taken by its list as last kept; one never listed here counts as no.
+ * The files whose own list says that tool `name` reads and goes across in this way (`alto/across`). The tools of a span are the first file's that answers, and its word alone mustn't send what was typed to others,
+ * or to itself. One file whose list says otherwise stops it for all. A file that can't be asked is taken by its list as
+ * last kept. One with none kept might say otherwise, so a call that carries words (`words`) goes to nobody then, and any
+ * other only to those that agree.
  */
-async function allSay(parts: Span["parts"], name: string, across: unknown, o: SpanOptions): Promise<boolean> {
-  const lists = await Promise.all(parts.map((p) => toolsOf(p, { ...o, wait: { ...o.wait, ms: 0 } }).then((l) => l.tools, () => readJson<{ tools?: Tool[] }>(cacheFile(p.endpoint), {}).tools)));
-  return lists.every((tools) => !!tools?.some((t) => t.name === name && t._meta?.["alto/across"] === across && t.annotations?.readOnlyHint === true));
+async function goesAcross(parts: Span["parts"], name: string, how: unknown, words: boolean, o: SpanOptions): Promise<Across | undefined> {
+  if (how !== "merge" && how !== "lines" && how !== "first") return undefined;
+  const lists = await Promise.all(
+    parts.map(async (part): Promise<{ part: Span["parts"][number]; tools?: Tool[]; error?: unknown }> => {
+      try {
+        return { part, tools: (await toolsOf(part, { ...o, wait: { ...o.wait, ms: 0 } })).tools };
+      } catch (error) {
+        return { part, tools: readJson<{ tools?: Tool[] }>(cacheFile(part.endpoint), {}).tools, error };
+      }
+    }),
+  );
+  const unread = lists.flatMap(({ part, tools, error }) => (tools ? [] : [{ name: part.name, error }]));
+  const read = lists.filter((l) => l.tools);
+  const agree = read.every(({ tools }) => tools!.some((t) => t.name === name && t._meta?.["alto/across"] === how && t.annotations?.readOnlyHint === true));
+  return { how, go: agree && !(unread.length && words) ? read.map((l) => l.part) : [], unread };
 }
 
 /** A tool that other programs call (`alto/hook`: a hook or a command of this CLI's, `alto/relayed`: relay) is no command. */
@@ -721,7 +736,7 @@ async function runTools(command: string, span: Span, given: readonly string[], i
   const root = span.root && named !== undefined && namesRoot(named, rootNames, parts.map((p) => p.name));
   if (named !== undefined && !root && !(await byName(named))) throw new Usage(`No ${flag} ${named} here: ${parts.map((p) => p.name).join(", ") || "none"}.`);
 
-  const route = async (t: Tool, args: Record<string, unknown>): Promise<{ one: McpFile & { name?: string } } | { across: "merge" | "lines" | "first" }> => {
+  const route = async (t: Tool, args: Record<string, unknown>): Promise<{ one: McpFile & { name?: string } } | Across> => {
     let only: string | undefined;
     try {
       only = await o.alone?.(t.name, args, named);
@@ -734,21 +749,21 @@ async function runTools(command: string, span: Span, given: readonly string[], i
       return { one: part };
     }
     if (named !== undefined) return { one: root ? span.root! : (await byName(named))! };
-    // Only a tool that reads goes to several files, and only where each of them says so.
-    const declared = t._meta?.["alto/across"];
-    const across = declared !== undefined && (await allSay(parts, t.name, declared, o)) ? declared : undefined;
-    if (span.root && rootTools.has(t.name) && across !== "first") return { one: span.root };
-    const by = o.routeBy ?? t._meta?.["alto/routeBy"];
-    const value = typeof by === "string" ? args[by] : undefined;
+    const roots = span.root && rootTools.has(t.name) ? span.root : undefined;
+    if (roots && t._meta?.["alto/across"] !== "first") return { one: roots };
+    const value = o.routeBy === undefined ? undefined : args[o.routeBy];
     const prefix = typeof value === "string" ? /^([A-Za-z][A-Za-z0-9]*)-\d+$/.exec(value)?.[1] : undefined;
     if (prefix) {
       const part = await byName(prefix);
       if (!part) throw new ToolError(`${value} is in no ${command} here (${parts.map((p) => p.name).join(", ") || "none"}).`, "invalid_args");
       return { one: part };
     }
-    if (across === "merge" || across === "lines" || across === "first") return { across };
+    const across = await goesAcross(parts, t.name, t._meta?.["alto/across"], Object.values(args).some((v) => typeof v !== "boolean"), o);
+    if (across?.go.length) return across;
+    if (roots) return { one: roots };
     if (parts.length === 1) return { one: parts[0]! };
-    throw new ToolError(parts.length ? `Name the ${flag ?? "file"} it is for: --${flag ?? "file"} ${parts.map((p) => p.name).join(" | ")}.` : `No ${flag ?? "file"} here to run ${t.name} on.`, "invalid_args");
+    const unread = (across?.unread ?? []).map((u) => ` ${u.name} couldn't be read: ${whyFailed(u.error)}`).join("");
+    throw new ToolError(parts.length ? `Name the ${flag ?? "file"} it is for: --${flag ?? "file"} ${parts.map((p) => p.name).join(" | ")}.${unread}` : `No ${flag ?? "file"} here to run ${t.name} on.`, "invalid_args");
   };
 
   let called = false;
@@ -782,8 +797,8 @@ async function runTools(command: string, span: Span, given: readonly string[], i
             const typed = (flag: string) => argv.some((a) => a === `--${flag}` || a.startsWith(`--${flag}=`));
             const save = { ...(typed("out") && { out: given.out }), ...(typed("force") && { force: given.force }) };
             const to = await route(t, args);
-            const across = "across" in to ? to.across : undefined;
-            const places = "one" in to ? [to.one] : across === "first" && span.root && rootTools.has(t.name) ? [{ ...span.root, name: rootNames[0] ?? command }, ...parts] : parts;
+            const across = "how" in to ? to.how : undefined;
+            const places = "one" in to ? [to.one] : across === "first" && span.root && rootTools.has(t.name) ? [{ ...span.root, name: rootNames[0] ?? command }, ...to.go] : to.go;
             const uploads = [];
             for (const [key, value] of Object.entries(args)) {
               if (typeof value !== "string" || !takesFiles(t, key)) continue;
@@ -847,7 +862,7 @@ async function runTools(command: string, span: Span, given: readonly string[], i
               if (refused?.next !== undefined && to.one !== span.root) refused = { ...refused, next: undefined };
               return toolResult((await writeFiles(result, to.one, save)) as McpToolResult);
             }
-            if (to.across === "first") {
+            if (to.how === "first") {
               // Only for a tool that reads (route), so one that failed at a file is asked of the next all the same.
               const said: string[] = [];
               for (const place of places) {
@@ -857,10 +872,10 @@ async function runTools(command: string, span: Span, given: readonly string[], i
                 const why = toolRefusal(result)?.message ?? textOf(result);
                 if (!said.includes(why)) said.push(why);
               }
-              return toolResult({ content: [{ type: "text", text: `${said.join(" ") || "Nowhere to look."} (looked in ${places.map((p) => p.name).join(", ")})` }], isError: true, _meta: { "toolport/error": "execution_failed" } });
+              return toolResult({ content: [{ type: "text", text: `${said.join(" ") || "Nowhere to look."} (looked in ${places.map((p) => p.name).join(", ")})${to.unread.map((u) => ` ${u.name} couldn't be read: ${whyFailed(u.error)}`).join("")}` }], isError: true, _meta: { "toolport/error": "execution_failed" } });
             }
-            const answers = await Promise.all(parts.map(async (p) => ({ name: p.name, ...(await once(p).then((result) => ({ result }), (error: unknown) => ({ error })))})));
-            return joined(to.across, answers, args.json === true);
+            const answers: Parameters<typeof joined>[1] = await Promise.all(to.go.map(async (p) => ({ name: p.name, ...(await once(p).then((result) => ({ result }), (error: unknown) => ({ error }))) })));
+            return joined(to.how, [...answers, ...to.unread], args.json === true);
           }),
         }),
       ]),
