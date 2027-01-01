@@ -116,14 +116,14 @@ export function EditTable({ label, rows, focus, onChange, onUndo, onLeave }: { l
     out.splice(to, 0, ...out.splice(from, 1));
     return out;
   };
-  /** A change of the table's shape, at row or column `i`. */
-  const act = (i: number, make: (rows: string[][]) => string[][], to: At) => change(actedRows(ids, make), to);
-  const addRow = (r: number) => rows.length < TABLE.rows && act(r, (rows) => [...rows.slice(0, r), Array.from({ length: wide }, () => ""), ...rows.slice(r)], { r, c: at?.c ?? 0 });
-  const addColumn = (c: number) => wide < TABLE.columns && act(c, (rows) => rows.map((row) => [...row.slice(0, c), "", ...row.slice(c)]), { r: at?.r ?? 0, c });
-  const moveRow = (r: number, to: number) => act(r, (rows) => moved(rows, r, to), { r: to, c: at?.c ?? 0 });
-  const moveColumn = (c: number, to: number) => act(c, (rows) => rows.map((row) => moved(row, c, to)), { r: at?.r ?? 0, c: to });
-  const deleteRow = (r: number) => act(r, (rows) => rows.filter((_, i) => i !== r), { r: Math.min(r, rows.length - 2), c: at?.c ?? 0 });
-  const deleteColumn = (c: number) => act(c, (rows) => rows.map((row) => row.filter((_, j) => j !== c)), { r: at?.r ?? 0, c: Math.min(c, wide - 2) });
+  /** A change of the table's shape. */
+  const act = (make: (rows: string[][]) => string[][], to: At) => change(actedRows(ids, make), to);
+  const addRow = (r: number) => rows.length < TABLE.rows && act((rows) => [...rows.slice(0, r), Array.from({ length: wide }, () => ""), ...rows.slice(r)], { r, c: at?.c ?? 0 });
+  const addColumn = (c: number) => wide < TABLE.columns && act((rows) => rows.map((row) => [...row.slice(0, c), "", ...row.slice(c)]), { r: at?.r ?? 0, c });
+  const moveRow = (r: number, to: number) => act((rows) => moved(rows, r, to), { r: to, c: at?.c ?? 0 });
+  const moveColumn = (c: number, to: number) => act((rows) => rows.map((row) => moved(row, c, to)), { r: at?.r ?? 0, c: to });
+  const deleteRow = (r: number) => act((rows) => rows.filter((_, i) => i !== r), { r: Math.min(r, rows.length - 2), c: at?.c ?? 0 });
+  const deleteColumn = (c: number) => act((rows) => rows.map((row) => row.filter((_, j) => j !== c)), { r: at?.r ?? 0, c: Math.min(c, wide - 2) });
 
   const undo = (again: boolean) => {
     undone.current = true;
