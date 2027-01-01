@@ -17,6 +17,7 @@ import { DeployError, MAX_BUNDLE_BYTES, MAX_FEED_BYTES, addedHosts, bytesHash, f
 import type { Moves } from "./moved.ts";
 import type { UnstableOwner } from "./public.ts";
 import type { BuildRow, FileRow, Store } from "./store.ts";
+import { Withdrawn, type Allowed } from "./withdrawn.ts";
 import { releaseLabel, sameRelease } from "../../app-bundle/src/swbn/release.ts";
 
 const FOLLOW_MS = 10 * 60_000;
@@ -189,7 +190,7 @@ export function createUpdates(o: {
     return undefined;
   }
 
-  async function moveFile(id: string, to: BuildRow, all: boolean): Promise<void> {
+  async function moveFile(id: string, to: Allowed, all: boolean): Promise<void> {
     const file = store.file(id);
     // One whose last update isn't undone yet is no state to copy: the copy there is the only good one.
     if (!file || !on || store.updateUnderWay(id)) return;
@@ -229,9 +230,9 @@ export function createUpdates(o: {
     else later(file, to, failed.why);
   }
 
-  async function begin(file: FileRow, to: BuildRow) {
+  async function begin(file: FileRow, to: Allowed) {
     try {
-      store.beginUpdate(file, to.hash);
+      store.beginUpdate(file, to);
     } catch (e) {
       // No update names the copy, so nothing else would remove it.
       await removeFolder(undoDir(dataDir, file.id));
@@ -277,7 +278,7 @@ export function createUpdates(o: {
    * Puts the file on a build its program names, with its data as it is, and holds back what is newer here. An older build
    * gets no onUpgrade, as there is none for the way back. `unread`: what couldn't be checked, for the log. Throws why not, and then the file is as it was. Alone with the file, which is settled.
    */
-  async function runBuild(id: string, to: BuildRow, unread: string | undefined): Promise<void> {
+  async function runBuild(id: string, to: Allowed, unread: string | undefined): Promise<void> {
     const file = store.file(id)!;
     const running = store.build(file.build);
     const back = !running || releaseLess(releaseOf(to.record), releaseOf(running.record));
@@ -291,7 +292,7 @@ export function createUpdates(o: {
     };
     if (file.build === to.hash || !file.ran) {
       store.atomic(() => {
-        store.setBuild(id, to.hash);
+        store.moveTo(id, to);
         store.setHeld(id, held);
       });
       return say();
@@ -405,8 +406,16 @@ export function createUpdates(o: {
         const file = store.file(id);
         if (!file || !on || store.updateUnderWay(id)) continue;
         const why = waits(file, to!, all);
-        if (why !== undefined) problem(app, id, why || undefined);
-        else await alone.run(id, () => moveFile(id, to!, all)).catch((e: unknown) => problem(app, id, `its update failed: ${messageOf(e)}`));
+        if (why !== undefined) {
+          problem(app, id, why || undefined);
+          continue;
+        }
+        try {
+          const { build } = await o.moves.allow(to!, true);
+          await alone.run(id, () => moveFile(id, build, all));
+        } catch (e) {
+          problem(app, id, e instanceof Withdrawn ? `it isn't updated. ${e.message}` : `its update failed: ${messageOf(e)}`);
+        }
       }
       await prune(app, to?.hash);
     }

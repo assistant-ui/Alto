@@ -68,8 +68,9 @@ Anything else is refused at `start`, before altod serves.
   the signature, and the app's DID and its keys (did:key, or did:web fetched from its publisher). A build older than
   one altod already keeps is kept too, so a device that still has an older version of the app can open its files.
   A build its publisher withdrew is refused (`withdrawn`, 409): one below the lowest build its DID document allows
-  (`minimumBuild`), unless it is kept here already and sent again. No new file is made on a withdrawn build either, nor on one
-  below what a build kept here allows, or whose key the document no longer lists. For that altod reads the document at most every
+  (`minimumBuild`), unless it is kept here already and sent again. No new file is made on a withdrawn build either, and no file
+  moves to one: a page on it is served by the build the file has. The same goes for a build below what a build kept here
+  allows, or whose key the document no longer lists. For that altod reads the document at most every
   10 minutes, and goes by what it read last when it can't, also after a restart. The log then says so. Files that run such a build already go on.
   The no-downgrade rule is each file's: once a file has run, it never moves to an older build.
   Only a program that runs altod can put it on one ([`unstable_runBuild`](#inside-another-program-experimental)).

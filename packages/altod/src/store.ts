@@ -18,6 +18,7 @@ import type { FileLog } from "./log.ts";
 import { signInRecords } from "./signin-records.ts";
 import { SQLITE_BUSY, diskFull, openingFailed, transaction } from "./sqlite.ts";
 import { MIN_PAGE_BYTES, checkBeforeOpen, checkPages } from "./sqlite-pages.ts";
+import type { Allowed } from "./withdrawn.ts";
 import { CURRENT_DB, OLD_DB, checkPlace, justMade } from "./data-folder.ts";
 
 export interface FileRow {
@@ -382,7 +383,11 @@ function initializeStore(db: DatabaseSync, onLog?: FileLog) {
         row.updated,
       );
     },
-    /** Leaves `updated` alone: a new build isn't a change to the file, and what its onUpgrade writes is seen as one (files.ts). */
+    /** Moves a file to another build. Leaves `updated` alone: a new build isn't a change to the file, and what its onUpgrade writes is seen as one (files.ts). */
+    moveTo(id: string, build: Allowed) {
+      this.setBuild(id, build.hash);
+    },
+    /** Names the build a file's data is from, or that its update began with (file-database.ts settleBuild). A move to another goes by moveTo. */
     setBuild(id: string, build: string) {
       db.prepare("UPDATE files SET build = ? WHERE id = ?").run(build, id);
     },
@@ -394,10 +399,10 @@ function initializeStore(db: DatabaseSync, onLog?: FileLog) {
      * The note is of the copy of its folders made for this update (updates.ts undoDir). file_updates has one of the copy
      * from before its last update that went well (copyDir), until dropCopyNote.
      */
-    beginUpdate({ id, build: from, ran, ranMark }: FileRow, build: string) {
+    beginUpdate({ id, build: from, ran, ranMark }: FileRow, build: Allowed) {
       transaction(db, () => {
         db.prepare("INSERT INTO updates_begun (id, build, ran, ran_mark) VALUES (?, ?, ?, ?)").run(id, from, ran, ranMark);
-        this.setBuild(id, build);
+        this.moveTo(id, build);
       });
     },
     /** The update went well. `at`: its copy is to take the place of the one before (copyMoved); without, it is of no more use. */

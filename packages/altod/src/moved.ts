@@ -7,7 +7,7 @@ import { checkedGet, type Lookup } from "./egress.ts";
 import { readCapped } from "./http.ts";
 import { DeployError, buildFloorFromDidDocument, committedMove, fetchDidDocument, keysFromDidDocument, labelForId, parseDid, releaseLess, releaseOf, signedBundleId, updateFeedsFromDidDocument } from "./kit.ts";
 import type { BuildRow, Store } from "./store.ts";
-import { Withdrawn, checkFloor, statedFloor } from "./withdrawn.ts";
+import { Withdrawn, checkFloor, statedFloor, type Allowed } from "./withdrawn.ts";
 import { releaseLabel } from "../../app-bundle/src/swbn/release.ts";
 
 /** committedMove's own default. */
@@ -162,29 +162,34 @@ export function createMoves(o: { store: Store; lookup: Lookup; now: () => number
 
   return {
     /**
-     * Whether a build kept here may still be put under a file, as its publisher says now, or said at most `age` ago: a key
-     * that signed it is listed, and it isn't below the lowest build allowed, the DID document's or one that a build kept here states. Throws why not. Answers what
-     * couldn't be read, when that is so: then it goes by what was last read.
+     * Every move of a file to another build, and every new file, asks here first: whether a build kept here may be put under
+     * a file, as its publisher says now, or, with `recent`, said at most PUBLISHER_AGE_MS ago. A key that signed it is listed,
+     * and it isn't below the lowest build allowed, the DID document's or one that a build kept here states. Throws Withdrawn
+     * if not. `unread`: what couldn't be read, when that is so: then it goes by what was last read. With `recent` that is
+     * said once in the log, until it can be read.
      */
-    async stillAllowed(build: BuildRow, age = 0): Promise<string | undefined> {
+    async allow(build: BuildRow, recent = false): Promise<{ build: Allowed; unread?: string }> {
       const { id, method, signers } = build.record.identity;
-      const now = method === "key" ? build.record.identity : await publisherSays(id, age);
+      const now = method === "key" ? build.record.identity : await publisherSays(id, recent ? PUBLISHER_AGE_MS : 0);
       const { keys, floor } = typeof now === "string" ? lastRead(build) : now;
       if (!signers.some((k) => keys.includes(k))) throw new Withdrawn(build, "its publisher no longer lists the key it is signed with");
       checkFloor(build.record, Math.max(floor ?? 0, statedFloor(store, build, keys)));
-      return typeof now === "string" ? `Its publisher couldn't be asked now whether that build is withdrawn (${now})` : undefined;
+      const allowed = build as Allowed;
+      if (typeof now !== "string") {
+        said.delete(`allow ${id}`);
+        return { build: allowed };
+      }
+      const unread = `Its publisher couldn't be asked now whether that build is withdrawn (${now})`;
+      if (recent && said.get(`allow ${id}`) !== unread) o.log(`${build.did}: a file is put on ${releaseLabel(releaseOf(build.record))} by what was last read. ${unread}.`);
+      if (recent) said.set(`allow ${id}`, unread);
+      return { build: allowed, unread };
     },
     /** What a bundle's check has just read of its DID, kept as an answer, whether that bundle is then taken or not. */
     heard({ id, method, keys, floor, verifiedAt }: BuildRow["record"]["identity"]): void {
-      if (method !== "key") keepSaid(id, { keys, ...(floor !== undefined ? { floor } : {}), at: verifiedAt });
-    },
-    /** The same for a new file, as read at most PUBLISHER_AGE_MS ago. What couldn't be read is said once, until it can. */
-    async allowsNew(build: BuildRow): Promise<void> {
-      const about = `new ${build.record.identity.id}`;
-      const unread = await this.stillAllowed(build, PUBLISHER_AGE_MS);
-      if (unread && said.get(about) !== unread) o.log(`${build.did}: a new file is made on ${releaseLabel(releaseOf(build.record))} by what was last read. ${unread}.`);
-      if (unread) said.set(about, unread);
-      else said.delete(about);
+      if (method === "key") return;
+      const said = { keys, ...(floor !== undefined ? { floor } : {}) };
+      keepSaid(id, { ...said, at: verifiedAt });
+      publishers.set(id, { at: verifiedAt, answer: Promise.resolve(said) });
     },
     /**
      * The DID an app is kept under here, or undefined when that can't be told now: Alto's list is out of reach, or names a

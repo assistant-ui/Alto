@@ -3,8 +3,10 @@ import { keptBuild, runnableBuild } from "./bundles.ts";
 import { armSchedules, hostDir } from "./file-database.ts";
 import { fail } from "./http.ts";
 import { movedSince, releaseLess, releaseOf } from "./kit.ts";
+import type { Moves } from "./moved.ts";
 import type { FileRow } from "./store.ts";
 import { heldBack } from "./updates.ts";
+import { Withdrawn } from "./withdrawn.ts";
 import type { NotWoken, createWakes } from "./wakes.ts";
 import { releaseLabel } from "../../app-bundle/src/swbn/release.ts";
 
@@ -12,6 +14,7 @@ export function fileBuilds(
   scheduleOptions: Parameters<typeof armSchedules>[0],
   wakes: Pick<ReturnType<typeof createWakes>, "readEnded">,
   alone: Alone,
+  moves: Pick<Moves, "allow">,
 ) {
   const { store, dataDir, unarmed, restores } = scheduleOptions;
 
@@ -30,7 +33,7 @@ export function fileBuilds(
    * The build the shell runs (x-alto-client-hash) against the file's: a newer one the host keeps moves the file to it.
    * Once a file has run, it never moves to a build older than its own. Only the owner's call moves it (`isOwner`): a
    * view-only one waits, since the move runs the app's onUpgrade on the file's data. What the app's feed lists, updates.ts
-   * moves it to; a build whose own code failed on the file there isn't tried by a call either, nor one the program holds back. `file` is settled (settle), as a row behind
+   * moves it to; a build whose own code failed on the file there isn't tried by a call either, nor one the program holds back, nor one its publisher withdrew. `file` is settled (settle), as a row behind
    * its file's data would be refused for a build the file isn't on.
    */
   async function gate(
@@ -48,8 +51,14 @@ export function fileBuilds(
     // A build signed as a DID the app moved from takes over no file: the file's own serves its page.
     const movedTo = () => movedSince(build.record, store.didsOf(file.did));
     const held = heldBack(store, file, build.record);
-    if ((!newer || movedTo() || file.failed === hash || held) && running && (await runnableBuild({ store, dataDir }, file.build))) return;
-    // Recovery can take long enough for another call to switch builds or delete the file.
+    const runs = running && (await runnableBuild({ store, dataDir }, file.build));
+    if ((!newer || movedTo() || file.failed === hash || held) && runs) return;
+    const to = await moves.allow(build, true).catch((e: unknown) => {
+      if (e instanceof Withdrawn) return e;
+      throw e;
+    });
+    if (to instanceof Withdrawn && runs) return;
+    // Recovery and the publisher's answer can take long enough for another call to switch builds or delete the file.
     const current = store.file(file.id);
     if (!current) return fail(404, "no-actor", "There's no such live file here.");
     if (current.build !== file.build || current.failed !== file.failed || current.held?.at !== file.held?.at) return gate(current, hash, isOwner);
@@ -62,6 +71,7 @@ export function fileBuilds(
     // Asked again after the waits: the move may have been taken meanwhile.
     const moved = movedTo();
     if (moved) return fail(409, "moved", `This app moved to ${moved}. Open the file from there; that Alto sends a build that can run it.`, { to: moved });
+    if (to instanceof Withdrawn) return fail(to.status, to.code, to.message);
     if (!isOwner)
       return fail(409, "upgrade-pending", `This file isn't on version ${releaseLabel(releaseOf(build.record))} of the app yet. Open the file itself to update it.`);
     if (alone.held(file.id)) {
@@ -69,7 +79,7 @@ export function fileBuilds(
       const then = store.file(file.id);
       return then ? gate(then, hash, isOwner) : fail(404, "no-actor", "There's no such live file here.");
     }
-    store.setBuild(file.id, hash);
+    store.moveTo(file.id, to.build);
   }
 
   /** The cloud's check (app-runner.ts): a build whose backend dropped the file's class runs nothing for it. */

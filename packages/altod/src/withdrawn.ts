@@ -12,6 +12,10 @@ export class Withdrawn extends DeployError {
   }
 }
 
+declare const ALLOWED: unique symbol;
+/** A build a file may be put on: its publisher was asked (moved.ts allow, the only one that makes it). What moves a file to another build takes no other (store.ts moveTo, beginUpdate). */
+export type Allowed = BuildRow & { readonly [ALLOWED]: true };
+
 /** Throws when a build is below `lowest`. */
 export function checkFloor(record: BuildRow["record"], lowest = 0) {
   if ((record.build ?? 0) < lowest) throw new Withdrawn({ record }, `its publisher allows none below build ${lowest}`);

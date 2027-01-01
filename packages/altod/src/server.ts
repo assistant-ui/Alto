@@ -314,7 +314,7 @@ async function startAltod(options: StartOptions, startup: AsyncDisposableStack) 
   startup.defer(() => worker.close());
   worker.start();
   const scheduleOptions = { store, dataDir, now, setWake: wakes.set, unarmed, restores };
-  const { readSchedules, classGone, settle, settledFile, checkCall } = fileBuilds(scheduleOptions, wakes, alone);
+  const { readSchedules, classGone, settle, settledFile, checkCall } = fileBuilds(scheduleOptions, wakes, alone, moves);
   await updates.settle();
   for (const { id } of store.files()) await reread(id);
 
@@ -679,7 +679,7 @@ async function startAltod(options: StartOptions, startup: AsyncDisposableStack) 
       const hash = request.headers.get("x-alto-client-hash");
       if (!hash) return fail(400, "client-version", "Send x-alto-client-hash: the hash of the build the shell runs.");
       const build = await keptBuild({ store, dataDir }, hash);
-      const withdrawn = build?.did === app ? await moves.allowsNew(build).then(() => undefined, (e: unknown) => e) : undefined;
+      const withdrawn = build?.did === app ? await moves.allow(build, true).then(() => undefined, (e: unknown) => e) : undefined;
       // The app's move was taken meanwhile: a file under the newer DID alone would be one nobody finds.
       if (store.keptDid(app) !== app) return api(request, did, by);
       if (!build || build.did !== app) return fail(409, "bundle-unknown", "Send this build of the app first.", { hash });
@@ -819,7 +819,7 @@ async function startAltod(options: StartOptions, startup: AsyncDisposableStack) 
     const build = BUNDLE_HASH.test(hash) ? await keptBuild({ store, dataDir }, hash) : undefined;
     if (build?.did !== app) throw new Error("That build of the app isn't kept here: send it first (PUT /bundles/<hash>).");
     // Before the file is taken for it, as calls to it wait then.
-    const unread = await moves.stillAllowed(build);
+    const { build: allowed, unread } = await moves.allow(build);
     await alone.run(id, async () => {
       // Looked at here, as a move may have been taken meanwhile.
       const moved = movedSince(build.record, store.didsOf(app));
@@ -831,7 +831,7 @@ async function startAltod(options: StartOptions, startup: AsyncDisposableStack) 
       const file = store.file(id);
       if (!file) throw noFile();
       if (!build.record.backend?.classes.includes(file.className)) throw new Error(`That build has no class ${file.className}.`);
-      await updates.runBuild(id, build, unread);
+      await updates.runBuild(id, allowed, unread);
     });
     return { build: hash, ...(unread ? { unchecked: unread } : {}) };
   }
