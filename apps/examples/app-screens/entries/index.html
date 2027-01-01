@@ -42,6 +42,11 @@
         onUnavailable() {
           // Answered: the line below says how. Open: a viewer may still be in the slot.
           if (handled) slot.hidden = true;
+          // Only to look at: this page's own view of it.
+          else if (action !== "edit" && action !== "respond") {
+            slot.hidden = true;
+            answer.textContent = data.name;
+          }
           else if (!hasDraft && !answer.textContent) {
             answer.textContent = action === "edit" ? "Use an app that can edit this draft." : "Use an app that can answer this entry.";
           }

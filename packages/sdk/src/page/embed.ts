@@ -93,8 +93,8 @@ type SlotReply = { id: string } & (
  * LiveWorker or answer. It opens in the app named in `app`, the one that answered (`from.app.did`), and in no other. If
  * that app can't show it here, `onUnavailable` runs: draw your own view.
  *
- * `onUnavailable` also runs when none of the person's apps has a screen for the entry, or when Alto can't tell which have.
- * For a `view` entry, draw your own view. It doesn't run where Alto offers to get the app named in `app`. For `edit` and
+ * `onUnavailable` also runs when none of the person's apps has a screen for the entry, or when the screen can't be
+ * opened. For a `view` entry, draw your own view. It doesn't run where Alto offers to get the app named in `app`. For `edit` and
  * `respond`, an app that only shows the entry may still open. No answer comes until they add one that can give it, so offer
  * your own way to answer. `onAnswer` may still run after that: remove the slot, or take only the first answer.
  *

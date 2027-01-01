@@ -337,6 +337,7 @@ export function unstable_dataSlot<App extends ScreenApp, Loaded extends App = Ap
       if (fixed()) return handled ? unavailable() : void notHere();
       reset();
       panelInBox().textContent = "Can't open this screen.";
+      post({ type: "alto:embed-unavailable", revision });
     };
     const button = (text: string, act: () => void, classes = "as-quiet") => {
       const el = part("button", classes, text);
@@ -672,13 +673,7 @@ export function unstable_dataSlot<App extends ScreenApp, Loaded extends App = Ap
           panel.append(pick, part("div", "as-note", name + " gets what these entries hold, from now on, and may send it to its own server."));
         }
         if (picked) panel.append(button("Forget choice", () => { chooseScreen(key); refresh(); }));
-      }).catch(() => {
-        if (turn !== generation) return;
-        // A named file's or an answered card's own line says it already.
-        const said = fixed();
-        failed();
-        if (!said) post({ type: "alto:embed-unavailable", revision });
-      });
+      }).catch(() => { if (turn === generation) failed(); });
     };
     const offApps = host.onAppsChanged(() => {
       const was = viewing;
