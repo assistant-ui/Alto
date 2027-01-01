@@ -475,7 +475,7 @@ export class Store {
     return { ...was, ...rest, ...(stage !== was.stage && { stage, stageAt, stageBy: by }) };
   }
 
-  /** What a person asked can't be done: it no longer stands as asked, and the page says why. Where the invite brought them to the second call, they are at the first still. `at`: when they asked; one they asked since stays. */
+  /** What a person asked can't be done: it no longer stands as asked, and the page says why. Where the invite brought them to the second call, and they have none otherwise, they are at the first still. `at`: when they asked; one they asked since stays. */
   refused(key: string, what: HiringAsk, why: string, at?: string): Candidate {
     const c = this.get(key);
     const { inviteAsked, rejection } = c;
@@ -483,8 +483,11 @@ export class Store {
     if (!asked || (at !== undefined && at !== asked)) return c;
     const off = { screen: { screenRequestedAt: undefined }, reject: { rejection: undefined }, invite: { inviteAsked: undefined, ...keepWords(inviteAsked) }, stop: { stopAt: undefined } }[what];
     const now = new Date().toISOString();
-    const last = c.happened?.findLast((h) => h.what === "first" || h.what === "second");
-    const brought = what === "invite" && last?.what === "second" && last.at === asked;
+    const moves = (c.happened ?? []).findLastIndex((h) => h.what === "first" || h.what === "second");
+    const last = c.happened?.[moves];
+    // Somebody has got the second call another way since: a booking, or an invite by hand.
+    const since = c.happened?.slice(moves + 1).some((h) => ["invited", "requested", "booked", "over"].includes(h.what) && !h.unsure);
+    const brought = what === "invite" && last?.what === "second" && last.at === asked && !since;
     return this.#save({ ...(brought ? this.#with(c, [{ at: now, what: "first" }], "agent") : c), ...off, refused: { ...c.refused, [what]: { why, at: now } } });
   }
 
