@@ -11,7 +11,8 @@ export default defineConfig({
     emptyOutDir: true,
     target: "node22",
     minify: false,
-    sourcemap: false,
+    // For who bundles the kit: what of it is in theirs (scripts/build/third-party-notices.ts).
+    sourcemap: "hidden",
     // One file a host vendors: the MCP SDK the custom connections' sign-in imports when it runs goes in it too.
     rolldownOptions: { output: { entryFileNames: "alto-host-kit.js", format: "es", codeSplitting: false } },
   },
