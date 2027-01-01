@@ -79,11 +79,12 @@ import { pluginKey, streamAlive } from "./listening.ts";
 import { pickLook, type Look } from "./names.ts";
 import { agentIn, bindRun, liveLooks, openRuns } from "./runs.ts";
 import { goodbye, lapse } from "./presence.ts";
+import { checksFor } from "./own.ts";
 import { clashOf } from "./places.ts";
 import { printable } from "./printable.ts";
 import { lines, newEvents } from "./stream.ts";
 import { answerAdvice, clip, stepText, word } from "./text.ts";
-import { approvalReason, checkAnswer, checking, inPerson, isYes, unverified } from "./trust.ts";
+import { approvalReason, checkAnswer, inPerson, isYes, unverified } from "./trust.ts";
 
 export type HookInput = {
   session_id?: string;
@@ -461,12 +462,12 @@ export async function hook(event: string, input: HookInput, options: HookOptions
       for (const board of boards) {
         try {
           const found = await outcomesOn(board, agent);
+          const checks = found.outcomes.length > 0 && (await checksFor(board.entry));
           for (const { t, s, i } of found.outcomes) {
             // A person's answer, checked against the devices paired here: an unverified one says so. Whoever the inbox
             // says gave it: a person's step is an answer, always checked, but an ask its host keeps (a secret, a sign-in).
             // Any outcome the inbox says a person gave in person is checked too, whatever it calls the step.
             const hostKept = s.type === "user.ask" && typeof (s.data as { ref?: unknown }).ref === "string";
-            const checks = checking();
             const person = (s.type.startsWith("user.") && !hostKept) || inPerson(s.outcome?.by);
             const checked = checks && person ? await checkAnswer(s, t.key, board.prefix, () => found.conversation(t.key)) : undefined;
             // Checked and good: the words as signed (an approval's yes or no and its words), never the inbox's note.

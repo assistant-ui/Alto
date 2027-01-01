@@ -9,7 +9,7 @@
  *   alto inbox workspace link <PREFIX>     an attached inbox into the workspace; unlink <PREFIX> takes it out
  */
 import { cmd } from "./edition.ts";
-import { bearer } from "./auth.ts";
+import { bearer, forgetToken } from "./auth.ts";
 import { sameBoardUrl, sameHost } from "./boards.ts";
 import { BoardClient, agentSays } from "./client.ts";
 import type { BoardEntry } from "./config.ts";
@@ -73,16 +73,26 @@ const WORKSPACE_CLASSES = ["Workspace", "Inbox"];
  * a URL of another form (an inbox on this machine), a host that lists nothing there, or no workspace of theirs yet.
  */
 export async function findWorkspace(board: BoardEntry): Promise<string | undefined> {
+  const own = (await actorsBeside(board))?.filter((a) => WORKSPACE_CLASSES.includes(a.name) && a.role === "owner");
+  return (own?.find((a) => a.name === WORKSPACE_CLASSES[0]) ?? own?.[0])?.url;
+}
+
+/** How long a host is waited for when it is asked for the person's files: a hook asks too. */
+const ACTORS_MS = 3000;
+
+/** The person's files of an inbox's app, as its host lists them, each with its CLI URL and their role. Undefined: no answer. */
+export async function actorsBeside(board: BoardEntry, retried = false): Promise<{ name: string; role: unknown; url: string }[] | undefined> {
   const base = /^(.*\/api\/cloud\/cli\/app\/[^/]+)\/actor\/[^/?#]+\/?$/.exec(board.url)?.[1];
   if (!base || board.dev !== undefined) return undefined;
-  const response = await fetch(`${base}/actors`, { headers: { authorization: `Bearer ${await bearer(board)}` } });
+  const response = await fetch(`${base}/actors`, { headers: { authorization: `Bearer ${await bearer(board)}` }, signal: AbortSignal.timeout(ACTORS_MS) });
+  if (response.status === 401 && !retried) {
+    forgetToken(board);
+    return actorsBeside(board, true);
+  }
   if (!response.ok) return undefined;
   const listed = ((await response.json().catch(() => null)) as { actors?: unknown } | null)?.actors;
-  const own = (Array.isArray(listed) ? listed : []).filter(
-    (a): a is { id: string; name: string } => !!a && typeof a === "object" && typeof a.id === "string" && /^[A-Za-z0-9._:-]+$/.test(a.id) && WORKSPACE_CLASSES.includes(a.name) && a.role === "owner",
-  );
-  const pick = own.find((a) => a.name === WORKSPACE_CLASSES[0]) ?? own[0];
-  return pick && `${base}/actor/${pick.id}`;
+  if (!Array.isArray(listed)) return undefined;
+  return listed.flatMap((a: { id?: unknown; name?: unknown; role?: unknown } | null) => (typeof a?.id === "string" && /^[A-Za-z0-9._:-]+$/.test(a.id) && typeof a.name === "string" ? [{ name: a.name, role: a.role, url: `${base}/actor/${a.id}` }] : []));
 }
 
 /**

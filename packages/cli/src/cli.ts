@@ -5,8 +5,8 @@ import { basename, dirname, join, resolve } from "node:path";
 import { plainName, savedName, sentAs } from "./file-name.ts";
 import { BOOLEANS, Usage, flag, has, parseArgs, refuseUnknownFlags, usageIn, type Args } from "./args.ts";
 import { textFromStdin } from "./stdin-text.ts";
-import { BOARD_APP, SignedOut, auth, bearer, hostOf, isLoopback, loginCommand, saveToken, signIn, signIns, signInAt, userName } from "./auth.ts";
-import { NONE, anyAttached, attached, boardFor, boardLine, boardsFor, fullKey, sameBoardUrl, sameHost, type Attached } from "./boards.ts";
+import { SignedOut, auth, bearer, hostOf, isLoopback, loginCommand, saveToken, signIn, signIns, signInAt, userName } from "./auth.ts";
+import { NONE, anyAttached, attached, boardFor, boardLine, boardsFor, fullKey, sameBoardUrl, type Attached } from "./boards.ts";
 import { BoardClient, LOOK_WAIT_MS, Refused, agentAt, agentSays, refusedByCaller, type TaskRead } from "./client.ts";
 import { boards, configDir, dropSessionState, forgetPositions, position, readJson, saveBoards, sessionState, updateSessionState, type BoardEntry } from "./config.ts";
 import { register, registerWith, runHook } from "./hooks.ts";
@@ -25,7 +25,6 @@ import { runAntigravity, runListen } from "./antigravity-wake.ts";
 import { CodexError } from "./codex.ts";
 import { runCodexWake } from "./codex-wake.ts";
 import { settledSteps } from "./settled.ts";
-import { DEFAULT_SITE, siteOf } from "./site.ts";
 import { TRIAGE_LANE, triageClient, personalTriage, savePersonalTriage } from "./triage.ts";
 import { WorkspaceClient, actorOfUrl, findWorkspace, sameInbox, workspaceText, type WorkspaceInfo } from "./workspace.ts";
 import { SESSION_ID, STAYS_IN_SESSION, sessionText, severalOpen, type OpenSession, type Session, type SessionMessage, type SessionView } from "./session.ts";
@@ -34,6 +33,7 @@ import { NO_WORKSPACE, forgetLinks, isWorkspaceName, namesWorkspace, said } from
 import { readSecret, redact, redactedText } from "./redact.ts";
 import { TASK_KEY_PATTERN, type Agent, type Conversation, type DocumentResponse, type LogEntry, type Message, type Step, type Task } from "./protocol.ts";
 import { DEFAULT_ROUTING, ROUTING_TEMPLATES } from "./routing.ts";
+import { checksFor, onSite } from "./own.ts";
 import { startOf } from "./prompts.ts";
 import { newEvents, stream } from "./stream.ts";
 import { stoppedBy } from "./wake.ts";
@@ -46,7 +46,7 @@ import { CLI_VERSION, isUpdateRequired, updateLine, waitForUpdate } from "./upda
 import { cliName, selfUpdate, startUpdate } from "./self-update.ts";
 import { INBOX, NEXT, UNVERIFIED_ASK, clip, givenIds, inTriage, triageText, isTriage, memberName, quotedText, threadText, type Check } from "./text.ts";
 import { CODE_USAGE, commandText, devicesText, findDevice, pairCommand, pairText, tellPaired, unpairCommand } from "./pairing.ts";
-import { answerOf, byAgent, checkAgentMessage, checkEcho, checkMessage, checkOf, checkSessionMessage, checking, inPerson, pairedKeys, signedFileHash, unverified } from "./trust.ts";
+import { answerOf, byAgent, checkAgentMessage, checkEcho, checkMessage, checkOf, checkSessionMessage, inPerson, no, pairedKeys, signedFileHash, unverified } from "./trust.ts";
 import { normalCode, sha256 } from "./signing.ts";
 
 /** The package's version (package.json), as `alto inbox version` gives it. */
@@ -508,6 +508,7 @@ async function attach(io: Out, args: Args, human = true, closing = true): Promis
     }
   }
   await attachOwnWorkspace(io, all[board.prefix]!);
+  if (!pairedKeys().length && (await checksFor(all[board.prefix]))) io.out(`Until you pair a device, your agent takes what ${board.name} says you wrote or approved as unverified: ${cmd("pair")} <code>, with the code from its Inbox page (the menu, This device).`);
   if (!closing) return;
   io.out(`\nIts routing rule (which new work is filed here; change it with: ${cmd("routing")} set '<text>' ${shellFlag("board", board.prefix)}):\n${(board.routing ?? DEFAULT_ROUTING).split("\n").map((l) => `  ${l}`).join("\n")}\n`);
   io.out(AFTER_ATTACH);
@@ -526,8 +527,7 @@ async function attachOwnWorkspace(io: Out, board: BoardEntry): Promise<void> {
   if (personalTriage()) return void io.out("Your workspace: attached here already (your sessions reach your agent).");
   const url = await findWorkspace(board).catch(() => undefined);
   if (!url) return;
-  const site = sameHost(url, DEFAULT_SITE) || hostOf(url) === hostOf(siteOf());
-  if (!isLoopback(url) && !(site && url.includes(`/app/${encodeURIComponent(BOARD_APP)}/actor/`))) return void io.out(`${hostOf(url)} says your workspace is there too. If that host is yours, attach it, so that your sessions reach your agent: ${cmd("workspace")} attach ${shellWord(url)}`);
+  if (!isLoopback(url) && !onSite(url)) return void io.out(`${hostOf(url)} says your workspace is there too. If that host is yours, attach it, so that your sessions reach your agent: ${cmd("workspace")} attach ${shellWord(url)}`);
   const entry: BoardEntry = { url, name: "Workspace" };
   let info: WorkspaceInfo;
   try {
@@ -748,19 +748,19 @@ async function threadCommand(io: Out, args: Args): Promise<number> {
   };
   // Each of the owner's messages, whatever its kind, by its place: two messages with one id are both unverified.
   const checks: (Check | undefined)[] = [];
-  if (checking()) {
+  if (await checksFor(board.entry)) {
     const me = doc.viewer.member;
     const twice = duplicates(conversation.messages);
     for (const [i, m] of conversation.messages.entries()) {
       // One of the owner's agents: posted by a CLI on this machine, else the inbox's word.
       if (byAgent(m.by, me)) {
-        const v = twice.has(m.id) ? ({ ok: false, why: "duplicate" } as const) : checkAgentMessage({ ...m, task: key }, board.prefix);
+        const v = twice.has(m.id) ? no("duplicate") : checkAgentMessage({ ...m, task: key }, board.prefix);
         if (v) checks[i] = checkOf(v);
         continue;
       }
       if (!inPerson(m.by) || m.by.member !== me) continue;
       if (twice.has(m.id)) {
-        checks[i] = checkOf({ ok: false, why: "duplicate" });
+        checks[i] = checkOf(no("duplicate"));
         continue;
       }
       const quoted = m.step ? task?.steps.find((s) => s.id === m.step!.id) : undefined;
@@ -801,11 +801,11 @@ const duplicates = (messages: readonly { id: string }[]) => {
 /** Each of the owner's own messages in a session's view, by its place, checked against the devices paired here (AUI-465). */
 async function sessionChecks(view: SessionView): Promise<(Check | undefined)[]> {
   const checks: (Check | undefined)[] = [];
-  if (!checking() || !view.session) return checks;
+  if (!view.session || !(await checksFor(personalTriage()))) return checks;
   const twice = duplicates(view.messages);
   for (const [i, m] of view.messages.entries()) {
     if (m.by) continue;
-    checks[i] = twice.has(m.id) ? checkOf({ ok: false, why: "duplicate" }) : checkOf(await checkSessionMessage({ ...m, session: m.session ?? view.session.id }));
+    checks[i] = twice.has(m.id) ? checkOf(no("duplicate")) : checkOf(await checkSessionMessage({ ...m, session: m.session ?? view.session.id }));
   }
   return checks;
 }
@@ -1361,8 +1361,9 @@ async function run(command: string, args: Args, io: Out, argv: string[]): Promis
       if (args._.length) throw new Usage(usageOf("triage"));
       const chosen = boardsFor(io.err, flag(args, "board"));
       if (!chosen.length) throw new Usage(NONE);
-      // Nothing signs a Triage's words yet (AUI-465): once a device is paired here, the list says they're unverified.
-      const doubt = checking() ? { unverified: unverified("unsigned") } : undefined;
+      // Nothing signs a Triage's words yet (AUI-465): where words are checked (own.ts), the list says they're unverified.
+      const doubted = (await Promise.all(chosen.map(async (b) => ((await checksFor(b.entry)) ? [b.prefix] : [])))).flat();
+      const doubt = doubted.length ? { unverified: unverified(no("unsigned").why), ...(doubted.length < chosen.length && { unverifiedIn: doubted }) } : undefined;
       // One inbox signed out or down doesn't hide the others' Triages (as alto inbox tasks).
       const read = await Promise.allSettled(chosen.map((b) => askTool<ThreadRead>(io, b, "thread.read", { key: INBOX }, LOOK_WAIT_MS)));
       const found = read
@@ -1371,7 +1372,7 @@ async function run(command: string, args: Args, io: Out, argv: string[]): Promis
       const failed = read.flatMap((r, i) => (r.status === "rejected" ? [{ board: chosen[i]!.prefix, error: r.reason instanceof Error ? r.reason.message : String(r.reason) }] : []));
       if (failed.length === chosen.length && failed.length === 1) throw (read[0] as PromiseRejectedResult).reason;
       print(io, args, { messages: found.map((f) => ({ board: f.board, ...f.message })), ...(failed.length && { unread: failed }), ...doubt }, () =>
-        [triageText(found), ...failed.map((f) => `${chosen.find((b) => b.prefix === f.board)!.entry.name} (${f.board}): not read. ${f.error}`), ...(doubt && found.length ? [`(Each of these is ${doubt.unverified}: ${UNVERIFIED_ASK}.)`] : [])].join("\n"),
+        [triageText(found), ...failed.map((f) => `${chosen.find((b) => b.prefix === f.board)!.entry.name} (${f.board}): not read. ${f.error}`), ...(doubt && found.length ? [`(Each of these${doubt.unverifiedIn ? ` in ${doubted.join(", ")}` : ""} is ${doubt.unverified}: ${UNVERIFIED_ASK}.)`] : [])].join("\n"),
       );
       return failed.length < chosen.length ? 0 : 1;
     }
@@ -1409,12 +1410,12 @@ async function run(command: string, args: Args, io: Out, argv: string[]): Promis
       if (has(args, "temp") && (has(args, "out") || has(args, "force"))) throw new Usage("--temp makes its own folder: leave out --out and --force.");
       const id = need(args._[1], `the file's id (${cmd("thread")} <KEY> lists a conversation's files, ${cmd("session")} its thread's)`);
       const board = has(args, "board") ? need(flag(args, "board"), "a prefix or TRIAGE after --board") : undefined;
-      const { prefix, file } = await findAttachment(io.err, id, board, (prefix) => linkedInboxes(io, prefix));
+      const { prefix, entry, file } = await findAttachment(io.err, id, board, (prefix) => linkedInboxes(io, prefix));
       // A file of a signed message (AUI-465) is checked against the hash its device signed: other bytes are refused, never
       // written. One no checked message vouches for (on a machine that checks) is written and said to be unverified.
       const hash = signedFileHash(id);
       if (hash !== undefined && (await sha256(file.bytes)) !== hash) throw new Refused({ code: "file_changed", status: 409, message: `${id}'s bytes are not the ones its message was signed with: the file changed in the inbox since. Nothing was written. Ask your owner for it again.` });
-      const unvouched = hash === undefined && checking();
+      const unvouched = hash === undefined && (await checksFor(entry));
       const name = has(args, "temp") ? plainName(file.name) : savedName(file.name);
       const out = flag(args, "out");
       // --temp: nothing of the name its sender gave but a known ending, in a folder nothing else is in.

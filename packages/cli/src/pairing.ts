@@ -246,7 +246,7 @@ export async function showPaired(board: Attached, now = Date.now()): Promise<voi
 /** `alto inbox devices`: each key paired here, its code and name, and when. */
 export function devicesText(list: readonly PairedKey[], problem = pairedProblem(), file = pairedFile()): string {
   if (problem) return `The list of paired devices here can't be trusted, so no message is marked signed: ${problem}. Fix it with harness-launcher's run pair, with sudo (${cmd("pair")} <code> prints it), or remove the file.`;
-  if (!list.length) return `No device is paired here. Find one by the code its Inbox page shows (the menu, This device): ${cmd("pair")} <code> prints the harness-launcher command to run, with sudo.`;
+  if (!list.length) return `No device is paired here. Find one by the code its Inbox page shows (the menu, This device): ${cmd("pair")} <code> prints the harness-launcher command to run, with sudo. Until then, only your own inboxes' word counts as yours; any other's is unverified.`;
   return [
     `Paired here${file ? ` (${file})` : ""} (${list.length}): your messages and answers signed on ${list.length === 1 ? "it" : "these"} reach your agent as yours; any other is marked unverified.`,
     ...list.map((d) => `  ${d.kid.match(/.{1,4}/g)!.join("-")}  ${d.name}${d.pairedAt ? `  paired ${when(d.pairedAt)}` : ""}`),

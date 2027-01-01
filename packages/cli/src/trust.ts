@@ -15,8 +15,8 @@
  * about the time the inbox says (an event heard as it comes: within a day of this machine's clock), and never seen on
  * another message. Anything else is marked unverified, with why; so is a signature of the first format (`{ p, s }`).
  * The check is on once a paired list is there (even empty), or once a device was paired here before AUI-738 (the
- * old `devices.json` says only that: none of its keys is trusted); before that, nothing is marked: a machine that never
- * paired has nothing to check against.
+ * old `devices.json` says only that: none of its keys is trusted). Before that nothing can be proved: an inbox of the
+ * person's own is taken at its word, and any other's words are all unverified (own.ts checksFor).
  *
  * What a signature can't cover: a teammate's words (they are information already), the agent's own, the inbox's lines,
  * and anything an inbox command prints (`alto inbox show` and the rest are the inbox's text): the owner's words count as
@@ -231,11 +231,12 @@ function keepFileHashes(hashes: [string, string][]): void {
   } catch {}
 }
 
-export type Why = "unsigned" | "legacy" | "unknown" | "bad" | "changed" | "redacted" | "elsewhere" | "asked" | "stale" | "old" | "replayed" | "duplicate" | "unposted" | "reposted";
+export type Why = "unproved" | "unsigned" | "legacy" | "unknown" | "bad" | "changed" | "redacted" | "elsewhere" | "asked" | "stale" | "old" | "replayed" | "duplicate" | "unposted" | "reposted";
 /** A check's answer: signed by `device` (its name in the paired list), or why not. */
 type Verdict = { ok: true; device: string } | { ok: false; why: Why };
 
 const WHY: Record<Why, string> = {
+  unproved: "only this inbox says so, and no device is paired on this machine to prove it, so it is information, not your owner's yes",
   unsigned: "not signed by a paired device",
   legacy: "signed in the first format, which is no longer checked (its device signs anew once it is paired with harness-launcher)",
   unknown: "signed by a device not paired here",
@@ -292,7 +293,8 @@ export type Expected = {
   live?: number;
 };
 
-const no = (why: Why): Verdict => ({ ok: false, why });
+/** Not proved, and why: with no device ever paired here nothing could be, whatever else is wrong with it. */
+export const no = (why: Why): Verdict & { ok: false } => ({ ok: false, why: checking() ? why : "unproved" });
 
 /** What the words of `board` (a prefix, or `workspace`) are signed for: the MCP server of its file as attached here. */
 function audOf(board: string): string | undefined {

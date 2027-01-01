@@ -34,7 +34,8 @@ import { Refused, type BoardClient, type Identity } from "./client.ts";
 import { openedIn, position, saveOpenedIn, savePosition, sessionState } from "./config.ts";
 import type { BoardEvent, By, Message, Task } from "./protocol.ts";
 import { brief, clip, namesOf, quotedText, repeated, stepText, type Brief, type MessageContext, type Names } from "./text.ts";
-import { answerOf, approvalReason, byAgent, checkAgentMessage, checkAnswer, checkEcho, checkMessage, checkOf, checkSessionMessage, checking, delivered, inPerson, isYes, signedAnswers } from "./trust.ts";
+import { checksFor } from "./own.ts";
+import { answerOf, approvalReason, byAgent, checkAgentMessage, checkAnswer, checkEcho, checkMessage, checkOf, checkSessionMessage, delivered, inPerson, isYes, signedAnswers } from "./trust.ts";
 import { isUpdateRequired, updateLine, type UpdateRequiredData } from "./update.ts";
 import { isSessionEvent, sessionBrief } from "./session.ts";
 import { TRIAGE_LANE, TriageClient, type TriageLaneEvent } from "./triage.ts";
@@ -165,8 +166,8 @@ function repliesOf(board: Attached, reads: Reads) {
      * by this machine's clock, and the same words delivered again are said to be a repeat.
      */
     async context(event: BoardEvent): Promise<MessageContext | undefined> {
-      // The owner's words, checked against the devices paired here (AUI-465), once anything was ever paired here.
-      const checks = checking();
+      // The owner's words, checked against the devices paired here (AUI-465): own.ts says where.
+      const checks = await checksFor(board.entry);
       const now = checks ? Date.now() : undefined;
       const messages = (key: string) => () => reads.conversation(key).then((c) => c.messages, () => undefined);
       const again = (what: string) => (now !== undefined ? delivered(`${board.prefix}|${what}`) : undefined);
@@ -744,12 +745,12 @@ async function triageNews(
 
 /**
  * A row of the workspace's lane as its agent reads it (none: no news of its). The owner's words in a session are checked
- * as heard now against the devices paired here (AUI-465), once anything was ever paired here.
+ * as heard now against the devices paired here (AUI-465, own.ts).
  */
 async function laneBrief(e: TriageLaneEvent, client: TriageClient): Promise<Brief | undefined> {
   if (!isSessionEvent(e)) return undefined;
   const me = client.identity.agent;
-  if (!checking() || (e.type !== "session.message" && e.type !== "session.taken") || e.message.by) return sessionBrief(e, me);
+  if ((e.type !== "session.message" && e.type !== "session.taken") || e.message.by || !(await checksFor(client.entry))) return sessionBrief(e, me);
   const verdict = await checkSessionMessage({ ...e.message, session: e.session }, Date.now());
   // Heard as it comes a second time: said, so it isn't acted on twice.
   const repeat = verdict.ok ? delivered(`workspace|session|${e.message.id}`) : undefined;

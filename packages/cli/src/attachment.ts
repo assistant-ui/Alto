@@ -5,13 +5,14 @@
  * workspace first (a session file is found in one request), then the inboxes attached here, then the others it links.
  */
 import { Refused, refusedByCaller, type BoardClient, type OnWait } from "./client.ts";
+import type { BoardEntry } from "./config.ts";
 import { identityOf } from "./identity.ts";
 import { combinedFailure, failures, findPlace, placeName, type Linked } from "./places.ts";
 import { TRIAGE_LANE, triageClient } from "./triage.ts";
 
 export type AttachmentFile = Awaited<ReturnType<BoardClient["attachment"]>>;
 /** A place a file may be: an inbox by its prefix, or the workspace (INBOX). */
-export type FilePlace = { prefix: string; workspace?: true; client: Pick<BoardClient, "attachment"> };
+export type FilePlace = { prefix: string; workspace?: true; client: Pick<BoardClient, "attachment" | "entry"> };
 
 /** No such file there. */
 const notFound = (error: unknown) => error instanceof Refused && error.status === 404 && error.code === "not_found";
@@ -25,10 +26,10 @@ const absent = (error: unknown) =>
  * The file from the first place that has it. Named alone (--board), it says that place has none, and any other refusal
  * is that place's own. Looked for: none had it says where it looked; a place that couldn't be asked is named with why.
  */
-export async function findAttachment(onWait: OnWait, id: string, wanted: string | undefined, linked: Linked): Promise<{ prefix: string; file: AttachmentFile }> {
+export async function findAttachment(onWait: OnWait, id: string, wanted: string | undefined, linked: Linked): Promise<{ prefix: string; entry: BoardEntry; file: AttachmentFile }> {
   const triage = triageClient(onWait, identityOf());
   const r = await findPlace<FilePlace, AttachmentFile>(onWait, wanted, triage && { prefix: TRIAGE_LANE, workspace: true, client: triage }, ({ prefix, client }) => ({ prefix, client }), linked, (place) => place.client.attachment(id), absent, notFound);
-  if (r.found) return { prefix: r.found.place.prefix, file: r.found.value };
+  if (r.found) return { prefix: r.found.place.prefix, entry: r.found.place.client.entry, file: r.found.value };
   const looked = r.missing.map(placeName);
   const where = looked.length === 1 ? looked[0]! : `${looked.slice(0, -1).join(", ")} or ${looked.at(-1)}`;
   if (!r.failed.length) {
