@@ -68,7 +68,7 @@ function format(value: number | "mixed", decimals: number): string {
 
 /**
  * A compact number input. Enter or blur commits what was typed, Escape drops it; arrow keys step (Shift = 10);
- * dragging the label scrubs, previewing until release (`onCancel` ends a preview that commits nothing).
+ * dragging the label scrubs, previewing until release or Escape (`onCancel` ends a preview that commits nothing).
  */
 export function NumberField({
   label,
@@ -125,16 +125,24 @@ export function NumberField({
       latest = clamp(Math.round(start + (ev.clientX - startX) * (ev.shiftKey ? 10 : 1)));
       onPreview?.(latest);
     };
-    const onUp = (ev: PointerEvent) => {
+    const onUp = (ev: Event) => {
       target.removeEventListener("pointermove", onMove);
       target.removeEventListener("pointerup", onUp);
       target.removeEventListener("pointercancel", onUp);
+      window.removeEventListener("keydown", onKey, true);
       if (ev.type === "pointerup" && latest !== start) onCommit(latest);
       else onCancel?.();
+    };
+    const onKey = (ev: KeyboardEvent) => {
+      if (ev.key !== "Escape") return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      onUp(ev);
     };
     target.addEventListener("pointermove", onMove);
     target.addEventListener("pointerup", onUp);
     target.addEventListener("pointercancel", onUp);
+    window.addEventListener("keydown", onKey, true);
   };
 
   return (

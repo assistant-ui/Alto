@@ -26,7 +26,8 @@ export function useCanvasInput(editor: Editor, ref: RefObject<HTMLDivElement | n
 
     /**
      * Drops the gesture and puts back what its pointer-down changed (a pen point, the selection): a second finger turns
-     * a touch into a pinch, and the first finger's tool must leave no trace. Nothing is committed before pointer-up.
+     * a touch into a pinch, and the first finger's tool must leave no trace, and Escape takes back what is in hand.
+     * Nothing is committed before pointer-up.
      */
     function cancelGesture() {
       const g = gesture;
@@ -184,6 +185,14 @@ export function useCanvasInput(editor: Editor, ref: RefObject<HTMLDivElement | n
       cancelGesture();
     }
 
+    // Before useKeyboard, which has Escape when nothing is in hand.
+    function onKeyDown(e: KeyboardEvent) {
+      if (e.key !== "Escape" || !gesture || gesture.kind === "pan" || gesture.kind === "pinch") return;
+      e.preventDefault();
+      e.stopPropagation();
+      cancelGesture();
+    }
+
     function onPointerLeave() {
       if (!gesture && editor.getState().hoverId) editor.set({ hoverId: null });
     }
@@ -205,6 +214,7 @@ export function useCanvasInput(editor: Editor, ref: RefObject<HTMLDivElement | n
       handleGestureChange(editor, gestureStartZoom, ge, local(ge));
     }
 
+    window.addEventListener("keydown", onKeyDown, true);
     el.addEventListener("pointerdown", onPointerDown);
     el.addEventListener("pointermove", onPointerMove);
     el.addEventListener("pointerup", onPointerUp);
@@ -214,6 +224,7 @@ export function useCanvasInput(editor: Editor, ref: RefObject<HTMLDivElement | n
     el.addEventListener("gesturestart", onGestureStart);
     el.addEventListener("gesturechange", onGestureChange);
     return () => {
+      window.removeEventListener("keydown", onKeyDown, true);
       el.removeEventListener("pointerdown", onPointerDown);
       el.removeEventListener("pointermove", onPointerMove);
       el.removeEventListener("pointerup", onPointerUp);
