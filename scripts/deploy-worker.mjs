@@ -6,7 +6,8 @@
 // The first 16 tag characters cover cf's bundle, static assets and config. The last 8 cover the config and toolchain
 // alone. Reprinting JS with the bundler's esbuild keeps a moved file or a comment from triggering a deploy.
 // Cloudflare inherits bindings from the newest upload. After a rollback its config can differ from the live one's,
-// so only inherit when both tags match the local config. Otherwise cf sends all bindings from the build output.
+// so only inherit when both tags match the local config. Otherwise all bindings are sent from the build output: by cf, or
+// for a Worker with migrations (the cloud) by Wrangler.
 import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
