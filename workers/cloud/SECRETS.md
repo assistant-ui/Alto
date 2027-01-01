@@ -19,7 +19,7 @@ node scripts/sealing.mjs count   # how many values name each secret; changes not
 node scripts/sealing.mjs move    # asks, then seals the rest again; safe to stop and start over
 ```
 
-Both need `CLOUDFLARE_API_TOKEN`, a token that may deploy Alto's Workers (on the owner's Mac: `nomos secret run ALTO_DEPLOY_CLOUDFLARE_TOKEN:CLOUDFLARE_API_TOKEN -- node scripts/sealing.mjs …`), and show counts and objects' ids, never a value. A value that names no secret counts as `none`.
+Both need `CLOUDFLARE_API_TOKEN`, a token that may deploy Alto's Workers (on the owner's Mac `~/.nomos/coordinator/bin/cloudflare node scripts/sealing.mjs …` gives it one, once the owner approves the connection), and show counts and objects' ids, never a value. A value that names no secret counts as `none`.
 
 ## Before
 

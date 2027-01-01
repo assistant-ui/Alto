@@ -62,6 +62,6 @@ pre-push path needs the pushing clone's `.git` mounted at `/host/alto.git`; with
   doesn't show, are `~/.alto-deploy-runner/logs/health/health.log`.
 - Each run: `~/.alto-deploy-runner/logs/runner/runs.jsonl` (phase times, push to live), `runner.log` (a line each; a failure
   says `deploy failed`; the push, queue, site and release timings are separate. A run over its budget records the longest phase. A single push above 15 seconds or a rolling site percentile over its limit raises `deploy slow`, with `over: ` on recovery), `runs/<sha>.log` (all its output; a commit's second run is `<sha>-2.log`, and so on).
-- Going back, when a deploy broke alto-os.com, from a checkout on main: `nomos secret run ALTO_DEPLOY_CLOUDFLARE_TOKEN:CLOUDFLARE_API_TOKEN -- node scripts/back.mjs`
+- Going back, when a deploy broke alto-os.com, from a checkout on main: `~/.nomos/coordinator/bin/cloudflare node scripts/back.mjs`
   says which dashboard it would put back, and with `--go` puts it live. The next push deploys main again: revert the commit there too.
 - Restart: `docker restart alto-deploy-runner`. After changing the runner or a secret: `sh infra/deploy-runner/install.sh`.

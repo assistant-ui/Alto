@@ -4,7 +4,7 @@ For the worst case: a bug, a deploy or a mistake lost or broke a file's data in 
 
 ## What to do
 
-In an up-to-date Alto checkout with packages installed. Each command needs `CLOUDFLARE_API_TOKEN`, a token that may deploy Alto's Workers: on the owner's Mac, `nomos secret run ALTO_DEPLOY_CLOUDFLARE_TOKEN:CLOUDFLARE_API_TOKEN -- node scripts/restore.mjs …`.
+In an up-to-date Alto checkout with packages installed. Each command needs `CLOUDFLARE_API_TOKEN`, a token that may deploy Alto's Workers: on the owner's Mac, `~/.nomos/coordinator/bin/cloudflare node scripts/restore.mjs …` gives it one, once the owner approves the connection.
 
 1. **Find the file:** `run` needs its app's DID and its id (`cloud-<Class>-<key>`). Its address in Alto, or its URL, gives both:
 
@@ -14,7 +14,7 @@ In an up-to-date Alto checkout with packages installed. Each command needs `CLOU
 
    **Check that it's the right one:** `name`, and `made`, when it was made. If the lost file is gone, a newer one of the same name may be there, or `plan` for `plan.pdf`. Then look in Trash.
 
-   A file in Trash or an unsaved draft has no address. `find` then says its owner's user id, and their file tree has the file (`cf` takes the same `CLOUDFLARE_API_TOKEN`):
+   A file in Trash or an unsaved draft has no address. `find` then says its owner's user id, and their file tree has the file (`cf` takes a `CLOUDFLARE_API_TOKEN` too; on the owner's Mac put `nomos secret run ALTO_DEPLOY_CLOUDFLARE_TOKEN:CLOUDFLARE_API_TOKEN --` before it):
 
    ```sh
    umask 077; export CLOUDFLARE_ACCOUNT_ID=5c52327048f352f85fb041947c406ab4

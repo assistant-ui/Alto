@@ -9,6 +9,7 @@ import { createRequire } from "node:module";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
+import { API } from "./deploy/promote.mjs";
 import cloudConfig from "../workers/cloud/cloudflare.config.ts";
 
 export async function operator({ local }) {
@@ -58,12 +59,14 @@ export async function operator({ local }) {
     return answer;
   }
   async function ready() {
-    for (let i = 0; i < 120; i++) {
+    // The owner may have to approve the connection first: ten minutes for that.
+    for (let i = 0; i < (local ? 120 : 1200); i++) {
       if (child.exitCode !== null) break;
       try {
         return await call({ op: "due" });
       } catch (e) {
-        if (i > 60 && !/ECONNREFUSED|fetch failed/.test(`${e.message} ${e.cause?.code}`)) throw e;
+        if (i === 60) console.error(`Still waiting for the cloud's operator: ${e.message}`);
+        if (i > (local ? 60 : 1100) && !/ECONNREFUSED|fetch failed/.test(`${e.message} ${e.cause?.code}`)) throw e;
       }
       await new Promise((r) => setTimeout(r, 500));
     }
@@ -81,7 +84,7 @@ export async function operator({ local }) {
       return all;
     }
     const get = async (path) => {
-      const res = await fetch(`https://api.cloudflare.com/client/v4/accounts/${accountId}/workers/durable_objects/namespaces${path}`, { headers: { authorization: `Bearer ${token}` } });
+      const res = await fetch(`${API}/accounts/${accountId}/workers/durable_objects/namespaces${path}`, { headers: { authorization: `Bearer ${token}` } });
       const answer = await res.json().catch(() => null);
       if (!answer?.success) throw new Error(`Cloudflare didn't list the cloud's objects (${res.status}): see what CLOUDFLARE_API_TOKEN may do.`);
       return answer;

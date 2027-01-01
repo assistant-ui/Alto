@@ -4,6 +4,9 @@ import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { convertToWranglerConfig, loadAndParseConfig } from "@cloudflare/config";
 
+/** Cloudflare's API, or the address CLOUDFLARE_API_BASE_URL names in its place, as wrangler and cf read it. */
+export const API = process.env.CLOUDFLARE_API_BASE_URL ?? "https://api.cloudflare.com/client/v4";
+
 export const cf = fileURLToPath(new URL("./bin/cf", import.meta.resolve("cf/package.json")));
 
 /** Use the same conversion as cf for Cloudflare's upload metadata and script settings. */
@@ -16,7 +19,7 @@ export async function workerConfig(dir) {
 export function scriptApi(config) {
   const account = config.account_id;
   return async (path) => {
-    const res = await fetch(`https://api.cloudflare.com/client/v4/accounts/${account}/workers/scripts/${config.name}/${path}`, { headers: { authorization: `Bearer ${process.env.CLOUDFLARE_API_TOKEN}` }, signal: AbortSignal.timeout(15_000) });
+    const res = await fetch(`${API}/accounts/${account}/workers/scripts/${config.name}/${path}`, { headers: { authorization: `Bearer ${process.env.CLOUDFLARE_API_TOKEN}` }, signal: AbortSignal.timeout(15_000) });
     const body = await res.json();
     if (!body.success) throw new Error(`${path}: ${res.status} ${JSON.stringify(body.errors)}`);
     return body.result;
@@ -83,11 +86,12 @@ export function uploadedVersion(file, name) {
 export async function promote(config, versionId, { token = process.env.CLOUDFLARE_API_TOKEN, settings: sync = true, message = process.env.ALTO_DEPLOY_SHA } = {}) {
   const account = config.account_id;
   const api = async (path, method, body) => {
-    const res = await fetch(`https://api.cloudflare.com/client/v4/accounts/${account}/workers/scripts/${config.name}/${path}`, {
+    const res = await fetch(`${API}/accounts/${account}/workers/scripts/${config.name}/${path}`, {
       method,
       headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
       ...(body && { body: JSON.stringify(body) }),
-      signal: AbortSignal.timeout(30_000),
+      // At another address a change may wait for a person's yes. Giving up would say it isn't made while it still can be.
+      ...(!(process.env.CLOUDFLARE_API_BASE_URL && method !== "GET") && { signal: AbortSignal.timeout(30_000) }),
     });
     const answer = await res.json().catch(() => ({}));
     if (!answer.success) throw new Error(`${method} ${path}: ${res.status} ${JSON.stringify(answer.errors ?? answer)}`);

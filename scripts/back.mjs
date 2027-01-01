@@ -2,9 +2,9 @@
 // Puts the dashboard that was live before the live one back up, on both its Workers, over Cloudflare's API: for when a
 // deploy broke alto-os.com. By hand; no deploy does it. Cloud and sandbox stay as they are. Run again, it goes one
 // version further back. The next push deploys main again, so take the bad commit back there (git revert) before that.
-//   nomos secret run ALTO_DEPLOY_CLOUDFLARE_TOKEN:CLOUDFLARE_API_TOKEN -- node scripts/back.mjs        says what it would do
-//   nomos secret run ALTO_DEPLOY_CLOUDFLARE_TOKEN:CLOUDFLARE_API_TOKEN -- node scripts/back.mjs --go   does it
-import { dashboardConfigs, promote } from "./deploy/promote.mjs";
+//   ~/.nomos/coordinator/bin/cloudflare node scripts/back.mjs        says what it would do
+//   ~/.nomos/coordinator/bin/cloudflare node scripts/back.mjs --go   does it
+import { API, dashboardConfigs, promote } from "./deploy/promote.mjs";
 
 const go = process.argv[2] === "--go";
 const token = process.env.CLOUDFLARE_API_TOKEN;
@@ -21,7 +21,7 @@ if (runner?.running) stop(`${runner.running.sha.slice(0, 8)} is being deployed a
 async function history(config) {
   const { name, account_id } = config;
   const api = async (path) => {
-    const res = await fetch(`https://api.cloudflare.com/client/v4/accounts/${account_id}/workers/scripts/${name}/${path}`, { headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(15_000) });
+    const res = await fetch(`${API}/accounts/${account_id}/workers/scripts/${name}/${path}`, { headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(15_000) });
     const body = await res.json();
     if (!body.success) throw new Error(`${name} ${path}: ${res.status} ${JSON.stringify(body.errors)}`);
     return body.result;
