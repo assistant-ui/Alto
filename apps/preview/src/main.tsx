@@ -125,7 +125,8 @@ function Preview({ worker }: { worker: LiveWorker }) {
    */
   const print = async () => {
     if (!reader || !original) return;
-    const tab = window.open("");
+    // A browser that shows no PDFs itself would save the file and leave the tab blank.
+    const tab = navigator.pdfViewerEnabled === false ? null : window.open("");
     if (!tab) return void say({ text: "The browser didn't open a tab to print in", detail: "Download the file and print it from there.", problem: true });
     const done = say({ text: `Getting ${original.name} ready to print`, busy: true });
     try {
