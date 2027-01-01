@@ -357,16 +357,31 @@ async function askForShell() {
   else if (r.error === "login_required" || r.error === "consent_required") shellError = r.error;
   return r;
 }
+// What an app's ask says of the sign-in, for the page that offers to sign in or to allow: each refusal, and with the first
+// token after one the page's own, so it hears that all is well again. Never the app's token.
+let refused = false;
+async function tellShell(error) {
+  if (!shell) return;
+  if (error === "interaction_required") return post(parent, { type: "dbat:error", error }, shell);
+  // This host's own shell (no shellAsk) looks after its sign-in itself.
+  if (!shellAsk) return;
+  if (error === "login_required" || error === "consent_required") return (refused = true), post(parent, { type: "dbat:error", error }, shell);
+  if (error || !refused) return;
+  const r = await askForShell();
+  // As at the start: the page waits for the tap too.
+  if (r.error === "interaction_required") { pending.set(parent, shell); show(); }
+  if (!r.token) return tellShell(r.error);
+  refused = false;
+  post(parent, { type: "dbat:token", token: r.token, expires_in: r.expires_in }, shell);
+}
 async function serve(source, origin, requester) {
   const r = await shared(requester);
+  tellShell(r.error);
   if (r.token) return post(source, { type: "dbat:token", token: r.token, expires_in: r.expires_in }, origin);
   if (r.error === "interaction_required") {
     pending.set(source, origin);
     show();
-    if (shell) post(parent, { type: "dbat:error", error: "interaction_required" }, shell);
   }
-  // The sign-in ended while the page was open: the page that offers to sign in hears it too.
-  if (r.error === "login_required" && shell) post(parent, { type: "dbat:error", error: r.error }, shell);
   post(source, { type: "dbat:error", error: r.error }, origin);
 }
 // Whether the frame that asks only shows a file ("viewer"; null: it is an app's own): its token carries that cap (DbatClaims.cap). A
@@ -415,6 +430,7 @@ addEventListener("message", async (e) => {
     shellWaiters.splice(0).forEach((f) => f(shell));
     if (r.token) return post(parent, { type: "dbat:token", token: r.token, expires_in: r.expires_in }, origin);
     if (r.error === "interaction_required") { pending.set(parent, origin); show(); }
+    refused = true;
     return post(parent, { type: "dbat:error", error: r.error }, origin);
   }
   if (typeof d.did !== "string" || typeof d.chain !== "string") return;
