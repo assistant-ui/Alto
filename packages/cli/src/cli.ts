@@ -1398,9 +1398,8 @@ async function run(command: string, args: Args, io: Out, argv: string[]): Promis
       if (path === undefined) throw new Usage(`Give the secret on stdin or in a file: ${cmd("redact")} <message id> --board <PREFIX> --text-file -   (or --text-file <path>). Nothing was sent.`);
       const board = flag(args, "board");
       if (!board) throw new Usage("Name the inbox the message is in: --board <PREFIX> (its tasks' keys start with it), or --board TRIAGE for a session's message. Nothing was sent.");
-      const secret = readSecret(path);
       const personal = personalTriage();
-      const r = await redact(io.err, id, secret, board, personal && new WorkspaceClient(personal, io.err, identityOf()), (prefix) => linkedInboxes(io, prefix));
+      const r = await redact(io.err, id, () => readSecret(path), board, personal && new WorkspaceClient(personal, io.err, identityOf()), (prefix) => linkedInboxes(io, prefix), io.err);
       print(io, args, { ok: true, ...r }, () => redactedText(r));
       return 0;
     }

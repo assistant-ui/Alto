@@ -6,14 +6,15 @@
  *
  * The caller names the inbox: `--board <PREFIX>` (one attached here or linked in the workspace), `--board TRIAGE` the
  * workspace, for a session's message. It is never searched for: any inbox could say that it has the message, and would
- * get the secret. The named one is asked with no text first (`check`), so a wrong name sends the secret nowhere.
+ * get the secret. Which one it is, is said before the secret is read, and it is asked with no text first (`check`), so a
+ * wrong name sends the secret nowhere.
  */
 import { readFileSync } from "node:fs";
 import { Usage } from "./args.ts";
 import type { Attached } from "./boards.ts";
 import { Refused, type OnWait } from "./client.ts";
 import { TRIAGE_LANE } from "./triage.ts";
-import { placeName, placesNamed, type Linked } from "./places.ts";
+import { placesNamed, type Linked } from "./places.ts";
 import type { WorkspaceClient } from "./workspace.ts";
 
 /** The shortest and longest secret an inbox takes out (board-threads lib/redact.ts MIN_SECRET, MAX_SECRET). */
@@ -47,12 +48,15 @@ export function readSecret(path: string, read: (path: string | 0) => string = (p
 /** Not there: no such message (an inbox's not_found, a workspace's no-message). */
 const notThere = (error: unknown) => error instanceof Refused && (error.code === "not_found" || error.code === "no-message");
 
-/** Takes the secret out of the message in the inbox `wanted` names; the answer gives the counts, never the secret. */
-export async function redact(onWait: OnWait, id: string, secret: string, wanted: string, workspace: WorkspaceClient | undefined, linked: Linked): Promise<Redacted> {
+/** Takes the secret (`read`) out of the message in the inbox `wanted` names, which it says first (`say`); the answer gives the counts, never the secret. */
+export async function redact(onWait: OnWait, id: string, read: () => string, wanted: string, workspace: WorkspaceClient | undefined, linked: Linked, say: (line: string) => void): Promise<Redacted> {
   const own: RedactPlace | undefined = workspace && { kind: "workspace", prefix: TRIAGE_LANE, client: workspace };
   const [place] = await placesNamed(onWait, wanted, own, (b): RedactPlace => ({ kind: "board", prefix: b.prefix, client: b.client }), linked);
+  const where = place!.kind === "workspace" ? "your workspace" : place!.prefix;
+  say(`The secret goes to ${where}, for its message ${id}.`);
+  const secret = read();
   const absent = (error: unknown) => {
-    throw notThere(error) ? new Refused({ code: "not_found", status: 404, message: `No message ${id} in ${placeName(place!)}. Nothing was sent.` }) : error;
+    throw notThere(error) ? new Refused({ code: "not_found", status: 404, message: `No message ${id} in ${where}. The secret wasn't sent.` }) : error;
   };
   if (place!.kind === "workspace") {
     const { client } = place!;

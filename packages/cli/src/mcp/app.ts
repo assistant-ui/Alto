@@ -327,8 +327,16 @@ function namesOf(lister: Tool | undefined): string[] {
   const names = lister?._meta?.["alto/root"];
   return Array.isArray(names) ? names.filter((n): n is string => typeof n === "string") : [];
 }
-/** The same from the list last kept, however old, without asking the root: none kept, none. */
-export const keptRootNames = (endpoint: string): string[] => namesOf((readJson<{ tools?: Tool[] }>(cacheFile(endpoint), {}).tools ?? []).find((t) => typeof t._meta?.["alto/files"] === "string"));
+/** The same, and the files it lists, as last kept, however old, without asking the root: none kept, none. */
+export const keptOfRoot = (endpoint: string): { names: string[]; files: string[] } => ({
+  names: namesOf((readJson<{ tools?: Tool[] }>(cacheFile(endpoint), {}).tools ?? []).find((t) => typeof t._meta?.["alto/files"] === "string")),
+  files: (readJson<{ files?: { name: string }[] }>(cacheFile(`${endpoint}#files`), {}).files ?? []).map((f) => f.name),
+});
+/** Whether `named` is the root: one of its names, and no file's. A file of that name comes first, so `files` is every one known. */
+export function namesRoot(named: string, names: readonly string[], files: readonly string[]): boolean {
+  const same = (n: string) => n.toUpperCase() === named.toUpperCase();
+  return names.some(same) && !files.some(same);
+}
 
 /** The files the root lists (its `alto/files` tool), kept as its tools are; with the flag that names one, and what names the root. */
 async function partsOf(root: McpFile, tools: Tool[], o: SpanOptions, fresh = false): Promise<{ parts: Span["parts"]; flag?: string; names: string[]; error?: string } | undefined> {
@@ -693,9 +701,7 @@ async function runTools(command: string, span: Span, given: readonly string[], i
     return find();
   };
   const { argv, named } = takeFlag(spelled(given, tools.map((t) => t.name)), flag);
-  const names = (n: string) => n.toLowerCase() === named?.toLowerCase();
-  // A file of that name comes before the root.
-  const root = span.root && rootNames.some(names) && !parts.some((p) => names(p.name));
+  const root = span.root && named !== undefined && namesRoot(named, rootNames, parts.map((p) => p.name));
   if (named !== undefined && !root && !(await byName(named))) throw new Usage(`No ${flag} ${named} here: ${parts.map((p) => p.name).join(", ") || "none"}.`);
 
   const route = async (t: Tool, args: Record<string, unknown>): Promise<{ one: McpFile & { name?: string } } | { across: "merge" | "lines" | "first" }> => {
