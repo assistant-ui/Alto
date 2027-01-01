@@ -231,7 +231,7 @@ export async function alto(given: string[], io: Out = std): Promise<number> {
     return 1;
   }
   if (!OWN.has(command)) {
-    io.err(`alto: unknown command ${JSON.stringify(command).slice(0, 80)}. An app's commands go by its name (alto inbox ${shellWord(command)} …). alto help lists the rest.`);
+    io.err(`alto: unknown command ${JSON.stringify(command).slice(0, 80)}. An app's commands go by its name (alto inbox <command>). alto help lists the rest.`);
     return 2;
   }
   return afterAttach(await board(argv, io), io, command);

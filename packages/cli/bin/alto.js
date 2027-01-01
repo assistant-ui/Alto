@@ -43,7 +43,7 @@ try {
   if (!bin) throw error;
   start = () => {
     const args = process.argv.slice(2);
-    if (!args.includes("--json") && !QUIET.test(args.slice(args[0] === "board" || args[0] === "inbox" ? 1 : 0).join(" "))) console.error(`alto: the newest release doesn't start (${String(error?.message ?? error).split("\n")[0].slice(0, 160)}), so the one before it runs this.`);
+    if (!args.includes("--json") && !QUIET.test(args.slice(args[0] === "inbox" ? 1 : 0).join(" "))) console.error(`alto: the newest release doesn't start (${String(error?.message ?? error).split("\n")[0].slice(0, 160)}), so the one before it runs this.`);
     const child = spawn(process.execPath, [bin, ...args], { stdio: "inherit" });
     // A terminal's Ctrl-C reaches both by itself: passed on too, it would cut short what the command does at the first.
     process.on("SIGINT", () => process.stdin.isTTY || child.kill("SIGINT"));

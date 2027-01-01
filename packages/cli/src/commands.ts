@@ -14,7 +14,7 @@ import { DRIVE_HELP, driveCommand } from "./drive.ts";
 import { SESSION_HELP, sessionCommand } from "./agent-session.ts";
 
 /** The apps' commands this CLI has built in. */
-export const APPS = new Set(["inbox", "board"]);
+export const APPS = new Set(["inbox"]);
 
 type HelpGroup = "files" | "hosts";
 type Command = {

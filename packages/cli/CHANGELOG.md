@@ -5,6 +5,7 @@ The Alto site serves the newest build, and an installed CLI updates itself to it
 
 ## 0.1.6, built from Dec 27, 2026
 
+- `alto board` is gone: `alto inbox <command>` is the one name, and `alto headers inbox` prints the headers.
 - `alto setup` no longer adds a `board` command, and the one it added before is removed: say `alto inbox <command>`. Its
   `--no-plugin` and `--no-shim` are gone.
 - `alto inbox place` takes a message and a task, and nothing else. For new work, run `alto inbox add '<title>'` first and

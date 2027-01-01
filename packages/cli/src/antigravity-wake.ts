@@ -69,7 +69,7 @@ const LISTING = String.raw`(?: --(?:all|json)| --(?:board|session)[ =]\w+)*`;
  * the name and the shell has nothing to expand. Checked with Antigravity CLI 1.6.6.
  */
 const headlessSettings = () => {
-  const inbox = "(?:(?:alto )?board|alto inbox)";
+  const inbox = "alto inbox";
   const commands = [
     `${inbox} (?:${TASK_COMMANDS})${WORDS}`,
     `${inbox} (?:--help|(?:triage|session)${LISTING})`,
