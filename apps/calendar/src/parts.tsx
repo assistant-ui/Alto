@@ -4,14 +4,17 @@ import { showMarks } from "alto-ui/hidden-marks";
 import { Check, CircleHelp, Clock, X } from "lucide-react";
 import type { CSSProperties } from "react";
 import type { Attendee, CalendarEvent } from "../backend/src/index";
-import { daySpan, dayStart, endMs, isZone, startMs, type DayKey } from "./calendar";
+import { daySpan, dayStart, endMs, isZone, startMs, zoneKey, type DayKey } from "./calendar";
 
 /** One formatter per zone and options, made once: making one costs far more than using it (a week draws hundreds of labels). */
 const formats = new Map<string, Intl.DateTimeFormat>();
 const fmt = (zone: string, o: Intl.DateTimeFormatOptions) => {
-  const key = `${zone}\0${JSON.stringify(o)}`;
+  const key = `${zoneKey(zone)}\0${JSON.stringify(o)}`;
   let f = formats.get(key);
-  if (!f) formats.set(key, (f = new Intl.DateTimeFormat(undefined, { timeZone: zone, ...o })));
+  if (!f) {
+    f = new Intl.DateTimeFormat(undefined, zone ? { timeZone: zone, ...o } : o);
+    formats.set(key, f);
+  }
   return f;
 };
 const parts = (ms: number, zone: string) => fmt(zone, { hour: "numeric", minute: "2-digit" }).formatToParts(ms);

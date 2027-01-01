@@ -10,7 +10,7 @@ import { ownKept } from "alto-ui/own-kept";
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { callDirect, problemOf, type Problem } from "../../shared/direct";
 import type { CalendarEvent, CalendarName } from "../backend/src/index";
-import { chunkRange, chunksFor, hueFor, mergeEvents, type DayKey } from "./calendar";
+import { chunkRange, chunksFor, hueFor, mergeEvents, zoneKey, type DayKey } from "./calendar";
 
 const REFRESH_MS = 2 * 60_000;
 const MAIN = "primary";
@@ -70,7 +70,7 @@ export function useCalendar({ worker, account, days, zone }: { worker: LiveWorke
     return () => (stop(), clearInterval(timer));
   }, [refresh]);
 
-  const keyOf = (calendar: string, week: DayKey) => `${zone}|${calendar}|${week}`;
+  const keyOf = (calendar: string, week: DayKey) => `${zoneKey(zone)}|${calendar}|${week}`;
   const readWeek = async (calendar: CalendarInfo, week: DayKey) => {
     const key = keyOf(calendar.id, week);
     if (inflight.has(key)) return;

@@ -37,14 +37,15 @@ export function isZone(zone: string | undefined): zone is string {
   }
 }
 
-/**
- * The zone dates and times show in: the device's, so the calendar follows a person who travels. A device that can't tell its
- * zone names none, or one that nothing can be drawn in.
- */
+/** No name means use the device's clock, which can still have an offset. Only a name Intl rejects needs UTC. */
 export function deviceZone(): string {
   const zone: string | undefined = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  if (!zone) return "";
   return isZone(zone) ? zone : "UTC";
 }
+
+/** Cached formatters and weeks both depend on the local offset when the zone has no name. */
+export const zoneKey = (zone: string) => zone || new Date().getTimezoneOffset();
 
 /** "2026-10-27": a calendar day, zone-free. */
 export type DayKey = string;

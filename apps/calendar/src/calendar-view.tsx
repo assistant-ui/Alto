@@ -198,8 +198,15 @@ export function CalendarView({ worker, account, onAccount }: { worker: LiveWorke
             <h1 className="mr-1 flex min-w-0 items-center text-15 font-semibold tracking-tight">
               <DatePicker title={title} zone={zone} today={today} days={days} onPick={setAnchor} />
             </h1>
-            <span title={`Times in ${zone.replace(/_/g, " ")} (this device's zone)`} className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-11 font-medium text-muted-foreground tabular-nums">
-              {zoneName(dayStart(first) + 43_200_000, zone)}
+            <span
+              title={
+                zone
+                  ? `Times in ${zone.replace(/_/g, " ")} (this device's zone)`
+                  : "Times in this device's time zone"
+              }
+              className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-11 font-medium text-muted-foreground tabular-nums"
+            >
+              {zoneName(dayStart(first) + 43_200_000, zone) || "Local"}
             </span>
             {cal.loading && <Loader2 className="size-3.5 animate-spin text-muted-foreground" aria-label="Loading" />}
             {cal.refreshing && (
