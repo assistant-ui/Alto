@@ -161,7 +161,7 @@ export function createUpdates(o: {
     const bytes = await get(entry.src, MAX_BUNDLE_BYTES, BUNDLE_MS);
     try {
       await o.moves.accept(app, bytes);
-      const build = await keepBundle({ store, dataDir, now: o.now(), ...(o.lookup ? { lookup: o.lookup } : {}) }, app, entry.hash ?? (await bytesHash(bytes)), bytes);
+      const build = await keepBundle({ store, dataDir, now: o.now(), heard: o.moves.heard, ...(o.lookup ? { lookup: o.lookup } : {}) }, app, entry.hash ?? (await bytesHash(bytes)), bytes);
       if (!sameRelease(releaseOf(build.record), entry)) throw new DeployError(`its feed lists ${releaseLabel(entry)}, but that bundle is ${labelOf(build)}.`, "wrong-build", 422);
       const moved = movedSince(build.record, store.didsOf(app));
       if (moved) throw new DeployError(`its feed lists version ${labelOf(build)}, which is signed as a DID the app moved from, and ${moved} is its own now.`, "moved", 422);

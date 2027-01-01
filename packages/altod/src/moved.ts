@@ -109,7 +109,25 @@ export function createMoves(o: { store: Store; lookup: Lookup; now: () => number
   const publishers = new Map<string, { at: number; answer: Promise<Said | string> }>();
   /** The last read that answered: a later one that can't be made must not bring a withdrawn build back, nor altod's end (store.meta). */
   const answered = new Map<string, Said & { at: number }>();
-  const lastSaid = (id: string) => answered.get(id) ?? store.meta<Said & { at: number }>(`publisher:${id}`);
+  function lastSaid(id: string): (Said & { at: number }) | undefined {
+    const here = answered.get(id);
+    if (here) return here;
+    try {
+      const kept = store.meta<Said & { at: number }>(`publisher:${id}`);
+      return kept && Array.isArray(kept.keys) && typeof kept.at === "number" ? kept : undefined;
+    } catch {
+      // Not as this altod writes it: then the kept builds say what was read last.
+      return undefined;
+    }
+  }
+  function keepSaid(id: string, said: Said & { at: number }) {
+    answered.set(id, said);
+    try {
+      store.setMeta(`publisher:${id}`, said);
+    } catch (e) {
+      o.log(`${id}: could not keep what its document says now: ${String((e as Error)?.message ?? e)}`);
+    }
+  }
   /** The keys a DID lists and the lowest build it allows, as read at most `age` ago, or why that can't be read. */
   async function publisherSays(id: string, age: number): Promise<Said | string> {
     for (let last; (last = publishers.get(id)); ) {
@@ -128,12 +146,7 @@ export function createMoves(o: { store: Store; lookup: Lookup; now: () => number
       const doc: unknown = res.ok ? await res.json() : undefined;
       const floor = buildFloorFromDidDocument(doc, id);
       const said = { keys: keysFromDidDocument(doc, id), ...(floor !== undefined ? { floor } : {}) };
-      answered.set(id, { ...said, at });
-      try {
-        store.setMeta(`publisher:${id}`, { ...said, at });
-      } catch (e) {
-        o.log(`${id}: could not keep what its document says now: ${String((e as Error)?.message ?? e)}`);
-      }
+      keepSaid(id, { ...said, at });
       return said;
     })();
     publishers.set(id, { at, answer });
@@ -160,6 +173,10 @@ export function createMoves(o: { store: Store; lookup: Lookup; now: () => number
       if (!signers.some((k) => keys.includes(k))) throw new Withdrawn(build, "its publisher no longer lists the key it is signed with");
       checkFloor(build.record, Math.max(floor ?? 0, statedFloor(store, build, keys)));
       return typeof now === "string" ? `Its publisher couldn't be asked now whether that build is withdrawn (${now})` : undefined;
+    },
+    /** What a bundle's check has just read of its DID, kept as an answer, whether that bundle is then taken or not. */
+    heard({ id, method, keys, floor, verifiedAt }: BuildRow["record"]["identity"]): void {
+      if (method !== "key") keepSaid(id, { keys, ...(floor !== undefined ? { floor } : {}), at: verifiedAt });
     },
     /** The same for a new file, as read at most PUBLISHER_AGE_MS ago. What couldn't be read is said once, until it can. */
     async allowsNew(build: BuildRow): Promise<void> {
