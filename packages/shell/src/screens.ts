@@ -391,7 +391,7 @@ export function unstable_dataSlot<App extends ScreenApp, Loaded extends App = Ap
         line.classList.toggle("as-says", !!text);
         show("");
       };
-      const notDone = screen.action === "respond" ? "Not answered" : "Nothing changed";
+      const notDone = screen.action === "respond" ? "Not sent" : "Not done";
       line.append(launch);
       // The card may say one thing and a stranger's file another.
       if (named?.theirs && !handled) line.append(part("span", "as-theirs", "Someone else's file"));
@@ -424,7 +424,7 @@ export function unstable_dataSlot<App extends ScreenApp, Loaded extends App = Ap
         ready();
         if (!cover) return;
         cover.remove();
-        say("Only unlocked. Press again");
+        say("Unlocked. Press again");
       };
       stops.add(() => clearTimeout(timer));
       const again = () => {
