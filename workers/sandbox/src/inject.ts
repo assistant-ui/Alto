@@ -10,6 +10,7 @@ import { keepaliveScript } from "./keepalive.ts";
 import { hideWorkerScript } from "./hide-worker.ts";
 import { keepMargins } from "./observer-margins.ts";
 import { eventSourceScript } from "./event-source.ts";
+import { cookiesScript } from "./cookies.ts";
 import type { EmptyMessage } from "../../../packages/protocol/src/empty-reason.ts";
 import { postToShell } from "../../../packages/protocol/src/shell-requests.ts";
 
@@ -1192,8 +1193,11 @@ function companionRelay(app: string) {
   navigator.serviceWorker.startMessages();
 }
 
-/** The companion relay for the app at `app`, as a script. Before it, what hides the worker from the page (hide-worker.ts). */
-export const companionRelayScript = (app: string) => `${hideWorkerScript()}(${companionRelay.toString()})(${JSON.stringify(app)});`;
+/**
+ * The companion relay for the app at `app`, as a script. Before it, what hides the worker from the page (hide-worker.ts)
+ * and what has the browser keep its cookies (cookies.ts).
+ */
+export const companionRelayScript = (app: string) => `${hideWorkerScript()}${cookiesScript()}(${companionRelay.toString()})(${JSON.stringify(app)});`;
 
 /**
  * Runs inside every page of the app, its own frames too, before the agent. Chromium has its file dialogs on every `window`,
@@ -1215,11 +1219,12 @@ function hideFileDialogs() {
  * The agent, for an origin opened for `parent` (none recorded: null), and with `companion` (the app's companion origin)
  * the companionResponder, as one script's source. The links to the app's files (downloads.ts) come with it, and before it
  * what Firefox needs for a fetch with `keepalive` (keepalive.ts), what hides the worker (hide-worker.ts) and the file
- * dialogs from the app, and what lets an EventSource connect again (event-source.ts).
+ * dialogs from the app, what lets an EventSource connect again (event-source.ts), and what has the browser keep the app's
+ * cookies (cookies.ts).
  */
 export function agentSource(parent: string | null, companion?: string): string {
   const agent = `(${altoAgent.toString()})(${JSON.stringify(parent)}, (raw) => (${checkAppPath.toString()})(raw, ${JSON.stringify(RESERVED_PREFIX)}), ${JSON.stringify(FRAME_TOKEN_KEY)}, ${watchSlowSpots.toString()}, ${watchPageReports.toString()}, ${watchUse.toString()}, ${watchBlank.toString()}, ${atLinkClick.toString()}, ${postToShell.toString()}, ${keepMargins.toString()});`;
   // After the agent, which throws on a page it stops: that page answers nobody.
   const responder = companion ? `(${companionResponder.toString()})(${JSON.stringify(companion)}, ${JSON.stringify(COMPANION_PATH)});` : "";
-  return keepaliveScript() + hideWorkerScript() + `(${hideFileDialogs.toString()})();` + eventSourceScript() + agent + downloadsScript() + responder;
+  return keepaliveScript() + hideWorkerScript() + `(${hideFileDialogs.toString()})();` + eventSourceScript() + cookiesScript() + agent + downloadsScript() + responder;
 }

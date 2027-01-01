@@ -145,6 +145,13 @@ Versions below 0.0.1 (0.0.50 and down) were published as `@assistant-ui/appos`, 
   `target="_blank"` of its own. A form to one of the app's own pages with `target="_top"` or `_parent` opens in the app's
   frame, as such a link does. A form your app handles itself stays its own. This holds for every app, whatever version it
   is built with, and needs no new build.
+- Cookies that an app sets on its page (`document.cookie`, and so js-cookie, universal-cookie, Paraglide or a consent
+  banner) are kept in Alto and on a site that embeds it, as on the app's own site: in Chrome, Firefox and Safari 26.2 or
+  newer. Before, Chrome and Safari dropped nearly all of them without an error, and Firefox those with `SameSite=Lax` or
+  `Strict`: a sign-in was forgotten, a language never changed, a banner asked again on each page. Chrome keeps about 10 KB
+  of them for an app, and drops the oldest first. Your app's server still gets none. `cookieStore.set()` is as before:
+  browsers refuse or drop most of what it sets there, so use `document.cookie`. This holds for every app, whatever version
+  it is built with, and needs no new build.
 
 ## 0.0.19
 

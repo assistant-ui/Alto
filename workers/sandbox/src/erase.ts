@@ -1,7 +1,8 @@
 // Erasing an origin whole: an app's (boot.ts) or its companion's (companion.ts). What the app stored and what the
 // sandbox kept go alike, so nothing the app wrote outlives it. A page sweeps what it can reach, then the sandbox's
 // server answers CLEAR_PATH with Clear-Site-Data, which also takes what a page can't: a database another page holds
-// open, the service worker. Whatever is still there after both is an error the person sees.
+// open, the service worker, a cookie with a path of its own. Whatever is still there after both is an error the person
+// sees, but for such a cookie: no page here sees it.
 import { CLEAR_PATH } from "./config";
 
 /** How long a database another page holds open may take to go. */
@@ -63,11 +64,14 @@ export async function eraseOrigin(): Promise<void> {
   } catch {
     // No OPFS.
   }
-  for (const c of document.cookie.split(";")) {
-    const name = c.split("=")[0].trim();
-    if (name) document.cookie = `${name}=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/`;
-  }
-  // Offline, or a browser without Clear-Site-Data: the sweep above is all, and the check below says what it missed.
+  // A cookie goes only if the same path and `Domain` are named, and whether it is `Partitioned` (cookies.ts). Which it has
+  // the page isn't told, so each is tried. One with another path than "/" (the app's `/docs`) is left to CLEAR_PATH, which in
+  // Safari leaves any with a `Domain`.
+  for (const cookie of document.cookie.split("; "))
+    for (const domain of ["", `; Domain=${location.hostname}`])
+      for (const partitioned of ["", "; Partitioned"]) document.cookie = `${cookie}; Max-Age=0; Path=/${domain}; SameSite=None; Secure${partitioned}`;
+  // Offline, or a browser without Clear-Site-Data: the sweep above is all. The check below says what it missed, but for a
+  // cookie with another path.
   await fetch(CLEAR_PATH, { method: "POST", cache: "no-store", credentials: "same-origin", signal: AbortSignal.timeout(STEP_MS) }).catch(() => undefined);
   await Promise.all(deleting);
   const left = [
