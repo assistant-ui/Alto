@@ -64,10 +64,11 @@ export class Edits {
   put<L extends List>(list: L, thing: Things[L]) {
     this.#sql(`INSERT INTO things (id, list, data, of) VALUES (?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET data = excluded.data, gone = 0 WHERE list = excluded.list AND of = excluded.of`, thing.id, list, JSON.stringify(thing), this.#of);
   }
-  take(ids: string[]) {
+  /** Takes off those of a list: an agent can send an id of another one, which stays. */
+  take(list: List, ids: string[]) {
     // Numbered by the take, so that the first taken off go first, however old they are.
     const [last] = this.#sql(`SELECT MAX(gone) AS gone FROM things`);
-    for (const id of ids) this.#sql(`UPDATE things SET gone = ? WHERE id = ? AND of = ?`, Number(last?.gone ?? 0) + 1, id, this.#of);
+    for (const id of ids) this.#sql(`UPDATE things SET gone = ? WHERE id = ? AND list = ? AND of = ?`, Number(last?.gone ?? 0) + 1, id, list, this.#of);
     this.#sql(`DELETE FROM things WHERE gone > 0 AND n NOT IN (SELECT n FROM things WHERE gone > 0 ORDER BY gone DESC, n DESC LIMIT ?)`, GONE);
   }
 

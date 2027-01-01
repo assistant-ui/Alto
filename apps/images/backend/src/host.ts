@@ -213,7 +213,7 @@ const ImagesHost = resource((file: ImagesFile) => {
     unpaint(ids: string[], of?: string) {
       mayWrite(this, "change the picture");
       const on = onto(of);
-      edits.take(idsOf(ids));
+      edits.take("strokes", idsOf(ids));
       on.strokes = edits.all("strokes");
       events.emit("changed", { what: "touches" }, this.caller);
       return { done: true as const };
@@ -231,7 +231,7 @@ const ImagesHost = resource((file: ImagesFile) => {
     unmark(ids: string[], of?: string) {
       mayWrite(this, "draw on the picture");
       const on = onto(of);
-      edits.take(idsOf(ids));
+      edits.take("marks", idsOf(ids));
       on.marks = edits.all("marks");
       events.emit("changed", { what: "marks" }, this.caller);
       return { done: true as const };
@@ -275,7 +275,7 @@ const ImagesHost = resource((file: ImagesFile) => {
       if (note.by.user !== this.caller.auth && !(this.caller.claims as AltoClaims).roles.includes("owner")) reject("Only who wrote a comment, and the file's owner, delete it.", "forbidden");
       if (to.notes[0]!.id !== id) return setThread({ ...to, notes: to.notes.filter((one) => one.id !== id) });
       if (leftOf(to.notes, saw).length) reject("Someone answered since, so it stays.", "changed");
-      edits.take([thread]);
+      edits.take("threads", [thread]);
       on.threads = on.threads.filter((one) => one.id !== thread);
       return { thread };
     },

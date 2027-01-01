@@ -11,6 +11,12 @@ const DRAW_MS = 8000;
 
 export const MCP_INSTRUCTIONS = `One picture, and what was done to it: people see it change as you do. look shows it, info says what was done. edit crops, turns, resizes, adjusts it and takes its background away; touch fills in, erases or restores a part under a brush; draw puts lines, arrows, boxes and words on it. None of that touches the original: undraw, untouch and edit take it off again. ${WHERE} People point with comments at what they want: comments reads them, comment answers or adds one, resolve settles one. wait_for_events waits for commented and changed. A person puts the picture here, on the page: one of theirs, or one a model made from their words. Another in its place starts over, and the ones before stay under Versions in the file's menu.`;
 
+/** Which of these ids are none of a list. */
+const missing = (ids: string[], list: { id: string }[]) => {
+  const none = ids.filter((id) => !list.some((one) => one.id === id));
+  return none.length ? { missing: none } : {};
+};
+
 export const imagesMcpTools = ({
   state,
   edits,
@@ -64,10 +70,13 @@ export const imagesMcpTools = ({
     },
   }),
   untouch: tool({
-    description: "Takes off what touch did, or a person's brush, by the ids info lists under touches.",
+    description: "Takes off what touch did, or a person's brush, by the ids info lists under touches. missing: ids that are none of these; the rest is done.",
     parameters: { type: "object", properties: { ids: { type: "array", items: { type: "string" } } }, required: ["ids"], additionalProperties: false },
     annotations: { idempotentHint: true },
-    execute: ({ ids }, { caller }) => commands.as(caller).unpaint(ids),
+    execute: async ({ ids }, { caller }) => {
+      const not = missing(ids, state.strokes);
+      return { ...(await commands.as(caller).unpaint(ids)), ...not };
+    },
   }),
   draw: tool({
     description: DRAW.description,
@@ -79,10 +88,13 @@ export const imagesMcpTools = ({
     },
   }),
   undraw: tool({
-    description: "Removes marks by the ids draw answered or info lists under marks.",
+    description: "Removes marks by the ids draw answered or info lists under marks. missing: ids that are none of these; the rest is done.",
     parameters: { type: "object", properties: { ids: { type: "array", items: { type: "string" } } }, required: ["ids"], additionalProperties: false },
     annotations: { idempotentHint: true },
-    execute: ({ ids }, { caller }) => commands.as(caller).unmark(ids),
+    execute: async ({ ids }, { caller }) => {
+      const not = missing(ids, state.marks);
+      return { ...(await commands.as(caller).unmark(ids)), ...not };
+    },
   }),
   comments: tool({
     description: `The open comments, or all with resolved true: where each is on the picture, and its notes, the first one and its answers. ${WHERE}`,
