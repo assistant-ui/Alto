@@ -5,7 +5,7 @@ import { lay } from "alto-ui/lay";
 import { behind, onPageAway } from "alto-ui/on-page-away";
 import { ownKept } from "alto-ui/own-kept";
 import { BOX, ownUndo } from "alto-ui/own-undo";
-import { useCallback, useEffect, useRef, useState, type CompositionEvent, type Dispatch, type SetStateAction } from "react";
+import { useCallback, useEffect, useRef, useState, type CompositionEvent } from "react";
 import type { State, Wrote } from "../backend/src/host";
 import { MAX_CHARS, type Source } from "./local";
 
@@ -34,13 +34,11 @@ export function useDumpSync({
   file,
   state,
   commands,
-  onProblem,
 }: {
   /** Names the file in this browser. */
   file: string;
   state: State | undefined;
   commands: Source["commands"];
-  onProblem: Dispatch<SetStateAction<string | undefined>>;
 }) {
   /** What is in the box (`typed`), and the phrases said that wait to go in after it (`said`), as `waits` has them. */
   const [{ typed, said }, draw] = useState({ typed: "", said: "" });
@@ -83,10 +81,8 @@ export function useDumpSync({
   const ended = useRef(false);
   const pressed = useRef(false);
   const held = useRef<{ text: string; rev?: number }>(undefined);
-  const problemRef = useRef(onProblem);
-  problemRef.current = onProblem;
-  /** What a failed save put there: the one thing a save that goes through takes away, as the rest says of Format, Clear or the microphone. */
-  const failed = useRef<string>(undefined);
+  /** Why the last save failed: a line of its own, so a save never takes away what Format, Clear or the microphone said. */
+  const [problem, setProblem] = useState<string>();
 
   /**
    * Puts `next` in the box: all that isn't typed there goes in through this. `move` takes an offset in the box to the new
@@ -120,6 +116,7 @@ export function useDumpSync({
       fill("heard", both.text, both.move);
     }
     if (both.text !== theirs) soon.current();
+    else setProblem(undefined); // The file has all there is here.
   }, [fill]);
   const hearNewest = useCallback(() => {
     const now = newest.current;
@@ -165,8 +162,10 @@ export function useDumpSync({
     clearTimeout(timer.current);
     timer.current = undefined;
     if (saving.current) return saving.current.then(() => saveNow.current());
+    // Nothing left to save, so a failed save is over with.
+    if (!unsure.current && latest.current === base.current.text) return setProblem(undefined);
     // Too long, it stays in the box, which says so, and is saved once it isn't.
-    if (!unsure.current && (latest.current === base.current.text || latest.current.length > MAX_CHARS)) return;
+    if (!unsure.current && latest.current.length > MAX_CHARS) return;
     const save: Going = (going.current = unsure.current ?? { text: latest.current, over: base.current, n: ++count.current });
     const had = newest.current?.rev;
     let again = false;
@@ -174,9 +173,7 @@ export function useDumpSync({
       answer.then(
         ({ rev, text: theirs }) => {
           unsure.current = undefined;
-          const said = failed.current;
-          failed.current = undefined;
-          if (said) problemRef.current((now) => (now === said ? undefined : now));
+          setProblem(undefined);
           if (theirs !== undefined) return hear(theirs, rev);
           base.current = { text: save.text, rev };
           again = latest.current !== save.text;
@@ -184,7 +181,7 @@ export function useDumpSync({
         (e: unknown) => {
           // Not in the file for sure: the box keeps it, and the next change, or the file's next text, saves it again.
           unsure.current = carriedOut(e) ? save : undefined;
-          problemRef.current((failed.current = errorText(e)));
+          setProblem(errorText(e));
         },
       );
     saving.current = answered(save, commands.write(save.text, save.over.rev, page, save.n, save.after) as Promise<Wrote>);
@@ -300,5 +297,5 @@ export function useDumpSync({
     if (!pressed.current) rest();
   }, [change, rest]);
 
-  return { box, text, typed, said, latest, heard, fill, change, changed, appendPhrase, save, onFocus, onCompositionStart, onCompositionEnd };
+  return { box, problem, text, typed, said, latest, heard, fill, change, changed, appendPhrase, save, onFocus, onCompositionStart, onCompositionEnd };
 }

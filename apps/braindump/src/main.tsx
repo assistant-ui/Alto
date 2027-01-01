@@ -100,7 +100,7 @@ function Dump({ file, state, commands, outbox, canEdit = true, unkept: stays }: 
   /** The last result Format made and couldn't keep: Format again with the same text and shape keeps it, no new AI call. */
   const [unkept, setUnkept] = useState<{ kind: Kind; text: string; made: Awaited<ReturnType<typeof format>> }>();
 
-  const sync = useDumpSync({ file, state, commands, onProblem: setProblem });
+  const sync = useDumpSync({ file, state, commands });
   const voice = useVoice({ onPhrase: sync.appendPhrase, onProblem: setProblem });
 
   /** Local only: fills the box with one of the demo dumps and formats it. */
@@ -144,11 +144,7 @@ function Dump({ file, state, commands, outbox, canEdit = true, unkept: stays }: 
     if (!(await confirm({ title: "Clear this dump?", text: "The text and what Format made of it can't come back.", action: "Clear" }))) return;
     setProblem(undefined);
     if (sync.latest.current && sync.heard.current !== heard) {
-      const why = "Somebody changed the dump since, so it stays.";
-      setProblem(why);
-      // A save that waits would take the words away as it succeeds.
-      await sync.save();
-      return setProblem((now) => now ?? why);
+      return setProblem("Somebody changed the dump since, so it stays.");
     }
     setCleared((before) => [...before, ...saw]);
     setUnkept(undefined);
@@ -303,6 +299,9 @@ function Dump({ file, state, commands, outbox, canEdit = true, unkept: stays }: 
         </section>
         {stays && (
           <ErrorLine className="px-1 pt-3 text-meta">{stays}</ErrorLine>
+        )}
+        {sync.problem && sync.problem !== problem && (
+          <ErrorLine className="px-1 pt-3 text-meta">{sync.problem}</ErrorLine>
         )}
         {problem && (
           <ErrorLine className="px-1 pt-3 text-meta">{problem}</ErrorLine>
