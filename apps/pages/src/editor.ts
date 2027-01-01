@@ -153,21 +153,23 @@ function markTodos(list: HTMLElement) {
 /** A paste of that. Firefox takes no data as it makes one. */
 const pasteOf = (clipboardData: DataTransfer) => Object.defineProperty(new ClipboardEvent("paste", { cancelable: true }), "clipboardData", { value: clipboardData });
 
+/** What a row's depth and its mark go by in markRows' HTML. No page knows the name, so nothing that is pasted has it. */
+const ROW = `data-row-${crypto.randomUUID()}`;
 /**
  * The HTML of a paste or a drop with the rows of a list marked that Word and Outlook copy as paragraphs: their style says how deep
  * one is. Lexical puts the copy's stylesheet on each element before it reads any, and with that the browser drops what only Word
  * knows. Undefined where there are none, or they are marked.
  */
 function markRows(html: string): string | undefined {
-  if (!html.includes("mso-list") || html.includes("data-row-depth")) return undefined;
+  if (!html.includes("mso-list") || html.includes(ROW)) return undefined;
   const page = new DOMParser().parseFromString(html, "text/html");
   for (const el of page.querySelectorAll('p[style*="mso-list"], span[style*="mso-list"]')) {
     const style = el.getAttribute("style")!;
     const depth = /mso-list:[^;]*\blevel(\d)/.exec(style)?.[1];
-    if (el.localName === "span") el.toggleAttribute("data-row-mark", /mso-list:\s*ignore/i.test(style));
-    else if (depth) el.setAttribute("data-row-depth", depth);
+    if (el.localName === "span") el.toggleAttribute(ROW, /mso-list:\s*ignore/i.test(style));
+    else if (depth) el.setAttribute(ROW, depth);
   }
-  return page.querySelector("[data-row-depth]") ? page.documentElement.outerHTML : undefined;
+  return page.querySelector(`p[${ROW}]`) ? page.documentElement.outerHTML : undefined;
 }
 
 /**
@@ -175,8 +177,8 @@ function markRows(html: string): string | undefined {
  * with any other mark ("Step 1:") stays a paragraph, and keeps it.
  */
 function wordRow(p: HTMLElement) {
-  const depth = Number(p.dataset.rowDepth ?? 0);
-  const mark = depth ? p.querySelector("[data-row-mark]") : undefined;
+  const depth = Number(p.getAttribute(ROW) ?? 0);
+  const mark = depth ? p.querySelector(`span[${ROW}]`) : undefined;
   if (!mark) return null;
   const said = mark.textContent.trim();
   const counts = /^\(?(?:[\da-z]+\.)*(?:\d+|[a-z]+[.)])[.)]?$/i.test(said);
