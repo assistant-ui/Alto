@@ -21,7 +21,7 @@ import { BADGE, Box, Dot, Empty, Grow, ITEM, LIST, META, PAGE, PAGE_TITLE, summa
 /** No answer came, so the server may have done it or not: what it refuses comes as one of these two. */
 const lost = (e: unknown) => !!server && !(e instanceof MovedError || (e instanceof CloudError && !isRetryable(e)));
 /** After a failure: the branches as they are now. Offline, the page stays as it was. */
-const listAgain = () => repo.branches().then(render, () => {});
+const listAgain = () => repo.branches().then(() => render(true), () => {});
 
 export async function branchesView(): Promise<ReactNode> {
   const def = await repo.defaultBranch();

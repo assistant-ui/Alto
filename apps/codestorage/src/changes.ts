@@ -74,7 +74,7 @@ let saves: Promise<unknown> = Promise.resolve();
 /** Keeps them after what goes on now; `ms` later for a message being typed, as each save writes all of them. */
 export function draftSoon(ms = 0) {
   clearTimeout(draftTimer);
-  draftTimer = setTimeout(() => void saveStaged().then((others) => (others ? render() : undefined)).catch(fail), ms);
+  draftTimer = setTimeout(() => void saveStaged().then((others) => (others ? render(true) : undefined)).catch(fail), ms);
 }
 // Back from the browser's back/forward cache: what was put down as it went is taken in before it is changed again.
 addEventListener("pageshow", (e: PageTransitionEvent) => e.persisted && started && void saveStaged().catch(fail));
@@ -194,7 +194,7 @@ async function bringTogether() {
       channel.postMessage({ type: "draft", id, at });
       if (of !== era) return;
       sayThere("saved");
-      if (await saveStaged()) await render();
+      if (await saveStaged()) await render(true);
     } catch (e) {
       if (of !== era) return;
       const code = e instanceof CloudError ? e.code : "";
@@ -204,7 +204,7 @@ async function bringTogether() {
       if (code === "forbidden" && canWrite) {
         // Made a viewer while this was open.
         setCanWrite((await server!.refs(true).catch(() => undefined))?.role !== "viewer");
-        if (!canWrite) return (togetherSoon(1000), await render());
+        if (!canWrite) return (togetherSoon(1000), await render(true));
       }
       sayThere("offline");
       togetherSoon(code === "access-changed" ? 1000 : 30_000);
@@ -498,8 +498,8 @@ export const own: Own = ownKept({
   // One left open before: its editor again, unless they have gone to another file.
   known(_, now) {
     // The commit bar knows its author, and the changes are theirs.
-    if (started) void followStaged().then(render, fail);
+    if (started) void followStaged().then(() => render(true), fail);
     if (now.has(editKey())) return own.change<KeptEdits>(editKey(), (_, there) => [...listOf(now.get(editKey()) as KeptEdits), ...listOf(there)]);
-    if (started) void reopen().then((there) => (there ? render() : undefined));
+    if (started) void reopen().then((there) => (there ? render(true) : undefined));
   },
 });

@@ -40,7 +40,7 @@ let status = "";
  * at the same place (a change undone in the bar, a return to the tab) keeps what's typed in it, an open editor's text
  * and its undo included.
  */
-let page: { place: string; node: ReactNode } = { place: "", node: null };
+export let page: { place: string; node: ReactNode } = { place: "", node: null };
 export let bar: { n: number; items: { path: string; status: Status }[] } | undefined;
 export let started = false;
 /** Why the repository didn't open: shown with Try again in place of the page. */
