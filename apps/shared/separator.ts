@@ -42,18 +42,25 @@ function isAmounts([heading, ...rows]: Row[]): boolean {
   return !!heading && !amount(heading) && rows.every(amount) && rows.some(({ text }) => text.includes(","));
 }
 
+/** How well `by` parts them: the share of the rows that have the same columns, the most of two or more, and how many that is. None where no more than half have any. */
+function fit(rows: Row[]): { like: number; columns: number } {
+  const counts = new Map<number, number>();
+  for (const { columns, sound } of rows) if (sound && columns > 1) counts.set(columns, (counts.get(columns) ?? 0) + 1);
+  const parted = [...counts.values()].reduce((a, b) => a + b, 0);
+  const [columns, n] = [...counts].reduce((a, b) => (b[1] > a[1] || (b[1] === a[1] && b[0] > a[0]) ? b : a), [1, 0]);
+  return parted > rows.length / 2 ? { like: n / rows.length, columns } : { like: 0, columns: 1 };
+}
+
 /**
- * Which mark parts the cells of a CSV: the one that gives most of its rows the columns of the first, two or more. Of several
- * the one that gives the most columns, and the comma before others. One column of amounts such as 5,00 is parted by ";", as
- * the program that wrote it would have.
+ * Which mark parts the cells of a CSV: the one that gives the most of its rows the same columns. Of several the one that
+ * gives the most columns, and the comma before others, also where none does. So a title over the table decides nothing. One
+ * column of amounts such as 5,00 is parted by ";", as the program that wrote it would have.
  */
 export function separatorOf(text: string): Separator {
   const tries = MARKS.map((by) => {
     const rows = rowsBy(text, by);
-    const columns = rows[0]?.columns ?? 1;
-    const like = columns > 1 && rows[0]!.sound ? rows.filter((row) => row.sound && row.columns === columns).length / rows.length : 0;
-    return { by, rows, columns, like };
+    return { by, rows, ...fit(rows) };
   });
-  const best = tries.reduce((a, b) => (b.like > a.like || (b.like === a.like && b.columns > a.columns) ? b : a));
-  return best.columns === 1 && isAmounts(best.rows) ? ";" : best.by;
+  if (tries.every(({ rows }) => rows[0]?.columns === 1) && isAmounts(tries[0]!.rows)) return ";";
+  return tries.reduce((a, b) => (b.like > a.like || (b.like === a.like && b.columns > a.columns) ? b : a)).by;
 }
