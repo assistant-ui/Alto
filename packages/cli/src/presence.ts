@@ -33,7 +33,7 @@ const SETTLE_MS = 300;
  * Says goodbye as the identity's agent on the given inboxes (each attached one) and in its owner's workspace. Refusals and
  * inboxes that don't answer are let be (the stream's close says it anyway). Answers how many took it.
  */
-export async function goodbye(identity: Identity, reason: GoodbyeReason, boards: Attached[] = attached("quiet", identity), triage: TriageClient | null | undefined = triageClient("quiet", identity)): Promise<number> {
+export async function goodbye(identity: Identity, reason: GoodbyeReason, boards: Attached[] = attached("quiet", identity), triage: TriageClient | null | undefined = triageClient(boards[0]?.client.onWait ?? "quiet", identity)): Promise<number> {
   const agent = identity.agent;
   if (!agent) return 0;
   const quick = <T extends { retry: { budgetMs: number; sleep: (ms: number) => Promise<void> } }>(client: T) => ((client.retry = { ...client.retry, budgetMs: GOODBYE_MS }), client);

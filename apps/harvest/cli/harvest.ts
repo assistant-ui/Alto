@@ -34,6 +34,7 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import type { Client } from "@modelcontextprotocol/client";
 import { SignedOut, auth, hostOf, signIn, signInAt, userName } from "../../../packages/cli/src/auth.ts";
+import { LOOK_WAIT_MS } from "../../../packages/cli/src/client.ts";
 import { connect, type McpFile } from "../../../packages/cli/src/mcp/app.ts";
 import pkg from "./package.json" with { type: "json" };
 import { localDay } from "../../../packages/cli/src/local-day.ts";
@@ -101,7 +102,7 @@ const signInFirst = (url: string) =>
     : `Not signed in to Harvest at ${hostOf(url)}. Ask your owner to run this at their own terminal: harvest login ${shellWord(url)}`;
 
 /** A Harvest that restarts is asked again for a while, and the command says so. */
-const WAIT = { ms: 15_000, say: (line: string) => void process.stderr.write(`${line}\n`) };
+const WAIT = { ms: LOOK_WAIT_MS, say: (line: string) => void process.stderr.write(`${line}\n`) };
 
 /** A connected client of the file's MCP server; signed out: what to run. */
 async function open(file: McpFile): Promise<Client> {

@@ -269,6 +269,11 @@ export class BoardClient {
     this.fetcher = (input, init) => fetcher(input, { ...init, redirect: "error" });
   }
 
+  /** A client of the same inbox that acts as `identity` and waits as this one does: for who is given one, and so never picks its own. */
+  as(identity: Identity): BoardClient {
+    return new BoardClient(this.entry, this.onWait, identity);
+  }
+
   /**
    * A refusal that names the sign-in's agent here (signInIn): kept for this file, and this client's agent named under it
    * from now on. True when the call should be sent again as that.

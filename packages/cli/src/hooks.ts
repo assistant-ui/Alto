@@ -532,7 +532,7 @@ export async function registerOn(client: BoardClient, args: { harness: Harness; 
  * first registration reads the lane from here on; a resume keeps its place.
  */
 export async function registerAt(board: Attached, id: string, session: string | undefined, args: Parameters<typeof registerOn>[1]): Promise<Attached> {
-  const client = new BoardClient(board.entry, "quiet", { agent: id, session });
+  const client = board.client.as({ agent: id, session });
   await registerOn(client, args);
   const mine = { ...board, client };
   if (position(board.prefix, id) === undefined) await newEvents([mine], { waitMs: 0 });
@@ -544,7 +544,7 @@ export async function registerAt(board: Attached, id: string, session: string | 
  * (`prompts`), what its session reads there (GET prompts): the inbox's `hook.register` tool where it is called, one call.
  */
 export async function registerWith(board: Attached, id: string, session: string | undefined, args: Parameters<typeof registerOn>[1], prompts?: { wake?: string; cwd?: string }): Promise<{ board: Attached; agent: Agent; served?: Served }> {
-  const client = new BoardClient(board.entry, "quiet", { agent: id, session });
+  const client = board.client.as({ agent: id, session });
   const mine = { ...board, client };
   let placed = false;
   const otherwise = async () => {
@@ -590,7 +590,7 @@ export async function register(session: string, state: SessionState | undefined,
   const hooks = registered.find((r) => r.served)?.served?.hooks;
   // Its owner's workspace too (their session): a first registration reads that lane from here on, so
   // what they write before its first look (alto inbox stream, inbox events, the Stop hook) still reaches it.
-  const triage = triageClient("quiet", { agent: id, session });
+  const triage = triageClient(boards[0]!.client.onWait, { agent: id, session });
   if (triage && position(TRIAGE_LANE, id) === undefined) await newEvents([], { waitMs: 0, triage });
   const tried = [...new Set([...(state?.boards ?? []), ...boards.map((b) => b.prefix)])];
   // Registered again after a goodbye (`alto inbox leave`, then a resume): here again (no leftAt). Its `alto inbox agent`, for its goodbye.
@@ -614,7 +614,7 @@ export async function register(session: string, state: SessionState | undefined,
  */
 async function newLook(boards: Attached[]): Promise<Look> {
   const first = boards[0];
-  const client = first && new BoardClient(first.entry, "quiet", {});
+  const client = first?.client.as({});
   const looks = client
     ? await client
         .hook<{ agents: Pick<Agent, "name" | "icon" | "color">[] }>("hook.looks", {}, async () => {
