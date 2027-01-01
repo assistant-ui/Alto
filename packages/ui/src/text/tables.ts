@@ -89,7 +89,7 @@ function again(mine: string, there: string): string {
 /** A table's cells by the ids of their row and column. */
 function cellsOf({ rows, ids }: Table) {
   const [r, c] = [new Map(ids.rows.map((id, i) => [id, i])), new Map(ids.columns.map((id, i) => [id, i]))];
-  return { ids, r, c, at: (row: string, column: string): string | undefined => (r.has(row) && c.has(column) ? (rows[r.get(row)!]![c.get(column)!] ?? "") : undefined) };
+  return { ids, at: (row: string, column: string): string | undefined => (r.has(row) && c.has(column) ? (rows[r.get(row)!]![c.get(column)!] ?? "") : undefined) };
 }
 type Cells = ReturnType<typeof cellsOf>;
 /**
@@ -116,10 +116,9 @@ function laidLines(was: string[], mine: string[], now: string[], wrote: (side: 0
 
 /**
  * The tables `mine` and `now`, each changed from `was`, as one with both changes. Every row, column and word that either
- * put in is in it. `apart`: `mine` without what can't stand beside `now`, for an Undo, which leaves what somebody else has
- * changed since: a cell in which both changed the same words says what it did in `was`, and a row or column they wrote in stays.
+ * put in is in it.
  */
-export function laidTables(was: Table, mine: Table, now: Table): { table: Table; apart: Table } {
+export function laidTables(was: Table, mine: Table, now: Table): Table {
   const [before, ...both] = [was, mine, now].map(cellsOf) as [Cells, Cells, Cells];
   const wrote = (side: 0 | 1, cells: (of: Cells) => [row: string, column: string][]) =>
     cells(both[side]).some(([r, c]) => {
@@ -131,22 +130,15 @@ export function laidTables(was: Table, mine: Table, now: Table): { table: Table;
   // Together they took out every one. A table has a row and a column at least, so the first that is there now stays, as the last one does in the menus.
   if (!rows.length) rows.push(now.ids.rows[0] ?? saidId("r", [], new Set(columns)));
   if (!columns.length) columns.push(now.ids.columns[0] ?? saidId("c", [], new Set(rows)));
-  const clash = new Set<string>();
   const out = rows.map((r) =>
     columns.map((c) => {
       const [my, there, had] = [both[0].at(r, c), both[1].at(r, c), before.at(r, c)];
       if (my === undefined || there === undefined) return my ?? there ?? "";
       if (had === undefined) return again(my, there);
-      const laid = laidCell(had, my, there);
-      if (laid.clash) clash.add(`${r} ${c}`);
-      return laid.text;
+      return laidCell(had, my, there).text;
     }),
   );
-  const own = { rows: rows.filter((r) => both[0].r.has(r) || before.r.has(r)), columns: columns.filter((c) => both[0].c.has(c) || before.c.has(c)) };
-  return {
-    table: { rows: out, ids: { rows, columns } },
-    apart: { rows: own.rows.map((r) => own.columns.map((c) => (clash.has(`${r} ${c}`) ? undefined : both[0].at(r, c)) ?? before.at(r, c) ?? "")), ids: own },
-  };
+  return { rows: out, ids: { rows, columns } };
 }
 
 /**

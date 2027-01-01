@@ -64,7 +64,7 @@ export function undoEdit(step: Step, { blocks, order }: Doc, text?: string): Edi
     const now = blocks[step.table.id];
     if (!now?.rows) return;
     const [is, was, there] = [step.table, step.before, now].map(({ rows, ids }) => tableOf(rows!, ids)) as [Table, Table, Table];
-    const { rows, ids } = laidTables(is, was, there).table;
+    const { rows, ids } = laidTables(is, was, there);
     if (!sameIds(ids, there.ids)) return { put: [{ ...now, rows, ids }], from: [now] };
   }
 }

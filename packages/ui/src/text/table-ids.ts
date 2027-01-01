@@ -23,40 +23,14 @@ function actedIds(ids: Ids, act: (rows: string[][]) => string[][]): Ids {
   return { rows: now.map((row) => from(row, 0)), columns: columnsOf(now).map((column) => from(column, 1)) };
 }
 
-export type Restore = (rows: string[][]) => string[][] | undefined;
-
-/** The editor hands the page this same grid. Only the menu knows what it did to make it. */
-export const restores = new WeakMap<string[][], Restore>();
-
-/**
- * Takes a table from the rows and columns `from`, as `came`, to those of `to`, and back again. Cells go by their ids, so
- * what was written in them stays. A row or column only `from` has goes, if it still reads as it came; one only `to` has comes out of `kept`.
- */
-function restorer(table: TableIds, from: Ids, came: string[][], to: Ids, kept: string[][]): Restore {
-  return (current) => {
-    // Typing keeps the ids. A change of shape or an uncertain match gives the table other ones.
-    // If the whole block was deleted and restored, its old component no longer draws the next grid.
-    const shown = table.next ?? { of: JSON.stringify(table.of), now: table.now };
-    if (shown.now !== from || shown.of !== JSON.stringify(current)) return;
-    if (from.rows.some((id, r) => !to.rows.includes(id) && JSON.stringify(current[r]) !== JSON.stringify(came[r]))) return;
-    if (from.columns.some((id, c) => !to.columns.includes(id) && current.some((line, r) => line[c] !== came[r]![c]))) return;
-    const back = to.rows.map((row, r) => to.columns.map((column, c) => current[from.rows.indexOf(row)]?.[from.columns.indexOf(column)] ?? kept[r]![c]!));
-    table.next = { of: JSON.stringify(back), now: to };
-    restores.set(back, restorer(table, to, back, from, current));
-    return back;
-  };
-}
-
-/** Keep the cell keys through a menu action, its Undo and its Redo. */
+/** Keep the cell keys through a menu action. */
 export function actedRows(table: TableIds, act: (rows: string[][]) => string[][]): string[][] {
-  const { of: rows, now: before } = table;
+  const { of: rows } = table;
   const next = act(rows);
   const grid = JSON.stringify(next);
   // Two rows that read the same changed places: the page hears of no change, so neither do the ids.
   if (grid === JSON.stringify(rows)) return next;
-  const after = actedIds(before, act);
-  table.next = { of: grid, now: after };
-  restores.set(next, restorer(table, after, next, before, rows));
+  table.next = { of: grid, now: actedIds(table.now, act) };
   return next;
 }
 
@@ -90,15 +64,14 @@ export function carriedIds(was: string[][], now: string[][], ids: Ids): Ids {
   return was.every((_, r) => stays(r, 0)) && was[0]!.every((_, c) => stays(0, c)) ? ids : told();
 }
 
-/** The ids of `rows` as they are drawn now. `local`: they are so by an action made here (actedRows) or its Undo. `was`: what it answered for a table that went and is back. */
-export function useTableIds(rows: string[][], was?: TableIds): { ids: TableIds; local: boolean } {
-  const [ids] = useState<TableIds>(() => was ?? { of: rows, now: freshIds(rows), next: null });
+/** The ids of `rows` as they are drawn now. */
+export function useTableIds(rows: string[][]): TableIds {
+  const [ids] = useState<TableIds>(() => ({ of: rows, now: freshIds(rows), next: null }));
   const grid = JSON.stringify(rows);
-  const local = ids.next?.of === grid;
   if (JSON.stringify(ids.of) !== grid) {
-    ids.now = local ? ids.next!.now : carriedIds(ids.of, rows, ids.now);
+    ids.now = ids.next?.of === grid ? ids.next.now : carriedIds(ids.of, rows, ids.now);
     ids.next = null;
     ids.of = rows;
   }
-  return { ids, local };
+  return ids;
 }

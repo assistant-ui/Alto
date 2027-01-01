@@ -43,7 +43,7 @@ export function EditTable({ label, rows, focus, onChange, onUndo, onLeave }: { l
   /** What the cell the keyboard is in shows, and where the caret is in it. */
   const shown = useRef({ words: "", from: 0, to: 0 });
   /** Each row and column has an id for as long as it is there: a cell keeps its element, and with it its Undo and its open menu, wherever it goes. A menu closes as its cell goes, or another is the first, which has the grips. */
-  const { ids } = useTableIds(rows);
+  const ids = useTableIds(rows);
   const key = (r: number, c: number) => `${ids.now.rows[r]} ${ids.now.columns[c]}`;
   /** The cell a word is being composed in (Japanese, an accent), and what it shows until that is done. */
   const [composed, setComposed] = useState<{ key: string; words: string }>();

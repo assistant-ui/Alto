@@ -156,7 +156,7 @@ export const BLOCKS: Blocks<Block> = {
     if (mine.rows || now.rows) {
       if (!from.rows || !mine.rows || !now.rows) return undefined;
       const was = tableIn(from);
-      const { rows, ids } = laidTables(was, tableIn(mine, was), tableIn(now, was)).table;
+      const { rows, ids } = laidTables(was, tableIn(mine, was), tableIn(now, was));
       return rows.length <= MAX.rows && rows.every((row) => row.length <= MAX.columns && row.every((cell) => cell.length <= MAX.cell)) ? { ...more, rows, ids } : undefined;
     }
     if (mine.type !== now.type && (mine.type === "divider" || now.type === "divider")) return undefined;
