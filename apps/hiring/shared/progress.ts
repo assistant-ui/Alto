@@ -10,8 +10,8 @@ export const HAPPENED = ["asked", "answered", "ready", "first", "second", "invit
  *              another time
  *   answered   they answered it
  *   ready      the agent has no more to ask: a person decides, whether they answered or not
- *   first      they are at the first call, from its beginning, and
- *   second     at the second: a person said yes after the first
+ *   first      they are at the first call. Back from the second, since they came to it; if they never were, since the move
+ *   second     they are at the second: a person said yes after the first
  *   invited    they were invited to the call they are at, and pick a time
  *   requested  they picked a time, which a person has to confirm
  *   booked     the call is at a time. Again with another one: it was moved
@@ -104,11 +104,19 @@ export function callOf(happened: readonly Happened[] | undefined): Call {
   for (const h of happened ?? []) {
     const back = h.what === "first" && n === 2;
     if (h.what === "first" || h.what === "second") n = h.what === "first" ? 1 : 2;
-    // Back at the first call, they are at it since they were.
-    if (!back) calls[n] = afterEvent(calls[n], h);
+    // Back from the second call, it is as they left it (since when they are at it: firstSince).
+    if (!back || Object.keys(calls[1]).length === 1) calls[n] = afterEvent(calls[n], h);
   }
   return calls[n];
 }
+/** Back from the second call, people are at the first since they came to it; if they never were, since the move. They came to it, or straight to the second, as their stage says. */
+const firstSince = ({ stageAt, happened }: Pick<Candidate, "stageAt" | "happened">) => {
+  const moves = (happened ?? []).filter((h) => h.what === "first" || h.what === "second");
+  const straight = moves.findLast((h) => Date.parse(h.at) <= Date.parse(stageAt))?.what === "second";
+  return (straight && moves.find((h) => h.what === "first" && Date.parse(h.at) > Date.parse(stageAt))?.at) || stageAt;
+};
+/** Since when they are at the call they are at. */
+const atSince = (c: Pick<Candidate, "stageAt" | "happened">, call: Call) => (call.n === 1 ? firstSince(c) : (call.at ?? c.stageAt));
 /** The move to the second call, where nothing of that call stands since: no invite, no time and no call. It can be taken back then. */
 export function bareSecond(happened: readonly Happened[] | undefined): Happened | undefined {
   const moves = (happened ?? []).findLastIndex((h) => h.what === "first" || h.what === "second");
@@ -229,7 +237,7 @@ type Who = Pick<Candidate, "stage" | "stageAt" | "summary" | "screenRequestedAt"
 export function standing(c: Who, settings: Pick<HiringSettings, "agent" | "calls" | "offer">, now: number, { timeZone, dates }: { timeZone?: string; dates?: boolean } = {}): Standing {
   const s = stands(c, settings, now, timeZone, dates);
   const call = callOf(c.happened);
-  const at = s.place === "screening" ? c.receivedAt : s.place === "decided" ? (c.stage === "interviewing" || c.stage === "new" || c.stage === "screened" ? s.since : c.stageAt) : (call.at ?? c.stageAt);
+  const at = s.place === "screening" ? c.receivedAt : s.place === "decided" ? (c.stage === "interviewing" || c.stage === "new" || c.stage === "screened" ? s.since : c.stageAt) : atSince(c, call);
   return { ...s, at };
 }
 function stands(c: Who, settings: Pick<HiringSettings, "agent" | "calls" | "offer">, now: number, timeZone: string | undefined, dates = false): Omit<Standing, "at"> {
@@ -279,7 +287,7 @@ function stands(c: Who, settings: Pick<HiringSettings, "agent" | "calls" | "offe
   const call = callOf(c.happened);
   const place: Place = call.n === 1 ? "first" : "second";
   const question = call.n === 1 ? "next round?" : `${offerWord(settings).toLowerCase()} or no?`;
-  const at = call.at ?? c.stageAt;
+  const at = atSince(c, call);
   const later = call.later && now - Date.parse(call.later) < LATER_MS ? call.later : undefined;
   // Until they answer, also once the time they had is over.
   if (call.asked && !call.over) return { place, turn: "them", line: `asked for another time ${ago(call.asked)}`, since: call.asked };
