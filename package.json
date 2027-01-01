@@ -36,7 +36,7 @@
     "@ai-sdk/anthropic": "4.0.128",
     "@alto-os/sdk": "workspace:*",
     "@assistant-ui/tap": "0.9.29",
-    "@assistant-ui/trajectory": "0.1.7",
+    "@assistant-ui/trajectory": "0.2.0",
     "@atcute/identity-resolver": "3.0.1",
     "@atcute/oauth-node-client": "3.2.0",
     "@hugeicons/core-free-icons": "4.5.1",

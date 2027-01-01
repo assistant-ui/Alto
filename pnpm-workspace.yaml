@@ -31,11 +31,8 @@ minimumReleaseAgeExclude:
   # toolport 0.4.7 (Dec 30 UTC), assistant-ui's own: refuses arguments a tool's schema rules out. Statewire needs it.
   # Can go after Jan 2.
   - "toolport@0.4.7"
-  # @assistant-ui/trajectory 0.1.7 (Dec 30 UTC), assistant-ui's own: a command's lines fit a phone's width. Can go after Jan 2.
-  - "@assistant-ui/trajectory@0.1.7"
-  # The cmdfold 0.2.4 and unist-util-statepatch 0.1.2 it needs (Dec 29 UTC), assistant-ui's own. Can go after Jan 1.
-  - "cmdfold@0.2.4"
-  - "unist-util-statepatch@0.1.2"
+  # @assistant-ui/trajectory 0.2.0 (Jan 1 UTC), assistant-ui's own: long transcripts draw faster. Can go after Jan 4.
+  - "@assistant-ui/trajectory@0.2.0"
 # One ws for the whole workspace. Statewire takes it as a peer, so a second version makes a second copy of Statewire, and a
 # page's transport from one doesn't know a client from the other.
 overrides:

@@ -25,8 +25,8 @@ importers:
         specifier: 0.9.29
         version: 0.9.29(@types/react@19.3.4)(react@19.3.1)
       '@assistant-ui/trajectory':
-        specifier: 0.1.7
-        version: 0.1.7(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(statewire@0.38.16(@modelcontextprotocol/server@2.6.0)(@types/react@19.3.4)(react@19.3.1)(ws@8.23.4))(supports-color@10.2.2)
+        specifier: 0.2.0
+        version: 0.2.0(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(statewire@0.38.16(@modelcontextprotocol/server@2.6.0)(@types/react@19.3.4)(react@19.3.1)(ws@8.23.4))(supports-color@10.2.2)
       '@atcute/identity-resolver':
         specifier: 3.0.1
         version: 3.0.1(@atcute/identity@3.0.1(@atcute/lexicons@3.0.1)(typescript@7.1.2))(@atcute/lexicons@3.0.1)(typescript@7.1.2)
@@ -495,8 +495,8 @@ importers:
         specifier: workspace:*
         version: link:../../packages/shell
       '@assistant-ui/trajectory':
-        specifier: 0.1.7
-        version: 0.1.7(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(statewire@0.38.16(@modelcontextprotocol/server@2.6.0)(@types/react@19.3.4)(react@19.3.1)(ws@8.23.4))(supports-color@10.2.2)
+        specifier: 0.2.0
+        version: 0.2.0(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(statewire@0.38.16(@modelcontextprotocol/server@2.6.0)(@types/react@19.3.4)(react@19.3.1)(ws@8.23.4))(supports-color@10.2.2)
       '@pierre/diffs':
         specifier: 1.7.3
         version: 1.7.3(@shikijs/themes@4.7.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
@@ -507,8 +507,8 @@ importers:
         specifier: 1.4.1
         version: 1.4.1(@types/react-dom@19.3.0(@types/react@19.3.4))(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       cmdfold:
-        specifier: 0.2.3
-        version: 0.2.3
+        specifier: 0.2.4
+        version: 0.2.4
       diff:
         specifier: 9.0.0
         version: 9.0.0
@@ -1858,8 +1858,8 @@ importers:
         specifier: 0.9.29
         version: 0.9.29(@types/react@19.3.4)(react@19.3.1)
       '@assistant-ui/trajectory':
-        specifier: 0.1.7
-        version: 0.1.7(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(statewire@0.38.16(@modelcontextprotocol/server@2.6.0)(@types/react@19.3.4)(react@19.3.1)(ws@8.23.4))(supports-color@10.2.2)
+        specifier: 0.2.0
+        version: 0.2.0(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(statewire@0.38.16(@modelcontextprotocol/server@2.6.0)(@types/react@19.3.4)(react@19.3.1)(ws@8.23.4))(supports-color@10.2.2)
       '@cloudflare/workers-types':
         specifier: '>=4'
         version: 5.20261217.1
@@ -1950,8 +1950,8 @@ importers:
         specifier: 0.9.29
         version: 0.9.29(@types/react@19.3.4)(react@19.3.1)
       '@assistant-ui/trajectory':
-        specifier: 0.1.7
-        version: 0.1.7(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(statewire@0.38.16(@modelcontextprotocol/server@2.6.0)(@types/react@19.3.4)(react@19.3.1)(ws@8.23.4))(supports-color@10.2.2)
+        specifier: 0.2.0
+        version: 0.2.0(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(statewire@0.38.16(@modelcontextprotocol/server@2.6.0)(@types/react@19.3.4)(react@19.3.1)(ws@8.23.4))(supports-color@10.2.2)
       alto-ui:
         specifier: workspace:*
         version: link:../ui
@@ -1965,8 +1965,8 @@ importers:
         specifier: 0.38.16
         version: 0.38.16(@modelcontextprotocol/server@2.6.0)(@types/react@19.3.4)(react@19.3.1)(ws@8.23.4)
       unist-util-statepatch:
-        specifier: 0.1.1
-        version: 0.1.1
+        specifier: 0.1.2
+        version: 0.1.2
     devDependencies:
       '@tailwindcss/vite':
         specifier: 4.3.5
@@ -2136,8 +2136,8 @@ packages:
       react:
         optional: true
 
-  '@assistant-ui/trajectory@0.1.7':
-    resolution: {integrity: sha512-IXNi+9W3cDg7PkVZR7VpAbvqjcAL9Th36j86l5O5djhqbmseQoawK94wgRonx/kc9O1+TxQuIX2p+U6Lo8/0xg==}
+  '@assistant-ui/trajectory@0.2.0':
+    resolution: {integrity: sha512-NWLcQZRv9vP9O2JESu3nuIMha3AQqVrwbKY4TrvLsXF79BSp29/mGfifbemke6I5EPZnQ2e/q/QxZNuUoiR8FQ==}
     peerDependencies:
       '@types/react': '*'
       react: ^18 || ^19
@@ -4544,10 +4544,6 @@ packages:
     resolution: {integrity: sha512-eYm0QWBtUrBWZWG0d386OGAw16Z995PiOVo2B7bjWSbHedGl5e0ZWaq65kOGgUSNesEIDkB9ISbTg/JK9dhCZA==}
     engines: {node: '>=6'}
 
-  cmdfold@0.2.3:
-    resolution: {integrity: sha512-Axzty3TKw1iVfIFoDj8C0E5Zuf7UdlutMp745K8j9TRgKOiZeFQkAIRGuA//2tbBB+g1CEFETSx1Vi1hkKl9Tg==}
-    hasBin: true
-
   cmdfold@0.2.4:
     resolution: {integrity: sha512-RE1I9Mr2ww7lktMzltlrmHZauY4EVjyGHWTGftsaF+Hmr4ZrkOTM+T8NCMpmOt8bbE7XHgTqGV4TTOGCwrbIFA==}
     hasBin: true
@@ -5902,9 +5898,6 @@ packages:
   unist-util-position@5.0.0:
     resolution: {integrity: sha512-fucsC7HjXvkB5R3kTCO7kUjRdrS0BJt3M/FPxmHMBOm8JQi2BsHAHFsy27E0EolP8rp0NzXsJ+jNPyDWvOJZPA==}
 
-  unist-util-statepatch@0.1.1:
-    resolution: {integrity: sha512-NLh1iq7mK4nX28M7vKm+RB7yWD9ue573+Hzv69ZQ4ItD5V1jddQTFDpvZNS3QugPg/W7M8v9TA7dZAd33XpjLQ==}
-
   unist-util-statepatch@0.1.2:
     resolution: {integrity: sha512-STVL6+038EUPB6moKOK0p5BWJVRfd3LYwBgAoZPeFyV75/maUGCxyhjPefzjURNMXTMEUx0/FBHEKUcLC62NrA==}
 
@@ -6150,7 +6143,7 @@ snapshots:
       '@types/react': 19.3.4
       react: 19.3.1
 
-  '@assistant-ui/trajectory@0.1.7(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(statewire@0.38.16(@modelcontextprotocol/server@2.6.0)(@types/react@19.3.4)(react@19.3.1)(ws@8.23.4))(supports-color@10.2.2)':
+  '@assistant-ui/trajectory@0.2.0(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(statewire@0.38.16(@modelcontextprotocol/server@2.6.0)(@types/react@19.3.4)(react@19.3.1)(ws@8.23.4))(supports-color@10.2.2)':
     dependencies:
       '@base-ui/react': 1.10.0(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@types/hast': 3.0.5
@@ -8247,8 +8240,6 @@ snapshots:
 
   clsx@2.1.1: {}
 
-  cmdfold@0.2.3: {}
-
   cmdfold@0.2.4: {}
 
   cn@0.5.2: {}
@@ -9930,10 +9921,6 @@ snapshots:
       '@types/unist': 3.0.3
 
   unist-util-position@5.0.0:
-    dependencies:
-      '@types/unist': 3.0.3
-
-  unist-util-statepatch@0.1.1:
     dependencies:
       '@types/unist': 3.0.3
 
