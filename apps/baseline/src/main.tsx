@@ -4,7 +4,7 @@
 // sent when the same person opens the file again (unstable_keepUnsent), and the next note as it is typed (draft.ts). Drawn with the kit (alto-ui/kit, .claude/skills/alto-app/design.md): a wall of cards to write in, and
 // one place to add another, floating over them, with Ask Alto (assistant.ts) in the corner.
 import "./styles.css";
-import { alto, CloudError, type LiveWorker } from "@alto-os/sdk";
+import { CloudError, type LiveWorker } from "@alto-os/sdk";
 import { cloudTransport } from "@alto-os/sdk/statewire";
 import { CheckListIcon, File01Icon, Idea01Icon, Luggage01Icon, PencilEdit02Icon, TextCheckIcon } from "@hugeicons/core-free-icons";
 import { AskAlto, PANEL, type Suggested } from "alto-ui/ask-alto";
@@ -20,6 +20,7 @@ import { lay, type Kept } from "alto-ui/lay";
 import { useCanWrite } from "alto-ui/live";
 import { useOnce } from "alto-ui/once";
 import { useRemovedWords } from "alto-ui/removed-words";
+import { mayRestart, onRestart } from "alto-ui/restart";
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { createRoot } from "react-dom/client";
 import { useStatewire, type Statewire } from "statewire";
@@ -231,10 +232,10 @@ function Notes({ worker }: { worker: LiveWorker }) {
 
   /** The picks on their way. */
   const sending = useRef(new Set<string>()).current;
-  // A picture on its way is only here (a change the file hasn't taken is kept, unstable_keepUnsent): Alto waits with a
-  // new build, and Dictate with the restart its first yes to the microphone takes.
-  const mayRestart = useRef(() => (sending.size || putting.size ? false : undefined)).current;
-  useEffect(() => alto.onRestart(mayRestart), []);
+  // A picture on its way is only here (a change the file hasn't taken is kept, unstable_keepUnsent, and a note's words that
+  // are only in its field onRestart knows of): Alto waits with a new build, and Dictate with the restart its first yes to
+  // the microphone takes.
+  useEffect(() => onRestart(() => (sending.size || putting.size ? false : undefined)), []);
   /**
    * A new note for each picture of a pick, with nothing said on it yet: what one alone says is written next. The same pick
    * again after it failed is sent whole under the same ids, so what the file has of it already isn't added twice.

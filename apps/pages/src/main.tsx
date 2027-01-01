@@ -81,7 +81,7 @@ import { listRow } from "alto-ui/in-time";
 import { AltoEyes, EarlierChats, useAltoReady } from "alto-ui/alto-eyes";
 import { AskAlto, PANEL as CHAT, useDocked } from "alto-ui/ask-alto";
 import "alto-ui/caret-in-sight";
-import { hasUnsavedWords, useSharedDraft } from "alto-ui/shared-draft";
+import { useSharedDraft } from "alto-ui/shared-draft";
 import { mayRestart, onRestart } from "alto-ui/restart";
 import { AskField, type Asked } from "alto-ui/ask-field";
 import { Flag } from "alto-ui/flag";
@@ -2882,8 +2882,7 @@ export function Page({ worker, keeps, onSettled }: { worker: LiveWorker; keeps?:
     }
   }, [connection.degraded]);
   // A comment being written is only on this page, and its field may be gone: Alto's own look lets go of such words after a while.
-  // So are the last letters in the title, a skill's text and a code file, until their fields save them (useSharedDraft).
-  useEffect(() => onRestart(() => (sending.size || hasUnsavedWords() || busy.current || uploading() || commenting() ? false : true), () => sending.settled()), []);
+  useEffect(() => onRestart(() => (sending.size || busy.current || uploading() || commenting() ? false : true), () => sending.settled()), []);
 
   // What was written to a thread or a comment that was deleted goes with it, and a new comment with its block.
   useEffect(() => {
