@@ -27,6 +27,8 @@ export type Desk = {
     unmark: (ids: string[]) => Promise<unknown>;
     /** A new picture from words, or this one changed as they say. False when stopped or the save wasn't confirmed. */
     make: (words: string, change: boolean, shape?: string) => Promise<boolean>;
+    /** Says on the page why there is none of what make was asked for. */
+    unmade: (e: unknown, words: string, change: boolean, shape?: string) => void;
     /** The model that makes one, by its name, as picked under Generate. */
     maker: (change: boolean) => string;
     /** Ends what is being made. */
@@ -35,8 +37,6 @@ export type Desk = {
   };
   /** The person, by their id here. */
   me?: string;
-  /** Says on the page why something didn't work. `stays`: until the person closes it. */
-  problem: (e: unknown, stays?: boolean) => void;
 };
 
 /** Who wrote a comment, in words: an id says nothing, and is nobody's to know. */
@@ -207,8 +207,8 @@ export const offerPicture = (desk: () => Desk, canEdit: boolean) =>
               signal!.addEventListener("abort", () => (signal!.reason.code === "gone" ? done("late") : desk().does?.stop?.()), { once: true });
             });
             const made = await Promise.race([making, late]);
-            // The page says then what comes of it. They may look at something else by then, so why there is none stays.
-            if (made === "late") making.catch((e: unknown) => desk().problem(e, true));
+            // The page says then what comes of it.
+            if (made === "late") making.catch((e: unknown) => desk().does?.unmade(e, words, change, shape));
             if (!made) return fail("The person stopped it, or the picture is made and the file didn't confirm it. In that case the page offers Try again. Don't make another unless they ask.");
             return { said: "", answer: made === "late" ? { note: "It is still being made. The page shows it once it is there, or why not. Say so, and don't make another." } : { done: true } };
           },

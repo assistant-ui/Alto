@@ -48,8 +48,9 @@ type ArriveInput = {
   own: RefObject<string | undefined>;
   wire: Live;
   swapped: (before: string, after: string) => void;
-  say: (toast: Omit<Toast, "id">) => () => void;
-  problem: (e: unknown) => void;
+  /** `stays`: until the person closes it. */
+  say: (toast: Omit<Toast, "id">, stays?: boolean) => () => void;
+  problem: (e: unknown, stays?: boolean) => void;
 };
 
 /** Upload, paste, model generation, template prompt intake, and restart protection while a picture is arriving. */
@@ -131,7 +132,7 @@ export function useArrive({ worker, state, picture, shown, why, look, size, clea
       return saved();
     } catch (e) {
       if (e instanceof DOMException && e.name === "AbortError") return false;
-      if (!made || !url || !taken) return problem(e), false;
+      if (!made || !url || !taken) return made ? unmade(e) : problem(e), false;
       const unsure = carriedOut(e) === "maybe";
       // "changed" is the file's word that it doesn't have this picture.
       const finish = refusedAs(e) !== "changed" && (checking || (finishing && unsure));
@@ -185,14 +186,16 @@ export function useArrive({ worker, state, picture, shown, why, look, size, clea
       setMaking(undefined);
     }
   };
-  const wanted = (ask: Wanted & { model?: string }) =>
+  /** Says why there is no picture that a model was asked for. Making one takes a while, and they may look at something else by then: it stays until they close it. */
+  const unmade = (e: unknown, ask?: Wanted & { model?: string }) => {
+    const { by, name } = modelOf(ask?.model ?? pickedModel().id);
+    if (!(e instanceof CloudError && e.code === "not-configured" && by)) return problem(e, true);
+    say({ text: `${name} needs ${by}`, detail: "Add one in AI Gateway, then try again.", problem: true, ...(ask && !ask.change && { action: { label: "Have Claude draw it", run: () => void wanted({ ...ask, model: CLAUDE }) } }) }, true);
+  };
+  const wanted = (ask: Wanted & { model?: string }): Promise<void> =>
     (async () => generate({ words: ask.words, model: ask.model, shape: ask.shape, from: ask.change ? toChange() : undefined }))().then(
       () => undefined,
-      (e) => {
-        const { by, name } = modelOf(ask.model ?? pickedModel().id);
-        if (!(e instanceof CloudError && e.code === "not-configured" && by)) return problem(e);
-        say({ text: `${name} needs ${by}`, detail: "Add one in AI Gateway, then try again.", problem: true, ...(!ask.change && { action: { label: "Have Claude draw it", run: () => void wanted({ ...ask, model: CLAUDE }) } }) });
-      },
+      (e) => unmade(e, ask),
     );
 
   /** What a template put in the box of an empty file. */
@@ -224,7 +227,7 @@ export function useArrive({ worker, state, picture, shown, why, look, size, clea
     return () => removeEventListener("paste", onPaste);
   }, []);
 
-  return { sending, making, busy, start, setStart, generate, toChange, wanted, take };
+  return { sending, making, busy, start, setStart, generate, toChange, wanted, unmade, take };
 }
 
 /** Full-page progress overlay while a new picture is uploading or being generated. */
