@@ -135,6 +135,8 @@ export function keepScroll(key: string, box: Element = document.scrollingElement
   /** From the left and the top, until it is there. */
   let to: [number, number] | undefined;
   let at: [number, number] = [0, 0];
+  let before = at;
+  let clampedAt = -Infinity;
   /** `at` as a print began. */
   let printed = at;
   let soon: ReturnType<typeof setTimeout> | undefined;
@@ -157,6 +159,8 @@ export function keepScroll(key: string, box: Element = document.scrollingElement
   const scrolled = () => {
     // On its way there, or in a frame that is hidden, which says 0.
     if (to || !box.clientHeight) return;
+    before = at;
+    clampedAt = at[1] > box.scrollHeight - box.clientHeight + 1 || at[0] > box.scrollWidth - box.clientWidth + 1 ? performance.now() : -Infinity;
     at = [box.scrollLeft, box.scrollTop];
     soon ??= setTimeout(save, 100);
   };
@@ -171,11 +175,12 @@ export function keepScroll(key: string, box: Element = document.scrollingElement
     to = undefined;
     grown.disconnect();
   };
-  // To print, Alto makes the frame as high as the page, which moves what was scrolled before `beforeprint` is fired. No
-  // scroll has been told by then, so `at` is still where the person was.
+  // Growing the frame for paper can send a scroll just before `beforeprint`. Go back one only if the old place
+  // no longer fit, so even a single scroll to the top by the person printing counts.
   let late: ReturnType<typeof setTimeout> | undefined;
   const printing = () => {
     clearTimeout(late);
+    if (performance.now() - clampedAt < 300) at = before;
     printed = at;
   };
   const onScreen = () => {
