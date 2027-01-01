@@ -2,6 +2,7 @@ import { z } from "zod";
 
 export const MAX_INPUT = 20_000;
 export const MAX_ITEMS = 1_000;
+export const MAX_PROMPT = 500;
 export const MAX_STEPS = 16;
 export const MAX_SHORTCUTS = 50;
 export const MAX_BYTES = 100 * 1024;
@@ -26,7 +27,7 @@ const step = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("template"), text: line(200).describe("Each item’s new text: {item} is the item (required), {n} its number, {date} the day.") }),
   z.strictObject({ kind: z.literal("count") }),
   /** Sends the items and instruction to the AI model set up in Alto Settings, only after confirmation. */
-  z.strictObject({ kind: z.literal("ai"), prompt: line(500) }),
+  z.strictObject({ kind: z.literal("ai"), prompt: line(MAX_PROMPT) }),
 ]);
 export const shortcut = z.strictObject({
   id: z.string().regex(/^[a-zA-Z0-9_-]{1,64}$/),

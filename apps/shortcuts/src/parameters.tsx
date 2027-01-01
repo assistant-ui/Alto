@@ -1,5 +1,5 @@
 import { ChoiceField, NumberField, useDraft } from "alto-ui/kit";
-import { MAX_ITEMS, type Shortcut, type Step } from "../shared/model";
+import { MAX_ITEMS, MAX_PROMPT, type Shortcut, type Step } from "../shared/model";
 import { actions } from "./actions";
 
 export type Change = (values: Partial<Shortcut>) => void;
@@ -177,11 +177,17 @@ export function Parameter({
             label="Instruction for AI"
             placeholder="Group by supermarket aisle"
             editable={editable}
-            max={500}
+            max={MAX_PROMPT}
             value={step.prompt}
             save={save}
             type={(prompt) => type({ ...step, prompt })}
           />
+          {/* The browser drops the rest of a longer paste without a word. */}
+          {editable && step.prompt.length === MAX_PROMPT && (
+            <p className="hint" role="status">
+              An instruction holds {MAX_PROMPT} characters. Check that the end of yours is here.
+            </p>
+          )}
           <p className="hint">Sends the items at this step and your instruction to the AI model set up in Alto Settings when you run it.</p>
         </>
       );
