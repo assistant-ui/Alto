@@ -133,35 +133,42 @@ async function upload() {
   }
   const sameConfig = token && /^[0-9a-f]{24}$/.test(live.tag ?? "") && live.tag.slice(16) === configHash;
   if (!sameConfig) {
-    console.log(`${rawConfig.name}: ${fingerprint}, live ${live.tag ?? live.error}; its config changed: the promote deploys it whole.`);
-    return { action: "deploy", fingerprint };
+    const reason = live.error ? "live version unavailable" : "different config";
+    console.log(`${rawConfig.name}: ${fingerprint}, live ${live.tag ?? live.error}; ${reason}: the promote deploys it whole.`);
+    return { action: "deploy", fingerprint, reason };
   }
   const main = join(bundleDir, manifest.mainModule);
-  const inherit = !assetsDir && bundle.length === 1 && bundle[0] === manifest.mainModule && live.newestTag?.slice(16) === configHash;
-  if (migrations && !inherit) return { action: "deploy", fingerprint };
   try {
+    const inherit = !assetsDir && bundle.length === 1 && bundle[0] === manifest.mainModule && await canInherit(live, configHash);
+    if (migrations && !inherit) return { action: "deploy", fingerprint, reason: "bindings not inherited" };
     const versionId = inherit ? await apiUpload(main, fingerprint, live) : cfUpload(fingerprint);
     console.log(`${rawConfig.name}: ${fingerprint} uploaded as version ${versionId}, not live yet (live ${live.tag}).`);
     return { action: "version", fingerprint, versionId };
   } catch (e) {
     if (networkFailed(e)) stopForNetwork(e.message);
     console.log(`::warning::${rawConfig.name}: the code-only upload failed (${e.message}); the promote deploys it whole.`);
-    return { action: "deploy", fingerprint };
+    return { action: "deploy", fingerprint, reason: "version upload failed" };
   }
 }
 
-/** The live version's tag and bindings' names, and the newest uploaded version's tag; or why they couldn't be read. */
+/** The live version's tag and bindings, or why they couldn't be read. */
 async function liveVersion() {
   if (!token || !account) return { error: "no CLOUDFLARE_API_TOKEN" };
   try {
-    const [{ deployments: [deployment] }, newest] = await Promise.all([api("deployments"), api("versions", {}, "?per_page=1").then((r) => r.items?.[0])]);
+    const { deployments: [deployment] } = await api("deployments");
     if (deployment?.versions.length !== 1) return { error: "no single live version" };
     const version = await api(`versions/${deployment.versions[0].version_id}`);
-    const tag = (v) => v?.annotations?.["workers/tag"] ?? "untagged";
-    return { tag: tag(version), bindings: version.resources?.bindings ?? [], newestTag: newest?.id === version.id ? tag(version) : tag(newest) };
+    return { id: version.id, tag: version.annotations?.["workers/tag"] ?? "untagged", bindings: version.resources?.bindings ?? [] };
   } catch (e) {
     return { error: String(e), network: networkFailed(e) };
   }
+}
+
+/** Only an upload that inherits bindings depends on the newest version, which may have been rolled back. */
+async function canInherit(live, configHash) {
+  const newest = (await api("versions", {}, "?per_page=1")).items?.[0];
+  const tag = newest?.id && newest.id === live.id ? live.tag : newest?.annotations?.["workers/tag"];
+  return tag?.slice(16) === configHash;
 }
 
 /** One POST of the bundle as a version; every binding, secrets too, the newest version's, whose config is this one. */
