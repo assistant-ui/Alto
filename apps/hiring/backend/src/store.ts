@@ -87,6 +87,13 @@ function without(refused: Candidate["refused"], ...asks: HiringAsk[]): Candidate
   return left.length ? Object.fromEntries(left) : undefined;
 }
 
+/** The only way a note lands: the request for one is done, unless it is newer, and a New candidate is screened. An older note than theirs changes nothing. */
+function noted(c: Candidate, text: string, by: HiringActor, at: string): Partial<Candidate> {
+  if (older(at, c.summary)) return {};
+  const asked = c.screenRequestedAt && older(at, { at: c.screenRequestedAt }) ? c.screenRequestedAt : undefined;
+  return { summary: { text: text.trim(), by, at }, screenRequestedAt: asked, refused: without(c.refused, "screen"), ...(c.stage === "new" && moved(c, "screened", by, at)) };
+}
+
 /** The invite they wrote, kept until one is sent. */
 const keepWords = (asked: Candidate["inviteAsked"]) => asked && { inviteWords: { ...(asked.subject && { subject: asked.subject }), text: asked.text } };
 
@@ -132,7 +139,7 @@ export class Store {
     // What a candidate is found by: "mail:" and "chat:" with their ids.
     sql(`CREATE TABLE IF NOT EXISTS hiring_refs (ref TEXT PRIMARY KEY, key TEXT NOT NULL)`);
     sql(`CREATE INDEX IF NOT EXISTS hiring_refs_key ON hiring_refs (key)`);
-    // settings, roles (when they were last read), rolesAsked, lastKey, imported (the last number an import had), "gone:" and the key of somebody removed, "github:" and a key, "drop:" and an attachment whose bytes have to go, and "in:" and a blob that isn't all here: a file that comes in parts, or an import's.
+    // settings, roles (when they were last read), rolesAsked, lastKey, imported (all numbers up to this one were given before the file counted them: an import's, or an older file's), "gone:" and the key of somebody removed, "github:" and a key, "drop:" and an attachment whose bytes have to go, and "in:" and a blob that isn't all here: a file that comes in parts, or an import's.
     sql(`CREATE TABLE IF NOT EXISTS hiring_meta (k TEXT PRIMARY KEY, v TEXT NOT NULL)`);
     // What couldn't be done was once one for all asks, with the invite's words in it.
     for (const row of sql(`SELECT data FROM hiring_candidates WHERE json_extract(data, '$.refused.what') IS NOT NULL`)) {
@@ -213,8 +220,10 @@ export class Store {
   #nextKey(given?: string) {
     const last = this.#meta<number>("lastKey") ?? 0;
     const n = given === undefined ? last + 1 : Number(given.slice("HC-".length));
+    // A file from before this was kept: all up to its last were given.
+    if (this.#meta("imported") === undefined) this.#setMeta("imported", last);
     // Those told out of their order are free still.
-    if (n <= (this.#meta<number>("imported") ?? 0) || this.#meta(`gone:HC-${n}`)) throw no(`HC-${n} was given before.`, "taken");
+    if (n <= this.#meta<number>("imported")! || this.#meta(`gone:HC-${n}`)) throw no(`HC-${n} was given before.`, "taken");
     this.#setMeta("lastKey", Math.max(last, n));
     return `HC-${n}`;
   }
@@ -283,7 +292,6 @@ export class Store {
       ...(input.archiveId && { archiveId: input.archiveId }),
       links: (input.links ?? []).slice(0, MAX_LINKS),
       files: mergeFiles([], input.files ?? []),
-      ...(input.summary?.trim() && { summary: { text: input.summary.trim(), by, at } }),
       stage: input.stage ?? "new",
       stageAt: at,
       stageBy: by,
@@ -294,7 +302,7 @@ export class Store {
       createdAt: (key && when) || at,
       createdBy: by,
     };
-    return { candidate: this.#save(c, input.refs), created: true };
+    return { candidate: this.#save({ ...c, ...(input.summary?.trim() && noted(c, input.summary, by, at)) }, input.refs), created: true };
   }
 
   /** What came in by itself ("auto") fills in what isn't known, and never changes what somebody said. */
@@ -322,8 +330,8 @@ export class Store {
     if (input.files?.length) c.files = mergeFiles(c.files, input.files);
     if (input.conversation !== undefined && (said || !c.conversation)) c.conversation = input.conversation || undefined;
     if (input.notes !== undefined && (said || !c.notes)) c.notes = input.notes || undefined;
-    if (input.summary?.trim() && (said || !c.summary) && !older(at, c.summary)) Object.assign(c, { summary: { text: input.summary.trim(), by, at }, refused: without(c.refused, "screen") });
     if (input.stage && said && input.stage !== c.stage) Object.assign(c, moved(c, input.stage, by, at));
+    if (input.summary?.trim() && (said || !c.summary)) Object.assign(c, noted(c, input.summary, by, at));
     return c;
   }
 
@@ -350,14 +358,10 @@ export class Store {
     return this.#save({ ...c, ...moved(c, stage, by, then(at)) });
   }
 
-  /** A note lands: a New candidate is screened now, and the request for one is done, unless it is newer than the note. */
   summary(key: string, text: string, by: HiringActor, when?: string): Candidate {
     if (!text.trim()) throw no("The note is empty.", "empty");
-    const at = then(when);
     const c = this.get(key);
-    if (older(at, c.summary)) return c;
-    const asked = c.screenRequestedAt && Date.parse(c.screenRequestedAt) > Date.parse(at) ? c.screenRequestedAt : undefined;
-    return this.#save({ ...c, summary: { text: text.trim(), by, at }, screenRequestedAt: asked, refused: without(c.refused, "screen"), ...(c.stage === "new" && moved(c, "screened", by, at)) });
+    return this.#save({ ...c, ...noted(c, text, by, then(when)) });
   }
 
   /** A location they had none for is filled in from it. */
