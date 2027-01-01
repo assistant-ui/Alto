@@ -3,7 +3,7 @@ import { Button, cn, ConfirmButton, confirm, Input } from "alto-ui";
 import { errorText } from "alto-ui/error-text";
 import { isRetryable } from "alto-ui/retry";
 import { GitBranch } from "lucide-react";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { MovedError } from "../shared/git";
 import { madeBy, madeThere, type Commit } from "../shared/history";
 import { showMarks } from "alto-ui/hidden-marks";
@@ -23,23 +23,38 @@ const lost = (e: unknown) => !!server && !(e instanceof MovedError || (e instanc
 /** After a failure: the branches as they are now. Offline, the page stays as it was. */
 const listAgain = () => repo.branches().then(() => render(true), () => {});
 
-/** The last commit of the branch `b`, which is at `tip`: read as its row comes near, as a repository may have thousands of branches. */
-function Last({ b, tip }: { b: string; tip: string | undefined }) {
+/** Read the branch tip as its row comes near, as a repository may have thousands of branches. */
+function Last({ tip }: { tip: string | undefined }) {
   const line = useRef<HTMLSpanElement>(null);
-  const [top, setTop] = useState<Commit>();
+  const [top, setTop] = useState<Commit | "failed">();
+  const read = useCallback(() => {
+    if (!tip) return;
+    setTop(undefined);
+    void repo.readCommit(tip).then(setTop, () => setTop("failed"));
+  }, [tip]);
   useEffect(() => {
     if (!tip) return;
     const near = new IntersectionObserver(
       (told) => {
         if (!told.some((at) => at.isIntersecting)) return;
         near.disconnect();
-        void repo.log(b, 1).then(([c]) => c && setTop(c), () => {});
+        read();
       },
       { rootMargin: "400px" },
     );
     near.observe(line.current!);
     return () => near.disconnect();
-  }, [b, tip]);
+  }, [tip, read]);
+  if (top === "failed") {
+    return (
+      <span className={META}>
+        Couldn’t read the last commit.
+        <Button variant="ghost" size="sm" onClick={read}>
+          Try again
+        </Button>
+      </span>
+    );
+  }
   const a = top && madeBy(top);
   return (
     <span ref={line} className={cn(META, "min-h-5")}>
@@ -80,7 +95,7 @@ export async function branchesView(): Promise<ReactNode> {
             </button>
             {b === branch && <span className={BADGE}>showing</span>}
           </span>
-          <Last b={b} tip={at} />
+          <Last key={at} tip={at} />
         </span>
         {canWrite && b !== def && (
           <span className="flex items-center gap-0.5">
