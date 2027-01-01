@@ -92,7 +92,11 @@ function ChannelDialog({ editing, categories, send, once, save, base, onClose, o
 function CategoryDialog({ category, send, once, save, base, onClose }: Saving & { category?: Category; send: Send; once: ReturnType<typeof useOnce>; onClose: () => void }) {
   const [name, setName] = useState(category?.name ?? "");
   const dialog = useRef(crypto.randomUUID()).current;
-  const submit = () => save(category ? send.categoryRename(category.id, name, saw(base.v)) : once(dialog, (id) => send.categoryNew(id, name, saw())));
+  const submit = () => {
+    // Left as it opened, there is nothing to send: someone else's new name stays.
+    if (name.trim() === category?.name) return Promise.resolve(true);
+    return save(category ? send.categoryRename(category.id, name, saw(base.v)) : once(dialog, (id) => send.categoryNew(id, name, saw())));
+  };
   return (
     <FormDialog title={category ? `Rename ${category.name}` : "New category"} about={category ? undefined : "Categories group channels in the sidebar."} action={category ? "Save" : "Create"} ready={!!name.trim()} onClose={onClose} onSubmit={submit}>
       <label className="panel-named">
