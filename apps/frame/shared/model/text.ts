@@ -44,6 +44,11 @@ export function estimateTextWidth({ content, fontFamily, fontSize }: Pick<TextNo
   return Math.max(...textLines(content).map(em)) * fontSize;
 }
 
+/** How much of the spare width falls before the words. */
+export function textOffset(align: TextNode["align"], spare: number): number {
+  return spare * { left: 0, center: 0.5, right: 1 }[align];
+}
+
 /**
  * `ops` with room for the words where a set gives a text other ones, or another size, and no width or height: an agent
  * has no browser to measure them in, and auto layout places the next layer by the box. The box keeps its width as long as
@@ -87,7 +92,7 @@ export function withTextBoxes<T extends Op>(nodes: Readonly<Record<string, Scene
     const width = Math.max(was.width, Math.ceil(wide));
     const height = Math.max(high, heightFrom.height + high - textHeight(heightFrom.content, heightFrom.fontSize));
     // From where its lines are aligned, so they stay where they were.
-    const x = node.x - (width - was.width) * { left: 0, center: 0.5, right: 1 }[node.align];
+    const x = node.x - textOffset(node.align, width - was.width);
     const op = sized[at]!;
     if (op.type === "set") sized[at] = { ...op, props: { x, width, height, ...op.props } };
   }

@@ -211,7 +211,7 @@ export function SharedFile({ worker, id, kept }: { worker: LiveWorker; id: strin
     mine.current.selection = editor.getState().selection;
     tell();
     const unsubscribe = editor.subscribe(() => {
-      // The same layers in a new list, as when the file's nodes come in, is nothing this person did.
+      // Picking the same layer again makes a new list without changing the selection.
       const { selection } = editor.getState();
       if (selection.join() === mine.current.selection.join()) return;
       mine.current.selection = selection;

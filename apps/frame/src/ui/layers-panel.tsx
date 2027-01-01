@@ -151,16 +151,22 @@ export function LayersPanel() {
   const treeRef = useRef<HTMLDivElement>(null);
   if (readOnly && renaming) setRenaming(null);
   const rows = flatten(doc, collapsed);
-  const picked = new Set(selection);
+  const picked = new Map(selection.map((id) => [id, doc.nodes[id]!]));
 
-  const parents = selection.map((id) => doc.nodes[id]?.parentId).join();
-  // Reveal layers selected on the canvas. Runs as others are picked or these go into another frame only, so collapsing by hand sticks.
+  const previous = useRef(new Map<string, SceneNode>());
   useEffect(() => {
-    const hidden = selection.flatMap((id) => ancestorsOf(doc, id).map((a) => a.id)).filter((id) => collapsed.has(id));
-    if (hidden.length) setCollapsed((c) => new Set([...c].filter((id) => !hidden.includes(id))));
+    // Only a new pick or a move into another frame opens a fold. A deletion can shrink the selection.
+    const reveal = selection.filter((id) => previous.current.get(id)?.parentId !== doc.nodes[id]?.parentId);
+    const hidden = reveal.flatMap((id) => ancestorsOf(doc, id).map((a) => a.id)).filter((id) => collapsed.has(id));
+    if (hidden.length) {
+      setCollapsed((c) => new Set([...c].filter((id) => !hidden.includes(id))));
+      return; // Scroll once the rows are mounted.
+    }
     const last = selection.at(-1);
-    if (last) treeRef.current?.querySelector(`[data-layer="${CSS.escape(last)}"]`)?.scrollIntoView({ block: "nearest" });
-  }, [selection, parents]);
+    const target = last && previous.current.get(last)?.index !== doc.nodes[last]?.index ? last : reveal.at(-1);
+    previous.current = picked;
+    if (target) treeRef.current?.querySelector(`[data-layer="${CSS.escape(target)}"]`)?.scrollIntoView({ block: "nearest" });
+  }, [selection, doc.nodes, collapsed]);
 
   const toggleCollapsed = (id: string) => setCollapsed((c) => (c.has(id) ? new Set([...c].filter((x) => x !== id)) : new Set([...c, id])));
   const setProps: Acts["setProps"] = (node, props) => editor.commit([{ type: "set", id: node.id, props }]);

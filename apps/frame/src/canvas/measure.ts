@@ -1,4 +1,4 @@
-import { estimateTextWidth, FONT_STACKS, textHeight, textLines } from "../../shared/model/text";
+import { estimateTextWidth, FONT_STACKS, textHeight, textLines, textOffset } from "../../shared/model/text";
 import type { TextNode } from "../../shared/model/types";
 
 let context: CanvasRenderingContext2D | null = null;
@@ -13,9 +13,10 @@ export function measureText(node: Pick<TextNode, "content" | "fontFamily" | "fon
   return { width: Math.ceil(width) + 1, height };
 }
 
-/** The box of a text that gets `props`: other words, another font. Centered or to the right in a box wider than they are, its words keep that width, as it is what places them. */
-export function measureWith(node: TextNode, props: Partial<TextNode>): { width: number; height: number } {
+/** Keep the aligned edge or center fixed as words or fonts change. Preserve a wider box used to place centered or right-aligned words. */
+export function measureWith(node: TextNode, props: Partial<TextNode>): { x: number; width: number; height: number } {
   const size = measureText({ ...node, ...props });
   const isPlaced = node.align !== "left" && node.width > measureText(node).width;
-  return isPlaced ? { ...size, width: Math.max(size.width, node.width) } : size;
+  const width = isPlaced ? Math.max(size.width, node.width) : size.width;
+  return { x: node.x - textOffset(node.align, width - node.width), width, height: size.height };
 }

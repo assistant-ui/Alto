@@ -218,6 +218,7 @@ There are no big headings in an app's controls. Rank by place and ink, not by si
 
 ## States and motion
 
+- A field has a draft only once someone types. Until then it shows the live value even while focused.
 - Hover and keyboard focus look the same: the ground turns `--hover`. Style both, `:is(:hover, :focus-visible)`. **No focus
   ring**, and a field's border doesn't change when it is clicked.
 - Selected on the page: a navy outline or the `--pick` ground. A control that is on: `--tint`.

@@ -214,6 +214,10 @@ export function useCanvasInput(editor: Editor, ref: RefObject<HTMLDivElement | n
       handleGestureChange(editor, gestureStartZoom, ge, local(ge));
     }
 
+    // Undo can take the point out of the drag before pointer-up, including from the toolbar.
+    const unsubscribe = editor.subscribe(() => {
+      if (gesture?.kind === "pen-handle" && editor.getState().pen?.points.length !== (gesture.penBefore?.points.length ?? 0) + 1) gesture = null;
+    });
     window.addEventListener("keydown", onKeyDown, true);
     el.addEventListener("pointerdown", onPointerDown);
     el.addEventListener("pointermove", onPointerMove);
@@ -224,6 +228,7 @@ export function useCanvasInput(editor: Editor, ref: RefObject<HTMLDivElement | n
     el.addEventListener("gesturestart", onGestureStart);
     el.addEventListener("gesturechange", onGestureChange);
     return () => {
+      unsubscribe();
       window.removeEventListener("keydown", onKeyDown, true);
       el.removeEventListener("pointerdown", onPointerDown);
       el.removeEventListener("pointermove", onPointerMove);

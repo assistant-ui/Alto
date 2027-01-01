@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { Icon, type IconName } from "./icons";
 import { commitFirst, composing, escapes, radioKeys } from "alto-ui/keys";
 import { Select } from "alto-ui";
@@ -68,7 +68,7 @@ function format(value: number | "mixed", decimals: number): string {
 
 /**
  * A compact number input. Enter or blur commits what was typed, Escape drops it; arrow keys step (Shift = 10);
- * dragging the label scrubs, previewing until release or Escape (`onCancel` ends a preview that commits nothing).
+ * dragging the label scrubs, previewing until release, Escape or the field's own end (`onCancel` ends a preview that commits nothing).
  */
 export function NumberField({
   label,
@@ -95,47 +95,57 @@ export function NumberField({
   suffix?: string;
   disabled?: boolean;
 }) {
-  // While focused the input holds a draft; otherwise it always shows the live value.
+  const input = useRef<HTMLInputElement>(null);
   const [draft, setDraft] = useState<string | null>(null);
-  // The text the field showed when focused (or after an arrow step): leaving it unchanged commits nothing, so a click in
-  // and out doesn't round the value to what is shown.
-  const shown = useRef("");
+  const live = format(value, decimals);
+  // Restoring the text seen before typing must not round the stored value.
+  const shown = useRef(live);
+  useLayoutEffect(() => {
+    if (draft !== null) return;
+    shown.current = live;
+    if (input.current === document.activeElement) input.current?.select();
+  }, [live, draft]);
   const cancelled = useRef(false);
   const clamp = (v: number) => Math.min(max ?? Infinity, Math.max(min ?? -Infinity, v));
+  const readDraft = () => {
+    if (draft === null || draft === shown.current) return;
+    const parsed = Number.parseFloat(typedNumber(draft));
+    if (Number.isFinite(parsed) && parsed !== value) return clamp(parsed);
+  };
   const commitDraft = () => {
-    const typed = draft ?? "";
     setDraft(null);
     if (cancelled.current) {
       cancelled.current = false;
       return;
     }
-    const parsed = Number.parseFloat(typedNumber(typed));
-    if (typed !== shown.current && Number.isFinite(parsed) && parsed !== value) onCommit(clamp(parsed));
+    const typed = readDraft();
+    if (typed !== undefined) onCommit(typed);
   };
 
+  // The layer can go while its label is dragged, and the field with it.
+  const endScrub = useRef<(() => void) | undefined>(undefined);
+  useEffect(() => () => endScrub.current?.(), []);
   const scrub = (e: React.PointerEvent<HTMLSpanElement>) => {
-    if (disabled || value === "mixed") return;
+    if (disabled || value === "mixed" || endScrub.current) return;
     e.preventDefault();
     const startX = e.clientX;
     const target = e.currentTarget;
-    // A focused input shows what it had on focus, not the drag: it is left first, and the click that ends the drag focuses it anew.
-    const input = target.nextElementSibling as HTMLInputElement;
-    const typed = document.activeElement === input && draft !== shown.current ? clamp(Number.parseFloat(typedNumber(draft ?? ""))) : NaN;
-    input.blur();
-    // What was typed there has gone in by that: the drag goes on from it.
-    const start = Number.isFinite(typed) ? typed : value;
+    // Blur commits any typed value before the drag continues from it.
+    const start = readDraft() ?? value;
+    input.current?.blur();
     let latest = start;
     target.setPointerCapture(e.pointerId);
     const onMove = (ev: PointerEvent) => {
       latest = clamp(Math.round(start + (ev.clientX - startX) * (ev.shiftKey ? 10 : 1)));
       onPreview?.(latest);
     };
-    const onUp = (ev: Event) => {
+    const onUp = (ev?: Event) => {
+      endScrub.current = undefined;
       target.removeEventListener("pointermove", onMove);
       target.removeEventListener("pointerup", onUp);
       target.removeEventListener("pointercancel", onUp);
       window.removeEventListener("keydown", onKey, true);
-      if (ev.type === "pointerup" && latest !== start) onCommit(latest);
+      if (ev?.type === "pointerup" && latest !== start) onCommit(latest);
       else onCancel?.();
     };
     const onKey = (ev: KeyboardEvent) => {
@@ -144,6 +154,7 @@ export function NumberField({
       ev.stopPropagation();
       onUp(ev);
     };
+    endScrub.current = onUp;
     target.addEventListener("pointermove", onMove);
     target.addEventListener("pointerup", onUp);
     target.addEventListener("pointercancel", onUp);
@@ -158,15 +169,12 @@ export function NumberField({
       <input
         aria-label={label}
         disabled={disabled}
+        ref={input}
         inputMode="decimal"
-        value={draft ?? format(value, decimals)}
+        value={draft ?? live}
         placeholder={value === "mixed" ? "Mixed" : undefined}
         onChange={(e) => setDraft(e.target.value)}
-        onFocus={(e) => {
-          shown.current = format(value, decimals);
-          setDraft(shown.current);
-          e.currentTarget.select();
-        }}
+        onFocus={(e) => e.currentTarget.select()}
         onBlur={commitDraft}
         onKeyDown={(e) => {
           if (e.key === "Enter" && !composing(e) && !commitFirst(e)) e.currentTarget.blur();
@@ -177,8 +185,7 @@ export function NumberField({
           if ((e.key === "ArrowUp" || e.key === "ArrowDown") && value !== "mixed") {
             e.preventDefault();
             const next = clamp(value + (e.key === "ArrowUp" ? 1 : -1) * (e.shiftKey ? 10 : 1));
-            shown.current = format(next, decimals);
-            setDraft(shown.current);
+            setDraft(null);
             onCommit(next);
           }
         }}

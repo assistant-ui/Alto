@@ -79,7 +79,7 @@ export function useKeyboard(editor: Editor) {
         const step = e.shiftKey ? NUDGE_SHIFT : NUDGE;
         return handled(), nudgeSelection(editor, arrow[0] * step, arrow[1] * step);
       }
-      if (e.key === "Backspace" || e.key === "Delete") return handled(), state.pen ? editor.undo() : deleteSelection(editor);
+      if (e.key === "Backspace" || e.key === "Delete") return handled(), state.pen?.points.length ? editor.undo() : deleteSelection(editor);
       if (e.key === "Escape") {
         handled();
         if (state.pen) return finishPen(editor, false);
@@ -89,7 +89,7 @@ export function useKeyboard(editor: Editor) {
       }
       if (e.key === "Enter") {
         handled();
-        if (state.pen) return finishPen(editor, true);
+        if (state.pen?.points.length) return finishPen(editor, true);
         const only = state.selection.length === 1 ? state.doc.nodes[state.selection[0] as string] : undefined;
         if (only?.type === "text") return startTextEdit(editor, only as TextNode, false);
         if (only?.type === "group" || only?.type === "frame") return editor.select(childrenOf(state.doc, only.id).map((n) => n.id));

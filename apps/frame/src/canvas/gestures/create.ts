@@ -49,14 +49,14 @@ export function endDraw(editor: Editor, g: Extract<Gesture, { kind: "draw" }>, e
 export function pointerDownPen(editor: Editor, e: PointerEvent, screen: Vec): Gesture {
   const { doc, pen, viewport } = editor.getState();
   const world = toWorld(editor, screen);
-  const current = pen ?? { points: [], parentId: frameAt(doc, world, new Set())?.id ?? null, cursor: world };
+  const current = pen?.points.length ? pen : { points: [], parentId: frameAt(doc, world, new Set())?.id ?? null, cursor: world };
   const first = current.points[0];
   if (first && current.points.length >= 2 && distance(worldToScreen(viewport, first), screen) < PEN_CLOSE_PX) {
     return { kind: "pen-close" };
   }
   const last = current.points.at(-1);
   const p = e.shiftKey && last ? constrainAngle(last, world, ANGLE_STEP) : world;
-  editor.set({ pen: { ...current, points: [...current.points, { x: p.x, y: p.y }], cursor: p } });
+  editor.set({ pen: { ...current, redo: [], points: [...current.points, { x: p.x, y: p.y }], cursor: p } });
   return { kind: "pen-handle", anchor: p, startScreen: screen, penBefore: pen };
 }
 

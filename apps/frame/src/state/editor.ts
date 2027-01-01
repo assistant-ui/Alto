@@ -51,6 +51,8 @@ interface TextEdit {
 /** A path being drawn with the pen, in world coordinates. */
 interface PenState {
   points: PathPoint[];
+  /** Undo keeps even the first point here until drawing starts again or document history changes. */
+  redo: PathPoint[];
   parentId: string | null;
   /** Pointer position, for the segment preview. */
   cursor: Vec | null;
@@ -163,7 +165,8 @@ export class Editor {
     if (!text) this.touched = false;
     const before = this.state.doc;
     const inverse = keepingPlace(before, result.doc, result);
-    this.set({ ...cleared, doc: result.doc, history: text ? recordText(this.state.history, inverse, text, before, result.doc) : record(this.state.history, inverse), selection: existing(result.doc, selection) });
+    const pen = this.state.pen?.points.length ? this.state.pen : null;
+    this.set({ ...cleared, pen, doc: result.doc, history: text ? recordText(this.state.history, inverse, text, before, result.doc) : record(this.state.history, inverse), selection: existing(result.doc, selection) });
     return this.send(changesOnly(before, ops));
   }
 
@@ -208,11 +211,18 @@ export class Editor {
   /** Takes back the last step: of a path being drawn with the pen its last point, and the changes before it stay. */
   undo() {
     const { pen } = this.state;
-    if (pen) return this.set({ pen: pen.points.length > 1 ? { ...pen, points: pen.points.slice(0, -1) } : null });
+    const last = pen?.points.at(-1);
+    if (pen && last) return this.set({ pen: { ...pen, points: pen.points.slice(0, -1), redo: [...pen.redo, last] } });
     this.step(undo(this.state.doc, this.state.history));
   }
 
   redo() {
+    const { pen } = this.state;
+    if (pen) {
+      const point = pen.redo.at(-1);
+      if (point) this.set({ pen: { ...pen, points: [...pen.points, point], redo: pen.redo.slice(0, -1) } });
+      return;
+    }
     this.step(redo(this.state.doc, this.state.history));
   }
 
@@ -227,10 +237,11 @@ export class Editor {
       return;
     }
     const gone = (parentId: string | null) => parentId !== null && !nodes[parentId];
-    // A pen path or a text being written whose frame the step removed ends here, with nothing made.
-    const { pen, textEdit } = this.state;
+    // Stepping back into the document drops the empty pen path and its redo points.
+    // A text being written whose layer or frame the step removed ends here, with nothing made.
+    const { textEdit } = this.state;
     const ends = {
-      ...(pen && gone(pen.parentId) ? { pen: null, tool: "move" as const } : {}),
+      pen: null,
       ...(textEdit && (gone(textEdit.node.parentId) || (!textEdit.isNew && !nodes[textEdit.node.id])) ? { textEdit: null } : {}),
     };
     this.set({ doc: result.doc, history: result.history, preview: null, selection: existing(result.doc, this.state.selection), ...ends });
@@ -259,7 +270,7 @@ export class Editor {
   }
 }
 
-/** `ids` without the layers that are gone. The same list while none is: a new one says that somebody picked anew. */
+/** Keep the same list unless a selected layer is gone. */
 function existing(doc: Doc, ids: readonly string[]): string[] {
   const there = ids.filter((id) => doc.nodes[id]);
   return there.length === ids.length ? (ids as string[]) : there;

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { commitFirst, composing, escapes } from "alto-ui/keys";
 import { onPageAway } from "alto-ui/on-page-away";
 import { multiply, transformPoint, translate, worldMatrix } from "../../shared/model/geometry";
-import { FONT_STACKS, LINE_HEIGHT } from "../../shared/model/text";
+import { FONT_STACKS, LINE_HEIGHT, textOffset } from "../../shared/model/text";
 import { useEditor, useEditorState } from "../state/editor";
 import { measureText } from "./measure";
 import { commitTextEdit, newLayer, saveTextEdit } from "./tools";
@@ -54,10 +54,10 @@ function TextArea() {
   const node = newLayer(doc, textEdit);
   // A new node isn't in the document yet; add it so its parents' transforms apply.
   const withNode = { ...doc, nodes: { ...doc.nodes, [node.id]: node } };
-  // Beside its words the field has `room` for the caret: on the side they aren't aligned to, or half on each, so they don't move as it opens.
-  const room = node.fontSize;
-  const m = multiply(multiply([viewport.zoom, 0, 0, viewport.zoom, viewport.x, viewport.y], worldMatrix(withNode, node)), translate(-room * { left: 0, center: 0.5, right: 1 }[node.align], 0));
+  // Extra width for the words and the caret goes on either side according to the alignment.
   const size = measureText({ ...node, content: value || " " });
+  const width = Math.max(size.width, node.width) + node.fontSize;
+  const m = multiply(multiply([viewport.zoom, 0, 0, viewport.zoom, viewport.x, viewport.y], worldMatrix(withNode, node)), translate(-textOffset(node.align, width - node.width), 0));
   const fill = node.fills[0];
   see.current = () => {
     const el = field.current;
@@ -66,8 +66,8 @@ function TextArea() {
     canvas.scrollTo(0, 0);
     const lines = el.value.slice(0, el.selectionDirection === "backward" ? el.selectionStart : el.selectionEnd).split("\n");
     const wide = (content: string) => measureText({ ...node, content }).width;
-    const spare = Math.max(wide(el.value), node.width) + room - wide(el.value.split("\n")[lines.length - 1]!);
-    const x = wide(lines.at(-1)!) + (node.align === "center" ? spare / 2 : node.align === "right" ? spare : 0);
+    const spare = width - wide(el.value.split("\n")[lines.length - 1]!);
+    const x = wide(lines.at(-1)!) + textOffset(node.align, spare);
     const high = node.fontSize * LINE_HEIGHT;
     const [a, b] = [transformPoint(m, { x, y: (lines.length - 1) * high }), transformPoint(m, { x, y: lines.length * high })];
     const by = (from: number, to: number, low: number, top: number) => (from < low ? low - from : Math.max(low - from, Math.min(0, top - to)));
@@ -97,7 +97,7 @@ function TextArea() {
       style={{
         transform: `matrix(${m.join(",")})`,
         transformOrigin: "0 0",
-        width: Math.max(size.width, node.width) + room,
+        width,
         height: size.height,
         font: `${node.fontWeight} ${node.fontSize}px/${LINE_HEIGHT} ${FONT_STACKS[node.fontFamily]}`,
         color: fill?.color ?? "#000000",
