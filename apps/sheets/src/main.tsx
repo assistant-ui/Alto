@@ -1154,7 +1154,7 @@ function Sheet({ worker }: { worker: LiveWorker }) {
   /**
    * Where a click puts a reference into the formula being typed: over the one the last click put, while the caret is
    * still after it; else at the caret (over any text selected) when it follows =, an operator, ( or a comma. Undefined
-   * anywhere else, and the click ends the edit.
+   * anywhere else, also in a text in quotes and right before a reference, and the click ends the edit.
    */
   function referenceSpot(e: Editing): { at: number; length: number } | undefined {
     const input = (e.from === "bar" ? barInput : editorInput).current;
@@ -1162,7 +1162,9 @@ function Sheet({ worker }: { worker: LiveWorker }) {
     const start = input.selectionStart ?? e.text.length;
     const end = input.selectionEnd ?? start;
     if (e.pointing && start === end && start === e.pointing.at + e.pointing.length) return e.pointing;
-    return /[=(,+\-*/^&<>:]\s*$/.test(e.text.slice(0, start)) ? { at: start, length: end - start } : undefined;
+    const before = e.text.slice(0, start);
+    if (before.split('"').length % 2 === 0 || /^[\w$]/.test(e.text.slice(end))) return undefined;
+    return /[=(,+\-*/^&<>:]\s*$/.test(before) ? { at: start, length: end - start } : undefined;
   }
 
   /** Puts the cells from `anchor` to `to` into the formula being typed, at `spot`, the caret after them. */
@@ -1208,13 +1210,17 @@ function Sheet({ worker }: { worker: LiveWorker }) {
     const at = headerAt(e.target);
     if (at) return selectHeader(e, at);
     const p = cellAt(e.target);
-    if (p) endComposition();
-    if (p && !hold({ do: "tap", p, n: moves.n })) tapCell(p);
+    if (!p) return;
+    if (!editingRef.current || !referenceSpot(editingRef.current)) endComposition();
+    if (!hold({ do: "tap", p, n: moves.n })) tapCell(p);
   }
 
-  /** A tap on a cell: selects it, or edits the one already selected. */
+  /** A tap on a cell: a reference for the formula being typed, or the cell selected, or edited if it was already. */
   function tapCell(p: Pos) {
-    if (p.r === active.r && p.c === active.c && !editingRef.current && canEdit) return startEdit();
+    const edit = editingRef.current;
+    const spot = edit && referenceSpot(edit);
+    if (edit && spot) return point(edit, spot, p, p);
+    if (p.r === active.r && p.c === active.c && !edit && canEdit) return startEdit();
     if (!commit()) return;
     select(p, false, false);
     focusGrid();
@@ -1460,6 +1466,11 @@ function Sheet({ worker }: { worker: LiveWorker }) {
         onFocus={(e) => e.target === e.currentTarget && pointer.current === "mouse" && focusGrid()}
         onKeyDown={onGridKey}
         onPointerDown={onPointerDown}
+        onMouseDown={(e) => {
+          // A tap that puts a reference in the formula leaves the focus there, so the keyboard stays. (A mouse's: onPointerDown.)
+          const edit = editingRef.current;
+          if (pointer.current !== "mouse" && edit && cellAt(e.target) && referenceSpot(edit)) e.preventDefault();
+        }}
         onPointerOver={(e) => {
           const p = dragging.current || pointingDrag.current ? cellAt(e.target) : undefined;
           if (!p) return;
