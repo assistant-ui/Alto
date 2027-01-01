@@ -154,7 +154,7 @@ clipboard, and a request is at most 1 MB. `env.alto.blobs` takes that much in on
 most 1 MB sends each in one request, with no parts. A file's SQLite holds 256 MB, and what a change
 copies inside it counts twice until it is over. A model call is `alto.LanguageModel`, on the person's own key
 (`apps/code/src/language-model.ts`). A plain link to another site opens in a new tab by itself, as
-`alto.openExternal` does, and a mail or phone link in the person's own program, so an app
+`alto.openExternal` does, and a `mailto:`, `tel:` or `vscode:` link in the person's own program, so an app
 needs no link handler of its own; one it does need leaves those alone. `alto.openExternal` opens `https` links only; when
 it refuses, never open the page another way: the person may just have said no. The SDK's reference is `apps/examples/gallery/api/03-app-sdk/`, from `01-app-sdk.md` on.
 

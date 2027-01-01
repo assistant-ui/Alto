@@ -450,6 +450,10 @@ function altoAgent(parent: string | null, cleanPath: typeof appPath, tokenKey: s
     if (isNamed(url) && !inAlto) send("warn", ["A link wasn't opened: its address has a name or password in front of the host."]);
     else post({ type: "alto:open-external", id: LINK, url: url.href });
   };
+  /** Whether another program opens it (mail, a call, an editor). Any other address the browser shows, or refuses, itself. */
+  const isProgram = (url: URL) => !/^(https?|blob|data|about|javascript|file|chrome|view-source):$/.test(url.protocol);
+  /** In a new tab, by the browser's pop-up rules, which ask for a press. */
+  const openTab = (url: URL) => void window.open(url.href, "_blank", "noopener,noreferrer");
   const hrefOf = (el: Element) => el.getAttribute("href") ?? el.getAttributeNS("http://www.w3.org/1999/xlink", "href");
   const targetOf = (own: string | null) => own ?? document.querySelector("base[target]")?.getAttribute("target") ?? "";
   /** Whether that is this frame: _top and _parent do nothing in it. */
@@ -475,12 +479,15 @@ function altoAgent(parent: string | null, cleanPath: typeof appPath, tokenKey: s
         return;
       }
       if (!url || (!isNamed(url) && !(inAlto && url.origin === target) && (tab || !here))) return;
-      // Mail and calls: Chromium refuses this frame them as it does another site. In a new tab the browser hands them to
-      // the person's own program, by its own rules. Chrome leaves no empty tab behind; whether Safari does isn't known.
-      const program = /^(mailto|tel):$/.test(url.protocol);
+      // Another program's (vscode:, mailto:): a page whose policy names what its frames show, as Alto's does, refuses it here
+      // as it does another site, and in Chromium the app would be gone. In a new tab the browser hands it to the person's own
+      // program, by its own rules. Chrome leaves no empty tab behind, Firefox does where there is no such program; whether
+      // Safari does isn't known. So on another site, which may refuse nothing, Firefox and Safari follow it in this frame,
+      // all but mail and calls.
+      const program = isProgram(url) && (inAlto || "userAgentData" in navigator || /^(mailto|tel):$/.test(url.protocol));
       if (!program && (!/^https?:$/.test(url.protocol) || url.origin === location.origin)) return;
       e.preventDefault();
-      if (program) window.open(url.href, "_blank", "noopener,noreferrer");
+      if (program) openTab(url);
       else openAway(url);
     });
   };
@@ -514,14 +521,20 @@ function altoAgent(parent: string | null, cleanPath: typeof appPath, tokenKey: s
   };
   window.addEventListener("submit", sent, true);
   // So would a script (location.href, form.submit()). In Alto the page stays, and the shell opens the address by its rules,
-  // which ask for a press. On another site the frame may really go there, say to a sign-in page of the app's own.
+  // which ask for a press. Another program's opens as a link to it does, and so does a file's blob: address, which the
+  // browser saves or shows there. Firefox tells of no step to another program: nothing opens, and the page stays.
+  // On another site the frame may really go there, say to a sign-in page of the app's own.
   const navigation = inAlto ? (window as { navigation?: Navigation }).navigation : undefined;
   const leaves = (e: NavigateEvent) => {
     const url = URL.parse(e.destination.url);
-    if (e.defaultPrevented || !url || !/^https?:$/.test(url.protocol) || url.origin === location.origin) return;
+    if (e.defaultPrevented || !url) return;
+    // A link with `download` takes the frame nowhere.
+    const tab = isProgram(url) || (url.protocol === "blob:" && e.downloadRequest === null);
+    if (!tab && (!/^https?:$/.test(url.protocol) || url.origin === location.origin)) return;
     e.preventDefault();
+    if (tab) openTab(url);
     // The address alone would open without what the form holds.
-    if (e.formData) send("warn", [`A form wasn't sent: a script's POST to another site needs target="_blank" and the person's press.`]);
+    else if (e.formData) send("warn", [`A form wasn't sent: a script's POST to another site needs target="_blank" and the person's press.`]);
     else openAway(url);
   };
   navigation?.addEventListener("navigate", leaves);

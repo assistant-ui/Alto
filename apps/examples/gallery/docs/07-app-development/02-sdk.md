@@ -128,7 +128,7 @@ For permission-aware examples, see [AI and voice](05-ai-and-permissions.md) and 
 
 ## Open a link
 
-Use an ordinary [link](#/app-sdk/window-and-navigation) for a fixed address. In Alto, a click on `<a href="https://example.org/tickets">Tickets</a>` opens the site in a new tab, and so does a form the person sends to another site, or a press whose script sets `location.href` to one. The app stays where it was. A link to one of your app’s own pages that opens in a new tab, such as one with `target="_blank"`, opens the same file on that page. A `mailto:` or `tel:` link uses the person’s mail or phone app if available.
+Use an ordinary [link](#/app-sdk/window-and-navigation) for a fixed address. In Alto, a click on `<a href="https://example.org/tickets">Tickets</a>` opens the site in a new tab, and so does a form the person sends to another site, or a press whose script sets `location.href` to one. The app stays where it was. A link to one of your app’s own pages that opens in a new tab, such as one with `target="_blank"`, opens the same file on that page. A link to another program, such as a `mailto:`, `tel:` or `vscode:` one, opens that program if the person has it, and so does a press whose script sets `location.href` to one, except in Firefox.
 
 For an address you compute, prepare it before the click. Given a button with `id="tickets"` and an empty `<p role="status"></p>`, try this.
 
