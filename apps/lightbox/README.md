@@ -16,7 +16,13 @@ Typed URLs and file links (`/a/<did>/<name>#d=<base64url URL>`) work too.
 Pages, `feedback` and `pins` must stay on the source's origin. Only a host's
 source gets local network access for its frames, since a link can name any host.
 
-After **Change source**, choose **Cancel** or press Esc to return to the open
-scenes without reloading them, even if the new URL failed or is still loading.
-The next time you choose **Change source**, the form shows the current source's
-URL.
+With scenes open, choose **Change source** to enter a new URL. You can
+dismiss the form with **Cancel** or Esc before you submit it.
+
+**Open** hides the form. To cancel while the new URL is loading, choose
+**Change source** again, then choose **Cancel** or press Esc. If the load
+fails, the form reopens with the URL you tried so you can retry or cancel.
+
+Cancelling keeps the saved URL and returns you to the open scenes without
+reloading them. The next time you choose **Change source**, the form shows
+the current source's URL.
