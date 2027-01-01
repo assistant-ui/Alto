@@ -52,6 +52,16 @@ export const addr = (r: number, c: number) => `${colName(c)}${r + 1}`;
 
 /** Row and column (from 0) of an address on the sheet (B3, b3, $B$3); undefined for one that isn't, or is off it. */
 export function parseAddr(text: string): { r: number; c: number } | undefined {
+  // As the cells have it, B3, without the pattern: each change of the sheet reads the address of every cell.
+  const col = text.charCodeAt(0) - 65;
+  if (col >= 0 && col < MAX_COLS && text.length < 6) {
+    let row = 0;
+    for (let i = 1; i < text.length && row <= MAX_ROWS; i++) {
+      const digit = text.charCodeAt(i) - 48;
+      row = digit >= 0 && digit <= 9 ? row * 10 + digit : NaN;
+    }
+    if (row >= 1 && row <= MAX_ROWS) return { r: row - 1, c: col };
+  }
   const m = /^\$?([A-Za-z]{1,3})\$?(\d{1,7})$/.exec(text.trim());
   if (!m) return undefined;
   const r = Number(m[2]) - 1;
@@ -222,9 +232,8 @@ export function checkChanges(cells: Cells, raw: unknown, expected?: Snapshot, co
   }
   if (!counted) return { changes, problems };
   // Each code point takes at least one UTF-16 unit. Most writes needn't scan the text already on the sheet.
-  const kept = Object.keys(cells).filter((key) => changes[key]?.input === undefined);
-  if (kept.reduce((size, key) => size + cells[key]!.input.length, total) > MAX_CHARS) {
-    for (const key of kept) total += characters(cells[key]!.input);
+  if (Object.values(cells).reduce((size, { input }) => size + input.length, total) > MAX_CHARS) {
+    for (const [key, { input }] of Object.entries(cells)) if (changes[key]?.input === undefined) total += characters(input);
     if (total > MAX_CHARS)
       problems.push(
         `A sheet holds at most ${MAX_CHARS} characters in all its cells; this would make it ${total}. Clear some cells first.`,
@@ -1455,10 +1464,13 @@ export function calculator() {
 }
 
 function calculate(cells: Cells, previous?: Calculation): Calculation {
-  const inputs: (string | undefined)[] = [];
-  const formulaAt: string[] = [];
+  // Full arrays: with gaps, as the cells come in any order, each is a slow look-up.
+  const inputs: (string | undefined)[] = Array(MAX_ROWS * MAX_COLS).fill(undefined);
+  const formulaAt: (string | undefined)[] = Array(MAX_ROWS * MAX_COLS).fill(undefined);
   let count = 0;
-  for (const [key, cell] of Object.entries(cells)) {
+  const addrs = Object.keys(cells);
+  for (const key of addrs) {
+    const cell = cells[key]!;
     const p = parseAddr(key);
     if (!p) continue;
     const i = p.r * MAX_COLS + p.c;
@@ -1469,9 +1481,9 @@ function calculate(cells: Cells, previous?: Calculation): Calculation {
   }
   if (previous && count === previous.count) return previous;
   const values = new Map<string, Value>();
-  const known: Value[] = Array.from({ length: MAX_ROWS * MAX_COLS });
+  const known: Value[] = Array(MAX_ROWS * MAX_COLS).fill(undefined);
   // Start in row order so write order can't change which formulas get #CALC!.
-  const formulas = formulaAt.filter(Boolean);
+  const formulas = formulaAt.filter((key) => key !== undefined);
   const withFormulas = new Columns(formulas);
   const settle = (key: string, v: Value) => {
     values.set(key, v);
@@ -1484,7 +1496,7 @@ function calculate(cells: Cells, previous?: Calculation): Calculation {
   const finished = new Set<string>();
 
   const { valueAt, byKey } = valuesOf(known, inputs);
-  const run: Run = { at: (r, c) => counted(valueAt(r, c), run), uncounted: valueAt, rows: new Columns(Object.keys(cells)), kept: new Map(), folded: new Map(), branches: new Map(), work: 0 };
+  const run: Run = { at: (r, c) => counted(valueAt(r, c), run), uncounted: valueAt, rows: new Columns(addrs), kept: new Map(), folded: new Map(), branches: new Map(), work: 0 };
 
   const rangeKey = (g: Range) => {
     const key = `:${g.r1},${g.c1},${g.r2},${g.c2}`;
