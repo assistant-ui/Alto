@@ -72,7 +72,7 @@
 .data-table tbody :is(th, td):last-child {
   border-radius: 0 10px 10px 0;
 }
-.data-table tbody tr:is(:hover, :has(:focus-visible)) > * {
+.data-table tbody tr:is(:hover, :has(:focus-visible)) > :is(th, td) {
   background: linear-gradient(var(--hover), var(--hover)), var(--under, var(--ground));
 }
 /* A press anywhere on a row opens it. */

@@ -228,11 +228,13 @@
   display: flex;
   transition: opacity 120ms ease-out;
 }
-.sidebar-item.has-fold > :is(a, button) > :first-child {
-  transition: opacity 120ms ease-out;
+/* Its button tells the picture: a rule for any child (:first-child, *) after a :has() has Chrome style the whole app again each time an element is put in it or taken out. */
+.sidebar-item.has-fold:has(> .sidebar-chevron > :focus-visible) > :is(a, button) {
+  --picture: 0;
 }
-.sidebar-item.has-fold:has(> .sidebar-chevron > :focus-visible) > :is(a, button) > :first-child {
-  opacity: 0;
+.sidebar-item.has-fold > :is(a, button) > :first-child {
+  opacity: var(--picture, 1);
+  transition: opacity 120ms ease-out;
 }
 .sidebar-text {
   flex: 1;
