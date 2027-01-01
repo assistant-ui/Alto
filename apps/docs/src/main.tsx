@@ -35,7 +35,7 @@ import { DocOutline, type DocOutlineHeading } from "./base/doc-outline";
 import { DocTopBar } from "./base/doc-top-bar";
 import { caretIn, wordsIn } from "./base/shared/doc-editable";
 import { pasteList } from "./paste-list";
-import { beforeRemoval, fits, placeRestored, stepOf, undoEdit, type Step } from "./undo";
+import { fits, placeRestored, stepOf, undoEdit, type Step } from "./undo";
 
 /** This page's edits the file hasn't answered yet, made in the document as the file has it. */
 function optimistic(draft: State, command: Statewire.Command<Commands>, sent: StatewireClient.OptimisticContext) {
@@ -51,11 +51,13 @@ function caretNow() {
   const at = block && caretIn(block)?.[1];
   return block?.dataset.docBlock && typeof at === "number" ? { id: block.dataset.docBlock, at, words: wordsIn(block) } : undefined;
 }
-/** Puts it there. */
+/** Puts it there, or at the end where somebody has made the words shorter since. */
 function putCaret({ id, at }: { id: string; at: number }) {
   const block = document.querySelector<HTMLElement>(`[data-doc-block="${id}"]`);
-  block?.focus({ preventScroll: true });
-  if (block) window.getSelection()?.collapse(block.firstChild ?? block, at);
+  if (!block) return;
+  block.focus({ preventScroll: true });
+  const node = block.firstChild ?? block;
+  window.getSelection()?.collapse(node, Math.min(at, node.textContent!.length));
 }
 
 const LEVELS = { h1: 1, h2: 2, h3: 3 } as const;
@@ -137,10 +139,10 @@ function Doc({ worker }: { worker: LiveWorker }) {
     // Not where an edit made here in the same draw has already put it in another block.
     if (to && to.id !== caret.id && (at ?? caret).id === caret.id) putCaret(to);
   });
-  /** Makes an edit that takes one of this page's back, or does it again, and answers what does the opposite. None: somebody else's change since stays. `to`: where the caret goes. */
-  const takeBack = useEffectEvent((made: Step | Edit, text?: string, to?: { id: string; at: number }): ReturnType<Take> => {
+  /** Makes an edit that takes one of this page's back, or does it again, and answers what does the opposite. None: somebody else's change since stays. `to`: where the caret goes. `before`: the order that an edit made here goes back to. */
+  const takeBack = useEffectEvent((made: Step | Edit, text?: string, to?: { id: string; at: number }, before: string[] = []): ReturnType<Take> => {
     if (!state || !canEdit) return false;
-    const edit = "from" in made ? fits(made, state) && made : undoEdit(made as Step, state, text);
+    const edit = "from" in made ? fits(made, state) && placeRestored(made, before, state) : undoEdit(made as Step, state, text);
     if (!edit) return;
     const at = caretNow();
     const gone = at && edit.remove?.includes(at.id) ? at : undefined;
@@ -151,7 +153,6 @@ function Doc({ worker }: { worker: LiveWorker }) {
     const back = split || diff(now.order.flatMap((id) => now.blocks[id] ?? []), blocks);
     // A divider or a table came or went: what is typed next goes in the line that was it, or in the one after it.
     const [put] = edit.put ?? [];
-    if (edit.remove?.length && "place" in back) beforeRemoval.set(back, state.order);
     if (put && state.blocks[put.id] && (state.blocks[put.id]!.text === undefined) !== (now.blocks[put.id]?.text === undefined)) {
       const next = now.order.slice(now.order.indexOf(put.id)).find((id) => now.blocks[id]?.text !== undefined);
       gap.current = undefined;
@@ -165,7 +166,7 @@ function Doc({ worker }: { worker: LiveWorker }) {
       gap.current = undefined;
       putCaret(to);
     }
-    return (text) => takeBack(back, text, gone);
+    return (text) => takeBack(back, text, gone, state.order);
   });
   // A document with nothing in it yet starts with the name its file was given, in New say.
   const shown = useRef(state);
@@ -193,7 +194,7 @@ function Doc({ worker }: { worker: LiveWorker }) {
   function send(raw: Edit, step?: Step) {
     let edit: Edit;
     try {
-      edit = readEdit(placeRestored(raw, state!), state!);
+      edit = readEdit(raw, state!);
     } catch (e) {
       setRefused(({ times }) => ({ times: times + 1, block: raw.put?.[0]?.id ?? "" }));
       return setProblem(errorText(e));

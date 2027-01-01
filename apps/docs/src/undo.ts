@@ -1,8 +1,8 @@
 import { MARKS, type Block, type Doc, type Edit } from "../shared/doc";
-import { gapAfter } from "alto-ui/gap";
+import { gapAfter, gapOf } from "alto-ui/gap";
 import { deletedLines, type Restore } from "alto-ui/table-ids";
 
-export type Step = { list: Block[] } | { block: Block; above: string[] } | { id: string; restore: Restore } | { was: Block; is: Block; line?: string } | { swapped: [string, string] } | { split: Block; rest: Block };
+export type Step = { list: Block[] } | { block: Block; before: string[] } | { id: string; restore: Restore } | { was: Block; is: Block; line?: string } | { swapped: [string, string] } | { split: Block; rest: Block };
 
 /** What a block is besides its words. */
 const look = (b?: Block) => b && JSON.stringify([b.type, !!b.checked, MARKS.filter((mark) => b.marks?.includes(mark))]);
@@ -11,8 +11,8 @@ const look = (b?: Block) => b && JSON.stringify([b.type, !!b.checked, MARKS.filt
 export function stepOf(blocks: Block[], edit: Edit): Step | undefined {
   const removed = edit.remove?.[0];
   if (removed) {
-    const i = blocks.findIndex((b) => b.id === removed);
-    if (blocks[i]) return { block: blocks[i], above: blocks.slice(0, i).map((b) => b.id) };
+    const block = blocks.find((b) => b.id === removed);
+    if (block) return { block, before: blocks.map((b) => b.id) };
   }
   // Redo lists the halves in document order. Someone may have moved the new one before the original.
   const [first, second, more] = edit.put ?? [];
@@ -40,8 +40,8 @@ export function undoEdit(step: Step, { blocks, order }: Doc, text?: string): Edi
     const from = step.list.filter((b) => JSON.stringify(blocks[b.id]) === JSON.stringify(b));
     if (from.length) return { remove: from.map((b) => b.id), from };
   } else if ("block" in step) {
-    const { block, above } = step;
-    if (!blocks[block.id]) return { put: [block], place: [{ id: block.id, after: above.findLast((id) => blocks[id]) ?? null }] };
+    const { block, before } = step;
+    if (!blocks[block.id]) return { put: [block], place: [{ id: block.id, ...gapOf(before, block.id, order) }] };
   } else if ("swapped" in step) {
     // Only while the two still stand as the move left them: one that somebody else moved or took away stays so.
     const [first, second] = step.swapped;
@@ -81,17 +81,9 @@ export function fits({ put, place = [], from }: Edit, { blocks, order }: Doc): b
   });
 }
 
-/** The order before Undo or Redo removed blocks, kept only for the edit that puts them back. */
-export const beforeRemoval = new WeakMap<Edit, string[]>();
-
-export function placeRestored(edit: Edit, doc: Doc): Edit {
-  if (!edit.place?.length) return edit;
-  const before = beforeRemoval.get(edit);
-  if (!before) return edit;
+/** `edit`, which puts blocks back, with each after the nearest above it that is still there. `before`: the order as it was with them. */
+export function placeRestored(edit: Edit, before: string[], { order }: Doc): Edit {
   // A pasted item can follow another one coming back in the same edit.
-  const here = doc.order.concat(edit.place.map(({ id }) => id));
-  return {
-    ...edit,
-    place: edit.place.map(({ id, after }) => ({ id, ...gapAfter({ after }, before, here) })),
-  };
+  const here = order.concat((edit.place ?? []).map(({ id }) => id));
+  return { ...edit, place: edit.place?.map(({ id, after }) => ({ id, ...gapAfter({ after }, before, here) })) };
 }

@@ -240,9 +240,14 @@ function press(back: boolean): boolean {
   if (take) {
     // The page draws the field as it takes its change back: only what differs from `text` then is somebody else's.
     if (field) field.text = text;
-    const again = take(field && text);
-    if (again) other.take = again;
-    else to.pop();
+    let again: ReturnType<Take> = undefined;
+    try {
+      again = take(field && text);
+    } finally {
+      // Never without what does it again, also where the page fails: its edits alone are half of the change.
+      if (again) other.take = again;
+      else to.pop();
+    }
     if (again === false) {
       from.splice(at, 0, step);
       if (field) field.text = was;
