@@ -36,8 +36,12 @@
   text-decoration: none;
   white-space: nowrap;
 }
-.outline-btn:is(:hover, :focus-visible) {
+.outline-btn:not(:disabled):is(:hover, :focus-visible) {
   background: var(--kit-hover);
+}
+.outline-btn:disabled {
+  color: var(--kit-ink-4);
+  cursor: default;
 }
 /* What the base kit does for every p and button. */
 :where(.alone > p) {

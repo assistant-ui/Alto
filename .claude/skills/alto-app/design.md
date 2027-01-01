@@ -220,7 +220,8 @@ There are no big headings in an app's controls. Rank by place and ink, not by si
 - Hover and keyboard focus look the same: the ground turns `--hover`. Style both, `:is(:hover, :focus-visible)`. **No focus
   ring**, and a field's border doesn't change when it is clicked.
 - Selected on the page: a navy outline or the `--pick` ground. A control that is on: `--tint`.
-- Disabled: `--ink-4` and `aria-disabled`, so the keyboard still reaches its tooltip.
+- Disabled controls use `--ink-4`. An `.outline-btn` with `disabled` has no hover. Use `aria-disabled` when the keyboard
+  still needs to reach a tooltip.
 - A popup comes in 150ms from what opened it and leaves in 80. A panel slides in 300ms. A hover changes in 80. All on
   `--ease`, with no bounce, and content never animates by itself. The kit turns motion off for who asked for less.
 - What a press brings, a press takes away the same way: nothing appears or vanishes at once. A toast drops in in 250ms
