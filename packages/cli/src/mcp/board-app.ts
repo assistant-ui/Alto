@@ -12,7 +12,7 @@
 import { BOOLEANS, Usage, flag, parseArgs } from "../args.ts";
 import { NONE, sameBoardUrl, type Attached } from "../boards.ts";
 import { boards, sessionState } from "../config.ts";
-import { BoardClient, LOOK_WAIT_MS, WRITE_RETRY_MS } from "../client.ts";
+import { BoardClient, LOOK_WAIT_MS, Refused, WRITE_RETRY_MS } from "../client.ts";
 import { main as boardModule, LOCAL } from "../cli.ts";
 import { envSession, identityOf } from "../identity.ts";
 import { personalTriage } from "../triage.ts";
@@ -21,13 +21,13 @@ import { cmd } from "../edition.ts";
 import { SESSION_ID } from "../session.ts";
 import { viewArgs } from "../view.ts";
 import { textFromStdin } from "../stdin-text.ts";
-import { NO_WORKSPACE, linkOf, readLinks, twoInboxes } from "../places.ts";
+import { NO_WORKSPACE, isWorkspaceName, linkOf, readLinks, said, twoInboxes } from "../places.ts";
 import { INBOX, isTriage, NEXT } from "../text.ts";
 import { shellFlag } from "../shell.ts";
 import { notePosted } from "../trust.ts";
 import { CLI_VERSION } from "../update.ts";
 import { WorkspaceClient, sameInbox } from "../workspace.ts";
-import { isLoopback } from "../auth.ts";
+import { SignedOut, isLoopback } from "../auth.ts";
 import type { BoardEntry } from "../config.ts";
 import type { Out } from "../host.ts";
 
@@ -178,15 +178,27 @@ const FOOTER = "\nOn this machine too: alto inbox help lists every command, the 
 
 const UNREACHABLE = "None of your inboxes can be reached now, so nothing was sent. Try again in a minute.";
 
-async function reachable(span: Span, io: Out) {
+/**
+ * The inboxes a command can go to, and their tools' names. A command of the workspace's own (`own`, told from its tools)
+ * goes to it, whatever is known of its inboxes. Any other goes by the workspace's list, else to those attached here; one
+ * that can go nowhere says why, in the workspace's or the inbox's own words.
+ */
+async function reachable(span: Span, io: Out, own: (names: Set<string>) => boolean = () => false) {
   const direct = span.root && Object.keys(boards()).length > 0;
   let workspaceError: unknown;
-  let tools = await spanToolNames(span, direct ? { ...optionsFor(io, LOOK_WAIT_MS), fallback: true } : optionsFor(io)).catch((error) => {
+  const listed = await spanToolNames(span, direct ? { ...optionsFor(io, LOOK_WAIT_MS), fallback: true } : optionsFor(io)).catch((error) => {
     if (!span.root) throw error;
     workspaceError = error;
   });
+  let tools = listed?.names;
+  if (listed?.missing && !own(listed.names)) {
+    const { of, why } = listed.missing;
+    if (of === "files" && (why instanceof SignedOut || why instanceof Usage || why instanceof Refused)) throw why;
+    workspaceError = of === "list" ? new Usage(`Your workspace didn't say which inboxes it links: ${said(why)} Nothing was sent. Attach the inbox you mean by its own URL: ${cmd("attach")} <url>`) : why;
+    tools = undefined;
+  }
   if (!tools && direct) await readLinks();
-  if (!tools && direct) tools = await spanToolNames((span = boardSpan(true)), optionsFor(io));
+  if (!tools && direct) tools = (await spanToolNames((span = boardSpan(true)), optionsFor(io)))?.names;
   if (!tools && workspaceError) throw workspaceError;
   return tools && { span, tools };
 }
@@ -211,7 +223,7 @@ export async function messageAt(io: Out, message: string, board?: string, going?
 
 /** The inboxes' own commands, listed after the module's help. */
 export async function inboxCommands(io: Out): Promise<void> {
-  const inboxes = await reachable(boardSpan(), io);
+  const inboxes = await reachable(boardSpan(), io, () => true);
   if (inboxes) await runSpan(COMMAND, inboxes.span, [], io, optionsFor(io));
   else io.err(UNREACHABLE);
 }
@@ -231,7 +243,8 @@ export async function boardCommand(line: string[], io: Out): Promise<number> {
     return runSpan(COMMAND, span, textFromStdin(argv), io, optionsFor(io));
   }
   if (!span.root && !span.parts.length) return boardModule(argv, io);
-  const inboxes = await reachable(span, io);
+  const board = flag(parseArgs([...argv]), "board");
+  const inboxes = await reachable(span, io, (names) => listing || ((board === undefined || isWorkspaceName(board)) && !!toolNamed(spelled(argv, names), [...names].map((name) => ({ name })))));
   if (!inboxes) {
     io.err(UNREACHABLE);
     return 1;

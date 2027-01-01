@@ -37,19 +37,26 @@ export function forgetLink(prefix: string): void {
 export async function readLinks(identity = identityOf(), waitMs = LINKS_MS): Promise<void> {
   const workspace = personalTriage();
   if (!workspace || keptOf(workspace).files.known !== "nothing") return;
+  noWorkspace = false;
+  silent = "it didn't answer in time";
   const info = new WorkspaceClient(workspace, "quiet", identity).workspaceInfo().catch((error: unknown) => {
     noWorkspace = error instanceof Refused && error.status === 404;
+    silent = said(error).replace(/\.$/, "");
     return undefined;
   });
   // Its timer goes with the answer: one left running keeps a command from ending.
   let timer: ReturnType<typeof setTimeout> | undefined;
   const late = new Promise<undefined>((done) => void (timer = setTimeout(done, waitMs, undefined)));
   const answer = await Promise.race([info, late]).finally(() => clearTimeout(timer));
-  keepLinks(workspace, answer?.boards);
+  if (!answer) return;
+  silent = "its answer made no sense";
+  keepLinks(workspace, answer.boards);
 }
 const LINKS_MS = 5000;
 /** What is attached here as the workspace answered readLinks that it is none (404): one attached before workspaces existed. */
 let noWorkspace = false;
+/** Why it gave readLinks no links, in its own words. */
+let silent = "";
 
 /** What is said, and nothing sent, where a prefix is one inbox attached here (`here`) and another the workspace links. */
 export const twoInboxes = (prefix: string, here: string, linked: string): string =>
@@ -76,7 +83,7 @@ export function linkOf(prefix: string, here: string): Link {
         is: "unknown",
         why: noWorkspace
           ? `What is attached here as your workspace is none, so it can't say which inboxes it links, and nothing was sent. Let it go: ${cmd("workspace")} detach. Then attach yours: ${cmd("workspace")} attach <url>   (its URL, from the Inbox page's Your workspace)`
-          : `Your workspace hasn't said yet which inboxes it links, so ${prefix} may also be another one than the one attached here. Nothing was sent. Try again when your workspace answers (${cmd("workspace")} asks it), or let it go: ${cmd("workspace")} detach.`,
+          : `Your workspace hasn't said yet which inboxes it links${silent && ` (${silent})`}, so ${prefix} may also be another one than the one attached here. Nothing was sent. Try again when your workspace answers (${cmd("workspace")} asks it), or let it go: ${cmd("workspace")} detach.`,
       };
   }
 }
