@@ -7,7 +7,7 @@ import { BUNDLE_HASH } from "../../packages/app-bundle/src/swbn/integrity";
 import { ipBucket } from "../dashboard/src/files/livefile/protocol";
 import { WorkerEntrypoint } from "cloudflare:workers";
 import { labelForId } from "../../packages/app-bundle/src/swbn/identity";
-import { SCREEN_HEADER, SCREEN_ONLY, screenRoute, type ScreenFrame } from "../../packages/protocol/src/screen-calls";
+import { SCREEN_HEADER, SCREEN_ONLY, screenRefusal, screenRoute, type ScreenFrame } from "../../packages/protocol/src/screen-calls";
 import { shellOnlyCall } from "../../packages/protocol/src/shell-calls";
 import { DBAT_TOKEN_TYPE, dbatVerifyingKey, verifyDbatToken } from "./identity/auth/dbat";
 import { type Deployed } from "./apps/deployment/deploy";
@@ -36,7 +36,7 @@ import { GUEST_NO_MS, askAgainAt, guestMay, isGuest, nextDay } from "./files/gue
 import { DAY_OVER, DRAFT_ANSWER } from "../../packages/protocol/src/guest-calls";
 import { guestApp } from "./files/guests/guest";
 import { readableRedirect } from "./runtime/network/server-redirect";
-import { type Call, screenAllows, signedOut, withoutParams, withoutPlatformHeaders } from "./runtime/requests";
+import { type Call, signedOut, withoutParams, withoutPlatformHeaders } from "./runtime/requests";
 import { type Env, LIMITS, shellOrigins } from "./platform/config";
 import { log } from "./platform/log";
 import { platformKeys } from "./identity/keys";
@@ -186,7 +186,8 @@ export class AppEntry extends WorkerEntrypoint<Env> {
         const record: Deployed | null = await appStore(this.ctx.exports, app).get(screen.hash);
         if (!record) return fail("bundle-unknown", "Upload this bundle to the cloud first.", 409, { hash: screen.hash });
         screenCall = { type: screen.type, action: screen.action, method };
-        if (!screenAllows(record, screenCall)) return fail("screen-call", SCREEN_ONLY, 403);
+        const refused = screenRefusal(record, screen.hash, screenCall);
+        if (refused) return fail(refused.error, refused.message, refused.status);
         screenBuild = record;
       }
     }

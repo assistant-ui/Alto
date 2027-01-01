@@ -52,7 +52,7 @@ import { SIG_PARAM, canonicalPath, signPath, signedUrlLifetime } from "../../ide
 import { drop, endable, isLongLived } from "../../platform/streams";
 import { cleanImage, cleanName } from "../../identity/auth/token";
 import { draftFail, fail, json } from "../../answers";
-import { SCREEN_ONLY } from "../../../../packages/protocol/src/screen-calls";
+import { BUILD_CHANGED, screenRefusal } from "../../../../packages/protocol/src/screen-calls";
 import { shellOnlyCall } from "../../../../packages/protocol/src/shell-calls";
 import { cleanText } from "../../../../packages/protocol/src/shown-name";
 import { FileGone, Unreached, type AppFailed } from "./runner-errors";
@@ -77,7 +77,6 @@ import {
   isMcpPath,
   jsonBody,
   readsOnly,
-  screenAllows,
   signedOut,
   storageFull,
   withRole,
@@ -135,6 +134,8 @@ class BuildRefused extends Error {
 
 /** The person's access changed between a call's check and the moment the app would have got it (AppRunner #handle). */
 class AccessChanged extends Error {}
+/** The facet that got a screen's call runs another build than the screen: it came while the call waited. */
+class BuildChanged extends Error {}
 
 /** Where the supervisor keeps the file's sign-ins (#signIns), by name. */
 const SIGN_IN = "sign-in:";
@@ -834,7 +835,8 @@ export class AppRunner extends DurableObject<Env> {
     const refused = await this.#upgrades.gate(call, isOwner);
     if (refused) return refused;
     const running = this.#running()!;
-    if (call.screen && !screenAllows(running, call.screen)) return fail("screen-call", SCREEN_ONLY, 403);
+    const otherBuild = call.screen && screenRefusal(running, call.client.hash ?? "", call.screen);
+    if (otherBuild) return fail(otherBuild.error, otherBuild.message, otherBuild.status);
     if (!running.backend?.classes.includes(meta.className)) {
       return fail("no-class", `This app's backend has no class ${meta.className}.`, 404);
     }
@@ -879,6 +881,7 @@ export class AppRunner extends DurableObject<Env> {
         const ticket = this.#callerTicket(user, roles[0]!, call);
         const result = await this.#asked((facet) => {
           stillAllowed();
+          if (call.screen && !this.#facetBuild?.endsWith(`:${call.client.hash}`)) throw new BuildChanged();
           return this.#guestTimed(() => facet.__altoRpc(body.method as string, Array.isArray(body.args) ? body.args : [], { user: me, roles, ...(via ? { via } : {}), ...(ticket ? { ticket } : {}) }), isGuest(user) ? JSON.stringify(body.args ?? null).length : 0);
         }).finally(() => ticket && this.#callerTickets.delete(ticket));
         // A method the class doesn't have: the caller's miss, not the app's error (runtime.ts FACET_NO_METHOD).
@@ -889,6 +892,7 @@ export class AppRunner extends DurableObject<Env> {
       } catch (thrown) {
         const e = thrown instanceof Unreached ? thrown.why : thrown;
         if (e instanceof AccessChanged) return access.refused();
+        if (e instanceof BuildChanged) return fail(BUILD_CHANGED.error, BUILD_CHANGED.message, BUILD_CHANGED.status);
         if (e instanceof UpgradeFailed || e instanceof BuildRefused || isRestart(e)) throw thrown;
         return storageFull(e) ?? fail("rpc-error", e instanceof Error ? e.message : String(e), 400);
       }

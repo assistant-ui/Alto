@@ -1,5 +1,4 @@
 import { ROLE_HEADER, isPlatformHeader, isProxyHeader } from "../../../packages/protocol/src/cloud-headers";
-import type { Deployed } from "../apps/deployment/deploy";
 import type { InstanceTarget } from "../routing";
 import { parseLiveWorkerId, type Role } from "../../../packages/protocol/src/live-workers";
 import { cappedStream, readJson, readRequestCapped } from "../platform/bodies";
@@ -23,10 +22,6 @@ export function agentRefused(): Response {
  * refuse): null when it is not JSON, undefined over the cap.
  */
 export const jsonBody = (request: Request): Promise<unknown> => readJson(request, LIMITS.requestBytes);
-
-export function screenAllows(build: Deployed, { type, action, method }: NonNullable<Call["screen"]>) {
-  return build.screens?.some(s => s.type === type && s.action === action && s.calls?.includes(method));
-}
 
 /** An IANA time zone, or undefined. */
 export function zone(tz: unknown): string | undefined {
@@ -117,7 +112,7 @@ export interface Call {
    * (AppEntry): with `cap` "viewer". What the platform does for the caller of such a call only reads (CallerTicket.shown).
    */
   shown?: true;
-  /** A method the installed screen lists, checked again if the file runs a different build. */
+  /** A method the screen's build lists (screenRefusal). Only that build, `client.hash`, runs it. */
   screen?: { type: string; action: string; method: string };
   /**
    * A GET or HEAD at a signed URL (atAddress): no user, no token; the
