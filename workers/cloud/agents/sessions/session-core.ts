@@ -265,6 +265,8 @@ interface Meta {
   agentsOpen?: boolean;
   /** The grant of the host that runs the session's agent (hostGrant): its tokens are minted for it, never refreshed. */
   hostGrant?: string;
+  /** The one of its host's agent before it ended, whose place (PLACE) the next one gets. */
+  hadGrant?: string;
   /**
    * The file an app started the session from (alto.agents.start: POST /agents with `open`): its app, as the session
    * opened it, and LiveWorker. Only that app's page, on that file, may end it (alto.agents.end).
@@ -998,7 +1000,14 @@ export class SessionCore {
     const r = await agents.redeem({ grant: made.grant, secret: code, client: AGENTBASE_CLIENT, device: true, roleOf: this.#roleOf });
     const now = this.#live();
     if (isRefusal(r) || !now) return null;
-    this.#kv.put("meta", { ...now, hostGrant: made.grant } satisfies Meta);
+    const { hadGrant, ...rest } = now;
+    // The same agent, by another grant: it goes on hearing where it was.
+    if (hadGrant !== undefined)
+      for (const [key, seq] of [...this.#kv.list<number>({ prefix: `${PLACE}${hadGrant}` })]) {
+        this.#kv.put(`${PLACE}${made.grant}${key.slice(PLACE.length + hadGrant.length)}`, seq);
+        this.#kv.delete(key);
+      }
+    this.#kv.put("meta", { ...rest, hostGrant: made.grant } satisfies Meta);
     return { grant: made.grant, url: m.url, role: r.role };
   }
 
@@ -1026,7 +1035,8 @@ export class SessionCore {
 
   /**
    * Ends the session: session.ended first, then every grant revoked and every file closed, and each file that was open
-   * told (files.ended). `keep`: it goes to Trash, and what was open is kept aside with its switches, for restore().
+   * told (files.ended). `keep`: it goes to Trash, and what was open is kept aside with its switches, for restore(), and
+   * how far its events and its host's agent got: what happens in the files until then is heard after it.
    */
   async end(user: string, keep = false, why?: EndedWhy): Promise<boolean> {
     const m = this.#live();
@@ -1039,11 +1049,13 @@ export class SessionCore {
       if (keep) this.#kv.put(`kept:${f.alias}`, f);
       this.#kv.delete(`file:${f.alias}`);
     }
-    for (const prefix of ["cursor:", AFTER]) for (const [k] of this.#kv.list({ prefix })) this.#kv.delete(k);
-    this.#sql.exec(`DELETE FROM places`);
+    if (!keep) {
+      for (const prefix of ["cursor:", AFTER]) for (const [k] of [...this.#kv.list({ prefix })]) this.#kv.delete(k);
+      this.#sql.exec(`DELETE FROM places`);
+    }
     this.#polling.clear();
     this.#stopReading();
-    for (const g of this.#agents().revokeUser(m.owner)) this.#gone(g.id);
+    for (const g of this.#agents().revokeUser(m.owner)) this.#gone(g.id, keep && g.id === m.hostGrant);
     // What ended is delivered before the streams close.
     await new Promise((r) => setTimeout(r, 50));
     for (const l of [...this.#listeners]) l.close();
@@ -1084,14 +1096,14 @@ export class SessionCore {
   }
 
   /**
-   * An ended session goes on: its log, and what end() kept open, with its switches. No agent comes back with it: their
-   * grants are revoked, so each one connects again.
+   * An ended session goes on: its log, and what end() kept open, with its switches and subscriptions. No agent comes back
+   * with it: their grants are revoked, so each one connects again.
    */
   restore(user: string): boolean {
     const m = this.#meta();
     if (!m || m.owner !== user || m.ended === undefined) return false;
-    const { ended: _, trashed: _t, why: _w, hostGrant: _g, ...rest } = m;
-    this.#kv.put("meta", rest satisfies Meta);
+    const { ended: _, trashed: _t, why: _w, hostGrant: had = m.hadGrant, ...rest } = m;
+    this.#kv.put("meta", { ...rest, ...(had !== undefined && { hadGrant: had }) } satisfies Meta);
     for (const [k, f] of [...this.#kv.list<OpenFile>({ prefix: "kept:" })]) {
       this.#kv.put(`file:${f.alias}`, f.kind ? f : { ...f, unasked: true as const });
       this.#kv.delete(k);
@@ -1187,10 +1199,10 @@ export class SessionCore {
     return { user: r.grant.user, role: r.role, via: r.grant.via, resource: r.grant.resource, refresh: r.refresh };
   }
 
-  /** A grant went: its streams close. */
-  #gone(grant: string) {
+  /** A grant went: its streams close. `comesBack`: its agent's place is kept (hostGrant). */
+  #gone(grant: string, comesBack = false) {
     this.#kv.delete(`client:${grant}`);
-    for (const [k] of this.#kv.list({ prefix: `${PLACE}${grant}` })) this.#kv.delete(k);
+    if (!comesBack) for (const [k] of [...this.#kv.list({ prefix: `${PLACE}${grant}` })]) this.#kv.delete(k);
     for (const l of [...this.#listeners]) if (l.grant === grant) l.close();
     for (const n of [...this.#notifiers]) if (n.grant === grant) n.close();
     this.#lastCall.delete(grant);
@@ -1683,8 +1695,8 @@ export class SessionCore {
       {
         name: "files.list",
         description: this.#place.files
-          ? "The files open in this agent session (each one's alias, name, app, role, tools, events and subscriptions, the events of it that are heard, and appSays: what its app says of using its tools, in the app's own words), and the person's own files you may open, newest first (available: each one's address and name; absent when the person turned off agents opening files)."
-          : "The connections open in this agent session: each one's alias, name, tools, events and subscriptions, the events of it that are heard. The person opens and closes them; you can't open any here.",
+          ? "The files open in this agent session (each one's alias, name, app, role, tools, events and subscriptions, the events of it that are heard, as its app last said them: events.list asks it anew, and appSays: what its app says of using its tools, in the app's own words), and the person's own files you may open, newest first (available: each one's address and name; absent when the person turned off agents opening files)."
+          : "The connections open in this agent session: each one's alias, name, tools, events and subscriptions, the events of it that are heard, as its server last said them: events.list asks it anew. The person opens and closes them; you can't open any here.",
         inputSchema: { type: "object", properties: {} },
         annotations: { readOnlyHint: true },
       },

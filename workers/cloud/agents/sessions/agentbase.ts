@@ -67,7 +67,9 @@
 // offer such an app is kept, as the host says it in its hello's `offers` and in offers { agents } when it changed (offers.ts).
 //
 // An agent goes on in a conversation that ended (session.resume { id, conversation, ended, prompt, promptId?, model?, effort?,
-// signature, confirmation? }), on a host whose hello says `resumes`: a start in all else, of a session of its own.
+// signature, confirmation? }), on a host whose hello says `resumes`: a start in all else. `id` is the session that ended in it, where the
+// hello says `sameId`: every state the host says of it from then on has the signature's nonce (`resumed`), so a late word of the
+// agent's life before ends nothing. A host from before that takes a new session's id alone.
 //
 // A conversation the person took out of Chat (hidden.ts): conversation.hide { id, conversation, signature } to a host whose
 // hello says `hides`, again on each hello until it answers conversation.hidden { id, why? }.
@@ -200,6 +202,10 @@ export interface HostSession {
   placed?: true;
   /** Its conversation may hold what it read there: nothing of it is sent here any more, for good. */
   private?: true;
+  /** It went on in this session after an end, by the signed resume with this nonce. */
+  resumed?: string;
+  /** That didn't start (`error`): the session is back in Trash, and another may be asked for. */
+  failed?: true;
   at: number;
 }
 /**
@@ -265,6 +271,8 @@ export interface Hello {
   hides?: true;
   /** It lets an agent go on in a conversation that ended there, at its person's signed word (session.resume). */
   resumes?: true;
+  /** Also in the session that ended in it (session.resume with that one's id). */
+  sameId?: true;
   /** An agent of its may also use one session on a server of its person's own, at its person's signed word (PLACE). */
   places?: true;
   /** It starts an agent on the model and effort asked for. One from before would leave them out unsaid, so it is never sent any. */
@@ -288,6 +296,10 @@ export interface HostView {
 }
 /** Whether a session is apart (#isApart), as it is to hear it: each change has a higher `rev`. `told`: it did. */
 type Told = { rev: number; on: boolean; told?: true };
+/** The next `rev`: by the clock, so that it rises also over an end, when nothing is left of the one before here and the session has it still. */
+const nextRev = (was: Told | undefined) => Math.max(Date.now(), (was?.rev ?? 0) + 1);
+/** What tells one signed resume from another, for the host as for here. */
+const nonceOf = (signature: unknown): string | undefined => str((signature as { nonce?: unknown } | null | undefined)?.nonce, 128);
 type Refused = { error: string; message: string; status: number };
 /** `previousHash`: the token the last rotation replaced, good until the next. `tokenAt`: that rotation (else `at`). */
 type HostRecord = { id: string; owner: string; name: string; platform: string; tokenHash: string; previousHash?: string; tokenAt?: number; at: number };
@@ -652,19 +664,20 @@ export class AgentbaseHost extends DurableObject<Env> {
    */
   endedIn(owner: string, conversation: string): string | null {
     if (this.#host()?.owner !== owner || this.#hidden()[conversation]) return null;
-    if (Object.values(this.#sessions()).some((s) => s.conversation === conversation)) return null;
+    if (Object.values(this.#sessions()).some((s) => s.conversation === conversation && !s.failed)) return null;
     const ended = Object.entries(this.#kv.get<Record<string, { conversation: string; at: number }>>("ended") ?? {}).filter(([, e]) => e.conversation === conversation);
     return ended.sort(([, a], [, b]) => b.at - a.at)[0]?.[0] ?? null;
   }
   /**
-   * Has a new session's agent go on in a conversation that ended on this host: only its owner's, only while it is online.
-   * `from`: the session that ended in it, as the caller read it (endedIn), and the agent and folder Alto noted for that one.
+   * Has a session's agent go on in a conversation that ended on this host: only its owner's, only while it is online.
+   * `from`: the session that ended in it, as the caller read it (endedIn), and the agent and folder Alto noted for that one. `id`
+   * is that one again, or a new one.
    */
   async resume(owner: string, s: { id: string; from: string; provider: string; folder?: string } & Proof & HostResume): Promise<{ ok: true } | Refused> {
     const no = this.#cantResume(owner, s);
     if (no) return no;
     // Said to the new session before its agent is asked for, and before anything of it is kept here: cut off in between, there is no agent.
-    const apart: Told | undefined = this.#isPrivate(s.conversation) ? { rev: 1, on: true, told: true } : undefined;
+    const apart: Told | undefined = this.#isPrivate(s.conversation) ? { rev: nextRev(this.#kv.get<Told>(`apart:${s.id}`)), on: true, told: true } : undefined;
     if (apart) {
       const heard = await this.#sayApart(owner, s.id, apart).catch(() => undefined);
       if (heard === undefined) return { error: "try-again", message: "Alto is updating: try again in a minute.", status: 503 };
@@ -676,17 +689,20 @@ export class AgentbaseHost extends DurableObject<Env> {
     const { id, from: _, provider, folder, signature, confirmation, ...asked } = s;
     // In that conversation from here on: no second one goes on in it, and one that ends before the host said a word notes it.
     const sessions = this.#sessions();
-    sessions[id] = { id, provider, ...(folder ? { folder } : {}), ...(asked.model ? { model: asked.model } : {}), ...(asked.effort ? { effort: asked.effort } : {}), state: "starting", conversation: asked.conversation, ...(apart && { private: true as const }), at: Date.now() };
+    sessions[id] = { id, provider, ...(folder ? { folder } : {}), ...(asked.model ? { model: asked.model } : {}), ...(asked.effort ? { effort: asked.effort } : {}), state: "starting", conversation: asked.conversation, ...(id === s.from && { resumed: nonceOf(signature)! }), ...(apart && { private: true as const }), at: Date.now() };
     this.#keepSessions(sessions);
     this.#ask({ t: "session.resume", id, ...resumeAsSent(asked), ...proofOf({ signature, confirmation }) });
     return { ok: true };
   }
-  #cantResume(owner: string, s: { from: string; conversation: string }): Refused | undefined {
+  #cantResume(owner: string, s: { id: string; from: string; conversation: string } & Proof): Refused | undefined {
     const h = this.#host();
     if (!h || h.owner !== owner) return { error: "no-host", message: "No such host.", status: 404 };
     const hello = this.#kv.get<Hello>("hello");
     if (!this.#connected()) return { error: "host-offline", message: this.#notConnected(h), status: 409 };
-    if (!hello?.resumes) return { error: "cant-start", message: cantResume(h.name, hello), status: 409 };
+    if (!hello?.resumes || (s.id === s.from && !hello.sameId)) return { error: "cant-start", message: cantResume(h.name, hello), status: 409 };
+    if (s.id === s.from && nonceOf(s.signature) === undefined) return { error: "bad-request", message: "It is signed.", status: 400 };
+    // Asked for before the host heard that the agent before is to stop, or said that it did.
+    if (this.#pending().some((p) => p.id === s.from && p.t === "session.stop")) return { error: "try-again", message: "The agent before is still ending. Try again in a moment.", status: 409 };
     // Asked again here: another call may have come since the caller read it.
     if (this.endedIn(owner, s.conversation) !== s.from) return { error: "no-conversation", message: NO_CONVERSATION, status: 409 };
     return undefined;
@@ -771,7 +787,7 @@ export class AgentbaseHost extends DurableObject<Env> {
     const on = !!s && this.#isApart(s);
     // One noted before Dec 30, 2026 is a text and says neither: it is noted anew.
     if (!s || (was ? on === was.on : !on)) return was;
-    const now: Told = { rev: (was?.rev ?? 0) + 1, on };
+    const now: Told = { rev: nextRev(was), on };
     this.#kv.put(`apart:${id}`, now);
     // Cut off before the session heard it, it is told then.
     void wakeBy(this.ctx.storage, Date.now() + APART_AGAIN_MS);
@@ -995,7 +1011,7 @@ export class AgentbaseHost extends DurableObject<Env> {
       const added = addedOf(m.added);
       const approvers = Array.isArray(m.approvers) ? m.approvers.slice(0, APPROVERS_KEPT).flatMap((a) => (typeof a === "string" ? [a.slice(0, 32)] : [])) : undefined;
       const runs = Array.isArray(m.runs) ? m.runs.slice(0, 8).filter(isProvider) : undefined;
-      const hello = { version: str(m.version, 32), platform: str(m.platform, 32), providers, folders, ...(m.confirms === true ? { confirms: true as const } : {}), ...(devices ? { devices } : {}), ...(added ? { added } : {}), ...(approvers ? { approvers } : {}), ...(m.asksNew === true ? { asksNew: true as const } : {}), ...(m.assistant === true ? { assistant: true as const } : {}), ...(m.ids === true ? { ids: true as const } : {}), ...(m.hides === true ? { hides: true as const } : {}), ...(m.resumes === true ? { resumes: true as const } : {}), ...(m.places === true ? { places: true as const } : {}), ...(m.choices === true ? { choices: true as const } : {}), ...(runs ? { runs } : {}), ...(m.asks === "terminal" ? { asks: m.asks } : {}) } satisfies Hello;
+      const hello = { version: str(m.version, 32), platform: str(m.platform, 32), providers, folders, ...(m.confirms === true ? { confirms: true as const } : {}), ...(devices ? { devices } : {}), ...(added ? { added } : {}), ...(approvers ? { approvers } : {}), ...(m.asksNew === true ? { asksNew: true as const } : {}), ...(m.assistant === true ? { assistant: true as const } : {}), ...(m.ids === true ? { ids: true as const } : {}), ...(m.hides === true ? { hides: true as const } : {}), ...(m.resumes === true ? { resumes: true as const } : {}), ...(m.sameId === true ? { sameId: true as const } : {}), ...(m.places === true ? { places: true as const } : {}), ...(m.choices === true ? { choices: true as const } : {}), ...(runs ? { runs } : {}), ...(m.asks === "terminal" ? { asks: m.asks } : {}) } satisfies Hello;
       const before = this.#kv.get<Hello>("hello");
       this.#kv.put("hello", hello);
       // One that lets no chat app read it any more offers it nothing either. One that just started doesn't know yet and says
@@ -1012,12 +1028,13 @@ export class AgentbaseHost extends DurableObject<Env> {
         // It may have gone back to an older version since. Not installed doesn't end a start that waits: an agent is gone for a
         // moment while it is updated, and the host says so itself if it still is.
         const name = this.#host()?.name ?? "This computer";
-        const why = p.t === "session.start" ? cantStart({ name, hello: { ...hello, providers: undefined } }, p) : p.t === "session.resume" && !hello.resumes ? cantResume(name, hello) : undefined;
-        if (why) this.#state({ id: p.id, state: "error", error: why });
+        const why = p.t === "session.start" ? cantStart({ name, hello: { ...hello, providers: undefined } }, p) : p.t === "session.resume" && (!hello.resumes || (this.#sessions()[p.id]?.resumed && !hello.sameId)) ? cantResume(name, hello) : undefined;
+        if (why) this.#state({ id: p.id, state: "error", error: why, resumed: this.#sessions()[p.id]?.resumed });
         else this.#send(ws, p);
       }
       // One that waits is asked about again: it may have become too old meanwhile.
       for (const id of Object.keys(this.#sessions())) {
+        if (this.#sessions()[id]!.failed) this.#send(ws, { t: "session.stop", id });
         this.#commandAll(ws, id);
         if (this.#kv.get(`leave:${id}`)) this.#send(ws, { t: "session.unplace", id });
         this.#keepApart(id);
@@ -1174,10 +1191,13 @@ export class AgentbaseHost extends DurableObject<Env> {
     const id = str(m.id, 64);
     const state = str(m.state, 16) as HostState | undefined;
     if (!id || !state || !STATES.includes(state)) return false;
+    const known = this.#sessions()[id];
+    // Said of the agent before it went on here: the host hadn't heard of that yet.
+    if (known?.resumed !== undefined && m.resumed !== known.resumed && this.#kv.get<Hello>("hello")?.sameId) return false;
     // The host has it: a start once it says any state, a stop once it says ended (also of a session forgotten here).
     this.#kv.put("pending", this.#pending().filter((p) => !(p.id === id && (isStart(p) || state === "ended"))));
     const sessions = this.#sessions();
-    if (!Object.hasOwn(sessions, id)) return false;
+    if (!Object.hasOwn(sessions, id) || known?.failed) return false;
     const conversation = str(m.conversation, 64);
     // Private once, private for good, the session and the conversation: also where a computer's older build, or one that doesn't know yet, says nothing of it.
     const { placed: _, ...was } = sessions[id]!;
@@ -1198,7 +1218,15 @@ export class AgentbaseHost extends DurableObject<Env> {
       const error = str(m.error, 300);
       const waitsUntil = Date.parse(str(m.waitsUntil, 32) ?? "");
       const writer = str(m.writer, 200);
-      sessions[id] = { id, provider: s.provider, ...(s.folder ? { folder: s.folder } : {}), ...(s.model ? { model: s.model } : {}), ...(s.effort ? { effort: s.effort } : {}), state, ...(conversation ? { conversation, ...(m.ofConversations === true && conversation === m.conversation ? { ofConversations: true as const } : {}) } : {}), ...(error ? { error } : {}), ...(waitsUntil > Date.now() ? { waitsUntil } : {}), ...(writer ? { writer } : {}), ...(s.placed ? { placed: true as const } : {}), ...(s.private ? { private: true as const } : {}), at: s.at };
+      sessions[id] = { id, provider: s.provider, ...(s.folder ? { folder: s.folder } : {}), ...(s.model ? { model: s.model } : {}), ...(s.effort ? { effort: s.effort } : {}), state, ...(conversation ? { conversation, ...(m.ofConversations === true && conversation === m.conversation ? { ofConversations: true as const } : {}) } : {}), ...(error ? { error } : {}), ...(waitsUntil > Date.now() ? { waitsUntil } : {}), ...(writer ? { writer } : {}), ...(s.placed ? { placed: true as const } : {}), ...(s.private ? { private: true as const } : {}), ...(s.resumed !== undefined ? { resumed: s.resumed } : {}), at: s.at };
+      // It didn't go on after all: its session goes back to Trash, as it was. Why stays here, for the page that asked.
+      if (s.resumed !== undefined && s.state === "starting" && state === "error") {
+        sessions[id].failed = true;
+        this.#kv.delete(`commands:${id}`);
+        const [ws, owner] = [this.#socket(), this.#host()?.owner];
+        if (ws) this.#send(ws, { t: "session.stop", id });
+        if (owner) this.ctx.waitUntil(this.#end(id, owner).then(() => this.#changed()));
+      }
     }
     this.#keepSessions(sessions);
     this.#keepApart(id);

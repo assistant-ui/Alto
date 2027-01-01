@@ -236,17 +236,35 @@ export class AgentSession extends DurableObject<Env> {
   /** Out of Trash: it goes on, with what was open in it. "full": its person has as many sessions as Alto keeps. */
   restore(user: string): Promise<boolean | "full"> {
     return this.#inTurn(async () => {
-      const s = this.#core.ended();
       // Back already (another tab, or an answer that got lost): theirs says so, and nothing changes.
-      if (!s) return !!this.#core.view(user);
-      if (s.owner !== user || this.ctx.storage.kv.get("purge")) return false;
-      if (!(await this.ctx.exports.Workspace.getByName(user).restoreSession(s.id))) return "full";
-      const kv = this.ctx.storage.kv;
-      const restored = this.#core.restore(user);
-      kv.delete("look");
-      if (kv.get<Stop>("stop")?.next === undefined) kv.delete("stop");
+      if (!this.#core.ended()) return !!this.#core.view(user);
+      return this.#restore(user);
+    });
+  }
+  async #restore(user: string): Promise<boolean | "full"> {
+    const s = this.#core.ended()!;
+    const kv = this.ctx.storage.kv;
+    if (s.owner !== user || kv.get("purge")) return false;
+    if (!(await this.ctx.exports.Workspace.getByName(user).restoreSession(s.id))) return "full";
+    const restored = this.#core.restore(user);
+    kv.delete("look");
+    if (kv.get<Stop>("stop")?.next === undefined) kv.delete("stop");
+    await this.#setAlarm();
+    return restored;
+  }
+  /**
+   * Its agent goes on in it (POST /agents with `resume`), once its host has said that the one before is over: whether it came
+   * out of Trash for that, or went on already.
+   */
+  goOn(user: string): Promise<"restored" | "live" | "full" | false> {
+    return this.#inTurn(async () => {
+      const ended = !!this.#core.ended();
+      const back = ended ? await this.#restore(user) : !!this.#core.view(user);
+      if (back !== true) return back;
+      // A stop still to be told is of the agent before: it would end this one.
+      this.ctx.storage.kv.delete("stop");
       await this.#setAlarm();
-      return restored;
+      return ended ? "restored" : "live";
     });
   }
   /**

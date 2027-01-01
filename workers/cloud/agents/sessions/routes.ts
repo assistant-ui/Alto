@@ -59,8 +59,9 @@
 //                                           shell): that file opens in it first (role at most the person's), the
 //                                           session hears all its events, and is the file's (startedBy)
 //   POST   /agents { host, resume: { conversation, ended }, prompt, promptId?, model?, effort?, name?, id, signature, confirmation? }
-//                                           a new session whose agent goes on in a conversation that ended on the host, in
-//                                           the folder and as the agent of the session that ended in it. Always signed
+//                                           an agent goes on in a conversation that ended on the host, in the folder and as
+//                                           the agent of the session that ended in it. Always signed. `id` is that session,
+//                                           which comes back from Trash, or a new one where the host's hello has no `sameId`
 //   GET    /agents/<id>/trace?after=<seq>   { rows, more }: its agent's log, the chunks after `after`, to fold here
 //   POST   /agents/<id>/end                 also stops its agent on its host
 // A session on a host starts with agents opening files off. Starting one, every change to one (ending it, messages,
@@ -199,6 +200,7 @@ export async function agentsRoute(request: Request, path: string, user: string, 
       const from = goesOn && (await endedSession(exports, user, goesOn.host, goesOn.conversation));
       if (goesOn && !from) return fail("no-conversation", NO_CONVERSATION, 409);
       const id = placed?.id ?? `as_${randomId(16)}`;
+      if (goesOn && from && from.session === id) return goOn(id, goesOn, from);
       // Full: ended ones still noted give their places back, else the person ends one. (Undefined from a Workspace on the build before the refusal: noted.)
       if ((await ws.noteSession(id)) === false) {
         const { sessions, unread } = await liveSessions(exports, user);
@@ -234,6 +236,33 @@ export async function agentsRoute(request: Request, path: string, user: string, 
       return json({ session: made }, 201);
     }
     return fail("method", "GET or POST.", 405);
+  }
+  /** An agent goes on in the session that ended in its conversation, which has its files, switches and subscriptions still. Refused, it is back in Trash. */
+  async function goOn(id: string, asked: Exclude<ReturnType<typeof hostResumeOf>, string>, from: NonNullable<Awaited<ReturnType<typeof endedSession>>>): Promise<Response> {
+    const onHost = exports.AgentbaseHost.getByName(asked.host);
+    const updating = { error: "try-again", message: "Alto is updating: try again in a minute.", status: 503 };
+    // The session object may run the build before this for a few minutes after a deploy.
+    const back = await session(id).goOn(user).catch(() => undefined);
+    if (back === undefined) return fail(updating.error, updating.message, updating.status);
+    if (back === "full") return fail("too-many", "You have as many agent sessions open as Alto keeps. End one in Alto's Settings, under Agents, then try again.", 409);
+    if (!back) return fail("no-conversation", NO_CONVERSATION, 409);
+    const { session: _, provider, folder } = from;
+    const started = await onHost.resume(user, { ...asked, from: id, provider, ...(folder ? { folder } : {}) }).catch(() => undefined);
+    if (!started) {
+      // Whether its agent was asked for isn't known: it is stopped.
+      await trashSession(exports, user, id).catch((e: unknown) => log("session-end-failed", { error: errorKind(e) }));
+      return fail(updating.error, updating.message, updating.status);
+    }
+    if ("error" in started) {
+      // Unless another tab's has it there.
+      const there = back === "restored" ? await onHost.session(id) : undefined;
+      if (back === "restored" && (!there || there.failed)) await session(id).end(user).catch((e: unknown) => log("session-end-failed", { error: errorKind(e) }));
+      return fail(started.error, started.message, started.status);
+    }
+    log("agentbase-session-start", { provider, resumed: true, same: true });
+    const made = await session(id).view(user);
+    await keepSession(exports, user, made!);
+    return json({ session: made }, 201);
   }
   const m = /^\/agents\/([^/]+)(\/.*)?$/.exec(path);
   if (!m || !SESSION_ID.test(m[1]!)) return fail("no-session", "No such session.", 404);

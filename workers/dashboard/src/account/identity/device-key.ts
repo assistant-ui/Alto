@@ -115,10 +115,11 @@ export async function signStart(host: string, start: HostStart, confirmed: boole
 
 /**
  * The same for an agent that goes on in a conversation that ended on `host`: what the person wrote and picked, in which
- * conversation, and when that ended as they were shown it. Signed as they press for it in Alto's own sheet.
+ * conversation, and when that ended as they were shown it. Signed as they press for it in Alto's own sheet. `session`: the one
+ * it goes on in; none: a new one.
  */
-export async function signResume(host: string, resume: HostResume, confirmed: boolean): Promise<{ id: string; signature: unknown; confirmation?: unknown }> {
-  const id = `as_${randomId(16)}`;
+export async function signResume(host: string, resume: HostResume, confirmed: boolean, session?: string): Promise<{ id: string; signature: unknown; confirmation?: unknown }> {
+  const id = session ?? `as_${randomId(16)}`;
   const data = { id, ...resume };
   const signature = await sign(await deviceKey(), { aud: `https://alto-os.com/agentbase/hosts/${host}`, event: "session.resume", to: { host }, data });
   return { id, signature, ...(confirmed ? { confirmation: await confirmStart(signature.key, signedBytes(signature, data)) } : {}) };

@@ -169,14 +169,14 @@ async function resume(app: InstalledApp, host: string, { thread, ended, how }: E
   const choice = choiceOf(model, effort);
   const h = await writable(host);
   if (!h.hello?.resumes) throw new CallError("needs-update", `${h.name} can't go on in a conversation that ended yet. Update Alto's program on it.`);
-  if (h.sessions.some((s) => s.conversation === thread)) throw new CallError("not-ended", "An agent is in this conversation already.");
+  if (h.sessions.some((s) => s.conversation === thread && !s.failed)) throw new CallError("not-ended", "An agent is in this conversation already.");
   if (!h.hello.devices?.includes((await deviceCode()).kid)) throw NOT_PAIRED(h);
   const was = await endedOn(host, thread);
   if (!was) throw new CallError("no-conversation", `Alto doesn't know this conversation any more, so it can't go on from here. Start a new one on ${h.name}.`);
   // What it was called is Alto's word on which one it is: without it nothing is asked, and nothing signed.
   const named = await getSession(undefined, was.session).then((s) => s.name, () => undefined);
   if (!named) throw new CallError("try-again", "Alto can't check which conversation this is right now. Try again in a moment.");
-  const begin = ({ asksThere }: { asksThere?: boolean }) => resumeOnHost({ known: h, asksThere, conversation: thread, ended, prompt: text, promptId, ...choice, name: named });
+  const begin = ({ asksThere }: { asksThere?: boolean }) => resumeOnHost({ known: h, from: was.session, asksThere, conversation: thread, ended, prompt: text, promptId, ...choice, name: named });
   return askInSheet(app, h, { provider: was.provider, text, ...choice, goesOn: { ended, name: named, ...(was.folder && { folder: was.folder }) } }, begin, over, may);
 }
 

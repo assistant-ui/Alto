@@ -461,13 +461,15 @@ export const endedOn = async (host: string, conversation: string): Promise<{ ses
   }
 };
 /**
- * A new session whose agent goes on in a conversation that ended on `known`, a host whose list this browser is on, with
- * `prompt` as its next message. Signed here, at the person's press, and confirmed as a start is (startOnHost).
+ * An agent goes on in a conversation that ended on `known`, a host whose list this browser is on, with `prompt` as its next
+ * message: in `from`, the session that ended in it (endedOn), or in a new one where the host can't yet. Signed here, at the
+ * person's press, and confirmed as a start is (startOnHost).
  */
-export async function resumeOnHost({ known: h, name, asksThere, ...asked }: { known: AgentbaseHostView; name?: string; asksThere?: boolean } & HostResume): Promise<AgentSessionView> {
+export async function resumeOnHost({ known: h, from, name, asksThere, ...asked }: { known: AgentbaseHostView; from: string; name?: string; asksThere?: boolean } & HostResume): Promise<AgentSessionView> {
   const resume = resumeAsSent(asked);
-  const signed = await signResume(h.id, resume, !asksThere && confirmsOn(h.hello, await thisDevice()));
-  await noteStart(signed.id, signed.signature);
+  const signed = await signResume(h.id, resume, !asksThere && confirmsOn(h.hello, await thisDevice()), h.hello?.sameId ? from : undefined);
+  // In the same session this browser's numbers go on.
+  if (signed.id !== from) await noteStart(signed.id, signed.signature);
   const { conversation, ended, ...words } = resume;
   const made = (await call<{ session: AgentSessionView }>(undefined, "", { method: "POST", body: { host: h.id, resume: { conversation, ended }, ...words, ...(name ? { name } : {}), ...signed } })).session;
   startedHere.add(made.id);
