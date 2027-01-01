@@ -10,7 +10,7 @@ import { onRestart } from "alto-ui/restart";
 import { errorText } from "alto-ui/error-text";
 import { FileBar } from "alto-ui/file-bar";
 import { shownInside, useHere, useProfiles } from "alto-ui/here";
-import { IconButton, kept, ShimmerText, Skeleton, SkeletonReveal, Toasts, Waiting, type Toast } from "alto-ui/kit";
+import { IconButton, kept, ShimmerText, Skeleton, SkeletonReveal, Toasts, Waiting } from "alto-ui/kit";
 import { useCanWrite } from "alto-ui/live";
 import { PART } from "alto-ui/original";
 import { templateOnCard } from "alto-ui/templates";
@@ -21,7 +21,7 @@ import { showApp } from "../../shared/show-app";
 import type { Commands, State } from "../backend/src/host";
 import { drawnAs } from "../shared/agent";
 import { at, carried, markKept, measure, PLAIN, scaleOf, type Look, type Mark, type MarkEdit, type Size, type Stroke, type Thread } from "../shared/picture";
-import { Arriving, Empty, useArrive } from "./arrive";
+import { Arriving, Empty, useArrive, type Note } from "./arrive";
 import { offerPicture, type Desk } from "./assistant";
 import { ImageBar } from "./bar";
 import { NewComment, Part, Pins } from "./comments";
@@ -56,20 +56,18 @@ function Images({ worker }: { worker: LiveWorker }) {
   const { strokes, marks, threads } = state ?? NOTHING;
   const names = useProfiles(worker, [...threads.flatMap((thread) => thread.notes.map((note) => note.by.user)), me ?? ""]);
 
-  const [toasts, setToasts] = useState<Toast[]>([]);
-  /** `stays`: until the person closes it. */
-  const say = (toast: Omit<Toast, "id">, stays = !!toast.action?.stays) => {
+  const [toasts, setToasts] = useState<(Note & { id: number })[]>([]);
+  const say = (note: Note) => {
     const id = Date.now() + Math.random();
     const close = () => setToasts((all) => all.filter((one) => one.id !== id));
-    setToasts((all) => [...all.filter((one) => one.action?.stays || one.text !== toast.text), { id, ...toast }]);
-    if (!stays && !toast.good) setTimeout(close, toast.problem ? 8000 : 5000);
+    setToasts((all) => [...all.filter((one) => one.holds || one.text !== note.text), { id, ...note }]);
+    if (!note.stays && !note.holds && !note.good) setTimeout(close, note.problem ? 8000 : 5000);
     return close;
   };
-  // What such a toast holds is only on this page.
-  const held = toasts.some((one) => one.action?.stays);
+  const held = toasts.some((one) => one.holds);
   useEffect(() => (held ? onRestart(() => false) : undefined), [held]);
   // Their no to a question of Alto's is no problem.
-  const problem = (e: unknown, stays?: boolean) => void (e instanceof CloudError && e.code === "cancelled" ? 0 : say({ text: errorText(e), problem: true }, stays));
+  const problem = (e: unknown, stays?: boolean) => void (e instanceof CloudError && e.code === "cancelled" ? 0 : say({ text: errorText(e), problem: true, stays }));
   /** Whether it worked. If not, the page says why. */
   const run = (work: () => Promise<unknown>): Promise<boolean> =>
     work().then(

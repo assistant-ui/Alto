@@ -23,6 +23,7 @@ import type { Live } from "./wire";
 export const bare = (name: string) => name.replace(/\.[^.]+$/, "");
 const startOf = ({ prompt, shape }: Template): Start => ({ words: prompt, shape: shapeOf(shape) });
 
+const ON_ITS_WAY = "A picture is on its way here already.";
 type Sending = { url: string; name: string; share: number; stop?: () => void };
 type Making = { words: string; ratio: string; change: boolean; stop: () => void };
 /** `saw`: only while the file may have the picture already, which showed that one before it. Else it goes in place of the one there now. */
@@ -34,6 +35,12 @@ type Retry = {
 };
 type Asked = Wanted & { model: string };
 type Made = { stopping: AbortController; from?: string; missingKey?: string; retry?: Retry };
+
+/**
+ * What the page says at its top. One goes after a few seconds, and an equal one takes its place. `stays`: it goes only as the person closes it.
+ * `holds`: so too, as it has something that is nowhere else: no other takes its place, and the page doesn't start again meanwhile.
+ */
+export type Note = Omit<Toast, "id"> & { stays?: boolean; holds?: boolean };
 
 type ArriveInput = {
   worker: LiveWorker;
@@ -49,8 +56,7 @@ type ArriveInput = {
   own: RefObject<string | undefined>;
   wire: Live;
   swapped: (before: string, after: string) => void;
-  /** `stays`: until the person closes it. */
-  say: (toast: Omit<Toast, "id">, stays?: boolean) => () => void;
+  say: (note: Note) => () => void;
   problem: (e: unknown, stays?: boolean) => void;
 };
 
@@ -62,6 +68,7 @@ export function useArrive({ worker, state, picture, shown, why, look, size, clea
   const busy = !!sending || !!making;
   const going = useRef(busy);
   going.current = busy;
+  const onItsWay = () => problem(new Error(ON_ITS_WAY));
 
   /** A model's picture goes in place of whichever is here when it arrives. So does a retry, unless the file may have its picture already: then a later one stays. */
   async function bring(given: File, made?: Made): Promise<boolean> {
@@ -142,7 +149,8 @@ export function useArrive({ worker, state, picture, shown, why, look, size, clea
       const next = { id, saw: finish ? saw : undefined, taken, finish };
       let tried = false;
       const again = () => {
-        if (going.current || tried) return;
+        if (tried) return;
+        if (going.current) return onItsWay();
         tried = true;
         close();
         void bring(given, { ...made, stopping: new AbortController(), retry: next });
@@ -151,6 +159,8 @@ export function useArrive({ worker, state, picture, shown, why, look, size, clea
         text: finish || unsure ? "The picture is made" : "The picture is made, but it isn't in the file yet",
         detail: `${bare(given.name)}: ${errorText(e)}`,
         problem: true,
+        // The picture itself.
+        holds: true,
         action: { label: "Try again", stays: true, run: again },
       });
       return false;
@@ -175,7 +185,7 @@ export function useArrive({ worker, state, picture, shown, why, look, size, clea
   /** Asks a model for a picture and puts it here. False when stopped or the save wasn't confirmed. */
   const generate = async ({ words, change, shape = pickedShape(), model }: Asked): Promise<boolean> => {
     // Not `busy`: a note that stays calls this as it was when the note came.
-    if (going.current) throw new Error("A picture is on its way here already.");
+    if (going.current) throw new Error(ON_ITS_WAY);
     const from = change ? toChange() : undefined;
     going.current = true;
     const stopping = new AbortController();
@@ -197,11 +207,11 @@ export function useArrive({ worker, state, picture, shown, why, look, size, clea
     const { by, name } = modelOf(asked.model);
     if (!(e instanceof CloudError && e.code === "not-configured" && by)) return problem(e, true);
     const draw = () => {
-      if (going.current) return problem(new Error("A picture is on its way here already."));
+      if (going.current) return onItsWay();
       close();
       void wanted({ ...asked, model: CLAUDE });
     };
-    const close = say({ text: `${name} needs ${by}`, detail: "Add one in AI Gateway, then try again.", problem: true, ...(!asked.change && { action: { label: "Have Claude draw it", stays: true, run: draw } }) }, true);
+    const close = say({ text: `${name} needs ${by}`, detail: "Add one in AI Gateway, then try again.", problem: true, stays: true, ...(!asked.change && { action: { label: "Have Claude draw it", stays: true, run: draw } }) });
   };
   /** A picture asked for, and what says why there is none: both of the model picked now, whatever is picked by then. */
   const ask = (wanted: Wanted & { model?: string }) => {
