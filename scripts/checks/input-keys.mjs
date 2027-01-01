@@ -124,15 +124,15 @@ function handlersOf(node, here) {
 
 const handsOn = (call, params) => call.arguments.some((a) => a.type === "Identifier" && params.some((p) => p.name === a.name));
 
-/** What of alto-ui/keys a function asks itself, and through a helper that does nothing else (Sheets' composes). */
+/** Each guard and where it runs in the caller, including through a helper that only asks guards (Sheets' composes). */
 function guardsOf(fn, { helpers, find }, deep = true) {
-  const asked = new Set();
+  const asked = [];
   walk(fn, (n) => {
     if (n.type !== "CallExpression" || n.callee.type !== "Identifier") return;
     const guard = Object.keys(helpers).find((name) => helpers[name].has(n.callee.name));
-    if (guard) asked.add(guard);
+    if (guard) asked.push([guard, n.start]);
     const helper = deep && !guard && find(n.callee.name, n);
-    if (helper && onlyAsks(helper, helpers)) for (const one of guardsOf(helper, { helpers, find }, false)) asked.add(one);
+    if (helper && onlyAsks(helper, helpers)) for (const [one] of guardsOf(helper, { helpers, find }, false)) asked.push([one, n.start]);
   });
   return asked;
 }
@@ -152,14 +152,15 @@ function onlyAsks(fn, helpers) {
 /** Checks a handler by what it asks, then the file's functions it hands its event to: by what they ask and what was asked before them, never the other way round. */
 function checkWithCalled(fn, from, before, errors, above = []) {
   if (above.includes(fn)) return;
-  const asked = new Set([...before, ...guardsOf(fn, from)]);
-  checkHandler(fn, from, asked, errors);
+  const guards = guardsOf(fn, from);
+  const askedBefore = (pos) => new Set([...before, ...guards.filter(([, start]) => start < pos).map(([name]) => name)]);
+  checkHandler(fn, from, askedBefore(fn.end), errors);
   const params = [];
   walk(fn, (n) => isFunction(n) && params.push(...n.params));
   walk(fn, (n) => {
     if (n.type !== "CallExpression" || n.callee.type === "MemberExpression" || !handsOn(n, params)) return;
     const called = from.find(calledName(n.callee), n);
-    if (called) checkWithCalled(called, from, asked, errors, [...above, fn]);
+    if (called) checkWithCalled(called, from, askedBefore(n.start), errors, [...above, fn]);
   });
 }
 
