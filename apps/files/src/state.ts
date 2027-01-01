@@ -137,6 +137,31 @@ export function closeMenu() {
 
 // --- What each thing does.
 
+const options = () => [...document.querySelectorAll<HTMLElement>("#pane [role=option]")];
+
+/**
+ * Called as the keyboard goes into a row or deletes it, which takes the row away, or Alto's question takes the keyboard.
+ * What it returns, called once that's done, puts it back: on the selected row, else where it stood, in another folder on the first.
+ */
+function keepPlace() {
+  const at = document.activeElement as HTMLElement | null;
+  // Not for a mouse: it would draw a ring nobody asked for.
+  const row = at?.matches(":focus-visible") ? (at.closest("[role=menu]") ? menu?.back : at)?.closest<HTMLElement>("[role=option]") : null;
+  if (!row) return () => {};
+  const i = options().indexOf(row);
+  const was = JSON.stringify(view);
+  return () =>
+    requestAnimationFrame(() => {
+      // Unless the person has gone on to something else, here or in Alto's page. A menu that's closing has it a moment yet.
+      const left = document.activeElement;
+      if (!document.hasFocus() || (left !== document.body && !left?.closest("[role=menu][data-state=closed]"))) return;
+      const now = options();
+      // "Show in folder" goes with its file selected already. A search marks its top result, whatever was picked.
+      const picked = !query && now.find((r) => r.dataset.selected === "true");
+      (picked || (JSON.stringify(view) === was ? now[Math.min(i, now.length - 1)] : now[0]))?.focus();
+    });
+}
+
 export async function run(fn: () => Promise<unknown>, failing: string) {
   try {
     await fn();
@@ -171,14 +196,16 @@ async function moveFile(f: IndexedFile) {
 
 /** Deletes a file. Alto asks first, saying what Delete does to it (Trash, for good, or only off this view); a no changes nothing. */
 async function deleteFile(f: IndexedFile) {
+  const back = keepPlace();
   try {
     await alto.files.delete(f.key, { from: f.title });
     say("");
   } catch (e) {
-    if (e instanceof CloudError && e.code === "cancelled") return;
+    if (e instanceof CloudError && e.code === "cancelled") return void back();
     say(`Couldn't delete ${f.title}: ${errorText(e)}`);
   }
   await load();
+  back();
 }
 
 /** Copies a file's address; it opens for whoever the file is shared with. Where the clipboard is refused, it shows it. */
@@ -252,7 +279,14 @@ export function folderItems(host: string, d: IndexedFolder): Item[] {
         if (to !== null && to !== d.parent) await run(() => alto.files.folders.move(host, d.id, to), `Couldn't move ${d.name}`);
       },
     },
-    { label: "Delete", danger: true, run: () => void run(() => alto.files.folders.delete(host, d.id), `Couldn't delete ${d.name}`) },
+    {
+      label: "Delete",
+      danger: true,
+      run: () => {
+        const back = keepPlace();
+        void run(() => alto.files.folders.delete(host, d.id), `Couldn't delete ${d.name}`).then(back);
+      },
+    },
   ];
 }
 
@@ -289,12 +323,14 @@ export async function emptyTrash() {
 }
 
 export function go(next: View) {
+  const back = keepPlace();
   view = next;
   selected = "";
   query = "";
   if (menu?.open) menu = { ...menu, open: false };
   if (next.level === "trash") void loadTrash();
   redraw();
+  back();
 }
 
 export function up() {
