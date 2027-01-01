@@ -38,17 +38,29 @@ function ask<T>(type: string, data: Record<string, unknown> = {}, wait = 20_000)
   });
 }
 
-export const moreRows = () => ask<{ apps: App[] }>("alto:store-rows").then((r) => r?.apps);
+/** What Alto lists for this person beside everyone's, and whether they may read the list itself. */
+export const moreRows = () => ask<{ apps: App[]; catalog: boolean }>("alto:store-rows");
 export const toolsOf = ({ did }: App) => ask<{ tools: Tool[] | null }>("alto:store-tools", { did }).then((r) => r?.tools ?? null);
 /** How long Alto has to show it: later it doesn't, as this page has its own sheet open then. */
 const SHOW_MS = 1000;
 /** Shows `app`'s info beside this page, in Alto's own panel. False where Alto doesn't: it is from before this, this page is in the side window, or this app isn't the person's store. */
 export const showInfo = ({ did }: App) => ask("alto:store-show", { did, until: Date.now() + SHOW_MS }, SHOW_MS).then((r) => !!r);
-/** Names only the app this tab asked to see. Closing or moving on clears the selection. */
-export function onShown(fn: (did: string | undefined) => void): () => void {
+/** The menu of an app of the person's, which Alto draws under its button. False where Alto doesn't, as in the side window. */
+export const showMenu = ({ did }: App, button: HTMLElement) => {
+  const { right, bottom } = button.getBoundingClientRect();
+  return ask("alto:store-menu", { did, x: right, y: bottom, until: Date.now() + SHOW_MS }, SHOW_MS).then((r) => !!r);
+};
+/** To a page of Alto's, in this window. */
+export const goTo = (path: string) => void ask("alto:store-page", { path });
+/** The app this tab asked to see, while the panel shows it, and the one whose menu is up. */
+export interface Shown {
+  did?: string;
+  menu?: string;
+}
+export function onShown(fn: (shown: Shown) => void): () => void {
   const hear = (e: MessageEvent) => {
-    const d = e.data as { type?: unknown; did?: string } | null;
-    if (e.source === window.parent && e.origin === shell() && d?.type === "alto:store-shown") fn(d.did);
+    const d = e.data as (Shown & { type?: unknown }) | null;
+    if (e.source === window.parent && e.origin === shell() && d?.type === "alto:store-shown") fn({ did: d.did, menu: d.menu });
   };
   addEventListener("message", hear);
   return () => removeEventListener("message", hear);

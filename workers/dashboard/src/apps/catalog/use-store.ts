@@ -20,7 +20,7 @@ import { useOpenApp } from "../../files/opening/use-open-app";
  * is here has a menu. Undefined for a guest, whose + goes to Home or to sign-in as on the landing page.
  * `add`: useAdding's, which the page shares with a guest's +. The page's own list is everyone's. What only the team sees is among it for whoever may read it, marked.
  */
-export function useStore(add: ReturnType<typeof useAdding>["add"]): (NonNullable<InShell["store"]> & { /** The person's own copy of it. */ copy: (app: App) => AppSummary | undefined; /** The list, and what of it is here, are still being read. */ coming: boolean }) | undefined {
+export function useStore(add: ReturnType<typeof useAdding>["add"]): (NonNullable<InShell["store"]> & { /** The person's own copy of it. */ copy: (app: Pick<App, "did">) => AppSummary | undefined; /** The list, and what of it is here, are still being read. */ coming: boolean }) | undefined {
   const signedIn = useAccount().status === "signed-in";
   const { launch } = useOpenApp(failed);
   const [catalog, setCatalog] = useState<CatalogApp[]>();

@@ -18,7 +18,7 @@ import { isBlank } from "../../../files/livefile/blank";
 import { liveFileTitle } from "../../../files/livefile/names";
 import { accountNeeded, createFile, pickFiles, saveFile } from "../../../files/picker/picker";
 import { isBrowseApp, mayListFiles } from "../../../apps/catalog/public-apps";
-import { showFor } from "../../../apps/catalog/store-shown";
+import { menuFor, pageFor, showFor } from "../../../apps/catalog/store-shown";
 import { askOwner } from "../../permissions/owner-prompts";
 import { askFolderGone, askGone } from "../../../files/trash/delete-question";
 import { agentsCall, appDids, type AgentsWatch } from "../../../agents/sessions/agent-start";
@@ -302,15 +302,21 @@ export async function cloudRequest(
       // alto.install(bundle): the app opens in a tab, or Alto asks first (src/apps/install/app-install.ts).
       // By its DID (`did`): the person's store asks Alto to add it.
       const { addByDid, takeBundle } = await installs();
-      return { app: msg.did !== undefined ? await addByDid(current, msg.did, msg.pressed === true, open, press) : await takeBundle(current, msg.bundle, msg.pressed === true, open) } satisfies Reply<"alto:install">;
+      return { app: msg.did !== undefined ? await addByDid(current, msg.did, msg.pressed === true, open, press, msg.told === true) : await takeBundle(current, msg.bundle, msg.pressed === true, open) } satisfies Reply<"alto:install">;
     }
     // Alto's own Explore alone (store-lists.ts, which has everyone's list with it: read when it is asked for).
     case "alto:store-rows":
-      return { apps: await (await import("../../../apps/catalog/store-lists")).rowsFor(current) };
+      return await (await import("../../../apps/catalog/store-lists")).rowsFor(current);
     case "alto:store-tools":
       return { tools: await (await import("../../../apps/catalog/store-lists")).toolsFor(current, msg.did) };
     case "alto:store-show":
       showFor(current, msg, liveFile?.id);
+      return {};
+    case "alto:store-menu":
+      await menuFor(current, msg, liveFile?.id, msg.frame as DOMRect);
+      return {};
+    case "alto:store-page":
+      pageFor(current, msg.path);
       return {};
     case "alto:agents-start":
     case "alto:agents-can-start":

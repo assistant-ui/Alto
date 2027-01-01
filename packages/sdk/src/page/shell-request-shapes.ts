@@ -40,6 +40,8 @@ export type ShellRequestShapes = ForEveryName<{
   "alto:store-rows": Untyped;
   "alto:store-tools": Untyped;
   "alto:store-show": Untyped;
+  "alto:store-menu": Untyped;
+  "alto:store-page": Untyped;
   "alto:storage": { data: { bytes: number }; reply: { allowed: boolean; bytes: number } };
   "alto:files-close-open-web": { data: { key: string }; reply: Record<string, never> };
   "alto:files-do": {

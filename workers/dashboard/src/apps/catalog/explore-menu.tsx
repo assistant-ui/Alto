@@ -6,14 +6,14 @@ import { useOpenApp } from "../../files/opening/use-open-app";
 import { useAppActs } from "./app-acts";
 import { Menu } from "../../components/menu";
 
-/** `app`: whose menu is up, under `anchor`: none, and only a question it asked still is. */
-export function ExploreMenu({ app, anchor, onClose, showInfo }: { app?: AppSummary; anchor?: HTMLElement; onClose: () => void; showInfo: () => void }) {
+/** `app`: whose menu is up, under `anchor` or at the point `at`: none, and only a question it asked still is. */
+export function ExploreMenu({ app, anchor, at, onClose, showInfo }: { app?: AppSummary; anchor?: HTMLElement; at?: { x: number; y: number }; onClose: () => void; showInfo: () => void }) {
   const { launch } = useOpenApp(failed);
   const acts = useAppActs([], { openApp: ({ id }) => void launch(id), showInfo, fail: failed });
   return (
     <>
       {app && (
-        <Menu label={app.name} anchor={anchor} align="end" onClose={onClose}>
+        <Menu label={app.name} anchor={anchor} {...(at && { x: at.x, y: at.y + 4 })} align="end" onClose={onClose}>
           {acts.items(app)}
         </Menu>
       )}

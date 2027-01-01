@@ -44,7 +44,7 @@ import { AddMenu, useNewApp } from "./apps/new-app";
 import { Notices, NoticesCorner } from "./shell/notices/notices";
 import { OPEN_SETTINGS, SETTINGS_KEY, openSettings } from "./shell/settings/open";
 import type { SettingsPane } from "./shell/settings/panes";
-import { OPEN_DRAFT, type DraftShown, OPEN_LIVE_FILE, FILL_BLANK, type BlankFilled, OPEN_AGENT_SESSION, OPEN_FORK, OPEN_NEW_APP, OPEN_QUICK, OPEN_SHARE, type ForkAsk, type ShareAsk } from "./shell/shell-actions";
+import { OPEN_DRAFT, type DraftShown, OPEN_LIVE_FILE, FILL_BLANK, type BlankFilled, OPEN_AGENT_SESSION, OPEN_PAGE, OPEN_FORK, OPEN_NEW_APP, OPEN_QUICK, OPEN_SHARE, type ForkAsk, type ShareAsk } from "./shell/shell-actions";
 import { anyPrompt, onAnyPrompt, refuseAll } from "./runtime/permissions/prompt-kinds";
 import { glassParts, onThemeChanged, panelsFloat, sidebarFloats, toggleTheme, topBarHides } from "./shell/theme";
 import { useTopBarCanHide } from "./shell/header/top-bar";
@@ -234,6 +234,9 @@ export function Layout() {
     // An app's alto.agents.show: that session's page in Agents.
     const agent = (e: Event) => navigate(`/agents/${encodeURIComponent((e as CustomEvent<string>).detail)}`);
     window.addEventListener(OPEN_AGENT_SESSION, agent);
+    // A link in Explore, the app.
+    const page = (e: Event) => navigate((e as CustomEvent<string>).detail);
+    window.addEventListener(OPEN_PAGE, page);
     // An app's alto.drafts: beside the assistant, where its tab is the one in front and the conversation goes on (a narrow
     // screen stays on the conversation while the app is being made). From anywhere else, that draft's page.
     const draft = (e: Event) => {
@@ -250,6 +253,7 @@ export function Layout() {
     window.addEventListener(OPEN_DRAFT, draft);
     return () => {
       window.removeEventListener(OPEN_AGENT_SESSION, agent);
+      window.removeEventListener(OPEN_PAGE, page);
       window.removeEventListener(OPEN_DRAFT, draft);
       window.removeEventListener(OPEN_LIVE_FILE, open);
       window.removeEventListener(FILL_BLANK, fill);

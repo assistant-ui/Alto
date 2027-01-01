@@ -20,6 +20,8 @@ export interface ShellRequests {
   "alto:store-rows": { sender: "app" };
   "alto:store-tools": { sender: "app" };
   "alto:store-show": { sender: "app" };
+  "alto:store-menu": { sender: "app" };
+  "alto:store-page": { sender: "app" };
   "alto:storage": { sender: "sdk" };
   "alto:files-close-open-web": { sender: "sdk" };
   "alto:files-do": { sender: "sdk" };

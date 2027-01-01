@@ -19,7 +19,8 @@ import { listApps, onAppsChanged } from "../records/store";
 import { openedHere } from "./opened";
 import type { AppSource, AppSummary, InstalledApp } from "../records/model";
 import { mine } from "../records/brought";
-import { loadCatalog, newestBuild } from "../catalog/catalog";
+import { loadCatalog, loadUnpublished, newestBuild } from "../catalog/catalog";
+import { isExploreApp } from "../catalog/public-apps";
 import { appNamed } from "../updates/identities";
 import { openApp } from "../../files/opening/open-app";
 import type { Press } from "../../runtime/permissions/first-open";
@@ -94,10 +95,11 @@ const SOON_MS = 10_000;
 /**
  * alto.install(did), for the person's store alone, on their press there: Alto takes the newest build from the
  * feed its own catalog names, else from the feeds in the DID's document, asks, and adds the app without
- * opening it. One they have, which their store may know (watchInstalled), opens at once on a sure press
+ * opening it. Alto's own Explore adds one of Alto's own lists without the question on a press it tells of (`told`), as the shell's page does,
+ * also one that was only opened here so far: what the person pressed there is Alto's word already. One they have, which their store may know (watchInstalled), opens at once on a sure press
  * (framePresses), else once they say so. A team app the cloud refuses them is a no, and Alto says why.
  */
-export async function addByDid(asker: InstalledApp, did: unknown, pressed: boolean, open: Open, press: Press | undefined): Promise<{ name: string; did: string }> {
+export async function addByDid(asker: InstalledApp, did: unknown, pressed: boolean, open: Open, press: Press | undefined, told: boolean): Promise<{ name: string; did: string }> {
   await mustBeStore(asker);
   if (!pressed) throw new CloudError("needs-user-gesture", "Call alto.install(did) from the person's press.");
   const id = typeof did === "string" ? parseDid(did) : undefined;
@@ -107,9 +109,12 @@ export async function addByDid(asker: InstalledApp, did: unknown, pressed: boole
     return read && { entry, read };
   };
   // Alto's own catalog first: some of its apps' feeds answer only the signed-in shell, and a did:key has no document to name one.
-  const c = (await loadCatalog().catch(() => [])).find((a) => a.id === id.id);
+  const own = isExploreApp(asker.bundleId);
+  const listedIn = (list: Awaited<ReturnType<typeof loadCatalog>>) => list.find((a) => a.id === id.id);
+  const c = listedIn(await loadCatalog().catch(() => [])) ?? (own ? listedIn(await loadUnpublished().catch(() => [])) : undefined);
   const listed = c && (await newestBuild(c));
-  const got = (listed && (await at(listed.entry).catch(() => undefined))) ?? (await fromDidFeeds(id.id, at).catch(() => undefined));
+  const fromList = listed && (await at(listed.entry).catch(() => undefined));
+  const got = fromList ?? (await fromDidFeeds(id.id, at).catch(() => undefined));
   if (!got) throw new CloudError("no-build", "Alto couldn't read an app at this DID.");
   const { entry, read } = got;
   const found: Found = { did: read.did, name: read.name ?? "An app", icon: read.icon, manifest: read.manifest };
@@ -126,7 +131,8 @@ export async function addByDid(asker: InstalledApp, did: unknown, pressed: boole
     const tab = await openApp(here.id);
     if (tab) open(tab);
   } else {
-    if (!(await askToAdd(found, have, asker))) throw declined();
+    if (own && fromList && !have && told) say(`Adding ${shownName(found.name, found.did)}…`);
+    else if (!(await askToAdd(found, have, asker))) throw declined();
     await addAsked(found, async () => {
       // The very build the person was asked about, also from a feed that gives no hash.
       const app = await installBuild({ ...entry, hash: read.hash }, { allowed: offered, did: read.did });

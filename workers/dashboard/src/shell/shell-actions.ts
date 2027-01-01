@@ -27,6 +27,9 @@ export interface ShareAsk {
 /** The shell's own event: open this agent session's page in Agents (Layout listens). */
 export const OPEN_AGENT_SESSION = "alto:open-agent-session";
 
+/** Asks the shell's router to go to one of its own pages: detail is its path (Layout listens). */
+export const OPEN_PAGE = "alto:open-page";
+
 /** Asks the shell's router to open a live file (Layout listens). */
 export const OPEN_LIVE_FILE = "alto:open-live-file";
 

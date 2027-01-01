@@ -26,11 +26,11 @@ export interface AppMenu {
 type Shows = { t: Strings; open: (app: App) => void; onDetails: (app: App) => void; added: (app: App) => boolean; /** An app is being added: its button waits. */ adding: (app: App) => boolean; /** Whether an app's row says that it works without an account: for somebody who has none. */ noAccount?: (app: App) => boolean; /** An app's details open beside the page, and not over it: whose are, by its DID. */ beside?: { open?: string }; menu?: AppMenu };
 
 /**
- * `apps`: what is listed. `end`: a button at the end of the title's row (the Explore app has its search there).
+ * `apps`: what is listed.
  * `catalog`: where the list itself is, as data, for whoever may read it.
  * `link`: a link to one of Alto's pages: the docs and catalog go under Coding, or Other if there's no Coding. `lang`: the language `t` is in, for the date.
  */
-export function Apps({ apps, lang, end, catalog, link, ...shows }: Shows & { apps: App[]; lang: string; end?: ReactNode; catalog?: Catalog; link: LinkTo }) {
+export function Apps({ apps, lang, catalog, link, ...shows }: Shows & { apps: App[]; lang: string; catalog?: Catalog; link: LinkTo }) {
   const { t } = shows;
   const day = useDay();
   const sorted = [...apps].sort((a, b) => a.name.localeCompare(b.name));
@@ -44,7 +44,6 @@ export function Apps({ apps, lang, end, catalog, link, ...shows }: Shows & { app
       <header className="ex-explore-head">
         <h1>{t.today}</h1>
         <p>{dateIn(lang, day)}</p>
-        {end}
       </header>
       <Today day={day} apps={apps} open={shows.open} added={shows.added} adding={shows.adding} link={link} />
       {shelves.map(({ key, ...shelf }) => (

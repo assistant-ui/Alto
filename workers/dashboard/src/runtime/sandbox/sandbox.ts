@@ -82,6 +82,8 @@ async function keyOwner(): Promise<string | null> {
   return a.status === "loading" || (a.status === "unavailable" && a.unreachable) ? null : "";
 }
 
+/** What Explore asks Alto to show (store-shown.ts). */
+const STORE_SHOWS = new Set(["alto:store-show", "alto:store-menu", "alto:store-page"]);
 const NEEDS_GESTURE = "Settings opens only from the person's click or key press in the app, within a few seconds of it.";
 const LINKS_QUIET = "Alto already asks the person about a link, or they said no twice in a row: it asks again a minute after that.";
 const NEEDS_OPEN_GESTURE = "A web page opens only from the person's click or key press in the app, within a few seconds of it.";
@@ -486,7 +488,7 @@ export function launch(
    */
   let tappedAt = 0;
   let keyCounted = false;
-  /** The page told of a press since it last had another app's info shown beside it (alto:store-show). */
+  /** The page told of a press since it last had Alto show something (STORE_SHOWS). */
   let maySwap = false;
   /**
    * Counts, once a launch, whether the app's page sends the browser's word with its keys: one served by an
@@ -527,10 +529,14 @@ export function launch(
       reply({ error: "needs-user-gesture", message: request.needsClick });
       return;
     }
-    // And an app's info beside Explore, one for each press.
-    const panel = maySwap;
-    if (msg.type === "alto:store-show") maySwap = false;
-    if (msg.type === "alto:store-show" && (embed || !panel || !clickedIn(iframe))) return reply({ error: "needs-user-gesture", message: "Alto shows an app's info only from the person's press." });
+    // And what Explore has Alto show: an app's info or menu, or a page of Alto's, one for each press.
+    if (STORE_SHOWS.has(msg.type)) {
+      const pressed = maySwap && !embed && clickedIn(iframe);
+      maySwap = false;
+      if (!pressed) return reply({ error: "needs-user-gesture", message: "Alto shows this only from the person's press." });
+      // Where the frame is, in place of any word of the page's.
+      msg.frame = iframe.getBoundingClientRect();
+    }
     // The person's words, signed for the file they are in: the one the app names, of its own, else the one it runs.
     if (msg.type === "alto:sign") {
       if (embed) return reply({ error: "read-only", message: READ_ONLY });
@@ -562,8 +568,12 @@ export function launch(
     let press: Press | undefined;
     if (msg.type === "alto:install") {
       const likely = clickedIn(iframe);
+      // Alto's own Explore adds from Alto's list as the shell's page does, an app for each press its page tells of: two soon after each other are two.
+      const told = isExploreApp(app.bundleId) && maySwap && !embed && likely;
+      if (told) maySwap = false;
       await presses.settled();
       press = presses.now();
+      (msg as { told?: boolean }).told = told;
       if (likely && !TELLS_PRESS) fileShellCount(`install-press/${navigator.userAgent.includes("Firefox/") ? "firefox" : "safari"}-${press ? "heard" : "unsure"}`, 1);
       // A bundle opens at once. By its DID (the person's store), only Alto's reading says whether an app opens or is asked about: a likely press is enough to ask.
       (msg as { pressed?: boolean }).pressed = (msg as { did?: unknown }).did === undefined ? !!press?.spend() : !!press || likely;
@@ -1073,7 +1083,8 @@ export function launch(
   // Explore hears whose info is open beside it.
   let heardShown: string | undefined;
   const tellShown = () => {
-    if (heardShown !== (heardShown = toldTo(liveFile?.id))) frame.post({ type: "alto:store-shown", did: heardShown });
+    const told = toldTo(liveFile?.id);
+    if (heardShown !== (heardShown = JSON.stringify(told))) frame.post({ type: "alto:store-shown", ...told });
   };
   const offShown = isExploreApp(app.bundleId) && !embed ? onStoreShown(tellShown) : undefined;
   const offTheme = onThemeChanged(() => frame.setColorScheme(theme()));

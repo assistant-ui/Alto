@@ -39,11 +39,11 @@ async function mustBeExplore(asker: InstalledApp): Promise<void> {
 
 const lists = () => Promise.all([loadCatalog().catch(() => []), loadUnpublished().catch(() => [])]);
 
-/** alto:store-rows. A list the server doesn't let this person read adds nothing. */
-export async function rowsFor(asker: InstalledApp): Promise<App[]> {
+/** alto:store-rows. A list the server doesn't let this person read adds nothing. `catalog`: whether they may read the list itself, which has a row then. */
+export async function rowsFor(asker: InstalledApp): Promise<{ apps: App[]; catalog: boolean }> {
   await mustBeExplore(asker);
   const [catalog, unpublished] = await lists();
-  return rowsBeside(catalog, unpublished, copiesOf(await listApps()));
+  return { apps: rowsBeside(catalog, unpublished, copiesOf(await listApps())), catalog: catalog.length > 0 };
 }
 
 /** alto:store-tools: null for an app that lists none, or that isn't in the person's lists. */

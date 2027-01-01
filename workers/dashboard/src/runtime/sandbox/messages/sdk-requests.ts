@@ -55,6 +55,8 @@ export const SDK_REQUESTS = {
   "alto:store-rows": { api: "install", readOnly: false, shellAction: "never", beforePress: false, inPicture: false, needsClick: false, wantsFile: false },
   "alto:store-tools": { api: "install", readOnly: false, shellAction: "never", beforePress: false, inPicture: false, needsClick: false, wantsFile: false },
   "alto:store-show": { api: "install", readOnly: false, shellAction: "never", beforePress: false, inPicture: false, needsClick: false, wantsFile: false },
+  "alto:store-menu": { api: "install", readOnly: false, shellAction: "never", beforePress: false, inPicture: false, needsClick: false, wantsFile: false },
+  "alto:store-page": { api: "install", readOnly: false, shellAction: "never", beforePress: false, inPicture: false, needsClick: false, wantsFile: false },
   "alto:storage": { api: "none", readOnly: false, shellAction: "always", beforePress: false, inPicture: false, needsClick: false, wantsFile: false },
   "alto:files-close-open-web": { api: "files", readOnly: false, shellAction: "never", beforePress: false, inPicture: false, needsClick: false, wantsFile: false },
   "alto:files-do": { api: "files", readOnly: false, shellAction: "when it asks", beforePress: false, inPicture: false, needsClick: false, wantsFile: false },

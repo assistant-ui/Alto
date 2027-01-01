@@ -1,4 +1,4 @@
-// An app as the search dialog's second side shows it (the search preview, and the Explore app's own search): its
+// An app as the search dialog's second side shows it (the search preview): its
 // picture, icon, name and what it is for.
 import type { App } from "./app-details";
 import { picture } from "./picture";

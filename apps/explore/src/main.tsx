@@ -1,29 +1,33 @@
-// Explore, the app: the store's list, an app's info in Alto's panel beside it (in a sheet of its own where Alto has none), and a search over them, in the landing page's own parts.
+// Explore, the app: the store's list, an app's info in Alto's panel beside it (in a sheet of its own where Alto has none) and its menu, in the landing page's own parts. Search is Alto's.
 // The list is there at once from this build, then as alto-os.com has it now. Adding is
 // Alto's: this app names the one the person pressed, and hears which of its list they have.
-import { StrictMode, useEffect, useMemo, useState } from "react";
+import { StrictMode, useEffect, useMemo, useState, type MouseEvent } from "react";
 import { createRoot } from "react-dom/client";
 import { alto, CloudError } from "@alto-os/sdk";
 import { errorText } from "alto-ui/error-text";
+import { keepScroll } from "alto-ui/places";
+import { KindIcon } from "alto-ui/kit/file-kind";
 import built from "virtual:store-apps";
 import "../../../workers/dashboard/explore/ds/tokens.css";
 import "../../../workers/dashboard/explore/ds/bundle.css";
 import "../../../workers/dashboard/explore/explore.css";
 import "../../../workers/dashboard/explore/dark.css";
 import "./app.css";
-import { moreRows, onShown, showInfo, stopped, toolsOf } from "./shell";
+import { goTo, moreRows, onShown, showInfo, showMenu, stopped, toolsOf, type Shown } from "./shell";
 import { AppDetails, AppSheet, type App } from "../../../workers/dashboard/explore/app-details";
 import { Apps } from "../../../workers/dashboard/explore/apps";
-import { AppIcon, PictureOf } from "../../../workers/dashboard/explore/app-icon";
-import { Button, IconButton, SearchDialog } from "../../../workers/dashboard/explore/ds";
-import { AppPreview } from "../../../workers/dashboard/explore/app-preview";
+import { PictureOf } from "../../../workers/dashboard/explore/app-icon";
+import { Button } from "../../../workers/dashboard/explore/ds";
+import { plainPress } from "../../../workers/dashboard/explore/doc-list";
 import { LANGUAGES, detected } from "../../../workers/dashboard/explore/strings";
 import { usePictureOf } from "../../../workers/dashboard/src/components/icon-set";
 import { STORE_NAME } from "../../../workers/dashboard/src/name";
 
-const LIST = "https://alto-os.com/explore/list.json";
-/** A page of Alto's, in a tab of the browser: this app is in a frame of its own. */
-const link = (path: string) => ({ href: `https://alto-os.com${path}`, target: "_blank" }) as const;
+const ALTO = "https://alto-os.com";
+const LIST = `${ALTO}/explore/list.json`;
+/** A page of Alto's: a plain press goes there in Alto's window, any other as the browser has it. */
+const link = (path: string) => ({ href: ALTO + path, target: "_blank", onClick: (e: MouseEvent) => plainPress(e) && (e.preventDefault(), goTo(path)) }) as const;
+const CATALOG = { href: `${ALTO}/apps/catalog.json`, icon: <KindIcon path="catalog.json" /> };
 const words = LANGUAGES.find((l) => l.code === detected)!.strings;
 
 function Explore() {
@@ -33,13 +37,13 @@ function Explore() {
   const t = useMemo(() => ({ ...words, categories }), [categories]);
   /** What Alto adds to it for this person. Undefined: not told, as before this app is their store. */
   const [more, setMore] = useState<App[]>();
+  const [catalog, setCatalog] = useState(false);
   const apps = useMemo(() => [...list, ...(more ?? []).filter((m) => !list.some((a) => a.did === m.did))], [list, more]);
   const [here, setHere] = useState<ReadonlySet<string>>(new Set());
   /** The apps Alto is reading or asking about now, by their DIDs. */
   const [asking, setAsking] = useState<string[]>([]);
   const [detail, setDetail] = useState<App>();
   const [detailed, setDetailed] = useState(false);
-  const [finding, setFinding] = useState(false);
   const [problem, setProblem] = useState<{ did: string; text: string; settings?: true }>();
   useEffect(() => {
     // Without it, the list this build came with stands.
@@ -56,7 +60,7 @@ function Explore() {
   const told = !!more;
   useEffect(() => {
     if (told) return;
-    void moreRows().then((rows) => rows && setMore(rows));
+    void moreRows().then((told) => told && (setMore(told.apps), setCatalog(told.catalog)));
     const back = () => setTurn((n) => n + 1);
     addEventListener("focus", back);
     return () => removeEventListener("focus", back);
@@ -76,9 +80,11 @@ function Explore() {
       })
       .finally(() => setAsking((dids) => dids.filter((d) => d !== app.did)));
   };
-  /** Whose info Alto has beside this page. */
-  const [beside, setBeside] = useState<string>();
-  useEffect(() => onShown(setBeside), []);
+  /** Whose info Alto has beside this page, and whose menu is up. */
+  const [shown, setShown] = useState<Shown>({});
+  useEffect(() => onShown(setShown), []);
+  // A reload comes back to where it was read, as on Alto's own page.
+  useEffect(() => keepScroll("explore"), []);
   /** In Alto's panel, or this app's own sheet where Alto has none for it. */
   const show = async (app: App) => {
     if (await showInfo(app)) return;
@@ -87,8 +93,6 @@ function Explore() {
   };
   const added = (app: App) => here.has(app.did);
   const adding = (app: App) => asking.includes(app.did);
-  const byId = new Map(apps.map((app) => [`app-${app.did}`, app]));
-  const found = (item: { id?: string }) => byId.get(item.id!);
   const alert = problem && (
     <p className="explore-problem" role="alert">
       {problem.text}
@@ -104,17 +108,7 @@ function Explore() {
   return (
     <main className="ex-main">
       {!inSheet && alert}
-      <Apps apps={apps} t={t} lang={detected} open={add} onDetails={(app) => void show(app)} beside={{ open: beside }} link={link} added={added} adding={adding} end={<IconButton icon="search-01" label={t.searchAlto} onClick={() => setFinding(true)} />} />
-      <SearchDialog
-        label={t.searchAlto}
-        placeholder={t.searchAlto}
-        emptyLabel={t.noMatch}
-        groups={[{ label: t.apps, items: apps.map((app) => ({ id: `app-${app.did}`, label: app.name, keywords: [app.description, app.finds ?? ""], media: <AppIcon did={app.did} name={app.name} {...(app.icon && { icon: app.icon })} size={20} /> })) }]}
-        preview={(item: { id?: string }) => (found(item) ? <AppPreview app={found(item)!} t={t} /> : null)}
-        onSelect={(item: { id?: string }) => found(item) && void show(found(item)!)}
-        open={finding}
-        onClose={() => setFinding(false)}
-      />
+      <Apps apps={apps} t={t} lang={detected} open={add} onDetails={(app) => void show(app)} beside={{ open: shown.did }} {...(told && { menu: { open: shown.menu, show: (app, button) => void showMenu(app, button).then((up) => up || add(app)) } })} {...(catalog && { catalog: CATALOG })} link={link} added={added} adding={adding} />
       <AppSheet open={detailed} onClose={() => { if (inSheet) setProblem(undefined); setDetailed(false); }} t={t}>
         {inSheet && alert}
         {detail && <AppDetails app={detail} t={t} added={added(detail)} adding={adding(detail)} add={() => add(detail)} tools={toolsOf} />}
