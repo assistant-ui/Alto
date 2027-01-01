@@ -15,12 +15,14 @@ export function EventPanel({
   zone,
   now,
   calendar,
+  autoFocus,
   onClose,
 }: {
   event: CalendarEvent;
   zone: string;
   now: number;
   calendar: CalendarInfo | undefined;
+  autoFocus: boolean;
   onClose: () => void;
 }) {
   const s = startMs(e);
@@ -37,7 +39,7 @@ export function EventPanel({
         <Dot hue={calendar?.hue} />
         <span>{calendar?.label}</span>
         <div className="pill">
-          <IconButton icon={Cancel01Icon} label="Close" shortcut="Esc" autoFocus onClick={onClose} />
+          <IconButton icon={Cancel01Icon} label="Close" shortcut="Esc" autoFocus={autoFocus} onClick={onClose} />
         </div>
       </header>
       <div className="cal-details">

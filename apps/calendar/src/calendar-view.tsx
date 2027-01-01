@@ -250,7 +250,8 @@ export function CalendarView({ worker, accounts, onAccount }: { worker: LiveWork
       </div>
       {selected && (
         <aside aria-label={selected.summary}>
-          <EventPanel key={open} event={selected} zone={zone} now={now} calendar={cal.calendars.find((c) => c.key === selected.calendar)} onClose={close} />
+          {/* Close takes the focus for a press alone: a panel that is back after stepping away has no opener. */}
+          <EventPanel key={open} event={selected} zone={zone} now={now} calendar={cal.calendars.find((c) => c.key === selected.calendar)} autoFocus={opener.current !== null} onClose={close} />
         </aside>
       )}
     </div>
