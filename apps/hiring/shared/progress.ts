@@ -1,6 +1,7 @@
 // Where a candidate stands, in four places: screening, the first call, the second call, decided. `standing` derives it from
 // what happened (Candidate.happened) and from what is kept of them anyway (their stage, note, invite and rejection):
-// the place, one line in words, whose turn it is, and since when. Nothing of it is typed by hand or kept.
+// the place, one line in words, whose turn it is, and since when. Nothing of it is typed by hand, and only since when they
+// are at the first call is kept (Candidate.firstAt).
 import type { Candidate, HiringSettings } from "./hiring";
 
 export const HAPPENED = ["asked", "answered", "ready", "first", "second", "invited", "requested", "booked", "cancelled", "over", "missed", "later", "offer"] as const;

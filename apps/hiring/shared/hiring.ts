@@ -5,10 +5,10 @@ import type { Happened } from "./progress";
 
 /** Whether a person's name is there: something was given for it, and it isn't their mail address. */
 export const hasName = (name: string | undefined): name is string => !!name?.trim() && !name.includes("@");
-/** "Hi Jane,", or "Hi," when no name is there or its first word isn't their first name ("Doe, Jane", "Dr. Jane Doe"). */
+/** "Hi Jane,", or "Hi," when no name is there or its first word isn't a first name ("Doe, Jane", "Dr. Jane Doe"): letters alone, and never an address, as they wrote it themselves. */
 const greeting = (name: string | undefined) => {
-  const first = hasName(name) && !name.includes(",") ? name.trim().split(/\s+/)[0]! : "";
-  return first && !first.endsWith(".") ? `Hi ${first},` : "Hi,";
+  const first = hasName(name) && !name.includes(",") ? name.normalize("NFC").trim().split(/\s+/)[0]! : "";
+  return /^\p{L}[\p{L}\p{M}'’-]{0,39}$/u.test(first) && !/\p{Default_Ignorable_Code_Point}/u.test(first) ? `Hi ${first},` : "Hi,";
 };
 /** How a candidate reads anywhere but in a message to them: their name, else their address. */
 export const candidateLabel = (c: { name?: string; email?: string }) => showMarks(c.name || c.email || "No name");
