@@ -382,6 +382,7 @@ const response = await altod.unstable_asOwner(new Request(url), { app });
   Alto on a new device can't load the app. Whoever knows a build's hash can then read it. Every `x-alto-*` header that says who is
   calling is dropped. Only these two are read: `x-alto-client-hash`, the build the caller's page runs, and
   `x-alto-role-cap: viewer`, which can only lower the role. Without the first, the call runs on the build the file has.
+  A build sent once isn't here for good (see what altod keeps, above). On `409 bundle-unknown`, send it again, or name none.
   `caller` says the rest:
   - `app`: the DID of the app whose files the call may reach. Another app's file is a 404.
   - `origin`: the web origin your door checked. The app sees it as `Origin`, and in `env.alto.origins`.

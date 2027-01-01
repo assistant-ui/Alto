@@ -200,8 +200,8 @@ export function createUpdates(o: {
       await copy(from, to);
     }
     store.undoUpdate(id, failed);
-    await removeFolder(copyDir(dataDir, id));
     await o.changed(id);
+    await removeFolder(copyDir(dataDir, id));
   }
 
   async function follow(): Promise<void> {
