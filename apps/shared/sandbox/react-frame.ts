@@ -41,7 +41,8 @@ export function start(given: Record<string, object>) {
     said.textContent = error instanceof Error ? error.message : String(error);
     document.body.replaceChildren(said);
   };
-  addEventListener("error", (e) => fail(e.error ?? e.message));
+  // A browser says "ResizeObserver loop completed with undelivered notifications" where a size settles a frame later: nothing went wrong.
+  addEventListener("error", (e) => e.message.startsWith("ResizeObserver loop") || fail(e.error ?? e.message));
   addEventListener("unhandledrejection", (e) => fail(e.reason));
 
   const load = (from: string, id: string): unknown => {
