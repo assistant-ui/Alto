@@ -4,7 +4,7 @@ import { basename, dirname } from "node:path";
 import { onPath } from "./proc.ts";
 import { CLI_DIR } from "./update.ts";
 
-/** The second line of the `board` command that `alto setup` put beside alto until January 2027, and of the one from before the Alto rename. */
+/** The second line of the command named board that `alto setup` put beside alto until January 2027, and of the one from before the Alto rename. */
 const BOARD_COMMAND = /^# The board command of the (?:Alto CLI \(alto|appOS CLI \(appos) setup\):/;
 
 /** Removes that command: nothing runs by that name any more. Another program's `board` stays. Called with every command; never throws. */

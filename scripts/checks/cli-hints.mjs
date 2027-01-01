@@ -24,15 +24,10 @@ const counts = (c, text, at) => COMMANDS.has(c) && (!NOUNS.has(c) || text[at - 1
 const named = (text) => [...text.matchAll(NAMED)].find((m) => counts(m[1], text, m.index));
 
 const sources = [];
-/** Lines, comments and help too, that say a name that is gone. */
-let gone = 0;
 for (const file of readdirSync(src, { recursive: true })) {
   if (!file.endsWith(".ts") || file.endsWith(".test.ts") || file === "edition.ts") continue;
   const path = join(src, file);
   const text = readFileSync(path, "utf8");
-  text.split("\n").forEach((line, i) => {
-    if (/\balto board\b/.test(line)) gone++, console.error(`packages/cli/src/${file}:${i + 1}: says alto board: its name is alto inbox`);
-  });
   const tree = parseAst(text, { lang: "ts" });
   const strings = [];
   const visit = (node, help = false) => {
@@ -104,5 +99,16 @@ if (found && !fix) {
   console.error(`cli-hints: ${found} string(s) name a board command outside cmd(). node scripts/checks/cli-hints.mjs --fix rewrites them.`);
   process.exit(1);
 }
-if (gone) process.exit(1);
 if (fix) console.log(`cli-hints: rewrote ${found} string(s) through cmd().`);
+
+// A name that is gone, in any line of the CLI or of its pages in the guide (after --fix: what it can't rewrite).
+const root = join(import.meta.dirname, "../..");
+let gone = 0;
+for (const dir of ["packages/cli/src", "apps/examples/gallery/docs/06-developer-tools", "apps/examples/gallery/api/05-cli"])
+  for (const file of readdirSync(join(root, dir), { recursive: true })) {
+    if (!/\.(ts|md)$/.test(file)) continue;
+    readFileSync(join(root, dir, file), "utf8").split("\n").forEach((line, i) => {
+      if (/\balto board\b|`board` (command|shortcut)/.test(line)) gone++, console.error(`${dir}/${file}:${i + 1}: names board: the inbox's commands are alto inbox <command>`);
+    });
+  }
+if (gone) process.exit(1);

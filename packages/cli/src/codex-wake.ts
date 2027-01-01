@@ -42,7 +42,7 @@ export const EVENTS_LEAD = `Inbox events (from ${cmd("codex")}). Act on each one
 const TOKEN_ENV = "BOARD_CODEX_REMOTE_TOKEN";
 /**
  * A headless thread has nobody to approve anything, so it asks for nothing ("never"), and it needs the network: its
- * `board` commands reach the inbox. Codex's default sandbox has none (codex-cli 0.142.5: every `board` write hung), and
+ * `alto inbox` commands reach the inbox. Codex's default sandbox has none (codex-cli 0.142.5: every write to the inbox hung), and
  * the app server's own `-c` doesn't reach a thread it starts. So: its folder writable, the network on.
  */
 const HEADLESS_THREAD = { approvalPolicy: "never", sandbox: "workspace-write", config: { sandbox_workspace_write: { network_access: true } } };
