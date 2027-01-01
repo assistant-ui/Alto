@@ -440,14 +440,20 @@ class ReadError extends Error {}
 let report = (what: string) => console.error(`formula-fault: ${what}`);
 const reported = new Set<string>();
 
-/** Hands each kind of fault in Sheets' own formula code to `to`, once: where it was and the error's name, never what people wrote. */
+/** Hands each fault in Sheets' own formula code to `to`, once: the error's name and its place in the code, never its message, which can quote what people wrote. */
 export function onFormulaFault(to: (what: string) => void) {
   report = to;
 }
 
+/** Where in the code an error was thrown: the function, line and column of the first place its stack names, without the file's address. */
+function placeOf(e: Error): string {
+  const frame = /^(?:\s*at )?(.*?)[ @(]*(?:\w[\w+.-]*:|\/).*?:(\d+:\d+)\)?$/m.exec((e.stack ?? "").replace(e.message, ""));
+  return frame ? `${frame[1] || "?"} ${frame[2]}` : "?";
+}
+
 /** Notes a fault in Sheets' own code, and answers what its formula's cell says. The other cells go on. */
 function fault(where: "read" | "calculate", e: unknown): string {
-  const what = `${where} ${e instanceof Error ? e.name : typeof e}`;
+  const what = e instanceof Error ? `${where} ${e.name} at ${placeOf(e)}` : `${where} ${typeof e}`;
   if (!reported.has(what)) {
     reported.add(what);
     report(what);
