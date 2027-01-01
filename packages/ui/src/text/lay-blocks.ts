@@ -129,22 +129,13 @@ function laidLines(was: string[][], sides: [Side, Side]): Line[] {
       continue;
     }
     if (from >= 0 && !wrote(sides[o]!, i, from)) continue;
-    // Both put the same one in there: added twice, or brought back by an Undo that hadn't heard it stayed.
-    const twin = all.findIndex((one, k) => {
-      if (k < next || from >= 0 || one.was >= 0 || one.at[o] >= 0 || all.slice(next, k).some((between) => between.was >= 0)) return false;
-      const other = sides[s]!.lines[one.at[s]]!;
-      return JSON.stringify(other) === JSON.stringify(cells) || alike(other, cells) >= 0.5;
-    });
-    if (twin >= 0) all[twin]!.at[o] = i;
-    else all.splice(next, 0, line(o, i, from));
-    next = (twin >= 0 ? twin : next) + 1;
+    // New here: one of its own, however much it reads like one that the other put in there.
+    all.splice(next++, 0, line(o, i, from));
   }
   return all.length ? all : [{ was: -1, at: [-1, -1] }];
 }
 /** What a cell says where two wrote in it, `mine` and `there`, each changed from `was`. `clash`: both changed the same words, and both versions stand in it. */
-function laidCell(was: string | undefined, mine: string, there: string): { text: string; clash?: true } {
-  const side = [mine, there].filter((words) => words.trim()).join(" ");
-  if (was === undefined) return { text: mine.includes(there) ? mine : there.includes(mine) ? there : side };
+function laidCell(was: string, mine: string, there: string): { text: string; clash?: true } {
   // Two who began in one empty cell wrote two things: a space keeps them apart, the one who writes now first, so the caret stays with its words. The spaces they typed stay: the next key is changed from the words as they are.
   if (beganTwice(was, mine, there, true)) return { text: `${mine} ${there}` };
   if (mine === was || mine === there) return { text: there };
@@ -153,7 +144,7 @@ function laidCell(was: string | undefined, mine: string, there: string): { text:
   const at = standsAt(was, there, true);
   if (at >= 0) return { text: there.slice(0, at) + mine + there.slice(at + was.length) };
   const laid = rebase(was, mine, there);
-  return laid.lost ? { text: side, clash: true } : { text: laid.text };
+  return laid.lost ? { text: [mine, there].filter((words) => words.trim()).join(" "), clash: true } : { text: laid.text };
 }
 const squared = (rows: string[][]) => {
   const wide = Math.max(0, ...rows.map((row) => row.length));
@@ -180,7 +171,7 @@ function laidCells(...tables: [was: string[][], a: string[][], b: string[][]]): 
     wide.map((c) => {
       const [mine, there] = sides.map((side, i) => side.rows[r.at[i]!]?.[c.at[i]!]);
       if (mine === undefined || there === undefined) return mine ?? there ?? "";
-      const laid = laidCell(was[r.was]?.[c.was], mine, there);
+      const laid = laidCell(was[r.was]![c.was]!, mine, there);
       if (laid.clash) clash.push({ r: r.was, c: c.was });
       return laid.text;
     }),
