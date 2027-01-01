@@ -14,7 +14,7 @@ import { useEffect, useState } from "react";
 import { StatewireReject, useStatewireCommands, useStatewireState, type StatewireHost } from "statewire/host";
 import { useMcpEvent, useMcpServer } from "statewire/mcp";
 import type { HiringGithub } from "../../shared/github";
-import { HIRING_ASKS, HIRING_LEVELS, isStage, MAX_URL, OPEN_STAGES, STAGE_IDS, type Candidate, type HiringActor, type HiringAsk, type HiringMessage, type HiringProfile, type HiringRole, type HiringSettings, type HiringStage, type Listed } from "../../shared/hiring";
+import { HIRING_ASKS, HIRING_LEVELS, isStage, MAX_URL, OPEN_STAGES, STAGE_IDS, type Candidate, type HiringActor, type HiringAsk, type HiringProfile, type HiringRole, type HiringSettings, type HiringStage, type Listed } from "../../shared/hiring";
 import type { Atomic } from "../../../shared/statewire-app";
 import { wholeCommands } from "../../../shared/whole-commands";
 import type { Files } from "./files";
@@ -63,7 +63,7 @@ export const time = (description: string) =>
     pattern: UTC_TIME,
     description: `${description} In UTC, as 2027-01-31T09:00:00Z.`,
   }) as const;
-export const object = <P extends Record<string, unknown>, R extends (keyof P & string)[]>(properties: P, ...required: R) => ({ type: "object", properties, required, additionalProperties: false }) as const;
+export const object = <const P extends Record<string, unknown>, R extends (keyof P & string)[]>(properties: P, ...required: R) => ({ type: "object", properties, required, additionalProperties: false }) as const;
 export const list = <I>(items: I, maxItems: number, description?: string) => ({ type: "array", items, maxItems, ...(description && { description }) }) as const;
 
 const KEY = text(320, "Whom: HC-7, or their address or exact name.");
@@ -292,7 +292,7 @@ const HiringHost = resource(({ file }: { file: HiringFile }) => {
         description: "Adds a candidate, or brings the one by the same mail, chat or address up to date. Answers their key, and whether they are new.",
         parameters: object({ ...FIELDS, by: { type: "string", enum: ["agent", "auto"], description: "auto for an application that came in by itself: it then never changes what somebody filled in." }, at: HAPPENED, key: { type: "string", maxLength: 12, pattern: "^HC-[1-9]\\d{0,8}$", description: "Their number, only where they are counted elsewhere: that one is brought up to date, or added. A number that was given before never comes back. Where somebody else has it, nothing is done." } }),
         execute: ({ by = "agent", at, key, ...input }, { caller }) => {
-          const { candidate, created } = as(caller, "add", input as CandidateInput, by as HiringActor, { key, at });
+          const { candidate, created } = as(caller, "add", input as CandidateInput, by, { key, at });
           return { ...short(candidate), created };
         },
       }),
@@ -309,7 +309,7 @@ const HiringHost = resource(({ file }: { file: HiringFile }) => {
       message: held({
         description: "Keeps one more message in their history: one of theirs, or one that the person sent them elsewhere. It sends nothing. All of a mail takes the place of its first words: the same mailId and time. Their pages in it: give them with update.",
         parameters: object({ key: KEY, from: { type: "string", enum: ["candidate", "person"] }, text: text(20_000), at: time("When it went, now unless it says."), subject: text(300), mailId: text(500), link: url() }, "key", "from", "text"),
-        execute: ({ key, from, text: words, ...rest }, { caller }) => write(caller, key, (at) => store.message(at, from as HiringMessage["from"], words, rest)),
+        execute: ({ key, from, text: words, ...rest }, { caller }) => write(caller, key, (at) => store.message(at, from, words, rest)),
       }),
       summary: held({
         description: "Saves your screening note, in place of the one before: who they are, the signal, the fit. Plain text. A new candidate is screened then.",
