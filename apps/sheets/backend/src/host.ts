@@ -235,10 +235,6 @@ function mustWrite(ctx: StatewireHost.Ctx) {
   if (!canWrite(ctx)) reject("Only the file's owner and editors change the sheet. Ask the owner to make you an editor.", "forbidden");
 }
 
-/** Cells as an answer carries them: copies, not the state's own objects, which change with the next command. */
-const copied = <T extends Cell | null>(cells: Record<string, T>): Record<string, T> =>
-  Object.fromEntries(Object.entries(cells).map(([key, cell]) => [key, (cell ? { ...cell } : cell) as T]));
-
 /** A refusal of sheet.ts's, as the host's own. */
 function refused<T>(work: () => T): T {
   try {
@@ -315,6 +311,8 @@ function readCells(sheet: Sheet, range?: string, kept: { reading?: Reading } = {
 }
 
 const SheetsHost = resource((file: SheetsFile) => {
+  // `state` is for writing. What reads the cells takes ctl.snapshot(), the same sheet as plain objects: `state` makes and
+  // keeps a proxy for each cell that is read in it.
   const [state, ctl] = useStatewireState<State>(() => ({ cells: file.sheet.cells(), widths: file.sheet.widths(), moves: file.sheet.moves(), here: [] }));
   const [here] = useState(() => new Here((now) => void (state.here = now)));
   const changed = useMcpEvent({
@@ -323,7 +321,7 @@ const SheetsHost = resource((file: SheetsFile) => {
   });
   const { emit } = changed;
   useEffect(() => file.events.attach({ changed: emit }), [file, emit]);
-  /** The last Reading. Only commit() knows when to drop it, as state.cells stays the same object. */
+  /** The last Reading. Only commit() knows when to drop it, as a change of formatting alone keeps it. */
   const [kept] = useState((): { reading?: Reading } => ({}));
 
   /**
@@ -334,14 +332,15 @@ const SheetsHost = resource((file: SheetsFile) => {
    */
   function commit(ctx: StatewireHost.Ctx, plan: Plan): number {
     const { changes, move } = plan;
+    const { cells } = ctl.snapshot();
     // Before the cells change, so a commit that fails halfway leaves no reading of the cells as they were.
     const keysChanged = Object.keys(changes);
     if (kept.reading && (move || keysChanged.some((key) => {
-      const cell = state.cells[key];
+      const cell = cells[key];
       return cell?.input !== merged(cell, changes[key]!)?.input;
     }))) kept.reading = undefined;
     const was: Cells = {};
-    for (const key of keysChanged) if (state.cells[key]) was[key] = state.cells[key];
+    for (const key of keysChanged) if (cells[key]) was[key] = cells[key];
     const done = applyChanges(was, changes);
     file.atomic(() => {
       for (const [key, cell] of Object.entries(done)) file.sheet.put(key, cell);
@@ -350,8 +349,8 @@ const SheetsHost = resource((file: SheetsFile) => {
     // A change of many cells goes to the pages as one new sheet, not cell by cell: a page applies each cell's change
     // with a pass over all the cells it has, so thousands of them at once held every open page for seconds.
     const count = keysChanged.length;
-    if (count * (Object.keys(state.cells).length + count) > WHOLE_SHEET) {
-      const next = { ...state.cells };
+    if (count * (Object.keys(cells).length + count) > WHOLE_SHEET) {
+      const next = { ...cells };
       applyChanges(next, changes);
       state.cells = next;
     } else applyChanges(state.cells, changes);
@@ -363,9 +362,10 @@ const SheetsHost = resource((file: SheetsFile) => {
 
   /** Why each of the formulas at `keys` that shows an error does, by its address. */
   function errorsAt(keys: string[]): [string, string][] {
-    const formulas = keys.filter((key) => state.cells[key] && isFormula(state.cells[key].input));
+    const { cells } = ctl.snapshot();
+    const formulas = keys.filter((key) => cells[key] && isFormula(cells[key].input));
     if (!formulas.length) return [];
-    const { values } = (kept.reading ??= readingOf(state.cells));
+    const { values } = (kept.reading ??= readingOf(cells));
     return formulas.flatMap((key): [string, string][] => {
       const v = values(key);
       return v instanceof SheetError ? [[key, `${v.code}: ${v.message}`]] : [];
@@ -378,49 +378,51 @@ const SheetsHost = resource((file: SheetsFile) => {
   const commands = useStatewireCommands(wholeCommands(file, ctl, {
     write(changes: Changes | Record<string, unknown>, expected: Snapshot | undefined, seen: number, saw?: Saw) {
       mustWrite(this);
-      const plan = refused(() => writing(state, changes, expected, seen));
-      if (saw) mustHaveRead(unreadCells(state, plan.changes, saw.was, seen));
+      const sheet = ctl.snapshot();
+      const plan = refused(() => writing(sheet, changes, expected, seen));
+      if (saw) mustHaveRead(unreadCells(sheet, plan.changes, saw.was, seen));
       const changed = commit(this, plan);
       const errors = saw ? errorsAt(Object.keys(plan.changes)) : [];
       return { changed, moves: state.moves.n, ...(errors.length && { errors: Object.fromEntries(errors.slice(0, ERRORS)), more: errors.length > ERRORS }) };
     },
     clear(range: string, seen: number, saw?: Saw) {
       mustWrite(this);
-      const plan = refused(() => clearingRange(state, range, seen));
-      if (saw) mustHaveRead(unreadBlock(state, range, Object.keys(plan.changes), saw.rev));
+      const sheet = ctl.snapshot();
+      const plan = refused(() => clearingRange(sheet, range, seen));
+      if (saw) mustHaveRead(unreadBlock(sheet, range, Object.keys(plan.changes), saw.rev));
       return { cleared: commit(this, plan), moves: state.moves.n };
     },
     sort(range: string, column: string, descending: boolean, seen: number) {
       mustWrite(this);
-      const plan = refused(() => sortingRows(state, range, column, descending, seen));
+      const sheet = ctl.snapshot();
+      const plan = refused(() => sortingRows(sheet, range, column, descending, seen));
       const before: Snapshot = {};
-      for (const key of Object.keys(plan.changes)) before[key] = state.cells[key] ?? null;
-      const was = copied(before);
+      for (const key of Object.keys(plan.changes)) before[key] = sheet.cells[key] ?? null;
       const changed = commit(this, plan);
-      return { changed, moves: state.moves.n, range: rangeText(plan.g), before: was, rows: copied(inRows(state.cells, plan.g.r1, plan.g.r2)) };
+      return { changed, moves: state.moves.n, range: rangeText(plan.g), before, rows: inRows(ctl.snapshot().cells, plan.g.r1, plan.g.r2) };
     },
     unsort(range: string, before: Snapshot, rows: Cells, seen: number) {
       mustWrite(this);
-      return { changed: commit(this, refused(() => unsortingRows(state, range, before, rows, seen))), moves: state.moves.n };
+      return { changed: commit(this, refused(() => unsortingRows(ctl.snapshot(), range, before, rows, seen))), moves: state.moves.n };
     },
     insertRows(row: number, count: number | undefined, seen: number) {
       mustWrite(this);
-      const plan = refused(() => insertingRows(state, row, count, seen));
+      const plan = refused(() => insertingRows(ctl.snapshot(), row, count, seen));
       return { changed: commit(this, plan), moves: state.moves.n, row: plan.at + 1 };
     },
     deleteRows(row: number, count: number | undefined, seen: number, ifEmpty?: boolean, expected?: Cells, mended?: Mend, saw?: Saw) {
       mustWrite(this);
-      const plan = refused(() => deletingRows(state, row, count, seen, ifEmpty, expected, mended));
-      const { gone, mend } = deletedRows(state.cells, plan.at, plan.count);
-      if (saw) mustHaveRead(unreadBlock(state, `${plan.at + 1}:${plan.at + plan.count}`, Object.keys(gone), saw.rev));
-      const cells = copied(gone);
-      return { changed: commit(this, plan), moves: state.moves.n, row: plan.at + 1, gone: cells, mend };
+      const sheet = ctl.snapshot();
+      const plan = refused(() => deletingRows(sheet, row, count, seen, ifEmpty, expected, mended));
+      const { gone, mend } = deletedRows(sheet.cells, plan.at, plan.count);
+      if (saw) mustHaveRead(unreadBlock(sheet, `${plan.at + 1}:${plan.at + plan.count}`, Object.keys(gone), saw.rev));
+      return { changed: commit(this, plan), moves: state.moves.n, row: plan.at + 1, gone, mend };
     },
     restoreRows(row: number, count: number, gone: Cells, mend: Mend, seen: number) {
       mustWrite(this);
-      const plan = refused(() => restoringRows(state, row, count, gone, mend, seen));
+      const plan = refused(() => restoringRows(ctl.snapshot(), row, count, gone, mend, seen));
       const changed = commit(this, plan);
-      return { changed, moves: state.moves.n, row: plan.at + 1, rows: copied(inRows(state.cells, plan.at, plan.at + plan.count - 1)), mend: plan.mend };
+      return { changed, moves: state.moves.n, row: plan.at + 1, rows: inRows(ctl.snapshot().cells, plan.at, plan.at + plan.count - 1), mend: plan.mend };
     },
     setWidth(column: string, width: number, expected?: number) {
       mustWrite(this);
@@ -458,7 +460,7 @@ const SheetsHost = resource((file: SheetsFile) => {
         description: `The cells in a range (${RANGE_HELP}; left out, every used cell): each one's input, its computed value, the text it shows where that differs, and an error's reason. At most ${READ_CELLS} cells a read, in whole rows: \`next\` is the rest. \`used\` is the range the sheet's cells are in. \`moves\` counts the times rows were inserted, deleted or sorted: pass it to write, clear, insert_rows and delete_rows with the addresses of this read, so a change meant for the cells you read isn't made on others. If \`next\` answers another \`moves\`, rows moved in between, and some can be missing or there twice: read from the start again. \`rev\` stands for the cells this answer shows: pass it to clear or delete_rows when they go, and with \`next\`, each answer's.`,
         parameters: { type: "object", properties: { range: { type: "string" }, moves: { type: "integer", description: "As read gives it. Not used." } }, additionalProperties: false },
         annotations: { readOnlyHint: true },
-        execute: ({ range }) => ({ ...readCells(state, range, kept), moves: state.moves.n }),
+        execute: ({ range }) => ({ ...readCells(ctl.snapshot(), range, kept), moves: state.moves.n }),
       }),
       write: tool({
         description: `Sets cells by address. Each is its input (text such as "Name", "12" or "=SUM(B2:B9)"; a number, one past ${Number.MAX_SAFE_INTEGER} as text; true or false; "" or null to empty it), or { input?, bold?, format? } where format is ${FORMATS.map((f) => `"${f}"`).join(", ")} or null. Cells not named are left as they are. A cell that has another input already is replaced only when \`was\` says what it is. Answers how many changed, the \`moves\` to go on with, and as \`errors\` why a formula in those cells shows an error (the first ${ERRORS} of them; \`more\` says whether some are left out). It is written all the same: correct it and write it again.`,
