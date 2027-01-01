@@ -287,7 +287,8 @@ export function shiftDecimal(n: number, places: number): number {
 }
 
 // Scale before conversion so 1e+310% fits as 1e+308 and long decimals round only once.
-function percentage(mantissa: string, exponent: string): number {
+// A formula's number may have no exponent: =50% has none.
+function percentage(mantissa: string, exponent = ""): number {
   return Number(`${mantissa}e${BigInt(exponent.slice(1)) - 2n}`);
 }
 
