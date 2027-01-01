@@ -60,16 +60,20 @@ export function laid({ pages, order }: { pages?: Listed[]; order?: Listed[] }, w
 }
 export type Row = ReturnType<typeof laid>[number];
 
-/** The order `held` had, of the pages as they are now: one that is gone leaves, and new ones come last. */
+/**
+ * The order `held` had, of the pages as they are now: one that is gone leaves, and new ones come last, under no page and not
+ * pinned. A held page doesn't go under one of them either.
+ */
 export function keptOrder(pages: Listed[] | undefined, held: Listed[]) {
   const current = new Map(pages?.map((p) => [p.file.actor ?? p.file.address, p]));
+  const stays = new Set(held.map((p) => p.file.actor));
   const kept = held.flatMap((p) => {
     const key = p.file.actor ?? p.file.address;
     const latest = current.get(key);
     current.delete(key);
-    return latest ? [{ ...p, file: latest.file }] : [];
+    return latest ? [{ ...p, file: latest.file, parent: stays.has(p.parent) ? p.parent : "" }] : [];
   });
-  return [...kept, ...current.values()];
+  return [...kept, ...Array.from(current.values(), (p) => ({ ...p, parent: "", pinned: false }))];
 }
 
 /** The pages this one is inside, outermost first. */
