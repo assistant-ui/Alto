@@ -14,7 +14,7 @@ import { isBrowseApp } from "../../apps/catalog/public-apps";
 import { startWork } from "../../shell/tabs/work";
 import type { Front } from "../../agents/assistant/assistant";
 import { pushLog } from "./logs";
-import { appForLaunch, matchBackend } from "../../apps/updates/open";
+import { appForLaunch } from "../../apps/updates/open";
 import { firstPress, pressedInAlto } from "../permissions/first-open";
 import { keepOnBuild, type Hold } from "./frame-build";
 import { newTryFile, triedInCloud } from "../../files/trying/try-files";
@@ -191,13 +191,7 @@ export async function embedShell(app: InstalledApp, hold?: Hold): Promise<EmbedS
       // An answered card runs on no file. Without one the cloud refuses a screen every call.
       const [liveFile] = screen && screen.handled ? [] : screen && screen.file ? [await shownFile(target, screen.file)] : await liveFilesOf(target.id);
       if (screen && !screen.current()) return () => {};
-      // A file on a newer build takes no call from a view or locked screen of this one (screenRefusal). The app here follows,
-      // and the slot opens the screen again. Nothing is typed in one of these, as it may be in an unlocked one.
-      const loaded = (shows: boolean) => {
-        on.loaded(shows);
-        if (shows && screen && embed.role === "viewer" && liveFile?.actor) void matchBackend(target, liveFile.actor).catch(() => {});
-      };
-      return shownIn(box, (on) => frameIn(box, target, embed, on, { startPath: path, liveFile, hold }), { ...on, loaded });
+      return shownIn(box, (on) => frameIn(box, target, embed, on, { startPath: path, liveFile, hold }), on);
     },
     async openFile(box, address, embed, on) {
       if (isBrowseApp(app.bundleId) && address.startsWith(USE)) {

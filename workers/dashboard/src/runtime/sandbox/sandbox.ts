@@ -28,7 +28,7 @@ import { appDids } from "../../agents/sessions/agent-start";
 import { liveFileUrl } from "../../files/livefile/protocol";
 import { serveLiveFile } from "../../files/livefile/serve";
 import { logFromMessage, markRunning, pushLog } from "./logs";
-import { noteOpen } from "../../apps/updates/open";
+import { matchBackend, noteOpen } from "../../apps/updates/open";
 import { whenQuiet } from "../../apps/updates/build-moves";
 import { externalUrl, openPage } from "../../../../../packages/shell/src/external-link";
 import { linkedPage } from "../../shell/shell-paths";
@@ -260,6 +260,8 @@ const BEFORE_KNOWN = new Set(["alto:painted", "alto:hold", "alto:release"]);
 
 /** How often an app's badge changes on its tab at most (alto.setBadge). */
 const BADGE_MS = 250;
+/** A view or locked screen whose file runs another build: how long until the next look for it. */
+const LOOK_AGAIN_MS = 60_000;
 
 /** Each running launch's way to hear and answer its app no more, but for its open files, where the app's last words go. */
 const quiets = new Set<() => void>();
@@ -297,6 +299,7 @@ export function launch(
   const onlyShows = picture || viewer;
   const locked = viewer && embed.screen;
   const screen = locked ? appHash(app).then(hash => ({ hash, type: locked.type, action: locked.action, file: liveFile?.actor })) : undefined;
+  let lookedForBuild = 0;
   // An app a link brought waits for the person's first press in it for whatever needs one.
   const waiting = unpressed(app);
   /** The person's presses in this app. */
@@ -642,6 +645,13 @@ export function launch(
           if (refused === "other-provider") void askInstead(a);
         },
         onAccess: access.answered,
+        // The app here looks for the build its file runs, and the slot opens the screen again on it. The page says when, so
+        // at most once a minute. Not for an unlocked screen: something may be typed in it.
+        onBuildChanged: locked && liveFile?.actor ? () => {
+          if (Date.now() - lookedForBuild < LOOK_AGAIN_MS) return;
+          lookedForBuild = Date.now();
+          void matchBackend(app, liveFile.actor!).catch(() => {});
+        } : undefined,
         // The app asked to change who a file is shared with: the Share sheet opens for the person instead, through
         // alto.share()'s own gate (the person's click in this frame, one of this app's files), never around it.
         onShareCall: onlyShows ? undefined : (liveWorker) => {

@@ -34,6 +34,8 @@ export interface BackendFrame {
   onAiRefused?(refused: string): void;
   onAccess?(access: Access): void;
   onShareCall?(liveWorker: string): void;
+  /** The file's host refused a screen's call: the file runs another build than the screen (screenRefusal). */
+  onBuildChanged?(): void;
   /** Embedded files run as a viewer at most. */
   cap?: "viewer";
   screen?: Promise<ScreenFrame>;

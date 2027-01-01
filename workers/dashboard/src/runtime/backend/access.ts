@@ -2,6 +2,7 @@ import type { BackendFrame } from "./port";
 import { readRefusal } from "../../platform/cloud/refusal";
 import { isRole, type Role } from "../../../../../packages/protocol/src/live-workers";
 import { ROLE_HEADER } from "../../../../../packages/protocol/src/cloud-headers";
+import { BUILD_CHANGED } from "../../../../../packages/protocol/src/screen-calls";
 import { DRAFT_ANSWER } from "../../../../../packages/protocol/src/guest-calls";
 
 /** Whether one of the app server's model calls since `since` (the cloud's ms) was refused, and why. */
@@ -56,7 +57,7 @@ export async function accessOf(res: Response, path: string): Promise<Access | un
 /** One of the app's own calls, made straight to its host (@alto-os/sdk ownCall): what its answer said. */
 export type Seen = { op: "seen"; id?: undefined; path: string; status: number; error?: string; "x-alto-role"?: string; "x-alto-ai-refused"?: string; "x-alto-ai-since"?: string };
 
-export async function seen(m: Seen, { current, onAccess, onAiRefused }: BackendFrame) {
+export async function seen(m: Seen, { current, onAccess, onAiRefused, onBuildChanged }: BackendFrame) {
   if (typeof m.path !== "string" || typeof m.status !== "number") return;
   const path = m.path.slice(0, 4096);
   const headers = new Headers();
@@ -66,6 +67,7 @@ export async function seen(m: Seen, { current, onAccess, onAiRefused }: BackendF
   const status = m.status >= 200 && m.status <= 599 ? m.status : 500;
   const access = await accessOf(new Response(error ? JSON.stringify({ error }) : null, { status, headers }), path);
   if (access) onAccess?.(access);
+  if (status === BUILD_CHANGED.status && error === BUILD_CHANGED.error) onBuildChanged?.();
   const since = m["x-alto-ai-since"] ?? (m["x-alto-ai-refused"] !== undefined ? String(Date.now() - 60_000) : undefined);
   if (onAiRefused && typeof since === "string" && /^\d{1,16}$/.test(since)) {
     const app = await current();
