@@ -374,11 +374,11 @@ export function pageStep(take: Take, el?: HTMLElement | null, text = "") {
 }
 
 type Box = HTMLInputElement | HTMLTextAreaElement;
-/** Where a caret is: `see` gets where the words before it end, in a copy of the box that lies over it while `see` runs. */
+/** Where a caret is: `see` gets where the words before it end, in a copy of the box (less its scrollbar) that lies over it while `see` runs. */
 export function atCaret(el: Box, caret: number, see: (end: HTMLElement, copy: HTMLElement) => void) {
   const [copy, end, style] = [document.createElement("div"), document.createElement("span"), getComputedStyle(el)];
   for (const name of ["font", "letter-spacing", "line-height", "padding", "border", "box-sizing", "tab-size", "white-space", "overflow-wrap", "word-break", "text-indent"]) copy.style.setProperty(name, style.getPropertyValue(name));
-  Object.assign(copy.style, { position: "absolute", visibility: "hidden", left: `${el.offsetLeft}px`, width: `${el.offsetWidth}px` });
+  Object.assign(copy.style, { position: "absolute", visibility: "hidden", left: `${el.offsetLeft}px`, width: `${el.clientWidth + 2 * el.clientLeft}px` });
   end.textContent = "\u200b";
   copy.append(el.value.slice(0, caret), end);
   el.parentElement!.append(copy);
