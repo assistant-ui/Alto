@@ -100,8 +100,9 @@ export function CodeField({ path, text: file, dark, canEdit, hint, focus, draft,
       </div>
       <div className="sandbox-typed">
         <pre aria-hidden>
-          {runs.map((run) => (
-            <span key={run.at} style={{ color: run.color }}>
+          {/* By their order, not their place: a letter typed moves the place of all after it, and each would be made again. */}
+          {runs.map((run, i) => (
+            <span key={i} style={{ color: run.color }}>
               {run.text}
             </span>
           ))}
