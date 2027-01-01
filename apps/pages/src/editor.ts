@@ -47,6 +47,7 @@ import {
   $isTextNode,
   $setSelection,
   COMMAND_PRIORITY_HIGH,
+  CONTROLLED_TEXT_INSERTION_COMMAND,
   createEditor,
   DecoratorNode,
   DELETE_CHARACTER_COMMAND,
@@ -827,6 +828,8 @@ export class Editor {
       }),
       editor.registerCommand(PASTE_COMMAND, (e) => (this.#hold(e instanceof ClipboardEvent ? e.clipboardData : null), this.#paste(e) || this.#sayLost()), COMMAND_PRIORITY_HIGH),
       editor.registerCommand(DROP_COMMAND, (e) => (this.#hold(e.dataTransfer), this.#sayLost()), COMMAND_PRIORITY_HIGH),
+      // A drop from another window comes as input, after DROP_COMMAND.
+      editor.registerCommand(CONTROLLED_TEXT_INSERTION_COMMAND, (e) => typeof e !== "string" && !!e.dataTransfer && this.#intoCode(e, e.dataTransfer), COMMAND_PRIORITY_HIGH),
       // What Lexical read from a paste or a drop, before it places it, with the place it would put it.
       editor.registerCommand(SELECTION_INSERT_CLIPBOARD_NODES_COMMAND, ({ nodes, selection }) => this.#pasted(nodes, selection), COMMAND_PRIORITY_HIGH),
       editor.registerCommand(INSERT_PARAGRAPH_COMMAND, () => this.#paragraph(), COMMAND_PRIORITY_HIGH),
@@ -2079,14 +2082,7 @@ export class Editor {
     const s = $getSelection();
     const spot = data && this.#spot(s);
     if (!data || !spot || !$isRangeSelection(s)) return false;
-    // Code takes a paste as its plain text, as the clipboard has it: marks, links and blocks are none of code's.
-    // A clipboard with no plain text is Lexical's to read, and its words come back (#pasted).
-    if (CODES.includes(spot.blocks[spot.i]!.kind)) {
-      if (!data.getData("text/plain") || data.types.every((type) => type === "text/plain")) return false;
-      e.preventDefault();
-      s.insertRawText(data.getData("text/plain"));
-      return true;
-    }
+    if (CODES.includes(spot.blocks[spot.i]!.kind)) return this.#intoCode(e, data);
     // A copy made here says which blocks it has. Its text is for other apps: a table of one address isn't a link, nor is an address and a divider.
     const copy = data.getData("application/x-lexical-editor");
     if ([TableNode, HorizontalRuleNode].some((node) => copy.includes(`"type":"${node.getType()}"`))) return false;
@@ -2129,6 +2125,21 @@ export class Editor {
     if (nothing(pasted)) return false;
     e.preventDefault();
     this.#putIn(pasted, spot);
+    return true;
+  }
+
+  /**
+   * Code takes a paste or a drop as its plain text, as it is: marks, links and blocks are none of code's. Lexical would
+   * press Enter for each of its lines, and Enter on two empty ones leaves the code. One with no plain text is Lexical's
+   * to read, and its words come back (#pasted).
+   */
+  #intoCode(e: Event, data: DataTransfer): boolean {
+    const s = $getSelection();
+    const spot = this.#spot(s);
+    const text = data.getData("text/plain");
+    if (!text || !spot || !$isRangeSelection(s) || !CODES.includes(spot.blocks[spot.i]!.kind)) return false;
+    e.preventDefault();
+    s.insertRawText(text);
     return true;
   }
 
