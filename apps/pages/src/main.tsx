@@ -580,13 +580,30 @@ function MoveParents({ rows, page, move }: { rows: Row[]; page: Listed; move: (p
  * its own title, icon and menu as its page answers; pins and the tree wait for all of them.
  */
 function PageList({ here, onMake, onChange, say }: { here: string; onMake: (edit: Edit) => void; onChange: (actor: string, edit: Edit) => Promise<unknown>; say: (text: string, problem?: boolean) => void }) {
-  const { pages, rows, failed, reload } = usePages();
+  const { pages, rows, order, failed, reload } = usePages();
   useEffect(reload, [reload]);
   useEffect(() => onPageBack(lists.refresh), []);
   // Even adding at the end moves every row up on a phone, where the sheet grows from the bottom.
   const [pressed, setPressed] = useState<Row[]>();
   const release = () => setPressed(undefined);
   if (pressed && !pages) release();
+  // Moving a row in the DOM takes its open menu out of the browser's top layer. Sort after it closes, but keep the actions current.
+  const [atMenu, setAtMenu] = useState<{ actor: string; order: Listed[] }>();
+  let shown = pressed ?? rows;
+  if (atMenu && !pressed) {
+    const current = new Map(pages?.map((p) => [p.file.actor ?? p.file.address, p]));
+    if (!current.has(atMenu.actor)) setAtMenu(undefined);
+    else {
+      const held: Listed[] = [];
+      for (const p of atMenu.order) {
+        const key = p.file.actor ?? p.file.address;
+        const latest = current.get(key);
+        if (latest) held.push({ ...p, file: latest.file });
+        current.delete(key);
+      }
+      shown = laid({ pages, order: [...held, ...current.values()] });
+    }
+  }
   if (!pages && failed)
     return (
       <div className="alone page-list-none" role="alert">
@@ -597,7 +614,15 @@ function PageList({ here, onMake, onChange, say }: { here: string; onMake: (edit
   /** A change to a page's own (its pin, the page it is under), then the list as it is after it. */
   const change = (p: Listed, edit: Pick<Edit, "parent" | "pinned">) => void lists.update(p, edit, () => onChange(p.file.actor!, edit)).catch(problem);
   const menu = (p: Listed) => (
-    <Menu label={p.title || "Untitled"} align="end" width={200} trigger={<IconButton icon={MoreHorizontalIcon} label="More" />}>
+    <Menu
+      label={p.title || "Untitled"}
+      align="end"
+      width={200}
+      trigger={<IconButton icon={MoreHorizontalIcon} label="More" />}
+      onOpenChange={(open) =>
+        setAtMenu(open ? { actor: p.file.actor!, order: order ?? pages! } : undefined)
+      }
+    >
       <Item icon={PinIcon} onSelect={() => change(p, { pinned: !p.pinned })}>
         {p.pinned ? "Unpin" : "Pin"}
       </Item>
@@ -629,14 +654,13 @@ function PageList({ here, onMake, onChange, say }: { here: string; onMake: (edit
         icon={p.icon ? undefined : File01Icon}
         media={p.icon ? <PageMark icon={p.icon} /> : undefined}
         selected={p.file.actor === here}
-        end={p.file.actor && p.byName !== "waiting" ? menu(p) : undefined}
+        end={p.file.actor && (p.byName !== "waiting" || p.answeredBefore) ? menu(p) : undefined}
         onClick={() => void (p.file.actor !== here && alto.files.open(p.file.address).catch(problem))}
       >
         {p.title || "Untitled"}
       </SidebarItem>
     </div>
   );
-  const shown = pressed ?? rows;
   const pinned = shown.filter((p) => p.top);
   return (
     <SkeletonReveal

@@ -230,12 +230,20 @@ function asLast(
   const had = new Map(last?.map((l) => [l.file.actor, l]));
   const pages = read.map((p): Listed => {
     const was = p.byName ? had.get(p.file.actor) : undefined;
-    if (!was) return p;
-    // A page that answered before keeps its menu. A changed file keeps its place without vouching for its parent.
-    const byName = was.byName && p.byName;
+    // A saved list can arrive after we've already seen this change.
+    if (!was || p.answeredBefore) return p;
     if (!unchanged(was.file, p.file))
-      return { ...p, byName, icon: was.icon, pinned: was.pinned, parent: was.parent };
-    return edited({ ...was, file: p.file, byName }, { ...was.said, ...p.said });
+      return {
+        ...p,
+        answeredBefore: !was.byName || was.answeredBefore,
+        icon: was.icon,
+        pinned: was.pinned,
+        parent: was.parent,
+      };
+    return edited(
+      { ...was, file: p.file, byName: was.byName && p.byName },
+      { ...was.said, ...p.said },
+    );
   });
   return inOrder(pages, places);
 }

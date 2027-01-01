@@ -162,8 +162,9 @@ block's words are inline Markdown (`shared/doc.ts` says how).
   minute or its host doesn't record when it changed. New pages appear
   last under their parent. Reopen the panel to sort by recency again.
   If a page answered before, you can still use **More** while the panel
-  checks for changes. An open menu stays open. **Move under** waits
-  to offer the page as a parent until its place is known.
+  checks for changes. The panel waits until you close the menu to
+  reorder the rows. **Move under** waits to offer the page as a parent
+  until its place is known.
 - **Subpages and links.** A page can be inside another (its `parent`), and a
   link can go to another of the person's pages (`page:<file id>`). Markdown
   links can have balanced parentheses in the address, as in

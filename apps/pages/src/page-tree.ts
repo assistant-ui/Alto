@@ -10,6 +10,8 @@ export type Listed = About & {
   file: AppFile;
   askedAt?: number;
   byName?: "waiting" | "unavailable";
+  /** A changed page can keep its menu while its file name still stands in for its title. */
+  answeredBefore?: boolean;
   said?: Pick<Edit, "parent" | "pinned">;
 };
 
