@@ -1,4 +1,4 @@
-// A copy of assistant-ui/tracehub src/protocol/trace.ts at 3801b933de48dd5a9f38935592e7f8ce90069f4c: change it there, then pnpm tracehub:sync.
+// A copy of assistant-ui/tracehub src/protocol/trace.ts at 4f66f2eb5ff8d1ece9b65dfb40a76047b5e7b69b: change it there, then pnpm tracehub:sync.
 import { harnessEvent } from "./harness.js";
 import { AGENTS, type Agent } from "./session-ref.js";
 

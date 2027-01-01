@@ -1,4 +1,4 @@
-// A copy of assistant-ui/tracehub src/redact/redact.ts at 3801b933de48dd5a9f38935592e7f8ce90069f4c: change it there, then pnpm tracehub:sync.
+// A copy of assistant-ui/tracehub src/redact/redact.ts at 4f66f2eb5ff8d1ece9b65dfb40a76047b5e7b69b: change it there, then pnpm tracehub:sync.
 // A redacted span becomes a placeholder that says what it was, never its
 // value: `[secret:github-token]`, `[email:@example.com]`, `[phone]`.
 export function placeholder(type: string): string {
@@ -183,7 +183,7 @@ const DETECTORS: Detector[] = [
   // that almost matches costs its length, not its square.
   keepPrefix(
     "url_credentials",
-    /(\b[a-z][a-z0-9+.-]{0,63}:\/\/[^\s/:@"'`]{0,256}:)(?!\d{1,5}[/?#])[^\s"'`]{1,1024}(?=@)/gi,
+    /(\b[a-z][a-z0-9+.-]{0,63}:\/\/[^\s/:@"'`]{0,256}:)(?!\d{1,5}[/?#])[^\s"'`]{1,8192}(?=@)/gi,
   ),
   whole(
     "pem_block",
@@ -200,10 +200,14 @@ const DETECTORS: Detector[] = [
   whole("slack_token", /\bxox[abpr]-[A-Za-z0-9-]{10,}\b/g),
   whole("google_api_key", /\bAIza[0-9A-Za-z_-]{30,}\b/g),
   // What Google AI Studio makes since May 2026: about 50 characters after the
-  // dot, a length Google doesn't document.
-  whole("google_api_key", /\bAQ\.[A-Za-z0-9_-]{30,}/g),
+  // dot, a length Google doesn't document. In a URL it may follow an escape
+  // (`%3DAQ.…`), whose last letter is no word's end.
+  whole("google_api_key", /(?:\b|(?<=%[0-9A-Fa-f]{2}))AQ\.[A-Za-z0-9_-]{30,}/g),
   // A user's or, with one more letter (`ya29.c.`), a service account's.
-  whole("google_oauth_token", /\bya29\.(?:[a-z]\.)?[A-Za-z0-9_-]{20,}/g),
+  whole(
+    "google_oauth_token",
+    /(?:\b|(?<=%[0-9A-Fa-f]{2}))ya29\.(?:[a-z]\.)?[A-Za-z0-9_-]{20,}/g,
+  ),
   whole("neon_key", /\bnpg_[A-Za-z0-9]{8,}\b/g),
   whole("pat_token", /\bpat_[A-Za-z0-9_-]{16,}\b/g),
   whole("square_token", /\bsq0[a-z]{3}-[A-Za-z0-9_-]{16,}\b/g),
