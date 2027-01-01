@@ -72,6 +72,8 @@ import { createWakes, type NotWoken, type WakeDetail } from "./wakes.ts";
 interface StartOptions extends AltodOptions {
   /** `altod start` runs an empty box after taking the folder lock, before the store runs migrations. */
   checkBoxes?: (limits: BoxLimits) => Promise<void>;
+  /** altod's own database is gone for this process (openStore's `lost`), and every call fails: `altod start` ends. */
+  lost?: () => void;
   sweepIntervalMs?: number;
   followMs?: number;
   buildIdleMs?: number;
@@ -173,7 +175,10 @@ async function startAltod(options: StartOptions, startup: AsyncDisposableStack) 
   startup.defer(() => hold.close());
   if (options.checkBoxes) await options.checkBoxes(limits);
   const onLog = options.onLog ?? ((file: string, line: string) => log(`${file}: ${line}`));
-  const store = openStore(path, first ? undefined : noOwner, true, onLog);
+  const store = openStore(path, first ? undefined : noOwner, true, onLog, (e) => {
+    log(e.message);
+    options.lost?.();
+  });
   startup.defer(() => store.close());
   if (program) {
     // No password matches an empty hash (checkPassword), should this folder be served without the program.

@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { rmSync, writeFileSync } from "node:fs";
 import { constants } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 
 export const SQLITE_BUSY = 5;
@@ -45,6 +45,37 @@ export const openingFailed = (e: unknown, dir: string) =>
       )
     : e;
 
+const lost = new WeakMap<DatabaseSync, (e: Error) => void>();
+/** Hears why `db` was closed (lose). */
+export const onLost = (db: DatabaseSync, hear: (e: Error) => void) => void lost.set(db, hear);
+
+/**
+ * Closes a database that failed so that what comes next couldn't be kept: in a transaction that can't be ended, later writes
+ * seem to go through and none reaches the disk. SQLite undoes what was left when it is next opened. The error says so, without
+ * the path: an app may hear it.
+ */
+function lose(db: DatabaseSync, cause: unknown): Error {
+  const name = basename(db.location() ?? "");
+  try {
+    db.close();
+  } catch {
+    // Said below all the same.
+  }
+  const error = new Error(`altod closed ${name}, as a write there failed and the database couldn't go on from it: ${(cause as Error).message}. Check the disk.`, { cause });
+  lost.get(db)?.(error);
+  return error;
+}
+
+/** Undoes the transaction that is open, if one is. */
+export function rollBack(db: DatabaseSync): void {
+  if (!db.isTransaction) return;
+  try {
+    db.exec("ROLLBACK");
+  } catch (e) {
+    if (db.isTransaction) throw lose(db, e);
+  }
+}
+
 /**
  * Runs `fn`, whose commit to altod.sqlite a power cut may take back: for what is written often and is no loss. Every other commit
  * there is on the disk once it returns (store.ts), as altod answers by it or takes its next step by it.
@@ -54,7 +85,16 @@ export function unsynced(db: DatabaseSync, fn: () => void): void {
   try {
     fn();
   } finally {
+    // Closed (lose), its own error goes on.
+    if (db.isOpen) syncAgain(db);
+  }
+}
+
+function syncAgain(db: DatabaseSync) {
+  try {
     db.exec("PRAGMA synchronous = FULL");
+  } catch (e) {
+    throw lose(db, e);
   }
 }
 
@@ -68,7 +108,7 @@ export function transaction(db: DatabaseSync, fn: () => void, begin: "BEGIN" | "
     fn();
     db.exec("COMMIT");
   } catch (e) {
-    if (db.isTransaction) db.exec("ROLLBACK");
+    rollBack(db);
     throw e;
   }
 }

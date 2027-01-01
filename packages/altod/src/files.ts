@@ -43,7 +43,7 @@ import {
 } from "./file-database.ts";
 import { AGENT_HEADER, HOST_CALL_HEADER, REFUSAL_HEADER, SCREEN_BUILD_HEADER } from "./http.ts";
 import type { FileLog } from "./log.ts";
-import { noRoomToOpen } from "./sqlite.ts";
+import { noRoomToOpen, onLost, rollBack } from "./sqlite.ts";
 import type { UnstableOwner } from "./public.ts";
 import type { FileRow, Store } from "./store.ts";
 import {
@@ -324,7 +324,12 @@ function openFile(o: FilesOptions) {
     }
     checkData(o, opened);
     const hostDb = join(own, HOST_DATABASE);
-    let db = openHostDb(hostDb);
+    const open = () => {
+      const opened = openHostDb(hostDb);
+      onLost(opened, (e) => o.onLog?.(id, e.message));
+      return opened;
+    };
+    let db = open();
     // Schedules and Blobs keep their state when we replace a read-only connection.
     const getDb = () => db;
     const closeDb = () => {
@@ -332,7 +337,7 @@ function openFile(o: FilesOptions) {
     };
     // Pinboard runs stop handlers in reverse order, including when setup fails during a migration.
     ctx.onStop(closeDb);
-    // SQLite can open read-only and stays that way even after write access returns.
+    // SQLite can open read-only and stays that way even after write access returns. One a failed write closed is opened again too.
     const canWrite = () => {
       try {
         accessSync(hostDb, constants.W_OK);
@@ -344,6 +349,7 @@ function openFile(o: FilesOptions) {
       }
     };
     let openedReadOnly = !canWrite();
+    const reopens = () => (openedReadOnly || !db.isOpen) && canWrite();
     setDeleteJournal(db);
     // Give a new database its first page before dataAt. Older files can open
     // read-only without this table until their first update.
@@ -354,7 +360,7 @@ function openFile(o: FilesOptions) {
     // Write access can return during an RPC or a stream, after withWorker checked it.
     async function hostWrite<T>(operation: () => Promise<T>) {
       try {
-        if (openedReadOnly && canWrite()) reopenHostDb(file());
+        if (reopens()) reopenHostDb(file());
       } catch (e) {
         throw e instanceof FileError ? e : new HostError(messageOf(e), { cause: e });
       }
@@ -741,7 +747,7 @@ function openFile(o: FilesOptions) {
           throw e;
         }
         // An update can write before the first call reaches the box.
-        if (openedReadOnly && canWrite()) reopenHostDb(row);
+        if (reopens()) reopenHostDb(row);
         // That start was this call's too: each call that waited for it would start the same build again, one after another.
         if (!current && failed?.build === row.build && came < failed.at) throw failed.why;
         if (!current) {
@@ -850,16 +856,16 @@ function openFile(o: FilesOptions) {
         const update = db.prepare("UPDATE schedules SET attempts = attempts + 1 WHERE id = ?");
         return update.run(scheduleId).changes === 1;
       } finally {
-        if (db.isTransaction) db.exec("ROLLBACK");
+        rollBack(db);
       }
     };
     function reopenHostDb(row: FileRow) {
       checkData(o, row, inUse);
-      const next = openHostDb(hostDb);
+      const next = open();
       try {
         checkData(o, row, inUse);
         setDeleteJournal(next);
-        db.close();
+        closeDb();
         db = next;
         openedReadOnly = false;
       } catch (e) {

@@ -214,6 +214,8 @@ async function main(argv: string[]): Promise<number> {
       localNetwork: values["local-network"] === true,
       limits: { memoryMb, callMs },
       checkBoxes: checkBoxesForStart,
+      // As in a crash, which every file survives: the next start opens it anew.
+      lost: () => process.exit(1),
       maxBoxes,
       storageBytes: storageMb * 1024 * 1024,
     });

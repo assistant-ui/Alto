@@ -16,7 +16,7 @@ import {
 import type { Release } from "../../app-bundle/src/swbn/release.ts";
 import type { FileLog } from "./log.ts";
 import { signInRecords } from "./signin-records.ts";
-import { SQLITE_BUSY, diskFull, openingFailed, transaction, unsynced } from "./sqlite.ts";
+import { SQLITE_BUSY, diskFull, onLost, openingFailed, transaction, unsynced } from "./sqlite.ts";
 import { MIN_PAGE_BYTES, checkBeforeOpen, checkPages } from "./sqlite-pages.ts";
 import type { Allowed } from "./withdrawn.ts";
 import { CURRENT_DB, OLD_DB, checkPlace, justMade } from "./data-folder.ts";
@@ -87,9 +87,10 @@ export function holdFolder(dataDir: string): DatabaseSync {
 /**
  * Only init may create a database, and only as altod.sqlite: apposd.sqlite opens only where it exists. Other callers
  * pass their error for a missing host. A command waits up to a second for another process's write. The running host
- * (`serving`) waits only at open and close because DatabaseSync would hold up every request.
+ * (`serving`) waits only at open and close because DatabaseSync would hold up every request. `lost` hears why a failed write
+ * closed it: no call works any more.
  */
-export function openStore(path: string, ifMissing?: Error, serving = false, onLog?: FileLog) {
+export function openStore(path: string, ifMissing?: Error, serving = false, onLog?: FileLog, lost?: (e: Error) => void) {
   checkPlace(path, ifMissing);
   const dir = dirname(path);
   const present = (name: string) => lstatSync(join(dir, name), { throwIfNoEntry: false });
@@ -132,6 +133,7 @@ export function openStore(path: string, ifMissing?: Error, serving = false, onLo
       closeSync(folder);
     }
     if (serving) db.exec("PRAGMA busy_timeout = 0");
+    if (lost) onLost(db, lost);
     return store;
   } catch (e) {
     const why = openingFailed(e, dir);
@@ -261,6 +263,7 @@ function initializeStore(db: DatabaseSync, onLog?: FileLog) {
 
   return {
     close() {
+      if (!db.isOpen) return;
       try {
         if (!pendingEdits.size) return;
         // A fresh timeout for each file could outlast the host's shutdown deadline.
