@@ -58,7 +58,7 @@ type Call = { n: 1 | 2; /** Since when they are at it. */ at?: string; invited?:
 type Booking = Happened | undefined;
 /** Whether a cancellation is of this booking. One that was moved leaves its old booking behind, whose cancellation is no news. */
 const callsOff = (cancelled: Happened, booking: Booking) => !cancelled.ref || !booking?.ref || cancelled.ref === booking.ref;
-/** When a booking's time is over, as far as it says. */
+/** When a booking's time is over: without one, as it was told. */
 const overAt = (h: Happened) => Date.parse(h.end ?? h.start ?? h.at);
 /** The call they are at, as what happened left it. Brought back to the first, they have there what they had. */
 export function callOf(happened: readonly Happened[] | undefined): Call {
@@ -127,7 +127,8 @@ export function reached({ stage, stageAt, happened, rejection }: Pick<Candidate,
     else if (!unsure) calls[same] = { place, at: calls[same]!.at };
   };
   const passed = () => {
-    if (booked && overAt(booked) <= decided) had(booked.start ?? booked.end ?? booked.at);
+    const at = booked?.start ?? booked?.end;
+    if (booked && at && overAt(booked) <= decided) had(at);
     booked = undefined;
   };
   for (const h of happened ?? []) {

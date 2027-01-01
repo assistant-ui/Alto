@@ -25,7 +25,7 @@ import {
   type HiringStage,
 } from "../../shared/hiring";
 import type { HiringGithub } from "../../shared/github";
-import { afterIt, afterMove, callOf, notAhead, spotOf, type Happened, type Spot } from "../../shared/progress";
+import { afterIt, afterMove, notAhead, spotOf, type Happened, type Spot } from "../../shared/progress";
 
 type Query = (query: string, ...bindings: unknown[]) => Record<string, unknown>[];
 
@@ -426,22 +426,24 @@ export class Store {
 
   /** The person's newest word counts, here and in askReject: what they asked for before, and isn't in the Outbox yet, is off. An invite's words stay. */
   /** `standard`: the file's own words, which the person said yes to by asking for them. */
-  #inviting(c: Candidate, { text, subject, standard }: { text: string; subject?: string; standard?: true }): Candidate {
+  #inviting(c: Candidate, { text, subject, standard }: { text: string; subject?: string; standard?: true }, at: string): Candidate {
     const waits = c.interview && !c.interview.sentAt;
     if (waits || c.inviteAsked) throw no(`${candidateLabel(c)} was invited already${waits && c.interview ? ` (${c.interview.outbox} in the Outbox)` : ""}.`, "already");
     const { to } = interviewDraft(c, {});
     if (!to) throw no(`${candidateLabel(c)} has no mail, chat or address to reply to.`, "no-address");
     const { rejection, stopAt, inviteWords: _, ...rest } = c;
-    return { ...rest, refused: without(c.refused, "reject", "invite"), ...(rejection?.outbox && { rejection }), ...stopFor({ rejection: rejection?.outbox ? rejection : undefined }, stopAt), inviteAsked: { at: new Date().toISOString(), to, ...(subject?.trim() && { subject: subject.trim() }), text, ...(standard && { standard }) } };
+    return { ...rest, refused: without(c.refused, "reject", "invite"), ...(rejection?.outbox && { rejection }), ...stopFor({ rejection: rejection?.outbox ? rejection : undefined }, stopAt), inviteAsked: { at, to, ...(subject?.trim() && { subject: subject.trim() }), text, ...(standard && { standard }) } };
   }
 
   /** A yes: to the first call, after screening, or to the second, after the first. `words`: the person's own; without, the file's. */
   next(key: string, words?: { text: string; subject?: string }): Candidate {
     const was = this.get(key);
     const second = spotOf(was) === "first";
-    const c = second ? this.#with(was, [{ at: new Date().toISOString(), what: "second" }], "person") : was;
+    // One time for both: if the invite can't be sent, that move is undone with it (refused).
+    const at = new Date().toISOString();
+    const c = second ? this.#with(was, [{ at, what: "second" }], "person") : was;
     const is = words ?? { ...interviewDraft(c, this.settings(), second || spotOf(c) === "second"), standard: true as const };
-    return this.#save(this.#inviting(c, is));
+    return this.#save(this.#inviting(c, is, at));
   }
 
   /** What waits to go out to them, a no or an invite, is off. Whoever has it in the Outbox takes it back, and says so (withdrawn). */
@@ -464,6 +466,7 @@ export class Store {
 
   /** What happened with them (progress.ts), at once and in any order; told again, it is there once. */
   happened(key: string, more: readonly Happened[], by: HiringActor): Candidate {
+    if (more.some((h) => (h.what === "requested" || h.what === "booked") && !h.start)) throw no("When is the call? A requested or booked one needs its start.", "invalid");
     const c = this.get(key);
     return this.#save(this.#with(c, notAhead(more, then()), by));
   }
@@ -472,7 +475,7 @@ export class Store {
     return { ...was, ...rest, ...(stage !== was.stage && { stage, stageAt, stageBy: by }) };
   }
 
-  /** What a person asked can't be done: it no longer stands as asked, and the page says why. An invite to the second call brought them there: without it they are at the first still. `at`: when they asked; one they asked since stays. */
+  /** What a person asked can't be done: it no longer stands as asked, and the page says why. Where the invite brought them to the second call, they are at the first still. `at`: when they asked; one they asked since stays. */
   refused(key: string, what: HiringAsk, why: string, at?: string): Candidate {
     const c = this.get(key);
     const { inviteAsked, rejection } = c;
@@ -480,9 +483,9 @@ export class Store {
     if (!asked || (at !== undefined && at !== asked)) return c;
     const off = { screen: { screenRequestedAt: undefined }, reject: { rejection: undefined }, invite: { inviteAsked: undefined, ...keepWords(inviteAsked) }, stop: { stopAt: undefined } }[what];
     const now = new Date().toISOString();
-    const call = callOf(c.happened);
-    const none = what === "invite" && call.n === 2 && !call.invited && !call.booked && !call.requested;
-    return this.#save({ ...(none ? this.#with(c, [{ at: now, what: "first" }], "agent") : c), ...off, refused: { ...c.refused, [what]: { why, at: now } } });
+    const last = c.happened?.findLast((h) => h.what === "first" || h.what === "second");
+    const brought = what === "invite" && last?.what === "second" && last.at === asked;
+    return this.#save({ ...(brought ? this.#with(c, [{ at: now, what: "first" }], "agent") : c), ...off, refused: { ...c.refused, [what]: { why, at: now } } });
   }
 
   // ── The Outbox, as somebody says it ──
