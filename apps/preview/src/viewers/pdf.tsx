@@ -217,8 +217,9 @@ export default function Pdf({ reader, name, onReady, onFail }: ViewerProps) {
                 placeholder="Find"
                 onChange={(e) => find(e.target.value)}
                 onKeyDown={(e) => {
-                  // Enter alone submits the form, which goes on; with Shift it goes back, as in ConversationSearch.
-                  if (e.key !== "Enter" || !e.shiftKey || composing(e)) return;
+                  if (e.key !== "Enter") return;
+                  if (composing(e)) return e.preventDefault();
+                  if (commitFirst(e) || !e.shiftKey) return;
                   e.preventDefault();
                   if (found?.total) find(query.current, "previous");
                 }}

@@ -1,6 +1,6 @@
 import { ArrowDown01Icon, ArrowUp01Icon, Search01Icon } from "@hugeicons/core-free-icons";
 import { useRef, type CSSProperties } from "react";
-import { composing, escapes } from "../input/keys";
+import { commitFirst, composing, escapes } from "../input/keys";
 import { useGiveBack } from "./give-back";
 import { Icon } from "./icons";
 import { IconButton } from "./icon-button";
@@ -27,7 +27,7 @@ export function ConversationSearch({ label = "Find in conversation", value, hits
             onChange={(e) => onChange(e.target.value)}
             onKeyDown={(e) => {
               if (composing(e)) return;
-              if (e.key === "Enter") {
+              if (e.key === "Enter" && !commitFirst(e)) {
                 e.preventDefault();
                 step(e.shiftKey ? -1 : 1);
               } else if (escapes(e) && onClose) {

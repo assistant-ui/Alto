@@ -1,3 +1,4 @@
+import { escapes } from "alto-ui/keys";
 import { useEffect, useState } from "react";
 import { flushSync } from "react-dom";
 import { ANSWER, ASK, CHANNEL, take, type KeyAsk } from "../account/key-ask";
@@ -48,7 +49,7 @@ export function KeyPage() {
     <form
       className="flex flex-col gap-3 max-w-110 mx-auto p-5 text-ui leading-ui text-foreground"
       onSubmit={(e) => (e.preventDefault(), key.trim() && leave(key.trim()))}
-      onKeyDown={(e) => e.key === "Escape" && leave()}
+      onKeyDown={(e) => escapes(e) && leave()}
     >
       <label htmlFor="key" className="text-heading leading-heading font-book">
         {ask.label}

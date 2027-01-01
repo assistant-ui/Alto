@@ -1,6 +1,6 @@
 // The AI's board: the prompt dialog, the model stream (generateBoard), and putting each item on the board as the agent's
 // cursor gets to it (Drawer), all as one step of undo.
-import { commitFirst } from "alto-ui/keys";
+import { commitFirst, composing } from "alto-ui/keys";
 import { errorText } from "alto-ui/error-text";
 import { Dialog, Notice, type Toast } from "alto-ui/kit";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
@@ -250,7 +250,7 @@ export function GenerateDialog({
             autoFocus
             onChange={(e) => onPromptChange(e.target.value)}
             onKeyDown={(e) => {
-              if ((e.metaKey || e.ctrlKey) && e.key === "Enter" && !commitFirst(e)) {
+              if ((e.metaKey || e.ctrlKey) && e.key === "Enter" && !composing(e) && !commitFirst(e)) {
                 e.preventDefault();
                 onGenerate();
               }

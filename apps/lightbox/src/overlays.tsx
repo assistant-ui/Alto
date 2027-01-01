@@ -1,6 +1,6 @@
 // Floating forms over Lightbox's canvas: the source URL prompt and the comment draft box.
 import { Button, cn, Input, Textarea } from "alto-ui";
-import { commitFirst } from "alto-ui/keys";
+import { commitFirst, composing } from "alto-ui/keys";
 import { ErrorLine } from "alto-ui/kit/error-line";
 
 /** A box over the canvas (the open form, a comment): the canvas leaves its pointer and wheel alone. */
@@ -76,7 +76,7 @@ export function Draft({ d, sending, onSend, onCancel }: { d: DraftBox; sending: 
         aria-label="Comment"
         className="field-sizing-fixed resize-y"
         onKeyDown={(e) => {
-          if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && !commitFirst(e)) {
+          if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && !composing(e) && !commitFirst(e)) {
             e.preventDefault();
             onSend(e.currentTarget.value);
           }

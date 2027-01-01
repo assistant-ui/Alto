@@ -1051,7 +1051,7 @@ function Sheet({ worker }: { worker: LiveWorker }) {
   /** A key on the grid. */
   function gridKey(e: Key) {
     if (editingRef.current) {
-      if (e.key === "Escape") cancel();
+      if (escapes(e)) cancel();
       return;
     }
     const mod = e.metaKey || e.ctrlKey;
@@ -1122,9 +1122,11 @@ function Sheet({ worker }: { worker: LiveWorker }) {
 
   /** Keys in the cell's text box and the formula bar: Enter and Tab save and move on, Escape puts it back. */
   function editKey(e: Key) {
+    if (composing(e)) return;
     const arrows: Record<string, [number, number]> = { ArrowUp: [-1, 0], ArrowDown: [1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1] };
     let to: [number, number] | undefined;
     if (e.key === "Enter" || e.key === "Tab") {
+      if (commitFirst(e)) return;
       e.preventDefault();
       if (!commit()) return;
       if (e.key === "Tab") tab(e.shiftKey);
@@ -1132,7 +1134,7 @@ function Sheet({ worker }: { worker: LiveWorker }) {
       else enter();
       return focusGrid();
     } else if (editingRef.current?.arrows && e.key in arrows) to = arrows[e.key];
-    else if (e.key === "Escape") {
+    else if (escapes(e)) {
       e.preventDefault();
       return cancel();
     }
@@ -1470,10 +1472,11 @@ function Sheet({ worker }: { worker: LiveWorker }) {
             onFocus={(e) => e.target.select()}
             onBlur={() => setName(undefined)}
             onKeyDown={(e) => {
-              if (e.key === "Escape") {
+              if (composing(e)) return;
+              if (escapes(e)) {
                 setName(undefined);
                 focusGrid();
-              } else if (e.key === "Enter") {
+              } else if (e.key === "Enter" && !commitFirst(e)) {
                 // The focus moves into the grid's field, where this Enter would still put a line.
                 e.preventDefault();
                 const g = parseRange(e.currentTarget.value);
