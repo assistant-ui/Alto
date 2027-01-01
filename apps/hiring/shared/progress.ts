@@ -52,6 +52,11 @@ export type Press = "screened" | "called" | "no";
 export type Standing = { place: Place; turn: Turn; line: string; /** Since when it is as the line says. */ since: string; /** Since when they are at this place. */ at: string; press?: Press; /** They put it off: it waits for them, but not on top. */ later?: true };
 
 type Call = { n: 1 | 2; /** Since when they are at it. */ at?: string; invited?: string; requested?: Happened; booked?: Happened; cancelled?: string; over?: string; missed?: string; later?: string; /** They were asked for another time, and haven't answered. */ asked?: string };
+type Booking = Happened | undefined;
+/** Whether a cancellation is of this booking. One that was moved leaves its old booking behind, whose cancellation is no news. */
+const callsOff = (cancelled: Happened, booking: Booking) => !cancelled.ref || !booking?.ref || cancelled.ref === booking.ref;
+/** When a booking's time is over, as far as it says. */
+const overAt = (h: Happened) => Date.parse(h.end ?? h.start ?? h.at);
 /** The call they are at, as what happened left it. Brought back to the first, they have there what they had. */
 export function callOf(happened: readonly Happened[] | undefined): Call {
   const calls: Record<1 | 2, Call> = { 1: { n: 1 }, 2: { n: 2 } };
@@ -64,8 +69,7 @@ export function callOf(happened: readonly Happened[] | undefined): Call {
     if (h.what === "first" || h.what === "second") calls[n] = { ...c, at: h.at };
     else if (h.what === "invited") calls[n] = { ...c, ...time, invited: h.at };
     else if (h.what === "requested" || h.what === "booked") calls[n] = { ...c, ...time, [h.what]: h };
-    // One that was moved leaves its old booking behind, which is no news.
-    else if (h.what === "cancelled" && (!h.ref || !is?.ref || h.ref === is.ref)) calls[n] = { ...c, ...time, cancelled: h.at };
+    else if (h.what === "cancelled" && callsOff(h, is)) calls[n] = { ...c, ...time, cancelled: h.at };
     else if (h.what === "missed") calls[n] = { ...c, ...time, missed: h.at };
     else if (h.what === "over" && h.unsure) continue;
     else if (h.what === "over" || h.what === "later") calls[n] = { ...c, [h.what]: h.at };
@@ -119,14 +123,14 @@ export function reached({ stage, stageAt, happened, rejection }: Pick<Candidate,
     else if (!unsure) calls[same] = { place, at: calls[same]!.at };
   };
   const passed = () => {
-    if (booked?.end && Date.parse(booked.end) <= decided) had(booked.start ?? booked.end);
+    if (booked && overAt(booked) <= decided) had(booked.start ?? booked.end ?? booked.at);
     booked = undefined;
   };
   for (const h of happened ?? []) {
     if (h.what === "offer") offer = true;
     else if (h.what === "booked") {
       // Moved after its time went by, it was had; before, it was only moved.
-      if (booked?.end && booked.end <= h.at) passed();
+      if (booked && overAt(booked) <= Date.parse(h.at)) passed();
       booked = h;
     } else if (h.what === "over") {
       had(h.start ?? booked?.start ?? h.at, h.unsure);
@@ -135,7 +139,7 @@ export function reached({ stage, stageAt, happened, rejection }: Pick<Candidate,
       passed();
       n = h.what === "first" ? 1 : 2;
       // Invited to the same call again, or called off: it was none.
-    } else if (h.what === "cancelled" || h.what === "missed" || h.what === "invited") booked = undefined;
+    } else if (h.what === "cancelled" ? callsOff(h, booked) : h.what === "missed" || h.what === "invited") booked = undefined;
   }
   passed();
   const sure = calls.filter((c) => !c.unsure);
@@ -193,7 +197,7 @@ function stands(c: Who, settings: Pick<HiringSettings, "agent" | "calls" | "offe
   const agent = settings.agent ?? "your agent";
   const ago = (iso: string) => (dates ? `on ${dayWords(iso, timeZone)}` : agoWords(iso, now));
   const when = (iso: string) => (dates ? `${dayWords(iso, timeZone)}, ${hourWords(iso, timeZone)}` : timeWords(iso, now, timeZone));
-  const past = (h: Happened) => Date.parse(h.end ?? h.start ?? h.at) <= now;
+  const past = (h: Happened) => overAt(h) <= now;
   const closed = (line: string, since: string): Omit<Standing, "at"> => ({ place: "decided", turn: "none", line, since });
 
   if (c.stage === "offer") return closed(offerWord(settings).toLowerCase(), c.stageAt);
@@ -238,8 +242,8 @@ function stands(c: Who, settings: Pick<HiringSettings, "agent" | "calls" | "offe
   const question = call.n === 1 ? "next round?" : `${offerWord(settings).toLowerCase()} or no?`;
   const at = call.at ?? c.stageAt;
   const later = call.later && now - Date.parse(call.later) < LATER_MS ? call.later : undefined;
-  const another = call.asked && { place, turn: "them" as const, line: `asked for another time ${ago(call.asked)}`, since: call.asked };
-  if (another && !call.over && !past((call.booked ?? call.requested)!)) return another;
+  // Until they answer, also once the time they had is over.
+  if (call.asked && !call.over) return { place, turn: "them", line: `asked for another time ${ago(call.asked)}`, since: call.asked };
   if (call.booked && !past(call.booked) && !call.over) return { place, turn: "none", line: when(call.booked.start ?? call.booked.at), since: call.booked.at };
   if (call.over || call.booked) {
     const since = call.over ?? call.booked!.end ?? call.booked!.start ?? call.booked!.at;

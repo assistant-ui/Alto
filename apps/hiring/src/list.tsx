@@ -142,7 +142,9 @@ function Column({ place, rows, state, now, ask, onOpen, decide }: { place: Place
   const [called, setCalled] = useState(false);
   const withCall = place === "decided" ? rows.filter(({ c }) => reached(c, now).calls.length) : [];
   const old = place === "decided" ? rows.filter(({ s }) => s.turn === "none" && !s.press && now - Date.parse(s.since) > RECENT_MS) : [];
-  const shown = called ? withCall : every ? rows : rows.filter((r) => !old.includes(r));
+  // Nobody left who had one (another role is picked): the button is gone, and so is what it did.
+  const only = called && withCall.length > 0;
+  const shown = only ? withCall : every ? rows : rows.filter((r) => !old.includes(r));
   const minutes = minutesOf(place, state);
   return (
     <section className="flex min-w-0 flex-col" data-hiring-column={place}>
@@ -155,7 +157,7 @@ function Column({ place, rows, state, now, ask, onOpen, decide }: { place: Place
       </h2>
       {withCall.length > 0 && (
         <div className="mb-2 flex">
-          <Chip pressed={called} onClick={() => setCalled((x) => !x)}>
+          <Chip pressed={only} onClick={() => setCalled(!only)}>
             Had a call
             <span className="font-normal tabular-nums">{withCall.length}</span>
           </Chip>
@@ -170,7 +172,7 @@ function Column({ place, rows, state, now, ask, onOpen, decide }: { place: Place
       ) : (
         <p className="px-0.5 text-xs text-muted-foreground @4xl:rounded-xl @4xl:border @4xl:border-dashed border-foreground/[0.08] @4xl:px-3 @4xl:py-2.5">No one here.</p>
       )}
-      {old.length > 0 && !called && (
+      {old.length > 0 && !only && (
         <button type="button" aria-expanded={every} onClick={() => setEvery((x) => !x)} className="mt-1.5 flex items-center gap-1 self-start rounded-md px-1 py-1.5 text-xs text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50" data-hiring-earlier>
           <ChevronRight className={cn("size-3.5 transition-transform", every && "rotate-90")} aria-hidden />
           {every ? "Only the last days" : `${old.length} earlier`}

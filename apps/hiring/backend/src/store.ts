@@ -79,8 +79,11 @@ const bounded = (input: CandidateInput, ours: readonly string[]): CandidateInput
 /** Which file one is, among a candidate's: its attachment, else its mail and name (two mails may each bring a resume.pdf). */
 const fileId = (f: HiringFile) => f.attachment ?? (f.mailId ? `${f.mailId}/${f.name}` : f.name);
 
+/** An offer is kept as something that happened, so that it shows in what comes after. Taken back to an open stage, it was none. */
+const offered = (c: Candidate, stage: HiringStage, at: string): Partial<Candidate> =>
+  stage === "offer" ? { happened: withHappened(c.happened, [{ at, what: "offer" }]) } : c.stage === "offer" && OPEN_STAGES.includes(stage) ? { happened: c.happened?.filter((h) => h.what !== "offer" || h.at !== c.stageAt) } : {};
 /** The only way somebody who is here comes to another stage. `at`: when they did; where they were moved since, that stays. What comes in by itself ("auto") moves nobody whom somebody put where they are. */
-const moved = (c: Candidate, stage: HiringStage, by: HiringActor, at: string) => (older(at, { at: c.stageAt }) || (by === "auto" && c.stageBy !== "auto") ? {} : { stage, stageAt: at, stageBy: by });
+const moved = (c: Candidate, stage: HiringStage, by: HiringActor, at: string) => (older(at, { at: c.stageAt }) || (by === "auto" && c.stageBy !== "auto") ? {} : { stage, stageAt: at, stageBy: by, ...offered(c, stage, at) });
 
 /** What couldn't be done, but for these: they are asked again, or done, or no longer wanted. */
 function without(refused: Candidate["refused"], ...asks: HiringAsk[]): Candidate["refused"] {
@@ -95,8 +98,12 @@ function noted(c: Candidate, text: string, by: HiringActor, at: string, proof?: 
   return { summary: { text: text.trim(), by, at, ...(proof && { proof }) }, screenRequestedAt: asked, refused: without(c.refused, "screen"), ...(c.stage === "new" && moved(c, "screened", by, at)) };
 }
 
-/** A stop stands for what still waits in the Outbox, not for what a person asks after it. */
-const stopFor = (waits: { outbox?: string; sentAt?: string } | undefined, stopAt: string | undefined) => (stopAt && waits?.outbox && !waits.sentAt ? { stopAt } : {});
+/** A stop stands while something is left that it was for: what waits in the Outbox, or was asked for before it. Not for what a person asks after it. */
+const stopFor = ({ rejection, interview, inviteAsked }: Pick<Candidate, "rejection" | "interview" | "inviteAsked">, stopAt: string | undefined): { stopAt?: string } => {
+  const before = (at: string | undefined) => !!at && !!stopAt && at < stopAt;
+  const waits = (rejection && !rejection.sentAt && (!!rejection.outbox || before(rejection.requestedAt))) || (interview && !interview.sentAt) || before(inviteAsked?.at);
+  return { stopAt: waits ? stopAt : undefined };
+};
 
 /** The invite they wrote, kept until one is sent. The file's own words are here anyway. */
 const keepWords = (asked: Candidate["inviteAsked"]) => asked && !asked.standard && { inviteWords: { ...(asked.subject && { subject: asked.subject }), text: asked.text } };
@@ -299,6 +306,7 @@ export class Store {
       stage: input.stage ?? "new",
       stageAt: at,
       stageBy: by,
+      ...(input.stage === "offer" && { happened: [{ at, what: "offer" }] }),
       ...(input.conversation && { conversation: input.conversation }),
       ...(input.notes && { notes: input.notes }),
       messages: message ? [message] : [],
@@ -358,8 +366,7 @@ export class Store {
   stage(key: string, stage: HiringStage, by: HiringActor, at?: string): Candidate {
     const c = this.get(key);
     if (at === undefined && c.stage === stage) return c;
-    const to = moved(c, stage, by, then(at));
-    return this.#save({ ...c, ...to, ...(to.stage === "offer" && { happened: withHappened(c.happened, [{ at: to.stageAt, what: "offer" }]) }) });
+    return this.#save({ ...c, ...moved(c, stage, by, then(at)) });
   }
 
   summary(key: string, text: string, by: HiringActor, when?: string, proof?: NonNullable<Candidate["summary"]>["proof"]): Candidate {
@@ -417,7 +424,7 @@ export class Store {
     const c = this.get(key);
     if (c.rejection?.outbox) throw no(`A rejection for ${candidateLabel(c)} is in the Outbox already (${c.rejection.outbox}).`, "already");
     const { inviteAsked, stopAt, ...rest } = c;
-    return this.#save({ ...rest, ...stopFor(c.interview, stopAt), ...keepWords(inviteAsked), refused: without(c.refused, "reject", "invite"), rejection: { requestedAt: new Date().toISOString() } });
+    return this.#save({ ...rest, ...stopFor({ interview: c.interview }, stopAt), ...keepWords(inviteAsked), refused: without(c.refused, "reject", "invite"), rejection: { requestedAt: new Date().toISOString() } });
   }
 
   /** The person's newest word counts, here and in askReject: what they asked for before, and isn't in the Outbox yet, is off. An invite's words stay. */
@@ -428,7 +435,7 @@ export class Store {
     const { to } = interviewDraft(c, {});
     if (!to) throw no(`${candidateLabel(c)} has no mail, chat or address to reply to.`, "no-address");
     const { rejection, stopAt, inviteWords: _, ...rest } = c;
-    return { ...rest, refused: without(c.refused, "reject", "invite"), ...(rejection?.outbox && { rejection }), ...stopFor(rejection, stopAt), inviteAsked: { at: new Date().toISOString(), to, ...(subject?.trim() && { subject: subject.trim() }), text, ...(standard && { standard }) } };
+    return { ...rest, refused: without(c.refused, "reject", "invite"), ...(rejection?.outbox && { rejection }), ...stopFor({ rejection: rejection?.outbox ? rejection : undefined }, stopAt), inviteAsked: { at: new Date().toISOString(), to, ...(subject?.trim() && { subject: subject.trim() }), text, ...(standard && { standard }) } };
   }
 
   /** A yes: to the first call, after screening, or to the second, after the first. `words`: the person's own; without, the file's. */
@@ -515,8 +522,7 @@ export class Store {
     const no = past || !off(rejection) ? rejection : undefined;
     const invite = (past && interview?.outbox === outbox) || off(interview) ? undefined : interview;
     const asked = outbox ? inviteAsked : undefined;
-    // The stop stands while something is left that it was for.
-    const stop = outbox && ((asked && stopAt && asked.at < stopAt && { stopAt }) || { ...stopFor(no, stopAt), ...stopFor(invite, stopAt) });
+    const stop = outbox && stopFor({ rejection: no, interview: invite, inviteAsked: asked }, stopAt);
     return this.#save({ ...c, ...(no && { rejection: no }), ...(invite && { interview: invite }), ...stop, ...(outbox ? asked && { inviteAsked: asked } : keepWords(inviteAsked)) });
   }
 
