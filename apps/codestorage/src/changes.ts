@@ -394,6 +394,7 @@ export async function commit(at: string, typed?: { name: HTMLInputElement; email
   }
   // As it is at the press: what is typed from here on is for the next one.
   const said = message;
+  const by = own.who();
   const words = (sent = new SentWords(oneLine(said)));
   committing = true;
   say(`Committing ${plural(changes.size, "change")}…`, 0);
@@ -423,7 +424,8 @@ export async function commit(at: string, typed?: { name: HTMLInputElement; email
       return void (await render());
     }
     const oid = skip ? undefined : await repo.commit({ branch: at, message: said, author, changes: staged, expect: tip ?? null });
-    own.keep(AUTHOR_KEY, author);
+    // Only for who pressed it: somebody else may be there by now.
+    if (own.who() === by) own.keep(AUTHOR_KEY, author);
     setEditingAuthor(false);
     // What was staged or written meanwhile, here or in another window, isn't in it.
     changes = new Map([...changes].filter(([p, data]) => !staged.has(p) || !same(staged.get(p), data)));
