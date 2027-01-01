@@ -37,7 +37,8 @@ type Replay = { run: (commands: Send) => Promise<Step | undefined>; select?: Ran
 function replaying(step: Step, back: boolean, sheet: Sheet): Replay | { problem: string } {
   if (step.kind === "width") {
     if ((sheet.widths[step.column] ?? DEFAULT_WIDTH) !== (back ? step.after : step.before)) return { problem: `That column was resized since, so there's nothing of yours to ${back ? "undo" : "redo"} there.` };
-    return { run: (commands) => commands.setWidth(step.column, back ? step.before : step.after).then(() => step) };
+    const [from, to] = back ? [step.after, step.before] : [step.before, step.after];
+    return { run: (commands) => commands.setWidth(step.column, to, from).then(() => step) };
   }
   const seen = sheet.moves.n;
   if (step.kind === "cells") {
