@@ -1490,9 +1490,9 @@ function Sheet({ worker }: { worker: LiveWorker }) {
         onKeyDown={onGridKey}
         onPointerDown={onPointerDown}
         onMouseDown={(e) => {
-          // A tap that puts a reference in the formula leaves the focus there, so the keyboard stays. (A mouse's: onPointerDown.)
+          // While a reference fits in the formula, the focus stays there: a tap keeps the keyboard, and a right-click doesn't save it unfinished.
           const edit = editingRef.current;
-          if (pointer.current !== "mouse" && edit && cellAt(e.target) && referenceSpot(edit)) e.preventDefault();
+          if (edit && (cellAt(e.target) || headerAt(e.target)) && referenceSpot(edit)) e.preventDefault();
         }}
         onPointerOver={(e) => {
           const p = dragging.current || pointingDrag.current ? cellAt(e.target) : undefined;
