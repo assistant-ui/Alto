@@ -105,6 +105,27 @@ function joined(last: UndoOp[], inverse: UndoOp[], id: string, was: TextNode, no
 const SAME = 1e-6;
 const same = (a: unknown, b: unknown) => Object.is(a, b) || (typeof a === "number" && typeof b === "number" && Math.abs(a - b) < SAME);
 
+const equal = (a: unknown, b: unknown): boolean =>
+  same(a, b) ||
+  (typeof a === "object" && typeof b === "object" && !!a && !!b && Object.keys(a).length === Object.keys(b).length && Object.entries(a).every(([key, value]) => key in b && equal(value, (b as Record<string, unknown>)[key])));
+
+/** Whether `after` shows what `before` did: the same layers, looking and stacked as they were, whatever their index keys are now. */
+export function showsSame(before: Doc, after: Doc): boolean {
+  const nodes = Object.values(after.nodes);
+  if (nodes.length !== Object.keys(before.nodes).length) return false;
+  const restacked = new Set<string | null>();
+  for (const now of nodes) {
+    const was = before.nodes[now.id];
+    if (was === now) continue;
+    if (!was || !equal({ ...was, index: now.index }, now)) return false;
+    if (was.index !== now.index) restacked.add(now.parentId);
+  }
+  return [...restacked].every((parent) => {
+    const order = childrenOf(after, parent);
+    return childrenOf(before, parent).every((n, i) => n.id === order[i]!.id);
+  });
+}
+
 /** Whether the last step is the words of the text layer `id`. */
 export const wroteLast = (history: History, id: string) => !!history.undo.at(-1)?.ops.some(writes(id));
 

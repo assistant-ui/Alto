@@ -4,7 +4,7 @@ import type { Matrix } from "../../shared/model/geometry";
 import { treeError } from "../../shared/model/serialize";
 import { transact } from "../../shared/model/transact";
 import type { Doc, Op, PathPoint, Rect, SceneNode, TextNode, Vec, Viewport } from "../../shared/model/types";
-import { emptyHistory, keepingPlace, record, recordText, redo, settled, undo, wroteLast, type History } from "../model/history";
+import { emptyHistory, keepingPlace, record, recordText, redo, settled, showsSame, undo, wroteLast, type History } from "../model/history";
 import type { Guide } from "../model/snapping";
 
 export const VIEW_ONLY = "You can view this design. Only its owner and editors can change it.";
@@ -154,7 +154,9 @@ export class Editor {
       this.set({ ...cleared, notice: "That change wasn't made: it would leave a layer without its frame." });
       return;
     }
-    if (result.ops.length === 0) {
+    // A layer let go where it was stacks and looks as before: no step for Undo, and nothing for the file. Only sets on
+    // layers still here: any other batch can do something to the file although it does nothing to this copy.
+    if (result.ops.length === 0 || (ops.every((op) => op.type === "set" && this.state.doc.nodes[op.id]) && showsSame(this.state.doc, result.doc))) {
       this.set({ ...cleared, selection: existing(this.state.doc, selection) });
       return;
     }
