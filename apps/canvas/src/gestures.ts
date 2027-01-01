@@ -271,16 +271,18 @@ export function useBoardGestures({
       // A press on what is picked picks it again.
       if (target.closest("[data-handle], [data-id]")) setSel([...sel]);
       if (handle && one) {
+        // A locked one among them stays as it is.
+        const loose = picked.filter((i) => !i.lock);
         if (handle === "rotate") {
           const center = middle(union(boxes(picked, shown)));
-          return begin({ kind: "rotate", origin: picked, center, angle: (Math.atan2(p.y - center.y, p.x - center.x) * 180) / Math.PI });
+          return begin({ kind: "rotate", origin: loose, center, angle: (Math.atan2(p.y - center.y, p.x - center.x) * 180) / Math.PI });
         }
         if (one.kind === "line" && picked.length === 1) {
           const { a, b } = endsOf(one, shown);
           return begin({ kind: "end", line: one, which: handle as "a" | "b", fixed: handle === "a" ? b : a });
         }
         if (picked.length === 1 && one.kind !== "line") return begin({ kind: "resize", handle, item: one });
-        return begin({ kind: "scale", handle, origin: picked, box: union(boxes(picked, shown)) });
+        return begin({ kind: "scale", handle, origin: loose, box: union(boxes(picked, shown)) });
       }
       const id = target.closest<HTMLElement>("[data-id]")?.dataset.id;
       const item = id ? real.get(id) : undefined;
