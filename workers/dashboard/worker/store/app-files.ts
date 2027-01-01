@@ -1,6 +1,7 @@
 import { normalize, STORE_PAGE } from "../../store";
 import { parseLiveWorkerId } from "../../../../packages/protocol/src/live-workers";
 import { isLandingPage } from "../../members-only";
+import { NEW_TAB_ID } from "../../src/shell/tabs/tab-ids";
 import { PAGE_NAMES } from "../../../../packages/protocol/src/shell-pages";
 import { NEW_HOST, newDid, oldDocument, servedOnNew } from "../../app-moves";
 import { appFileAt, mayListNone, uploadsFeed, type Upload } from "../../store-uploads";
@@ -10,7 +11,7 @@ import { HttpRangeSource, RangeBundle, readHead } from "../../../../packages/app
 import { parseResourcePath } from "../../../cloud/identity/oauth/oauth";
 import type { Env } from "../env";
 import { isPageLoad } from "../request";
-import { NOT_FOUND } from "../answers";
+import { NOT_FOUND, notFound } from "../answers";
 import { loadShellHtml } from "../page/shell-html";
 import { squeezedFile } from "../built";
 
@@ -29,7 +30,7 @@ const APP_TAB_SPA_ROUTE = /^\/apps\/(?:start-)?[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{
 /** Whether the address is one of the shell's pages under /apps: Apps' own, a tab's (an open file's, a start page's, a new tab's), or a file's on a host by its id (app-route.tsx). */
 function isAppsPage(pathname: string): boolean {
   const at = normalize(pathname);
-  if (/^\/apps(?:\/new-tab)?\/?$/.test(at) || STORE_PAGE.test(at) || APP_TAB_SPA_ROUTE.test(at)) return true;
+  if (["/apps", `/apps/${NEW_TAB_ID}`].includes(at.replace(/\/$/, "")) || STORE_PAGE.test(at) || APP_TAB_SPA_ROUTE.test(at)) return true;
   try {
     return !!parseLiveWorkerId(decodeURIComponent(/^\/apps\/([^/]+)/i.exec(pathname)?.[1] ?? ""));
   } catch {
@@ -51,7 +52,7 @@ export async function appFile(request: Request, env: Env): Promise<Response> {
   const page = res.status === 200 && (res.headers.get("Content-Type") ?? "").startsWith("text/html");
   const at = normalize(pathname);
   if (!page || !/^\/(?:apps|mint)\//.test(at) || isAppsPage(pathname)) return res;
-  return isPageLoad(request) && /^\/apps\/[^/.]+\/?$/.test(at) ? new Response(res.body, { status: 404, headers: res.headers }) : NOT_FOUND();
+  return isPageLoad(request) && /^\/apps\/[^/.]+\/?$/.test(at) ? notFound(res, true) : NOT_FOUND();
 }
 
 async function fileAt(request: Request, env: Env): Promise<Response> {
