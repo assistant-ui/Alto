@@ -104,7 +104,8 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/setup
       # The CLI's package is a command: it exports nothing.
-      - if: matrix.package != 'cli'
+      # Names that wait for a yes stop a new version only.
+      - if: matrix.package != 'cli' && needs.check.outputs[matrix.package] != ''
         run: node scripts/check-exports.mjs --publish=${{ matrix.dir }}
       - run: pnpm ${{ matrix.build }}
       - if: matrix.package != 'cli'
