@@ -124,6 +124,9 @@ export interface Run {
   stopping?: true;
 }
 
+/** The run whose files a run started from: a convert run's, or a build run's base run; none for any other. */
+export const seedOf = (run: Run): number | undefined => run.from ?? (run.base && "run" in run.base ? run.base.run : undefined);
+
 /**
  * One piece of the agent's output: what it said, a tool it called (its name, then its main argument), what the tool
  * answered, or the runner's own note. A call and its result share `call`, the agent's id for the call; a result the

@@ -13,13 +13,10 @@
 //   - a craft run starts from an empty repository too, and Run again's base is the last craft run of the same request
 //     and target, never a build run of the same words.
 import { lineCounter } from "alto-ui/diff-counts";
-import { LIMITS, type File, type Run } from "../shared/runs";
+import { LIMITS, seedOf, type File, type Run } from "../shared/runs";
 
 /** The snapshot a run is compared with: another run's files, or the empty repository every build run starts from. */
 export type Base = number | "empty";
-
-/** The run whose files a run started from: a convert run's, or a build run's base run; none for any other. */
-export const seedOf = (run: Run): number | undefined => run.from ?? (run.base && "run" in run.base ? run.base.run : undefined);
 
 /**
  * A base as a key for comparing two runs' bases: a repository by its address, folder and the commit it started at (the

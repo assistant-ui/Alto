@@ -3,7 +3,7 @@ import type { Client } from "@modelcontextprotocol/client";
 import { SignedOut } from "../../../packages/cli/src/auth.ts";
 import { LOOK_WAIT_MS } from "../../../packages/cli/src/client.ts";
 import { connect, waitFor } from "../../../packages/cli/src/mcp/app.ts";
-import { LIMITS, type Commit, type Detail, type Entry, type File, type Run, type TracePart } from "../shared/runs.ts";
+import { LIMITS, seedOf, type Commit, type Detail, type Entry, type File, type Run, type TracePart } from "../shared/runs.ts";
 import { BATCH_BYTES, KIT_MOUNT, live, runDir, say, script, sleep, type TraceRead, type Traced } from "./docker.ts";
 import { ensureKit } from "./kit.ts";
 import pkg from "./package.json" with { type: "json" };
@@ -321,8 +321,9 @@ async function inBatches<T>(items: readonly T[], send: (batch: T[]) => Promise<u
  * run and its commits, its output, its files, its trace and its app's bundle (`appOf`), then end. Oldest first, so a
  * convert run's source is there before it. Queued and running runs stay behind, and craft runs: a copy carries none of
  * their steps, cards, checks or pictures. A run `to` has partly (a copy that stopped: still copying) is copied again
- * from the start. Run ids are kept, so a run whose id `to` has for another run (another file's history), or a run that
- * started from one's files (a convert run, or a run with a base run), isn't copied: `conflicts`. How a file's runs move to a file on another host
+ * from the start. Run ids are kept, so a run whose id `to` has for another run (another file's history) isn't copied,
+ * nor is a run that started from the files of one that isn't (`seedOf`): `conflicts`. One `to` has already stays as it
+ * is, and runs that started from it are copied. How a file's runs move to a file on another host
  * (`bakeoff-runner copy`).
  */
 export async function copyRuns(
@@ -346,13 +347,13 @@ export async function copyRuns(
       tell(`Run ${listed.id}: not copied, ${listed.id} there is another run.`);
       continue;
     }
-    const source = listed.from ?? (listed.base && "run" in listed.base ? listed.base.run : undefined);
+    if (there && !there.copying) continue;
+    const source = seedOf(listed);
     if (source !== undefined && conflicts.includes(source)) {
       conflicts.push(listed.id);
       tell(`Run ${listed.id}: not copied, its source run ${source} wasn't.`);
       continue;
     }
-    if (there && !there.copying) continue;
     if (listed.craft) {
       crafts.push(listed.id);
       continue;
