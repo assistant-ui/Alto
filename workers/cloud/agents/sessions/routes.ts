@@ -315,7 +315,7 @@ export async function agentsRoute(request: Request, path: string, user: string, 
     if (!ended) return fail("no-session", "No such session.", 404);
     return json({ ended: true });
   }
-  // What a person sends an agent, signed: its computer takes nothing else (agentbase.ts Hello.signs).
+  // What a person sends an agent, signed: its computer takes nothing else (agentbase.ts, a hello's `signs`).
   if (rest === "/commands") {
     if (cli) return browserOnly();
     const placed = await exports.AgentTrace.getByName(id).placement(user);

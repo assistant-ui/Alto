@@ -208,15 +208,6 @@ export class Directory extends DurableObject<Env> {
   sameOrg(a: string, b: string): boolean {
     return this.#dir.sameOrg(a, b);
   }
-  /** The next people for the cleanup of ended sessions (sweepSessions), by id; none once it went over everyone. */
-  sweep(limit: number): string[] | null {
-    const at = this.ctx.storage.kv.get<string | null>("sessions-swept");
-    return at === null ? null : this.#dir.people(at ?? "", limit);
-  }
-  /** It is done up to this person, or, with null, over everyone. */
-  swept(last: string | null): void {
-    this.ctx.storage.kv.put("sessions-swept", last);
-  }
   /** The handles of those of `users` who have one: the Share sheet shows each person's. */
   handlesOf(users: string[]): Record<string, string> {
     const out: Record<string, string> = {};

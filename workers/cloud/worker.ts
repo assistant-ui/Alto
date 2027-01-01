@@ -13,7 +13,6 @@ import type { CloudExports } from "./platform/rpc";
 export { OAuthClients } from "./identity/oauth/clients";
 // One quota per client IP and kind. Each live file has its own object, with the link as its key.
 export { FileQuota, LiveFile } from "./files/live/livefile";
-import { liveSessions } from "./agents/sessions/agentbase";
 // One queue per webhook relay for deliveries waiting for a personal host.
 export { HookRelay } from "./agents/relay/relay";
 export { SignInRenewals } from "./integrations/renewals";
@@ -50,31 +49,6 @@ export { DidMoves } from "./identity/did/did-moves";
 export { RecoveryLog } from "./identity/recovery/recovery-log";
 export { RestoreEntry } from "./identity/recovery/restore";
 
-/** People whose ended sessions one run of sweepSessions looks for. */
-const SWEEP_PEOPLE = 25;
-/**
- * Once over everyone, SWEEP_PEOPLE an hour: the agent sessions that ended before ending moved them to Trash (Dec 24,
- * 2026) go there, for 30 days from then, instead of waiting for their person to open the Agents page. It deletes none.
- * Remove it, and Directory sweep and swept, on Jan 12, 2027.
- */
-async function sweepSessions(exports: CloudExports): Promise<void> {
-  const dir = exports.Directory.getByName("all");
-  const people = await dir.sweep(SWEEP_PEOPLE);
-  if (!people) return;
-  let failed = 0;
-  for (const user of people) {
-    try {
-      const { sessions, unread } = await liveSessions(exports, user);
-      if (unread.length || sessions.some((s) => "unread" in s)) failed++;
-    } catch {
-      // The next person still gets their turn; what is left of this one's goes when their list is read.
-      failed++;
-    }
-  }
-  await dir.swept(people.at(-1) ?? null);
-  log(failed ? "session-sweep-failed" : "retention", { what: "agent-sessions", people: people.length, ...(failed ? { failed } : {}) });
-}
-
 /** Everyone's storage once an hour (person-storage.ts): a line, an error line when it grew fast, and a first count of whoever has none. */
 async function storageHour(exports: CloudExports): Promise<void> {
   const dir = exports.Directory.getByName("all");
@@ -105,7 +79,6 @@ export default {
     const r = await ctx.exports.OAuthClients.getByName("dcr").sweep();
     log("retention", { what: "oauth-registrations", ...r });
     await ctx.exports.Directory.getByName("all").discordSweep();
-    await sweepSessions(ctx.exports);
     await storageHour(ctx.exports);
     log("retention", { what: "closings", ...(await ctx.exports.Directory.getByName("all").closingsForget()) });
     // Last: a Directory from before it, for minutes after a deploy, throws, and the rest is done by then.

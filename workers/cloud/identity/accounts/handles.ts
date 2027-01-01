@@ -144,11 +144,6 @@ export class Directory {
     };
   }
 
-  /** Everyone with a handle, by id, past `after`. */
-  people(after: string, limit: number): string[] {
-    return this.sql.exec(`SELECT user FROM handles WHERE user > ? ORDER BY user LIMIT ?`, after, limit).toArray().map((r) => r.user as string);
-  }
-
   /** Whose latest sign-in named this email (any case), confirmed; null for none, or for more than one. */
   userByEmail(email: string): string | null {
     const r = this.sql.exec(`SELECT user FROM membership WHERE lower(email) = lower(?) AND verified = 1 LIMIT 2`, email.trim()).toArray();
