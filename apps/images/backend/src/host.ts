@@ -127,13 +127,32 @@ const ImagesHost = resource((file: ImagesFile) => {
     edits.open(of);
     return state;
   };
-  /** Its list in the state, with this one in place of the one with its id, or after the others. */
-  const put = <T extends { id: string }>(list: T[], thing: T): T[] => (list.some((one) => one.id === thing.id) ? list.map((one) => (one.id === thing.id ? thing : one)) : [...list, thing]);
+  /** A thread's notes, with this one in place of the one with its id. */
+  const put = (notes: Note[], note: Note): Note[] => notes.map((one) => (one.id === note.id ? note : one));
+  /**
+   * The state has the file's list again after the ones with these ids changed. Only they go to the pages, not with each new
+   * stroke the hundreds there are. Of a version that isn't shown the state has none.
+   */
+  const follow = (on: Omit<State, "here">, list: "strokes" | "marks" | "threads", changed: string[]) => {
+    if (on !== state) return;
+    const now = edits.all(list);
+    if (changed.length >= now.length) return void ctl.apply([{ op: "replace", path: [list], value: now }]);
+    const ids = new Set(changed);
+    const were = ctl.snapshot()[list].map((one) => one.id);
+    const stay = new Set(now.map((one) => one.id));
+    const gone = were.flatMap((id, i) => (stay.has(id) ? [] : [i])).reverse();
+    const there = new Set(were);
+    ctl.apply([
+      ...gone.map((i) => ({ op: "remove" as const, path: [list, i] })),
+      // In the file's order: one that was taken off comes back where it was.
+      ...now.flatMap((value, i) => (ids.has(value.id) ? [{ op: there.has(value.id) ? ("replace" as const) : ("add" as const), path: [list, i], value }] : [])),
+    ]);
+  };
   const threadOf = (id: unknown): Thread => onto(edits.whose(id)).threads.find((one) => one.id === id) ?? reject("This comment was deleted.", "not-found");
   const noteOf = (thread: Thread, id: unknown): Note => thread.notes.find((one) => one.id === id) ?? reject("This comment was deleted.", "not-found");
   const setThread = (thread: Thread, on = onto(edits.whose(thread.id))) => {
     edits.put("threads", thread);
-    on.threads = put(on.threads, thread);
+    follow(on, "threads", [thread.id]);
     return { thread: thread.id };
   };
   const byOf = ({ caller }: { caller: { auth?: string | null; claims: unknown } }, agent?: boolean) => {
@@ -206,7 +225,7 @@ const ImagesHost = resource((file: ImagesFile) => {
       const strokes = (Array.isArray(sent) ? sent : []).map(strokeOf);
       if (on.strokes.length + strokes.length > MOST.strokes) reject(`A picture has at most ${MOST.strokes} strokes. Undo some first.`, "full");
       for (const stroke of strokes) edits.put("strokes", stroke);
-      on.strokes = edits.all("strokes");
+      follow(on, "strokes", strokes.map(({ id }) => id));
       events.emit("changed", { what: "touches" }, this.caller);
       return { done: true as const };
     },
@@ -214,7 +233,7 @@ const ImagesHost = resource((file: ImagesFile) => {
       mayWrite(this, "change the picture");
       const on = onto(of);
       edits.take("strokes", idsOf(ids));
-      on.strokes = edits.all("strokes");
+      follow(on, "strokes", ids);
       events.emit("changed", { what: "touches" }, this.caller);
       return { done: true as const };
     },
@@ -224,7 +243,7 @@ const ImagesHost = resource((file: ImagesFile) => {
       const marks = (Array.isArray(sent) ? sent : []).map(markOf);
       if (on.marks.length + marks.length > MOST.marks) reject(`A picture has at most ${MOST.marks} marks. Remove some first.`, "full");
       for (const mark of marks) edits.put("marks", mark);
-      on.marks = edits.all("marks");
+      follow(on, "marks", marks.map(({ id }) => id));
       events.emit("changed", { what: "marks" }, this.caller);
       return { done: true as const };
     },
@@ -232,7 +251,7 @@ const ImagesHost = resource((file: ImagesFile) => {
       mayWrite(this, "draw on the picture");
       const on = onto(of);
       edits.take("marks", idsOf(ids));
-      on.marks = edits.all("marks");
+      follow(on, "marks", ids);
       events.emit("changed", { what: "marks" }, this.caller);
       return { done: true as const };
     },
@@ -276,7 +295,7 @@ const ImagesHost = resource((file: ImagesFile) => {
       if (to.notes[0]!.id !== id) return setThread({ ...to, notes: to.notes.filter((one) => one.id !== id) });
       if (leftOf(to.notes, saw).length) reject("Someone answered since, so it stays.", "changed");
       edits.take("threads", [thread]);
-      on.threads = on.threads.filter((one) => one.id !== thread);
+      follow(on, "threads", [thread]);
       return { thread };
     },
     resolve(thread: string, resolved: boolean) {
