@@ -75,6 +75,14 @@ export interface InFile {
   undone?: boolean;
   call(tool: string, input: unknown, how: { signal: AbortSignal }): Promise<unknown>;
 }
+/** A picture in what a tool of a file answers, and the rest of that. */
+function pictured(answer: unknown): { mediaType: string; data: string; rest: Record<string, unknown> } | undefined {
+  const { picture, ...rest } = (answer && typeof answer === "object" ? answer : {}) as Record<string, unknown>;
+  const [, mediaType, data] = (typeof picture === "string" && /^data:(image\/(?:png|jpeg|webp|gif));base64,([A-Za-z0-9+/]+=*)$/.exec(picture)) || [];
+  return mediaType && data ? { mediaType, data, rest } : undefined;
+}
+/** In its place in the step that is kept. */
+const PICTURE_GONE = "[You saw the picture then. It isn't kept here: to see it as it is now, look again.]";
 /** Before the name of each of its tools, so that none passes for one of Chat's own. */
 const IN_FILE = "file_";
 /** The name a step has in its file, where it is one of those. */
@@ -151,6 +159,10 @@ function allTools(work: Work, file: InFile | undefined, chat: string, turn: stri
     description,
     inputSchema,
     execute: (input: unknown) => ((worked = true), file!.call(name, input, { signal })),
+    toModel: (answer: unknown) => {
+      const seen = pictured(answer);
+      return seen && { type: "content", value: [{ type: "file", mediaType: seen.mediaType, data: { type: "data", data: seen.data } }, { type: "text", text: JSON.stringify(seen.rest) }] };
+    },
   }));
   return [...own, ...theirs];
 }
@@ -408,8 +420,10 @@ export async function answer({ chat, turn, id, messages, model, work, front, fil
         say();
       }
     },
-    onTool: ({ name, input, output, error }) => {
+    onTool: ({ name, input, output: whole, error }) => {
       doing = undefined;
+      const seen = inFileName(name) !== undefined ? pictured(whole) : undefined;
+      const output = seen ? { ...seen.rest, picture: PICTURE_GONE } : whole;
       const kept = error === undefined ? cutOutput(output) : undefined;
       const there = file && inFileName(name) !== undefined ? { of: file.names, ...(file.key && { key: file.key }) } : undefined;
       if (there && typeof kept === "string" && isCut(kept)) {

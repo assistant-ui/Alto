@@ -39,6 +39,8 @@ Versions below 0.0.1 (0.0.50 and down) were published as `@assistant-ui/appos`, 
 - `alto.experimental.assistant` (experimental: it may change or go at any time): a tool may say with `loses(input, { turn })`
   what a call takes away of what people wrote. Alto shows the person that and asks before the call runs. `turn` is the same
   for all calls of one answer, to add up many small losses. `execute` gets it too.
+- `alto.experimental.assistant.offer` (experimental): a tool may answer with a `picture`, the `data:` address of a PNG, JPEG, WebP or
+  GIF, which the model looks at. It counts towards the 240,000 characters of an answer, and the conversation doesn't keep it.
 - `alto.experimental.assistant.offer` (experimental) takes `selected` and `undone`: that something is selected on the page, and
   that the person took back something the assistant changed. The assistant then reads again before it answers.
 - When a file opens or closes beside an app, the step the app is on keeps the app's `history.state`. Before, that step

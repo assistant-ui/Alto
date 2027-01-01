@@ -11,6 +11,8 @@ export interface LoopTool {
   description?: string;
   inputSchema: unknown;
   execute: (input: never) => unknown;
+  /** What it answered as the model gets it (an AI SDK tool result's output), where that isn't its text or its JSON. */
+  toModel?: (answer: unknown) => { type: string; value: unknown } | undefined;
 }
 
 /** A tool call: its output, or why it failed. One cut off before its input was complete failed without running: its input here is {}. */
@@ -149,16 +151,18 @@ export async function runToolLoop(o: LoopOptions): Promise<void> {
       let output: { type: string; value: unknown };
       if (signal.aborted) output = { type: "error-text", value: NOT_RUN };
       else {
+        let answer: unknown;
         try {
           const tool = tools.find((t) => t.name === c.toolName);
           if (!tool) throw new Error(`There is no tool named ${c.toolName}.`);
           if (cut.has(c.toolCallId)) throw new Error("This call was cut off before its input was complete, so it didn't run. Send it again with less in it.");
           const value = await tool.execute(c.input as never);
-          output = typeof value === "string" ? { type: "text", value } : { type: "json", value: value === undefined ? null : JSON.parse(JSON.stringify(value)) };
+          answer = value === undefined ? null : JSON.parse(JSON.stringify(value));
+          output = tool.toModel?.(answer) ?? { type: typeof answer === "string" ? "text" : "json", value: answer };
         } catch (e) {
           output = { type: "error-text", value: e instanceof Error ? e.message : String(e) };
         }
-        const done: LoopCall = { name: c.toolName, input: c.input, ...(output.type === "error-text" ? { error: String(output.value) } : { output: output.value }) };
+        const done: LoopCall = { name: c.toolName, input: c.input, ...(output.type === "error-text" ? { error: String(output.value) } : { output: answer }) };
         ran.push(done);
         o.onTool?.(done);
       }
