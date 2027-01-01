@@ -116,8 +116,8 @@ export function channelIdentity(env: NodeJS.ProcessEnv = process.env): Identity 
 function channelLanes(env: NodeJS.ProcessEnv = process.env): Lanes {
   const identity = channelIdentity(env);
   if (!identity?.agent) return { boards: [] };
-  const triage = triageClient(identity);
-  return { boards: attached(identity), ...(triage && { triage }) };
+  const triage = triageClient("quiet", identity);
+  return { boards: attached("quiet", identity), ...(triage && { triage }) };
 }
 
 /** The reply tool: on a task's conversation, or in the owner's session thread. Answers the line it says. */
@@ -130,11 +130,11 @@ export async function reply(args: Record<string, unknown>, identity: Identity): 
   if (session) {
     const entry = personalTriage();
     if (!entry) throw new Error("No workspace of yours is attached here, so no session to answer in.");
-    const r = await new WorkspaceClient(entry, identity).sessionCommand("session.say", { text, session });
+    const r = await new WorkspaceClient(entry, "quiet", identity).sessionCommand("session.say", { text, session });
     return `Said in the session ${session}${r.message ? ` (${r.message.id})` : ""}.`;
   }
   if (isTriage(task!)) throw new Error("Triage is no task's: place the message on a task first (the event's next says how), then reply on that task.");
-  const board = boardFor({ key: task! }, identity);
+  const board = boardFor("quiet", { key: task! }, identity);
   const replyTo = typeof args.reply_to === "string" && args.reply_to.trim() ? args.reply_to.trim() : undefined;
   const { value } = await board.client.command<Message>("message.post", { task, text, ...(replyTo && { replyTo }) });
   // Posted here (AUI-465): an agent on this machine reading it later knows it came from a CLI here, not the inbox.
@@ -169,7 +169,7 @@ function relayOf(options: { identity: () => Identity | undefined; lastTask: () =
         options.log({ kind: "relay.skip", request: params.request_id, why: "no task" });
         return;
       }
-      const board = boardFor({ key }, identity);
+      const board = boardFor("quiet", { key }, identity);
       const of = `cc_${params.request_id}`;
       const summary = clip(`Let Claude Code run ${params.tool_name}: ${params.description}`, 200);
       const detail = params.input_preview ? clip(params.input_preview, 2000) : undefined;

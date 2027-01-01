@@ -100,10 +100,13 @@ const signInFirst = (url: string) =>
     ? `Not signed in to Harvest at ${hostOf(url)}. Run: harvest login ${shellWord(url)}`
     : `Not signed in to Harvest at ${hostOf(url)}. Ask your owner to run this at their own terminal: harvest login ${shellWord(url)}`;
 
+/** A Harvest that restarts is asked again for a while, and the command says so. */
+const WAIT = { ms: 15_000, say: (line: string) => void process.stderr.write(`${line}\n`) };
+
 /** A connected client of the file's MCP server; signed out: what to run. */
 async function open(file: McpFile): Promise<Client> {
   try {
-    return await connect(file, CALLER);
+    return await connect(file, CALLER, WAIT);
   } catch (error) {
     if (error instanceof SignedOut) die(signInFirst(file.url));
     die(`Couldn't reach Harvest: ${error instanceof Error ? error.message : String(error)}`);
@@ -277,7 +280,7 @@ async function login(raw: string) {
   // are named the same) never takes them.
   if (!HARVEST_APPS.includes(found.app)) die(`That link isn't a Harvest file: it's a ${commandOf(found.app) ?? found.app.slice(0, 200)} file.`, 2);
   const file = asFile(found.url);
-  const client = await signingIn(signInAt(found.url), () => connect(file, CALLER)).catch((error: unknown) => die(`Couldn't reach Harvest: ${error instanceof Error ? error.message : String(error)}`));
+  const client = await signingIn(signInAt(found.url), () => connect(file, CALLER, WAIT)).catch((error: unknown) => die(`Couldn't reach Harvest: ${error instanceof Error ? error.message : String(error)}`));
   try {
     const { tools } = await client.listTools();
     const missing = ["post", "list", "mark"].filter((name) => !tools.some((t) => t.name === name));

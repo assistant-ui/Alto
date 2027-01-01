@@ -63,7 +63,7 @@ import { readFileSync } from "node:fs";
 import { basename } from "node:path";
 import { HOLDS, holdText, inboxOf, stoppedWith } from "./agent-inbox.ts";
 import { flag, type Args } from "./args.ts";
-import { attached, type Attached } from "./boards.ts";
+import { anyAttached, attached, type Attached } from "./boards.ts";
 import { BoardClient, Refused, retryWritesUntil, servedOf } from "./client.ts";
 import { antigravityHearing, antigravityOutput, boardHookOf, type AgyHookInput } from "./antigravity.ts";
 import { agentMeta, agentTranscript, waitingOn } from "./background.ts";
@@ -280,12 +280,12 @@ export async function hook(event: string, input: HookInput, options: HookOptions
   if (!session) return { code: 0 };
   let state = sessionState(session);
   let agent = state?.agent ?? session;
-  let boards = attached({ agent, session });
+  let boards = attached("quiet", { agent, session });
   /** After a late registration: the session's agent as it is now. */
   const reread = () => {
     state = sessionState(session);
     agent = state?.agent ?? session;
-    boards = attached({ agent, session });
+    boards = attached("quiet", { agent, session });
   };
 
   // After its goodbye (`alto inbox leave`, AUI-447) a session is quiet: no beats, runs or late registrations, nothing it is
@@ -445,7 +445,7 @@ export async function hook(event: string, input: HookInput, options: HookOptions
       // A session that hears the inbox only as its turns end (the Codex plugin) is handed its news here, read as this
       // session's own agent; its positions move once the news is on its way (moves).
       const moves: (() => void)[] = [];
-      const news = state.wake === "mcp" && !streamAlive([agent, session]) ? await newEvents(boards, { waitMs: 0, triage: triageClient({ agent, session }), later: moves }).then((news) => news.events, () => []) : [];
+      const news = state.wake === "mcp" && !streamAlive([agent, session]) ? await newEvents(boards, { waitMs: 0, triage: triageClient("quiet", { agent, session }), later: moves }).then((news) => news.events, () => []) : [];
       // Each outcome's line is this CLI's own (AUI-465): an inbox serves only the lead over them, never a line's words, so
       // no inbox can leave the mark out or say "do it".
       const open: string[] = [];
@@ -532,7 +532,7 @@ export async function registerOn(client: BoardClient, args: { harness: Harness; 
  * first registration reads the lane from here on; a resume keeps its place.
  */
 export async function registerAt(board: Attached, id: string, session: string | undefined, args: Parameters<typeof registerOn>[1]): Promise<Attached> {
-  const client = new BoardClient(board.entry, { agent: id, session });
+  const client = new BoardClient(board.entry, "quiet", { agent: id, session });
   await registerOn(client, args);
   const mine = { ...board, client };
   if (position(board.prefix, id) === undefined) await newEvents([mine], { waitMs: 0 });
@@ -544,7 +544,7 @@ export async function registerAt(board: Attached, id: string, session: string | 
  * (`prompts`), what its session reads there (GET prompts): the inbox's `hook.register` tool where it is called, one call.
  */
 export async function registerWith(board: Attached, id: string, session: string | undefined, args: Parameters<typeof registerOn>[1], prompts?: { wake?: string; cwd?: string }): Promise<{ board: Attached; agent: Agent; served?: Served }> {
-  const client = new BoardClient(board.entry, { agent: id, session });
+  const client = new BoardClient(board.entry, "quiet", { agent: id, session });
   const mine = { ...board, client };
   let placed = false;
   const otherwise = async () => {
@@ -590,7 +590,7 @@ export async function register(session: string, state: SessionState | undefined,
   const hooks = registered.find((r) => r.served)?.served?.hooks;
   // Its owner's workspace too (their session): a first registration reads that lane from here on, so
   // what they write before its first look (alto inbox stream, inbox events, the Stop hook) still reaches it.
-  const triage = triageClient({ agent: id, session });
+  const triage = triageClient("quiet", { agent: id, session });
   if (triage && position(TRIAGE_LANE, id) === undefined) await newEvents([], { waitMs: 0, triage });
   const tried = [...new Set([...(state?.boards ?? []), ...boards.map((b) => b.prefix)])];
   // Registered again after a goodbye (`alto inbox leave`, then a resume): here again (no leftAt). Its `alto inbox agent`, for its goodbye.
@@ -614,7 +614,7 @@ export async function register(session: string, state: SessionState | undefined,
  */
 async function newLook(boards: Attached[]): Promise<Look> {
   const first = boards[0];
-  const client = first && new BoardClient(first.entry, {});
+  const client = first && new BoardClient(first.entry, "quiet", {});
   const looks = client
     ? await client
         .hook<{ agents: Pick<Agent, "name" | "icon" | "color">[] }>("hook.looks", {}, async () => {
@@ -915,7 +915,7 @@ let said = false;
 
 /** SessionStart past its budget: the fallback as its context, when inboxes are attached (none: it said nothing). */
 function outOfTime(args: Args) {
-  if (said || dormant || !attached().length) process.exit(0);
+  if (said || dormant || !anyAttached()) process.exit(0);
   said = true;
   const named = flag(args, "harness");
   if (named === "antigravity") {

@@ -401,4 +401,4 @@ export async function uploadApp(file: Pick<Bakeoff, "call">, id: number, signed:
 }
 
 /** A Bakeoff file by its CLI URL, signed in as the Alto CLI is on this machine. */
-export const fileAt = (link: string) => new Bakeoff(() => connect({ url: link, command: "bakeoff", endpoint: `${link}/mcp` }, { name: "bakeoff-runner", version: pkg.version }));
+export const fileAt = (link: string) => new Bakeoff(() => connect({ url: link, command: "bakeoff", endpoint: `${link}/mcp` }, { name: "bakeoff-runner", version: pkg.version }, { ms: 15_000, say: (line) => console.error(line) }));

@@ -17,7 +17,7 @@ import { cmd } from "./edition.ts";
 import { readdirSync } from "node:fs";
 import { join } from "node:path";
 import { attached, type Attached } from "./boards.ts";
-import { Refused, type Identity } from "./client.ts";
+import { Refused, type Identity, type OnWait } from "./client.ts";
 import { configDir, dropSessionState, sessionState, updateSessionState, type SessionState } from "./config.ts";
 import { triageClient, type TriageClient } from "./triage.ts";
 import { dropJoined, renameNamed } from "./join.ts";
@@ -33,7 +33,7 @@ const SETTLE_MS = 300;
  * Says goodbye as the identity's agent on the given inboxes (each attached one) and in its owner's workspace. Refusals and
  * inboxes that don't answer are let be (the stream's close says it anyway). Answers how many took it.
  */
-export async function goodbye(identity: Identity, reason: GoodbyeReason, boards: Attached[] = attached(identity), triage: TriageClient | null | undefined = triageClient(identity)): Promise<number> {
+export async function goodbye(identity: Identity, reason: GoodbyeReason, boards: Attached[] = attached("quiet", identity), triage: TriageClient | null | undefined = triageClient("quiet", identity)): Promise<number> {
   const agent = identity.agent;
   if (!agent) return 0;
   const quick = <T extends { retry: { budgetMs: number; sleep: (ms: number) => Promise<void> } }>(client: T) => ((client.retry = { ...client.retry, budgetMs: GOODBYE_MS }), client);
@@ -51,10 +51,10 @@ export async function goodbye(identity: Identity, reason: GoodbyeReason, boards:
  * `alto inbox leave`: the session's agent says goodbye mid-session (reason `leave`) and goes quiet: its hooks and its stream
  * do nothing more (`leftAt`) until it registers again (a resumed session's start, `alto inbox agent register`).
  */
-export async function leave(session: string | undefined, identity: Identity): Promise<{ agent: string; boards: number }> {
+export async function leave(onWait: OnWait, session: string | undefined, identity: Identity): Promise<{ agent: string; boards: number }> {
   const agent = identity.agent;
   if (!agent) throw new Error(`There is no agent here to leave: run ${cmd("leave")} inside a registered session (or with BOARD_AGENT).`);
-  const boards = attached(identity);
+  const boards = attached(onWait, identity);
   // Quiet first, so no beat of a hook or the stream after the goodbye brings it back; one already on its way lands first.
   const state = session ? sessionState(session) : undefined;
   if (session && state) {
@@ -111,10 +111,10 @@ export async function goodbyeLaunch(launch: string): Promise<string[]> {
  * sessions from now on: a session agent's state, a named agent's entry in named.json (every one of its id, or one of
  * its own). Answers the inboxes that took it.
  */
-export async function rename(session: string | undefined, identity: Identity, name: string): Promise<{ agent: string; boards: string[]; refused: string[] }> {
+export async function rename(onWait: OnWait, session: string | undefined, identity: Identity, name: string): Promise<{ agent: string; boards: string[]; refused: string[] }> {
   const agent = identity.agent;
   if (!agent) throw new Error(`There is no agent here to rename: run ${cmd("rename")} inside a registered session (or with BOARD_AGENT).`);
-  const boards = attached(identity);
+  const boards = attached(onWait, identity);
   const took: string[] = [];
   const refused: string[] = [];
   for (const board of boards) {

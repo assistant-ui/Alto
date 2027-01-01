@@ -3,7 +3,7 @@
  * (apps/inbox/src/actor/triage.ts): its events lane (its sessions' news) and its files.
  */
 import { join } from "node:path";
-import { BoardClient, agentSays, type Identity } from "./client.ts";
+import { BoardClient, agentSays, type Identity, type OnWait } from "./client.ts";
 import { configDir, readJson, writeJson, type BoardEntry } from "./config.ts";
 import type { SessionLaneEvent } from "./session.ts";
 
@@ -23,9 +23,9 @@ const triageFile = () => join(configDir(), "inbox.json");
 export const personalTriage = (): BoardEntry | undefined => readJson<{ inbox?: BoardEntry }>(triageFile(), {}).inbox;
 export const savePersonalTriage = (entry: BoardEntry | undefined) => writeJson(triageFile(), entry ? { inbox: entry } : {});
 
-export function triageClient(identity: Identity): TriageClient | undefined {
+export function triageClient(onWait: OnWait, identity: Identity): TriageClient | undefined {
   const entry = personalTriage();
-  return entry && new TriageClient(entry, identity);
+  return entry && new TriageClient(entry, onWait, identity);
 }
 
 /** The workspace's lane under this name in `alto inbox stream` (its positions too): no inbox has a task prefix of it. */

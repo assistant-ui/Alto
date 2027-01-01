@@ -11,7 +11,7 @@
 import { readFileSync } from "node:fs";
 import { Usage } from "./args.ts";
 import type { Attached } from "./boards.ts";
-import { Refused } from "./client.ts";
+import { Refused, type OnWait } from "./client.ts";
 import { TRIAGE_LANE } from "./triage.ts";
 import { placeName, placesNamed, type Linked } from "./places.ts";
 import type { WorkspaceClient } from "./workspace.ts";
@@ -48,9 +48,9 @@ export function readSecret(path: string, read: (path: string | 0) => string = (p
 const notThere = (error: unknown) => error instanceof Refused && (error.code === "not_found" || error.code === "no-message");
 
 /** Takes the secret out of the message in the inbox `wanted` names; the answer gives the counts, never the secret. */
-export async function redact(id: string, secret: string, wanted: string, workspace: WorkspaceClient | undefined, linked: Linked): Promise<Redacted> {
+export async function redact(onWait: OnWait, id: string, secret: string, wanted: string, workspace: WorkspaceClient | undefined, linked: Linked): Promise<Redacted> {
   const own: RedactPlace | undefined = workspace && { kind: "workspace", prefix: TRIAGE_LANE, client: workspace };
-  const [place] = await placesNamed(wanted, own, (b): RedactPlace => ({ kind: "board", prefix: b.prefix, client: b.client }), linked);
+  const [place] = await placesNamed(onWait, wanted, own, (b): RedactPlace => ({ kind: "board", prefix: b.prefix, client: b.client }), linked);
   const absent = (error: unknown) => {
     throw notThere(error) ? new Refused({ code: "not_found", status: 404, message: `No message ${id} in ${placeName(place!)}. Nothing was sent.` }) : error;
   };

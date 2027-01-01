@@ -27,7 +27,7 @@ import { randomUUID } from "node:crypto";
 import { realpathSync } from "node:fs";
 import { alive } from "./proc.ts";
 import { Usage } from "./args.ts";
-import { NONE, attached } from "./boards.ts";
+import { anyAttached, NONE, attached } from "./boards.ts";
 import { sessionState } from "./config.ts";
 import { connectStart } from "./connect.ts";
 import { AntigravityError, LAUNCH_PROMPT, LISTEN_COMMAND, QUOTE_TEXT, antigravityHearing, findAgy } from "./antigravity.ts";
@@ -144,7 +144,7 @@ export async function runListen(options: ListenOptions): Promise<number> {
   const exe = env.ANTIGRAVITY_AGENTAPI_EXE;
   if (!session || !exe || !env.ANTIGRAVITY_LS_ADDRESS)
     throw new Usage(`${LISTEN_COMMAND} runs inside an Antigravity conversation, as a background command its agent starts (run_command with IsDaemon: true): only there can it put messages into the conversation. Elsewhere: ${cmd("antigravity")} starts Antigravity in the inbox.`);
-  if (!attached().length) throw new Usage(NONE);
+  if (!anyAttached()) throw new Usage(NONE);
   const cwd = options.cwd ?? process.cwd();
   const say = (line: string) => options.err(`${LISTEN_COMMAND}: ${line}`);
   const queue = serial();
@@ -192,12 +192,12 @@ export async function runListen(options: ListenOptions): Promise<number> {
     });
   });
   const identity = { agent: state.agent, session };
-  const triage = triageClient(identity);
+  const triage = triageClient("quiet", identity);
   // What waits on the agent was in its start (wake "mcp" lists it), so the stream brings only what comes next.
-  const running = stream(attached(identity), { signal: stop.signal, identity, joined, ...(triage && { triage }), write: eventsInto(EVENTS_LEAD, send) }).catch((error: unknown) => {
+  const running = stream(attached("quiet", identity), { signal: stop.signal, identity, joined, ...(triage && { triage }), write: eventsInto(EVENTS_LEAD, send) }).catch((error: unknown) => {
     say(`the inbox's events stopped: ${error instanceof Error ? error.message : String(error)}`);
   });
-  options.out(`${LISTEN_COMMAND}: ${state.name} (${state.agent}) hears ${attached(identity).map((b) => b.prefix).join(", ")}; its events go into conversation ${session}.`);
+  options.out(`${LISTEN_COMMAND}: ${state.name} (${state.agent}) hears ${attached("quiet", identity).map((b) => b.prefix).join(", ")}; its events go into conversation ${session}.`);
   const why = await Promise.race([ended, running.then(() => "stopped" as const)]);
   stop.abort();
   await running;
@@ -216,7 +216,7 @@ type AntigravityOptions = Out & { headless?: boolean; extra?: string[]; env?: No
 export async function runAntigravity(options: AntigravityOptions): Promise<number> {
   // Antigravity is its own harness: a Claude Code or Codex session this was started from is not its conversation.
   const env = withoutOtherSessions(options.env ?? process.env, "ANTIGRAVITY_CONVERSATION_ID");
-  if (!attached().length) throw new Usage(NONE);
+  if (!anyAttached()) throw new Usage(NONE);
   let bin: string;
   try {
     bin = findAgy(env);

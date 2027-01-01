@@ -1,6 +1,6 @@
 /** The inboxes attached on this machine and a client for each. A key's prefix picks its inbox. */
 import { cmd } from "./edition.ts";
-import { BoardClient, type Identity } from "./client.ts";
+import { BoardClient, type Identity, type OnWait } from "./client.ts";
 import { boards, type BoardEntry } from "./config.ts";
 import { Usage } from "./args.ts";
 import { identityOf } from "./identity.ts";
@@ -19,8 +19,11 @@ const plainUrl = (url: string) => url.replace(/\/+$/, "").replace(`${OLD_SITE}/`
 /** Whether two URLs name the same inbox, or the same file of another app. */
 export const sameBoardUrl = (a: string, b: string) => plainUrl(a) === plainUrl(b);
 
-export function attached(identity: Identity = identityOf()): Attached[] {
-  return Object.entries(boards()).map(([prefix, entry]) => ({ prefix, entry, client: new BoardClient(entry, identity) }));
+/** Whether an inbox is attached here. */
+export const anyAttached = () => Object.keys(boards()).length > 0;
+
+export function attached(onWait: OnWait, identity: Identity = identityOf()): Attached[] {
+  return Object.entries(boards()).map(([prefix, entry]) => ({ prefix, entry, client: new BoardClient(entry, onWait, identity) }));
 }
 
 /**
@@ -34,8 +37,8 @@ export const boardLine = (prefix: string, entry: BoardEntry) => `${prefix}  ${en
 export const NONE = `No inbox is attached here. Run: ${cmd("attach <url>")}   (the URL is in the inbox's "Connect an agent" dialog, or a file's Share in Alto)`;
 
 /** The inbox a command is for: `--board`, else the key's prefix, else the only one attached. */
-export function boardFor(options: { key?: string; board?: string }, identity: Identity = identityOf()): Attached {
-  const all = attached(identity);
+export function boardFor(onWait: OnWait, options: { key?: string; board?: string }, identity: Identity = identityOf()): Attached {
+  const all = attached(onWait, identity);
   if (!all.length) throw new Usage(NONE);
   const wanted = options.board?.toUpperCase() ?? (options.key && TASK_KEY_PATTERN.test(options.key.toUpperCase()) ? options.key.toUpperCase().split("-")[0] : undefined);
   if (wanted) {
@@ -48,7 +51,7 @@ export function boardFor(options: { key?: string; board?: string }, identity: Id
 }
 
 /** The inboxes a command is for: the one `--board` names, else every one attached. */
-export const boardsFor = (board: string | undefined, identity: Identity = identityOf()): Attached[] => (board ? [boardFor({ board }, identity)] : attached(identity));
+export const boardsFor = (onWait: OnWait, board: string | undefined, identity: Identity = identityOf()): Attached[] => (board ? [boardFor(onWait, { board }, identity)] : attached(onWait, identity));
 
 /** What a command for one inbox says when several are attached and none is named. */
 export const severalAttached = (all: readonly Pick<Attached, "prefix">[]) =>

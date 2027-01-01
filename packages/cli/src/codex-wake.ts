@@ -28,7 +28,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { createServer, type AddressInfo } from "node:net";
 import { resolve } from "node:path";
 import { Usage } from "./args.ts";
-import { NONE, attached } from "./boards.ts";
+import { anyAttached, NONE, attached } from "./boards.ts";
 import { sessionState, updateSessionState } from "./config.ts";
 import { findCodex } from "./codex.ts";
 import { AppServerError, connectAppServer, deliver, isTopLevel, type AppServer, type ThreadInfo } from "./codex-app-server.ts";
@@ -77,7 +77,7 @@ export async function runCodexWake(options: CodexWakeOptions): Promise<number> {
   // Codex is its own harness: a Claude Code or Antigravity session this was started from is not its session.
   const env = withoutOtherSessions({ ...(options.env ?? process.env), ...(options.codexHome && { CODEX_HOME: resolve(options.codexHome) }) }, "CODEX_THREAD_ID");
   env.BOARD_HARNESS = "codex";
-  if (!attached().length) throw new Usage(NONE);
+  if (!anyAttached()) throw new Usage(NONE);
   const bin = findCodex(env);
   const cwd = options.cwd ?? process.cwd();
   const extra = options.extra ?? [];
@@ -148,7 +148,7 @@ export async function runCodexWake(options: CodexWakeOptions): Promise<number> {
     if (!session || !state) return;
     const waiting = status?.type === "active" && (status.activeFlags ?? []).some((f) => f === "waitingOnApproval" || f === "waitingOnUserInput");
     updateSessionState(session, (now) => ({ ...(now ?? state), lastBeatAt: Date.now(), waiting }));
-    for (const board of attached({ agent: state.agent, session })) {
+    for (const board of attached("quiet", { agent: state.agent, session })) {
       const command = status?.type === "idle" ? board.client.command("agent.idle", { agent: state.agent }) : board.client.command("agent.beat", { agent: state.agent, ...(waiting && { waiting }) });
       void command.catch(() => {});
     }
@@ -166,15 +166,15 @@ export async function runCodexWake(options: CodexWakeOptions): Promise<number> {
     // As `alto inbox stream` runs for the plugin's monitor: every attached inbox, and the person's own workspace when attached;
     // it starts with what already waits on the agent (AUI-451).
     const identity = { agent: state.agent, session };
-    const triage = triageClient(identity);
-    const running = stream(attached(identity), { signal: abort.signal, open: true, ...(triage && { triage }), write: eventsInto(EVENTS_LEAD, send) }).catch((error) => {
+    const triage = triageClient("quiet", identity);
+    const running = stream(attached("quiet", identity), { signal: abort.signal, open: true, ...(triage && { triage }), write: eventsInto(EVENTS_LEAD, send) }).catch((error) => {
       say(`${cmd("codex")}: the inbox's events stopped: ${error instanceof Error ? error.message : String(error)}`);
     });
     stopStream = async () => {
       abort.abort();
       await running;
     };
-    say(`${cmd("codex")}: ${state.name} (${state.agent}) hears ${attached().map((b) => b.prefix).join(", ")}: events go into Codex thread ${session}.`);
+    say(`${cmd("codex")}: ${state.name} (${state.agent}) hears ${attached("quiet").map((b) => b.prefix).join(", ")}: events go into Codex thread ${session}.`);
   };
   function notified(method: string, params: unknown) {
     if (method === "thread/started") {

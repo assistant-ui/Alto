@@ -7,7 +7,7 @@ import { cmd } from "./edition.ts";
 import { Usage } from "./args.ts";
 import { SignedOut } from "./auth.ts";
 import { NONE, attached, sameBoardUrl, type Attached } from "./boards.ts";
-import { Refused, refusedByCaller } from "./client.ts";
+import { Refused, refusedByCaller, type OnWait } from "./client.ts";
 import { identityOf } from "./identity.ts";
 import { causeMessage } from "./printable.ts";
 import { isTriage } from "./text.ts";
@@ -62,7 +62,7 @@ export type Linked = (prefix?: string) => Promise<Attached[]>;
 type Asked<P, T> = Awaited<ReturnType<typeof firstPlace<P, T>>>;
 
 /** The places to ask before the workspace's links: the one `wanted` names, else the workspace and every inbox attached here. */
-export async function placesNamed<P>(wanted: string | undefined, own: P | undefined, asBoard: (board: Attached) => P, linked: Linked, boards = attached(identityOf())): Promise<P[]> {
+export async function placesNamed<P>(onWait: OnWait, wanted: string | undefined, own: P | undefined, asBoard: (board: Attached) => P, linked: Linked, boards = attached(onWait, identityOf())): Promise<P[]> {
   const prefix = wanted?.toUpperCase();
   if (prefix === "TRIAGE") return placesFor(prefix, [], own, asBoard);
   // A prefix attached here already names one destination, even when the workspace is down.
@@ -75,6 +75,7 @@ export async function placesNamed<P>(wanted: string | undefined, own: P | undefi
  * If every lookup failed, throw the original error for one place or combine the failures.
  */
 export async function findPlace<P extends { prefix: string }, T>(
+  onWait: OnWait,
   wanted: string | undefined,
   own: P | undefined,
   asBoard: (board: Attached) => P,
@@ -83,8 +84,8 @@ export async function findPlace<P extends { prefix: string }, T>(
   notThere: (error: unknown) => boolean,
   alone: (error: unknown) => boolean = notThere,
 ): Promise<Asked<P, T>> {
-  const boards = attached(identityOf());
-  const places = await placesNamed(wanted, own, asBoard, linked, boards);
+  const boards = attached(onWait, identityOf());
+  const places = await placesNamed(onWait, wanted, own, asBoard, linked, boards);
   // Discovery can fail. What is found in the workspace or here does not depend on it.
   const searchLinks = !wanted && !!own;
   const r = await firstPlace(places, ask, notThere, searchLinks ? () => true : alone);

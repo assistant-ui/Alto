@@ -59,19 +59,21 @@ export const causes = (error: unknown): Error[] => {
 /** Whether a request failed because nothing took it or the connection broke, as while a host restarts. */
 export const dropped = (error: unknown) => causes(error).some((e) => DROPPED.has(String((e as NodeJS.ErrnoException).code)));
 
-/** Where a command says that it waits for an inbox that doesn't answer (none: nowhere, as a hook's or a stream's). */
-let waits: ((line: string) => void) | undefined;
-export const sayWaits = (say: (line: string) => void) => void (waits = say);
+/**
+ * What a client does while its host is away. A command gives where it says so (its stderr), and its reads are sent again
+ * for a while. `quiet`: a hook's or a stream's, which has its own time: nothing is said, and a read is sent once.
+ */
+export type OnWait = ((line: string) => void) | "quiet";
 /** When a wait is worth a line, so that nobody takes it for a hang. */
 export const SAY_WAIT_MS = 3_000;
 /** Says once, when a write has waited a few seconds, that it still does. */
-function waiting(entry: BoardEntry, budgetMs: number) {
+function waiting(entry: BoardEntry, onWait: OnWait, budgetMs: number) {
   const start = Date.now();
   let said = false;
   return () => {
-    if (said || Date.now() - start < SAY_WAIT_MS) return;
+    if (said || onWait === "quiet" || Date.now() - start < SAY_WAIT_MS) return;
     said = true;
-    waits?.(`${entry.name || "The inbox"} doesn't answer. Asking again, for up to ${Math.round(budgetMs / 1000)} s.`);
+    onWait(`${entry.name || "The inbox"} doesn't answer. Asking again, for up to ${Math.round(budgetMs / 1000)} s.`);
   };
 }
 /** Answers that mean the inbox (or the host in front of it) is restarting: the write's outcome is unknown. */
@@ -257,9 +259,11 @@ export function servedOf(v: unknown): Served | undefined {
 export class BoardClient {
   entry: BoardEntry;
   identity: Identity;
+  readonly onWait: OnWait;
   private fetcher: typeof fetch;
-  constructor(entry: BoardEntry, identity: Identity = {}, fetcher: typeof fetch = fetch) {
+  constructor(entry: BoardEntry, onWait: OnWait, identity: Identity = {}, fetcher: typeof fetch = fetch) {
     this.entry = entry;
+    this.onWait = onWait;
     this.identity = entry.dev === undefined ? underSignIn(identity, signInAgentOf(entry.url)) : identity;
     // No redirect is followed: a request says who asks and what, for this file's host alone.
     this.fetcher = (input, init) => fetcher(input, { ...init, redirect: "error" });
@@ -346,7 +350,7 @@ export class BoardClient {
    */
   async #untilAnswered(send: () => Promise<Response>, unlessUnsent = false): Promise<Response> {
     const end = Math.min(Date.now() + this.retry.budgetMs, writesUntil);
-    const say = waiting(this.entry, this.retry.budgetMs);
+    const say = waiting(this.entry, this.onWait, this.retry.budgetMs);
     for (let wait = 500; ; wait = Math.min(wait * 2, 8_000)) {
       let lost: unknown;
       try {
@@ -365,12 +369,12 @@ export class BoardClient {
   }
 
   /**
-   * A command's read while its inbox restarts, for up to LOOK_WAIT_MS: then its last answer or error. A hook's or a
-   * stream's (`waits` unset) is sent once: each has its own time.
+   * A command's read, or what may be done twice, while its inbox restarts, for up to LOOK_WAIT_MS: then its last answer or error. A hook's or a
+   * stream's (`quiet`) is sent once: each has its own time.
    */
   async #whileAway(send: () => Promise<Response>): Promise<Response> {
-    const end = waits ? Date.now() + LOOK_WAIT_MS : 0;
-    const say = waiting(this.entry, LOOK_WAIT_MS);
+    const end = this.onWait !== "quiet" ? Date.now() + LOOK_WAIT_MS : 0;
+    const say = waiting(this.entry, this.onWait, LOOK_WAIT_MS);
     for (let wait = 500; ; wait = Math.min(wait * 2, 4_000)) {
       try {
         const response = await send();
@@ -441,7 +445,8 @@ export class BoardClient {
       const part = bytes.slice(at, at + UPLOAD_PART_BYTES);
       const path = file ? `attachments/${encodeURIComponent(file.id)}?append=1` : `attachments?name=${encodeURIComponent(name)}`;
       const send = async () => this.fetcher(this.url(path), { method: "POST", headers: await this.headers({ "content-type": "application/octet-stream" }), body: part });
-      let response = await send();
+      // The first part begins a file that no message has yet, so sent twice it does no harm. A further part is sent once.
+      let response = await (file ? send() : this.#whileAway(send));
       if (response.status === 401 && this.entry.dev === undefined) {
         forgetToken(this.entry);
         response = await send();
@@ -480,7 +485,7 @@ export class BoardClient {
 
   /** A message's file (`GET attachments/<id>`): its bytes, type and name, as the inbox serves them to its members. */
   async attachment(id: string, retried = false): Promise<{ bytes: Uint8Array; type: string; name: string; size: number }> {
-    const response = await this.fetcher(this.url(`attachments/${encodeURIComponent(id)}`), { headers: await this.headers() });
+    const response = await this.#whileAway(async () => this.fetcher(this.url(`attachments/${encodeURIComponent(id)}`), { headers: await this.headers() }));
     if (response.status === 401 && !retried && this.entry.dev === undefined) {
       forgetToken(this.entry);
       return this.attachment(id, true);
@@ -559,7 +564,7 @@ export class BoardClient {
    */
   async #directUntilAnswered(name: string, args: Record<string, unknown>): Promise<unknown> {
     const end = Math.min(Date.now() + this.retry.budgetMs, writesUntil);
-    const say = waiting(this.entry, this.retry.budgetMs);
+    const say = waiting(this.entry, this.onWait, this.retry.budgetMs);
     for (let wait = 500; ; wait = Math.min(wait * 2, 8_000)) {
       const value = await toolCaller!.direct!(this, name, args);
       if (value !== "unanswered") return value;

@@ -94,7 +94,7 @@ function inboxCommand(rest: string[], io: Out): Promise<number> {
 async function dismissCommand(rest: string[], io: Out): Promise<number> {
   const [id, ...why] = rest;
   if (!id || !ITEM_ID.test(id) || !why.join(" ").trim()) throw new Usage("Usage: alto dismiss <item> '<why it needs nothing>' (alto inbox lists the items).");
-  const board = await dismiss(attached(), id, why.join(" ").trim());
+  const board = await dismiss(attached(io.err), id, why.join(" ").trim());
   if (!board) throw new Usage(`No item ${id} waits on you in your inboxes (handled already, or another agent's).`);
   io.out(`Dismissed ${id} on ${board.prefix}: its owner sees why.`);
   return 0;

@@ -69,19 +69,19 @@ const clients = new Map<string, BoardClient>();
  * MCP requests use the file's usual sign-in. BoardClient.mcp retries once with a new token or with this
  * session's agent named under the host's sign-in.
  */
-function clientFor(file: McpFile): BoardClient {
+function clientFor(io: Out, file: McpFile): BoardClient {
   const workspace = personalTriage();
-  const client = clients.get(file.url) ?? (workspace && file.url === workspace.url ? new WorkspaceClient(workspace, identityOf()) : new BoardClient(entryOf(file), identityOf()));
+  const client = clients.get(file.url) ?? (workspace && file.url === workspace.url ? new WorkspaceClient(workspace, io.err, identityOf()) : new BoardClient(entryOf(file), io.err, identityOf()));
   clients.set(file.url, client);
   return client;
 }
 
 /** The workspace's inboxes for a module command, with the same sign-in as their tools. */
-export async function linkedInboxes(wanted?: string): Promise<Attached[]> {
+export async function linkedInboxes(io: Out, wanted?: string): Promise<Attached[]> {
   const { root } = boardSpan();
   if (!root) return [];
   const inboxes: Attached[] = [];
-  for (const file of await linkedFiles(root, { ...OPTIONS, part: undefined })) {
+  for (const file of await linkedFiles(root, { ...optionsFor(io, LOOK_WAIT_MS), part: undefined })) {
     const prefix = file.name.toUpperCase();
     if (wanted && prefix !== wanted) continue;
     const url = new URL(file.url);
@@ -89,22 +89,20 @@ export async function linkedInboxes(wanted?: string): Promise<Attached[]> {
     if (!secure || url.username || url.password || url.search || url.hash || sameBoardUrl(root.url, file.url)) throw new Error(`Your workspace gave an unsafe inbox URL for ${prefix}. Check its links.`);
     if (inboxes.some((b) => sameBoardUrl(b.entry.url, file.url))) continue;
     if (inboxes.some((b) => b.prefix === prefix)) throw new Usage(`Your workspace links two inboxes named ${prefix}. Check its links before trying again.`);
-    const client = clientFor(file);
+    const client = clientFor(io, file);
     inboxes.push({ prefix, entry: client.entry, client });
   }
   return inboxes;
 }
 
-function sendTo(file: McpFile): typeof fetch {
-  const client = clientFor(file);
+function sendTo(io: Out, file: McpFile): typeof fetch {
+  const client = clientFor(io, file);
   return async (_url, init) => {
     // Only calls: the server streams nothing to this command outside their answers.
     if (init?.method !== "POST" || typeof init.body !== "string") return new Response(null, { status: 405 });
     return client.mcp(JSON.parse(init.body), Object.fromEntries(new Headers(init.headers)), init.signal ?? undefined);
   };
 }
-
-const upload: NonNullable<SpanOptions["upload"]> = async (file, files) => clientFor(file).withUploads(files, async (ids) => ids);
 
 /** Only a message id leaves the task for the inbox to tell us. */
 function noteReply(prefix: string, id: string, args: Record<string, unknown>, found?: string): void {
@@ -125,7 +123,7 @@ const after: NonNullable<SpanOptions["after"]> = async (file, result, io) => {
     if (!key || (file.name && !key.startsWith(`${file.name}-`))) continue;
     const named = typeof s.id === "string" && s.id.length <= 200 ? s.id : undefined;
     try {
-      const client = new WorkspaceClient(workspace, identityOf());
+      const client = new WorkspaceClient(workspace, io.err, identityOf());
       if (!named) {
         const r = await client.sessionCommand("session.join", { keys: [key] });
         if (r.session) io.err(`${key} is in your owner's current session ${sessionName(r.session)} (alto inbox session detach ${shellWord(key)} ${shellFlag("session", r.session.id)} takes it out).`);
@@ -155,8 +153,20 @@ function onlyInbox(): string {
   throw new Usage(`Name the inbox it goes to: --board ${here.join(" | ") || "<PREFIX>"}. Nothing was sent.`);
 }
 
-/** An inbox's files are saved by `attachment get` alone (cli.ts), which checks a signed one's bytes. */
-const OPTIONS: SpanOptions = { caller: { name: "alto-cli", version: CLI_VERSION }, send: sendTo, upload, after, noFiles: true, part: attachedFirst, hint: (code) => (Object.hasOwn(NEXT, code) && !NEXT[code]!.includes("KEY") ? NEXT[code] : undefined) };
+/**
+ * How every call of a command goes out. One that is away is waited for as long as a write is, or `waitMs`, and the
+ * command says so. An inbox's files are saved by `attachment get` alone (cli.ts), which checks a signed one's bytes.
+ */
+const optionsFor = (io: Out, waitMs = WRITE_RETRY_MS): SpanOptions => ({
+  caller: { name: "alto-cli", version: CLI_VERSION },
+  wait: { ms: waitMs, say: io.err },
+  send: (file) => sendTo(io, file),
+  upload: (file, files) => clientFor(io, file).withUploads(files, async (ids) => ids),
+  after,
+  noFiles: true,
+  part: attachedFirst,
+  hint: (code) => (Object.hasOwn(NEXT, code) && !NEXT[code]!.includes("KEY") ? NEXT[code] : undefined),
+});
 
 /** The groups of commands that are the workspace's alone: no inbox is asked for them. */
 const WORKSPACE_GROUPS = new Set(["session", "dates"]);
@@ -198,14 +208,13 @@ const FOOTER = "\nOn this machine too: alto inbox help lists every command, the 
 const UNREACHABLE = "None of your inboxes can be reached now, so nothing was sent. Try again in a minute.";
 
 async function reachable(span: Span, io: Out) {
-  const wait = { ms: WRITE_RETRY_MS, say: io.err };
   const direct = span.root && Object.keys(boards()).length > 0;
   let workspaceError: unknown;
-  let tools = await spanToolNames(span, { ...OPTIONS, ...(direct ? { fallback: true as const, wait: { ...wait, ms: LOOK_WAIT_MS } } : { wait }) }).catch((error) => {
+  let tools = await spanToolNames(span, direct ? { ...optionsFor(io, LOOK_WAIT_MS), fallback: true } : optionsFor(io)).catch((error) => {
     if (!span.root) throw error;
     workspaceError = error;
   });
-  if (!tools && direct) tools = await spanToolNames((span = boardSpan(true)), { ...OPTIONS, wait });
+  if (!tools && direct) tools = await spanToolNames((span = boardSpan(true)), optionsFor(io));
   if (!tools && workspaceError) throw workspaceError;
   return tools && { span, tools };
 }
@@ -214,13 +223,13 @@ async function reachable(span: Span, io: Out) {
 export async function askTool<T>(io: Out, board: Attached | undefined, tool: string, args: Record<string, unknown>, waitMs = WRITE_RETRY_MS): Promise<T> {
   const file = board ? partOf(board.prefix, board.entry) : boardSpan().root;
   if (!file) throw new Usage(NO_WORKSPACE);
-  return ask<T>(file, tool, args, { ...OPTIONS, wait: { ms: waitMs, say: io.err } });
+  return ask<T>(file, tool, args, optionsFor(io, waitMs));
 }
 
 export async function messageAt(io: Out, message: string, board?: string, going?: string): Promise<{ prefix: string; task: string }> {
   const span = (await reachable(boardSpan(), io))?.span;
   if (!span) throw new Error(UNREACHABLE);
-  const found = await fileThatHas(span, "find", { message }, { ...OPTIONS, wait: { ms: LOOK_WAIT_MS, say: io.err } }, board, going);
+  const found = await fileThatHas(span, "find", { message }, optionsFor(io, LOOK_WAIT_MS), board, going);
   if (!found) throw new Usage(NONE);
   const task = (found.structuredContent as { task?: unknown } | undefined)?.task;
   if (typeof task !== "string") throw new Usage(`The inbox gave no task for ${message}. Nothing was sent.`);
@@ -230,7 +239,7 @@ export async function messageAt(io: Out, message: string, board?: string, going?
 /** The inboxes' own commands, listed after the module's help. */
 export async function inboxCommands(io: Out): Promise<void> {
   const inboxes = await reachable(boardSpan(), io);
-  if (inboxes) await runSpan(COMMAND, inboxes.span, [], io, OPTIONS);
+  if (inboxes) await runSpan(COMMAND, inboxes.span, [], io, optionsFor(io));
   else io.err(UNREACHABLE);
 }
 
@@ -247,7 +256,7 @@ export async function inboxTool(argv: string[], io: Out, on?: { board: Attached;
     return 1;
   }
   return runSpan(COMMAND, inboxes.span, argv, io, {
-    ...OPTIONS,
+    ...optionsFor(io),
     ...(on && {
       after: async (_file, result) => {
         for (const s of (result._meta?.["board/session"] ?? []) as { attach?: unknown }[]) if (typeof s?.attach === "string") on.filed(s.attach);
@@ -268,7 +277,7 @@ export async function boardCommand(line: string[], io: Out): Promise<number> {
       io.err(NO_WORKSPACE);
       return 2;
     }
-    return runSpan(COMMAND, span, textFromStdin(argv), io, OPTIONS);
+    return runSpan(COMMAND, span, textFromStdin(argv), io, optionsFor(io));
   }
   if (!span.root && !span.parts.length) return boardModule(argv, io);
   const inboxes = await reachable(span, io);
@@ -278,7 +287,7 @@ export async function boardCommand(line: string[], io: Out): Promise<number> {
   }
   span = inboxes.span;
   const { tools } = inboxes;
-  if (listing) return runSpan(COMMAND, span, [], io, { ...OPTIONS, footer: FOOTER });
+  if (listing) return runSpan(COMMAND, span, [], io, { ...optionsFor(io), footer: FOOTER });
   const name = toolNamed(spelled(argv, tools), [...tools].map((name) => ({ name })));
   // What agents guess for reading a task: `task <KEY>` and `task show <KEY>` are `show <KEY>` (AUI-492).
   if (!name && argv[0] === "task" && argv[1]) return boardCommand(["show", ...argv.slice(["show", "view", "get"].includes(argv[1]) ? 2 : 1)], io);
@@ -308,7 +317,7 @@ export async function boardCommand(line: string[], io: Out): Promise<number> {
   let reply: string | undefined;
   let task: string | undefined;
   const code = await runSpan(COMMAND, span, given, io, {
-    ...OPTIONS,
+    ...optionsFor(io),
     async alone(tool, args, named) {
       const message = tool === "reply" && /^m_/i.test(String(args.key));
       if (!message && tool !== "views.check") return undefined;

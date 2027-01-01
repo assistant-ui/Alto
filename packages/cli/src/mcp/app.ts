@@ -91,7 +91,7 @@ async function connectOnce(file: McpFile, caller: McpCaller, headers: Record<str
 /** Whether a failed connect was the server refusing the token (401, 403), not the server or the network failing. */
 const tokenRefused = (error: unknown) => /\b(401|403)\b|unauthori[sz]ed|forbidden/i.test(error instanceof Error ? `${error.message} ${String((error as { code?: unknown }).code ?? "")}` : String(error));
 
-export type Wait = { ms: number; say?: (line: string) => void };
+export type Wait = { ms: number; say: (line: string) => void };
 /** What a file is called in what is said of it: its name in a span (an inbox's prefix), else its command. */
 const called = (file: McpFile & { name?: string }) => file.name || file.command;
 
@@ -103,7 +103,7 @@ const called = (file: McpFile & { name?: string }) => file.name || file.command;
  * says it. `headers`: who calls, beside the sign-in (an agent and its session). `send`: the app's own way to send a
  * request, which signs it in, says who calls and answers a refused token itself.
  */
-export async function connect(file: McpFile, caller: McpCaller, headers: Record<string, string> = {}, send?: typeof fetch, wait: Wait = { ms: LOOK_WAIT_MS }): Promise<Client> {
+export async function connect(file: McpFile, caller: McpCaller, wait: Wait, headers: Record<string, string> = {}, send?: typeof fetch): Promise<Client> {
   const start = Date.now();
   let said = false;
   for (let pause = 500; ; pause = Math.min(pause * 2, 8_000)) {
@@ -114,7 +114,7 @@ export async function connect(file: McpFile, caller: McpCaller, headers: Record<
       if (!away(error) || waited >= wait.ms) throw error;
       if (!said && waited > SAY_WAIT_MS) {
         said = true;
-        wait.say?.(`${(error as Error).message.replace(", so nothing was sent.", ".")} Asking again, for up to ${Math.round(wait.ms / 1000)} s.`);
+        wait.say(`${(error as Error).message.replace(", so nothing was sent.", ".")} Asking again, for up to ${Math.round(wait.ms / 1000)} s.`);
       }
       await new Promise((r) => setTimeout(r, Math.min(pause, wait.ms - waited)));
     }
@@ -151,7 +151,7 @@ export type SpanOptions = {
   caller: McpCaller;
   headers?: (file: McpFile) => Record<string, string>;
   /** How long a file that is away is asked again before the call is sent, and where a long wait is said (connect). */
-  wait?: Wait;
+  wait: Wait;
   /** The caller has another way than this span: one that failed within the last minute is asked without a wait. */
   fallback?: true;
   /** How a file's requests go out, in place of the sign-in here and `headers` (connect's `send`). */
@@ -184,7 +184,7 @@ type Listed = { tools: Tool[]; instructions?: string };
 async function toolsOf(file: McpFile, o: SpanOptions, fresh = false): Promise<Listed> {
   const kept: { at?: number; tools?: Tool[]; instructions?: string } = fresh ? {} : readJson(cacheFile(file.endpoint), {});
   if (kept.tools && typeof kept.at === "number" && Date.now() - kept.at < TOOLS_KEPT_MS) return { tools: kept.tools, ...(typeof kept.instructions === "string" && { instructions: kept.instructions }) };
-  const client = await connect(file, o.caller, o.headers?.(file) ?? {}, o.send?.(file), o.wait);
+  const client = await connect(file, o.caller, o.wait, o.headers?.(file) ?? {}, o.send?.(file));
   try {
     const tools: Tool[] = [];
     let cursor: string | undefined;
@@ -214,7 +214,7 @@ async function callOn(file: McpFile, { name, annotations, _meta }: Pick<Tool, "n
   if (marked) meta = { ...meta, "alto/once": once ?? onceKey() };
   const end = Date.now() + WRITE_RETRY_MS;
   // A read can be asked again as long as its file is waited for.
-  const readEnd = Date.now() + (o.wait?.ms ?? LOOK_WAIT_MS);
+  const readEnd = Date.now() + o.wait.ms;
   let lost: Error | undefined;
   let said = false;
   for (let wait = 500; ; wait = Math.min(wait * 2, 8_000)) {
@@ -222,7 +222,7 @@ async function callOn(file: McpFile, { name, annotations, _meta }: Pick<Tool, "n
     let answered = false;
     try {
       // Before anything was sent, connect waits for a file that is away; after, this loop does.
-      client = await (lost ? connecting(file, o.caller, o.headers?.(file) ?? {}, o.send?.(file)) : connect(file, o.caller, o.headers?.(file) ?? {}, o.send?.(file), o.wait));
+      client = await (lost ? connecting(file, o.caller, o.headers?.(file) ?? {}, o.send?.(file)) : connect(file, o.caller, o.wait, o.headers?.(file) ?? {}, o.send?.(file)));
       return (await client.callTool({ name, arguments: args, ...(meta && { _meta: meta }) })) as Result;
     } catch (error) {
       if (!client && !lost) throw error;
@@ -249,7 +249,7 @@ async function callOn(file: McpFile, { name, annotations, _meta }: Pick<Tool, "n
     if (!marked || answered || Date.now() + wait > end) break;
     if (!said && Date.now() - (end - WRITE_RETRY_MS) > SAY_WAIT_MS) {
       said = true;
-      o.wait?.say?.(`${called(file)} doesn't answer. Sending it again, for up to ${WRITE_RETRY_MS / 1000} s: it is done once.`);
+      o.wait.say(`${called(file)} doesn't answer. Sending it again, for up to ${WRITE_RETRY_MS / 1000} s: it is done once.`);
     }
     await new Promise((r) => setTimeout(r, wait));
   }
@@ -506,7 +506,7 @@ async function spanTools(span: Span, o: SpanOptions, fresh = false): Promise<{ t
   for (const part of parts) {
     try {
       // One of several answers for them all: only the last is waited for.
-      const listed = await toolsOf(part, part === parts.at(-1) ? o : { ...o, wait: { ms: 0 } });
+      const listed = await toolsOf(part, part === parts.at(-1) ? o : { ...o, wait: { ...o.wait, ms: 0 } });
       partTools = listed.tools;
       instructions ??= listed.instructions;
       break;
@@ -567,7 +567,7 @@ export async function spanToolNames(span: Span, o: SpanOptions): Promise<Set<str
   const at = o.fallback && readJson<{ at?: number }>(failed, {}).at;
   const lately = typeof at === "number" && Date.now() - at < FAILED_KEPT_MS;
   try {
-    return new Set((await spanTools(span, lately ? { ...o, wait: { ms: 0 } } : o)).tools.map((t) => t.name));
+    return new Set((await spanTools(span, lately ? { ...o, wait: { ...o.wait, ms: 0 } } : o)).tools.map((t) => t.name));
   } catch (error) {
     if (error instanceof SignedOut || refusalIn(error)) throw error;
     try {
@@ -633,9 +633,7 @@ export async function runSpan(command: string, span: Span, given: readonly strin
   }
 }
 
-async function runTools(command: string, span: Span, given: readonly string[], io: Out, options: SpanOptions & { footer?: string }): Promise<number> {
-  // What only one file can answer waits for it as long as a write does.
-  const o = { ...options, wait: { ms: WRITE_RETRY_MS, say: io.err } };
+async function runTools(command: string, span: Span, given: readonly string[], io: Out, o: SpanOptions & { footer?: string }): Promise<number> {
   // The root's files listed fresh when listing, else as kept; one a call names that isn't there: listed again, once.
   const listing = !given.some((a) => !a.startsWith("-"));
   const own = span.root && !listing ? await rootsOwn(span.root, given, o) : undefined;
@@ -728,7 +726,7 @@ async function runTools(command: string, span: Span, given: readonly string[], i
               const key = t._meta?.["alto/once"] === true ? onceKey() : undefined;
               if (key) o.before?.(file, { tool: t.name, args, once: key });
               // One of several files that is away holds the others' answers up for a while only.
-              const answer = await callOn(file, t, args, ctx.meta, across ? { ...o, wait: { ms: LOOK_WAIT_MS, say: io.err } } : o, key).catch((error: unknown): Result => {
+              const answer = await callOn(file, t, args, ctx.meta, across ? { ...o, wait: { ...o.wait, ms: LOOK_WAIT_MS } } : o, key).catch((error: unknown): Result => {
                 const r = refusalIn(error);
                 if (!r || across === "merge" || across === "lines") throw error;
                 refused = r;
@@ -748,7 +746,8 @@ async function runTools(command: string, span: Span, given: readonly string[], i
                   untold = missed.length > 0;
                   const had = result._meta?.["toolport/warnings"];
                   result = {
-                    content: [{ type: "text", text: [textOf(result), ...told.map((x) => x.text)].filter(Boolean).join("\n") }],
+                    // A line marked so says what is left to tell: this CLI just did.
+                    content: [{ type: "text", text: [textOf({ content: result.content?.filter((c) => c._meta?.["alto/relay"] !== true) }), ...told.map((x) => x.text)].filter(Boolean).join("\n") }],
                     structuredContent: { ...(result.structuredContent as object | undefined), relayed: told.map(({ name, error, value }) => ({ name, ...(error !== undefined ? { error } : (value as object | undefined)) })) },
                     _meta: { ...result._meta, "toolport/warnings": [...(Array.isArray(had) ? had : []), ...missed.map((x) => `${x.name}: not told (${x.error}). Run the same command again to tell it.`)] },
                   };
@@ -806,5 +805,5 @@ async function runTools(command: string, span: Span, given: readonly string[], i
 
 /** Runs `alto <command> …` on one attached file's MCP server; its exit code. */
 export function runMcp(file: FileEntry, argv: readonly string[], io: Out, caller: McpCaller): Promise<number> {
-  return runSpan(file.command, { parts: [{ ...file, name: file.command }] }, argv, io, { caller });
+  return runSpan(file.command, { parts: [{ ...file, name: file.command }] }, argv, io, { caller, wait: { ms: WRITE_RETRY_MS, say: io.err } });
 }
