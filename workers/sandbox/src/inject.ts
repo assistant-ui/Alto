@@ -441,11 +441,18 @@ function altoAgent(parent: string | null, cleanPath: typeof appPath, tokenKey: s
   // shell, which opens the file on that page at Alto's own address (sandbox.ts pageAddress): browsers keep what this origin
   // stores in Alto apart from what it stores in a tab, so a tab at this origin has no app. One to _top or _parent opens in
   // this frame. Another site has no address for an app's page, so there both stay the browser's.
-  // The app has the last word, as with the keys above (link-click.ts). One that gets past it takes the frame there as before.
+  // The app has the last word, as with the keys above (link-click.ts). One that gets past it goes as a script's (`leaves`).
   const LINK = "alto:link";
   const inAlto = ["https://alto-os.com", "https://appos.assistant-ui.workers.dev", "http://localhost:10031"].includes(target);
   const isNamed = (url: URL) => /^https?:$/.test(url.protocol) && !!(url.username || url.password);
+  const openAway = (url: URL) => {
+    if (isNamed(url) && !inAlto) send("warn", ["A link wasn't opened: its address has a name or password in front of the host."]);
+    else post({ type: "alto:open-external", id: LINK, url: url.href });
+  };
   const hrefOf = (el: Element) => el.getAttribute("href") ?? el.getAttributeNS("http://www.w3.org/1999/xlink", "href");
+  const targetOf = (own: string | null) => own ?? document.querySelector("base[target]")?.getAttribute("target") ?? "";
+  /** Whether that is this frame: _top and _parent do nothing in it. */
+  const isHere = (name: string) => /^(_self|_top|_parent)?$/i.test(name);
   const webkit = "GestureEvent" in window;
   const clicked = (e: MouseEvent) => {
     if (!e.isTrusted) return;
@@ -453,9 +460,8 @@ function altoAgent(parent: string | null, cleanPath: typeof appPath, tokenKey: s
     const wantsTab = e.button === 1 || e.metaKey || (e.ctrlKey && !webkit) || e.shiftKey;
     const tab = !webkit && (wantsTab || e.altKey);
     linkClick(e, (link) => {
-      const name = link.getAttribute("target") ?? document.querySelector("base[target]")?.getAttribute("target") ?? "";
-      // _top and _parent do nothing in this frame.
-      const here = /^(_self|_top|_parent)?$/i.test(name);
+      const name = targetOf(link.getAttribute("target"));
+      const here = isHere(name);
       const url = URL.parse(hrefOf(link) ?? "", link.baseURI);
       if (inAlto && url?.origin === location.origin && /^https?:$/.test(url.protocol)) {
         // With Alt alone it is a download, as with `download` (downloads.ts). Another name may be a frame's in the app's page.
@@ -474,11 +480,60 @@ function altoAgent(parent: string | null, cleanPath: typeof appPath, tokenKey: s
       if (!program && (!/^https?:$/.test(url.protocol) || url.origin === location.origin)) return;
       e.preventDefault();
       if (program) window.open(url.href, "_blank", "noopener,noreferrer");
-      else if (isNamed(url) && !inAlto) send("warn", ["A link wasn't opened: its address has a name or password in front of the host."]);
-      else post({ type: "alto:open-external", id: LINK, url: url.href });
+      else openAway(url);
     });
   };
   for (const type of ["click", "auxclick"] as const) window.addEventListener(type, clicked, true);
+  // A form to another site would take the frame there too. One the person sends opens in a new tab with its fields, and the
+  // app stays: the browser does that itself for a form with target="_blank", so it has that while it is sent. One to a page
+  // of the app's own, to _top or _parent, opens in this frame, as such a link does.
+  // In Alto that holds too for one the app sends within seconds of the press, say once its server checked it. On another
+  // site that one goes there in the frame as before: Safari's pop-up blocker would open no tab for it.
+  let pressing = false;
+  const sent = (e: SubmitEvent) => {
+    if (!e.isTrusted || !(pressing || (inAlto && navigator.userActivation?.isActive))) return;
+    linkClick(e, (form) => {
+      // Never form.action: a field of that name takes its place.
+      const said = (name: string) => e.submitter?.getAttribute(`form${name}`) ?? form.getAttribute(name);
+      const url = URL.parse(said("action") || location.href, form.baseURI);
+      if (!url || !/^https?:$/.test(url.protocol) || /^dialog$/i.test(said("method") ?? "")) return;
+      const away = url.origin !== location.origin;
+      if (away && isNamed(url)) {
+        e.preventDefault();
+        return openAway(url);
+      }
+      const name = targetOf(said("target"));
+      if (away ? !isHere(name) : !inAlto || !/^_(top|parent)$/i.test(name)) return;
+      const [at, attribute] = e.submitter ? [e.submitter, "formtarget"] : [form, "target"];
+      const was = at.getAttribute(attribute);
+      at.setAttribute(attribute, away ? "_blank" : "_self");
+      // The browser reads it as this event ends.
+      setTimeout(() => (was === null ? at.removeAttribute(attribute) : at.setAttribute(attribute, was)));
+    });
+  };
+  window.addEventListener("submit", sent, true);
+  // So would a script (location.href, form.submit()). In Alto the page stays, and the shell opens the address by its rules,
+  // which ask for a press. On another site the frame may really go there, say to a sign-in page of the app's own.
+  const navigation = inAlto ? (window as { navigation?: Navigation }).navigation : undefined;
+  const leaves = (e: NavigateEvent) => {
+    const url = URL.parse(e.destination.url);
+    if (e.defaultPrevented || !url || !/^https?:$/.test(url.protocol) || url.origin === location.origin) return;
+    e.preventDefault();
+    // The address alone would open without what the form holds.
+    if (e.formData) send("warn", [`A form wasn't sent: a script's POST to another site needs target="_blank" and the person's press.`]);
+    else openAway(url);
+  };
+  navigation?.addEventListener("navigate", leaves);
+  // At each press. The app has the last word on a script's too, so that listener goes after all of its own. And a form in
+  // an open shadow root is heard there, as no submit event leaves one.
+  const atPress = (e: Event) => {
+    pressing ||= e.isTrusted;
+    setTimeout(() => (pressing = false));
+    navigation?.removeEventListener("navigate", leaves);
+    navigation?.addEventListener("navigate", leaves);
+    for (const at of e.composedPath()) if (at instanceof ShadowRoot) at.addEventListener("submit", sent as EventListener, true);
+  };
+  for (const type of ["click", "keypress"]) window.addEventListener(type, atPress, { capture: true, passive: true });
   // One the shell didn't open says why in the app's log.
   window.addEventListener("message", (e) => {
     if (wrongParent(e)) return;

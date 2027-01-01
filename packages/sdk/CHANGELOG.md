@@ -137,6 +137,14 @@ Versions below 0.0.1 (0.0.50 and down) were published as `@assistant-ui/appos`, 
   opened from a URL, Alto leaves out that header. Chrome and Firefox require the server to allow it through CORS.
   Offline, Chrome and Safari keep trying and Firefox closes the stream. If the browser is online but can't reach the
   server, the stream still closes. A `fetch` still reports a broken response. Your app needs no new build.
+- A form to another site opens in a new tab with its fields when somebody sends it, as with `target="_blank"`, and your
+  app stays as it is. Before, one with no `target` wasn't sent in Alto, and in Chrome the app was gone. One with
+  `target="_top"` was sent only in Safari. In Alto, a page that a script sends to another site (`location.href = …`)
+  stays too, in every browser with `window.navigation`: the address opens by the rules of `alto.openExternal`, which ask
+  for a press, or the app's log says why it didn't. A form that a script sends there with `form.submit()` needs a
+  `target="_blank"` of its own. A form to one of the app's own pages with `target="_top"` or `_parent` opens in the app's
+  frame, as such a link does. A form your app handles itself stays its own. This holds for every app, whatever version it
+  is built with, and needs no new build.
 
 ## 0.0.19
 
