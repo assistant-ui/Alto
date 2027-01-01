@@ -2208,9 +2208,9 @@ export const picksRows = (sel: Range) => sel.r2 > sel.r1 && !(sel.r1 === 0 && se
  * What a sort by column `col` moves for the selection `sel`: whole rows of its table, so each row's cells stay
  * together. The table is the columns beside the selection that have something in the rows sorted, out to an empty
  * column on each side; whole rows selected are the whole width. A selection of more than one row sorts those rows.
- * One cell, or whole columns, sorts the table's rows, but not row 1 when that is its `header`, nor the last ones that add up the rows
- * above them: a total, such as =SUM(B2:B9), stays where it is (`totals` says how many rows that keeps). Undefined for
- * fewer than two rows.
+ * One cell, or whole columns, sorts the table's rows, but not row 1 when that is its `header`, nor its totals: the first
+ * row that adds up the rows above it, such as =SUM(B2:B9), and every row under it (a tax, a grand total, a note) stay
+ * where they are (`totals` says how many rows that keeps). Undefined for fewer than two rows.
  */
 export function sortArea(cells: Cells, sel: Range, col: number, header = true): { g: Range; totals: number } | undefined {
   const picked = picksRows(sel);
@@ -2234,17 +2234,28 @@ export function sortArea(cells: Cells, sel: Range, col: number, header = true): 
   }
   let totals = 0;
   if (!picked) {
-    const formulas = new Map<number, string[]>();
+    // The last row that a formula in row `r` adds up from the first one sorted: in a range (addedUp), or cell by cell (=B2+B3+B4).
+    const sumsTo = (input: string, r: number): number | undefined => {
+      const first = (g: Range) => g.r1 <= r1 && g.r2 >= r1;
+      const read = reads(input).map(({ g }) => g);
+      if (!read.some(first)) return undefined;
+      const ranges = addedUp(input, r).filter(first);
+      const last = Math.max(...(ranges.length ? ranges : read).map((g) => g.r2));
+      return ranges.length || (last > r1 && last < r) ? last : undefined;
+    };
+    // Filled down a column so that the rows it adds up go with its own (the sum of the rows before), it is data, no total.
+    const total = (input: string, r: number, c: number) => {
+      const to = sumsTo(input, r);
+      const filled = (d: number) => cells[addr(r + d, c)]?.input === shift(input, d, 0) && sumsTo(shift(input, d, 0), r + d) !== to;
+      return to !== undefined && !filled(-1) && !filled(1);
+    };
+    let end = r2 + 1;
     for (const [key, cell] of Object.entries(cells)) {
       const p = isFormula(cell.input) ? parseAddr(key) : undefined;
-      if (p && p.c >= c1 && p.c <= c2) formulas.set(p.r, [...(formulas.get(p.r) ?? []), cell.input]);
+      if (p && p.c >= c1 && p.c <= c2 && p.r > r1 && p.r < end && total(cell.input, p.r, p.c)) end = p.r;
     }
-    // A total adds up rows above it (addedUp), the first data row among them.
-    const total = (r: number) => (formulas.get(r) ?? []).some((input) => addedUp(input, r).some((g) => g.r1 <= r1 && g.r2 >= r1));
-    while (r2 > r1 && total(r2)) {
-      r2--;
-      totals++;
-    }
+    totals = r2 + 1 - end;
+    r2 = end - 1;
   }
   return r2 > r1 ? { g: { r1, c1, r2, c2 }, totals } : undefined;
 }
