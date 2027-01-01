@@ -31,6 +31,8 @@ type Asked = Ask & { answer: (yes: boolean) => void }
 /** The one ask on screen; a new one answers it no. */
 let current: Asked | undefined
 let show: ((asked: Asked | undefined) => void) | undefined
+/** What had the keyboard as the question came up. With no trigger of its own, the dialog gives it back to nothing. */
+let back: HTMLElement | null = null
 
 function Asking() {
   const [asked, setAsked] = React.useState(current)
@@ -46,7 +48,10 @@ function Asking() {
   }
   return (
     <AlertDialog open={!!asked} onOpenChange={(open) => !open && done(false)}>
-      <AlertDialogContent>
+      <AlertDialogContent
+        // Unless the app has put the keyboard somewhere on the answer.
+        onCloseAutoFocus={() => document.activeElement === document.body && back?.focus({ preventScroll: true })}
+      >
         <AlertDialogHeader>
           <AlertDialogTitle>{asked?.title}</AlertDialogTitle>
           {asked?.text && <AlertDialogDescription>{asked.text}</AlertDialogDescription>}
@@ -66,6 +71,8 @@ function Asking() {
 function confirm(ask: Ask): Promise<boolean> {
   return new Promise((answer) => {
     const mounted = current !== undefined || show !== undefined
+    // One that takes another's place keeps what that one was asked from.
+    if (!current) back = document.activeElement as HTMLElement | null
     current?.answer(false)
     current = { ...ask, answer }
     if (show) return show(current)
