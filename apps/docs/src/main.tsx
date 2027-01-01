@@ -148,9 +148,9 @@ function Doc({ worker }: { worker: LiveWorker }) {
     const gone = at && edit.remove?.includes(at.id) ? at : undefined;
     flushSync(() => send(edit));
     const now = shown.current!;
-    // A block split again is joined by the same rule as the first time.
-    const split = text !== undefined && !edit.remove?.length && stepOf(blocks, edit);
-    const back = split || diff(now.order.flatMap((id) => now.blocks[id] ?? []), blocks);
+    // A block split again is joined by the same rule as the first time, and a table goes back by its own.
+    const own = stepOf(blocks, edit);
+    const back = (own && ("restore" in own || (text !== undefined && !edit.remove?.length)) && own) || diff(now.order.flatMap((id) => now.blocks[id] ?? []), blocks);
     // A divider or a table came or went: what is typed next goes in the line that was it, or in the one after it.
     const [put] = edit.put ?? [];
     if (put && state.blocks[put.id] && (state.blocks[put.id]!.text === undefined) !== (now.blocks[put.id]?.text === undefined)) {
@@ -254,7 +254,8 @@ function Doc({ worker }: { worker: LiveWorker }) {
       onChange={(next) => {
         const edit = diff(blocks, next);
         // START has the same id for everyone: two who begin an empty document at once write in one block, each from nothing.
-        send({ ...edit, ...(!blocks.length && { from: START }) }, stepOf(visible, edit));
+        // An empty document's line is on screen and not in the file yet: Undo is told what changed on screen.
+        send({ ...edit, ...(!blocks.length && { from: START }) }, stepOf(visible, diff(visible, next)));
       }}
       title={state.title}
       onTitleChange={(title) => send({ title: oneLine(title), titleFrom: state.title })}

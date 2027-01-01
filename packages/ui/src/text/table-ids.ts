@@ -25,28 +25,38 @@ function actedIds(ids: Ids, act: (rows: string[][]) => string[][]): Ids {
 
 export type Restore = (rows: string[][]) => string[][] | undefined;
 
-/** The editor hands the page this same grid. Only the menu knows which of two identical rows or columns went. */
-export const deletedLines = new WeakMap<string[][], Restore>();
+/** The editor hands the page this same grid. Only the menu knows what it did to make it. */
+export const restores = new WeakMap<string[][], Restore>();
 
-/** Keep the cell keys through a menu action and its Undo. */
-export function actedRows(table: TableIds, index: number, act: (rows: string[][]) => string[][]): string[][] {
+/**
+ * Takes a table from the rows and columns `from`, as `came`, to those of `to`, and back again. Cells go by their ids, so
+ * what was written in them stays. A row or column only `from` has goes, if it still reads as it came; one only `to` has comes out of `kept`.
+ */
+function restorer(table: TableIds, from: Ids, came: string[][], to: Ids, kept: string[][]): Restore {
+  return (current) => {
+    // Typing keeps the ids. A change of shape or an uncertain match gives the table other ones.
+    // If the whole block was deleted and restored, its old component no longer draws the next grid.
+    const shown = table.next ?? { of: JSON.stringify(table.of), now: table.now };
+    if (shown.now !== from || shown.of !== JSON.stringify(current)) return;
+    if (from.rows.some((id, r) => !to.rows.includes(id) && JSON.stringify(current[r]) !== JSON.stringify(came[r]))) return;
+    if (from.columns.some((id, c) => !to.columns.includes(id) && current.some((line, r) => line[c] !== came[r]![c]))) return;
+    const back = to.rows.map((row, r) => to.columns.map((column, c) => current[from.rows.indexOf(row)]?.[from.columns.indexOf(column)] ?? kept[r]![c]!));
+    table.next = { of: JSON.stringify(back), now: to };
+    restores.set(back, restorer(table, to, back, from, current));
+    return back;
+  };
+}
+
+/** Keep the cell keys through a menu action, its Undo and its Redo. */
+export function actedRows(table: TableIds, act: (rows: string[][]) => string[][]): string[][] {
   const { of: rows, now: before } = table;
   const next = act(rows);
+  const grid = JSON.stringify(next);
+  // Two rows that read the same changed places: the page hears of no change, so neither do the ids.
+  if (grid === JSON.stringify(rows)) return next;
   const after = actedIds(before, act);
-  table.next = { of: JSON.stringify(next), now: after };
-  const row = next.length < rows.length;
-  if (row || next[0].length < rows[0].length) {
-    const cells = row ? rows[index] : rows.map((line) => line[index]);
-    deletedLines.set(next, (current) => {
-      // Typing keeps the ids. A change of shape or an uncertain match gives the table other ones.
-      // If the whole block was deleted and restored, its old component no longer draws the next grid.
-      const shown = table.next ?? { of: JSON.stringify(table.of), now: table.now };
-      if (shown.now !== after || shown.of !== JSON.stringify(current)) return;
-      const back = row ? current.toSpliced(index, 0, cells) : current.map((line, r) => line.toSpliced(index, 0, cells[r]));
-      table.next = { of: JSON.stringify(back), now: before };
-      return back;
-    });
-  }
+  table.next = { of: grid, now: after };
+  restores.set(next, restorer(table, after, next, before, rows));
   return next;
 }
 
