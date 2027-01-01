@@ -65,7 +65,7 @@
     "react-resizable-panels": "4.27.7",
     "react-router": "8.5.5",
     "shiki": "4.7.0",
-    "statewire": "0.38.13",
+    "statewire": "0.38.16",
     "wbn": "0.0.10",
     "zod": "4.6.7"
   },

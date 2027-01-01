@@ -44,7 +44,7 @@
 // host closing for a restart; a 403 is often a token that was being refreshed. Refused past that, the stream stops,
 // and the page reports why to Alto (stream-stopped: the reason and status only), unless the file was deleted.
 import { credential, serveHost, type StatewireHost } from "statewire/host";
-import type { StatewireMcp } from "statewire/mcp";
+import { useMcpEvent as useStatewireMcpEvent, type StatewireMcp } from "statewire/mcp";
 import { DAY_MS, fileClients, frameParts, withSocket, type AcceptSocket, type Sql } from "./statewire/statewire-serve.ts";
 
 export { cloudTransport } from "./statewire/cloud-transport.ts";
@@ -76,6 +76,31 @@ export const canWrite = (who: StatewireHost.Ctx | readonly string[]): boolean =>
   const roles: readonly string[] = Array.isArray(who) ? who : ((who as StatewireHost.Ctx).caller.claims as AltoClaims).roles;
   return roles.includes("owner") || roles.includes("editor");
 };
+
+type Schema = StatewireMcp.Event["parameters"];
+/** What a schema's values are, as statewire reads it. */
+type ValueOf<S extends Schema> = ReturnType<typeof useStatewireMcpEvent<S>> extends StatewireMcp.Event<infer V, any> ? V : never;
+
+/**
+ * Statewire's useMcpEvent, for a file's events, with one option more. An agent session hears of a file only what its
+ * agent subscribes to. `onOpen` (experimental: it may change or go at any time): the session is subscribed to this event
+ * as the file is opened in it, because it is what an agent opens the file for, such as a person asking it for something.
+ * Alto reads it at that moment only, for a file's first five; the person and the agent can end it, and it stays ended.
+ */
+export const useMcpEvent = <const Args extends Schema = { type: "object"; properties: {} }, const Payload extends Schema & { readonly type: "object" } = { type: "object" }>({
+  onOpen,
+  ...definition
+}: {
+  readonly description: string;
+  readonly parameters?: Args;
+  readonly payload?: Payload;
+  readonly onOpen?: boolean;
+  readonly _meta?: Readonly<Record<string, unknown>>;
+  readonly filter?: (args: ValueOf<Args>, payload: ValueOf<Payload>, subscriber: StatewireMcp.Subscriber) => boolean;
+  readonly subscribed?: (args: ValueOf<Args>, subscriber: StatewireMcp.Subscriber) => void;
+  readonly unsubscribed?: (args: ValueOf<Args>, subscriber: StatewireMcp.Subscriber) => void;
+}): StatewireMcp.Event<ValueOf<Args>, ValueOf<Payload>> =>
+  useStatewireMcpEvent({ ...definition, ...(onOpen && { _meta: { ...definition._meta, "alto/onOpen": true } }) } as Parameters<typeof useStatewireMcpEvent>[0]) as StatewireMcp.Event<ValueOf<Args>, ValueOf<Payload>>;
 
 type Principal = { sub: string; scopes: string[]; claims?: Pick<AltoClaims, "session" | "client"> };
 

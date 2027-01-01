@@ -9,10 +9,10 @@
 // Who did something is told by the door it came in through, never by what it says: a command is a person's, a tool an
 // agent's. What the owner decided elsewhere, a host of theirs says by a door of its own (decided). Nothing here sends anything to a candidate. No event has a word in it that somebody wrote.
 import { resource } from "@assistant-ui/tap";
-import { canWrite, statewireFile, type AltoClaims, type FileEvents, type Sql } from "@alto-os/sdk/statewire";
+import { canWrite, statewireFile, useMcpEvent, type AltoClaims, type FileEvents, type Sql } from "@alto-os/sdk/statewire";
 import { useEffect, useState } from "react";
 import { StatewireReject, useStatewireCommands, useStatewireState, type StatewireHost } from "statewire/host";
-import { useMcpEvent, useMcpServer } from "statewire/mcp";
+import { useMcpServer } from "statewire/mcp";
 import type { HiringGithub } from "../../shared/github";
 import { HAPPENED, reached, spotOf, SPOTS, standing, type Spot } from "../../shared/progress";
 import { HIRING_ASKS, HIRING_LEVELS, MAX_URL, OPEN_STAGES, STAGE_IDS, type Candidate, type HiringActor, type HiringRole, type HiringSettings, type HiringStage, type Listed } from "../../shared/hiring";
@@ -163,7 +163,8 @@ const HiringHost = resource(({ file }: { file: HiringFile }) => {
   const [revs] = useState(() => ({ last: Date.now() }));
   const [state, ctl] = useStatewireState<State>(() => ({ candidates: store.all().map((c) => listed(c, revs.last)), roles: store.roles(), rolesSync: store.rolesSync(), settings: store.settings() }));
 
-  const asked = useMcpEvent({ description: "A person asks you for something: `what` is screen, reject, invite, stop (take back what waits in the Outbox for them, a rejection or an invite) or roles. look: they said something about the candidate, which show has. None of them is an order to send anything.", payload: { type: "object", properties: { key: { type: "string" }, what: { type: "string" } }, required: ["what"] } });
+  // An agent that has this open is here for what a person asks of it.
+  const asked = useMcpEvent({ onOpen: true, description: "A person asks you for something: `what` is screen, reject, invite, stop (take back what waits in the Outbox for them, a rejection or an invite) or roles. look: they said something about the candidate, which show has. None of them is an order to send anything.", payload: { type: "object", properties: { key: { type: "string" }, what: { type: "string" } }, required: ["what"] } });
   const moved = useMcpEvent({ description: "A candidate came to another stage. `by`: person or agent.", payload: { type: "object", properties: { key: { type: "string" }, stage: { type: "string" }, by: { type: "string" } }, required: ["key", "stage", "by"] } });
   const { emit: emitAsked } = asked;
   const { emit: emitMoved } = moved;
