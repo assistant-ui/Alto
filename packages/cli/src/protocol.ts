@@ -9,7 +9,7 @@ export const BOARD_PROTOCOL = { name: "board", version: "2026-11-22" } as const;
  * CLI out. The inbox's own, and when to bump them: CLI_CONTRACT in packages/inbox-engine's protocol/inbox.ts. This one is
  * bumped first, so it may be ahead of the inbox's, never behind. update.ts reads this line from dist/protocol.js on disk.
  */
-export const CLI_CONTRACT = 2;
+export const CLI_CONTRACT = 3;
 
 export const TASK_KEY_PATTERN = /^[A-Z][A-Z0-9]{1,9}-\d+$/;
 /** Task keys in running text, for any prefix. */
