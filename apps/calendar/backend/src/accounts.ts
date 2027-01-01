@@ -134,15 +134,29 @@ export class Accounts {
     return google;
   }
 
-  /** The first account that is signed in. */
-  async first(): Promise<GoogleAccount> {
-    for (const row of this.#rows()) {
-      try {
-        return await this.open(row.name);
-      } catch (e) {
-        if (!(e instanceof GoogleError && e.code === "signed-out")) throw e;
-      }
+  /** Google as every account that can be read, and why one can't, if one can't: also one whose sign-in ended, until the page was told of it (list). */
+  async all(): Promise<{ accounts: GoogleAccount[]; unread?: Error }> {
+    const opened = await Promise.all(
+      this.#rows().map(async ({ name, address }) => {
+        try {
+          return { name, is: await this.open(name) };
+        } catch (e) {
+          // A name that waits for an account.
+          if (address === null && e instanceof GoogleError && e.code === "signed-out") return undefined;
+          return { name, is: e instanceof Error ? e : new Error(String(e)) };
+        }
+      }),
+    );
+    const rows = this.#rows();
+    const accounts = new Map<string, GoogleAccount | Error>();
+    for (const o of opened) {
+      if (!o) continue;
+      const account = rows.find((row) => row.name === o.name)?.address ?? o.name;
+      // One sign-in that can be read is enough for its account.
+      const had = accounts.get(account);
+      if (!had || had instanceof Error) accounts.set(account, o.is);
     }
-    throw new GoogleError("signed-out", "Sign in to Google Calendar first.");
+    const all = [...accounts.values()];
+    return { accounts: all.filter((a): a is GoogleAccount => a instanceof GoogleAccount), unread: all.find((a) => a instanceof Error) };
   }
 }

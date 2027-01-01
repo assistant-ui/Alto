@@ -206,24 +206,53 @@ export async function listEvents(google: GoogleAccount, from: unknown, to: unkno
   return { events: items.map((e) => toEvent(e, String(calendar))), more };
 }
 
+/** What is one meeting on every calendar that has it: its iCal id, and its start, as a series has one id. */
+const meetingOf = (e: GoogleEvent) => (typeof e.iCalUID === "string" ? `${e.iCalUID}|${Date.parse(slot(e).start)}` : String(e.id));
+
 const onDay = (e: GoogleEvent): DayEvent => ({
   ...slot(e),
   ...(e.transparency === "transparent" && { free: true }),
   ...(e.endTimeUnspecified === true && { endTimeUnspecified: true }),
 });
 
-/** Only the surrounding events omit declines. The invite itself still opens. */
-export async function listDay(google: GoogleAccount, from: string, to: string, id?: string, occurrenceId?: string) {
-  const { items, more } = await list(google, from, to);
+/** The day over every account, a meeting on several once; `more`: not all of it. Only the surrounding events omit declines. The invite itself still opens. */
+export async function listDay(accounts: GoogleAccount[], from: string, to: string, id?: string, invite?: Found) {
+  const days = await Promise.allSettled(accounts.map((google) => list(google, from, to)));
+  const read = days.flatMap((d) => (d.status === "fulfilled" ? [d.value] : []));
+  const failed = days.find((d) => d.status === "rejected");
+  if (failed && !read.length) throw failed.reason;
   const declined = (e: GoogleEvent) => Array.isArray(e.attendees) && e.attendees.some((a) => a?.self === true && a.responseStatus === "declined");
-  return { events: items.filter((e) => e.id !== id && e.id !== occurrenceId && !declined(e)).map(onDay), more };
+  const meetings = new Map<string, DayEvent>();
+  for (const e of read.flatMap((d) => d.items)) {
+    const meeting = meetingOf(e);
+    if (e.id === id || e.id === invite?.occurrenceId || meeting === invite?.meeting || declined(e)) continue;
+    // Busy on one of them is busy.
+    if (!meetings.has(meeting) || meetings.get(meeting)!.free) meetings.set(meeting, onDay(e));
+  }
+  return { events: [...meetings.values()], more: !!failed || read.some((d) => d.more) };
 }
 
-export async function getInvite(google: GoogleAccount, id: unknown, at: string): Promise<Invite & { occurrenceId?: string }> {
+/** Which event an invite was found to be. */
+type Found = { occurrenceId: string; meeting: string };
+
+/** The invite in the first account that has it. Where none has, what a calendar says became of it goes before one that doesn't know it. */
+export async function findInvite(accounts: GoogleAccount[], id: unknown, at: string): Promise<{ invite: Invite; found?: Found }> {
+  const looked = await Promise.allSettled(accounts.map((google) => getInvite(google, id, at)));
+  const answers = looked.flatMap((l) => (l.status === "fulfilled" ? [l.value] : []));
+  const which = (state: Invite["state"]) => answers.find((a) => a.invite.state === state);
+  const has = which("found");
+  if (has) return has;
+  // None has it only once every one was asked.
+  const failed = looked.find((l) => l.status === "rejected");
+  if (failed) throw failed.reason;
+  return which("changed") ?? which("removed") ?? answers[0]!;
+}
+
+async function getInvite(google: GoogleAccount, id: unknown, at: string): Promise<{ invite: Invite; found?: Found }> {
   const result = await get(google, id, at);
-  if (result.state !== "found") return result;
+  if (result.state !== "found") return { invite: result };
   const e = result.event;
   const who = e.organizer?.self ? "You" : e.organizer?.displayName || e.organizer?.email;
   const event = { ...onDay(e), ...details(e), ...(typeof who === "string" && { who }) };
-  return { state: "found", event, occurrenceId: e.id };
+  return { invite: { state: "found", event }, found: { occurrenceId: e.id, meeting: meetingOf(e) } };
 }

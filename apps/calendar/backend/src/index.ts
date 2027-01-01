@@ -13,7 +13,7 @@ import { DurableObject } from "cloudflare:workers";
 import { realTime } from "../../../../packages/protocol/src/screen-types";
 import { GoogleError, type OAuthHost } from "../../../shared/google/account";
 import { Accounts, type SignedIn } from "./accounts";
-import { getInvite, listCalendars, listDay, listEvents, type CalendarEvent, type CalendarName, type InviteDay } from "./google";
+import { findInvite, listCalendars, listDay, listEvents, type CalendarEvent, type CalendarName, type InviteDay } from "./google";
 import { ownerInApp, ownerMayLook, type Caller } from "../../../shared/owner-in-app";
 
 export type { SignedIn } from "./accounts";
@@ -88,8 +88,14 @@ export class Calendar extends DurableObject {
 
     // The file's OAuth handle can give a viewer a token too. Only use it after checking who they are.
     try {
-      const google = await this.#accounts.first();
-      const { occurrenceId, ...invite } = await getInvite(google, id, at);
+      const { accounts, unread } = await this.#accounts.all();
+      if (!accounts.length) {
+        if (unread) throw unread;
+        return null;
+      }
+      const { invite, found } = await findInvite(accounts, id, at);
+      // It may be in the one that couldn't be read. Without an id, it was looked up in none.
+      if (unread && !["found", "no-id", "invalid-id"].includes(invite.state)) throw unread;
       // A moved invite needs a new window from the browser. Don't send the old day's calendar along with it.
       if (invite.state === "found" && !invite.event.allDay) {
         const { event } = invite;
@@ -97,7 +103,8 @@ export class Calendar extends DurableObject {
         const ends = event.endTimeUnspecified ? begins : Date.parse(event.end);
         if (begins >= to || (begins < from && ends <= from)) return { ...invite, events: [], more: false };
       }
-      return { ...invite, ...await listDay(google, start, end, id, occurrenceId) };
+      const day = await listDay(accounts, start, end, id, found);
+      return { ...invite, ...day, more: day.more || !!unread };
     } catch (e) {
       if (e instanceof GoogleError && (e.code === "signed-out" || e.code === "forbidden")) return null;
       throw e;
