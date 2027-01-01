@@ -1,7 +1,7 @@
 import { copyText } from "alto-ui";
 import { errorText } from "alto-ui/error-text";
 import { showMarks } from "alto-ui/hidden-marks";
-import { redraw, setStatus } from "./state";
+import { eachPerson, redraw, setStatus } from "./state";
 
 let statusTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -15,6 +15,7 @@ export function say(text: string, ms = 2400) {
 export const fail = (e: unknown) => say(errorText(e), 0);
 
 const asked = new Map<string, number>();
+eachPerson(() => asked.clear());
 /**
  * Says what is waited for, till `answered` is called. Undefined, and nothing said, while `what` is waited for already:
  * pressed again, it isn't sent twice. That request isn't given up on, but after 20 seconds another may be sent.

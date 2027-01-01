@@ -76,6 +76,14 @@ function confirm(ask: Ask): Promise<boolean> {
   })
 }
 
+/** Takes the ask on screen away, answered no: who it asked is gone. */
+function endConfirm() {
+  const was = current
+  current = undefined
+  show?.(undefined)
+  was?.answer(false)
+}
+
 /** A button that asks once more in place before it runs: its second press within 3 seconds runs `onConfirm`. */
 function ConfirmButton({
   ask,
@@ -108,4 +116,4 @@ function ConfirmButton({
   )
 }
 
-export { confirm, ConfirmButton }
+export { confirm, ConfirmButton, endConfirm }

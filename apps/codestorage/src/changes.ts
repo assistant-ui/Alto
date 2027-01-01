@@ -1,5 +1,5 @@
 import { CloudError } from "@alto-os/sdk";
-import { confirm } from "alto-ui";
+import { confirm, endConfirm } from "alto-ui";
 import { onPageAway } from "alto-ui/on-page-away";
 import { SentWords } from "alto-ui/sent-words";
 import { type Author, type Entry, plainIdent } from "../shared/git";
@@ -18,22 +18,18 @@ import { render } from "./render";
 import { id, local, repo, server } from "./repository";
 import { fail, say } from "./say";
 import {
-  bar,
   branch,
   canWrite,
   isFile,
   path,
   redraw,
-  setBar,
+  samePerson,
   setCanWrite,
-  setCreating,
   setEditing,
   setEditingAuthor,
-  setIsFile,
-  setPage,
-  setPath,
   setSomeones,
   started,
+  startOver,
 } from "./state";
 
 const AUTHOR_KEY = "codestorage:author";
@@ -310,8 +306,9 @@ export const changedSince = (p: string, seen: Uint8Array | null | undefined) => 
  * and that stays. `at`, here and in stageText: the commit the page was drawn from. The page may be going to another by now.
  */
 export async function stageDelete(at: string | undefined, p: string, seen: Uint8Array | null | undefined): Promise<boolean> {
+  const still = samePerson();
   const [committedFile, was] = [await isCommitted(p), await oidAt(at, p)];
-  if (changedSince(p, seen)) return false;
+  if (!still() || changedSince(p, seen)) return false;
   if (committedFile) put(p, null, was);
   else changes.delete(p);
   draftSoon();
@@ -394,6 +391,7 @@ export async function commit(at: string, typed?: { name: HTMLInputElement; email
   // As it is at the press: what is typed from here on is for the next one.
   const said = message;
   const by = own.who();
+  const still = samePerson();
   const words = (sent = new SentWords(oneLine(said)));
   committing = true;
   say(`Committing ${plural(changes.size, "change")}…`, 0);
@@ -414,6 +412,8 @@ export async function commit(at: string, typed?: { name: HTMLInputElement; email
       moved = tip ? await movedUnder(tip, staged, new Map(blobs)) : new Map([...staged.keys()].map((p) => [p, null]));
       skip = !moved.size;
     }
+    // Theirs stay as they were kept.
+    if (!still()) return say("");
     if (going !== at) return say(`Not committed: you went to ${going} meanwhile.`);
     if (moved.size) {
       for (const [p, oid] of moved) bases.set(p, oid);
@@ -462,34 +462,24 @@ try {
 }
 export const own: Own = ownKept({
   left() {
-    if (!started) return;
     edits++;
-    if (!local) {
-      // Kept for them, and gone from the page.
+    endConfirm();
+    startOver();
+    if (started && !local) {
+      // Kept for them, and gone from the page. A repository on this device has the device's.
       void saveStaged().catch(() => {});
       era++;
       clearTimeout(thereTimer);
       there = "saved";
       whose = undefined;
       kept = { at: nothing() };
-      // Nor a page that says what they staged.
-      if (changes.has(path)) {
-        setPath("");
-        setIsFile(false);
-      }
-      setCreating(undefined);
       changes = new Map();
       bases = new Map();
       message = "";
-      setSomeones(undefined);
+      sent = taken = undefined;
       asked = [];
+      adopted = false;
     }
-    // At once, whatever is open: it may show what they staged, and a key could still go into theirs. A read that fails leaves none of it.
-    setPage({ place: "", node: null });
-    setEditing(false);
-    // The author's fields are theirs, too: the bar is drawn anew, with none of what was typed there.
-    setEditingAuthor(false);
-    if (bar) setBar({ ...bar, n: bar.n + 1 });
     redraw();
     void render();
   },
