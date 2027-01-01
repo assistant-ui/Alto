@@ -168,8 +168,10 @@ block's words are inline Markdown (`shared/doc.ts` says how).
   reorder the rows. **Move under** waits to offer the page as a parent
   until its place is known.
 - **Subpages and links.** A page can be inside another (its `parent`), and a
-  link can go to another of the person's pages (`page:<file id>`). Markdown
-  links can have balanced parentheses in the address, as in
+  link can go to another of the person's pages (`page:<file id>`). If an older
+  list saved only a file name like `Plan (2)`, **@**, **Link** and
+  **Link to a page** wait for the page to confirm its title.
+  Markdown links can have balanced parentheses in the address, as in
   `[About](https://example.org/wiki/Foo_(bar))`. Pages writes them as `%28` and
   `%29`, which every version of it reads.
 - **"@"** opens a menu of who the page is shared with, a few days, and what

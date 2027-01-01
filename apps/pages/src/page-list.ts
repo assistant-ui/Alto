@@ -195,6 +195,12 @@ const answeredAfterMinute = (p: Listed) =>
   p.file.updatedAt !== undefined &&
   p.askedAt !== undefined &&
   p.askedAt >= p.file.updatedAt + 60_000;
+/** When the parent needs checking again, remember if the page confirmed its title, even one equal to its file name. */
+const unchecked = (p: Listed, said?: Listed["said"]) => ({
+  askedAt: undefined,
+  answeredBefore: p.askedAt !== undefined || p.answeredBefore,
+  said,
+});
 /** Keep the row in place while we ask again, but its parent may have changed since the last answer or edit. */
 function recheck(pages: Listed[], due?: Set<string>): Listed[] {
   let next: Listed[] | undefined;
@@ -203,20 +209,25 @@ function recheck(pages: Listed[], due?: Set<string>): Listed[] {
     if (!actor || answeredAfterMinute(p)) continue;
     due?.add(actor);
     next ??= pages.slice();
-    next[i] = { ...p, askedAt: undefined, said: undefined };
+    next[i] = { ...p, ...unchecked(p) };
   }
   return next ?? pages;
+}
+/** Older lists could save a changed page's file name as its title to keep More available. */
+function restoreTitle(p: Listed): Listed {
+  if (!p.file.actor || p.byName || p.answeredBefore || p.askedAt !== undefined) return p;
+  return p.title === p.file.name ? { ...p, byName: "unavailable", answeredBefore: true } : p;
 }
 /** The saved list can arrive while a page is still answering. */
 const fromKept = (list: unknown) =>
   Array.isArray(list) && list.every((p) => typeof p?.file?.address === "string")
-    ? recheck(list)
+    ? recheck(list.map(restoreTitle))
     : undefined;
 /** A page's row after an edit the page took. */
 const edited = (p: Listed, edit: Pick<Edit, "parent" | "pinned">): Listed => ({
   ...p,
   ...edit,
-  ...(!answeredAfterMinute(p) && { askedAt: undefined, said: { ...p.said, ...edit } }),
+  ...(!answeredAfterMinute(p) && unchecked(p, { ...p.said, ...edit })),
 });
 const unchanged = (a: Listed["file"], b: Listed["file"]) =>
   a.name === b.name && a.updatedAt === b.updatedAt;
