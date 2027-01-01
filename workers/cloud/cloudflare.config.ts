@@ -1,5 +1,34 @@
 import { bindings, defineConfig, exports, triggers } from "cf/config";
 
+// Production uses tagged migrations. Derive the local Durable Object classes from the same history.
+export const migrations = [
+  { tag: "v1", new_sqlite_classes: ["AppRunner", "AppStore", "KeyStore", "Inbox"] },
+  { tag: "v2", new_sqlite_classes: ["ShareRoom"] },
+  { tag: "v3", new_sqlite_classes: ["LiveFile", "FileQuota"] },
+  { tag: "v4", new_sqlite_classes: ["AiAccount"] },
+  { tag: "v5", new_sqlite_classes: ["HookRelay"] },
+  { tag: "v6", new_sqlite_classes: ["SignInRenewals"] },
+  { tag: "v7", new_sqlite_classes: ["Drive", "Directory"] },
+  { tag: "v8", new_sqlite_classes: ["OAuthClients"] },
+  { tag: "v9", new_sqlite_classes: ["Workspace"] },
+  { tag: "v10", new_sqlite_classes: ["GithubAccount"] },
+  { tag: "v11", new_sqlite_classes: ["MintStore"] },
+  { tag: "v12", deleted_classes: ["ShareRoom"] },
+  { tag: "v13", new_sqlite_classes: ["DbatStore"] },
+  { tag: "v14", new_sqlite_classes: ["AgentSession"] },
+  { tag: "v15", new_sqlite_classes: ["DidMoves"] },
+  { tag: "v16", new_sqlite_classes: ["AgentbaseHost", "AgentTrace"] },
+  { tag: "v17", new_sqlite_classes: ["RecoveryLog"] },
+  { tag: "v18", new_sqlite_classes: ["Guest", "GuestCount"] },
+  { tag: "v19", new_sqlite_classes: ["HookQueue"] },
+];
+
+const objects: Record<string, ReturnType<typeof exports.durableObject>> = {};
+for (const step of migrations) {
+  for (const name of step.new_sqlite_classes ?? []) objects[name] = exports.durableObject({ storage: "sqlite" });
+  for (const name of step.deleted_classes ?? []) objects[name] = exports.durableObject({ state: "deleted" });
+}
+
 // The dashboard reaches the cloud only through service bindings. The Worker name owns the existing object namespaces.
 export default defineConfig({
   accountId: process.env.CLOUDFLARE_ACCOUNT_ID ?? "5c52327048f352f85fb041947c406ab4",
@@ -42,33 +71,6 @@ export default defineConfig({
       GUEST_NEW_LIMIT: bindings.rateLimit({ namespace: "4170209", simple: { limit: 150, period: 60 } }),
       LOADER: bindings.workerLoader(),
     },
-    exports: {
-      AppRunner: exports.durableObject({ storage: "sqlite" }),
-      AppStore: exports.durableObject({ storage: "sqlite" }),
-      KeyStore: exports.durableObject({ storage: "sqlite" }),
-      Inbox: exports.durableObject({ storage: "sqlite" }),
-      // Retired with the shared canvas. Keep the deletion in the namespace history.
-      ShareRoom: exports.durableObject({ state: "deleted" }),
-      LiveFile: exports.durableObject({ storage: "sqlite" }),
-      FileQuota: exports.durableObject({ storage: "sqlite" }),
-      AiAccount: exports.durableObject({ storage: "sqlite" }),
-      HookRelay: exports.durableObject({ storage: "sqlite" }),
-      SignInRenewals: exports.durableObject({ storage: "sqlite" }),
-      Drive: exports.durableObject({ storage: "sqlite" }),
-      Directory: exports.durableObject({ storage: "sqlite" }),
-      OAuthClients: exports.durableObject({ storage: "sqlite" }),
-      Workspace: exports.durableObject({ storage: "sqlite" }),
-      GithubAccount: exports.durableObject({ storage: "sqlite" }),
-      MintStore: exports.durableObject({ storage: "sqlite" }),
-      DbatStore: exports.durableObject({ storage: "sqlite" }),
-      AgentSession: exports.durableObject({ storage: "sqlite" }),
-      DidMoves: exports.durableObject({ storage: "sqlite" }),
-      AgentbaseHost: exports.durableObject({ storage: "sqlite" }),
-      AgentTrace: exports.durableObject({ storage: "sqlite" }),
-      RecoveryLog: exports.durableObject({ storage: "sqlite" }),
-      Guest: exports.durableObject({ storage: "sqlite" }),
-      GuestCount: exports.durableObject({ storage: "sqlite" }),
-      HookQueue: exports.durableObject({ storage: "sqlite" }),
-    },
+    exports: objects,
   },
 });

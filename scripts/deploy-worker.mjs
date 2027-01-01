@@ -13,6 +13,7 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSy
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { basename, join, relative, resolve } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { readBuildOutput } from "@cloudflare/build-output-utils";
 import { NETWORK_EXIT, NETWORK_SAID, networkFailed } from "./deploy/network.mjs";
 import { cf, promote, uploadedVersion, workerConfig } from "./deploy/promote.mjs";
@@ -23,10 +24,6 @@ if (!dir || !["deploy", "upload", "promote"].includes(mode) || (mode !== "deploy
   process.exit(2);
 }
 
-const run = (args) => {
-  const r = spawnSync(process.execPath, [cf, ...args], { cwd: dir, stdio: "inherit" });
-  return r.status ?? 1;
-};
 const build = () =>
   new Promise((done) =>
     spawn(process.execPath, [cf, "build"], { cwd: dir, stdio: "inherit" })
@@ -35,6 +32,7 @@ const build = () =>
   );
 
 const rawConfig = await workerConfig(dir);
+const { migrations } = await import(pathToFileURL(resolve(dir, "cloudflare.config.ts")));
 const token = process.env.CLOUDFLARE_API_TOKEN;
 const account = rawConfig.account_id;
 const sha = process.env.ALTO_DEPLOY_SHA;
@@ -92,7 +90,7 @@ async function upload() {
   const { config, bundleDir, assetsDir } = workers.default;
   if (config.name !== rawConfig.name || rootConfig.settings?.accountId !== account || !config.manifest || !bundleDir) throw new Error(`Unexpected cf build output for ${rawConfig.name}`);
   const { manifest, ...settings } = config;
-  const metadata = Buffer.from(JSON.stringify({ cfVersion, rootConfig, settings }));
+  const metadata = Buffer.from(JSON.stringify({ cfVersion, rootConfig, settings, migrations }));
   add("config", metadata);
   const configHash = createHash("sha256").update(metadata).digest("hex").slice(0, 8);
   const bundle = Object.keys(manifest.modules).filter((file) => manifest.modules[file].type !== "sourcemap").sort();
@@ -114,6 +112,7 @@ async function upload() {
   }
   const main = join(bundleDir, manifest.mainModule);
   const inherit = !assetsDir && bundle.length === 1 && bundle[0] === manifest.mainModule && live.newestTag?.slice(16) === configHash;
+  if (migrations && !inherit) return { action: "deploy", fingerprint };
   try {
     const versionId = inherit ? await apiUpload(main, fingerprint, live) : cfUpload(fingerprint);
     console.log(`${rawConfig.name}: ${fingerprint} uploaded as version ${versionId}, not live yet (live ${live.tag}).`);
@@ -143,7 +142,7 @@ async function liveVersion() {
 async function apiUpload(main, fingerprint, live) {
   const metadata = {
     main_module: basename(main),
-    exports: rawConfig.exports,
+    exports: migrations ? undefined : rawConfig.exports,
     compatibility_date: rawConfig.compatibility_date,
     compatibility_flags: rawConfig.compatibility_flags ?? [],
     bindings: live.bindings.map((b) => ({ type: "inherit", name: b.name })),
@@ -184,6 +183,18 @@ async function promotePlan(plan) {
       console.log(`::warning::${rawConfig.name}: putting version ${plan.versionId} live failed (${e.message}); deploying it whole.`);
     }
   }
-  const status = run(["deploy", "--tag", plan.fingerprint, ...(sha ? ["--message", sha] : [])]);
-  if (status !== 0) process.exit(status);
+  const args = ["deploy", "--tag", plan.fingerprint, ...(sha ? ["--message", sha] : [])];
+  let cli = cf;
+  // cf sends declarative exports. Only Wrangler accepts the cloud's existing migration tags.
+  if (migrations) {
+    const { dir, exports, ...config } = rawConfig;
+    const out = mkdtempSync(join(tmpdir(), "deploy-worker-"));
+    process.on("exit", () => rmSync(out, { recursive: true, force: true }));
+    const path = join(out, "wrangler.json");
+    writeFileSync(path, JSON.stringify({ ...config, main: resolve(dir, config.main), migrations }));
+    cli = fileURLToPath(new URL("./bin/wrangler.js", import.meta.resolve("wrangler/package.json")));
+    args.unshift("-c", path, "--env=");
+  }
+  const { status } = spawnSync(process.execPath, [cli, ...args], { cwd: dir, stdio: "inherit" });
+  if (status !== 0) process.exit(status ?? 1);
 }
