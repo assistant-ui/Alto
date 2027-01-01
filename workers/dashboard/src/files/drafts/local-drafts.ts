@@ -47,8 +47,8 @@ async function unsentGone(gone: readonly LiveFile[]): Promise<void> {
 /** The files of `user` here whose pages may keep on this device what the file doesn't have: drafts they took, and files that began in their page. */
 const keeping = (user: string) => (g: LiveFile) => g.of === user && (!!g.drafted || !!g.unmade);
 /**
- * A file of theirs on a host, of an app whose pages said that they keep here the commands a file of this person's never
- * answered (the app's `keepsUnsent`: packages/sdk/src/statewire/keep-unsent.ts). It doesn't say which file: any may be it.
+ * A file of theirs on a host, of an app whose pages said that they keep here what a file of this person's doesn't
+ * have: commands it never answered, or words (the app's `keepsUnsent`: packages/sdk/src/page/keeps-unsent.ts). It doesn't say which file: any may be it.
  */
 const mayKeep = (user: string, apps: readonly Pick<InstalledApp, "id" | "keepsUnsent">[]) => (g: LiveFile) => g.of === user && !!g.actor && apps.some((a) => a.id === g.app && keepsUnsentFor(a, user));
 
@@ -56,7 +56,7 @@ const mayKeep = (user: string, apps: readonly Pick<InstalledApp, "id" | "keepsUn
  * The files of `user` that have such things kept here now, by their page closed with something unsent: asked of each app's
  * erase page, and those of which it couldn't be learnt (`unknown`: no answer, as with no network), which may have. For what a
  * person is told as they sign out. One whose page is open in this window says so itself. Only what
- * a page would still read is named (the erase page's unsentOf: a day); older words go unnamed, as nothing shows them any more.
+ * a page would still read is named (the erase page's unsentOf): commands and drafts for a day, and words that weren't saved for as long as they are kept.
  * A file is asked for by its id and by its LiveWorker's: the erase page knows what a page kept by one or the other.
  * It takes `ms` at most: what was found by then is `kept`, and the files of every app that hadn't answered are `unknown`.
  * An app still in line for its page then, or once `gone` says that nobody waits, isn't asked any more.

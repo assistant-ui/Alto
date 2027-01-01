@@ -162,7 +162,7 @@ For the shell’s own file previews, `alto:picture` reports the file’s `addres
 
 `alto:page-size` is the page’s height with what scrolls in it, as `{ type, height }` in CSS pixels, so the shell can print more than the window shows. Alto’s agent on the page sends it half a second after the last added or removed node, input, size change or loaded font, and once when it starts. Where the app has alto-ui’s `print.css`, it is at least the height `<main>` has with the app’s print styles on A4 with 1 cm margins. The shell doesn’t use it for Alto’s Sheets and Slides or for a page another app shows. An app has nothing to do.
 
-`alto:keeps-unsent` tells the shell that the app keeps unsent commands on this device for the signed-in person. So far only Alto’s own apps send it. It carries nothing, and the reply is empty. Alto then checks what that app keeps before the person signs out, and asks them first if something would be lost. A shell that doesn’t know the request refuses it; the app keeps its commands all the same.
+`alto:keeps-unsent` tells the shell that the app keeps something on this device for the signed-in person that a file of theirs doesn’t have yet: unsent commands, or words that weren’t saved. So far only Alto’s own apps send it. It carries nothing, and the reply is empty. Alto then checks what that app keeps before the person signs out, and asks them first if something would be lost. A shell that doesn’t know the request refuses it; the app keeps them all the same.
 
 ### Assistant context
 

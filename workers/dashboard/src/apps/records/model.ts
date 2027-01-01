@@ -61,8 +61,8 @@ export interface InstalledApp {
   /** What the app's sandbox origin last confirmed it holds. */
   sandbox?: SandboxState;
   /**
-   * The people for whom a page of it keeps here the commands a file of theirs hasn't answered (alto:keeps-unsent,
-   * packages/sdk/src/statewire/keep-unsent.ts), each with when a page last said so. Alto asks the app's erase page about
+   * The people for whom a page of it keeps here what a file of theirs doesn't have, commands or words (alto:keeps-unsent,
+   * packages/sdk/src/page/keeps-unsent.ts), each with when a page last said so. Alto asks the app's erase page about
    * their files before they sign out (files/drafts/local-drafts.ts), and about no other app's. A note goes once what the
    * app kept for them is erased, unless a page said so again since that sign-out: as for what is kept, what is newer stays.
    * An id alone is a note from before they had a time (Dec 30, 2026): it stays until a page says so again, so that person
@@ -172,7 +172,7 @@ export interface InstalledApp {
   formerOrigins?: { bundleId?: unknown }[];
 }
 
-/** Whether a page of `app` said that it keeps unsent commands here for `user`. */
+/** Whether a page of `app` said that it keeps here what a file of `user` doesn't have. */
 export const keepsUnsentFor = (app: Pick<InstalledApp, "keepsUnsent">, user: string): boolean => !!app.keepsUnsent?.some((note) => (typeof note === "string" ? note : note.user) === user);
 
 /** Every DID `app` ran as before its own, oldest first: movedFrom, as the record has it in any of its shapes. */
