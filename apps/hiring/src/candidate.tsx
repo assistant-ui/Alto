@@ -23,6 +23,7 @@ const kb = (n?: number) => (n === undefined ? "" : n > 1024 * 1024 ? `${(n / 102
 
 /** Where an application that came in by itself is from, after "added <date>". */
 const ADDED_FROM: Record<HiringSource, string> = { gmail: " from your mail", outlook: " from your mail", linkedin: " from LinkedIn", beeper: " from your chats", other: "" };
+const REFUSED = { screen: "They weren't screened.", reject: "The rejection wasn't drafted.", invite: "The invite isn't in the Outbox." } as const;
 /** As a small button looks, for what stands in its place. */
 const IN_OUTBOX = "inline-flex h-control items-center gap-1 px-2.5 text-meta font-medium whitespace-nowrap";
 
@@ -37,7 +38,8 @@ async function saveFile(worker: LiveWorker, f: HiringFile) {
 
 /** The invite to a 15-minute intro call, written out: the person edits it and presses Send, which gives it to the agent for the Outbox, as their words. */
 function InviteEditor({ c, settings, onClose, onSend }: { c: Candidate; settings: HiringSettings; onClose: () => void; onSend: (text: string, subject?: string) => Promise<unknown> }) {
-  const [draft] = useState(() => interviewDraft(c, settings));
+  // One that couldn't be filed starts from their words again.
+  const [draft] = useState(() => ({ ...interviewDraft(c, settings), ...c.refused?.words }));
   const [subject, setSubject] = useState(draft.subject ?? "");
   const [text, setText] = useState(draft.text);
   const [sending, setSending] = useState(false);
@@ -222,6 +224,12 @@ export function CandidatePage({ c, state, worker, commands, undo, say, onBack, o
               </Button>
             )}
           </div>
+
+          {c.refused && (
+            <p role="status" className="-mt-3 text-xs text-pretty text-amber-700 dark:text-amber-400" data-hiring-refused>
+              {REFUSED[c.refused.what]} {showMarks(c.refused.why)}
+            </p>
+          )}
 
           {inviting && whole && !c.interview?.outbox && !c.inviteAskedAt && <InviteEditor c={whole} settings={settings} onClose={() => setInviting(false)} onSend={invite} />}
 

@@ -138,6 +138,8 @@ export type Candidate = {
   rejection?: { requestedAt?: string; outbox?: string; at?: string; sentAt?: string };
   /** The invite a person wrote on the page, until it is in the Outbox. */
   inviteAsked?: { at: string; to: string; subject?: string; text: string };
+  /** What a person asked last that couldn't be done, and why. `words`: the invite they wrote, to start from again. */
+  refused?: { what: HiringAsk; why: string; at: string; words?: { subject?: string; text: string } };
   /** The invite in the Outbox: its item there, and when it was sent. */
   interview?: { outbox: string; at: string; sentAt?: string };
   /** Where the person and their agent talk about them: an address. */
@@ -147,6 +149,10 @@ export type Candidate = {
   createdAt: string;
   createdBy: HiringActor;
 };
+
+/** What a person asks for with a candidate. */
+export const HIRING_ASKS = ["screen", "reject", "invite"] as const;
+export type HiringAsk = (typeof HIRING_ASKS)[number];
 
 /** A candidate as the list has them, without what they wrote. `rev` is another one after each change. */
 export type Listed = Omit<Candidate, "messages" | "notes" | "inviteAsked"> & { inviteAskedAt?: string; rev: number };

@@ -14,6 +14,7 @@ import {
   ROLE_BUCKETS,
   type Candidate,
   type HiringActor,
+  type HiringAsk,
   type HiringFile,
   type HiringLink,
   type HiringMessage,
@@ -361,13 +362,13 @@ export class Store {
   }
 
   askScreen(key: string): Candidate {
-    return this.#save({ ...this.get(key), screenRequestedAt: new Date().toISOString() });
+    return this.#save({ ...this.get(key), refused: undefined, screenRequestedAt: new Date().toISOString() });
   }
 
   askReject(key: string): Candidate {
     const c = this.get(key);
     if (c.rejection?.outbox) throw no(`A rejection for ${candidateLabel(c)} is in the Outbox already (${c.rejection.outbox}).`, "already");
-    const { inviteAsked: _, ...rest } = c;
+    const { inviteAsked: _, refused: _no, ...rest } = c;
     return this.#save({ ...rest, rejection: { requestedAt: new Date().toISOString() } });
   }
 
@@ -377,15 +378,25 @@ export class Store {
     if (c.interview || c.inviteAsked) throw no(`${candidateLabel(c)} was invited already${c.interview ? ` (${c.interview.outbox} in the Outbox)` : ""}.`, "already");
     const { to } = interviewDraft(c, {});
     if (!to) throw no(`${candidateLabel(c)} has no mail, chat or address to reply to.`, "no-address");
-    const { rejection, ...rest } = c;
+    const { rejection, refused: _, ...rest } = c;
     return this.#save({ ...rest, ...(rejection?.outbox && { rejection }), inviteAsked: { at: new Date().toISOString(), to, ...(subject?.trim() && { subject: subject.trim() }), text } });
+  }
+
+  /** What a person asked can't be done: it no longer stands as asked, and the page says why. `at`: when they asked; one they asked since stays. */
+  refused(key: string, what: HiringAsk, why: string, at?: string): Candidate {
+    const c = this.get(key);
+    const { inviteAsked, rejection } = c;
+    const asked = { screen: c.screenRequestedAt, reject: rejection?.outbox ? undefined : rejection?.requestedAt, invite: inviteAsked?.at }[what];
+    if (!asked || (at !== undefined && at !== asked)) return c;
+    const words = what === "invite" && inviteAsked ? { ...(inviteAsked.subject && { subject: inviteAsked.subject }), text: inviteAsked.text } : undefined;
+    return this.#save({ ...c, ...{ screen: { screenRequestedAt: undefined }, reject: { rejection: undefined }, invite: { inviteAsked: undefined } }[what], refused: { what, why, at: new Date().toISOString(), ...(words && { words }) } });
   }
 
   // ── The Outbox, as somebody says it ──
 
   /** Their rejection is in the Outbox: they move to Rejected once it is sent. */
   rejected(key: string, outbox: string): Candidate {
-    const { interview, ...rest } = this.get(key);
+    const { interview, refused: _, ...rest } = this.get(key);
     const was = rest.rejection;
     if (was?.outbox === outbox) return this.get(key);
     if (rest.inviteAsked) throw no(`The person wants them invited since. Withdraw ${outbox}.`, "changed");
@@ -395,7 +406,7 @@ export class Store {
 
   /** Their invite is in the Outbox: they move to Interviewing once it is sent. */
   invited(key: string, outbox: string): Candidate {
-    const { inviteAsked, ...c } = this.get(key);
+    const { inviteAsked, refused: _, ...c } = this.get(key);
     if (c.interview?.outbox === outbox) return this.get(key);
     if (!inviteAsked && c.rejection?.requestedAt && !c.rejection.outbox) throw no(`The person wants them rejected since. Withdraw ${outbox}.`, "changed");
     return this.#save({ ...c, interview: { outbox, at: new Date().toISOString() } });

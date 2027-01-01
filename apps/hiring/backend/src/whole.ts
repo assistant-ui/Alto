@@ -12,6 +12,7 @@
 // An import goes into an empty file, and nothing of it shows before the POST, which does it whole or not at all: one that
 // stopped leaves the file empty, can be started again, and its bytes go a day later. What comes in may be anybody's making,
 // so it is held to what the tools let in, and takes all that a file can have.
+import { HIRING_ASKS } from "../../shared/hiring";
 import { ID, MAX_BYTES as MAX_FILE, ROWS } from "./files";
 import { wrong, type Schema } from "./held";
 import { FIELDS, GITHUB, list, object, PROFILE_FIELDS, ROLE, SETTINGS, text, time, url, type HiringFile } from "./host";
@@ -42,6 +43,7 @@ const CANDIDATE = object(
     screenRequestedAt: AT,
     rejection: object({ requestedAt: AT, outbox: OUTBOX, at: AT, sentAt: AT }),
     inviteAsked: object({ at: AT, to: text(500), subject: text(300), text: text(8000) }, "at", "to", "text"),
+    refused: object({ what: { type: "string", enum: HIRING_ASKS }, why: text(200), at: AT, words: object({ subject: text(300), text: text(8000) }, "text") }, "what", "why", "at"),
     interview: object({ outbox: OUTBOX, at: AT, sentAt: AT }, "outbox", "at"),
     messages: list(object({ at: AT, from: { type: "string", enum: ["candidate", "person"] }, text: text(20_000), subject: text(500), mailId: text(500), link: url() }, "at", "from", "text"), 50),
     createdAt: AT,
