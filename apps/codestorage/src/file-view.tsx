@@ -19,7 +19,7 @@ import { download } from "./import-export";
 import { began, type Began, keepEdit, leftEdit, takeOther } from "./kept-edits";
 import { LatestLine } from "./latest-line";
 import { isMarkdown, Markdown } from "./markdown-view";
-import { openPath } from "./navigation";
+import { openPath, shut } from "./navigation";
 import { render } from "./render";
 import { copy, fail, say } from "./say";
 import { branch, canWrite, editing, raw, setEditing, setRaw, setSource, source, type Status } from "./state";
@@ -176,7 +176,7 @@ async function fileBox(at: string | undefined, p: string, data: Uint8Array | nul
       }
       keepEdit(on, p);
       setEditing(false);
-      await render();
+      await shut();
     };
     return (
       <Box
@@ -191,7 +191,7 @@ async function fileBox(at: string | undefined, p: string, data: Uint8Array | nul
             </Editing>
             <Grow />
             {left && left.was !== text.replace(/\r\n?/g, "\n") && <span className={NOTE}>The file changed since you began this edit.</span>}
-            <Button variant="ghost" size="sm" onClick={() => (countEdit(), keepEdit(on, p), setEditing(false), void render())}>
+            <Button variant="ghost" size="sm" onClick={() => (countEdit(), keepEdit(on, p), setEditing(false), void shut())}>
               Cancel
             </Button>
             <Button size="sm" title="Keep this edit with your changes (Ctrl/Cmd+S)" onClick={() => void done(area?.value ?? text).catch(fail)}>
