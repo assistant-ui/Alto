@@ -1,7 +1,7 @@
 // A small browser: tabs, a bar and the page under them. After Base's WebPreview.
 import { Add01Icon, ArrowLeft02Icon, ArrowRight02Icon, Copy01Icon, CursorRectangleSelection01Icon, Globe02Icon, ReloadIcon } from "@hugeicons/core-free-icons";
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from "react";
-import { composing } from "../input/keys";
+import { escapes } from "../input/keys";
 import { cx } from "./cx";
 import { IconButton } from "./icon-button";
 import { selectAll } from "./fields";
@@ -239,7 +239,7 @@ function Address({ address, focus, onGo }: { address: string; focus: boolean; on
         onFocus={(e) => e.target.select()}
         onBlur={() => setText(address)}
         onKeyDown={(e) => {
-          if (e.key !== "Escape" || composing(e) || text === address) return;
+          if (!escapes(e) || text === address) return;
           e.stopPropagation();
           setText(address);
         }}

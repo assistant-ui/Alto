@@ -3,7 +3,7 @@
 import { DropdownMenu, DropdownMenuContent, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger, SEGMENT, SEGMENT_ON, SEGMENTS, cn } from "alto-ui";
 import { errorText } from "alto-ui/error-text";
 import { ErrorLine } from "alto-ui/kit/error-line";
-import { commitFirst } from "alto-ui/keys";
+import { commitFirst, composing } from "alto-ui/keys";
 import { keys } from "alto-ui/kit/tip";
 import { rewritten, shown, type Texts } from "alto-ui/window-texts";
 import { ownKept, type Own } from "alto-ui/own-kept";
@@ -220,7 +220,7 @@ function RunForm({ client, from, gone: removed }: { client: Client; from?: Run; 
           className="max-h-[40vh] min-h-16 w-full resize-none bg-transparent px-4 pt-3.5 pb-1 text-message outline-none placeholder:text-muted-foreground"
           onChange={(e) => setPrompt(e.target.value)}
           onKeyDown={(e) => {
-            if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && !commitFirst(e)) start(e);
+            if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && !composing(e) && !commitFirst(e)) start(e);
           }}
         />
         {job === "build" && (

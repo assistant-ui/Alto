@@ -199,6 +199,8 @@ while read -r _ local_sha remote_ref remote_sha; do
   # editor's own isComposing() is another thing.
   raw=$(search -nE 'isComposing([^(A-Za-z0-9_]|$)' 'apps/*.ts' 'apps/*.tsx' 'packages/*.ts' 'packages/*.tsx' 'workers/*.ts' 'workers/*.tsx' ':!packages/ui/src/input/keys.ts') || status=1
   refuse_matches "$raw" "pre-push: a key's isComposing is read only in packages/ui/src/input/keys.ts; use composing, commitFirst and escapes from alto-ui/keys:"
+  # Text fields (<input>, <textarea>, TextField, Textarea) guard Escape with escapes() and Enter with composing() and commitFirst().
+  node scripts/checks/input-keys.mjs "$local_sha" & track_check
   # An app's backend also runs on people's own hosts and on the stand-in its release is built with, which throw at what
   # only a Durable Object in the cloud has (packages/host-kit/durable-sql.ts CLOUD_CTX, CLOUD_STORAGE).
   raw=$(search -nE 'ctx\.((waitUntil|blockConcurrencyWhile|abort|acceptWebSocket|getWebSockets|getTags|set[A-Za-z]*WebSocket[A-Za-z]*|get[A-Za-z]*WebSocket[A-Za-z]*)|storage\.(get|put|delete|list|deleteAll|transaction|sync|setAlarm|getAlarm|deleteAlarm|getCurrentBookmark|getBookmarkForTime))[(<]' 'apps/*/backend/*.ts' 'packages/sdk/src/*.ts' 'packages/ui/src/*.ts') || status=1

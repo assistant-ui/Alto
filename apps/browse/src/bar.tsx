@@ -1,5 +1,5 @@
 import { Add01Icon, FilterIcon, Search01Icon } from "@hugeicons/core-free-icons";
-import { composing, escapes } from "alto-ui/keys";
+import { commitFirst, composing, escapes } from "alto-ui/keys";
 import { cx, Icon, IconButton, Menu, Skeleton } from "alto-ui/kit";
 import { startTransition, useOptimistic, type RefObject } from "react";
 import { flushSync } from "react-dom";
@@ -41,7 +41,7 @@ function Search({ box }: { box: RefObject<HTMLInputElement | null> }) {
             e.preventDefault();
             if (typed) type("");
             else e.currentTarget.blur();
-          } else if (e.key === "ArrowDown" || e.key === "Enter") {
+          } else if (e.key === "ArrowDown" || (e.key === "Enter" && !commitFirst(e))) {
             // Down to what it found.
             e.preventDefault();
             settle();

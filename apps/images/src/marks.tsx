@@ -1,7 +1,7 @@
 // What is drawn on the picture, over it as an SVG in the shown picture's pixels, and the hand that draws it: a pen, a
 // marker, an arrow, a line, a box, an ellipse, words. With the pointer in hand one is picked, moved, changed and removed.
 import { onRestart } from "alto-ui/restart";
-import { composing, escapes } from "alto-ui/keys";
+import { commitFirst, composing, escapes } from "alto-ui/keys";
 import { TooLong } from "alto-ui/kit";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
@@ -245,7 +245,7 @@ export function Writing({ mark, matrix, scale, onDone }: { mark: Mark; matrix: M
           onKeyDown={(e) => {
             if (composing(e)) return;
             if (escapes(e)) (e.stopPropagation(), end(undefined));
-            else if (e.key === "Enter" && !e.shiftKey) (e.preventDefault(), e.stopPropagation(), long || end(text.trim()));
+            else if (e.key === "Enter" && !e.shiftKey && !commitFirst(e)) (e.preventDefault(), e.stopPropagation(), long || end(text.trim()));
           }}
         />
       </div>

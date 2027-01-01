@@ -19,7 +19,7 @@
 // What the person writes in the cell themselves takes its slider along (wrote). Cells are followed when rows move, and
 // one that is deleted, sorted away or no longer a plain number says so in its place.
 import { Cancel01Icon, MoreHorizontalIcon } from "@hugeicons/core-free-icons";
-import { composing, escapes } from "alto-ui/keys";
+import { commitFirst, composing, escapes } from "alto-ui/keys";
 import { Field, Fold, IconButton, Panel, Scrubber, selectAll, TextField } from "alto-ui/kit";
 import { useDeferredValue, useEffect, useMemo, useReducer, useRef, useState, type FocusEvent } from "react";
 import {
@@ -566,7 +566,7 @@ function Entry({ label, cell, n, minus, check, onTake }: { label: string; cell: 
         onChange={(e) => setDraft(e.target.value)}
         onBlur={take}
         onKeyDown={(e) => {
-          if (e.key === "Enter" && !composing(e)) take();
+          if (e.key === "Enter" && !composing(e) && !commitFirst(e)) take();
           else if (escapes(e) && draft !== undefined) {
             // Only the field's own: the panel closes on the next one.
             e.stopPropagation();

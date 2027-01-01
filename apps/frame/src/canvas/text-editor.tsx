@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { commitFirst, escapes } from "alto-ui/keys";
+import { commitFirst, composing, escapes } from "alto-ui/keys";
 import { onPageAway } from "alto-ui/on-page-away";
 import { multiply, transformPoint, worldMatrix } from "../../shared/model/geometry";
 import { FONT_STACKS, LINE_HEIGHT } from "../../shared/model/text";
@@ -86,10 +86,10 @@ function TextArea() {
       onBlur={() => commitTextEdit(editor, value)}
       onKeyDown={(e) => {
         // The Enter that opened it, still held: all the words are selected, and it would take their place.
-        if (e.key === "Enter" && e.repeat && value === textEdit.from) e.preventDefault();
+        if (e.key === "Enter" && e.repeat && value === textEdit.from && !composing(e)) e.preventDefault();
         // Once the key has moved the caret. Another key, such as Shift, leaves the canvas where the person moved it.
         if (/^(Arrow|Home|End|Page)/.test(e.key)) requestAnimationFrame(() => see.current());
-        if (escapes(e) || (e.key === "Enter" && (e.metaKey || e.ctrlKey) && !commitFirst(e))) e.currentTarget.blur();
+        if (escapes(e) || (e.key === "Enter" && (e.metaKey || e.ctrlKey) && !composing(e) && !commitFirst(e))) e.currentTarget.blur();
       }}
       className="absolute top-0 left-0 m-0 resize-none overflow-hidden border-0 bg-transparent p-0 whitespace-pre outline-1 outline-mark"
       style={{

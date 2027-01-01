@@ -5,6 +5,7 @@
 // time, opening on the models, with a way back to the places. Experimental, for the agents on a person's computers (agents.ts).
 import { ArrowLeft01Icon, Search01Icon, ShieldUserIcon, StarIcon } from "@hugeicons/core-free-icons";
 import { findByName } from "alto-ui/find";
+import { commitFirst, composing } from "alto-ui/keys";
 import { type AnyIcon, Icon, IconButton, LikeIcon, Pop, Tip, TrayButton } from "alto-ui/kit";
 import { change, kept } from "alto-ui/kept";
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
@@ -214,7 +215,7 @@ export function Picker({ places: given, providers, value, onChange, fixed, still
                 {narrow && several && <button type="button" className="mi pick-back" onClick={() => setStep("place")}><Icon name={ArrowLeft01Icon} size={16} /><span className="mi-text">{place.name}</span></button>}
                 <label className="pick-find">
                   <Icon name={Search01Icon} size={16} />
-                  <input ref={search} value={find} placeholder="Search models" aria-label="Search models" autoComplete="off" onChange={(e) => setFind(e.target.value)} onKeyDown={(e) => e.key === "Enter" && models[0] && still && (pick({ place: place.id, provider: provider!.id, model: models[0].id }), models[0].efforts ? setStep("effort") : close())} />
+                  <input ref={search} value={find} placeholder="Search models" aria-label="Search models" autoComplete="off" onChange={(e) => setFind(e.target.value)} onKeyDown={(e) => e.key === "Enter" && !composing(e) && !commitFirst(e) && models[0] && still && (pick({ place: place.id, provider: provider!.id, model: models[0].id }), models[0].efforts ? setStep("effort") : close())} />
                 </label>
                 {!providers ? <p className="pick-none">{problem ?? `Asking ${place.name}`}</p> : provider?.problem ? <p className="pick-none">{provider.name}: {provider.problem}</p> : !models.length && <p className="pick-none">{find ? "No model matches." : "No models to pick from."}</p>}
                 {!find.trim() && stars.length > 0 && (
