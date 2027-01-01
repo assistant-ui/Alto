@@ -336,7 +336,7 @@ A server that already knows its owner can run altod in its own process, in place
 Everything named `unstable_` here changes without notice. `pnpm altod:build` builds the package's `dist/`.
 
 ```ts
-import { createAltod } from "altod";
+import { createAltod } from "./packages/altod/dist/index.js";
 
 const altod = await createAltod({
   dataDir: "/srv/me/altod",
