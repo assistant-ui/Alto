@@ -49,7 +49,6 @@ const Result = memo(function Result({ result: { file: f, place }, i, active, ope
         items.splice(1, 0, { label: "Show in folder", run: () => reveal(f) });
         return items;
       }}
-      className="scroll-mt-32"
     />
   );
 });

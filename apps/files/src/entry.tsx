@@ -111,7 +111,7 @@ export function Entry(p: { id: string; optionId?: string; label: string; icon: R
       aria-selected={on}
       data-selected={on}
       className={cn(
-        "group/item relative cursor-default rounded-surface outline-none select-none focus-visible:ring-2 focus-visible:ring-ring/50 hover:bg-foreground/[0.04] data-[selected=true]:bg-foreground/[0.07]",
+        "group/item relative scroll-mt-32 cursor-default rounded-surface outline-none select-none focus-visible:ring-2 focus-visible:ring-ring/50 hover:bg-foreground/[0.04] data-[selected=true]:bg-foreground/[0.07]",
         "group-data-[layout=grid]/pane:grid group-data-[layout=grid]/pane:content-start group-data-[layout=grid]/pane:justify-items-center group-data-[layout=grid]/pane:gap-2 group-data-[layout=grid]/pane:px-2 group-data-[layout=grid]/pane:pt-4 group-data-[layout=grid]/pane:pb-3 group-data-[layout=grid]/pane:text-center",
         "group-data-[layout=list]/pane:grid group-data-[layout=list]/pane:min-h-row group-data-[layout=list]/pane:grid-cols-subgrid group-data-[layout=list]/pane:col-span-full group-data-[layout=list]/pane:items-center group-data-[layout=list]/pane:rounded-control group-data-[layout=list]/pane:px-2 group-data-[layout=list]/pane:py-1",
         className,
