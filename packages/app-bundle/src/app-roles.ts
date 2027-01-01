@@ -35,7 +35,7 @@ export const ROLES = {
   store: {
     title: "Store",
     builtIn: "Explore",
-    hint: "Opens from a new tab and Search. It sees which of the apps it lists you have here, and may ask you to add one. Alto asks you each time.",
+    hint: "Opens from a new tab and Search. It sees which of the apps it lists you have here. In Explore, + adds an app at once. For any other store, Alto asks you each time.",
   },
 } as const;
 

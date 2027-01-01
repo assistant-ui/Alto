@@ -131,6 +131,7 @@ export async function addByDid(asker: InstalledApp, did: unknown, pressed: boole
     const tab = await openApp(here.id);
     if (tab) open(tab);
   } else {
+    // Settings says so, too, under Roles (ROLES.store's hint).
     if (own && fromList && !have && told) say(`Adding ${shownName(found.name, found.did)}…`);
     else if (!(await askToAdd(found, have, asker))) throw declined();
     await addAsked(found, async () => {
