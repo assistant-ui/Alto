@@ -129,7 +129,8 @@ export function openHostDb(path: string, timeoutMs = LOCK_MS): DatabaseSync {
   if (existsSync(path)) checkBeforeOpen(path);
   const db = new DatabaseSync(pathToFileURL(path), { timeout: timeoutMs });
   try {
-    db.exec("PRAGMA synchronous = EXTRA");
+    // Overwritten when deleted, as in the box's database: a schedule's data and an attachment's name are the app's too.
+    db.exec("PRAGMA synchronous = EXTRA; PRAGMA secure_delete = ON");
     checkPages(path, db);
     return db;
   } catch (e) {

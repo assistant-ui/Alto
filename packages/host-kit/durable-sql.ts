@@ -196,9 +196,9 @@ function boundValue(value: unknown): SQLInputValue {
 
 const PLATFORM = /^_cf_/i;
 const RENAMED_TO_PLATFORM = /\brename\s+to\s*["'`[]?_cf_/i;
-/** Whether what SQLite is asked to allow is the platform's, as the cloud refuses it: a table, index, view or trigger of its, or the journal's mode. */
+/** Whether what SQLite is asked to allow is the platform's, as the cloud refuses it: a table, index, view or trigger of its, the journal's mode, or whether deleted rows are overwritten (box-entry.ts). */
 function isPlatforms(query: string, action: number, [first, second]: (string | null)[]): boolean {
-  if (action === constants.SQLITE_PRAGMA) return first?.toLowerCase() === "journal_mode";
+  if (action === constants.SQLITE_PRAGMA) return ["journal_mode", "secure_delete"].includes(first?.toLowerCase() ?? "");
   // ANALYZE and REINDEX go over every table, and the cloud lets them.
   if (action === constants.SQLITE_ANALYZE || action === constants.SQLITE_REINDEX) return false;
   // SQLite says what table is altered, not its new name.

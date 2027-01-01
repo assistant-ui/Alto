@@ -136,6 +136,11 @@ Anything else is refused at `start`, before altod serves.
     lists the table. An app that goes over every table there must skip those names. An empty `_cf_KV`, which an older
     altod made in every file, may be read and dropped; the next `kv.put()` makes it again. On Node 24.0 to 24.9, altod
     can't refuse such SQL: after a drop, the kv data is gone and each kv call fails until the file's box starts again.
+  - What an app deletes is overwritten in the file, not only unlinked from its tables (SQLite's `secure_delete`), and so are
+    altod's own notes of a file, such as a schedule's data and an attachment's name. `PRAGMA secure_delete` is refused, as in
+    the cloud. What was deleted under an
+    altod before 0.0.4 stays in a file's free space until SQLite uses that again. To clear it at once, stop altod and run
+    `VACUUM` on the file's `liveworker.sqlite` and `host.sqlite`; an app can't. Copies and backups keep what was in them.
   - `PRAGMA journal_mode` is refused the same way. At startup, the box tries to switch a file from write-ahead logging
     (WAL) back to SQLite's default mode, but another reader can keep it in WAL mode.
   - It has no sockets, and its `fetch()` goes through altod, which sends only https to hosts the app's

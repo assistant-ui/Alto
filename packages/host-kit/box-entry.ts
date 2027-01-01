@@ -46,6 +46,8 @@ const LiveWorker = classes[0] as new (ctx: object, env: Record<string, string>) 
 const db = new DatabaseSync(join(process.cwd(), DATABASE));
 // SQLite can't make its temporary files in the box: a large sort, an index or VACUUM works in memory, within the box's limit.
 db.exec("PRAGMA temp_store = MEMORY");
+// What an app deletes is overwritten in the file too: SQLite leaves it in the file's free space else, for whoever reads the file or a copy of it.
+db.exec("PRAGMA secure_delete = ON");
 // altod reads the file's commits from its header's counter, and while the file stays in WAL from SQLite's -shm index,
 // which it can't always read: a database an app put in WAL leaves it when it can.
 try {

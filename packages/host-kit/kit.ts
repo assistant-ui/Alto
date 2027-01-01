@@ -139,6 +139,7 @@ export { fetchDidDocument } from "../app-bundle/src/swbn/did-fetch";
 export { BROKER_COOKIE, REFRESH_COOKIE, dbatRoute, endBrokerCookie, isDbatPath, syncBrokerCookie, type DbatCloud, type DbatDeps, type DbatSession } from "../../workers/dashboard/worker/dbat/dbat";
 export { appPreflight, directAppOrigin, onSandbox, withAppCors } from "../../workers/dashboard/app-direct";
 export { shellOnlyCall } from "../protocol/src/shell-calls";
+// Kit 91: a box's storage overwrites what an app deletes (box-entry.ts).
 // Kit 87: what a screen's token (DbatClaims.screen) lets through, and on which build.
 export { BUILD_CHANGED, SCREEN_ONLY, screenRefusal, screenRoute } from "../protocol/src/screen-calls";
 
@@ -156,7 +157,7 @@ export const APP_SANDBOXES = ["https://{key}.apps.auiusercontent.com"] as const;
  * Bumped when the kit's API or wire changes; a host may check it. "Kit N:" in a comment is the version whose code brought
  * what it describes (git log -S on that code), not the one that first wrote it down.
  */
-export const KIT_VERSION = 90;
+export const KIT_VERSION = 91;
 
 /**
  * The cloud's deploy checks, plus one of a host's own: it refuses an app whose backend may reach any public host
