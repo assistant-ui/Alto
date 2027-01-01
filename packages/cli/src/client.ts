@@ -178,22 +178,32 @@ export const followLanesWith = (follower: LaneFollower | undefined): LaneFollowe
   return before;
 };
 
+/** No answer to a tool's call, which may have run: why (`cause`). `restarting`: the inbox is, so it is worth asking again. */
+export class Unanswered {
+  readonly cause: Error;
+  readonly restarting: boolean;
+  constructor(cause: unknown, status?: number) {
+    this.cause = cause instanceof Error ? cause : new Error(String(cause));
+    this.restarting = status !== undefined ? RESTARTING.has(status) : dropped(cause);
+  }
+}
+
 /**
  * Another way to send some writes: the Alto CLI's sends them as the actor's MCP tools (assistant-ui/alto packages/cli
- * lane-mcp.ts), registered as it starts; this CLI registers none. `call` answers the tool's result (its structured
+ * lane-mcp.ts), registered as it starts. `call` answers the tool's result (its structured
  * content), throws its refusal as Refused (the server answered it and did nothing), or answers "unserved" where the
- * server has no such tool or won't take the request: the write goes as before.
- * The writes: a secret taken out (`redact`, `session.redact`), a routing rule
- * (`routing.set`), the agent's own (agent.register, .update, .beat, .idle, .gone), and the hooks' (`hook`).
+ * server has no such tool or won't take the request: the write goes the REST way.
+ * The writes: a secret taken out (`redact`, `session.redact`), a routing rule (`routing.set`), and the agent's own
+ * (agent.register, .update, .beat, .idle, .gone). The hooks' calls have no REST way (`hook`).
  */
 export type ToolCaller = {
   call: (client: BoardClient, name: string, args: Record<string, unknown>) => Promise<unknown>;
   /**
    * A tool called at once, without listing the server's tools first (a hook's process lists none: one call, not
    * three): its result, its refusal thrown, "unserved" where the server is known not to serve it (no such method or
-   * tool, a 404: the tool never ran), or "unanswered" when the tool may have run (no answer or an inconclusive status,
+   * tool, a 404: the tool never ran), or Unanswered when the tool may have run (no answer or an inconclusive status,
    * exit.ts). The hooks' inbox calls and the agent inbox go this way alone (BoardClient.hook); the agent's own (agent.*:
-   * toolOf) the REST way where "unserved". A write that is "unanswered" is sent to the tool again with the same `once`
+   * toolOf) the REST way where "unserved". A write that is Unanswered is sent to the tool again with the same `once`
    * key, so one whose answer was lost runs once.
    */
   direct?: (client: BoardClient, name: string, args: Record<string, unknown>) => Promise<unknown>;
@@ -374,17 +384,16 @@ export class BoardClient {
   }
 
   /**
-   * A command's read, or what may be done twice, while its inbox restarts, for up to LOOK_WAIT_MS: then its last answer or error. A hook's or a
-   * stream's (`quiet`) is sent once: each has its own time.
+   * A command's read, or what may be done twice, while its inbox restarts (`away` says so of an answer), for up to
+   * LOOK_WAIT_MS: then its last answer or error. A hook's or a stream's (`quiet`) is sent once: each has its own time.
    */
-  async #whileAway(send: () => Promise<Response>): Promise<Response> {
+  async #whileAway<T>(send: () => Promise<T>, away: (answer: T) => boolean): Promise<T> {
     const end = this.onWait !== "quiet" ? Date.now() + LOOK_WAIT_MS : 0;
     const say = waiting(this.entry, this.onWait, LOOK_WAIT_MS);
     for (let wait = 500; ; wait = Math.min(wait * 2, 4_000)) {
       try {
-        const response = await send();
-        if (!RESTARTING.has(response.status) || Date.now() >= end) return response;
-        await response.body?.cancel().catch(() => {});
+        const answer = await send();
+        if (Date.now() >= end || !away(answer)) return answer;
       } catch (error) {
         if (!dropped(error) || Date.now() >= end) throw error;
       }
@@ -392,6 +401,14 @@ export class BoardClient {
       await this.retry.sleep(wait);
     }
   }
+
+  /** A request's read, sent again while its inbox is away. */
+  #look = (send: () => Promise<Response>): Promise<Response> =>
+    this.#whileAway(send, (response) => {
+      if (!RESTARTING.has(response.status)) return false;
+      response.body?.cancel().catch(() => {});
+      return true;
+    });
 
   /** This client's fetcher, every call of it ended by `signal` (none: as it is). */
   #timed(signal: AbortSignal | undefined): typeof fetch {
@@ -412,7 +429,7 @@ export class BoardClient {
         headers: await this.headers({ ...(body !== undefined && { "content-type": "application/json" }), ...(key && { "idempotency-key": key }) }),
         ...(body !== undefined && { body: JSON.stringify(body) }),
       });
-    const response = key ? await this.#untilAnswered(send) : await this.#whileAway(send);
+    const response = key ? await this.#untilAnswered(send) : await this.#look(send);
     if (response.status === 401 && !retried && this.entry.dev === undefined) {
       forgetToken(this.entry);
       return this.request(method, path, body, true, key, signal);
@@ -451,7 +468,7 @@ export class BoardClient {
       const path = file ? `attachments/${encodeURIComponent(file.id)}?append=1` : `attachments?name=${encodeURIComponent(name)}`;
       const send = async () => this.fetcher(this.url(path), { method: "POST", headers: await this.headers({ "content-type": "application/octet-stream" }), body: part });
       // The first part begins a file that no message has yet, so sent twice it does no harm. A further part is sent once.
-      let response = await (file ? send() : this.#whileAway(send));
+      let response = await (file ? send() : this.#look(send));
       if (response.status === 401 && this.entry.dev === undefined) {
         forgetToken(this.entry);
         response = await send();
@@ -490,7 +507,7 @@ export class BoardClient {
 
   /** A message's file (`GET attachments/<id>`): its bytes, type and name, as the inbox serves them to its members. */
   async attachment(id: string, retried = false): Promise<{ bytes: Uint8Array; type: string; name: string; size: number }> {
-    const response = await this.#whileAway(async () => this.fetcher(this.url(`attachments/${encodeURIComponent(id)}`), { headers: await this.headers() }));
+    const response = await this.#look(async () => this.fetcher(this.url(`attachments/${encodeURIComponent(id)}`), { headers: await this.headers() }));
     if (response.status === 401 && !retried && this.entry.dev === undefined) {
       forgetToken(this.entry);
       return this.attachment(id, true);
@@ -572,8 +589,8 @@ export class BoardClient {
     const say = waiting(this.entry, this.onWait, this.retry.budgetMs);
     for (let wait = 500; ; wait = Math.min(wait * 2, 8_000)) {
       const value = await toolCaller!.direct!(this, name, args);
-      if (value !== "unanswered") return value;
-      if (Date.now() + wait > end) throw new WriteUnknown(new Error(`${name}: no answer`));
+      if (!(value instanceof Unanswered)) return value;
+      if (Date.now() + wait > end) throw new WriteUnknown(value.cause);
       say();
       await this.retry.sleep(wait);
     }
@@ -582,21 +599,21 @@ export class BoardClient {
   /**
    * One call a hook makes on the inbox (hooks.ts), as the inbox's tool `name` (its MCP server's hookTools), called at
    * once (callToolsWith `direct`). A write (HOOK_WRITES) carries one `once` key for all its tries and is sent again until
-   * it is answered (#directUntilAnswered); a read whose answer was lost is asked once more. None: it throws, and the
-   * hook goes on without it.
+   * it is answered (#directUntilAnswered); a read waits out a restart as any read does (#whileAway), a hook's
+   * asked once more at once. None: it throws why, and the hook goes on without it.
    */
   async hook<T>(name: string, args: Record<string, unknown>): Promise<T> {
-    const ask = () => toolCaller?.direct?.(this, name, args);
-    let value = HOOK_WRITES.has(name) ? await this.#directUntilAnswered(name, { ...args, once: crypto.randomUUID() }) : await ask();
-    if (value === "unanswered") value = await ask();
-    if (value === undefined || value === "unserved" || value === "unanswered") throw new Error(`${name}: the inbox gave no answer`);
+    const ask = async () => toolCaller?.direct?.(this, name, args);
+    let value = HOOK_WRITES.has(name) ? await this.#directUntilAnswered(name, { ...args, once: crypto.randomUUID() }) : await this.#whileAway(ask, (v) => v instanceof Unanswered && v.restarting);
+    if (value instanceof Unanswered && this.onWait === "quiet") value = await ask();
+    if (value instanceof Unanswered) throw value.cause;
+    if (value === undefined || value === "unserved") throw new Error(`${name}: the inbox has no such tool`);
     return value as T;
   }
 
   /** One of the conversations' commands the page sends (`POST threads/commands`), as this caller: e.g. moveMessage. */
   threadsCommand = <T = unknown>(name: string, args: unknown[]) => this.request<T>("POST", "threads/commands", { name, args });
-  /** `once`: the write's own Idempotency-Key, for one that several callers may send at the same time (hooks.ts): done once. */
-  op = (key: string, ops: Op[], once?: string) => this.request<CommandResult<Task>>("POST", "commands", { command: "op", args: { key, ops } }, false, once);
+  op = (key: string, ops: Op[]) => this.request<CommandResult<Task>>("POST", "commands", { command: "op", args: { key, ops } });
 
   /**
    * Follows the events lane from a position (`now`: from its head). Calls `onStart` once per connection with where it

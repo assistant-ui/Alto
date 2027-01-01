@@ -23,10 +23,10 @@
  * Besides the stream, callToolsWith takes from here the writes the servers' tools send (callTool, after their
  * listing), the calls made at once with no listing first (callDirect: a hook's inbox calls, the agent's own, the agent
  * inbox), and the one read of the lane with nothing to wait for (readLane: what a restarted stream missed, where a first
- * registration starts), each going the REST way where the server doesn't serve it.
+ * registration starts). The writes, the agent's own and that read go the REST way where the server doesn't serve them.
  */
 import { SignedOut } from "../auth.ts";
-import { Refused, type BoardClient, type LaneHandlers, type LaneRow, type LaneStart } from "../client.ts";
+import { Refused, Unanswered, type BoardClient, type LaneHandlers, type LaneRow, type LaneStart } from "../client.ts";
 import { inconclusive } from "../exit.ts";
 import type { Refusal } from "../protocol.ts";
 import { CLI_VERSION } from "../update.ts";
@@ -190,9 +190,9 @@ export async function callTool(client: BoardClient, name: string, args: Record<s
 /**
  * One call of a tool, without listing the server's tools first (callToolsWith `direct`: a hook's process makes
  * one or two calls and lists nothing). "unserved" where the server is known not to serve it (no such tool, a build from
- * before; no such method; 404, 405, 501): the tool never ran. "unanswered" where the
+ * before; no such method; 404, 405, 501): the tool never ran. Unanswered where the
  * outcome is unknown (no answer, an inconclusive status, exit.ts): it may have run, so a write is sent to the tool again
- * with its same `once` key (BoardClient.hook), never the REST way. A refusal is thrown as the inbox's Refused.
+ * with its same `once` key. A refusal is thrown as the inbox's Refused.
  */
 export async function callDirect(client: BoardClient, name: string, args: Record<string, unknown>): Promise<unknown> {
   const body = request("tools/call", { name, arguments: args });
@@ -201,7 +201,7 @@ export async function callDirect(client: BoardClient, name: string, args: Record
     const response = await client.mcp(body, headersFor("tools/call", name));
     if (missing(response.status, "tools/call") || inconclusive(response.status)) {
       await response.body?.cancel().catch(() => {});
-      return missing(response.status, "tools/call") ? "unserved" : "unanswered";
+      return missing(response.status, "tools/call") ? "unserved" : new Unanswered(`the inbox answered ${response.status}`, response.status);
     }
     for await (const m of messages(response)) {
       if (m.id !== body.id) continue;
@@ -215,9 +215,9 @@ export async function callDirect(client: BoardClient, name: string, args: Record
     }
   } catch (error) {
     if (error instanceof Refused || error instanceof SignedOut) throw error;
-    return "unanswered";
+    return new Unanswered(error);
   }
-  if (!result) return "unanswered";
+  if (!result) return new Unanswered("the inbox's answer broke off");
   return decodeToolResult(name, result);
 }
 
@@ -232,7 +232,7 @@ export async function readLane(client: BoardClient, from: number | "now", signal
   try {
     const answer = await callDirect(client, "events", { from });
     // A read whose answer was lost is read again, the GET way.
-    if (answer === "unserved" || answer === "unanswered") return "unserved";
+    if (answer === "unserved" || answer instanceof Unanswered) return "unserved";
     first = answer as LaneRead;
   } catch (error) {
     if (error instanceof SignedOut) throw error;
