@@ -42,6 +42,8 @@ let layout: "grid" | "list" = pref("layout", "grid") === "list" ? "list" : "grid
 let sort: SortBy = pref("sort", "name") === "date" ? "date" : "name";
 let selected = "";
 let status = "";
+/** What the last listing that failed said. Shown beside `status` until a listing works: no other action clears it. */
+let listStatus: string | undefined;
 /** What's typed in Search. While there's any, the pane shows the files it finds instead of the view. */
 let query = "";
 let searchBox: HTMLInputElement | null = null;
@@ -56,7 +58,7 @@ let asking: (Ask & { answer: (value: string | null) => void; back?: HTMLElement 
 let over = "";
 
 /** What the page shows. A new object on every change, which redraws it. */
-const snapshot = () => ({ index, trash, trashReading, trashStatus, view, layout, sort, selected, status, menu, asking, over, query });
+const snapshot = () => ({ index, trash, trashReading, trashStatus, view, layout, sort, selected, status, listStatus, menu, asking, over, query });
 export type Snapshot = ReturnType<typeof snapshot>;
 
 let shown = snapshot();
@@ -331,19 +333,18 @@ export function setSort(s: SortBy) {
 }
 
 let loading: Promise<void> | undefined;
-/** What the last listing that failed said: the next one that works takes it away. */
-let listFailed = "";
 export async function load() {
   // One listing at a time; a call meanwhile waits for it, then lists again.
   while (loading) await loading;
   loading = (async () => {
     try {
       index = await alto.files.all();
-      if (status === "Loading…" || status === listFailed) status = "";
+      listStatus = undefined;
     } catch (e) {
       index = undefined;
-      status = listFailed = e instanceof CloudError && e.code === "forbidden" ? "Only the Files app from the App Store can list your files." : `Couldn't list your files: ${errorText(e)}`;
+      listStatus = e instanceof CloudError && e.code === "forbidden" ? "Only the Files app from the App Store can list your files." : `Couldn't list your files: ${errorText(e)}`;
     }
+    if (status === "Loading…") status = "";
     redraw();
   })();
   await loading;

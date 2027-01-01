@@ -220,7 +220,7 @@ function Files() {
   const searching = !!v.query.trim();
   const search = useMemo(() => (v.index && searching ? fileSearch(v.index, v.sort) : undefined), [v.index, searching, v.sort]);
   const found = useMemo(() => search?.(v.query), [search, v.query]);
-  // Under the status: what Trash couldn't read over Trash, else what isn't listed.
+  // Under the status and a failed listing's line: what Trash couldn't read over Trash, else what isn't listed.
   const missing = !found && v.view.level === "trash" ? v.trashStatus : v.index && unlisted(v.index, (host) => !!found || v.view.level !== "host" || host === v.view.host);
   return (
     <div className="min-h-dvh text-body">
@@ -234,9 +234,11 @@ function Files() {
       </header>
       <main className="mx-auto max-w-5xl px-gutter pt-3 pb-12">
         <p role="status" aria-live="polite" className="mb-3 text-meta text-muted-foreground empty:hidden">
-          {v.status}
-          {v.status && missing && <br />}
-          {missing}
+          {[v.status, v.listStatus, missing].filter(Boolean).map((line, i) => (
+            <span key={i} className="block">
+              {line}
+            </span>
+          ))}
         </p>
         <p aria-live="polite" className="sr-only">
           {found && (found.length ? `${found.length} ${found.length === 1 ? "file" : "files"} found` : "No files found")}
