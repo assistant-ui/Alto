@@ -329,24 +329,32 @@ function wholeAnswers(messages: readonly Message[], here?: InFile) {
 /** Else the model takes the start for all it ever had, and takes back what it rightly said from the rest. */
 const CUT_NOTE = "[You had all of this when you read it. Only its start is kept here. What you said from it then came from all of it: don't take that back because it isn't here now. To say more from it, read it again.]";
 
-/** The most of pictures one question sends along: Alto takes 4 MB in all. */
+/** The most of pictures one call of the model sends along: Alto takes 4 MB in all. */
 const MAX_PICTURES = 2_500_000;
 
-/** The conversation as the model reads it (the AI SDK's messages): a step with what came back after it. Only the newest pictures go. */
+/** A call's messages with only the newest pictures, attached ones and those a file's tools answered with alike, and a line in the place of each older one. */
+function newestPictures(messages: readonly LoopMessage[]): LoopMessage[] {
+  let room = MAX_PICTURES;
+  const lastFirst = <T, U>(all: readonly T[], of: (one: T) => U): U[] => [...all].reverse().map(of).reverse();
+  const fit = (part: any): unknown => {
+    if (part.type === "tool-result" && part.output.type === "content") return { ...part, output: { ...part.output, value: lastFirst(part.output.value, fit) } };
+    if (part.type !== "file" || (room -= part.data.data.length) >= 0) return part;
+    return { type: "text", text: part.filename ? `[A picture was here: ${part.filename}. It is no longer sent along; ask for it again if you need it.]` : "[A picture was here. It is no longer sent along: to see it as it is now, look again.]" };
+  };
+  return lastFirst(messages, (m) => (Array.isArray(m.content) ? { ...m, content: lastFirst(m.content, fit) } : m));
+}
+
+/** The conversation as the model reads it (the AI SDK's messages): a step with what came back after it. */
 function toWire(messages: readonly Message[], here?: InFile): LoopMessage[] {
   /** A step in another file than the one in front says whose answer it is, in the answer itself. */
   const elsewhere = (was: Known | undefined) => (was && !(here && isSame(was, here)) ? `[This was in another file than the one in front now: ${was.names}.]\n` : "");
   const chosen = wholeAnswers(messages, here);
   const wire: LoopMessage[] = [];
-  let room = MAX_PICTURES;
-  const sent = new Set<object>();
-  for (const f of messages.flatMap((m) => (m.from === "person" ? (m.files ?? []) : [])).reverse()) if (f.type === "image" && (room -= f.data.length) >= 0) sent.add(f);
   for (const m of messages) {
     if (m.from === "person") {
       const files = (m.files ?? []).map((f) => {
-        if (f.type === "image" && !sent.has(f)) return { type: "text", text: `[A picture was here: ${f.name}. It is no longer sent along; ask for it again if you need it.]` };
         const picture = f.type === "image" ? /^data:([^;,]+);base64,(.*)$/s.exec(f.data) : null;
-        return picture ? { type: "file", mediaType: picture[1], data: { type: "data", data: picture[2] } } : { type: "text", text: `<attachment name=${JSON.stringify(f.name)}>\n${f.data}\n</attachment>` };
+        return picture ? { type: "file", filename: f.name, mediaType: picture[1], data: { type: "data", data: picture[2] } } : { type: "text", text: `<attachment name=${JSON.stringify(f.name)}>\n${f.data}\n</attachment>` };
       });
       const note = here && m === messages.at(-1) ? besideIt(here) : undefined;
       const content = [...(m.text ? [{ type: "text", text: m.text }] : []), ...files, ...(note ? [{ type: "text", text: note }] : [])];
@@ -397,7 +405,7 @@ export async function answer({ chat, turn, id, messages, model, work, front, fil
   const say = (stepped?: true) => tell({ parts: [...now], ...(doing && { doing }), ...(answered && { model: answered }), ...(stepped && { stepped }) });
   const about = work.made ? `The app this conversation is about is "${work.made.name}".` : "There is no app in this conversation yet.";
   await runToolLoop({
-    call: (options, signal) => aiCall(options, model, signal),
+    call: (options, signal) => aiCall({ ...options, prompt: newestPictures(options.prompt as LoopMessage[]) }, model, signal),
     options: { maxOutputTokens: 16_000 },
     messages: [{ role: "system", content: [SYSTEM, todayIs(), about, file ? aboutFile(file) : front, file && movedFrom(lastFile(messages), file)].filter(Boolean).join("\n\n") }, ...toWire(messages, file)],
     tools: allTools(work, file, chat, turn, workedInFiles(messages), signal),
