@@ -25,7 +25,7 @@ type Gesture =
   | { kind: "band"; start: Pt; kept: string[]; end?: Pt }
   | { kind: "draw"; id: string; points: Pt[]; z: number }
   | { kind: "make"; id: string; start: Pt; from?: string; z: number }
-  | { kind: "erase"; ids: Set<string> };
+  | { kind: "erase"; ids: Set<string>; at: Pt };
 
 /** Where the pointer took hold relative to the edges it moves, even when the handle sits outside the box. */
 const handleOffset = (p: Pt, box: Box, handle: string): Pt => ({
@@ -332,7 +332,11 @@ export function useBoardGestures({
       });
     }
     setSel([]);
-    if (tool === "eraser") return begin({ kind: "erase", ids: new Set() });
+    if (tool === "eraser") {
+      const g = { kind: "erase" as const, ids: new Set<string>(), at: p };
+      begin(g);
+      return erase(g, p);
+    }
     if (full()) return;
     if (tool === "pen" || tool === "marker") {
       const g: Gesture = { kind: "draw", id: newId(), points: [p], z: top() + 1 };
@@ -340,6 +344,27 @@ export function useBoardGestures({
       return begin(g);
     }
     begin({ kind: "make", id: newId(), start: snapped(p, free), from: tool === "line" || tool === "arrow" ? joinable(e.clientX, e.clientY, real) : undefined, z: top() + 1 });
+  }
+
+  /** Puts the strokes between where the eraser was and `p` under it: looked for along the way there, in steps narrower than a stroke is to press, so a quick move passes over none. */
+  function erase(g: Extract<Gesture, { kind: "erase" }>, p: Pt) {
+    const { at } = g;
+    const way = around([at, p]);
+    const steps = Math.ceil(Math.hypot(way.w, way.h) / 12) || 1;
+    for (const item of items) {
+      if (item.kind !== "pen" || item.lock || g.ids.has(item.id)) continue;
+      const room = Math.max(item.sw, 14) / 2;
+      const near = (b: Box, of: Box) => touches({ x: b.x - room, y: b.y - room, w: b.w + 2 * room, h: b.h + 2 * room }, of);
+      if (!near(boundsOf(item, real), way)) continue;
+      const path = document.querySelector<SVGPathElement>(`[data-id="${item.id}"] .cv-hit`);
+      for (let i = 0; i <= steps && !g.ids.has(item.id); i++) {
+        // In the stroke's own frame, where it is upright.
+        const q = turn({ x: at.x + ((p.x - at.x) * i) / steps, y: at.y + ((p.y - at.y) * i) / steps }, middle(item), -item.rot);
+        if (near(item, { ...q, w: 0, h: 0 }) && path?.isPointInStroke({ x: q.x - item.x, y: q.y - item.y })) g.ids.add(item.id);
+      }
+    }
+    g.at = p;
+    setFaint(new Set(g.ids));
   }
 
   function move(e: ReactPointerEvent<HTMLDivElement>) {
@@ -371,13 +396,7 @@ export function useBoardGestures({
       pending.current ??= requestAnimationFrame(() => flushSync(drawPreview));
       return;
     }
-    if (g.kind === "erase") {
-      for (const el of document.elementsFromPoint(e.clientX, e.clientY)) {
-        const id = el.closest<HTMLElement>("[data-kind='pen']")?.dataset.id;
-        if (id && !real.get(id)?.lock) g.ids.add(id);
-      }
-      return setFaint(new Set(g.ids));
-    }
+    if (g.kind === "erase") return erase(g, p);
     if (g.kind === "make") {
       if (Math.hypot(p.x - g.start.x, p.y - g.start.y) * view.k < 4) return setDraft(undefined);
       const item = made(g, tool === "line" || tool === "arrow" ? p : snapped(p, free), e, false, tool, shape, look, real);
