@@ -22,17 +22,17 @@ const refuse = (error: string, message: string) => Response.json({ error, messag
 
 /** All that the platform says of a page's person. Whatever else it says of a caller (via, agent, session, client...) is no page's. */
 const PERSON = new Set(["user", "roles", "role", "until"]);
-/** Whether a person calls and no agent, by what the platform says of the caller. A via the runtime doesn't know is only in the header. */
-function person(env: unknown, request: Request): boolean {
+/** Whether a person calls and no agent, by what the platform says of the caller. */
+function person(env: unknown): boolean {
   const caller = platform(env).caller();
-  return !!caller && "user" in caller && !request.headers.has("x-alto-via") && Object.keys(caller).every((name) => PERSON.has(name));
+  return !!caller && "user" in caller && Object.keys(caller).every((name) => PERSON.has(name));
 }
 /** From an origin of the app's own. */
 const ownOrigin = (env: unknown, origin: string | null) => !!origin && !!platform(env).origins?.includes(origin);
 /** Whether this comes from the app's page, with a person at it. */
-const fromPage = (env: unknown, request: Request) => person(env, request) && ownOrigin(env, request.headers.get("origin"));
+const fromPage = (env: unknown, request: Request) => person(env) && ownOrigin(env, request.headers.get("origin"));
 /** Whether this is the file's owner in person: on the page, or through a host of theirs, whose own calls have no origin. */
-const byOwner = (env: unknown, request: Request) => person(env, request) && !!platform(env).caller()?.roles.includes("owner") && (!request.headers.has("origin") || fromPage(env, request));
+const byOwner = (env: unknown, request: Request) => person(env) && !!platform(env).caller()?.roles.includes("owner") && (!request.headers.has("origin") || fromPage(env, request));
 
 export const Hiring = statewireApp(
   (query, sql, atomic) => ({ store: new Store(query), events: fileEvents(sql), atomic }),
