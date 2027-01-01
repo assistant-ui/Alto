@@ -1,7 +1,7 @@
 import { ArrowDown01Icon, ArrowUp01Icon, CodeIcon, Copy01Icon, FileDownloadIcon, ListViewIcon, Tick02Icon } from "@hugeicons/core-free-icons";
 import { copyText } from "alto-ui/clipboard";
 import { Fold, Icon, IconSwap, Notice, Segments, TextSwap } from "alto-ui/kit";
-import { useEffect, useRef, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import { actions } from "./actions";
 import { download } from "./library";
 import type { Shortcut } from "../shared/model";
@@ -13,7 +13,8 @@ function count(n: number) {
   return n + (n === 1 ? " item" : " items");
 }
 
-export function Result({ snapshot, changed, check }: { snapshot: Snapshot; changed: boolean; check: (checked: number[]) => void }) {
+/** Its props stay the same from key to key in the note, so memo keeps a long list from being drawn again on each. */
+export const Result = memo(function Result({ snapshot, changed, update }: { snapshot: Snapshot; changed: boolean; update: (snapshot: Snapshot) => void }) {
   const { shortcut, output, checked } = snapshot;
   const staleReason = snapshot.rerunFailed ? "The last run failed." : changed ? "This shortcut changed." : undefined;
   const [raw, setRaw] = useState(false);
@@ -98,7 +99,7 @@ export function Result({ snapshot, changed, check }: { snapshot: Snapshot; chang
                     type="checkbox"
                     checked={checked.includes(i)}
                     onChange={(e) => {
-                      check(e.target.checked ? [...checked, i] : checked.filter((n) => n !== i));
+                      update({ ...snapshot, checked: e.target.checked ? [...checked, i] : checked.filter((n) => n !== i) });
                       setCopy("ready");
                     }}
                   />
@@ -143,4 +144,4 @@ export function Result({ snapshot, changed, check }: { snapshot: Snapshot; chang
       </span>
     </section>
   );
-}
+});

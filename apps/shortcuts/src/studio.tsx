@@ -86,7 +86,7 @@ export function Studio({ shortcut, typing, editable, change, report, sidebar, ad
       />
     </div>
   ) : snapshot ? (
-    <Result key={snapshot.id} snapshot={snapshot} changed={!same(snapshot.shortcut, shortcut)} check={(checked) => setSnapshot({ ...snapshot, checked })} />
+    <Result key={snapshot.id} snapshot={snapshot} changed={!same(snapshot.shortcut, shortcut)} update={setSnapshot} />
   ) : (
     <p className="hint empty">Run the shortcut to see its list here.</p>
   );
