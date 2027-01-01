@@ -256,8 +256,10 @@ export class Editor {
   }
 }
 
+/** `ids` without the layers that are gone. The same list while none is: a new one says that somebody picked anew. */
 function existing(doc: Doc, ids: readonly string[]): string[] {
-  return ids.filter((id) => doc.nodes[id]);
+  const there = ids.filter((id) => doc.nodes[id]);
+  return there.length === ids.length ? (ids as string[]) : there;
 }
 
 export const EditorContext = createContext<Editor | null>(null);

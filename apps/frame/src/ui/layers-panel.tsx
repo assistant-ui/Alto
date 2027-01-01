@@ -153,13 +153,14 @@ export function LayersPanel() {
   const rows = flatten(doc, collapsed);
   const picked = new Set(selection);
 
-  // Reveal layers selected on the canvas. Runs on selection changes only, so collapsing by hand sticks.
+  const parents = selection.map((id) => doc.nodes[id]?.parentId).join();
+  // Reveal layers selected on the canvas. Runs as others are picked or these go into another frame only, so collapsing by hand sticks.
   useEffect(() => {
     const hidden = selection.flatMap((id) => ancestorsOf(doc, id).map((a) => a.id)).filter((id) => collapsed.has(id));
     if (hidden.length) setCollapsed((c) => new Set([...c].filter((id) => !hidden.includes(id))));
     const last = selection.at(-1);
     if (last) treeRef.current?.querySelector(`[data-layer="${CSS.escape(last)}"]`)?.scrollIntoView({ block: "nearest" });
-  }, [selection]);
+  }, [selection, parents]);
 
   const toggleCollapsed = (id: string) => setCollapsed((c) => (c.has(id) ? new Set([...c].filter((x) => x !== id)) : new Set([...c, id])));
   const setProps: Acts["setProps"] = (node, props) => editor.commit([{ type: "set", id: node.id, props }]);
