@@ -1,6 +1,7 @@
 import { useEffect, type RefObject } from "react";
 import type { Vec } from "../../../shared/viewport";
 import type { Editor } from "../state/editor";
+import { endTyping } from "../ui/controls";
 import { endDraw, endText, pointerDownPen, startDrawGesture, startTextGesture, updateDraw, updatePenHandle } from "./gestures/create";
 import { endMove, endTransform, pointerDownMove, updateHover, updateLineEnd, updateMarquee, updateMove, updateResize, updateRotate } from "./gestures/transform";
 import { distance, DOUBLE_CLICK_MS, toWorld, type Gesture, type GestureEvent } from "./gestures/types";
@@ -62,6 +63,9 @@ export function useCanvasInput(editor: Editor, ref: RefObject<HTMLDivElement | n
         return;
       }
       if (e.button !== 0) return;
+      // What is typed in a field goes to the layers it shows, before this press picks others. A handle picks none, and
+      // sits where the layer was before those words: its field commits as the focus moves, and the drag leaves that be.
+      if (!(e.target as Element).closest("[data-handle]")) endTyping();
       const now = performance.now();
       const isDouble = now - lastDown.time < DOUBLE_CLICK_MS && distance(lastDown.at, screen) < 6;
       lastDown = { time: isDouble ? 0 : now, at: screen };

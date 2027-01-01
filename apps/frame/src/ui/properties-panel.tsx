@@ -11,7 +11,7 @@ import type { AlignMode } from "../model/layout-ops";
 import { resizeOps } from "../model/transform-ops";
 import { alignSelection, distributeSelection } from "../state/actions";
 import { useEditor, useEditorState } from "../state/editor";
-import { ColorSwatch, HexField, IconButton, NumberField, Section, Segmented, SelectField } from "./controls";
+import { ColorSwatch, endTyping, HexField, IconButton, NumberField, Section, Segmented, SelectField } from "./controls";
 import type { IconName } from "./icons";
 
 type Build = (doc: Doc) => Op[];
@@ -245,15 +245,6 @@ export function PropertiesPanel() {
       </Section>
     </Shell>
   );
-}
-
-/**
- * Ends typing in a field (a property's, a text layer's), which keeps the focus through a button's click (useKeyboard
- * cancels its mousedown): blurred, its onBlur commits what was typed, before the button reads or changes the document.
- */
-function endTyping() {
-  const el = document.activeElement;
-  if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) el.blur();
 }
 
 function withPercent(v: number | "mixed"): number | "mixed" {
