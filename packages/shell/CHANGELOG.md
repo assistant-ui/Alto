@@ -7,6 +7,9 @@ Versions up to 0.0.10 were published as `@alto-os/host`. Those below 0.0.1 (0.0.
 
 ## Unreleased
 
+- A `did:plc` app's signing key is read only at `<did>#alto` in its DID document. `<did>#appos`, its name before December 18,
+  2026, no longer counts: a publisher whose PLC log sets only that adds `verificationMethods.alto`.
+
 ## 0.0.20
 
 - Nothing changes in this package. It marks the commit that a host takes its host kit from.

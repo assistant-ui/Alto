@@ -6,9 +6,8 @@
 //   document's assertionMethod: embedded, or a "<did>#fragment" into this
 //   same document's verificationMethod, with controller === the DID. Nothing
 //   is fetched to dereference a key. plc.directory writes no assertionMethod:
-//   a did:plc's key is the P-384 or Ed25519 "<did>#alto" in verificationMethod (or
-//   "<did>#appos", its name before the Alto rename), with controller === the
-//   DID (only rotation keys can change it).
+//   a did:plc's key is the P-384 or Ed25519 "<did>#alto" in verificationMethod,
+//   with controller === the DID (only rotation keys can change it).
 //
 // Origin labels (the first DNS label of the sandbox origin, AUI-856)
 //   An app runs on labelIn(id, parent): lowercase base32 (RFC 4648, no
@@ -238,18 +237,14 @@ export function isPlatformHost(host: string): boolean {
 
 // --- DID documents
 
-/** A did:plc's signing key's id fragments: "alto", and "appos" from before the Alto rename (a publisher's PLC log may still set only that). */
-const PLC_KEY_FRAGMENTS = ["alto", "appos"];
-
 /**
  * The keys a DID document lets sign bundles. A did:web's: P-384 or Ed25519 keys in
  * assertionMethod, each embedded or a "<did>#fragment" reference into this
  * document's verificationMethod, with controller === the DID, 16 at most. Keys
  * elsewhere (authentication, other documents) don't count. Other key types (P-256,
  * secp256k1) are skipped. A did:plc's (plc.directory writes no assertionMethod):
- * the P-384 or Ed25519 verificationMethod "<did>#alto", and "<did>#appos" (its name before
- * the Alto rename), each when it is the only one with its id and its controller
- * is the DID; every other key, the secp256k1 atproto key among them, is skipped.
+ * the P-384 or Ed25519 verificationMethod "<did>#alto", when it is the only one with its
+ * id and its controller is the DID; every other key, the secp256k1 atproto key among them, is skipped.
  */
 export function keysFromDidDocument(doc: unknown, did: string): string[] {
   type Method = { id?: unknown; controller?: unknown; publicKeyMultibase?: unknown; publicKeyJwk?: unknown };
@@ -258,13 +253,9 @@ export function keysFromDidDocument(doc: unknown, did: string): string[] {
   const methods = Array.isArray(d.verificationMethod) ? (d.verificationMethod as Method[]).filter((m) => m && typeof m === "object") : [];
   const keyOf = (m: Method) => parseMultikey(m.publicKeyMultibase) ?? parseJwk(m.publicKeyJwk);
   if (PLC.test(did)) {
-    const keys: string[] = [];
-    for (const fragment of PLC_KEY_FRAGMENTS) {
-      const named = methods.filter((m) => m.id === `${did}#${fragment}`);
-      const key = named.length === 1 && named[0].controller === did ? keyOf(named[0]) : undefined;
-      if (key) keys.push(formatKey(key));
-    }
-    return [...new Set(keys)];
+    const named = methods.filter((m) => m.id === `${did}#alto`);
+    const key = named.length === 1 && named[0].controller === did ? keyOf(named[0]) : undefined;
+    return key ? [formatKey(key)] : [];
   }
   if (!Array.isArray(d.assertionMethod)) return [];
   const local = new Map<string, Method>();

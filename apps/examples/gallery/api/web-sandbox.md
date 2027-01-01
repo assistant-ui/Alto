@@ -18,7 +18,7 @@ For web and PLC identities, the browser requests the document directly without c
 
 Use [`alto keygen`](#/release-commands/keygen-and-sign) to generate a key and see a sample domain document. New CLI keys use P-384. Alto still accepts older Ed25519 keys. A valid signature establishes who can update the app. It doesn’t tell you what the app will do with access you grant.
 
-For `did:web` the document ID must match. Its `assertionMethod` can include signing methods directly or reference entries in `verificationMethod` by their full IDs. The method’s controller must be that DID. For `did:plc` the signing method is named `<did>#alto`. Older documents can use `#appos`.
+For `did:web` the document ID must match. Its `assertionMethod` can include signing methods directly or reference entries in `verificationMethod` by their full IDs. The method’s controller must be that DID. For `did:plc` the signing method is named `<did>#alto`.
 
 To rotate a domain key, publish the new verification method before distributing builds that depend on it. Check an installed copy and a fresh install. A copy whose signer is no longer authorized can stop opening. Keep a working update path available.
 
