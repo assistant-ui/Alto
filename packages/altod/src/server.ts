@@ -84,6 +84,8 @@ const REPORTS_BYTES = 256 * 1024;
 const WAKES_AT_ONCE = 4;
 const USER_ID = /^[A-Za-z0-9._:-]{1,128}$/;
 const CLASS_RE = /^[A-Z][A-Za-z0-9_]{0,63}$/;
+/** Where kept builds are, each at <hash>.wbn. */
+const BUNDLES = "/apps/";
 /** The door for an app's own calls, with its app token (the spec: `/api/cloud/app/v1/…` on every host). */
 const APP_API = "/api/cloud/app/v1";
 /** The door for an agent's calls to a file, with its login's app token: the address Alto's CLI gives a file on any host. */
@@ -169,8 +171,9 @@ async function startAltod(options: StartOptions, startup: AsyncDisposableStack) 
   if (program) {
     // No password matches an empty hash (checkPassword), should this folder be served without the program.
     store.createOwner({ id: program.id, name: program.name, password: "" });
-    const kept = store.owner()!.id;
-    if (kept !== program.id) throw new Error(`The files in ${dataDir} belong to the user id ${kept}, not ${program.id}.`);
+    const { id, name } = store.owner()!;
+    if (id !== program.id) throw new Error(`The files in ${dataDir} belong to the user id ${id}, not ${program.id}.`);
+    if (name !== program.name) store.renameOwner(program.name);
   }
   if (!store.owner()) throw noOwner;
   const activeFiles = new Map<string, ActiveFile>();
@@ -340,7 +343,25 @@ async function startAltod(options: StartOptions, startup: AsyncDisposableStack) 
     ...(f.home ? { home: true as const } : {}),
     updated: fileMinute(f.updated),
   });
-  const bundleUrl = (hash: string) => `${origin}/apps/${hash}.wbn`;
+  const bundleUrl = (hash: string) => `${origin}${BUNDLES}${hash}.wbn`;
+  /**
+   * A kept build, by its hash: the `bundle` (and, for an app with no update feed, the `src`) GET /files names, at the
+   * path the shell takes as a signed bundle (workers/dashboard/src/files/file-app.ts bundlePath). Anyone may read it.
+   */
+  async function bundle(request: Request): Promise<Response> {
+    const m = /^(.+)\.wbn$/.exec(new URL(request.url).pathname.slice(BUNDLES.length));
+    const kept = m && (await bundleForDownload({ store, dataDir }, m[1]!));
+    if (!kept) return fail(404, "no-bundle", "No such build here.");
+    const headers = new Headers({ ...cors(), "content-type": "application/webbundle" });
+    // HEAD describes the whole bundle. An If-Range validator can't match without an ETag or Last-Modified.
+    const rangeHeader = request.method === "GET" && !request.headers.has("if-range") ? request.headers.get("range") : null;
+    const { status, body, range } = rangeAnswer(rangeHeader, 200, kept.size, headers);
+    if (!body) return new Response(null, { status, headers });
+    headers.set("cache-control", "public, max-age=31536000, immutable");
+    if (request.method === "HEAD") return new Response(null, { status, headers });
+    return new Response(range ? kept.slice(range.start, range.end) : kept, { status, headers });
+  }
+
   const hostName = new URL(origin).host;
 
   async function actor(request: Request, app: string, segments: string[], by: Caller): Promise<Response> {
@@ -649,6 +670,7 @@ async function startAltod(options: StartOptions, startup: AsyncDisposableStack) 
     if (from !== undefined && !(URL.canParse(from) && new URL(from).origin === from)) throw new Error(`Not a web origin: ${from}`);
     const own = new Request(atOrigin(request, origin));
     const path = new URL(own.url).pathname;
+    if (path.startsWith(BUNDLES) && (own.method === "GET" || own.method === "HEAD")) return bundle(own);
     if (!path.startsWith(`${HOST_API}/`) || ((agent ?? cap) !== undefined && !path.startsWith(`${HOST_API}/actor/`))) return fail(404, "not-found", "Not a route of this host.");
     own.headers.delete("origin");
     if (from !== undefined) {
@@ -679,25 +701,8 @@ async function startAltod(options: StartOptions, startup: AsyncDisposableStack) 
   http.post(DEVICE_PATH, (c) => agents.approve(c.req.raw));
   http.post("/api/cloud/cli/token", (c) => agents.token(c.req.raw));
   http.all(`${AGENT_API}/*`, (c) => agentCall(c.req.raw));
-  // A kept build, by its hash: the `bundle` (and, for an app with no update feed, the `src`) GET /files names, at the
-  // path the shell takes as a signed bundle (workers/dashboard/src/files/file-app.ts bundlePath).
-  http.get("/apps/:file", async (c) => {
-    const m = /^(.+)\.wbn$/.exec(c.req.param("file"));
-    const bundle = m && (await bundleForDownload({ store, dataDir }, m[1]!));
-    if (!bundle) return fail(404, "no-bundle", "No such build here.");
-    const headers = new Headers({ ...cors(), "content-type": "application/webbundle" });
-    // HEAD describes the whole bundle. An If-Range validator can't match without an ETag or Last-Modified.
-    const rangeHeader =
-      c.req.method === "GET" && !c.req.raw.headers.has("if-range")
-        ? c.req.raw.headers.get("range")
-        : null;
-    const { status, body, range } = rangeAnswer(rangeHeader, 200, bundle.size, headers);
-    if (!body) return new Response(null, { status, headers });
-    headers.set("cache-control", "public, max-age=31536000, immutable");
-    if (c.req.method === "HEAD") return new Response(null, { status, headers });
-    return new Response(range ? bundle.slice(range.start, range.end) : bundle, { status, headers });
-  });
-  http.options("/apps/:file", (c) => preflight(c.req.raw, "GET, HEAD"));
+  http.get(`${BUNDLES}:file`, (c) => bundle(c.req.raw));
+  http.options(`${BUNDLES}:file`, (c) => preflight(c.req.raw, "GET, HEAD"));
   http.options(`${HOST_API}/*`, (c) => preflight(c.req.raw));
   http.post(`${HOST_API}/token`, (c) => signIn.token(c.req.raw));
   http.all(`${HOST_API}/*`, async (c) => {

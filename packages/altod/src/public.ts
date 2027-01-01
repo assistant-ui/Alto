@@ -37,8 +37,9 @@ export interface Altod {
   close(): Promise<void>;
   /**
    * A call by the program altod runs in, which has checked who it is from: a request on alto-host/v1
-   * (`<origin>/alto-host/v1/actor/<file id>/…`, `/bundles/<hash>`, `/actors`, `/files`), answered as a shell's is. A call
-   * to a file that names no build in x-alto-client-hash runs on the one the file has. Needs unstable_owner.
+   * (`<origin>/alto-host/v1/actor/<file id>/…`, `/bundles/<hash>`, `/actors`, `/files`), answered as a shell's is, or one
+   * for a kept build at the address `/files` lists (`<origin>/apps/<hash>.wbn`), which needs no caller. A call to a file
+   * that names no build in x-alto-client-hash runs on the one the file has. Needs unstable_owner.
    */
   unstable_asOwner(request: Request, caller?: UnstableCaller): Promise<Response>;
 }
@@ -53,6 +54,7 @@ export interface HostedFile {
 export interface UnstableOwner {
   /** The user id every app here sees as its caller. It names the owner in what apps save, so it never changes. */
   id: string;
+  /** What apps show for that id. A new one counts from the next start. */
   name: string;
   /**
    * What answers a file's env.alto.host.call(name, payload), asked once each time the file opens. Undefined: the file has

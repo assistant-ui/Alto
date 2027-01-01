@@ -358,7 +358,9 @@ const response = await altod.unstable_asOwner(new Request(url), { app });
   sign-in of altod's. Your program has the doors, checks each request, and passes it on with `unstable_asOwner`. When a
   sign-in ends while an answer streams, ending that answer is your program's job too.
 - **`unstable_asOwner(request, caller)`** takes the requests a shell sends a host on `/alto-host/v1`: a file's calls, its
-  deletion, a new file, a signed build (`PUT /bundles/<hash>`), the lists. Every `x-alto-*` header that says who is
+  deletion, a new file, a signed build (`PUT /bundles/<hash>`), the lists. It also takes `GET` and `HEAD` for
+  `/apps/<hash>.wbn`, the address at which the list of files says a kept build is: pass that path on without a sign-in, or
+  Alto on a new device can't load the app. Whoever knows a build's hash can then read it. Every `x-alto-*` header that says who is
   calling is dropped. Only these two are read: `x-alto-client-hash`, the build the caller's page runs, and
   `x-alto-role-cap: viewer`, which can only lower the role. Without the first, the call runs on the build the file has.
   `caller` says the rest:
