@@ -35,7 +35,7 @@ import { head } from "./committed";
 import { Header, Notice, Someones } from "./header";
 import { UploadAsk } from "./import-export";
 import { forgetEdits, onlyHere } from "./kept-edits";
-import { go, inCode, openPath, setScroller, showAgain, switchBranch } from "./navigation";
+import { go, inCode, leftFor, openPath, setScroller, showAgain, switchBranch, unborn } from "./navigation";
 import { Broken, render } from "./render";
 import { nameFile } from "./repo-name";
 import { id, local, openRepository, repo, server } from "./repository";
@@ -163,9 +163,9 @@ onPageBack(() => {
     const gone = await showAgain();
     const on = branch;
     // Still there: an editor is open on it, and a page made again would have no file for it.
-    if (gone === on) return say(`${gone} was deleted. Press Done to keep what you typed.`, 0);
+    if (gone === on) return say(`${gone === unborn ? "The repository has other branches now." : `${gone} was deleted.`} Press Done to keep what you typed.`, 0);
     const moved = await movedUnder(head);
-    if (gone) say(`${gone} was deleted. Showing ${on}.`, 0);
+    if (gone) say(leftFor(gone), 0);
     else if (moved.size) say(`${named([...moved.keys()])} changed on ${on} since your edit.`, 0);
     await render(true);
   })().catch(() => {});

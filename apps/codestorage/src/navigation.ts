@@ -4,7 +4,7 @@ import { render } from "./render";
 import { id, repo } from "./repository";
 import { say } from "./say";
 import { branchKey } from "./store";
-import { branch, creating, editing, setCreating, setEditing, setIsFile, setPath, setRaw, setShownCommit, setSource, setView, view, type View } from "./state";
+import { branch, creating, editing, head, setCreating, setEditing, setIsFile, setPath, setRaw, setShownCommit, setSource, setView, view, type View } from "./state";
 
 /** The file or folder Commits lists the history of. */
 export let historyPath: string | undefined;
@@ -18,7 +18,7 @@ export const setScroller = (next: typeof scroller) => void (scroller = next);
 /** Changes where the page is, then shows it from the top. */
 export async function go(change: () => void) {
   change();
-  await render();
+  await shut();
   if (scroller) scroller.scrollTop = 0;
 }
 
@@ -72,6 +72,8 @@ export function openView(v: View) {
 
 /** Shows the branch `next`, now and when the repository opens again (with the draft, which commits to it). */
 export async function goTo(next: string) {
+  // Made since: gone again, it was deleted.
+  if (next === unborn) unborn = undefined;
   await show(next);
   if (branch !== next) return;
   try {
@@ -81,6 +83,20 @@ export async function goTo(next: string) {
   }
 }
 
+/** The branch `showAgain` found gone that never had a commit: the page was on it before its first one. */
+export let unborn: string | undefined;
+export const leftFor = (gone: string) => `${gone === unborn ? "" : `${gone} was deleted. `}Showing ${branch}.`;
+
+/** Shows the page as it is now. With no editor open, not on a branch deleted while one was: on the default one. */
+export async function shut() {
+  const names = await repo.branches().catch((): string[] => []);
+  if (names.length && !names.includes(going)) {
+    const gone = await showAgain().catch(() => undefined);
+    if (gone && gone !== branch) say(leftFor(gone), 0);
+  }
+  await render();
+}
+
 /**
  * Reads the head again: of the branch shown, or of the one the page is on its way to. Answers that one's name if it was
  * deleted meanwhile, and goes to the default one, as when the repository opens; not from under what is being typed.
@@ -88,6 +104,8 @@ export async function goTo(next: string) {
 export async function showAgain(): Promise<string | undefined> {
   const names = await repo.branches();
   const gone = names.length && !names.includes(going) ? going : undefined;
+  // No head read for it: it never had one. Kept, as a new file open on it is given the default one's head below.
+  unborn = gone && (gone === unborn || (gone === branch && !head)) ? gone : undefined;
   if (!gone) await (going === branch ? show(branch) : goTo(going));
   else if (view !== "code" || (!editing && creating === undefined)) await goTo(await repo.defaultBranch());
   // A new file's Done reads the folder it goes in: the default branch's, where its commit goes. The deleted one's can't be read any more.
