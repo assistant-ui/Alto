@@ -5,6 +5,7 @@ import { authorLine } from "../../../apps/catalog/publisher";
 import { backendApp } from "../../backend/app";
 import { uploadedBuild } from "../../backend/builds";
 import { accountNow, loadAccount, personNow } from "../../../account/session";
+import { signIn } from "../../../account/sign-in/sign-in";
 import { CloudError } from "../../../platform/cloud/request";
 import { driveChange } from "../../../files/listing/cloud-cache";
 import { CLOUD, parseLiveWorkerId } from "../../../../../../packages/protocol/src/live-workers";
@@ -45,7 +46,7 @@ import { onShellHost } from "../../../../../../packages/protocol/src/file-host";
 import { eraseAppData } from "../erase";
 import { launchLinks, openShare } from "../../../files/sharing/open-share";
 import { openHomeFile } from "../../../files/opening/open-file";
-import { beginsInPage, signInFrom } from "../../../files/drafts/guest-files";
+import { beginsInPage } from "../../../files/drafts/guest-files";
 import { getTabs } from "../../../shell/tabs/tabs";
 import { moveToHost } from "../../../files/move-to-host";
 import { newOf } from "../../../files/create";
@@ -519,7 +520,7 @@ export async function cloudRequest(
       // Read afresh: a tab open since its sign-in ended still holds "signed-in", and would never go sign in.
       // Only from the signed-out state: a frame can't bounce a signed-in user away. Signed in, the app's next call
       // asks the broker again, which asks the host (and the host renews a stale broker cookie).
-      if ((await loadAccount(true)).status === "signed-out") await signInFrom(here, launchLinks.get(here), false);
+      if ((await loadAccount(true)).status === "signed-out") signIn(launchLinks.get(here) ?? `/apps/${here}`, false);
       return {} satisfies Reply<"alto:sign-in">;
     }
     case "alto:check-update": {

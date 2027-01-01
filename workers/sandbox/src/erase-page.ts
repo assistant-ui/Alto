@@ -27,7 +27,7 @@
 //   page   -> parent  alto:erase-step { step } as it goes (erase-copy.ts EraseStep), the one the parent names if it
 //                      gives up waiting
 //   page   -> parent  alto:erased, or alto:error { message, code }
-import { BEGUN_CHANNEL, COPIES, KEPT, NOBODY, OWN, UNSENT_COMMANDS, UNSENT_MS, unsentKey } from "../../../packages/ui/src/storage/kept-names";
+import { allKey, BEGUN_CHANNEL, COPIES, KEPT, NOBODY, OWN, UNSENT_COMMANDS, UNSENT_MS, unsentKey } from "../../../packages/ui/src/storage/kept-names";
 import { noteSignedOut } from "../../../packages/ui/src/storage/signed-out";
 import { SALT_RE } from "../../../packages/app-bundle/src/swbn/identity";
 import { originLabel } from "./config";
@@ -96,9 +96,9 @@ function unsentOf(files: unknown): string[] {
 }
 
 /** When what is under `key` was written, and since when its page had it (signed-out.ts), which one from before that doesn't say. */
-function timesOf(key: string): { at?: number; from?: number } {
+function timesOf(key: string, storage = localStorage): { at?: number; from?: number } {
   try {
-    const { at, from } = JSON.parse(localStorage.getItem(key)!) as { at?: unknown; from?: unknown };
+    const { at, from } = JSON.parse(storage.getItem(key)!) as { at?: unknown; from?: unknown };
     return { ...(typeof at === "number" && { at }), ...(typeof from === "number" && { from }) };
   } catch {
     // Not written whole: nobody can read it either.
@@ -125,6 +125,9 @@ function eraseUnsent(file: unknown, before?: number): boolean {
     if (before !== undefined && at !== undefined && Math.min(at, from ?? at) > before && at <= Date.now()) newer = true;
     else localStorage.removeItem(key);
   }
+  // And all that was on it, which this tab may have. What was kept of it since stays.
+  const { at, from = at } = timesOf(allKey(file), sessionStorage);
+  if (before === undefined || from === undefined || from <= before) sessionStorage.removeItem(allKey(file));
   return newer;
 }
 

@@ -121,7 +121,7 @@ export function frameAccess({ liveFile, embed, onAccess, onRestart, startNow, po
     if (access.state !== "ok") {
       // Once it is read, its app has its own words for a lost connection, and for the person's own file deleted meanwhile.
       if (read && (access.state === "no-answer" || (access.state === "missing" && !othersFile()))) return;
-      // So does a draft made in this page without an account: signing in makes it anew from there (guest-files.ts signInFrom).
+      // So does a draft made in this page without an account: signing in makes it anew from there (sign-in.ts draftsGone).
       // Unless an account took it since, in another tab: its record says so before this page hears of that sign-in.
       if (own && begins && !signedIn && liveFile?.guest && access.state === "missing") return void getLiveFile(liveFile.id).catch(() => undefined).then((now) => read || signal.aborted || found(!now?.guest ? "missing" : problem === "no-answer" ? null : problem));
       if (own || (access.making && access.state === "signed-out")) found(access.state);

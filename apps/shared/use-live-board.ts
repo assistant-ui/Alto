@@ -8,7 +8,7 @@ import type { LiveBoardFile } from "./board-file";
 import { useKeepUnsent } from "./use-keep-unsent";
 
 export function useLiveBoard<S, C extends Statewire.Commands>(
-  { worker, begun, file, left }: LiveBoardFile,
+  { worker, begun, file, draft, left }: LiveBoardFile,
   options: {
     transport: (...args: Parameters<typeof cloudTransport>) => StatewireClient.Options<S | undefined, C>["transport"];
     initialState: S | undefined;
@@ -40,6 +40,7 @@ export function useLiveBoard<S, C extends Statewire.Commands>(
     canEdit,
     restore: left ?? [],
     worker,
+    draft,
     getState,
     whole() {
       const current = getState();

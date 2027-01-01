@@ -3,7 +3,7 @@ import { useState } from "react";
 import { brokeOver, carriedOut, refusedAs } from "../text/error-text";
 import { shownInside } from "../files/here";
 import { since, type Thing, type Things } from "../text/since";
-import { UNSENT, UNSENT_MS, unsentKey } from "./kept-names";
+import { allKey, UNSENT, UNSENT_MS, unsentKey } from "./kept-names";
 import { afterNote, signedOutAt } from "./signed-out";
 
 /** One command of a page's to its file. */
@@ -15,7 +15,12 @@ export interface Sent {
 export interface LeftSent extends Sent {
   at: number;
 }
-/** What a page left of a file as it went, and when. */
+/**
+ * What a page left of a file as it went, and when. The commands the file hasn't taken stay in this browser until somebody
+ * opens the file again, however the page went (a request it makes as it goes may be dropped), under a key of each page's own
+ * (unsentKey), since two may go. What would make all that was on a draft made without an account, as it may have been
+ * deleted, stays in the tab alone (allKey), for the way to a sign-in and back.
+ */
 interface Left {
   at: number;
   /** When the first of `sent` was done: Alto's erase page goes by it as somebody signed out (signed-out.ts). */
@@ -24,13 +29,6 @@ interface Left {
   /** The things they change, as they were before. Not there: null. */
   before?: [string, Thing | null][];
 }
-/**
- * Where a page keeps, as it goes, what its file doesn't have. The commands the file hasn't taken stay in this browser until
- * somebody opens the file again, however the page went (a request it makes as it goes may be dropped): each page's own, since
- * two may go. What would make all that was on a draft whose line was lost, as it may have been deleted, stays in the tab
- * alone, for the way to a sign-in and back.
- */
-export const allKey = (file: string) => `left:${file}`;
 /** What a page left, unless it is too old to count (UNSENT_MS). */
 const leftIn = (storage: () => Storage, key: string): Left | undefined => {
   try {
@@ -63,6 +61,8 @@ export const unsentKeys = (file: string): string[] => {
     return [];
   }
 };
+/** The file isn't a draft any more: the tab keeps nothing of it. */
+export const forgetAll = (file: string) => leaveIn(tab, allKey(file), []);
 const unsentOf = (file: string): Left[] =>
   unsentKeys(file)
     .flatMap((key) => leftIn(device, key) ?? [])

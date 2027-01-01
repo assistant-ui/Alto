@@ -1,5 +1,6 @@
 // Starting the Alto Cloud sign-in, shared by the shell and the landing page (explore/), so it imports next to nothing.
 import { SIGNED_IN_COOKIE } from "../../../../../packages/protocol/src/cloud-headers";
+import type { GuestDrafts } from "../../../../../packages/protocol/src/guest-calls";
 import { withKeepalive } from "../../../../../packages/protocol/src/keepalive";
 import { noteSigningOut } from "./signing-out";
 
@@ -133,18 +134,32 @@ function marked(url: URL, pressed: boolean): string {
   }
 }
 
-/** The drafts with a page open that says they were deleted, whichever is in front, each by its file with the LiveWorker it was (GuestDraft). */
-export const deletedDrafts = new Map<string, string>();
-const DELETED = "alto:deleted-drafts";
-/** Those the page before this one had as it left for a sign-in, finished or not: what was on them is still in this tab. Asked once. */
-export function leftDeleted(): [file: string, actor: string][] {
+/** The drafts made without an account that have a page open here, whichever is in front, each by its file with the LiveWorker it is (GuestDraft). */
+export const draftPages = new Map<string, string>();
+const LEFT_DRAFTS = "alto:drafts-at-sign-in";
+type LeftDrafts = [file: string, actor: string][];
+/** Those a page of this tab had as it left for a sign-in, whether that was finished or not: what was on them is still in this tab. */
+export function leftDrafts(): LeftDrafts {
   try {
-    const kept: unknown = JSON.parse(sessionStorage.getItem(DELETED) ?? "[]");
-    sessionStorage.removeItem(DELETED);
+    const kept: unknown = JSON.parse(sessionStorage.getItem(LEFT_DRAFTS) ?? "[]");
     return Array.isArray(kept) ? kept : [];
   } catch {
     return [];
   }
+}
+/** How long Alto waits, back from a sign-in, for the cloud to say which drafts it has. */
+const DRAFTS_MS = 2_000;
+/**
+ * Those of them that the cloud doesn't have any more: their page may never have heard of it, as after days asleep. Without
+ * an answer none, as each may still be there: the next page of this tab asks again.
+ */
+export async function draftsGone(drafts: LeftDrafts): Promise<LeftDrafts> {
+  const there = await fetch("/api/cloud/guest", { cache: "no-store", signal: AbortSignal.timeout(DRAFTS_MS) })
+    .then(async (res) => (res.ok ? (((await res.json()) as GuestDrafts)?.drafts ?? []) : undefined))
+    .catch(() => undefined);
+  if (!there) return [];
+  sessionStorage.removeItem(LEFT_DRAFTS);
+  return drafts.filter(([, actor]) => !there.some((d) => d.id === actor));
 }
 
 /** Whose this device's memory of the cloud was last. */
@@ -205,7 +220,7 @@ function leaveToSignIn(path: string, pressed: boolean) {
   if (!step) besideOver();
   try {
     // Also when there are none, so that none of an earlier sign-in stays. A page with no apps (the Discord question) is on the way, and leaves it.
-    if (looks) sessionStorage.setItem(DELETED, JSON.stringify([...deletedDrafts]));
+    if (looks) sessionStorage.setItem(LEFT_DRAFTS, JSON.stringify([...draftPages] satisfies LeftDrafts));
   } catch {
     /* blocked */
   }

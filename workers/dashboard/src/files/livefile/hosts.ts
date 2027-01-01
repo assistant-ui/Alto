@@ -59,10 +59,11 @@ export async function moveLiveFileTo(id: string, actor: string, guest = false): 
 }
 
 /**
- * Drafts made without an account that the cloud deleted while their page was still open (sign-in.ts leftDeleted): each file is
+ * Drafts made without an account that the cloud deleted while their page was still open (sign-in.ts draftsGone): each file is
  * one that isn't made yet again, so what its page has goes into a new one (alto-ui/begun), of whoever signs in.
  */
 export async function beginAgain(deleted: [file: string, actor: string][]): Promise<void> {
+  if (!deleted.length) return;
   const files = await store("readwrite", LIVE_FILES);
   for (const [id, actor] of deleted) {
     const g = (await req(files.get(id))) as LiveFile | undefined;

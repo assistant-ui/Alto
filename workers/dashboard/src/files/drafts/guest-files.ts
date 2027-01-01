@@ -1,4 +1,3 @@
-import { deletedDrafts, signIn } from "../../account/sign-in/sign-in";
 import { starterKey } from "../../apps/catalog/public-apps";
 import { listApps } from "../../apps/records/store";
 import type { AppSummary, InstalledApp } from "../../apps/records/model";
@@ -49,13 +48,6 @@ export async function draftGone(id: string): Promise<string | undefined> {
   if (!guestOf(await loadAccount(true))) return accountNow().status === "signed-out" ? g.actor : undefined;
   const there = await guestDrafts().catch(() => undefined);
   return there && !there.some((d) => d.id === g.actor) ? g.actor : undefined;
-}
-
-/** Leaves for the sign-in from live file `id`, back to it after: a draft deleted meanwhile is made anew then, from what its page still has. `pressed`: sign-in.ts signIn. */
-export async function signInFrom(id: string, path = `/apps/${id}`, pressed = true): Promise<void> {
-  const actor = await draftGone(id);
-  if (actor) deletedDrafts.set(id, actor);
-  signIn(path, pressed);
 }
 
 /** Puts this device's list of the drafts made without an account in step with the cloud's: one deleted there leaves it. */

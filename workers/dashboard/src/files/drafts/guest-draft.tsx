@@ -1,14 +1,14 @@
 import { onPageBack } from "alto-ui/on-page-away";
 import { useEffect, useLayoutEffect, useState } from "react";
 import { guestOf, useAccount } from "../../account/session";
-import { deletedDrafts } from "../../account/sign-in/sign-in";
+import { draftPages, signIn } from "../../account/sign-in/sign-in";
 import { KEEP } from "./drafts";
 import { DraftBar } from "./save-bar";
 import { DRAFT_GONE, DRAFT_LASTS, DRAFT_LOST, GUEST_REFUSED, type Refused } from "../../lib/guest";
 import { liveFileTitle } from "../livefile/names";
 import type { LiveFile } from "../livefile/records";
 import type { InstalledApp } from "../../apps/records/model";
-import { draftGone, signInFrom } from "./guest-files";
+import { draftGone } from "./guest-files";
 import { ConfirmDialog } from "../../components/home-sheets";
 import { Icon } from "../../components/icon";
 import { ghostButton } from "../../components/button";
@@ -61,11 +61,12 @@ export function GuestDraft({ id, app, liveFile, shown }: { id: string; app: Inst
   const [missing, setMissing] = useState<string>();
   const draft = !!liveFile.guest;
   const gone = draft && !!missing && missing === liveFile.actor;
+  const actor = draft ? liveFile.actor : undefined;
   useLayoutEffect(() => {
-    if (!gone) return;
-    deletedDrafts.set(id, missing);
-    return () => void deletedDrafts.delete(id);
-  }, [id, gone, missing]);
+    if (!actor) return;
+    draftPages.set(id, actor);
+    return () => void draftPages.delete(id);
+  }, [id, actor]);
   useEffect(() => {
     if (!draft || !shown) return;
     let asked = Date.now();
@@ -97,7 +98,7 @@ export function GuestDraft({ id, app, liveFile, shown }: { id: string; app: Inst
       window.removeEventListener(DRAFT_LOST, lost);
     };
   }, [id, draft]);
-  const keep = () => void signInFrom(id);
+  const keep = () => signIn(`/apps/${id}`);
   const close = () => {
     setClosed(true);
     try {
