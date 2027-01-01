@@ -16,7 +16,7 @@
 import { BOOLEANS, Usage, flag, parseArgs } from "../args.ts";
 import { NONE, sameBoardUrl, type Attached } from "../boards.ts";
 import { boards, sessionState } from "../config.ts";
-import { BoardClient } from "../client.ts";
+import { BoardClient, WRITE_RETRY_MS } from "../client.ts";
 import { main as boardModule, LOCAL } from "../cli.ts";
 import { withNamedDates } from "../dates.ts";
 import { envSession, identityOf } from "../identity.ts";
@@ -195,13 +195,15 @@ const FOOTER = "\nOn this machine too: alto inbox help lists every command, the 
 
 const UNREACHABLE = "None of your inboxes can be reached now, so nothing was sent. Try again in a minute.";
 
-async function reachable(span: Span) {
+async function reachable(span: Span, io?: Out) {
+  const wait = { ms: WRITE_RETRY_MS, ...(io && { say: io.err }) };
+  const direct = span.root && Object.keys(boards()).length > 0;
   let workspaceError: unknown;
-  let tools = await spanToolNames(span, OPTIONS).catch((error) => {
+  let tools = await spanToolNames(span, { ...OPTIONS, wait: direct ? { ms: 0 } : wait }).catch((error) => {
     if (!span.root) throw error;
     workspaceError = error;
   });
-  if (!tools && span.root && Object.keys(boards()).length) tools = await spanToolNames((span = boardSpan(true)), OPTIONS);
+  if (!tools && direct) tools = await spanToolNames((span = boardSpan(true)), { ...OPTIONS, wait });
   if (!tools && workspaceError) throw workspaceError;
   return tools && { span, tools };
 }
@@ -218,7 +220,7 @@ export async function messageAt(message: string, board?: string, going?: string)
 
 /** The inboxes' own commands, listed after the module's help. */
 export async function inboxCommands(io: Out): Promise<void> {
-  const inboxes = await reachable(boardSpan());
+  const inboxes = await reachable(boardSpan(), io);
   if (inboxes) await runSpan(COMMAND, inboxes.span, [], io, OPTIONS);
   else io.err(UNREACHABLE);
 }
@@ -230,7 +232,7 @@ export async function inboxCommands(io: Out): Promise<void> {
 export async function inboxTool(argv: string[], io: Out, on?: { board: Attached; filed: (key: string) => void }): Promise<number> {
   const span: Span = on ? { parts: [partOf(on.board.prefix, on.board.entry)] } : boardSpan();
   if (!span.root && !span.parts.length) throw new Usage(NONE);
-  const inboxes = await reachable(span);
+  const inboxes = await reachable(span, io);
   if (!inboxes) {
     io.err(UNREACHABLE);
     return 1;
@@ -262,7 +264,7 @@ export async function boardCommand(line: string[], io: Out): Promise<number> {
     return runSpan(COMMAND, span, textFromStdin(argv), io, OPTIONS);
   }
   if (!span.root && !span.parts.length) return boardModule(argv, io);
-  const inboxes = await reachable(span);
+  const inboxes = await reachable(span, io);
   if (!inboxes) {
     io.err(UNREACHABLE);
     return 1;
