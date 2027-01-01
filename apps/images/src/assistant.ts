@@ -25,10 +25,8 @@ export type Desk = {
     unpaint: (ids: string[]) => Promise<unknown>;
     mark: (marks: Mark[]) => Promise<unknown>;
     unmark: (ids: string[]) => Promise<unknown>;
-    /** A new picture from words, or this one changed as they say. False when stopped or the save wasn't confirmed. */
-    make: (words: string, change: boolean, shape?: string) => Promise<boolean>;
-    /** Says on the page why there is none of what make was asked for. */
-    unmade: (e: unknown, words: string, change: boolean, shape?: string) => void;
+    /** A new picture from words, or this one changed as they say. `made`: false when stopped or the save wasn't confirmed. `unmade` says on the page why there is none. */
+    make: (words: string, change: boolean, shape?: string) => { made: Promise<boolean>; unmade: (e: unknown) => void };
     /** The model that makes one, by its name, as picked under Generate. */
     maker: (change: boolean) => string;
     /** Ends what is being made. */
@@ -200,7 +198,7 @@ export const offerPicture = (desk: () => Desk, canEdit: boolean) =>
             const does = doing(id ?? undefined);
             const change = to !== "words only";
             if (model !== does.maker(change)) return fail(`Nothing was done: ${does.maker(change)} is the model for that here.`);
-            const making = does.make(words, change, shape);
+            const { made: making, unmade } = does.make(words, change, shape);
             const late = new Promise<"late">((done) => {
               setTimeout(done, MAKE_MS, "late");
               // The person's Stop in the chat ends the picture too. Where they only look at something else it is made to its end: it may be paid for already.
@@ -208,7 +206,7 @@ export const offerPicture = (desk: () => Desk, canEdit: boolean) =>
             });
             const made = await Promise.race([making, late]);
             // The page says then what comes of it.
-            if (made === "late") making.catch((e: unknown) => desk().does?.unmade(e, words, change, shape));
+            if (made === "late") making.catch(unmade);
             if (!made) return fail("The person stopped it, or the picture is made and the file didn't confirm it. In that case the page offers Try again. Don't make another unless they ask.");
             return { said: "", answer: made === "late" ? { note: "It is still being made. The page shows it once it is there, or why not. Say so, and don't make another." } : { done: true } };
           },

@@ -135,7 +135,7 @@ function Images({ worker }: { worker: LiveWorker }) {
 
   const [over, setOver] = useState(false);
   const picker = useRef<HTMLInputElement>(null);
-  const { sending, making, busy, start, setStart, generate, toChange, wanted, unmade, take } = useArrive({
+  const { sending, making, busy, start, setStart, ask, wanted, take } = useArrive({
     worker,
     state,
     picture,
@@ -183,7 +183,7 @@ function Images({ worker }: { worker: LiveWorker }) {
     look: shown && ((most) => glance(shown.painted, look, shown.full, marks, most)),
     still,
     me,
-    does: canEdit ? { edit: changeLook, paint, unpaint, mark, unmark, make: async (words, change, shape) => generate({ words, from: change ? toChange() : undefined, ...(shape && { shape: shapeOf(shape) }) }), unmade: (e, words, change, shape) => unmade(e, { words, change, ...(shape && { shape: shapeOf(shape) }) }), maker: (change) => modelFor(change).name, stop: making?.stop, comment: (where, text) => commands.comment(where, crypto.randomUUID(), text, true, wire.getState()!.picture!.id) } : undefined,
+    does: canEdit ? { edit: changeLook, paint, unpaint, mark, unmark, make: (words, change, shape) => ask({ words, change, ...(shape && { shape: shapeOf(shape) }) }), maker: (change) => modelFor(change).name, stop: making?.stop, comment: (where, text) => commands.comment(where, crypto.randomUUID(), text, true, wire.getState()!.picture!.id) } : undefined,
   };
   const ready = useAltoReady();
   const known = !!state;

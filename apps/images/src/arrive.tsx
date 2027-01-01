@@ -13,8 +13,8 @@ import type { State } from "../backend/src/host";
 import type { Look, Size } from "../shared/picture";
 import { pictureIn, takeIn } from "./intake";
 import { typing } from "./interact";
-import { CLAUDE, make, modelOf, shapeOf, type Ask } from "./make";
-import { Maker, pickedModel, pickedShape, type Start, type Wanted } from "./maker";
+import { CLAUDE, make, modelOf, shapeOf } from "./make";
+import { Maker, modelFor, pickedShape, type Start, type Wanted } from "./maker";
 import type { Shown } from "./picture";
 import { fileOf } from "./render";
 import { templateNamed, Templates, type Template } from "./templates";
@@ -32,6 +32,7 @@ type Retry = {
   taken: Awaited<ReturnType<typeof takeIn>>;
   finish: boolean;
 };
+type Asked = Wanted & { model: string };
 type Made = { stopping: AbortController; from?: string; missingKey?: string; retry?: Retry };
 
 type ArriveInput = {
@@ -59,6 +60,8 @@ export function useArrive({ worker, state, picture, shown, why, look, size, clea
   /** One a model makes, until it is here. `change`: out of the one that shows, which stays in sight. */
   const [making, setMaking] = useState<Making>();
   const busy = !!sending || !!making;
+  const going = useRef(busy);
+  going.current = busy;
 
   /** A model's picture goes in place of whichever is here when it arrives. So does a retry, unless the file may have its picture already: then a later one stays. */
   async function bring(given: File, made?: Made): Promise<boolean> {
@@ -132,7 +135,7 @@ export function useArrive({ worker, state, picture, shown, why, look, size, clea
       return saved();
     } catch (e) {
       if (e instanceof DOMException && e.name === "AbortError") return false;
-      if (!made || !url || !taken) return made ? unmade(e) : problem(e), false;
+      if (!made || !url || !taken) return problem(e, !!made), false;
       const unsure = carriedOut(e) === "maybe";
       // "changed" is the file's word that it doesn't have this picture.
       const finish = refusedAs(e) !== "changed" && (checking || (finishing && unsure));
@@ -169,14 +172,17 @@ export function useArrive({ worker, state, picture, shown, why, look, size, clea
     // A call is at most 4 MB, in base64.
     return whole && whole.size < 2_500_000 ? whole : fileOf(shown!.painted, look, shown!.full, [], { by, kind: "jpeg", quality: 0.9 });
   };
-  /** Asks a model for a picture and puts it here. `from`: the one to change (toChange), which shows; without it a new one. False when stopped or the save wasn't confirmed. */
-  const generate = async ({ words, from, model = pickedModel().id, shape = pickedShape() }: { words: string; from?: NonNullable<State["picture"]> } & Partial<Pick<Ask, "model" | "shape">>): Promise<boolean> => {
-    if (busy) throw new Error("A picture is on its way here already.");
+  /** Asks a model for a picture and puts it here. False when stopped or the save wasn't confirmed. */
+  const generate = async ({ words, change, shape = pickedShape(), model }: Asked): Promise<boolean> => {
+    // Not `busy`: a note that stays calls this as it was when the note came.
+    if (going.current) throw new Error("A picture is on its way here already.");
+    const from = change ? toChange() : undefined;
+    going.current = true;
     const stopping = new AbortController();
-    setMaking({ words, ratio: `${shape.w} / ${shape.h}`, change: !!from, stop: () => stopping.abort() });
+    setMaking({ words, ratio: `${shape.w} / ${shape.h}`, change, stop: () => stopping.abort() });
     try {
       const of = from && { picture: await sent(), size };
-      const { file, drawn } = await make({ words, model: from && model === CLAUDE ? modelOf().id : model, shape, of }, stopping.signal);
+      const { file, drawn } = await make({ words, model, shape, of }, stopping.signal);
       const missingKey = drawn && model !== CLAUDE ? modelOf(model).by : undefined;
       return await bring(file, { stopping, from: from?.id, missingKey });
     } catch (e) {
@@ -187,16 +193,25 @@ export function useArrive({ worker, state, picture, shown, why, look, size, clea
     }
   };
   /** Says why there is no picture that a model was asked for. Making one takes a while, and they may look at something else by then: it stays until they close it. */
-  const unmade = (e: unknown, ask?: Wanted & { model?: string }) => {
-    const { by, name } = modelOf(ask?.model ?? pickedModel().id);
+  const unmade = (e: unknown, asked: Asked) => {
+    const { by, name } = modelOf(asked.model);
     if (!(e instanceof CloudError && e.code === "not-configured" && by)) return problem(e, true);
-    say({ text: `${name} needs ${by}`, detail: "Add one in AI Gateway, then try again.", problem: true, ...(ask && !ask.change && { action: { label: "Have Claude draw it", run: () => void wanted({ ...ask, model: CLAUDE }) } }) }, true);
+    const draw = () => {
+      if (going.current) return problem(new Error("A picture is on its way here already."));
+      close();
+      void wanted({ ...asked, model: CLAUDE });
+    };
+    const close = say({ text: `${name} needs ${by}`, detail: "Add one in AI Gateway, then try again.", problem: true, ...(!asked.change && { action: { label: "Have Claude draw it", stays: true, run: draw } }) }, true);
   };
-  const wanted = (ask: Wanted & { model?: string }): Promise<void> =>
-    (async () => generate({ words: ask.words, model: ask.model, shape: ask.shape, from: ask.change ? toChange() : undefined }))().then(
-      () => undefined,
-      (e) => unmade(e, ask),
-    );
+  /** A picture asked for, and what says why there is none: both of the model picked now, whatever is picked by then. */
+  const ask = (wanted: Wanted & { model?: string }) => {
+    const asked = { ...wanted, model: wanted.model ?? modelFor(wanted.change).id };
+    return { made: generate(asked), unmade: (e: unknown) => unmade(e, asked) };
+  };
+  const wanted = async (what: Wanted & { model?: string }): Promise<void> => {
+    const { made, unmade } = ask(what);
+    await made.catch(unmade);
+  };
 
   /** What a template put in the box of an empty file. */
   const [start, setStart] = useState<Start>();
@@ -204,8 +219,6 @@ export function useArrive({ worker, state, picture, shown, why, look, size, clea
     const template = templateNamed(name);
     if (template) setStart(startOf(template));
   });
-  const going = useRef(busy);
-  going.current = busy;
   // One on its way is lost if the page starts again, and so is a comment being written.
   useEffect(() => onRestart(() => (going.current || commenting() ? false : undefined)), []);
   const take = (files: Iterable<File>) => {
@@ -227,7 +240,7 @@ export function useArrive({ worker, state, picture, shown, why, look, size, clea
     return () => removeEventListener("paste", onPaste);
   }, []);
 
-  return { sending, making, busy, start, setStart, generate, toChange, wanted, unmade, take };
+  return { sending, making, busy, start, setStart, ask, wanted, take };
 }
 
 /** Full-page progress overlay while a new picture is uploading or being generated. */
