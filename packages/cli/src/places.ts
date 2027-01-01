@@ -1,47 +1,39 @@
 /**
  * The places a command that takes one thing by its id asks: `--board TRIAGE` the workspace alone, `--board <PREFIX>`
- * that inbox alone (attached here, else linked in the workspace). With neither, `alto inbox attachment get` looks in the
- * workspace, then the inboxes attached here, then the others the workspace links; `alto inbox redact` refuses.
+ * that inbox alone (attached here or linked in the workspace), `--board <address>` the one at that URL. With none,
+ * `alto inbox attachment get` looks in the workspace, then the inboxes attached here, then the others the workspace
+ * links; `alto inbox redact` refuses.
  */
 import { cmd } from "./edition.ts";
 import { Usage } from "./args.ts";
 import { SignedOut } from "./auth.ts";
 import { NONE, attached, sameBoardUrl, type Attached } from "./boards.ts";
 import { Refused, refusedByCaller, type OnWait } from "./client.ts";
+import type { BoardEntry } from "./config.ts";
 import { identityOf } from "./identity.ts";
 import { causeMessage } from "./printable.ts";
 import { keptOfRoot, namesRoot } from "./mcp/app.ts";
+import { shellWord } from "./shell.ts";
 import { INBOX, isTriage } from "./text.ts";
-import { TRIAGE_LANE, personalTriage } from "./triage.ts";
+import { personalTriage } from "./triage.ts";
 import { isUpdateRequired } from "./update.ts";
 
 export const NO_WORKSPACE = `No workspace of yours is attached here. Run: ${cmd("workspace")} attach <url>   (its URL, from the Inbox page's Your workspace)`;
 
+const keptOf = (workspace: BoardEntry) => keptOfRoot(`${workspace.url.replace(/\/+$/, "")}/mcp`);
 /**
- * Whether `--board <name>` names the workspace: TRIAGE, INBOX, or another name its server gives it (`alto/root`), unless an
- * inbox has that prefix: one of `prefixes`, or one the workspace links. Its names and links are read as last kept, so a
- * stream starts while it is away.
+ * What names the workspace: these three always, so that no inbox gets what was meant for it where none is attached or its
+ * server lists no names, and those its server gives it (`alto/root`), as last kept.
+ */
+const workspaceNames = (workspace: BoardEntry | undefined) => ["TRIAGE", INBOX, "WORKSPACE", ...(workspace ? keptOf(workspace).names : [])];
+
+/**
+ * Whether a stream's `--board <name>` is the workspace's lane: one of its names, unless an inbox has that prefix (one of
+ * `prefixes`, or one the workspace links). Both are read as last kept, so a stream starts while the workspace is away.
  */
 export function namesWorkspace(name: string, prefixes: readonly string[]): boolean {
   const workspace = personalTriage();
-  const kept = workspace ? keptOfRoot(`${workspace.url.replace(/\/+$/, "")}/mcp`) : { names: [], files: [] };
-  return namesRoot(name, ["TRIAGE", INBOX, ...kept.names], [...prefixes, ...kept.files]);
-}
-
-/** The places to ask, in order, for `--board` (or none): the workspace as `own`, each inbox as `asBoard` makes it. */
-function placesFor<P>(wanted: string | undefined, boards: Attached[], own: P | undefined, asBoard: (board: Attached) => P): P[] {
-  const upper = wanted?.toUpperCase();
-  if (upper && namesWorkspace(upper, boards.map((b) => b.prefix))) {
-    if (!own) throw new Usage(NO_WORKSPACE);
-    return [own];
-  }
-  if (upper) {
-    const found = boards.find((b) => b.prefix === upper);
-    if (!found) throw new Usage(`No attached inbox has the prefix ${upper}. Attached: ${[...boards.map((b) => b.prefix), ...(own ? ["TRIAGE (your workspace)"] : [])].join(", ") || "none"}.`);
-    return [asBoard(found)];
-  }
-  if (!own && !boards.length) throw new Usage(NONE);
-  return [...(own ? [own] : []), ...boards.map(asBoard)];
+  return namesRoot(name, workspaceNames(workspace), [...prefixes, ...(workspace ? keptOf(workspace).files : [])]);
 }
 
 /**
@@ -73,22 +65,55 @@ async function firstPlace<P, T>(
 export type Linked = (prefix?: string) => Promise<Attached[]>;
 type Asked<P, T> = Awaited<ReturnType<typeof firstPlace<P, T>>>;
 
-/** The places to ask before the workspace's links: the one `wanted` names, else the workspace and every inbox attached here. */
-export async function placesNamed<P>(onWait: OnWait, wanted: string | undefined, own: P | undefined, asBoard: (board: Attached) => P, linked: Linked, boards = attached(onWait, identityOf())): Promise<P[]> {
-  const prefix = wanted?.toUpperCase();
-  // A prefix attached here already names one destination, even when the workspace is down. Any other may be an inbox the
-  // workspace links now, which comes before the workspace itself.
-  const more = prefix && own && !boards.some((b) => b.prefix === prefix) ? await linked(prefix) : [];
-  // An inbox says its own prefix: one that says TRIAGE or INBOX never stands in for the workspace, nor is it picked unsaid.
-  if (prefix && isTriage(prefix) && [...boards, ...more].some((b) => b.prefix === prefix)) throw new Usage(`${prefix} names your workspace, and an inbox of yours has it as its prefix too. For your workspace: --board workspace. Nothing was sent.`);
-  return placesFor(prefix, [...boards, ...more], own, asBoard);
+const ADDRESS = /^https?:\/\//i;
+
+/**
+ * The places to ask before the workspace's links: every one (the workspace as `own`, each inbox attached here as `asBoard`
+ * makes it), or the one `wanted` means. A name can mean the workspace, by any of its names and also where none is attached
+ * here, and any inbox of that prefix, attached here or linked. An inbox says its own prefix, so a name that can mean
+ * several is refused, with the address of each, which no inbox can take. `strict`: so is any name while the workspace
+ * can't say what it links.
+ */
+export async function placesNamed<P>(onWait: OnWait, wanted: string | undefined, own: P | undefined, asBoard: (board: Attached) => P, linked: Linked, { boards = attached(onWait, identityOf()), strict = false }: { boards?: Attached[]; strict?: boolean } = {}): Promise<P[]> {
+  if (!wanted) {
+    if (!own && !boards.length) throw new Usage(NONE);
+    return [...(own ? [own] : []), ...boards.map(asBoard)];
+  }
+  const workspace = own && personalTriage();
+  const line = (what: string, url: string) => `  ${what} (${new URL(url).host}): --board ${shellWord(url)}`;
+  const inbox = (b: Attached) => line(`the inbox ${b.prefix}`, b.entry.url);
+  if (ADDRESS.test(wanted)) {
+    if (workspace && sameBoardUrl(workspace.url, wanted)) return [own!];
+    const at = (b: Attached) => sameBoardUrl(b.entry.url, wanted);
+    const found = boards.find(at) ?? (workspace && (await linked()).find(at));
+    if (!found) throw new Usage(`No inbox of yours is at ${wanted}. Nothing was sent.`);
+    return [asBoard(found)];
+  }
+  const prefix = wanted.toUpperCase();
+  const inboxes = boards.filter((b) => b.prefix === prefix);
+  if (workspace) {
+    try {
+      for (const b of await linked(prefix)) if (!inboxes.some((here) => sameBoardUrl(here.entry.url, b.entry.url))) inboxes.push(b);
+    } catch (error) {
+      if (needsAction(error)) throw error;
+      if (strict) throw new Usage([`${prefix} may mean more than one place: your workspace couldn't say which inboxes it links (${said(error)}). Nothing was sent. Name the one you mean by its address:`, line("your workspace", workspace.url), ...inboxes.map(inbox)].join("\n"));
+      if (!inboxes.length && !isTriage(prefix)) throw error;
+    }
+  }
+  // Read after the links, which brings the workspace's names up to date.
+  const named = namesRoot(prefix, workspaceNames(workspace), []);
+  if (Number(!!named) + inboxes.length > 1) throw new Usage([`${prefix} can mean more than one place. Nothing was sent. Name the one you mean by its address:`, ...(named && workspace ? [line("your workspace", workspace.url)] : []), ...inboxes.map(inbox)].join("\n"));
+  if (named && !own) throw new Usage(NO_WORKSPACE);
+  if (named) return [own!];
+  if (inboxes.length) return [asBoard(inboxes[0]!)];
+  throw new Usage(`No attached inbox has the prefix ${prefix}. Attached: ${[...boards.map((b) => b.prefix), ...(own ? ["TRIAGE (your workspace)"] : [])].join(", ") || "none"}.`);
 }
 
 /**
  * The first place that has it, or where it isn't (`missing`) and who couldn't be asked (`failed`).
  * If every lookup failed, throw the original error for one place or combine the failures.
  */
-export async function findPlace<P extends { prefix: string }, T>(
+export async function findPlace<P extends { prefix: string; workspace?: true }, T>(
   onWait: OnWait,
   wanted: string | undefined,
   own: P | undefined,
@@ -99,7 +124,7 @@ export async function findPlace<P extends { prefix: string }, T>(
   alone: (error: unknown) => boolean = notThere,
 ): Promise<Asked<P, T>> {
   const boards = attached(onWait, identityOf());
-  const places = await placesNamed(onWait, wanted, own, asBoard, linked, boards);
+  const places = await placesNamed(onWait, wanted, own, asBoard, linked, { boards });
   // Discovery can fail. What is found in the workspace or here does not depend on it.
   const searchLinks = !wanted && !!own;
   const r = await firstPlace(places, ask, notThere, searchLinks ? () => true : alone);
@@ -125,7 +150,7 @@ export async function findPlace<P extends { prefix: string }, T>(
   return r;
 }
 
-type Failure = { place: { prefix: string }; error: unknown };
+type Failure = { place: { prefix: string; workspace?: true }; error: unknown };
 
 export function said(error: unknown): string {
   if (!(error instanceof Error)) return String(error);
@@ -134,7 +159,7 @@ export function said(error: unknown): string {
   return why ? `${message}: ${why}` : message;
 }
 
-export const placeName = ({ prefix }: { prefix: string }) => (prefix === TRIAGE_LANE ? "your workspace" : prefix);
+export const placeName = ({ prefix, workspace }: { prefix: string; workspace?: true }) => (workspace ? "your workspace" : prefix);
 /** The places that couldn't be asked, each with why. */
 export const failures = (failed: Failure[]) => failed.map(({ place, error }) => `${placeName(place)} couldn't be asked (${said(error)})`).join("; ");
 

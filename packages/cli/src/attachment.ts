@@ -11,7 +11,7 @@ import { TRIAGE_LANE, triageClient } from "./triage.ts";
 
 export type AttachmentFile = Awaited<ReturnType<BoardClient["attachment"]>>;
 /** A place a file may be: an inbox by its prefix, or the workspace (INBOX). */
-export type FilePlace = { prefix: string; client: Pick<BoardClient, "attachment"> };
+export type FilePlace = { prefix: string; workspace?: true; client: Pick<BoardClient, "attachment"> };
 
 /** No such file there. */
 const notFound = (error: unknown) => error instanceof Refused && error.status === 404 && error.code === "not_found";
@@ -27,7 +27,7 @@ const absent = (error: unknown) =>
  */
 export async function findAttachment(onWait: OnWait, id: string, wanted: string | undefined, linked: Linked): Promise<{ prefix: string; file: AttachmentFile }> {
   const triage = triageClient(onWait, identityOf());
-  const r = await findPlace<FilePlace, AttachmentFile>(onWait, wanted, triage && { prefix: TRIAGE_LANE, client: triage }, (b) => b, linked, (place) => place.client.attachment(id), absent, notFound);
+  const r = await findPlace<FilePlace, AttachmentFile>(onWait, wanted, triage && { prefix: TRIAGE_LANE, workspace: true, client: triage }, ({ prefix, client }) => ({ prefix, client }), linked, (place) => place.client.attachment(id), absent, notFound);
   if (r.found) return { prefix: r.found.place.prefix, file: r.found.value };
   const looked = r.missing.map(placeName);
   const where = looked.length === 1 ? looked[0]! : `${looked.slice(0, -1).join(", ")} or ${looked.at(-1)}`;

@@ -5,7 +5,7 @@
  * where, and how many copies went.
  *
  * The caller names the inbox: `--board <PREFIX>` (one attached here or linked in the workspace), `--board TRIAGE` the
- * workspace, for a session's message. It is never searched for: any inbox could say that it has the message, and would
+ * workspace, for a session's message. A name that can mean more than one is refused (places.ts placesNamed). It is never searched for: any inbox could say that it has the message, and would
  * get the secret. Which one it is, is said before the secret is read, and it is asked with no text first (`check`), so a
  * wrong name sends the secret nowhere.
  */
@@ -23,10 +23,10 @@ const MAX_SECRET = 4096;
 
 /** A place a message may be: an inbox (message.redact) or the workspace (session.redact). */
 type RedactPlace =
-  | { kind: "board"; prefix: string; client: Pick<Attached["client"], "command"> }
+  | { kind: "board"; prefix: string; host: string; client: Pick<Attached["client"], "command"> }
   | { kind: "workspace"; prefix: typeof TRIAGE_LANE; client: Pick<WorkspaceClient, "sessionCommand"> };
 
-export type Redacted = { place: string; message: string; task?: string; session?: string; messages: number; copies: number };
+export type Redacted = { place: string; workspace?: true; message: string; task?: string; session?: string; messages: number; copies: number };
 
 /**
  * The secret, from `path` (`-`: stdin): one trailing line break dropped (a file's, an `echo`'s). Checked for length
@@ -51,8 +51,8 @@ const notThere = (error: unknown) => error instanceof Refused && (error.code ===
 /** Takes the secret (`read`) out of the message in the inbox `wanted` names, which it says first (`say`); the answer gives the counts, never the secret. */
 export async function redact(onWait: OnWait, id: string, read: () => string, wanted: string, workspace: WorkspaceClient | undefined, linked: Linked, say: (line: string) => void): Promise<Redacted> {
   const own: RedactPlace | undefined = workspace && { kind: "workspace", prefix: TRIAGE_LANE, client: workspace };
-  const [place] = await placesNamed(onWait, wanted, own, (b): RedactPlace => ({ kind: "board", prefix: b.prefix, client: b.client }), linked);
-  const where = place!.kind === "workspace" ? "your workspace" : place!.prefix;
+  const [place] = await placesNamed(onWait, wanted, own, (b): RedactPlace => ({ kind: "board", prefix: b.prefix, host: new URL(b.entry.url).host, client: b.client }), linked, { strict: true });
+  const where = place!.kind === "workspace" ? "your workspace" : `${place!.prefix} (${place!.host})`;
   say(`The secret goes to ${where}, for its message ${id}.`);
   const secret = read();
   const absent = (error: unknown) => {
@@ -62,7 +62,7 @@ export async function redact(onWait: OnWait, id: string, read: () => string, wan
     const { client } = place!;
     await client.sessionCommand("session.redact", { id, check: true }).catch(absent);
     const r = await client.sessionCommand("session.redact", { id, text: secret });
-    return { place: TRIAGE_LANE, message: r.message?.id ?? id, ...(r.message?.session && { session: r.message.session }), messages: r.redacted?.messages ?? 0, copies: r.redacted?.copies ?? 0 };
+    return { place: TRIAGE_LANE, workspace: true, message: r.message?.id ?? id, ...(r.message?.session && { session: r.message.session }), messages: r.redacted?.messages ?? 0, copies: r.redacted?.copies ?? 0 };
   }
   const { client, prefix } = place!;
   await client.command("message.redact", { message: id, check: true }).catch(absent);
@@ -72,6 +72,6 @@ export async function redact(onWait: OnWait, id: string, read: () => string, wan
 
 /** The line `alto inbox redact` prints. */
 export function redactedText(r: Redacted): string {
-  const where = r.place === TRIAGE_LANE ? `your session's thread${r.session ? ` (${r.session})` : ""}` : `${r.task ?? "the inbox"} on ${r.place}`;
+  const where = r.workspace ? `your session's thread${r.session ? ` (${r.session})` : ""}` : `${r.task ?? "the inbox"} on ${r.place}`;
   return `Took the secret out of ${r.message} in ${where}: ${r.messages === 1 ? "1 message" : `${r.messages} messages`}, ${r.copies === 1 ? "1 copy" : `${r.copies} copies`} in all now read [redacted].`;
 }

@@ -129,7 +129,8 @@ Read (and the inbox's own commands below: its tasks, a task, its log, presence, 
                                    "file" and that ending. Without --board it looks in your workspace (its session
                                    thread's files) first, then in inboxes attached here, then in other inboxes your
                                    workspace links. --board <PREFIX> asks one inbox. --board TRIAGE asks only
-                                   your workspace.
+                                   your workspace. A name that can mean more than one place is refused, with the
+                                   address of each to give --board instead.
 
 Write (and the inbox's own commands below: file, claim, start and finish a task; its steps, phase, ending and fields)
   alto inbox redact <message id> --text-file <path>|- --board <PREFIX>|TRIAGE
@@ -137,7 +138,8 @@ Write (and the inbox's own commands below: file, claim, start and finish a task;
                                        of every copy the inbox keeps (the workspace's, for a session's message): it
                                        reads [redacted] there, in its earlier versions, in replies quoting it, on the
                                        lane and in the logs. The secret comes from the file, or stdin (-), never the
-                                       command line, and is never printed. The message stays, marked; its task's log
+                                       command line, and is never printed. A --board that can mean more than one place
+                                       is refused, with the address of each to give it instead. The message stays, marked; its task's log
                                        says a secret went. The inbox's owner, or their own agent. Never undone.
   alto inbox place <message id> <KEY> [--board <PREFIX>]
                                        Move a message (with what answers it) into a task's conversation. Its id, author,
