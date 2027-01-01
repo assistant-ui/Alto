@@ -76,7 +76,7 @@ async function onOldLabel(app: Placeable): Promise<boolean> {
 }
 
 /** What placing an app reads and writes. */
-type Placeable = Pick<InstalledApp, "id" | "key" | "runsOn" | "remote" | "bundleId">;
+type Placeable = Pick<InstalledApp, "id" | "key" | "runsOn" | "remote" | "bundleId" | "tried">;
 
 /**
  * `app`, placed: one on a legacy label is carried to its new origin (relabel); one still on an older label goes there
@@ -191,6 +191,9 @@ async function keepSalt(value: string): Promise<string | undefined> {
   return (answer as { salt?: string }).salt;
 }
 
+/** The salt of copies to try (InstalledApp.tried): from this install's own, so another origin than the app's, and the same each time. */
+const trySalt = async (): Promise<string> => copyKey(await getSalt(), "try");
+
 /**
  * Where `app` boots, the one way there: placed first (placeApp), then its origin, boot/erase page URL, and (for a
  * salted origin) the app's copy key (`key`) to pass in boot/erase postMessage commands. Every boot of an installed app
@@ -199,6 +202,13 @@ async function keepSalt(value: string): Promise<string | undefined> {
  * since a cut boots on its new origin whichever comes first.
  */
 export async function bootTarget<T extends Placeable>(app: T, path = BOOT_PATH): Promise<{ app: T; origin: string; url: string; key?: string }> {
+  // A copy to try: nothing the app keeps is there, and nothing of it is the app's.
+  if (app.tried && salts(app)) {
+    const salt = await trySalt();
+    const label = await saltedLabelFor(app.bundleId, salt);
+    const at = sandboxOrigin(label);
+    return { app: { ...app, runsOn: label }, origin: at, url: `${at}${path}`, key: await copyKeyFor(salt, app.bundleId) };
+  }
   const placed = await placeApp(app);
   const origin = sandboxOrigin(runsOn(placed));
   // A copy left on its legacy label (relabel failed) opens there with its legacy key.
@@ -216,7 +226,7 @@ export async function bootTarget<T extends Placeable>(app: T, path = BOOT_PATH):
  * carried first (formerOriginsOf erases its new label too, which a carry cut short may have filled).
  */
 export async function eraseTarget<T extends Placeable>(app: T, path: string): Promise<{ origin: string; url: string; key?: string }> {
-  if (!(await onLegacyLabel(app))) return bootTarget(app, path);
+  if (app.tried || !(await onLegacyLabel(app))) return bootTarget(app, path);
   const origin = sandboxOrigin(runsOn(app));
   return { origin, url: `${origin}${path}`, key: await legacyCopyKey(await getSalt(), app.bundleId) };
 }

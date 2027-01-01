@@ -2,7 +2,7 @@ import { getApp, updateApp } from "../../apps/records/store";
 import { replaced, sameInstall, type InstalledApp } from "../../apps/records/model";
 import { hiddenBootFrame } from "../../../../../packages/shell/src/sandbox-frame";
 import { forgetKept } from "../../platform/storage/kept";
-import { eraseTarget, formerOriginsOf } from "./origins";
+import { bootTarget, eraseTarget, formerOriginsOf } from "./origins";
 import { ERASE_PATH } from "../../../../sandbox/src/config";
 import { sandboxOrigin } from "./origin";
 import { sendAway } from "./leave-frame";
@@ -66,6 +66,50 @@ async function eraseAt(url: string, id: string, key: string | undefined, mark?: 
       throw Object.assign(e as Error, { begun, ...((e as { code?: unknown }).code === "no-sandbox" ? { step } : {}) });
     },
   );
+}
+
+/** Set while a copy of the app to try (InstalledApp.tried) may have left something: until its origin is erased. */
+const TRIED = "alto:tried:";
+/** Held, shared, by every window that runs a copy to try of the app, and whole while its origin is erased. */
+const triedLock = (did: string) => `alto:try:${did}`;
+/** The copies closed in this window, till what they kept is gone. */
+const closing = new Map<string, Promise<unknown>>();
+
+/** Erases all that copies of the app to try kept on this device, with their origin, unless one runs in some window: the last one to close does it. */
+async function eraseTried(did: string): Promise<void> {
+  if (localStorage.getItem(TRIED + did) === null) return;
+  await navigator.locks.request(triedLock(did), { ifAvailable: true }, async (alone) => {
+    if (!alone) return;
+    const { url, key } = await bootTarget({ id: did, key: "", bundleId: did, remote: undefined, tried: true }, ERASE_PATH);
+    await eraseAt(url, did, key);
+    localStorage.removeItem(TRIED + did);
+  });
+}
+
+/** What copies left whose window went without closing them, as in a crash. */
+export async function sweepTried(): Promise<void> {
+  for (const key of Object.keys(localStorage)) if (key.startsWith(TRIED)) await eraseTried(key.slice(TRIED.length)).catch(() => {});
+}
+
+/** Before a copy of the app to try opens, on an origin with nothing in it. At `over` it closes, and what it kept goes. */
+export async function beginTry(did: string, over: AbortSignal): Promise<void> {
+  await closing.get(did);
+  await eraseTried(did).catch(() => {});
+  if (over.aborted) return;
+  localStorage.setItem(TRIED + did, "1");
+  await new Promise<void>((open) => {
+    const ran = navigator.locks.request(triedLock(did), { mode: "shared" }, () => new Promise<void>((end) => {
+      // Its frame goes right after: what it writes as it does is erased too.
+      over.addEventListener("abort", () => setTimeout(end, 300), { once: true });
+      if (over.aborted) end();
+      open();
+    }));
+    over.addEventListener("abort", () => {
+      const gone = ran.then(() => eraseTried(did)).catch(() => {});
+      closing.set(did, gone);
+      void gone.then(() => closing.get(did) === gone && closing.delete(did));
+    }, { once: true });
+  });
 }
 
 /** Erase pages asked at once, whoever asks: each is a site of its own to load, beside the page the person sees. */

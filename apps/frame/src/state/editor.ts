@@ -91,7 +91,7 @@ type Send = (ops: readonly Op[]) => void | Promise<{ gone: string[] } | undefine
 
 /**
  * Editor state outside React. Every document change of its own goes through `commit` or a history step, and each
- * batch goes to `send` too, none in Alto's Preview of the app (main.tsx); `receive` takes the file's document back.
+ * batch goes to `send` too; `receive` takes the file's document back.
  */
 export class Editor {
   private state: EditorState;
@@ -101,7 +101,7 @@ export class Editor {
 
   constructor(
     doc: Doc,
-    private readonly send?: Send,
+    private readonly send: Send,
   ) {
     this.state = {
       doc,
@@ -162,7 +162,7 @@ export class Editor {
     const before = this.state.doc;
     const inverse = keepingPlace(before, result.doc, result);
     this.set({ ...cleared, doc: result.doc, history: text ? recordText(this.state.history, inverse, text, before, result.doc) : record(this.state.history, inverse), selection: existing(result.doc, selection) });
-    return this.send?.(changesOnly(before, ops));
+    return this.send(changesOnly(before, ops));
   }
 
   /** A text written in several saves is left: its one step for Undo as it ended, or none where that is `asBegun`. */
@@ -175,7 +175,7 @@ export class Editor {
     if (back && then && "content" in then && then.content === from && !treeError(back.doc.nodes)) {
       this.set({ doc: back.doc, history: { undo: back.history.undo, redo: [] } });
       const ops = changesOnly(doc, back.ops);
-      if (ops.length) this.send?.(ops);
+      if (ops.length) this.send(ops);
       return;
     }
     this.set({ history: settled(history, doc, id, asBegun) });
@@ -229,7 +229,7 @@ export class Editor {
       ...(textEdit && (gone(textEdit.node.parentId) || (!textEdit.isNew && !nodes[textEdit.node.id])) ? { textEdit: null } : {}),
     };
     this.set({ doc: result.doc, history: result.history, preview: null, selection: existing(result.doc, this.state.selection), ...ends });
-    this.send?.(result.ops);
+    this.send(result.ops);
   }
 
   /**

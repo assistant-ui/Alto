@@ -19,7 +19,7 @@ import { fileAppErrorReport, fileAppPerfReport, fileShellCount } from "../../pla
 import { getLiveFile, type LiveFile } from "../../files/livefile/records";
 import { keepsFilesOnHosts } from "../../files/create";
 import { saveTab } from "../../files/drafts/drafts";
-import { noHosts, sandboxFile } from "../../files/picker/picker";
+import { noHosts, SANDBOX_ID } from "../../files/picker/picker";
 import { PERMISSIONS } from "../../files/permissions-key";
 import { isExploreApp } from "../../apps/catalog/public-apps";
 import { onStoreShown, toldTo } from "../../apps/catalog/store-shown";
@@ -54,7 +54,8 @@ import { hostSignIn } from "./sign-in-start";
 import { appUrl, cleanAppPath } from "../../shell/tabs/navigation/location";
 import { takeOpenStart } from "../../shell/tabs/opening";
 import { getTabs } from "../../shell/tabs/tabs";
-import { trackFrame } from "./erase";
+import { beginTry, trackFrame } from "./erase";
+import { TRYING } from "../backend/requests";
 import { frameShows } from "../dbat/shown";
 import { openShare } from "../../files/sharing/open-share";
 import { ownFile, told, cloudRequest } from "./messages/sdk-handler";
@@ -115,7 +116,7 @@ function clickedIn(iframe: HTMLIFrameElement): boolean {
  */
 function pageAddress(app: InstalledApp, file: LiveFile | undefined, url: URL): string | undefined {
   const page = cleanAppPath(url.pathname + url.search + url.hash);
-  if (!file || file.id === sandboxFile(app).id || page === undefined) return undefined;
+  if (!file || file.id === SANDBOX_ID || page === undefined) return undefined;
   // One that isn't a tab here may be kept nowhere (a file another app shows): its LiveWorker's id opens it all the same.
   const id = file.actor && !getTabs().includes(file.id) ? encodeURIComponent(file.actor) : file.id;
   // A file's address alone is the file on the page it was last on. A slash after its id is the app's first page.
@@ -284,6 +285,12 @@ export function launch(
   { onError, onAppLoaded, onContent, onHide, onLocation, onBadge, onRestart, onIdentity, onAccess, onOpenFile, onSelection, onOffer, onDrawn, onBlank, onAssistantKey }: LaunchHandlers,
   { startPath, persist = true, covers = false, liveFile, embed, picture = false, untouched = false, front, early, paints = false, hold, looked = () => document.visibilityState === "visible", seen: shows = Promise.resolve(), known, markSpace, keptCopy }: LaunchOptions = {},
 ): () => void {
+  // The one way every copy to try runs: as the app on an origin of its own, with nothing of it in the app's record.
+  const tried = liveFile?.id === SANDBOX_ID;
+  if (tried) {
+    app = { ...app, tried: true, sandbox: undefined };
+    persist = false;
+  }
   // Settles once the person sees the frame (LaunchOptions.seen); stopped unseen, it is refused, ending every wait on it.
   let unseen = (_: Error) => {};
   const seen = new Promise<void>((resolve, reject) => {
@@ -568,6 +575,7 @@ export function launch(
       await presses.settled();
       (msg as { pressed?: boolean }).pressed = !!presses.now() || likely;
     }
+    if (tried && request?.wantsFile) return reply({ error: "trying", message: TRYING });
     if (waitsForPress(app, msg, liveFile?.actor)) {
       if (request?.wantsFile) void wantsFile();
       try {
@@ -664,6 +672,7 @@ export function launch(
           );
         },
         cap: embed?.role,
+        tried,
         screen,
         started: (making) => {
           if (making) void wantsFile(true);
@@ -1070,7 +1079,8 @@ export function launch(
   const offShown = isExploreApp(app.bundleId) && !embed ? onStoreShown(tellShown) : undefined;
   const offTheme = onThemeChanged(() => frame.setColorScheme(theme()));
 
-  opening.start();
+  if (tried) void beginTry(app.bundleId, abort.signal).catch(() => {}).then(() => !disposed && opening.start());
+  else opening.start();
 
   if (persist) noteOpen(app.id, abort.signal);
   const unmark = markRunning(app.id);

@@ -66,7 +66,7 @@ export function Sandbox({ app }: { app: InstalledApp }) {
 
 /**
  * The app, running on a file of its own that is nobody's: on this device only and in none of the person's lists
- * (launch never looks it up, so it moves to no host), so what is done there stays there.
+ * (launch never looks it up, so it moves to no host). What the app keeps goes as it closes.
  */
 function Try({ app, seen }: { app: InstalledApp; seen: boolean }) {
   const { frame, loaded, problem } = useAppFrame(seen ? app : undefined, () => ({ liveFile: sandboxFile(app) }));
@@ -83,7 +83,7 @@ function Try({ app, seen }: { app: InstalledApp; seen: boolean }) {
           <iframe ref={frame} referrerPolicy="no-referrer" title={`${app.name}, in a sandbox`} />
         </SkeletonReveal>
       </div>
-      <small>A copy of {app.name} to try. Don't keep anything in it: it isn't meant to stay.</small>
+      <small>A copy of {app.name} to try. What you do in it is gone once you close it.</small>
     </>
   );
 }

@@ -8,11 +8,9 @@ import { errorText } from "alto-ui/error-text";
 import { StrictMode, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { currentFile } from "../../shared/open-file";
-import { emptyDoc } from "../shared/model/nodes";
-import { Problem, Workspace } from "./app";
+import { Problem } from "./app";
 import { LeftHere } from "./left-here";
 import { SharedFile } from "./shared-file";
-import { Editor } from "./state/editor";
 import { load } from "./storage";
 
 async function page(): Promise<ReactNode> {
@@ -35,8 +33,6 @@ async function page(): Promise<ReactNode> {
     // A share link's LiveWorker is joined with the link's key first (launched()); opening it before that is refused.
     const launched = await alto.liveWorkers.launched();
     const worker = launched ?? (actor ? await alto.liveWorkers.open(actor) : undefined);
-    // Alto's Preview of the app runs on a file that is nobody's: what is drawn there is kept nowhere.
-    if (!worker && id === "sandbox") return <Workspace editor={new Editor(emptyDoc())} />;
     if (!worker) return <LeftHere json={await load(id)} />;
     // A design this browser kept for the file goes into it (move.ts), then leaves here: only into the person's own.
     const kept = !launched && worker.roles.includes("owner") && (await load(id).catch(() => undefined)) !== undefined;

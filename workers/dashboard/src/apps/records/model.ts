@@ -91,6 +91,8 @@ export interface InstalledApp {
   embeddableFiles?: true;
   /** The signed manifest's alto.movesIn: this build moves in what its frame kept for a device file (moveToHost). */
   movesIn?: true;
+  /** No record's: this is a copy of the app to try (sandboxFile), which runs on an origin of its own (runtime/sandbox/origins.ts bootTarget), erased as it closes. */
+  tried?: true;
   /** The signed manifest's alto.needsAccount: with movesIn, it makes no new file on this device (files/create.ts keepsFilesOnHosts). */
   needsAccount?: true;
   /** The signed manifest's alto.connections: what the app uses through Alto. */

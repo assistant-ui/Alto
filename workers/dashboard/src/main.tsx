@@ -440,6 +440,7 @@ function start() {
     void tellArrived().catch(() => {});
     // What an app was tried on, left by a window that went without closing it.
     if (tryFiles().length) void import("./files/trying/try-files").then((m) => m.sweepTryFiles()).catch(() => {});
+    if (Object.keys(localStorage).some((key) => key.startsWith("alto:tried:"))) void import("./runtime/sandbox/erase").then((m) => m.sweepTried()).catch(() => {});
     // This device's notifications: only for who is signed in here, and closed once their notice is gone.
     void import("./runtime/capabilities/push").then((m) => m.startPush()).catch(() => {});
   });

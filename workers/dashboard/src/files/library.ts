@@ -716,7 +716,7 @@ const CODE = "code:";
 async function triedOf(key: string): Promise<Tried> {
   if (!key.startsWith(OTHER)) return listedApp(key);
   const { manifest } = await otherSays(key);
-  return { bundleId: key.slice(OTHER.length), remote: undefined, movesIn: manifest?.movesIn, placement: manifest?.placement, manifest, bundle: new ArrayBuffer(0) };
+  return { bundleId: key.slice(OTHER.length), remote: undefined, movesIn: manifest?.movesIn, needsAccount: manifest?.needsAccount, placement: manifest?.placement, manifest, bundle: new ArrayBuffer(0) };
 }
 /** `cloud`: the copy is a temporary file in the cloud, which is someone's, so there is one once they are signed in (`signIn`). */
 async function sandboxOf(key: string): Promise<{ preview: boolean; cloud?: true; signIn?: string }> {

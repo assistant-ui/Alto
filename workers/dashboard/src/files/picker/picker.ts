@@ -129,16 +129,18 @@ export function firstClass(app: InstalledApp): string | undefined {
 export const classMovedTo = (app: InstalledApp): string | undefined => (app.remote || !app.movesIn ? undefined : firstClass(app));
 
 /** What says how an app is tried: its record here, or its build's manifest for one that isn't here (sandboxOf). */
-export type Tried = Pick<InstalledApp, "bundleId" | "remote" | "movesIn" | "placement" | "manifest" | "bundle">;
+export type Tried = Pick<InstalledApp, "bundleId" | "remote" | "movesIn" | "needsAccount" | "placement" | "manifest" | "bundle">;
 /**
  * Whether the app runs on a file on this device with no LiveWorker behind it: it has no LiveWorkers, or its build says
- * it keeps such a file in its frame (alto.movesIn). Never an app from a URL, whose server keeps what is done in it, nor
+ * it keeps such a file in its frame (alto.movesIn, without alto.needsAccount). Never an app from a URL, whose server keeps what is done in it, nor
  * Files or Browse, which show the person's own files wherever they run.
  */
-export const sandboxed = (app: Tried): boolean => !app.remote && !mayListFiles(app.bundleId) && (app.movesIn === true || !classesOf(app).length);
+export const sandboxed = (app: Tried): boolean => !app.remote && !mayListFiles(app.bundleId) && ((!!app.movesIn && !app.needsAccount) || !classesOf(app).length);
 
-/** The file an app runs on in its sandbox: nobody's, on this device only and in none of the person's lists, so what is done there stays there. */
-export const sandboxFile = (app: InstalledApp): LiveFile => ({ id: "sandbox", app: app.id, did: app.bundleId, kind: "local", title: "Sandbox", from: "new", createdAt: 0 });
+/** The id of every sandboxFile. */
+export const SANDBOX_ID = "sandbox";
+/** The file an app runs on in its sandbox: nobody's, on this device only and in none of the person's lists. What the app keeps of it goes as it closes (InstalledApp.tried), and it makes no other file. */
+export const sandboxFile = (app: InstalledApp): LiveFile => ({ id: SANDBOX_ID, app: app.id, did: app.bundleId, kind: "local", title: "Sandbox", from: "new", createdAt: 0 });
 
 /** Throws unless `kind` is one of the app's LiveWorker classes (none given: fine). */
 function checkKind(app: InstalledApp, kind: string | undefined) {

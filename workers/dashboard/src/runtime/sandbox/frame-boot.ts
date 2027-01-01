@@ -147,6 +147,8 @@ export function frameBoot(
     app = next;
     onApp(next);
   };
+  /** The app as its record is now; a copy to try stays one. */
+  const asTried = (now: InstalledApp): InstalledApp => (app.tried ? { ...now, tried: true, sandbox: undefined } : now);
   /** Whether what the boot page checked is kept, so the app's next frame opens at once: a picture's too, though it isn't an opening of the app (`persist`). */
   const keeps = persist || picture;
   // Every way this frame can't open the app is a refusal the person didn't choose: shown, and filed under the app.
@@ -368,7 +370,7 @@ export function frameBoot(
     const next = moved ? await getApp(app.id) : undefined;
     if (signal.aborted) return;
     if (next) {
-      replaceApp(next);
+      replaceApp(asTried(next));
       hash = next.hash;
       boot();
       return;
@@ -484,7 +486,7 @@ export function frameBoot(
     // (afterMove).
     void import("../../apps/moves/did-moves")
       .then(({ afterMove }) => afterMove(app, getApp))
-      .then((current) => bootTarget(current))
+      .then((current) => bootTarget(asTried(current)))
       .then(install.start)
       .catch((error: unknown) => !signal.aborted && onError(error instanceof Error ? error.message : String(error)));
   };

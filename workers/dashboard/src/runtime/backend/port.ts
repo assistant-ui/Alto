@@ -38,6 +38,8 @@ export interface BackendFrame {
   onBuildChanged?(): void;
   /** Embedded files run as a viewer at most. */
   cap?: "viewer";
+  /** A copy of the app to try: it makes no file. */
+  tried?: boolean;
   screen?: Promise<ScreenFrame>;
   /** A link's first press must precede creating a file or using a server with network access. */
   started(making: boolean): Promise<void>;
