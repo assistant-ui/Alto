@@ -14,7 +14,10 @@ export default function Media(props: ViewerProps & { audio?: boolean }) {
   const { audio, onReady, onFail } = props;
   const blob = useWhole(props);
   const url = useUrl(blob);
-  const wave = useWave(audio ? blob : undefined);
+  // A video with no picture to show, a browser's sound-only recording (.webm) or a codec it lacks: its sound still plays.
+  const [noPicture, setNoPicture] = useState(false);
+  const sound = audio || noPicture;
+  const wave = useWave(sound ? blob : undefined);
   const { media, playing, at, length, toggle, seek, element } = usePlayer<HTMLVideoElement>();
   const [speed, setSpeed] = useState(1);
   const [muted, setMuted] = useState(false);
@@ -33,20 +36,21 @@ export default function Media(props: ViewerProps & { audio?: boolean }) {
   });
 
   return (
-    <div className={audio ? "media is-audio" : "media"}>
-      {audio && <MediaTrack wave={wave} at={at} length={length} onSeek={seek} />}
+    <div className={sound ? "media is-audio" : "media"}>
+      {sound && <MediaTrack wave={wave} at={at} length={length} onSeek={seek} />}
+      {noPicture && <p className="quiet">This browser shows no picture for this file, only its sound.</p>}
       {url && (
         <video
           {...element}
           src={url}
           playsInline
           muted={muted}
-          hidden={audio}
+          hidden={sound}
           aria-label={props.name}
           onClick={toggle}
           onLoadedMetadata={(e) => {
             const m = e.currentTarget;
-            if (!audio && !m.videoWidth) return onFail("This browser can't play this video.", "none");
+            setNoPicture(!audio && !m.videoWidth);
             onReady();
             element.onLoadedMetadata(e);
           }}
@@ -60,10 +64,10 @@ export default function Media(props: ViewerProps & { audio?: boolean }) {
         />
       )}
       {length > 0 && (
-        <Tools label="Player" wide={!audio}>
+        <Tools label="Player" wide={!sound}>
           <IconButton swap icon={playing ? PauseIcon : PlayIcon} label={playing ? "Pause" : "Play"} shortcut="Space" side="top" onClick={toggle} />
           <span className="time">{clock(at)}</span>
-          {!audio && <MediaTrack at={at} length={length} onSeek={seek} />}
+          {!sound && <MediaTrack at={at} length={length} onSeek={seek} />}
           <span className="time is-end">{clock(length)}</span>
           <Menu side="top" align="end" tip="Speed" label="Speed" trigger={<button type="button" className="tb zoom">{speed}×</button>}>
             {SPEEDS.map((s) => (
