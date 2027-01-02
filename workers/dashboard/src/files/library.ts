@@ -21,6 +21,8 @@ import { worksOutside } from "../../../../packages/protocol/src/works-outside";
 import { appFileText, builtListing, builtFiles, type BuiltFile } from "../apps/bundles/contents";
 import { DEPENDENCIES_PATH, parseDependencies, type Dependency } from "../../../../packages/app-bundle/src/swbn/dependency-list";
 import { callByDid, fileCopy } from "../runtime/live-workers/calls";
+import { backendApp } from "../runtime/backend/app";
+import { fileTitle } from "../runtime/live-workers/files";
 import { accountNow, loadAccount } from "../account/session";
 import { CloudError } from "../platform/cloud/request";
 import { cloudSignIn, liveWorkerHosts } from "../runtime/live-workers/hosts";
@@ -776,6 +778,14 @@ const DOES = { trash: "moves it to Trash", delete: "deletes it for good", remove
 const str = (v: unknown) => (typeof v === "string" ? v : undefined);
 const gone = () => new CloudError("no-file", "That file is gone.");
 
+/** An app's start page can show the file's own title while its host still lists the app's name or a numbered copy. */
+async function deleteTitle(f: HomeFile): Promise<string> {
+  if (!f.liveWorker || f.named || f.liveFile?.named) return f.title;
+  if (f.title !== f.app.name && f.title.replace(/ \(\d+\)$/, "") !== f.app.name) return f.title;
+  const app = await getApp(f.app.id).catch(() => undefined);
+  return (app && fileName(await fileTitle(backendApp(app), f.liveWorker))) || f.title;
+}
+
 /** What the Files app may do to the files it lists (alto.files.*), given the shell's eraser and Share sheet. */
 interface FilesOps {
   erase: Eraser;
@@ -939,7 +949,10 @@ export async function filesChange(self: string, msg: Record<string, unknown>, op
       // `expect`: what the caller's own question said Delete does (the start page's; Files builds before Dec 18, 2026).
       // When that's no longer so, nothing happens. With none, the shell asks here, saying what it does to this file.
       if (msg.expect !== undefined && msg.expect !== kind) throw new CloudError("changed", `${f.title} changed: deleting it now ${DOES[kind]}. Nothing was done.`, { kind });
-      if (msg.expect === undefined && !(await ops.askGone(deleteAsk([f])))) throw new CloudError("cancelled", "Nothing was deleted.");
+      if (msg.expect === undefined) {
+        const title = own ? await deleteTitle(f) : f.title;
+        if (!(await ops.askGone(deleteAsk([{ ...f, title }])))) throw new CloudError("cancelled", "Nothing was deleted.");
+      }
       await deleteFile(f, ops.erase);
       return { kind } satisfies Did<"delete">;
     }
