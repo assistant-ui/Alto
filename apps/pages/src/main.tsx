@@ -1117,28 +1117,31 @@ function Drawn({ editor, root, blocks, at, canEdit, made, ran, onRun, onAnnotate
   const layer = useRef<HTMLDivElement>(null);
   const dark = useDark();
   const place = () => {
-    const base = layer.current?.getBoundingClientRect();
-    // Behind a sandbox page's Code tab nothing has a size: the blocks keep the ones they had.
-    if (!base?.width) return;
-    const over = [...(layer.current!.children as HTMLCollectionOf<HTMLElement>)].map((el) => ({ el, row: editor?.el(el.dataset.for!) }));
-    for (const { el, row } of over) {
+    if (!layer.current) return;
+    const over: { el: HTMLElement; row: HTMLElement }[] = [];
+    for (const el of layer.current.children as HTMLCollectionOf<HTMLElement>) {
+      const row = editor?.el(el.dataset.for!);
       el.hidden = !row;
       if (!row) continue;
       if (el.dataset.view && row.dataset.view !== el.dataset.view) row.dataset.view = el.dataset.view;
-      el.style.width = `${row.offsetWidth}px`;
+      over.push({ el, row });
     }
+    // All are read, then all written: each read after a write has the browser lay the page out again. With no rows yet, none is read.
+    const base = over.length ? layer.current.getBoundingClientRect() : undefined;
+    // Behind a sandbox page's Code tab nothing has a size: the blocks keep the ones they had.
+    if (!base?.width) return;
+    const widths = over.map(({ row }) => row.offsetWidth);
+    over.forEach(({ el }, i) => (el.style.width = `${widths[i]}px`));
     // A table is as high as its rows make it, at the width its block has: the block takes that height, as a sandbox's takes its card's. An equation
     // tells its block how high it is, and the block keeps that room over its LaTeX (styles.css).
-    for (const { el, row } of over) {
-      const high = `${el.offsetHeight}px`;
-      if (row && (el.dataset.kind === "table" || el.dataset.kind === "sandbox" || el.dataset.kind === "grid" || el.dataset.kind === "example" || el.dataset.kind === "media") && row.style.height !== high) row.style.height = high;
-      if (row && el.dataset.kind === "math" && row.style.getPropertyValue("--drawn") !== high) row.style.setProperty("--drawn", high);
-    }
-    for (const { el, row } of over) {
-      if (!row) continue;
-      const box = row.getBoundingClientRect();
-      Object.assign(el.style, { top: `${box.top - base.top}px`, left: `${box.left - base.left}px` });
-    }
+    const heights = over.map(({ el }) => `${el.offsetHeight}px`);
+    over.forEach(({ el, row }, i) => {
+      const high = heights[i]!;
+      if ((el.dataset.kind === "table" || el.dataset.kind === "sandbox" || el.dataset.kind === "grid" || el.dataset.kind === "example" || el.dataset.kind === "media") && row.style.height !== high) row.style.height = high;
+      if (el.dataset.kind === "math" && row.style.getPropertyValue("--drawn") !== high) row.style.setProperty("--drawn", high);
+    });
+    const boxes = over.map(({ row }) => row.getBoundingClientRect());
+    over.forEach(({ el }, i) => Object.assign(el.style, { top: `${boxes[i]!.top - base.top}px`, left: `${boxes[i]!.left - base.left}px` }));
   };
   useLayoutEffect(place);
   // What sizes itself: a table by its rows, an equation by what it draws.
@@ -1564,7 +1567,7 @@ function Sheet({ file, state, moved, canEdit, owned, people, away, members, onMe
     if (!coding) runNow();
   }, [code, backs]);
   useLayoutEffect(() => {
-    root.current!.closest(".page")!.scrollTop = coding ? 0 : depth.current;
+    if (editor) root.current!.closest(".page")!.scrollTop = coding ? 0 : depth.current;
   }, [coding]);
   /** The person is picking the block a comment is to be about; how wide its examples are drawn. */
   const [annotating, setAnnotating] = useState(false);
@@ -1788,11 +1791,13 @@ function Sheet({ file, state, moved, canEdit, owned, people, away, members, onMe
   // Where this person is in the page goes to the file as it changes, for the others' pages to draw (peers.tsx).
   const pickedWhole = whole ? chosen!.ids.join(" ") : "";
   useEffect(() => {
+    // Until there is an editor the page is drawn once more, at once: reading anything of it has the browser lay it out for nothing.
+    if (!editor) return;
     const tell = () => onWhere(whereNow(root.current, pickedWhole ? pickedWhole.split(" ") : []));
     tell();
     document.addEventListener("selectionchange", tell);
     return () => document.removeEventListener("selectionchange", tell);
-  }, [onWhere, pickedWhole]);
+  }, [onWhere, pickedWhole, editor]);
   const pickedIds = whole && new Set(chosen!.ids);
   const picked = pickedIds ? blocks.filter((b) => pickedIds.has(b.id)) : [];
   const turned = whole ? picked.filter((b) => !SOLIDS.includes(b.kind)).map((b) => b.id) : chosen?.ids;
@@ -2033,6 +2038,7 @@ function Sheet({ file, state, moved, canEdit, owned, people, away, members, onMe
    */
   const [reading, setReading] = useState<string>();
   const read = () => {
+    if (!editor) return;
     const page = root.current?.closest(".page");
     const line = page && page.scrollTop > 0 && page.scrollTop + page.clientHeight >= page.scrollHeight - 2 ? innerHeight : 120;
     const at = heads.filter((h) => (editor?.el(h.id)?.getBoundingClientRect().top ?? Infinity) < line).at(-1)?.id ?? heads[0]?.id;
@@ -2904,7 +2910,8 @@ export function Page({ worker, keeps, onSettled }: { worker: LiveWorker; keeps?:
 
   const settled = !!state || connection.degraded;
   useFirstContent(state ? (canEdit ? "editable" : "read-only") : connection.degraded ? "degraded" : undefined);
-  useEffect(() => void (settled && onSettled()), [settled, onSettled]);
+  // With the page's own first draw: the skeleton's end has the browser style all of it, which is then once.
+  useLayoutEffect(() => void (settled && onSettled()), [settled, onSettled]);
 
   const said = useCallback((text: string, problem = true) => setToasts([{ id: Date.now(), text, problem }]), []);
 

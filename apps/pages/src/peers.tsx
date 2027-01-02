@@ -67,7 +67,8 @@ export function Peers({ root, el, cursors }: { root: { current: HTMLElement | nu
   const layer = useRef<HTMLDivElement>(null);
   const [spots, setSpots] = useState<Record<string, Spot[]>>({});
   const place = () => {
-    const base = layer.current?.getBoundingClientRect();
+    // With nobody else here the page isn't read, which would have the browser lay it out.
+    const base = cursors.length ? layer.current?.getBoundingClientRect() : new DOMRect();
     if (!base) return;
     const next: Record<string, Spot[]> = {};
     const marks = PEER_COLORS.map((): Range[] => []);

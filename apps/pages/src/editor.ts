@@ -1412,8 +1412,10 @@ export class Editor {
       const [left, top, right, bottom] = [Math.min(...boxes.map((b) => b.left)), Math.min(...boxes.map((b) => b.top)), Math.max(...boxes.map((b) => b.right)), Math.max(...boxes.map((b) => b.bottom))];
       return boxes.length ? new DOMRect(left, top, right - left, bottom - top) : undefined;
     }
+    // First: with nothing selected, asking the browser for the selection has it lay the page out.
+    if (!this.#at) return undefined;
     const s = getSelection();
-    if (!s?.rangeCount || !this.#at || !this.#root.contains(s.focusNode)) return undefined;
+    if (!s?.rangeCount || !this.#root.contains(s.focusNode)) return undefined;
     const range = s.getRangeAt(0);
     const box = range.getBoundingClientRect();
     if (box.width || box.height) return box;

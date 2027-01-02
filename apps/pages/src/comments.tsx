@@ -134,7 +134,8 @@ export function Marks({ root, el, threads, about, active, who, narrow, card, onO
   /** Each thread's words as they are marked now, for a press on them. */
   const marked = useRef(new Map<string, Range>());
   const place = () => {
-    const base = layer.current?.getBoundingClientRect();
+    // With no comment to place the page isn't read, which would have the browser lay it out.
+    const base = threads.length || about ? layer.current?.getBoundingClientRect() : new DOMRect();
     if (!base) return;
     const next: Record<string, Spot> = {};
     const all: Range[] = [];
