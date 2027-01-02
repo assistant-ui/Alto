@@ -134,6 +134,9 @@ export function NewArtifact({ making, onClose, onMake }: { making: Making | unde
   const [last, setLast] = useState<Kind>("site");
   if (kind && kind !== last) setLast(kind);
   const ready = !!draft.title.trim() && !!draft.html.trim();
+  // What is sent is what was there at the press: that form changes no more until the answer. One opened meanwhile does.
+  const [sent, setSent] = useState<Making>();
+  const sending = !!making && sent === making;
   return (
     <Dialog
       open={!!kind}
@@ -157,20 +160,23 @@ export function NewArtifact({ making, onClose, onMake }: { making: Making | unde
         className="fields"
         onSubmit={(e: FormEvent) => {
           e.preventDefault();
-          if (!ready || !kind) return;
-          void onMake({ ...draft, kind }).then((made) => made && (!shown.current || shown.current === making) && setDraft(EMPTY));
+          if (!ready || !kind || sending) return;
+          setSent(making);
+          void onMake({ ...draft, kind })
+            .then((made) => made && (!shown.current || shown.current === making) && setDraft(EMPTY))
+            .finally(() => setSent(undefined));
         }}
       >
         <label className="panel-named">
           <span>Title</span>
           <span className="field">
-            <input autoComplete="off" value={draft.title} onChange={(e) => setDraft({ ...draft, title: e.target.value })} />
+            <input autoComplete="off" value={draft.title} readOnly={sending} onChange={(e) => setDraft({ ...draft, title: e.target.value })} />
           </span>
         </label>
         <label className="panel-named">
           <span>HTML</span>
           <span className="field">
-            <textarea className="html" spellCheck={false} autoCapitalize="off" autoCorrect="off" value={draft.html} onChange={(e) => setDraft({ ...draft, html: e.target.value })} />
+            <textarea className="html" spellCheck={false} autoCapitalize="off" autoCorrect="off" value={draft.html} readOnly={sending} onChange={(e) => setDraft({ ...draft, html: e.target.value })} />
           </span>
         </label>
       </form>
