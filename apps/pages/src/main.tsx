@@ -2240,7 +2240,7 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
               else editor?.focus();
             }}
           />
-          <Fold open={state.skill !== null}>{state.skill !== null && <Skill name={skillName(state.title)} about={state.skill} canEdit={canEdit} unsaved={keepsSkill} onChange={async (skill, from) => (skill === null ? (editor?.edit({ skill }, state, "person"), true) : (await send({ skill, pageFrom: { skill: from } })).ok)} />}</Fold>
+          <Fold open={state.skill !== null}>{state.skill !== null && <Skill key={skills.left} name={skillName(state.title)} about={state.skill} canEdit={canEdit} unsaved={keepsSkill} onChange={async (skill, from) => (skill === null ? (editor?.edit({ skill }, state, "person"), true) : (await send({ skill, pageFrom: { skill: from } })).ok)} />}</Fold>
           {/* The page's details, where it shows them: who made it and when on one quiet line, and under it its tags, which are given here. */}
           <Fold open={state.details}>
             {state.details && (
