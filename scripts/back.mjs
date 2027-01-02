@@ -5,7 +5,7 @@
 //   ~/.nomos/coordinator/bin/cloudflare node scripts/back.mjs        says what it would do
 //   ~/.nomos/coordinator/bin/cloudflare node scripts/back.mjs --go   does it
 // Add --with-older-secrets to confirm the older version's secrets.
-import { API, confirmLive, dashboardConfigs, promote } from "./deploy/promote.mjs";
+import { API, checkRunner as deployState, confirmLive, dashboardConfigs, promote } from "./deploy/promote.mjs";
 
 const args = process.argv.slice(2);
 const go = args.includes("--go");
@@ -18,9 +18,8 @@ const stop = (why) => {
 if (!token || args.some((a) => a !== "--go" && a !== "--with-older-secrets")) stop("run it as its first lines say");
 
 async function checkRunner(when) {
-  const runner = await fetch("http://127.0.0.1:47870/", { signal: AbortSignal.timeout(3_000) }).then((r) => r.json()).catch(() => undefined);
-  if (!runner?.running && !runner?.queued) return;
-  const state = runner.running ? `A deploy of ${runner.running.sha.slice(0, 8)} is running` : "A deploy is queued";
+  const state = await deployState();
+  if (!state) return;
   if (when === "before") stop(`${state}. Wait for it to finish`);
   console.warn(`back: ${state}. It will put main live again.`);
 }

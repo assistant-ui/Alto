@@ -7,6 +7,13 @@ import { convertToWranglerConfig, loadAndParseConfig } from "@cloudflare/config"
 /** Cloudflare's API, or the address CLOUDFLARE_API_BASE_URL names in its place, as wrangler and cf read it. */
 export const API = process.env.CLOUDFLARE_API_BASE_URL ?? "https://api.cloudflare.com/client/v4";
 
+/** A deploy that would race a change made by hand, where the runner is available. */
+export async function checkRunner() {
+  const runner = await fetch("http://127.0.0.1:47870/", { signal: AbortSignal.timeout(3_000) }).then((r) => r.json()).catch(() => undefined);
+  if (!runner?.running && !runner?.queued) return;
+  return runner.running ? `A deploy of ${runner.running.sha.slice(0, 8)} is running` : "A deploy is queued";
+}
+
 export const cf = fileURLToPath(new URL("./bin/cf", import.meta.resolve("cf/package.json")));
 
 /** Use the same conversion as cf for Cloudflare's upload metadata and script settings. */
