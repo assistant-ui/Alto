@@ -22,10 +22,13 @@ const VIDEO_LINK = /https:\/\/(?:[\w-]+\.)*(?:meet\.google\.com|zoom\.us|zoom\.c
 /** How long before a meeting starts its Join button lights up (the event panel; the calendar's clock moves then). */
 export const JOIN_EARLY_MS = 15 * 60_000;
 
-/** The link to join: a video-call URL (Meet, Zoom, Teams...) in the event's meeting field, location or description. Undefined otherwise. */
+/** The event's own video link, or the first one in its location or notes without the punctuation that ends the sentence. */
 export function joinLink(e: Pick<CalendarEvent, "meeting" | "location" | "description">): string | undefined {
-  const inText = (text = "") => VIDEO_LINK.exec(text)?.[0];
-  return inText(e.meeting) ?? inText(e.location) ?? inText(e.description && wordsOf(e.description));
+  const video = (text = "") => VIDEO_LINK.exec(text)?.[0];
+  const meeting = video(e.meeting);
+  if (meeting) return meeting;
+  const link = video(e.location) ?? video(e.description && wordsOf(e.description));
+  return link?.replace(/[\p{Terminal_Punctuation}\p{Quotation_Mark}…]+$/u, "");
 }
 
 // ---- Time, in the device's own zone
