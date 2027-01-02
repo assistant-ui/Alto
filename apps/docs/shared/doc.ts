@@ -3,7 +3,7 @@
 // blocks by id: two people's edits to different blocks both stay, and so do their edits to different words of one block.
 // Where both changed the same words, both versions stand, one below the other, or in a table side by side in their cell (alto-ui/lay-blocks).
 import { eitherWay, layBlocks, overfills, placements, readPlacement, type Blocks, type Placement } from "alto-ui/lay-blocks";
-import { markOf, type Moved } from "alto-ui/as-seen";
+import { markOf, sawMove, type Moved } from "alto-ui/as-seen";
 import { layLine } from "alto-ui/lay";
 import { isOneLine } from "alto-ui/one-line";
 import { rebase } from "alto-ui/rebase";
@@ -208,7 +208,7 @@ export function diff(before: Block[], after: Block[], moving?: string): Edit {
   const remove = before.filter((b) => !ids.has(b.id)).map((b) => b.id);
   return {
     put,
-    place: placements(before, after, moved),
+    place: placements(before, after, moved, (id) => sawMove(was.get(id))),
     remove,
     from: [...put.map((b) => b.id), ...remove].flatMap((id) => was.get(id) ?? []),
   };

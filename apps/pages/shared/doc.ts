@@ -1242,10 +1242,10 @@ function moved(before: string[], after: string[]): Set<string> {
  * the ones that went. Only those are placed, so someone else's moves of other blocks stay; `from` is what they were, so
  * someone else's words in them do too.
  */
-export function diff(before: Block[], after: Block[]): Edit {
+export function diff(before: Block[], after: Block[], moving?: ReadonlySet<string>): Edit {
   const was = new Map(before.map((b) => [b.id, b]));
   const ids = new Set(after.map((b) => b.id));
-  const shifted = moved(before.map((b) => b.id), after.map((b) => b.id));
+  const shifted = moving ?? moved(before.map((b) => b.id), after.map((b) => b.id));
   const put = after.filter((b) => !same(was.get(b.id), b));
   const place = placements(before, after, shifted);
   const remove = before.filter((b) => !ids.has(b.id)).map((b) => b.id);

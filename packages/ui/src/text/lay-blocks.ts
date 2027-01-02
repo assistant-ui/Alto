@@ -52,11 +52,12 @@ export class MoveHistory {
 
 export type BlocksEdit<B> = { put?: B[]; place?: Placement[]; remove?: string[]; from?: B[] };
 
-export function placements(before: readonly (Moved & { id: string })[], after: readonly { id: string }[], moved: ReadonlySet<string>): Placement[] {
-  const had = new Map(before.map((b) => [b.id, b]));
+/** Where the blocks go that `moved`, and those that are new. `seen`: a block's moves as the page has them. Without it a move claims nothing, and is made whoever moved the block last. */
+export function placements(before: readonly { id: string }[], after: readonly { id: string }[], moved: ReadonlySet<string>, seen?: (id: string) => SawMove): Placement[] {
+  const had = new Set(before.map((b) => b.id));
   return after.flatMap(({ id }, i) => {
     if (had.has(id) && !moved.has(id)) return [];
-    return [{ id, after: after[i - 1]?.id ?? null, ...(moved.has(id) && { ...sawMove(had.get(id)), move: moveId() }) }];
+    return [{ id, after: after[i - 1]?.id ?? null, ...(moved.has(id) && { ...seen?.(id), move: moveId() }) }];
   });
 }
 
