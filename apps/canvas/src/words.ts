@@ -160,6 +160,7 @@ export function useBoardWords({
     }
     const h = item.kind === "shape" ? item.h : Math.max(now.h, need);
     const recorded = !!now.step && history.hasStep(now.step);
+    const fold = () => void (how === "left" && item.kind === "text" && !now.text && history.fold(id, now.step!));
     if (recorded) {
       // Only what the typing changed: a size or words someone else gave it since stay, undone or done again.
       const put = (to: { text: string; h: number }, from: string) => ({ change: [{ id, ...(text !== now.text ? { text: to.text } : {}), ...(h !== now.h ? { h: to.h } : {}) }], was: { [id]: from } });
@@ -167,6 +168,7 @@ export function useBoardWords({
       now.step!.redo = observed(put({ text, h }, now.text), new Map([[id, { ...item, h: now.h }]]));
       // All of it is someone else's by now: nothing to undo.
       if (text === now.text && h === now.h) history.dropStep(now.step!);
+      fold();
     }
     if (text === item.text && h === item.h) return true;
     const op = { change: [{ id, ...(text !== item.text ? { text } : {}), ...(h !== item.h ? { h } : {}) }], was: { [id]: item.text } };
@@ -184,7 +186,10 @@ export function useBoardWords({
     };
     const took = history.run(op, !recorded, real, changed);
     void took.then((ok) => ok && (set.from = undefined));
-    if (!recorded) now.step = history.lastStep();
+    if (!recorded) {
+      now.step = history.lastStep();
+      fold();
+    }
     return (await took) && (below ? "below" : true);
   });
   /**
