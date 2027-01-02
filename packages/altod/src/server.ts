@@ -636,7 +636,7 @@ async function startAltod(options: StartOptions, startup: AsyncDisposableStack) 
       handler(ws) {
         const socket: PageSocket = {
           send: (data) => ws.send(data),
-          sendPart: (bytes, fin) => ws.send(bytes, { binary: false, fin, compress: false }),
+          sendPart: (bytes, fin) => ws.send(bytes, { binary: false, fin }),
           close: (code, reason) => ws.close(code, reason),
           terminate: () => ws.terminate(),
           get bufferedAmount() {

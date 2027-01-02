@@ -962,8 +962,8 @@ export interface PageSocket {
   send(data: string): void;
   /**
    * Kit 108: sends one piece of a text message, the last with `fin`, so that pages that open the same file share its bytes:
-   * (bytes, fin) => ws.send(bytes, { binary: false, fin, compress: false }). Nobody writes to `bytes`. Without it each page's
-   * message is made whole.
+   * (bytes, fin) => ws.send(bytes, { binary: false, fin }). Nobody writes to `bytes`. Without it each page's message is made
+   * whole.
    */
   sendPart?(bytes: Uint8Array, fin: boolean): void;
   close(code?: number, reason?: string): void;
