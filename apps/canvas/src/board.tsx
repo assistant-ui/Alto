@@ -18,7 +18,7 @@ import type { OnLong, Pictures } from "./items";
 import { count, pieces, tooLong } from "./long-text";
 import { copied, copies, COPIED, type Copied, newId, restack, observed } from "./ops";
 import type { Other } from "./overlay";
-import { NO_PICTURE, pictureOf } from "./pictures";
+import { leftOut, NO_PICTURE, pictureOf, type Left } from "./pictures";
 import { useBoardPresence } from "./presence";
 import { SettingsPanel } from "./settings";
 import { held, Stage } from "./stage";
@@ -245,8 +245,9 @@ export function Board({ state, getState, send, canEdit, connection, pictures, ke
     const words = (e.clipboardData?.getData("text/plain") ?? "").replace(/\r\n?/g, "\n");
     // Files copied on a computer can come with their names as the text.
     const text = files.length && words.normalize() === files.map((f) => f.name).join("\n").normalize() ? "" : words;
-    if (images.length < files.length && (images.length || !text)) flash(NO_PICTURE);
-    if (images.length) return bring(addPictures(images, at));
+    const others = files.filter((f) => !images.includes(f)).map((file): Left => ({ file, why: NO_PICTURE }));
+    if (others.length && (images.length || !text)) flash(leftOut(others));
+    if (images.length) return bring(addPictures(images, at, others));
     if (files.length && !text) return;
     const mine = clip.current;
     const those = copied(e.clipboardData);
@@ -322,8 +323,8 @@ export function Board({ state, getState, send, canEdit, connection, pictures, ke
   useEffect(() => onRestart(() => (bringing.current || ai.isMaking ? false : undefined)), [ai.isMaking]);
   const bring = (work: Promise<void>) => (bringing.current++, void work.finally(() => bringing.current--));
 
-  /** Puts pictures on the board around `at`, each shown no wider than 480. */
-  async function addPictures(files: Blob[], at: Pt) {
+  /** Puts pictures on the board around `at`, each shown no wider than 480. `left`: what came with them and stays off, said along with those of them that do. */
+  async function addPictures(files: Blob[], at: Pt, left: Left[] = []) {
     if (full(files.length)) return;
     const was = acts.current;
     let n = 0;
@@ -340,7 +341,8 @@ export function Board({ state, getState, send, canEdit, connection, pictures, ke
         run({ add: [item] });
         pickLate(was, [item.id]);
       } catch (e) {
-        flash(errorText(e));
+        left.push({ file, why: errorText(e) });
+        flash(leftOut(left));
       }
     }
     if (acts.current === was) takeTool("select");
@@ -460,8 +462,9 @@ export function Board({ state, getState, send, canEdit, connection, pictures, ke
           const files = [...e.dataTransfer.files];
           const at = toBoard(e.clientX, e.clientY);
           const images = files.filter((f) => f.type.startsWith("image/"));
-          if (images.length < files.length) flash(NO_PICTURE);
-          if (images.length) bring(addPictures(images, at));
+          const others = files.filter((f) => !images.includes(f)).map((file): Left => ({ file, why: NO_PICTURE }));
+          if (others.length) flash(leftOut(others));
+          if (images.length) bring(addPictures(images, at, others));
           else if (!files.length) addWords(e.dataTransfer.getData("text/plain").replace(/\r\n?/g, "\n"), at);
         }}
       >
