@@ -45,7 +45,8 @@ export function useTools(pictureId: string | undefined, cut: Cut | null | undefi
   const pick = (to: Tool) => {
     leave();
     setTool(to);
-    if (to === "cut") setDraft({ cut: cut ?? { reach: REACH, inside: true } });
+    // A cut the file has is shown from there: a copy of it here would go back over another window's change at Done.
+    if (to === "cut" && !cut) setDraft({ cut: { reach: REACH, inside: true } });
   };
   /** The picture this page put here, or went back to. Somebody else's in its place ends the steps. */
   const own = useRef<string>(undefined);

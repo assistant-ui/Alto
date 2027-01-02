@@ -45,7 +45,10 @@ export function Crop({ shown, look, onDone, onCancel, onProblem }: { shown: Show
   const { painted, full } = shown;
   const by = Math.min(1, SIDE / Math.max(full.w, full.h));
   const [src, setSrc] = useState<string>();
-  const [value, setValue] = useState<Value>(() => valueOf(look, full, by));
+  // The box follows the file's crop until it is moved here, so that Done doesn't bring an old one back.
+  const [own, setValue] = useState<Value>();
+  const saved = useMemo(() => valueOf(look, full, by), [look.crop, look.turn, look.flip, full, by]);
+  const value = own ?? saved;
   const [ratio, setRatio] = useState<(typeof RATIOS)[number]>(RATIOS[0]!);
   useEffect(() => {
     let url: string | undefined;
@@ -94,7 +97,7 @@ export function Crop({ shown, look, onDone, onCancel, onProblem }: { shown: Show
           <button type="button" className="tb" onClick={onCancel}>
             Cancel
           </button>
-          <button type="button" className="solid-btn" onClick={() => onDone(placed(look, full, to))}>
+          <button type="button" className="solid-btn" onClick={() => (own ? onDone(placed(look, full, to)) : onCancel())}>
             Done
           </button>
         </span>
