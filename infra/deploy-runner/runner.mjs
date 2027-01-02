@@ -989,7 +989,7 @@ const server = createServer((req, res) => {
     res.writeHead(code, { "content-type": "application/json" });
     res.end(body === undefined ? "" : JSON.stringify(body, null, 2));
   };
-  if (req.method === "GET" && req.url === "/") return reply(200, { deployed: state.deployed, running: current ?? false, queued: dirty, relay: RELAY ?? null, outdated: outdated(), recent });
+  if (req.method === "GET" && req.url === "/") return reply(200, { deployed: state.deployed, running: current ?? false, queued: dirty || (running && !current), relay: RELAY ?? null, outdated: outdated(), recent });
   if (req.method === "GET" && req.url === "/reads") {
     try {
       const body = readFileSync(READS_FILE);
