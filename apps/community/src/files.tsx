@@ -52,6 +52,12 @@ async function send(worker: LiveWorker, u: Upload): Promise<void> {
   if (!res.ok) throw new Error(((await res.json().catch(() => ({}))) as { message?: string }).message ?? `${u.name} didn't upload.`);
 }
 
+/** The names of `files` for a sentence: past three, two of them and how many more. */
+function names(files: File[]): string {
+  const all = files.map((f) => fileName(f.name));
+  return new Intl.ListFormat("en").format(all.length > 3 ? [...all.slice(0, 2), `${all.length - 2} more`] : all);
+}
+
 /** The files this page has uploading or waiting to be sent, in every channel and thread. */
 export function useUploads(worker: LiveWorker, discard: (id: string) => Promise<unknown>, problem: (e: unknown) => void) {
   const [uploads, setUploads] = useState<Upload[]>([]);
@@ -79,10 +85,17 @@ export function useUploads(worker: LiveWorker, discard: (id: string) => Promise<
     /** They wait in the tray at once, so a message sent right after has to wait for them. */
     add(stream: string, files: File[]) {
       const room = Math.max(0, LIMITS.files - now.current.filter((u) => u.stream === stream).length);
-      const wrong = files.find((f) => f.size > LIMITS.fileBytes || f.size === 0);
-      if (wrong) problem(new Error(wrong.size ? `${fileName(wrong.name)} is over ${LIMITS.fileBytes >> 20} MB, the most a file here may be.` : `${fileName(wrong.name)} is empty.`));
+      const big = files.filter((f) => f.size > LIMITS.fileBytes);
+      const empty = files.filter((f) => f.size === 0);
       const fit = files.filter((f) => f.size > 0 && f.size <= LIMITS.fileBytes);
-      if (fit.length > room) problem(new Error(`A message takes at most ${LIMITS.files} files.`));
+      const over = fit.slice(room);
+      // One notice for all that stay out: the next would take this one's place.
+      const out = [
+        big.length && `${names(big)} ${big.length > 1 ? "are" : "is"} over ${LIMITS.fileBytes >> 20} MB, the most a file here may be.`,
+        empty.length && `${names(empty)} ${empty.length > 1 ? "are" : "is"} empty.`,
+        over.length && `A message takes at most ${LIMITS.files} files, so ${names(over)} ${over.length > 1 ? "were" : "was"} left out.`,
+      ].filter(Boolean);
+      if (out.length) problem(new Error(out.join(" ")));
       const added = fit.slice(0, room).map((file): Upload => ({ id: crypto.randomUUID(), stream, file, name: fileName(file.name), type: file.type, size: file.size, status: "uploading", stop: new AbortController() }));
       set([...now.current, ...added]);
       for (const u of added) void run(u);
