@@ -39,18 +39,22 @@ const headings = () => (tree: HastNode) => {
 };
 const HEADINGS = [headings];
 
-/** A link to a heading scrolls there. The others are alto-ui/markdown's. */
+/** A link to a heading or a footnote scrolls there. The others are alto-ui/markdown's. */
 function follow(e: MouseEvent<HTMLElement>) {
   const href = (e.target as Element).closest("a")?.getAttribute("href");
   if (!href?.startsWith("#")) return;
-  let name = href.slice(1);
+  const written = href.slice(1);
+  if (!written) return;
+  let name = written;
   try {
-    name = decodeURIComponent(name);
+    name = decodeURIComponent(written);
   } catch {
     // As it is written.
   }
-  if (!name) return;
-  e.currentTarget.querySelector(`[id="${CSS.escape(name.toLowerCase())}"]`)?.scrollIntoView({ block: "start" });
+  const page = e.currentTarget;
+  const at = (id: string) => page.querySelector(`[id="${CSS.escape(id)}"]`);
+  // A footnote's id is percent-encoded as its link is; a heading's is the words themselves.
+  (at(written) ?? at(name.toLowerCase()))?.scrollIntoView({ block: "start" });
 }
 
 export default function Document({ text }: { text: string }) {
