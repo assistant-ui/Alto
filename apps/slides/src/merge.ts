@@ -101,14 +101,15 @@ export function slideAfter(was: string[], now: string[], at: number): number {
   return at + shift;
 }
 
-/** Whether the change from `was` to `now` only took out the slide that the caret is in, maybe with others, and put nothing in. */
+/** Whether the slide the caret is in was removed without a replacement. */
 export function slideGone(was: string, now: string, caret: number) {
-  const { from, toB } = stretch(was, now);
-  if (toB > from) return false;
   const [before, after] = [split(was), split(now).map((s) => s.text)];
   const at = before.findLastIndex((s) => s.from <= caret);
   const texts = before.map((s) => s.text);
-  return at >= 0 && !after.includes(texts[at]!) && hunksOf(texts, after).some((h) => h.from <= at && at < h.to && h.fromB === h.toB);
+  const hunks = hunksOf(texts, after);
+  if (!hunks.some((h) => h.from <= at && at < h.to && h.fromB === h.toB)) return false;
+  // A move puts the text back in another hunk. A copy that stayed put is outside the hunks.
+  return !hunks.some((h) => after.slice(h.fromB, h.toB).includes(texts[at]!));
 }
 
 /** Whether slides of `was` are inside another one in `now`: a code block somebody is typing takes in those after it, up to the next fence, until they close it. */
