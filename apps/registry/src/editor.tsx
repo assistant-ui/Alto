@@ -158,7 +158,7 @@ export function Editor({ component: opened, icon, components, commands, once, co
     others(both.draft, true);
     return both;
   };
-  const [saving, setSaving] = useState(false);
+  const [saving, setSaving] = useState<"save" | "remove">();
   /** A remove was refused for what somebody else saved: that is shown once it is here, so another press removes what was seen. */
   const [stays, setStays] = useState(false);
   // With nothing unsaved here, what somebody else saves shows as it comes. Not under the question to remove: they haven't seen it.
@@ -178,7 +178,7 @@ export function Editor({ component: opened, icon, components, commands, once, co
   const save = async () => {
     if (saving) return;
     if (!draft.title.trim()) return setProblem("Give it a name."), setTries((n) => n + 1);
-    setSaving(true);
+    setSaving("save");
     try {
       let shown = draft;
       let version = base.version;
@@ -203,7 +203,7 @@ export function Editor({ component: opened, icon, components, commands, once, co
     } catch (e) {
       say({ text: errorText(e), problem: true });
     } finally {
-      setSaving(false);
+      setSaving(undefined);
     }
   };
   /** Whether this editor is still up: its Undo steps outlast it. */
@@ -233,7 +233,7 @@ export function Editor({ component: opened, icon, components, commands, once, co
   const run = () => setRan((was) => ({ files: draft.files, runs: (was?.runs ?? 0) + 1 }));
   const remove = async () => {
     if (saving) return;
-    setSaving(true);
+    setSaving("remove");
     try {
       await commands.remove(component!.id, base.version);
       onClose();
@@ -241,7 +241,7 @@ export function Editor({ component: opened, icon, components, commands, once, co
       setStays(refusedAs(e) === "changed");
       say({ text: errorText(e), problem: true });
     } finally {
-      setSaving(false);
+      setSaving(undefined);
     }
   };
 
@@ -295,17 +295,18 @@ export function Editor({ component: opened, icon, components, commands, once, co
             {(!svg || component) && (
               <div className="pill">
                 {!svg && <IconButton icon={PlayIcon} label={ran ? "Run again" : "Run"} onClick={run} />}
-                {component && <IconButton icon={Delete02Icon} label="Remove" disabled={saving} onClick={() => setAsking("remove")} />}
+                {component && <IconButton icon={Delete02Icon} label="Remove" disabled={!!saving} onClick={() => setAsking("remove")} />}
               </div>
             )}
-            <button type="button" className="solid-btn" disabled={saving || (!!component && !dirty)} onClick={() => void save()}>
+            <button type="button" className="solid-btn" disabled={!!saving || (!!component && !dirty)} onClick={() => void save()}>
               {component ? "Save" : svg ? "Add icon" : "Add component"}
             </button>
           </>
         }
       />
-      <Confirm open={asking === "leave"} onOpenChange={(open) => !open && setAsking(undefined)} title="Leave without saving?" action="Leave" onAction={() => onClose(component?.id)}>
-        What you wrote here isn't kept.
+      <Confirm open={asking === "leave"} onOpenChange={(open) => !open && setAsking(undefined)} title={saving === "save" ? `Leave before it's ${component ? "saved" : "added"}?` : "Leave without saving?"} action="Leave" onAction={() => onClose(component?.id)}>
+        {/* A save that is out can't be called back. */}
+        {saving === "save" ? "It's on its way, and leaving doesn't stop it. Changes since then aren't kept, nor is any of it if it's refused." : "What you wrote here isn't kept."}
       </Confirm>
       <Confirm open={asking === "remove"} onOpenChange={(open) => !open && setAsking(undefined)} title={`Remove ${component?.title}?`} action="Remove" onAction={() => void remove()}>
         It's gone from this registry for everyone. Projects that installed it keep their copy.
