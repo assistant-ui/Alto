@@ -34,10 +34,12 @@
 //                                                    where it does (on: local unless it says cloud), now running
 //                                                    there, or none; the runs it left running fail first. The
 //                                                    tools below, for the runner, take only runs its caller claimed
-//              log { id, entries, model?, commit? }   the runner: the agent's output, as it comes: what it said, its
+//              log { id, entries, model?, commit?, ref?, path? }
+//                                                    the runner: the agent's output, as it comes: what it said, its
 //                                                    tool calls and their results, and notes; the model the agent
 //                                                    says it runs on; and the commit it fetched of the run's base
-//                                                    repository. Answers stop: true once it's cancelled
+//                                                    repository, with the ref and folder where they aren't as asked.
+//                                                    Answers stop: true once it's cancelled
 //              add_files { id, files, removed? }     the runner: the run's files that are new or changed, and the
 //                                                    paths gone, since its last send, in batches under 1 MB: while
 //                                                    it runs, the working tree so far; at its end, its last commit
@@ -93,7 +95,7 @@ export type Commands = {
   progress(id: number, report: Report, delivered?: unknown): { answers: (Answer & { id: string })[]; stop?: true };
   addImage(id: number, name: string, part: number, data: string): { size: number };
   addApp(id: number, part: number, data: string, app?: { name: string; did: string }): { size: number };
-  log(id: number, entries: Omit<Entry, "at">[], model?: string, ticket?: string, commit?: string, setup?: SetupRan[]): { entries: number; stop?: true };
+  log(id: number, entries: Omit<Entry, "at">[], model?: string, ticket?: string, commit?: string, setup?: SetupRan[], ref?: string, path?: string): { entries: number; stop?: true };
   addFiles(id: number, files: File[], removed?: string[]): { files: number };
   addTrace(id: number, parts: TracePart[]): { chars: number };
   finish(id: number, status: "done" | "failed", commits: Commit[], error?: string, ticket?: string): Run;
@@ -374,7 +376,7 @@ const BakeoffHost = resource((file: BakeoffFile) => {
       if (run) show(run);
       return { run: run ?? null };
     },
-    log(id: number, entries: Omit<Entry, "at">[], model?: string, ticket?: string, commit?: string, setup?: SetupRan[]) {
+    log(id: number, entries: Omit<Entry, "at">[], model?: string, ticket?: string, commit?: string, setup?: SetupRan[], ref?: string, path?: string) {
       let run = claimed(this, id);
       // Sent again after a lost answer: it added its entries already, so it answers as it did, before they are counted.
       const stop = run.stopping && { stop: true as const };
@@ -384,7 +386,10 @@ const BakeoffHost = resource((file: BakeoffFile) => {
       if (commit !== undefined) {
         if (!(typeof commit === "string" && COMMIT.test(commit))) reject("commit is a git commit id.", "bad-commit");
         const base = run.base && "url" in run.base ? run.base : reject(`Run ${run.id} starts from no repository.`, "no-base");
-        if (base.commit !== commit) show((run = file.runs.setBase(run.id, { ...base, commit })));
+        // The runner names them where a branch with a "/" in it reached further into the folder asked for (base.sh).
+        const { path: _, ...rest } = base;
+        const at = ref === undefined ? base : { ...rest, ...cleanBase({ url: base.url, ref, path }) };
+        if (base.commit !== commit) show((run = file.runs.setBase(run.id, { ...at, commit })));
       }
       if (setup !== undefined) {
         const base = run.base ?? reject(`Run ${run.id} starts from no base.`, "no-base");

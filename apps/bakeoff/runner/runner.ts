@@ -234,9 +234,9 @@ export async function runOne(file: Bakeoff, run: Run, token: string): Promise<vo
       snapshot();
     } else if (run.base) {
       const { url, ref, path } = run.base;
-      const { commit } = await fetchBase(dir, url, ref, path);
-      const note = `Started from ${url}${ref ? ` ${ref}` : ""}${path ? `, its folder ${path}` : ""}, at commit ${commit}.`;
-      await log({ entries: [{ kind: "note", text: cut(redact(note), LIMITS.entry) }], commit });
+      const got = await fetchBase(dir, url, ref, path);
+      const note = `Started from ${url}${got.ref ? ` ${got.ref}` : ""}${got.path ? `, its folder ${got.path}` : ""}, at commit ${got.commit}.`;
+      await log({ entries: [{ kind: "note", text: cut(redact(note), LIMITS.entry) }], commit: got.commit, ...(got.ref !== (ref ?? "") && { ref: got.ref, path: got.path }) });
       snapshot();
     }
     if (run.from === undefined && run.base) {
