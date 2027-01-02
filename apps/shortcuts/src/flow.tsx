@@ -9,6 +9,7 @@ import {
 } from "@hugeicons/core-free-icons";
 import { Confirm, Icon, IconButton, Item, Line, Menu, type Toast } from "alto-ui/kit";
 import { useRef, useState } from "react";
+import { same } from "../shared/edit";
 import { MAX_STEPS, type Step } from "../shared/model";
 import { actions, groups, type DragAction } from "./actions";
 import { Choice, Field, Parameter, type Editor } from "./parameters";
@@ -49,6 +50,37 @@ function Insert({ index, add, last, drop }: { index: number; add?: (step: Step, 
   );
 }
 
+/** Which step of `was` each one of `now` is, by what they say. Undefined for a new one, and where it could be either of two alike. */
+function origins(was: Step[], now: Step[]): (number | undefined)[] {
+  const more = now.length - was.length;
+  const least = Math.min(was.length, now.length);
+  let top = 0;
+  while (top < least && same(was[top], now[top])) top++;
+  let end = 0;
+  while (end < least && same(was.at(-1 - end), now.at(-1 - end))) end++;
+  // At most one changed where it stands, as by typing.
+  if (!more && top + end >= least - 1) return now.map((step, i) => (step.kind === was[i]!.kind ? i : undefined));
+  // Only added or only removed. Steps counted both from the top and from the end are alike: any of them may be the new or the removed one.
+  if (top + end >= least) return now.map((_, i) => (i < least - end ? i : i >= now.length - least + top ? i - more : undefined));
+  const only = (steps: Step[], step: Step) => {
+    const at = steps.flatMap((other, i) => (same(other, step) ? i : []));
+    return at.length === 1 ? at[0] : undefined;
+  };
+  return now.map((step) => (only(now, step) === undefined ? undefined : only(was, step)));
+}
+
+/**
+ * A key for each step's row. Steps have no IDs, so the list before tells which is which: a field keeps the caret as others
+ * add, move or remove steps. A row that can't be told from another is drawn anew, so nothing typed goes into another step.
+ */
+function useKeys(steps: Step[]) {
+  const last = useRef({ steps: [] as Step[], keys: [] as number[] });
+  const next = useRef(0);
+  const { steps: was, keys } = last.current;
+  if (was !== steps) last.current = { steps, keys: origins(was, steps).map((i) => (i === undefined ? next.current++ : keys[i]!)) };
+  return last.current.keys;
+}
+
 export function Flow({
   shortcut,
   typing,
@@ -67,15 +99,18 @@ export function Flow({
   move: (from: number, to: number) => void;
 }) {
   const { steps, format } = shortcut;
+  const keys = useKeys(steps);
   const [removing, setRemoving] = useState<{ title: string; remove: () => void }>();
   const without = (index: number, ...next: Step[]) => ({ steps: [...steps.slice(0, index), ...next, ...steps.slice(index + 1)] });
   const list = useRef<HTMLOListElement>(null);
   /** The menu was opened from its own button, as by keyboard: the focus goes with a step it moves. A mouse leaves it where it was. */
   const held = useRef(false);
+  /** Where the step stands that the question is about: once it is removed the focus goes to the one there, or the last. */
+  const asked = useRef(0);
   const optionsButton = (index: number) => list.current?.querySelectorAll<HTMLButtonElement>(".step > .row button")[index];
   const shift = (from: number, to: number) => {
     move(from, to);
-    // The moved step is drawn anew, and the button that had the focus goes with the old one.
+    // One of two alike is drawn anew (useKeys), and the button that had the focus goes with the old one.
     if (held.current) requestAnimationFrame(() => optionsButton(to)?.focus({ preventScroll: true }));
   };
   return (
@@ -87,7 +122,7 @@ export function Flow({
           // Steps have no IDs. Key only the menus by content so a change closes them without interrupting typing.
           const stepKey = JSON.stringify(step);
           return (
-            <li key={i + step.kind}>
+            <li key={keys[i]}>
               <Insert key={stepKey} index={i} add={add} drop={drop === i} />
               <div className="card step" tabIndex={-1}>
                 <div className="row">
@@ -112,7 +147,7 @@ export function Flow({
                         Move down
                       </Item>
                       <Line />
-                      <Item danger icon={Delete02Icon} onSelect={() => setRemoving({ title, remove: () => change(without(i)) })}>
+                      <Item danger icon={Delete02Icon} onSelect={() => ((asked.current = i), setRemoving({ title, remove: () => change(without(i)) }))}>
                         Remove action
                       </Item>
                     </Menu>
@@ -159,6 +194,7 @@ export function Flow({
       <Confirm
         open={!!removing}
         onOpenChange={(open) => !open && setRemoving(undefined)}
+        refocus={() => optionsButton(asked.current) ?? optionsButton(asked.current - 1) ?? null}
         title={"Remove “" + removing?.title + "”?"}
         action="Remove"
         onAction={() => removing?.remove()}
