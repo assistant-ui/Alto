@@ -4,7 +4,7 @@ import { once } from "./find-again";
 import { type Hunk, lineHunks } from "./line-hunks";
 import { oneLine } from "./one-line";
 import { byLines, holds, kept, rebase, stretch, wordsOf } from "./rebase";
-import { stillIn } from "./still-in";
+import { countStillIn, stillIn } from "./still-in";
 
 /**
  * `mine`, changed from `base`, over the file as it is now (`theirs`): both changes (alto-ui/rebase). Where both changed
@@ -300,9 +300,9 @@ export function carried(was: string, now: string, at: number, end = false): numb
   const n = was.slice(h.from, start).split("\n").length - 1;
   const from = anew.slice(0, n).reduce((sum, line) => sum + line.length + 1, h.fromB);
   if (to >= from && to <= from + anew[n]!.length) return to;
-  const there = [...new Set(changed.flatMap((h) => wordsOf(now.slice(h.fromB, h.toB))))].filter((word) => word.trim());
+  const there = changed.flatMap((h) => wordsOf(now.slice(h.fromB, h.toB))).filter((word) => word.trim());
   const words = wordsOf(old[n]!).filter((word) => word.trim());
-  if (words.filter(stillIn(words, there)).length * 2 >= words.length) return to;
+  if (countStillIn(words, there) * 2 >= words.length) return to;
   return from + placed(old[n]!, anew[n]!, at - start);
 }
 

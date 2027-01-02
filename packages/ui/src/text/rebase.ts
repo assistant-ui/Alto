@@ -5,7 +5,7 @@ import { diffArrays } from "diff";
 import { beginAt, findAgain, once } from "./find-again";
 import { hunksOf, lineHunks } from "./line-hunks";
 import { mergeLines } from "./merge-lines";
-import { stillIn } from "./still-in";
+import { countStillIn } from "./still-in";
 
 /** Where `b` differs from `a`, two texts or two lists, as one stretch: from `from` in both, to `to` in `a` and `toB` in `b`. */
 export function stretch(a: ArrayLike<string>, b: ArrayLike<string>) {
@@ -98,7 +98,7 @@ export function byLines(was: string, now: string, at: number, hunks = changedLin
       };
       const words = lineWords(was, line);
       const there = lineWords(now, found && now.lastIndexOf("\n", found - 1) + 1);
-      if (words.filter(stillIn(words, there)).length * 2 > words.length) return found;
+      if (countStillIn(words, there) * 2 > words.length) return found;
     }
   }
   return Math.min(h.toB, now.length);
