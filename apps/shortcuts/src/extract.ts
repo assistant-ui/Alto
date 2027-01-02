@@ -63,7 +63,8 @@ function readLink(source: string, index: number, markdown: boolean) {
 // An escaped ampersand in \&amp; can't start a character reference.
 const decodeLink = (link: string) =>
   link.replace(/\\(.)|[^\\]+/g, (part, escaped) => escaped ?? named(part));
-const referenceKey = (id: string) => id.trim().replace(/\s+/g, " ").toLowerCase();
+// Like micromark, lowercase then uppercase so ẞ, ß and SS share a key.
+const referenceKey = (id: string) => id.trim().replace(/\s+/g, " ").toLowerCase().toUpperCase();
 
 /** Backticks stop readLink, but it takes emphasis marks with the URL. Match the closing marks across both parts. */
 function wholeLabel(before: string, link: string, after: string) {
