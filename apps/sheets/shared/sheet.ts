@@ -477,7 +477,7 @@ const ROW_RANGE = /^(\$?)(\d{1,7})\s*:\s*(\$?)(\d{1,7})(?![A-Za-z0-9_(.$])/;
  * of spaces that touch would take time by the square.
  */
 const OPEN_ROW = /^(\$?)(\d{1,7})(?=\s*:\s*(?:\$\s*)?(?:[-),+*/^&=<>%]|$))/;
-const OPEN_REF = /^(?::(?:\s*(?:\$[A-Za-z]{0,3}\$?|[A-Za-z]{1,3}\$))?|\$\d+(?:\.\d*)?|\$[A-Za-z]{0,3}\$?|[A-Za-z]{1,3}\$)(?=\s*(?:[-),+*/^&=<>%]|$))/;
+const OPEN_REF = /^(?::(?:\s*(?:\$[A-Za-z]{0,3}\$?|[A-Za-z]{1,3}\$))?|\$\d+(?:\.\d*)?|\$[A-Za-z]{0,3}\$?|[A-Za-z]{1,3}\$)(?=\s*(?:[-),:+*/^&=<>%]|$))/;
 /** A formula that may not be whole: one in the sheet (saved), or the one somebody is typing. Only there is 2: a row: saved, it is what they wrote. */
 type Half = "saved" | "typed";
 const OPS = ["<=", ">=", "<>", "+", "-", "*", "/", "^", "&", "=", "<", ">", "%", "(", ")", ","];
