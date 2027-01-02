@@ -35,10 +35,13 @@ function ChannelDialog({ editing, categories, send, once, save, base, onClose, o
   const [forum, setForum] = useState(c?.forum ?? false);
   const [tags, setTags] = useState(c?.tags.join(", ") ?? "");
   const dialog = useRef(crypto.randomUUID()).current;
+  // What is sent is what was there at the press: nothing changes until the file answers.
+  const [sending, setSending] = useState(false);
   const kept = channelName(name);
   const more = () => ({ topic, adminsOnly, slow: Number(slow), ...(forum ? { tags: tags.split(",") } : {}) });
-  const submit = () =>
-    save(
+  const submit = () => {
+    setSending(true);
+    return save(
       (async () => {
         if (!c) return onDone((await once(dialog, (id) => send.channelNew(id, name, category || null, forum, more(), saw()))).id);
         // Only what was changed here: the rest may have been changed by somebody else since the dialog opened.
@@ -48,7 +51,8 @@ function ChannelDialog({ editing, categories, send, once, save, base, onClose, o
         if (Object.keys(changes).length) await send.channelEdit(c.id, changes, saw(base.v));
         if ((c.category ?? "") !== category) await send.channelMove(c.id, category || null, Number.MAX_SAFE_INTEGER, saw(base.v));
       })(),
-    );
+    ).finally(() => setSending(false));
+  };
   return (
     <FormDialog title={c ? `Edit #${c.name}` : "New channel"} action={c ? "Save" : "Create"} ready={!!kept} onClose={onClose} onSubmit={submit}>
       <label className="panel-named">
@@ -57,34 +61,41 @@ function ChannelDialog({ editing, categories, send, once, save, base, onClose, o
           <span className="field-hash" aria-hidden>
             #
           </span>
-          <input autoComplete="off" autoFocus placeholder="new-channel" maxLength={LIMITS.name + 8} value={name} onChange={(e) => setName(e.target.value)} />
+          <input autoComplete="off" autoFocus placeholder="new-channel" maxLength={LIMITS.name + 8} value={name} readOnly={sending} onChange={(e) => setName(e.target.value)} />
         </span>
         {name && kept !== name && <small className="quiet">{kept ? `It will be #${kept}.` : "Use letters or digits."}</small>}
       </label>
       <label className="panel-named">
         <span>Topic</span>
         <span className="field">
-          <input autoComplete="off" placeholder="What it's for" maxLength={LIMITS.topic} value={topic} onChange={(e) => setTopic(e.target.value)} />
+          <input autoComplete="off" placeholder="What it's for" maxLength={LIMITS.topic} value={topic} readOnly={sending} onChange={(e) => setTopic(e.target.value)} />
         </span>
       </label>
-      {!c && <ChoiceField label="Kind" value={forum ? "forum" : "text"} options={[{ value: "text", label: "Messages" }, { value: "forum", label: "Forum: posts with titles" }]} onChange={(kind) => setForum(kind === "forum")} />}
+      {/* A choice has no read-only: inert keeps it as it is. */}
+      {!c && (
+        <div style={{ display: "contents" }} inert={sending}>
+          <ChoiceField label="Kind" value={forum ? "forum" : "text"} options={[{ value: "text", label: "Messages" }, { value: "forum", label: "Forum: posts with titles" }]} onChange={(kind) => setForum(kind === "forum")} />
+        </div>
+      )}
       {forum && (
         <label className="panel-named">
           <span>Tags</span>
           <span className="field">
-            <input autoComplete="off" placeholder="question, bug, idea" value={tags} onChange={(e) => setTags(e.target.value)} />
+            <input autoComplete="off" placeholder="question, bug, idea" value={tags} readOnly={sending} onChange={(e) => setTags(e.target.value)} />
           </span>
           <small className="quiet">Words to sort its posts by, with commas between them.</small>
         </label>
       )}
-      {categories.length > 0 && (
-        <ChoiceField label="Category" value={category} options={[{ value: "", label: "No category" }, ...categories.map((x) => ({ value: x.id, label: x.name }))]} onChange={setCategory} />
-      )}
-      <ChoiceField label="Slow mode" value={slow} options={SLOW.map((s) => ({ value: String(s), label: s === 0 ? "Off" : s < 60 ? `One message every ${s} seconds` : `One message every ${s === 60 ? "minute" : `${s / 60} minutes`}` }))} onChange={setSlow} />
-      <label className="panel-switch">
-        <span>Only admins post</span>
-        <Switch label="Only admins post" on={adminsOnly} onChange={setAdminsOnly} />
-      </label>
+      <div style={{ display: "contents" }} inert={sending}>
+        {categories.length > 0 && (
+          <ChoiceField label="Category" value={category} options={[{ value: "", label: "No category" }, ...categories.map((x) => ({ value: x.id, label: x.name }))]} onChange={setCategory} />
+        )}
+        <ChoiceField label="Slow mode" value={slow} options={SLOW.map((s) => ({ value: String(s), label: s === 0 ? "Off" : s < 60 ? `One message every ${s} seconds` : `One message every ${s === 60 ? "minute" : `${s / 60} minutes`}` }))} onChange={setSlow} />
+        <label className="panel-switch">
+          <span>Only admins post</span>
+          <Switch label="Only admins post" on={adminsOnly} onChange={setAdminsOnly} />
+        </label>
+      </div>
     </FormDialog>
   );
 }
