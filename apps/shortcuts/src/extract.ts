@@ -29,7 +29,7 @@ const autolink = new RegExp(String.raw`^([^\s\\<>|${invisibleMarks}]+)(?:\|[^<>]
 /**
  * Only ASCII brackets can pair up inside a link. Unicode counts ＜ and ＞ as math symbols.
  * ASCII commas and semicolons, bullets, middle dots, em and en dashes and ellipses can occur in paths.
- * Outside Markdown destinations, split at these marks only before an HTTP(S) scheme.
+ * Outside Markdown destinations and their matching labels, split at these marks only before an HTTP(S) scheme.
  * With /iu, even httpſ:// would match.
  */
 const linkMark = new RegExp(
@@ -45,9 +45,9 @@ const linkMark = new RegExp(
 );
 const quoteBeforeProse = /’(?=[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}])/u;
 
-function readLink(source: string, index: number, markdown?: "destination" | "label") {
+function readLink(source: string, index: number, markdown?: "destination" | "label" | "note") {
   const text = source.slice(index);
-  if (markdown === "destination" && source[index - 1] === "<") {
+  if (markdown && markdown !== "label" && source[index - 1] === "<") {
     const angle = angleDestination.exec(text);
     if (angle) return angle[0];
   }
@@ -105,13 +105,13 @@ export function links(text: string): string[] {
   );
   const addressAt = (index: number) => decodeLink(readLink(source, index, "destination"));
   const references = new Map<string, string>();
-  const destinations = new Set<number>();
+  const destinations = new Map<number, "destination" | "note">();
   // A definition can follow its uses. The first definition of a name wins.
   for (const match of source.matchAll(definition)) {
     const key = referenceKey(match[1]!);
     const index = match.index + match[0].length;
     // A note like “[a]: https://a.test/a\_b is nice” defines nothing, but its URL is still read as an address.
-    destinations.add(index);
+    destinations.set(index, match[2] === undefined ? "note" : "destination");
     if (match[2] !== undefined && !references.has(key)) references.set(key, addressAt(index));
   }
   // Pairs of backslashes leave the opening bracket unescaped.
@@ -120,10 +120,10 @@ export function links(text: string): string[] {
   for (let at = start.exec(source); at; at = start.exec(source)) {
     const before = source.slice(0, at.index);
     const prefix = before.endsWith("<") ? before.slice(0, -1) : before;
-    const destination = prefix.trimEnd().endsWith("](") || destinations.has(at.index);
+    const destination = prefix.trimEnd().endsWith("](") ? "destination" : destinations.get(at.index);
     const label = textStart.exec(before)?.[1];
     const angle = !destination && before.endsWith("<") && autolink.exec(source.slice(at.index));
-    const context = destination ? "destination" : label ? "label" : undefined;
+    const context = destination ?? (label ? "label" : undefined);
     let link = angle ? angle[1]! : readLink(source, at.index, context);
     // Use the original boundaries before escapes and character references shorten the URL.
     const after = at.index + link.length;
@@ -134,6 +134,10 @@ export function links(text: string): string[] {
       : end?.[3]
         ? references.get(referenceKey(end[3]))
         : end && references.get(referenceKey(label!.slice(1) + link + end[1]!));
+    if (label && target && end?.[1]?.matchAll(linkMark).next().value?.groups?.separator) {
+      const full = wholeLabel(label.slice(1), link + end[1], "");
+      if (full && decodeLink(full) === target) link = full;
+    }
     const markdown = destination || target != null;
     if (label && !markdown) link = link.split("\\", 1)[0]!;
     if (before.endsWith("‘")) {
