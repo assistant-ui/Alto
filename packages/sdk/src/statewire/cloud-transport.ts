@@ -6,12 +6,13 @@ import { type LiveWorker } from "../page/live-workers.ts";
 import { fromShell } from "../page/shell-ask.ts";
 import { firstState } from "./first-state.ts";
 import { reportError } from "../page/report-error.ts";
+import { CLOUD, parseLiveWorkerId } from "../../../protocol/src/live-workers.ts";
 import { DRAFT_ANSWER, DRAFT_DISPLACED } from "../../../protocol/src/guest-calls.ts";
 import { DISPLACED, statewireFetch } from "./statewire-socket.ts";
 import { socketTransport } from "./socket-transport.ts";
 
-/** Whether this app's pages use sockets alone: set as the app is built (SOCKETS_ONLY, apps/static-app.vite.ts). */
-declare const __ALTO_SOCKETS_ONLY__: boolean | undefined;
+/** Where this app's pages use sockets alone, "everywhere", "cloud" (for files in the Alto cloud) or "": set as the app is built (apps/static-app.vite.ts). */
+declare const __ALTO_SOCKETS_ONLY__: "everywhere" | "cloud" | "" | undefined;
 
 type HttpOptions = Parameters<typeof StatewireHttp>[0];
 
@@ -91,4 +92,8 @@ function httpTransport<TState = unknown, TCommands extends Commands = Commands>(
   } as HttpOptions);
 }
 
-export const cloudTransport = typeof __ALTO_SOCKETS_ONLY__ !== "undefined" && __ALTO_SOCKETS_ONLY__ ? (socketTransport as unknown as typeof httpTransport) : httpTransport;
+const overSockets = socketTransport as unknown as typeof httpTransport;
+const byHost: typeof httpTransport = (liveWorker, options) => (parseLiveWorkerId(liveWorker.id)?.host === CLOUD ? overSockets : httpTransport)(liveWorker, options);
+
+export const cloudTransport =
+  typeof __ALTO_SOCKETS_ONLY__ === "undefined" || __ALTO_SOCKETS_ONLY__ === "" ? httpTransport : __ALTO_SOCKETS_ONLY__ === "cloud" ? byHost : overSockets;

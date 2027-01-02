@@ -48,6 +48,12 @@ const withoutPage = (apply?: "serve"): Plugin => ({
  */
 const SOCKETS_ONLY = ["artifacts", "bakeoff", "blueprints", "harvest", "markdown", "preview", "shortcuts", "slides", "stickies", "tictactoe"];
 
+/**
+ * These do so only for files in the Alto cloud. On a host of somebody's own, many pages with a large file each can still
+ * fill what it holds for sockets; once it gives them turns, these join the list above, and this one goes.
+ */
+const SOCKETS_ONLY_IN_CLOUD = ["baseline", "braindump", "ide", "registry", "sheets", "tracelake"];
+
 /** Our own apps say for each screen what it calls while viewing or locked: [] for nothing. */
 type OurScreen = ViteScreen & { calls: readonly string[] };
 
@@ -124,7 +130,7 @@ export function staticApp(root: string, port: number, { startup = [], csp = {}, 
     // Its own, or a second dev server (pnpm dev's, another app's) replaces the dependencies this one serves, and both go blank.
     cacheDir: resolve(import.meta.dirname, "../node_modules/.vite", `app-${name}`),
     base: "/",
-    define: { __ALTO_SOCKETS_ONLY__: String(SOCKETS_ONLY.includes(name)) },
+    define: { __ALTO_SOCKETS_ONLY__: JSON.stringify(SOCKETS_ONLY.includes(name) ? "everywhere" : SOCKETS_ONLY_IN_CLOUD.includes(name) ? "cloud" : "") },
     plugins: [withoutPage("serve"), react(), reactRuntime(), tailwindcss(), manifest(), apis, pageCsp, evalCheck, startupAssets(startup), dependencies.plugin(), ...(entry ? [backendModule(entry)] : []), listing],
     worker: { format: "es", plugins: () => [withoutPage(), evalCheck] },
     server: { port, strictPort: true, host: "127.0.0.1" },
