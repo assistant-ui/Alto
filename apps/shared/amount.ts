@@ -1,4 +1,5 @@
-// Under one CSV heading, an amount may start with a currency symbol or a separated ISO code and end with a spaced word or an attached symbol, code or short unit.
+// Under one CSV heading, a currency symbol with optional country letters, a currency name Sheets knows or an ISO code
+// may touch the number or precede it with a space, while a spaced word or an attached symbol, code or short unit may follow it.
 // A number with both thousands and decimal marks stands alone, but a comma heading and matching column counts take precedence.
 import { normalizeMinus } from "./minus";
 
@@ -21,8 +22,8 @@ export const PLAIN = /^(?:\d{1,3}(?:,\d{3})+(?:\.\d*)?|\d+(?:\.\d*)?|\.\d+)$/;
 export const GROUPED = /^[1-9]\d{0,2}([.'’ \u00a0\u202f])\d{3}(?:\1\d{3})*(?:([.,])\d+)?$/;
 
 const codes = Intl.supportedValuesOf("currency").join("|");
-// A letter touching a digit begins a label such as Q1,100, even if the letters spell a currency code.
-const UNIT_BEFORE = new RegExp(String.raw`^(?:R\$|\p{Sc}|(?:${codes}|kr\.?|zł|Kč)(?=\s|[-(]|$))`, "u");
+// Q1,100 starts with a label, and in EUR,50 the comma separates a code from a value.
+const UNIT_BEFORE = new RegExp(String.raw`^(?:\p{L}{0,2}\p{Sc}|(?:${BEFORE}|${codes})(?!,))`, "u");
 const UNIT_AFTER = /(?:(?<=\s)[\p{L}\p{M}]+|[^\d\s,;|"]{1,3}\)?)$/u;
 const bracketed = (text: string) => text.startsWith("(") && text.endsWith(")");
 
