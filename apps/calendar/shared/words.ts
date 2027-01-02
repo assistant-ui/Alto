@@ -43,6 +43,11 @@ export function wordsOf(description: SavedNotes): ShownNotes {
     // The line breaks between two tags in the source are no lines of the text.
     if (words.trim() || !out.endsWith("\n")) out += named(out.length === marker ? words.trimStart() : words);
   };
+  const addHref = () => {
+    if (!link) return;
+    const label = out.slice(link.from).trim();
+    if (bare(label) !== bare(link.href)) out += label ? ` (${link.href})` : link.href;
+  };
   for (const tag of description.matchAll(TAG)) {
     add(description.slice(at, tag.index));
     at = tag.index + tag[0].length;
@@ -65,12 +70,13 @@ export function wordsOf(description: SavedNotes): ShownNotes {
     } else if ((name === "td" || name === "th") && end) out += " ";
     else if (name === "img" && !end) out += attribute(attributes!, "alt");
     else if (name === "a") {
-      if (link && bare(out.slice(link.from)) !== bare(link.href)) out += out.slice(link.from).trim() ? ` (${link.href})` : link.href;
+      addHref();
       const href = !end && attribute(attributes!, "href");
       link = href ? { href, from: out.length } : undefined;
     }
   }
   add(description.slice(at));
+  addHref();
   return (at ? out.trim() : out) as ShownNotes;
 }
 
