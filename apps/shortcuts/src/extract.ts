@@ -553,7 +553,7 @@ const listComma = new RegExp(
     String.raw`|(?!,\d{3}(?!\d))(?<=(?<!\d[.:/]?)1:${commaGroups}),(?=${decimalOrFraction})` +
     String.raw`|(?<=(?<!${wordChar}|\d[.:/\u2044])${listDecimal}),(?=${listDecimal}(?![.:/\u2044]?\d))` +
     // In “€1 234,56,2 500 €” the first price already has cents and the second has its own currency.
-    String.raw`|(?<=${currencyPrefix}(?!(?<=[₹₨৳]\s*)\d{1,2}(?:,\d\d)+,\d{3}${priceEnd})${listPriceDigits}[.,]\d{1,2}),(?=${listPriceDigits}${priceEnd})` +
+    String.raw`|(?<=${currencyPrefix}(?!(?<=[₹₨৳৲૱௹]${space}?${priceSign}?)\d{1,2}(?:,\d\d)+,\d{3}${priceEnd})${listPriceDigits}[.,]\d{1,2}),(?=${listPriceDigits}${priceEnd})` +
     String.raw`|(?<=(?<!\d[.:/\u2044]?)${listFraction}),(?=${listFraction}(?![.:/\u2044]?\d)|${mixedDigits})`,
   "u",
 );
