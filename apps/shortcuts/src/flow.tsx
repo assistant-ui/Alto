@@ -8,7 +8,7 @@ import {
   MoreHorizontalIcon,
 } from "@hugeicons/core-free-icons";
 import { Confirm, Icon, IconButton, Item, Line, Menu, type Toast } from "alto-ui/kit";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { MAX_STEPS, type Step } from "../shared/model";
 import { actions, groups, type DragAction } from "./actions";
 import { Choice, Field, Parameter, type Editor } from "./parameters";
@@ -69,10 +69,18 @@ export function Flow({
   const { steps, format } = shortcut;
   const [removing, setRemoving] = useState<{ title: string; remove: () => void }>();
   const without = (index: number, ...next: Step[]) => ({ steps: [...steps.slice(0, index), ...next, ...steps.slice(index + 1)] });
+  const list = useRef<HTMLOListElement>(null);
+  /** The menu was opened from its own button, as by keyboard: the focus goes with a step it moves. A mouse leaves it where it was. */
+  const held = useRef(false);
+  const shift = (from: number, to: number) => {
+    move(from, to);
+    // The moved step is drawn anew, and the button that had the focus goes with the old one.
+    if (held.current) requestAnimationFrame(() => list.current?.querySelectorAll<HTMLElement>(".step > .row button")[to]?.focus({ preventScroll: true }));
+  };
   return (
     <>
       <Source {...{ shortcut, editable, change, report, typing }} />
-      <ol className="steps" aria-label="Actions">
+      <ol ref={list} className="steps" aria-label="Actions">
         {steps.map((step, i) => {
           const { title, icon } = actions[step.kind];
           // Steps have no IDs. Key only the menus by content so a change closes them without interrupting typing.
@@ -90,11 +98,16 @@ export function Flow({
                   <Icon name={icon} />
                   <h3>{title}</h3>
                   {editable && (
-                    <Menu key={stepKey} align="end" trigger={<IconButton icon={MoreHorizontalIcon} label={title + " options"} />}>
-                      <Item icon={ArrowUp02Icon} disabled={!i} onSelect={() => move(i, i - 1)}>
+                    <Menu
+                      key={stepKey}
+                      align="end"
+                      trigger={<IconButton icon={MoreHorizontalIcon} label={title + " options"} />}
+                      onOpenChange={(open) => open && (held.current = !!document.activeElement?.closest(".step > .row"))}
+                    >
+                      <Item icon={ArrowUp02Icon} disabled={!i} onSelect={() => shift(i, i - 1)}>
                         Move up
                       </Item>
-                      <Item icon={ArrowDown02Icon} disabled={i === steps.length - 1} onSelect={() => move(i, i + 1)}>
+                      <Item icon={ArrowDown02Icon} disabled={i === steps.length - 1} onSelect={() => shift(i, i + 1)}>
                         Move down
                       </Item>
                       <Line />
