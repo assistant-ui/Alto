@@ -216,7 +216,7 @@ function pairs(before: string[][], after: string[][]): number[] {
   return placed((j) => (way[j]! >= 0 && worth[way[j]!]![j]! >= 0 ? from + way[j]! : -1));
 }
 /**
- * Carry ids by content for lines that came without ids, including table rows and grid boxes ([name, html]).
+ * Carry ids by content for table rows and columns that came without ids.
  * A new line gets an id that neither `was` nor `beside` has.
  */
 export function carriedIds(rows: string[][], was: Table, beside?: TableIds): TableIds {

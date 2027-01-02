@@ -28,7 +28,7 @@ import { isOneLine, oneLine } from "alto-ui/one-line";
 import { eitherWay, layBlocks, overfills, type Blocks } from "alto-ui/lay-blocks";
 import { hunksOf, lineHunks, type Hunk } from "alto-ui/line-hunks";
 import { rebase, stretch, wordsOf } from "alto-ui/rebase";
-import { carriedIds, idsFor, laidTables, saidIds, sameIds, tableBeside, tableOf, withIds as tableWithIds, withIdsIn, withIdsOn as tablesOn, type Table, type TableIds } from "alto-ui/tables";
+import { idsFor, laidTables, saidIds, sameIds, tableBeside, tableOf, withIds as tableWithIds, withIdsIn, withIdsOn as tablesOn, type Table, type TableIds } from "alto-ui/tables";
 import { BIT, colorOf, fromMarkdown, isTag, MARKS, plain, toMarkdown, type Run } from "./inline";
 
 export const KINDS = ["text", "h1", "h2", "h3", "bullet", "number", "todo", "quote", "callout", "code", "math", "sandbox", "app", "grid", "example", "media", "table", "divider"] as const;
@@ -588,12 +588,12 @@ function boxesIn(b: Block): Cell[] {
 }
 
 /** Only where a grid came without ids do its words tell which box is which. Keep exact matches even across
- * arbitrary moves, then match the remaining boxes by their names and HTML. */
+ * arbitrary moves, then match by name and HTML. Boxes still unmatched keep the unused ids in order. */
 function boxesWithIds(b: Block, was?: Block, beside?: Block): Block {
   if (b.kind !== "grid") return b;
   const cells = boxesIn(b);
   if (validBoxes(cells.length, b.boxIds)) return b;
-  const lines = (cells: Cell[]) => cells.map(({ name, html }) => [name, html]);
+  const lines = (cells: Cell[]): [string, string][] => cells.map(({ name, html }) => [name, html]);
   const after = lines(cells);
   if (was?.kind !== "grid") return { ...b, boxIds: saidIds(after).rows };
   const before = lines(boxesIn(was));
@@ -606,13 +606,30 @@ function boxesWithIds(b: Block, was?: Block, beside?: Block): Block {
     const at = left.findIndex((i) => a[i] === line);
     return at < 0 ? undefined : left.splice(at, 1)[0];
   });
-  const unmatched = after.slice(from, toB).filter((_, j) => paired[j] === undefined);
-  const remaining = carriedIds(
-    unmatched,
-    { rows: left.map((i) => before[i]!), ids: { rows: left.map((i) => ids[i]!), columns: [] } },
-    { rows: [...ids, ...(beside?.boxIds ?? [])], columns: [] },
-  ).rows;
-  const middle = paired.map((i) => (i === undefined ? remaining.shift()! : ids[i]!));
+  // Reserve the strongest matches first, even when a new box precedes an edited one.
+  const matches = [];
+  for (const [j, match] of paired.entries()) {
+    if (match !== undefined) continue;
+    const [name, html] = after[from + j]!;
+    for (const i of left) {
+      const [oldName, oldHtml] = before[i]!;
+      const named = !!name && name === oldName;
+      const change = stretch(oldHtml, html);
+      const shared = change.from + oldHtml.length - change.to;
+      // Keep insertions and deletions. For replacements, require at least as much unchanged HTML as changed.
+      const insertedOrDeleted = change.from === change.to || change.from === change.toB;
+      if (named || (shared > 0 && (insertedOrDeleted || shared * 2 >= Math.max(oldHtml.length, html.length)))) matches.push({ i, j, named, shared });
+    }
+  }
+  matches.sort((a, b) => Number(b.named) - Number(a.named) || b.shared - a.shared);
+  for (const { i, j } of matches) {
+    const at = left.indexOf(i);
+    if (paired[j] === undefined && at >= 0) paired[j] = left.splice(at, 1)[0];
+  }
+  const places = paired.map((match) => match ?? left.shift());
+  const added = after.slice(from, toB).filter((_, j) => places[j] === undefined);
+  const fresh = saidIds(added, new Set([...ids, ...(beside?.boxIds ?? [])])).rows;
+  const middle = places.map((i) => (i === undefined ? fresh.shift()! : ids[i]!));
   return { ...b, boxIds: [...ids.slice(0, from), ...middle, ...ids.slice(to)] };
 }
 
