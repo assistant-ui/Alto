@@ -1,10 +1,13 @@
 // The tags of a thing. From Pages.
 import { Add01Icon, Cancel01Icon } from "@hugeicons/core-free-icons";
 import { useState, type CSSProperties } from "react";
-import { commitFirst, composing } from "../input/keys";
+import { commitFirst, composing, midWord } from "../input/keys";
 import { oneLine } from "../text/one-line";
 import { Icon } from "./icons";
 import "./tags.css";
+
+/** The commas of Chinese, Japanese and Arabic keyboards, which part tags as "," does. */
+const WIDE_COMMAS = /[，、､،]/g;
 
 /** A tag keeps its color wherever it is: it comes from its name. */
 const COLORS = ["#e5484d", "#f76b15", "#e2a336", "#30a46c", "#12a594", "#3e8ef7", "#8e4ec6", "#d6409f"];
@@ -20,7 +23,7 @@ export function Tags({ label = "Tags", tags, most = 12, long = 32, onChange, onL
   const add = (typed: string) => {
     const next = [...tags];
     const left: string[] = [];
-    for (const tag of oneLine(typed).split(",").map((t) => t.trim())) if (tag && !next.includes(tag)) (tag.length <= long && next.length < most ? next : left).push(tag);
+    for (const tag of oneLine(typed).replace(WIDE_COMMAS, ",").split(",").map((t) => t.trim())) if (tag && !next.includes(tag)) (tag.length <= long && next.length < most ? next : left).push(tag);
     if (next.length > tags.length) onChange!(next);
     if (left.length) onLeft?.(left);
     setText("");
@@ -49,12 +52,14 @@ export function Tags({ label = "Tags", tags, most = 12, long = 32, onChange, onL
             maxLength={text.length > long ? undefined : long}
             onPaste={(e) => {
               // maxLength is one tag's, and would cut a paste of several: it is off until that is in (onChange).
-              if (e.clipboardData.getData("text/plain").includes(",")) e.currentTarget.removeAttribute("maxlength");
+              if (e.clipboardData.getData("text/plain").replace(WIDE_COMMAS, ",").includes(",")) e.currentTarget.removeAttribute("maxlength");
             }}
             onChange={(e) => {
               if (text.length <= long) e.target.maxLength = long;
               // What comes after the last comma is still being typed: it stays in the field.
-              const at = e.target.value.lastIndexOf(",");
+              // A wide comma inside a composition (Japanese "、") waits for Enter: taking it now would break the composition off.
+              const typed = midWord(e) ? e.target.value : e.target.value.replace(WIDE_COMMAS, ",");
+              const at = typed.lastIndexOf(",");
               if (at < 0) return setText(e.target.value);
               add(e.target.value.slice(0, at));
               setText(e.target.value.slice(at + 1).trimStart());

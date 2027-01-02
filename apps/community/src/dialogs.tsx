@@ -22,6 +22,13 @@ export type Deleting =
   | { kind: "member"; member: Member }
   | { kind: "agent"; agent: Agent };
 
+/** A forum's tags as typed: a Chinese, Japanese or Arabic keyboard's comma parts them too. One the forum `has` stays whole, as its posts go by it. */
+function tagsIn(typed: string, has: string[] = []): string[] {
+  const whole = has.toSorted((a, b) => b.length - a.length).map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+  const one = new RegExp(`${whole.length ? `(?<![^,，、､،])\\s*(?:${whole.join("|")})\\s*(?![^,，、､،])|` : ""}[^,，、､،]+`, "g");
+  return [...new Set((typed.match(one) ?? []).map((t) => t.trim()).filter(Boolean))];
+}
+
 /** What a dialog that changes something takes: `save` says whether it went, and `base` has State's count as the dialog showed it. */
 type Saving = { save: (work: Promise<unknown>) => Promise<boolean>; base: { v?: number } };
 
@@ -39,13 +46,13 @@ function ChannelDialog({ editing, categories, send, once, save, base, onClose, o
   const dialog = useRef(crypto.randomUUID()).current;
   const kept = channelName(name);
   const long = [...topic.trim()].length;
-  const more = () => ({ topic, adminsOnly, slow: Number(slow), ...(forum ? { tags: tags.split(",") } : {}) });
+  const more = () => ({ topic, adminsOnly, slow: Number(slow), ...(forum ? { tags: tagsIn(tags, c?.tags) } : {}) });
   const submit = () =>
     save(
       (async () => {
         if (!c) return onDone((await once(dialog, (id) => send.channelNew(id, name, category || null, forum, more(), saw()))).id);
         // Only what was changed here: the rest may have been changed by somebody else since the dialog opened.
-        const all = { ...more(), topic: topic.trim(), ...(forum && { tags: [...new Set(tags.split(",").map((t) => t.trim()).filter(Boolean))] }) };
+        const all = { ...more(), topic: topic.trim() };
         const changes = Object.fromEntries(Object.entries(all).filter(([part, value]) => String(value) !== String(c[part as keyof Channel])));
         if (kept !== c.name) changes.name = name;
         if (Object.keys(changes).length) await send.channelEdit(c.id, changes, saw(base.v));
