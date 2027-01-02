@@ -1,8 +1,8 @@
 // GitHub-flavored Markdown to HTML. Documents can come from links, so raw
 // HTML shows as text and only http(s), mailto and #anchor links stay links.
 // A remote image would tell its host who read the document and when, so it
-// shows as a link to it; only data: images show inline.
-import { Marked, type Token, type Tokens } from "marked";
+// shows as a link unless already inside one. Only data: images show inline.
+import { Marked, type Token } from "marked";
 import { htmlTooMuch } from "alto-ui/markdown-limits";
 import { withoutBom } from "../../shared/bom";
 import { cjkAddresses, cjkBold } from "../../shared/cjk-bold";
@@ -32,8 +32,8 @@ const withoutHtmlAndImages = (tokens: Token[]): Token[] =>
 /** Undefined for a document that is too much to draw: the page shows its text. A long one is read in a worker. */
 export function render(source: string): string | undefined {
   const nextId = headingIds();
-  /** A link's text is being rendered: an image in it can't be a link of its own. */
-  let inLink = false;
+  /** An image inside a link can't be a link of its own. */
+  let link: { href: string; tokens: Token[]; checked: boolean } | undefined;
   const md = new Marked(cjkBold, cjkAddresses, {
     gfm: true,
     renderer: {
@@ -47,26 +47,31 @@ export function render(source: string): string | undefined {
       },
       link({ href: source, title, tokens, autolink }) {
         const href = autolink ? source : named(source);
-        inLink = true;
-        let inner = this.parser.parseInline(tokens);
-        inLink = false;
-        if (!SAFE_LINK.test(href)) return inner;
-        if (!inner.trim()) {
-          const image = tokens.find((t): t is Tokens.Image => t.type === "image");
-          if (image) inner = imageLabel(image.title, href);
-        }
+        const keep = SAFE_LINK.test(href);
+        link = { href: keep ? href : "", tokens, checked: false };
+        const inner = this.parser.parseInline(tokens);
+        link = undefined;
+        if (!keep) return inner;
         const external = !href.startsWith("#");
         return `<a href="${escape(href)}"${titleAttr(title)}${external ? ' target="_blank" rel="noreferrer"' : ""}>${inner}</a>`;
       },
       image({ href: source, title, tokens }) {
         const href = named(source);
         const text = inlineWords(tokens);
-        if (/^https?:/i.test(href) && !inLink) {
+        if (DATA_IMAGE.test(href)) {
+          return `<img src="${escape(href)}" alt="${escape(text)}"${titleAttr(title)} loading="lazy">`;
+        }
+        const remote = /^https?:/i.test(href);
+        // Supply one label only when the link has no other text, ignoring formatting.
+        if (link && (remote || link.href) && !link.checked && !text.trim()) {
+          link.checked = true;
+          if (!inlineWords(link.tokens).trim()) return imageLabel(title, link.href || "Image");
+        }
+        if (remote && !link) {
           const label = text.trim() ? escape(text) : imageLabel(title, "Image");
           return `<a href="${escape(href)}"${titleAttr(title)} target="_blank" rel="noreferrer">${label}</a>`;
         }
-        if (!DATA_IMAGE.test(href)) return escape(text);
-        return `<img src="${escape(href)}" alt="${escape(text)}"${titleAttr(title)} loading="lazy">`;
+        return escape(text);
       },
       table(token) {
         // The default table, in a box that scrolls sideways on narrow screens.
