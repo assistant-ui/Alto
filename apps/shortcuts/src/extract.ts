@@ -559,7 +559,7 @@ const groupedScale = String.raw`1:(?:\d|[6-9]\d|[1-9]\d\d)(?:,\d{3})+`;
 const amountAfterTime = new RegExp(
   String.raw`(?!,000(?!\d))(?<=(?<!\d[.:/]?)(?:${bareTime}(?:,000)*|${groupedScale})),` +
     String.raw`(?=(?!000)${phones[2]}|${phones[3]}(?!\d)|\d+(?:[.,]\d+)?${exponent}|` +
-    String.raw`(?:${listDecimal}|${listFraction})(?![.:/\u2044]?\d)|${mixedDigits}|` +
+    String.raw`(?:${listDecimal}|${listFraction})(?![.:/\u2044]?\d)|(?!\d{2})${mixedDigits}|` +
     String.raw`${groupedAfterTime}|${digit}+${numberEnd}${space}?[%‰\p{Sc}](?!\d))`,
   "u",
 );
