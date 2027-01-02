@@ -147,6 +147,7 @@ export function Stage({ stage: { ref, stage, frame, latest, moveTo, zoomTo, whol
 
   /** What the fingers and the mouse that are down do together. */
   const down = useRef(new Map<number, { x: number; y: number }>());
+  const pen = useRef<number>(undefined);
   const hand = useRef<{ hand?: Hand; from: { x: number; y: number }; moved: boolean; spot: Spot } | undefined>(undefined);
   const pinch = useRef<{ long: number; x: number; y: number; spot: Spot } | undefined>(undefined);
   const both = () => {
@@ -156,6 +157,14 @@ export function Stage({ stage: { ref, stage, frame, latest, moveTo, zoomTo, whol
 
   const onPointerDown = (e: Pressed<HTMLDivElement>) => {
     if (!frame || (e.button !== 0 && e.button !== 1) || (e.target as Element).closest("[data-own]")) return;
+    // A palm beside a pen isn't a second finger: the pen goes on, and what a palm began before it came is let go.
+    if (e.pointerType === "touch" && down.current.has(pen.current!)) return;
+    if (e.pointerType === "pen") {
+      pen.current = e.pointerId;
+      hand.current?.hand?.stop?.();
+      hand.current = pinch.current = undefined;
+      down.current.clear();
+    }
     // Whoever is writing on the picture is done, and nothing under the press is selected.
     if (e.pointerType === "mouse") e.preventDefault();
     (document.activeElement as HTMLElement | null)?.blur?.();
