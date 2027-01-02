@@ -23,16 +23,31 @@ const dataUrl = (blob: Blob) =>
     reader.readAsDataURL(blob);
   });
 
+/** The kind a picture's first bytes say it is, which its name may not: a model refuses a picture called another kind. */
+async function kindOf(file: File): Promise<string | undefined> {
+  const head = String.fromCharCode(...new Uint8Array(await file.slice(0, 12).arrayBuffer()));
+  if (head.startsWith("\x89PNG")) return "image/png";
+  if (head.startsWith("\xff\xd8\xff")) return "image/jpeg";
+  if (head.startsWith("GIF8")) return "image/gif";
+  if (head.startsWith("RIFF") && head.endsWith("WEBP")) return "image/webp";
+  return undefined;
+}
+
 /**
  * A picture's file as a data: address: as it is up to `asIs` bytes, else a JPEG no longer than `side` on its longer side and
  * about `most` characters. Throws in words for one that can't be read.
  */
 export async function pictureOf(file: File, { side: longest, asIs, most }: { side: number; asIs: number; most: number }): Promise<string> {
   if (!PICTURES.includes(file.type)) throw new Error(`${file.name} isn't a picture that can be read.`);
-  if (file.size <= asIs) return dataUrl(file);
+  // Opened even where it goes as it is: one that isn't a picture would be refused by the model at every later message.
   const picture = await createImageBitmap(file).catch(() => {
     throw new Error(`${file.name} isn't a picture that can be read.`);
   });
+  const kind = await kindOf(file);
+  if (kind && file.size <= asIs) {
+    picture.close();
+    return dataUrl(new Blob([file], { type: kind }));
+  }
   const canvas = document.createElement("canvas");
   const pen = canvas.getContext("2d")!;
   // Smaller until it fits: a busy picture is a big file at any quality.
