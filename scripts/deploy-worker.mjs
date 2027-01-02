@@ -18,7 +18,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { readBuildOutput } from "@cloudflare/build-output-utils";
 import { digest, inputs, workerSources } from "./deploy/cache.mjs";
 import { NETWORK_EXIT, NETWORK_SAID, networkFailed } from "./deploy/network.mjs";
-import { cf, promote, uploadedVersion, workerConfig } from "./deploy/promote.mjs";
+import { cf, confirmLive, liveVersionId, promote, uploadedVersion, workerConfig } from "./deploy/promote.mjs";
 
 const [dir, mode = "deploy", planPath] = process.argv.slice(2);
 if (!dir || !["deploy", "upload", "promote"].includes(mode) || (mode !== "deploy" && !planPath)) {
@@ -214,7 +214,8 @@ async function promotePlan(plan) {
   if (plan.action === "version") {
     try {
       // Its config is the live version's (upload checked), so are the non-versioned settings: only the deployment.
-      return await promote(rawConfig, plan.versionId, plan.liveId, { settings: false });
+      confirmLive(rawConfig, plan.liveId, await liveVersionId(rawConfig));
+      return await promote(rawConfig, plan.versionId, { settings: false });
     } catch (e) {
       console.log(`::warning::${rawConfig.name}: putting version ${plan.versionId} live failed (${e.message}); deploying it whole.`);
     }

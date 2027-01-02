@@ -30,7 +30,7 @@ import { spawn, execFileSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { inputs, cachedBuild } from "./deploy/cache.mjs";
-import { NETWORK_EXIT, networkFailed } from "./deploy/network.mjs";
+import { NETWORK_EXIT, networkFailed, retryableStatus } from "./deploy/network.mjs";
 
 const [step, dirArg] = process.argv.slice(2);
 if (!["build", "pack", "sign", "deploy"].includes(step) || !dirArg) {
@@ -226,7 +226,7 @@ const uploads = () => [
  */
 const WAITS = [5_000, 10_000, 20_000, 30_000, 30_000];
 
-const transient = (e) => networkFailed(e) || (e.status >= 500 && e.status < 600);
+const transient = (e) => networkFailed(e) || retryableStatus(e.status);
 
 /** Check main and both live Workers alongside any uploads. On the last look only the checks run. */
 async function uploadAll(list, done = {}) {

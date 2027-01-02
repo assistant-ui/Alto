@@ -48,8 +48,7 @@ console.log(`Live: ${say(newest)}. Before it: ${say(target)}.`);
 const todo = CONFIGS.map((config, i) => ({ config, live: each[i][0], to: each[i].find((v) => v.sha === target.sha) })).filter(({ live }) => live.sha !== target.sha);
 if (!go) console.log("Nothing changed. With --go it puts that one live.");
 else {
-  // An older version on purpose: whatever is live now, it goes back, so what history read counts as live.
-  const done = await Promise.allSettled(todo.map(({ config, live, to }) => promote(config, to.id, live.id, { liveId: live.id, token, settings: false, message: `back from ${newest.sha.slice(0, 8)}, by hand` })));
+  const done = await Promise.allSettled(todo.map(({ config, to }) => promote(config, to.id, { token, settings: false, message: `back from ${newest.sha.slice(0, 8)}, by hand` })));
   const failed = done.filter((d) => d.status === "rejected");
   if (failed.length) {
     console.error(`back: ${failed.map((d) => d.reason.message).join("; ")}. ${failed.length === CONFIGS.length ? "Nothing changed" : "Only half of it is done"}: run it again, it goes on to the same commit.`);

@@ -40,7 +40,7 @@ export async function promoteDashboard(configs, dir, expected, live) {
   // Keep both live versions if either Worker changed during the upload.
   configs.forEach((config, i) => confirmLive(config, expected[i], live[i]));
   const versions = configs.map((config) => uploadedVersion(versionFile(dir, config), config.name));
-  await Promise.all(configs.map((config, i) => promote(config, versions[i], expected[i], { liveId: live[i] })));
+  await Promise.all(configs.map((config, i) => promote(config, versions[i])));
   const path = join(dir, "dashboard.fingerprint");
   if (existsSync(path)) {
     try {
@@ -84,13 +84,12 @@ export function uploadedVersion(file, name) {
   throw new Error(`No version id in ${file}`);
 }
 
-function confirmLive(config, expected, live) {
+export function confirmLive(config, expected, live) {
   if (!expected || live !== expected) throw new Error(`${config.name}: cannot confirm the same version is still live`);
 }
 
 /** `settings` false skips the settings' call, for a version whose config is the live one's. */
-export async function promote(config, versionId, expected, { liveId, token = process.env.CLOUDFLARE_API_TOKEN, settings: sync = true, message = process.env.ALTO_DEPLOY_SHA } = {}) {
-  confirmLive(config, expected, liveId ?? await liveVersionId(config));
+export async function promote(config, versionId, { token = process.env.CLOUDFLARE_API_TOKEN, settings: sync = true, message = process.env.ALTO_DEPLOY_SHA } = {}) {
   const account = config.account_id;
   const api = async (path, method, body) => {
     const res = await fetch(`${API}/accounts/${account}/workers/scripts/${config.name}/${path}`, {

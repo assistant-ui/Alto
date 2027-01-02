@@ -19,6 +19,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { extname, join } from "node:path";
 import { HASHED_FILE } from "../workers/dashboard/built-files.ts";
 import dashboard from "../workers/dashboard/cloudflare.config.ts";
+import { retryableStatus } from "./deploy/network.mjs";
 
 const BUCKET = "alto-built-files";
 const INDEX = "index.json";
@@ -45,7 +46,7 @@ export function bucketOf({ endpoint, id, secret, bucket = BUCKET }) {
       const { host: _, ...sent } = headers;
       const res = await fetch(url, { method, body, headers: { ...sent, authorization: `AWS4-HMAC-SHA256 Credential=${id}/${scope}, SignedHeaders=${names.join(";")}, Signature=${signature}` }, signal: AbortSignal.timeout(20_000) }).catch((e) => ({ ok: false, status: e.message, cause: e }));
       if (res.ok || (method === "GET" && res.status === 404)) return res;
-      if (tries === 3 || (res.status >= 400 && res.status < 500 && res.status !== 429)) throw new Error(`built-files: ${method} ${key} in ${bucket}: ${res.status}`, { cause: res.cause });
+      if (tries === 3 || (res.status >= 400 && !retryableStatus(res.status))) throw new Error(`built-files: ${method} ${key} in ${bucket}: ${res.status}`, { cause: res.cause });
       await new Promise((r) => setTimeout(r, 300 * tries));
     }
   };
