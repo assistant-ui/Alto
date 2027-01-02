@@ -15,7 +15,8 @@ const MAX_TEXT = 100_000;
 const PICTURES = ["image/png", "image/jpeg", "image/gif", "image/webp"];
 export const ACCEPT = `${PICTURES.join(",")},text/*,application/json,application/javascript,application/xml,image/svg+xml,.md,.ts,.tsx,.jsx`;
 
-const dataUrl = (blob: Blob) =>
+/** A file's bytes as a data: address. */
+export const dataUrl = (blob: Blob) =>
   new Promise<string>((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => resolve(String(reader.result));

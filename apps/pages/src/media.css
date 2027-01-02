@@ -38,6 +38,21 @@
   .media-frame {
     --tall: 18cm;
   }
+  .media-frame > .media-unread {
+    position: absolute;
+    inset: 0;
+    display: grid;
+    place-content: center;
+    padding: 12px;
+    color: #000;
+    text-align: center;
+  }
+}
+/* A print begun in the browser's menu can't wait for a picture that is still to be read (main.tsx): the paper says so. */
+@media not print {
+  .media-unread {
+    display: none;
+  }
 }
 .media-save {
   position: absolute;

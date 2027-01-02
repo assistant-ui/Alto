@@ -250,7 +250,7 @@ Drag from the empty space beside the page to draw a band over several blocks. Th
 ## The bar
 - **The sidebar button**, at the far left, lists all your pages, each with a menu of its own. Click one to open it.
 - **The page's name** opens the menu for starting a new page, renaming or duplicating this one, and finding commands.
-- **Download** in that menu lets you save the writing as Markdown, a web page or plain text. These copies leave out comments. To edit the writing in another page, choose **Import** on a blank page and pick the Markdown file.
+- **Download** in that menu lets you save the writing as Markdown, a web page or plain text. These copies leave out comments. The web page has the page's pictures in it, the others only their names. To edit the writing in another page, choose **Import** on a blank page and pick the Markdown file.
 - **Comments**, beside it, lists the page's comment threads. To comment, select some words and choose Comment in the bar that appears. The words stay marked, and a press on them, or on the face beside them, opens the thread right there.
 **Settings** has text size, full width, spell check, the glass look and the dark theme, with Clear page and Delete page at the bottom.
 - **The faces** at the far right are who has the page open right now. Click them to see who is who.

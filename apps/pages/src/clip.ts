@@ -671,9 +671,10 @@ function inlineHtml(b: Loose): string {
 /**
  * Blocks as HTML: rows of a list in their `ul` or `ol`, one inside another where set in. `dir="auto"` is where the
  * editor has it, so words written right to left read in the same order. Code has one direction for all its lines there,
- * where a `pre` with `dir="auto"` gives each line its own.
+ * where a `pre` with `dir="auto"` gives each line its own. `pictures`: the addresses of those to show, by their files' ids;
+ * any other file is its name.
  */
-export function toHtml(blocks: Loose[]): string {
+export function toHtml(blocks: Loose[], pictures?: ReadonlyMap<string, string>): string {
   let out = "";
   /** One list per level, each with its last item open for nested lists. */
   const open: string[] = [];
@@ -706,7 +707,11 @@ export function toHtml(blocks: Loose[]): string {
     else if (b.kind === "table") out += `<table>${rowsOf(b.text).map((row, i) => `<tr>${row.map((cell) => `<t${i ? "d" : "h"}>${safe(cell).replace(CELL_BREAK, "<br>")}</t${i ? "d" : "h"}>`).join("")}</tr>`).join("")}</table>`;
     else if (b.kind === "sandbox") out += filesOf(b.text).map((f, _, all) => `${all.length > 1 ? `<p><code>${safe(f.path)}</code></p>` : ""}<pre><code>${safe(f.text)}</code></pre>`).join("");
     else if (b.kind === "grid") out += gridIn(b.text).flat().map((c) => `<p>${safe(c.name)}</p><pre><code>${safe(c.html)}</code></pre>`).join("");
-    else if (b.kind === "media") out += `<p>${safe(mediaIn(b.text)?.name ?? "")}</p>`;
+    else if (b.kind === "media") {
+      const { id, name = "", w, h } = mediaIn(b.text) ?? {};
+      const src = id && pictures?.get(id);
+      out += src ? `<p><img src="${safe(src)}" alt="${safe(name)}"${w ? ` width="${w}" height="${h}"` : ""}></p>` : `<p>${safe(name)}</p>`;
+    }
     else if (CODES.includes(b.kind) || b.kind === "app" || b.kind === "example") out += `<pre${b.kind === "code" ? ' dir="auto" style="unicode-bidi:isolate"' : ""}><code>${safe(b.text)}</code></pre>`;
     else if (b.kind === "quote") out += `<blockquote dir="auto">${inlineHtml(b)}</blockquote>`;
     else if (b.kind === "callout") out += `<aside dir="auto"${b.color || b.ink ? ` style="${[b.color && `background-color:${HUES[b.color][1]}`, b.ink && `color:${HUES[b.ink][0]}`].filter(Boolean).join(";")}"` : ""}>${inlineHtml(b)}</aside>`;
@@ -739,8 +744,8 @@ function plainBlocks(blocks: Loose[], writeTable: (rows: string[][]) => string):
     .join("\n");
 }
 
-/** A page as an HTML document that reads well opened by itself: its title, then its blocks (toHtml). */
-export function toDocument(title: string, blocks: Loose[]): string {
+/** A page as an HTML document that reads well opened by itself: its title, then its blocks (toHtml), with `pictures` in it. */
+export function toDocument(title: string, blocks: Loose[], pictures: ReadonlyMap<string, string>): string {
   return `<!doctype html>
 <html lang="en">
 <meta charset="utf-8">
@@ -754,9 +759,10 @@ export function toDocument(title: string, blocks: Loose[]): string {
   ul, ol { padding: 0; }
   li { margin-inline-start: 2.5em; text-align: start; }
   li:has(> input) { list-style: none; margin-inline-start: 1.1em; }
+  img { display: block; max-width: 100%; height: auto; border-radius: 12px; }
 </style>
 <h1>${safe(title)}</h1>
-${toHtml(blocks)}
+${toHtml(blocks, pictures)}
 </html>
 `;
 }

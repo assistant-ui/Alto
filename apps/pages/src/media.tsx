@@ -19,6 +19,9 @@ import "./media.css";
 /** What the browser's dialog offers for each row of the "/" menu that puts a file here. */
 export const TAKES = { image: "image/*", video: "video/*", audio: "audio/*", file: "" } as const;
 
+/** Whether a file is shown as a picture. */
+export const isPicture = ({ type, w }: Media) => (type.startsWith("image/") && !!w) || /^image\/(png|jpeg|gif|webp)$/.test(type);
+
 /** A file as this page has it. `share`: how much of it is uploaded, until all of it is. `coming`: it is read from the page it was copied in. `problem`: why it isn't here, or not in the page's file. */
 type Held = { url?: string; blob?: Blob; share?: number; coming?: true; problem?: string };
 const wait = (ms: number) => new Promise((done) => setTimeout(done, ms));
@@ -166,6 +169,16 @@ export class PageFiles {
     let reading = this.#reading.get(media.id);
     if (!reading) this.#reading.set(media.id, (reading = this.#load(media).finally(() => this.#reading.delete(media.id))));
     return reading;
+  }
+  /** The pictures among these files, read a few at a time. Answers those that couldn't be. */
+  async pictures(files: Media[]): Promise<Media[]> {
+    const missing: Media[] = [];
+    const waiting = [...new Map(files.filter(isPicture).map((m) => [m.id, m])).values()];
+    const next = async () => {
+      for (let m; (m = waiting.shift()); ) await this.read(m).catch(() => missing.push(m!));
+    };
+    await Promise.all(Array.from({ length: AT_ONCE }, next));
+    return missing;
   }
   /** As the person presses Try again: only that, and the paste, read from the page a file was copied on. */
   again(media: Media): Promise<Blob> {
@@ -359,7 +372,7 @@ export function MediaBlock({ id, text, canEdit, place, onProblem }: { id: string
   const { w, h } = media?.w ? media : (drawn ?? {});
   // Why it didn't load is said on the block (held).
   const show = () => void files!.read(media!).catch(() => {});
-  const kind = plain || !media ? "file" : family === "audio" ? "audio" : ((family === "image" || family === "video") && media.w) || /^image\/(png|jpeg|gif|webp)$/.test(media.type) ? family : "file";
+  const kind = plain || !media ? "file" : family === "audio" ? "audio" : isPicture(media) || (family === "video" && media.w) ? family : "file";
   useLayoutEffect(place, [kind, w, h, held]);
   // A file that is only a row is read as it is downloaded.
   useEffect(() => {
@@ -407,7 +420,12 @@ export function MediaBlock({ id, text, canEdit, place, onProblem }: { id: string
               <Video src={held.url} name={media.name} onFail={() => setPlain(true)} />
             )
           ) : (
-            files && !held?.problem && <Skeleton width="100%" height="100%" radius={0} />
+            files && !held?.problem && (
+              <>
+                <Skeleton width="100%" height="100%" radius={0} />
+                <p className="media-unread">{media.name}{kind === "image" && " wasn't loaded yet. Print the page again to have it here."}</p>
+              </>
+            )
           )}
           {saving && <div className="pill media-save">{saving}</div>}
           {state}

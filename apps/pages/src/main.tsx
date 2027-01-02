@@ -83,7 +83,8 @@ import "alto-ui/caret-in-sight";
 import { useSharedDraft, type KeepsUnsaved } from "alto-ui/shared-draft";
 import { onRestart } from "alto-ui/restart";
 import { Flag } from "alto-ui/flag";
-import { commitFirst, composing, shortcutKey } from "alto-ui/keys";
+import { dataUrl } from "alto-ui/attach";
+import { commitFirst, composing, MAC, shortcutKey } from "alto-ui/keys";
 import { copyText } from "alto-ui/clipboard";
 import { carriedOut, errorText } from "alto-ui/error-text";
 import { textOf } from "alto-ui/file-text";
@@ -150,6 +151,7 @@ import { BIT, COLORS, fromMarkdown, inAlto, isTag, linkOf, newLinkOf, pageOf, pl
 import { sawMove, type SawMove } from "alto-ui/as-seen";
 import { foreseeMoves } from "alto-ui/lay-blocks";
 import { applyWithComments } from "../shared/comments";
+import { isPicture } from "./media";
 import { AppPage } from "./app";
 import { Files, MediaBlock, noteFiles, PageFiles, sidesIn, TAKES } from "./media";
 import { DocGrid } from "./grid";
@@ -1965,6 +1967,49 @@ function Sheet({ file, state, moved, canEdit, offline, owned, people, away, memb
   const filePicker = useRef<HTMLInputElement>(null);
   const putAt = useRef<string>(undefined);
   const pageFiles = useContext(Files)!;
+  const onPage = () => blocks.flatMap((b) => (b.kind === "media" ? (mediaIn(b.text) ?? []) : []));
+  /** The page as a web page with its pictures in it. Any other file on it is there by its name, which a notice says. */
+  const webPage = async () => {
+    const media = onPage();
+    const pictures = new Map<string, string>();
+    if (pageFiles && media.some((m) => isPicture(m) && !pageFiles.get(m.id)?.blob)) say("Getting the pictures for the web page.", false);
+    await pageFiles?.pictures(media);
+    for (const { id } of media.filter(isPicture)) {
+      const blob = pageFiles?.get(id)?.blob;
+      if (blob) pictures.set(id, await dataUrl(blob));
+    }
+    download(named, ".html", "text/html", toDocument(named, blocks, pictures));
+    const names = [...new Set(media.filter((m) => !pictures.has(m.id)).map((m) => m.name))];
+    if (names.length) say(names.length === 1 ? `${names[0]} isn't in the web page, only its name.` : `${names.length} files aren't in the web page, only their names.`);
+    else if (pictures.size) say("Saved with its pictures.", false);
+  };
+  // A print can't wait for the pictures that weren't in sight yet: with ⌘P they are read first, and the next press prints.
+  // One begun in the browser's menu says on paper which are missing (MediaBlock), and they are read for the next.
+  const printing = useRef<(e?: KeyboardEvent) => void>(undefined);
+  const gathering = useRef(false);
+  printing.current = (e) => {
+    const missing = onPage().filter((m) => {
+      const held = pageFiles?.get(m.id);
+      return pageFiles && isPicture(m) && !held?.url && !held?.coming && !held?.problem;
+    });
+    if (!missing.length) return;
+    e?.preventDefault();
+    if (gathering.current) return;
+    gathering.current = true;
+    say("Getting the pictures ready to print.", false);
+    void pageFiles.pictures(missing).then((left) => {
+      gathering.current = false;
+      if (left.length) say(`${left.length === 1 ? "A picture" : `${left.length} pictures`} didn't load. The rest is ready to print.`);
+      else say(`The pictures are here now. ${e ? `Press ${MAC ? "⌘" : "Ctrl+"}P again to print.` : "Print again to have them on paper."}`, false);
+    });
+  };
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => (e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && shortcutKey(e) === "p" && printing.current!(e);
+    const print = () => printing.current!();
+    addEventListener("keydown", key);
+    addEventListener("beforeprint", print);
+    return () => (removeEventListener("keydown", key), removeEventListener("beforeprint", print));
+  }, []);
   /** Puts files on the page, at a line: in its place where it is empty, else under it. */
   async function put(picked: File[], line: string | undefined) {
     const taken = await Promise.allSettled(picked.map((f) => pageFiles.take(f)));
@@ -2466,7 +2511,7 @@ function Sheet({ file, state, moved, canEdit, offline, owned, people, away, memb
               <Item end=".md" onSelect={() => download(state.skill === null ? named : "SKILL", ".md", "text/markdown", `${markdown()}\n`)}>
                 {state.skill === null ? "Markdown" : "Skill"}
               </Item>
-              <Item end=".html" onSelect={() => download(named, ".html", "text/html", toDocument(named, blocks))}>
+              <Item end=".html" onSelect={() => void webPage().catch((e: unknown) => say(errorText(e), true))}>
                 Web page
               </Item>
               <Item end=".txt" onSelect={() => download(named, ".txt", "text/plain", `${named}\n\n${toPlain(blocks)}\n`)}>
