@@ -479,7 +479,7 @@ function $inline(runs: Run[]): LexicalNode[] {
 }
 
 /** The words of a row, or of these nodes, as runs. A list set in under a row is rows of its own, and no words of this one. In what is pasted, a link can be around whole blocks. */
-function $runs(row: ElementNode | LexicalNode[]): Run[] {
+function $runs(row: ElementNode | LexicalNode[], readLink = linkOf): Run[] {
   const runs: Run[] = [];
   let around: LexicalNode | null | undefined = Array.isArray(row) ? row[0]?.getParent() : row;
   while (around && !$isLinkNode(around)) around = around.getParent();
@@ -493,11 +493,11 @@ function $runs(row: ElementNode | LexicalNode[]): Run[] {
         const bg = colorOf(/background-color:\s*var\(--bg-(\w+)\)/.exec(style)?.[1]);
         runs.push({ text: child.getTextContent(), marks, ...(href && { href }), ...(color && { color }), ...(bg && { bg }) });
       } else if ($isLineBreakNode(child)) runs.push({ text: "\n", marks: 0, ...(href && { href }) });
-      else if ($isLinkNode(child)) walk(child.getChildren(), linkOf(child.getURL()) ?? href);
+      else if ($isLinkNode(child)) walk(child.getChildren(), readLink(child.getURL()) ?? href);
       else if ($isElementNode(child) && !$isListNode(child)) walk(child.getChildren(), href);
     }
   };
-  walk(Array.isArray(row) ? row : row.getChildren(), around ? linkOf(around.getURL()) : undefined);
+  walk(Array.isArray(row) ? row : row.getChildren(), around ? readLink(around.getURL()) : undefined);
   return tidy(runs);
 }
 
@@ -523,15 +523,15 @@ const listKind = (list: ListNode): Kind => (list.getListType() === "number" ? "n
 /** A list's row as a block: its words (`runs`, where they are not all it holds), ticked or not, `depth` steps in, with the number it has (`start`). */
 const $row = (item: ListItemNode, kind: Kind, depth: number, runs = $runs(item), start?: number): Loose => loose(kind, runs, { checked: !!item.getChecked(), indent: depth, start });
 /** The block a node is that stands by itself. None for a list, which is its rows, and for what is no block. */
-function $blockOf(node: LexicalNode): Loose | undefined {
+function $blockOf(node: LexicalNode, readLink = linkOf): Loose | undefined {
   if ($isListNode(node)) return undefined;
   if ($isHorizontalRuleNode(node)) return loose("divider", []);
   if ($isTableNode(node)) return loose(node.getKind(), [{ text: node.getText(), marks: 0 }], node.getIds());
   if ($isCodeNode(node)) return loose(node.getLanguage() === MATH ? "math" : "code", [{ text: node.getTextContent(), marks: 0 }]);
-  if ($isHeadingNode(node)) return loose(node.getTag() === "h1" ? "h1" : node.getTag() === "h2" ? "h2" : "h3", $runs(node));
-  if ($isQuoteNode(node)) return loose("quote", $runs(node));
-  if ($isCalloutNode(node)) return loose("callout", $runs(node), node.getLook());
-  return $isElementNode(node) ? loose("text", $runs(node)) : undefined;
+  if ($isHeadingNode(node)) return loose(node.getTag() === "h1" ? "h1" : node.getTag() === "h2" ? "h2" : "h3", $runs(node, readLink));
+  if ($isQuoteNode(node)) return loose("quote", $runs(node, readLink));
+  if ($isCalloutNode(node)) return loose("callout", $runs(node, readLink), node.getLook());
+  return $isElementNode(node) ? loose("text", $runs(node, readLink)) : undefined;
 }
 
 /** The page's rows, in order: each the node that is a block, and the block it holds. */
@@ -637,7 +637,7 @@ function $pasted(nodes: LexicalNode[]): Loose[] {
   const out: Loose[] = [];
   let words: LexicalNode[] = [];
   const line = () => {
-    if (words.length) out.push(loose("text", words.flatMap((node) => $runs([node]))));
+    if (words.length) out.push(loose("text", words.flatMap((node) => $runs([node], newLinkOf))));
     words = [];
   };
   /**
@@ -653,14 +653,14 @@ function $pasted(nodes: LexicalNode[]): Loose[] {
     };
     for (const child of $outOfLinks(holder.getChildren())) {
       if ($isListNode(child)) flush(), list(child, under);
-      else if ($isParagraphNode(child) && !$holds(child)) own = [...(own?.length ? [...own, { text: "\n", marks: 0 }] : []), ...$runs(child)];
+      else if ($isParagraphNode(child) && !$holds(child)) own = [...(own?.length ? [...own, { text: "\n", marks: 0 }] : []), ...$runs(child, newLinkOf)];
       else if ($stands(child)) flush(), stand(child, depth);
-      else own = [...(own ?? []), ...$runs([child])];
+      else own = [...(own ?? []), ...$runs([child], newLinkOf)];
     }
     flush();
   };
   const stand = (node: LexicalNode, depth: number) => {
-    const block = $blockOf(node);
+    const block = $blockOf(node, newLinkOf);
     if ($isListNode(node)) list(node, depth);
     else if ($isQuoteNode(node)) apart(node, (runs) => loose("quote", runs), depth, 0);
     else if ($isCalloutNode(node)) apart(node, (runs) => loose("callout", runs, node.getLook()), depth, 0);
