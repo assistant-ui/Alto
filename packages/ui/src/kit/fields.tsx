@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { commitFirst, composing, escapes } from "../input/keys";
-import { typedNumber } from "../text/typed-number";
+import { fieldNumber } from "../text/typed-number";
 import { useInField, useName } from "./field";
 import { Icon, type AnyIcon } from "./icons";
 import { Menu, Item } from "./menu";
@@ -36,8 +36,8 @@ export function NumberField({ label: own, value, unit, min = 0, max = 10_000, op
   const put = (next?: string) => setDraft((held.current = next));
   const input = useRef<HTMLInputElement>(null);
   const take = (text: string) => {
-    // What is around a number may be a unit; text that isn't one changes nothing.
-    const n = Number(typedNumber(text).replace(/^[^\d.-]+|[^\d.]+$/g, "") || NaN);
+    // Text that isn't a number changes nothing.
+    const n = fieldNumber(text);
     put(undefined);
     if (Number.isFinite(n) && text !== shown) onChange(Math.min(max, Math.max(min, n)));
   };

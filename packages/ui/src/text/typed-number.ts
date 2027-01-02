@@ -6,6 +6,9 @@ const GROUPED = /^[^\d.,]*[1-9]\d{0,2}(,\d{3})+(\.\d*)?,?(?![\d.,])/;
  */
 export const typedNumber = (text: string): string => text.replaceAll(",", GROUPED.test(text) ? "" : ".");
 
+/** The number a number field takes from `text`: what is around it may be a unit. NaN where that isn't one number, such as 100+20. A minus or dash stays, so it is never read as a plus. */
+export const fieldNumber = (text: string): number => Number(typedNumber(text).replace(/^[^\d.−–－-]+|[^\d.]+$/g, "") || NaN);
+
 /** Dollars and cents, as 1,200 or 1200, and 1.5 or 1,5. */
 const AMOUNT = /^\$?\s*(\d*(,\d{0,2})?|(\d*|[1-9]\d{0,2}(,\d{3})+)(\.\d{0,2}0*)?)$/;
 
