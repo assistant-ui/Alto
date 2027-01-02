@@ -26,13 +26,13 @@ const ENDS = new RegExp(NAME_END, "uy");
 /** `names`: who may be mentioned here, EVERYONE among them where the writer may. Two people with one name are both mentioned. */
 export function mentionsIn(text: string, names: { id: string; name: string }[]): Mention[] {
   const words = keptForm(text).replace(/```[\s\S]*?(?:```|$)|`[^`\n]*`/g, (code) => " ".repeat(code.length));
-  // A capital can be a character more than its small letter (J̌ and ǰ), so a name is as long as it is written in any case.
-  const keys = names.map(({ id, name }) => ({ id, key: nameKey(name), lengths: new Set([name, name.toUpperCase(), name.toLowerCase()].map((n) => keptForm(n).length)) }));
+  // A capital can be a character more than its small letter (J̌ and ǰ), so a name is as long as its letters are written, each in either case.
+  const keys = names.map(({ id, name }) => ({ id, key: nameKey(name), lengths: [name, name.toUpperCase(), name.toLowerCase()].map((n) => keptForm(n).length) }));
   const longest = [...keys].sort((a, b) => b.key.length - a.key.length);
   const found = new Map<string, Mention>();
   for (const { index } of words.matchAll(STARTS)) {
     const reads = ({ key, lengths }: (typeof keys)[number]) => {
-      for (const length of lengths) {
+      for (let length = Math.min(...lengths); length <= Math.max(...lengths); length++) {
         const as = words.slice(index + 1, index + 1 + length);
         ENDS.lastIndex = index + 1 + length;
         if (nameKey(as) === key && ENDS.test(words)) return as;
