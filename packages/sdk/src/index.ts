@@ -334,7 +334,8 @@ const agents = {
   /**
    * Highly experimental: it may change or go without notice. Stops the current turn of a session with `conversation`
    * and keeps the session open. Rejects with CloudError "try-again" while the agent starts, "idle" when no
-   * turn runs, or "unsupported" if its host doesn't accept interrupts from apps for this agent.
+   * turn runs, "too-many" after 10 messages and stops in a minute, or "unsupported" if its host doesn't accept
+   * interrupts from apps for this agent.
    */
   async interrupt(id: string): Promise<void> {
     await ask("alto:agents-conversation", { op: "interrupt", session: id }, PERSON_MS);

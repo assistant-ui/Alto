@@ -78,7 +78,7 @@ import { log } from "../../platform/log";
 import { formatSecret } from "../../identity/oauth/oauth";
 import { DESKTOP_APP } from "../../../../packages/protocol/src/cloud-headers";
 import { cleanText } from "../../../../packages/protocol/src/shown-name";
-import { SESSION_APP, SESSION_ID, filesBeside, pairOf, sessionLabel, sessionPath, startAsSent, appsOn, tooOld, APP_MESSAGE_MAX, APP_MESSAGES_A_MINUTE } from "./protocol";
+import { SESSION_APP, SESSION_ID, filesBeside, pairOf, sessionLabel, sessionPath, startAsSent, appsOn, tooOld, APP_MESSAGE_MAX, APP_COMMANDS_A_MINUTE } from "./protocol";
 import { mayConverse, type FileOf } from "./converse";
 import { fileToOpen, type FileAsk } from "./open-file";
 import { askBeside } from "./agent-session";
@@ -375,7 +375,7 @@ export async function agentsRoute(request: Request, path: string, user: string, 
     if (sent === undefined) return fail("try-again", "Alto is updating: try again in a minute.", 503);
     if (typeof sent === "object") return fail("shared", `Others can open or write into ${sent.shared.join(", ")}. Close it in this session first.`, 409);
     if (sent === "unsupported") return fail("unsupported", "This agent can't be told yet that an app wrote something.", 409);
-    if (sent === "too-fast") return fail("too-many", `An app writes to an agent ${APP_MESSAGES_A_MINUTE} times a minute at most.`, 429);
+    if (sent === "too-fast") return fail("too-many", `An app writes to an agent or stops it ${APP_COMMANDS_A_MINUTE} times a minute at most, together.`, 429);
     if (sent === "taken") return fail("taken", "This session has another command by that id already.", 409);
     if (sent === "full") return fail("too-many", "Too much waits for this host already. Send it again once it is connected.", 409);
     return sent ? json({ sent: true }) : fail("no-session", "No such session, or it ended.", 404);

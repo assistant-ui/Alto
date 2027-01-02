@@ -93,7 +93,7 @@ import { platformKeys } from "../../identity/keys";
 import type { Env } from "../../platform/config";
 import { FILE_TOKEN_TYPE, signPlatformJwt } from "../../identity/auth/token";
 import { OAUTH } from "../../identity/oauth/oauth";
-import { HOST_ID, HOSTS_CLOSED, LINE_CLOSED, PROVIDER_NAMES, SESSION_APP, appOn, appsOn, cantStart, tooOld, WORDS_ID, isChoice, isProvider, resumeAsSent, startAsSent, ENDED_AT, type EndedWhy, type HostResume, type HostStart, APP_MESSAGES_A_MINUTE } from "./protocol";
+import { HOST_ID, HOSTS_CLOSED, LINE_CLOSED, PROVIDER_NAMES, SESSION_APP, appOn, appsOn, cantStart, tooOld, WORDS_ID, isChoice, isProvider, resumeAsSent, startAsSent, ENDED_AT, type EndedWhy, type HostResume, type HostStart, APP_COMMANDS_A_MINUTE } from "./protocol";
 import { DISCORD_REQUIRED } from "../../integrations/discord";
 import { mayConverse, type FileOf } from "./converse";
 import { AGENTBASE_CLIENT, type SessionView, type Turn } from "./session-core";
@@ -885,11 +885,11 @@ export class AgentbaseHost extends DurableObject<Env> {
   command(owner: string, id: string, c: Asked): boolean | "full" | "taken" | "unsupported" | "too-fast" {
     const h = this.#host();
     if (!h || h.owner !== owner || !Object.hasOwn(this.#sessions(), id) || c.event === PLACE) return false;
-    if (c.from && c.event === "message") {
-      if (!this.#sessions()[id]!.ofApps) return "unsupported";
+    if (c.from) {
+      if (c.event === "message" && !this.#sessions()[id]!.ofApps) return "unsupported";
       const all = this.commands(id);
       const since = Date.now() - 60_000;
-      if (!all.some((one) => one.command === c.command) && all.filter((one) => one.from && one.event === "message" && one.at > since).length >= APP_MESSAGES_A_MINUTE) return "too-fast";
+      if (!all.some((one) => one.command === c.command) && all.filter((one) => one.from && one.at > since).length >= APP_COMMANDS_A_MINUTE) return "too-fast";
     }
     return this.#take(id, c);
   }
