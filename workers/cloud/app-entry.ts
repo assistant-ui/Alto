@@ -29,7 +29,7 @@ import { withoutCookies } from "./identity/auth/cookies";
 import { FILE_TOKEN_TYPE, TokenError, peekTokenType, verifyFileToken, verifyAppToken } from "./identity/auth/token";
 import { NO_STORE, draftFail, fail, json } from "./answers";
 import { SAYS_WHY_PARAM, hearsWhy } from "../../packages/protocol/src/socket-refusal";
-import { saidOnSocket } from "./platform/streams";
+import { endable, saidOnSocket } from "./platform/streams";
 import type { AppPerson } from "./identity/accounts/people";
 import type { KeysRefusal } from "./apps/store/app-builds";
 import { heldAnswer, sessionOfPath, sessionPath, sessionTokenFits } from "./agents/sessions/protocol";
@@ -269,7 +269,10 @@ export class AppEntry extends WorkerEntrypoint<Env> {
     const device = request.headers.get(DEVICE_HEADER) ?? "";
     // The platform's, as the x-alto-client-* headers are (forwardedHeaders): app code never sees them in its URL.
     url.search = withoutParams(url.search, CLIENT_PARAMS);
-    if (target.kind === "server") return this.#server(request, url, claims, hash, target.path, !direct && claims.via !== "cli", cap);
+    if (target.kind === "server") {
+      const res = await this.#server(request, url, claims, hash, target.path, !direct && claims.via !== "cli", cap);
+      return claims.via === "cli" && claims.sid ? this.#whileSignedIn(res, claims.sub, claims.sid, claims.iat!) : res;
+    }
     if (target.kind === "network") {
       // The shell runs this build on the person's device: what it may reach is theirs to allow (server-network.ts).
       if (claims.via === "cli") return fail("shell-only", "Only Alto itself says which build a person runs.", 403);
@@ -459,6 +462,19 @@ export class AppEntry extends WorkerEntrypoint<Env> {
       return challenge(true);
     }
     return sealAnswer(new Response(res.body, res), true);
+  }
+
+  /**
+   * An answer to a CLI, its event stream cut within a minute of the CLI's sign-out. A file's runner hears of the sign-out
+   * (DbatStore endLogin); nobody can tell an app's server, which no Durable Object holds, so its stream asks.
+   */
+  #whileSignedIn(res: Response, user: string, login: string, iat: number): Response {
+    let look: ReturnType<typeof setInterval>;
+    const stream = endable(res, undefined, () => clearInterval(look));
+    if (!stream) return res;
+    const store = this.ctx.exports.DbatStore.getByName(user);
+    look = setInterval(() => void store.isSignedOut(login, iat).then((out) => out && stream.cut(), () => {}), 60_000);
+    return stream.res;
   }
 
   /**
