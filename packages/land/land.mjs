@@ -56,12 +56,25 @@ const UNDO_DAYS = 14;
 /** How many of the files going out land names. */
 const FILES_SHOWN = 30;
 
+// During a Node upgrade even a git hook can die before it starts. A wrapper may pass on only dyld's message.
+function aborted(error) {
+  if (error?.signal === "SIGABRT" || error?.code === 134 || error?.status === 134) return true;
+  return /Library not loaded|\bSIGABRT\b|\bexit(?:ed)?(?: with)?(?: code)? 134\b/.test(error?.out ?? error?.message ?? error);
+}
+
+async function waitForNode(command) {
+  console.error(`land: ${command} aborted. Node may be updating. Waiting 90 seconds before trying again.`);
+  await new Promise((done) => setTimeout(done, 90_000));
+}
+
 /** A command's exit code and output, from `cwd`; never throws. */
 export function exec(cmd, args, { cwd, env } = {}) {
   return new Promise((resolve) => {
-    execFile(cmd, args, { cwd, env: { ...process.env, ...env }, maxBuffer: 64 << 20 }, (err, stdout, stderr) =>
-      resolve({ code: err ? (typeof err.code === "number" ? err.code : 1) : 0, out: `${stdout}${stderr}`, stdout }),
-    );
+    execFile(cmd, args, { cwd, env: { ...process.env, ...env }, maxBuffer: 64 << 20 }, (err, stdout, stderr) => {
+      // A repo's check may pass just the output on in its error.
+      const why = err?.signal === "SIGABRT" ? "SIGABRT" : err?.code === 134 ? "exit 134" : "";
+      resolve({ code: err ? (typeof err.code === "number" ? err.code : 1) : 0, out: `${stdout}${stderr}${why ? `\n${why}` : ""}`, stdout });
+    });
   });
 }
 
@@ -254,7 +267,15 @@ export async function land({ name, check, landed, argv = process.argv.slice(2), 
   // The on-disk spelling, not one reached through ~/Code on a case-insensitive disk.
   const ROOT = realpathSync.native(execFileSync("git", ["rev-parse", "--show-toplevel"], { encoding: "utf8" }).trim());
   process.chdir(ROOT);
-  const run = (cmd, args, env) => exec(cmd, args, { cwd: ROOT, env });
+  async function run(cmd, args, env) {
+    const result = await exec(cmd, args, { cwd: ROOT, env });
+    const safe = (cmd === "git" && args[0] === "fetch") || (cmd === "pnpm" && args[0] === "install");
+    if (safe && result.code && aborted(result)) {
+      await waitForNode(`${cmd} ${args[0]}`);
+      return exec(cmd, args, { cwd: ROOT, env });
+    }
+    return result;
+  }
 
   /** The step land is at, for its failure's line. */
   let step = "";
@@ -413,7 +434,13 @@ export async function land({ name, check, landed, argv = process.argv.slice(2), 
   async function checkBranch() {
     if (!check) return;
     step = "check";
-    phase("check", await check());
+    try {
+      phase("check", await check());
+    } catch (error) {
+      if (!aborted(error)) throw error;
+      await waitForNode("check");
+      phase("check", await check());
+    }
   }
 
   /** Says which landed files belong to someone else by CODEOWNERS, and to whom. Only a note: nothing waits or stops for it. */
@@ -466,7 +493,7 @@ export async function land({ name, check, landed, argv = process.argv.slice(2), 
    * it, the push got there and only its answer was lost (landed, also with somebody else's work on top since); no longer
    * `base`, it moved, whatever was said; still `base`, the failure is what it says.
    */
-  async function push(sha, base) {
+  async function push(sha, base, retried = false) {
     step = "push";
     const r = await run("git", ["push", "--porcelain", "origin", `${sha}:refs/heads/main`]);
     if (r.code === 0) {
@@ -475,8 +502,14 @@ export async function land({ name, check, landed, argv = process.argv.slice(2), 
       return "landed";
     }
     if (/\[rejected\].*\((fetch first|non-fast-forward)\)|\[remote rejected\].*(cannot lock|incorrect old value|failed to update ref)/.test(r.out)) return "moved";
-    const now = await fetchMain().catch(() => base);
+    const retry = !retried && aborted(r);
+    if (retry) await waitForNode("git push");
+    const now = retry ? await fetchMain() : await fetchMain().catch(() => base);
     if (now !== base) return (await run("git", ["merge-base", "--is-ancestor", sha, now])).code === 0 ? "landed" : "moved";
+    if (retry) {
+      await stillAt(sha);
+      return push(sha, base, true);
+    }
     throw new Error(`git push failed:\n${r.out.trim()}`);
   }
 
