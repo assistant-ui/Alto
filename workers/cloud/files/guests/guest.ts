@@ -20,7 +20,6 @@ import { labelForId } from "../../../../packages/app-bundle/src/swbn/identity";
 import { fail, json } from "../../answers";
 import { randomId } from "../../b64";
 import { sha256B64 } from "../../identity/oauth/oauth";
-import { baseName, freeName, nameKey } from "../../../../packages/protocol/src/file-names";
 import { ROOT } from "../drive/tree";
 import { TOKEN_LIFETIME_S, isJkt, mintAppToken, type SigningKey } from "../../identity/auth/token";
 import { jsonBody, zone } from "../../runtime/requests";
@@ -38,7 +37,6 @@ interface Draft {
   name: string;
   /** The create that made it (?once), so the same one sent again finds it. */
   once: string;
-  title?: string;
   made: number;
   opened: number;
   /** When its page last came to it while it was closed for the day: whether that counts as opening it, #maybeDrop says. */
@@ -57,7 +55,6 @@ interface State {
   /** How often what is left of a claim was tried. */
   tries?: number;
 }
-type Made = Pick<GuestMade, "id" | "title">;
 type Refused = { error: string; message: string; status: number; retryAfter?: number; hash?: string };
 interface Making {
   guest: string;
@@ -65,7 +62,6 @@ interface Making {
   className: string;
   hash: string;
   once: string;
-  title?: string;
   ip: string;
 }
 
@@ -170,13 +166,13 @@ export class Guest extends DurableObject<Env> {
   }
 
   /** A new draft, or the one the same create made. */
-  make(ask: Making): Promise<Made | Refused> {
+  make(ask: Making): Promise<{ id: string } | Refused> {
     return this.#one(() => this.#make(ask));
   }
-  async #make({ guest, app, className, hash, once, title, ip }: Making): Promise<Made | Refused> {
+  async #make({ guest, app, className, hash, once, ip }: Making): Promise<{ id: string } | Refused> {
     const s = this.#state();
     let draft = s?.drafts.find((d) => d.app === app && d.className === className && d.once === once);
-    if (draft?.state === "live") return { id: draft.id, title: draft.title };
+    if (draft?.state === "live") return { id: draft.id };
     if (!draft) {
       const drafts = s?.drafts ?? [];
       if (drafts.length >= GUEST.drafts) return { error: "guest-drafts", message: `You have ${GUEST.drafts} drafts. Sign in to keep them and make more, or delete one.`, status: 409 };
@@ -185,8 +181,7 @@ export class Guest extends DurableObject<Env> {
       if (over) return over;
       const name = (await sha256B64(["once", guest, app, className, once].join("\n"))).slice(0, 22);
       const now = Date.now();
-      if (title) title = freeName(title, new Set(drafts.flatMap((d) => (d.title ? [nameKey(d.title)] : []))));
-      draft = { id: liveWorkerId({ host: "cloud", name: className, key: name }), app, className, name, once, title, made: now, opened: now, bytes: 0, state: "making" };
+      draft = { id: liveWorkerId({ host: "cloud", name: className, key: name }), app, className, name, once, made: now, opened: now, bytes: 0, state: "making" };
       this.ctx.storage.kv.put("state", { ...s, guest, drafts: [...drafts, draft] } satisfies State);
       await this.#arm();
     }
@@ -208,7 +203,7 @@ export class Guest extends DurableObject<Env> {
     if (res.status === 201) {
       await res.body?.cancel();
       this.#set(draft.id, (d) => (d.state = "live"));
-      return { id: draft.id, title: draft.title };
+      return { id: draft.id };
     }
     const no = (await res.json().catch(() => null)) as { error?: string; message?: string; hash?: string } | null;
     await this.#drop(draft);
@@ -216,9 +211,9 @@ export class Guest extends DurableObject<Env> {
   }
 
   /** The guest's drafts, as their browser lists them. */
-  list(): { app: StorageDid; id: string; title?: string; opened: number }[] {
+  list(): { app: StorageDid; id: string; opened: number }[] {
     const s = this.#state();
-    return (s?.drafts ?? []).filter((d) => d.state === "live" && !d.to).map(({ app, id, title, opened }) => ({ app, id, title, opened }));
+    return (s?.drafts ?? []).filter((d) => d.state === "live" && !d.to).map(({ app, id, opened }) => ({ app, id, opened }));
   }
   /** Whether the guest has a draft of `app`: only then does its page get a token. */
   has(app: StorageDid): boolean {
@@ -338,7 +333,7 @@ export class Guest extends DurableObject<Env> {
     // A second Stickies beside their own says since when it is from.
     const day = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", timeZone: tz ?? "UTC" }).format(d.made);
     const title = about?.home && !home ? `${about.title} from ${day}` : (about?.title ?? "Untitled");
-    await within(this.#x.Drive.getByName(by).add(d.app, d.id, d.title ?? title, ROOT, home ? undefined : { draft: true }));
+    await within(this.#x.Drive.getByName(by).add(d.app, d.id, title, ROOT, home ? undefined : { draft: true }));
     await within(this.#x.Inbox.getByName(by).noteApp(d.app));
     this.#change((s) => s.moved?.some((m) => m.id === d.id) || (s.moved = [...(s.moved ?? []), { id: d.id, by, at: Date.now() }]));
     await this.#leave(d);
@@ -616,7 +611,7 @@ export async function guestToken(key: SigningKey, guest: string, app: string, jk
  * ShellEntry's /guest routes. The dashboard Worker brings the cookie's value in GUEST_HEADER and keeps the one an answer
  * has in GUEST_SET_HEADER ("" for none), which no page gets to read. `person`: who is signed in, if anyone is.
  *
- *   POST /guest/drafts { app, class, hash, jkt, once, title? }   a new draft, and who its guest is
+ *   POST /guest/drafts { app, class, hash, jkt, once }   a new draft, and who its guest is
  *   GET  /guest                                          the guest's drafts, or null
  *   GET  /guest/room                                     whether a new visitor would get a draft now
  *   POST /guest/claim { ids, tz? }                       those drafts are the signed-in person's; the others stay the guest's
@@ -672,14 +667,14 @@ export async function guestRoute(request: Request, path: string, person: string 
   const app = await storageDid(exports, did);
   const record: Deployed | null = await appStore(exports, app).get(hash);
   if (!record?.backend?.classes.includes(about.className)) return refusal({ error: "bundle-unknown", message: "The cloud lacks this build.", status: 409, hash });
-  const ask = { app, className: about.className, hash, once, title: baseName(b?.title, "") || undefined, ip: address };
+  const ask = { app, className: about.className, hash, once, ip: address };
   // Refused before anything reaches an object, and then before one made for it.
   const over = known ? undefined : await overNow(exports, ask.ip);
   if (over) return refusal(over);
-  const make = async (guest: string): Promise<Made | Refused> => exports.Guest.getByName(guest).make({ guest, ...ask });
+  const make = async (guest: string): Promise<{ id: string } | Refused> => exports.Guest.getByName(guest).make({ guest, ...ask });
   const guest = known?.guest ?? newGuest();
   const made = await make(guest);
   if ("error" in made) return refusal(made);
   log("guest-draft-made", { app });
-  return json({ id: made.id, title: made.title, guest, ...(await guestToken(signing, guest, did, jkt)) } satisfies GuestMade, 201, { [GUEST_SET_HEADER]: await guestCookie(signing, guest) });
+  return json({ id: made.id, guest, ...(await guestToken(signing, guest, did, jkt)) } satisfies GuestMade, 201, { [GUEST_SET_HEADER]: await guestCookie(signing, guest) });
 }

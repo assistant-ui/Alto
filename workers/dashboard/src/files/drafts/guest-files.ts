@@ -58,7 +58,7 @@ export async function readGuestDrafts(): Promise<void> {
   const there = account.guest ? await guestDrafts() : [];
   await keepGuestDrafts(new Set(there.map((d) => d.id)), getTabs());
   const { hidden = [] } = there.length ? await getHomeLayout() : {};
-  for (const { app: did, id, title } of there) {
+  for (const { app: did, id } of there) {
     let app: AppSummary | undefined = (await listApps()).find((a) => a.bundleId === did);
     // This browser forgot the app with its drafts, as Safari does what pages keep: its cookie stays. One the person removed is noted, and stays away.
     if (!app && !hidden.includes(starterKey(did))) {
@@ -68,6 +68,6 @@ export async function readGuestDrafts(): Promise<void> {
       // One that can't be had now is tried again as Alto next starts.
       app = await addForGuest(did).catch(() => undefined);
     }
-    if (app && !(await findLiveWorkerLiveFile(app.id, id))) await createLiveFile(app, { kind: "cloud", actor: id, title, from: "home", guest: true, who: null });
+    if (app && !(await findLiveWorkerLiveFile(app.id, id))) await createLiveFile(app, { kind: "cloud", actor: id, from: "home", guest: true, who: null });
   }
 }

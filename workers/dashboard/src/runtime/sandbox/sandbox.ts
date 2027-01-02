@@ -693,11 +693,11 @@ export function launch(
         // and no other.
         begun: embed || !liveFile || liveFile.kind !== "local"
           ? undefined
-          : async (title) => {
+          : async () => {
               const a = await currentApp();
               if (!beginsInPage(a)) return undefined;
               await started();
-              const actor = await makeBegun(a, liveFile.id, title);
+              const actor = await makeBegun(a, liveFile.id);
               Object.assign(liveFile, { kind: "cloud", actor, guest: (await getLiveFile(liveFile.id))?.guest });
               return actor;
             },

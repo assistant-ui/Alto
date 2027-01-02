@@ -53,7 +53,7 @@ export async function frameRequest(m: FrameRequest, frame: BackendFrame, signal:
     res = jsonError(413, "too-big", "Request bodies are capped at 1 MB.");
   } else {
     const making = method === "POST" && /^\/actors\//.test(path);
-    const made = making ? await begun?.(url.searchParams.get("name") ?? undefined).then(madeAnswer, refusedAnswer) : undefined;
+    const made = making ? await begun?.().then(madeAnswer, refusedAnswer) : undefined;
     if ((making && !made) || (path.startsWith("/server/") && (await current()).network)) await started(making);
     signal.throwIfAborted();
     const app = await current();

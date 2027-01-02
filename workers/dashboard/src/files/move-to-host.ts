@@ -1,4 +1,3 @@
-import { baseName } from "../../../../packages/protocol/src/file-names";
 import { deviceId } from "../account/account-resource";
 import { bytesHash } from "../../../../packages/app-bundle/src/swbn/integrity";
 import type { InstalledApp } from "../apps/records/model";
@@ -23,7 +22,7 @@ function withMoveLock<T>(id: string, move: () => Promise<T>): Promise<T> {
  * Signed in, it is a file of the person's as New makes one; without an account, a draft of the guest's. Answers its
  * LiveWorker: every window that asks for this file gets the same one. Throws why not; its page asks again by itself.
  */
-export async function makeBegun(app: InstalledApp, id: string, title?: string): Promise<string> {
+export async function makeBegun(app: InstalledApp, id: string): Promise<string> {
   // Its page has something the cloud doesn't, from now until it is made (Save says so).
   noteUnsaved(id);
   const make = async () => {
@@ -45,16 +44,14 @@ export async function makeBegun(app: InstalledApp, id: string, title?: string): 
     const once = g.once ?? own;
     // In the folder picked for it, as New makes it there: not a draft then.
     const draft = !g.folder && startsAsDraft(app);
-    const suggested = g.named ? undefined : baseName(title, "") || undefined;
-    const create = (under?: string) => newLiveWorker(backendApp(app), cls, { appTitle: suggested, title: g.title, named: g.named, ...(app.home ? { home: "if-free" as const } : { draft }), ...(g.folder ? { folder: g.folder } : {}), ...(under && { once: under }) });
+    const create = (under?: string) => newLiveWorker(backendApp(app), cls, { title: g.title, named: g.named, ...(app.home ? { home: "if-free" as const } : { draft }), ...(g.folder ? { folder: g.folder } : {}), ...(under && { once: under }) });
     // The blank file New's create left may be in Trash since: then under the record's own id (madeUnder).
-    const made = guest
-      ? await guestDraftOf(app.bundleId, cls, await buildOf(backendApp(app)), once, suggested)
-      : await madeUnder(create, ...new Set([once, own]));
-    const actor = made.id;
+    const actor = guest
+      ? await guestDraftOf(app.bundleId, cls, await buildOf(backendApp(app)), once)
+      : (await madeUnder(create, ...new Set([once, own]))).id;
     noteUnsaved(id, false);
     noteDraft(id, guest || draft);
-    await moveLiveFileTo(id, actor, guest, made.title ?? suggested);
+    await moveLiveFileTo(id, actor, guest);
     dropCloudTreeCache();
     return actor;
   };

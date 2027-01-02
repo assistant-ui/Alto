@@ -32,11 +32,13 @@ const RECENT = 30;
 /** One of the person's artifacts on the start page: its file, the LiveWorker it is read through, and what it holds (null: nothing yet). `waiting`: it hasn't said yet, and never did before. */
 export type Listed = { file: AppFile; worker?: LiveWorker; about?: Artifact | null; waiting?: boolean };
 const key = (a: Listed) => a.file.address;
+/** An unopened file can still have its default name. Keep any name the person chose, even "Artifacts (2)". */
+const nameOf = ({ file, about }: Listed) => (about && !("named" in file && file.named) && /^Artifacts( \(\d+\))?$/.test(file.name) ? about.title : file.name);
 /** When it last changed, for the order: as Alto has it, else as the artifact does. */
 const changedAt = (a: Listed) => a.file.updatedAt ?? a.about?.at ?? 0;
 /** It didn't say what it holds: not the same as holding nothing (`about` is null then). */
 const unread = (a: Listed) => !!a.file.actor && !a.waiting && a.about === undefined;
-const inOrder = (a: Listed, b: Listed) => changedAt(b) - changedAt(a) || a.file.name.localeCompare(b.file.name);
+const inOrder = (a: Listed, b: Listed) => changedAt(b) - changedAt(a) || nameOf(a).localeCompare(nameOf(b));
 
 /** What the start page shows, as the person left it. `folder`: only what is in that folder of theirs. */
 type Looking = { tab: Tab; view: View; query: string; folder?: string };
@@ -46,7 +48,7 @@ function Gallery({ artifacts, looking, look, onOpen, create, menu }: { artifacts
   useMinute();
   const { tab, view, query, folder } = looking;
   const inFolder = folder === undefined ? artifacts : artifacts.filter((a) => a.file.folder === folder);
-  const named = findByName(inFolder, query, (a) => a.file.name);
+  const named = findByName(inFolder, query, nameOf);
   const shown = tab === "all" ? named : named.filter((a) => a.about?.kind === tab);
   const at = TABS.indexOf(tab);
   return (
@@ -97,7 +99,7 @@ function Gallery({ artifacts, looking, look, onOpen, create, menu }: { artifacts
               <li key={key(a)} ref={listRow} data-list-address={key(a)} className="art">
                 <Picture artifact={a} />
                 <button type="button" className="art-name" onClick={() => onOpen(a)}>
-                  {a.file.name}
+                  {nameOf(a)}
                 </button>
                 {!a.waiting && <div className="art-more">{menu(a)}</div>}
               </li>
@@ -112,7 +114,7 @@ function Gallery({ artifacts, looking, look, onOpen, create, menu }: { artifacts
                 </span>
                 <span className="art-words">
                   <button type="button" className="art-name" onClick={() => onOpen(a)}>
-                    {a.file.name}
+                    {nameOf(a)}
                   </button>
                   <small>{[a.about ? kindOf(a.about).one : a.waiting ? "" : unread(a) ? "Couldn't be read" : "Empty", changedAt(a) ? ago(changedAt(a)) : ""].filter(Boolean).join(" · ")}</small>
                 </span>
@@ -152,7 +154,7 @@ function Places({ artifacts, folders, folder, onFolder, onOpen, menu }: { artifa
         <SidebarSection label="Recents">
           {artifacts.slice(0, RECENT).map((a) => (
             <SidebarItem key={key(a)} onClick={() => (onOpen(a), closeSheet())} end={a.waiting ? undefined : menu(a)}>
-              {a.file.name}
+              {nameOf(a)}
             </SidebarItem>
           ))}
         </SidebarSection>
@@ -284,7 +286,8 @@ export function Start() {
     e.preventDefault();
     const { artifact, name } = naming;
     if (!artifact || !name.trim()) return;
-    if (name.trim() === artifact.file.name) return setNaming((now) => ({ ...now, open: false }));
+    // The name it was shown with may be one the file can't have.
+    if (name.trim() === nameOf(artifact)) return setNaming((now) => ({ ...now, open: false }));
     void once(async () => {
       const problem = titleProblem(name);
       if (problem) throw new Error(problem.message);
@@ -311,8 +314,8 @@ export function Start() {
   // A folder with nothing left in it gives its place back to all of them.
   const folder = looking.folder !== undefined && folders.includes(looking.folder) ? looking.folder : undefined;
   const menu = (artifact: Listed) => (
-    <Menu label={artifact.file.name} align="end" trigger={<IconButton icon={MoreHorizontalIcon} label="More" />}>
-      <Item icon={Edit02Icon} onSelect={() => setNaming({ open: true, artifact: { ...artifact }, name: artifact.file.name })}>
+    <Menu label={nameOf(artifact)} align="end" trigger={<IconButton icon={MoreHorizontalIcon} label="More" />}>
+      <Item icon={Edit02Icon} onSelect={() => setNaming({ open: true, artifact: { ...artifact }, name: nameOf(artifact) })}>
         Rename
       </Item>
       {folders.length > 0 && (
@@ -360,7 +363,7 @@ export function Start() {
       <Dialog
         open={naming.open}
         onOpenChange={(next) => setNaming((now) => ({ ...now, open: next }))}
-        title={`Rename ${naming.artifact ? naming.artifact.file.name : "this artifact"}`}
+        title={`Rename ${naming.artifact ? nameOf(naming.artifact) : "this artifact"}`}
         foot={
           <>
             <button type="button" className="outline-btn" onClick={() => setNaming((now) => ({ ...now, open: false }))}>
