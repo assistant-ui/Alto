@@ -1,6 +1,7 @@
 import { alto, CloudError, type LiveWorker } from "@alto-os/sdk";
 import { carriedOut, errorText as message } from "alto-ui/error-text";
 import { markOf } from "alto-ui/as-seen";
+import { useUnkeptNote } from "alto-ui/shared-kept";
 import { MOVING, useMoveIn, useMoveSend, type MoveIn, type MoveWords } from "alto-ui/move-in";
 import { saveName } from "alto-ui/save-name";
 import { cloudTransport } from "@alto-os/sdk/statewire";
@@ -182,11 +183,19 @@ export function useDevice(id: string, local: Library) {
   const [state, setState] = useState(local);
   const [problem, setProblem] = useState("");
   const pending = useRef(0);
+  /** Whether this browser had the library. Gone after that, it moved into a file or was deleted there. */
+  const had = useRef(false);
+  const [gone, setGone] = useState(false);
+  const { note, close, refused } = useUnkeptNote("file", gone ? "gone" : undefined);
   function refresh() {
     if (pending.current) return;
     try {
-      setState(cached(id) ?? initial);
+      const now = cached(id);
       setProblem("");
+      // What is on screen stays: the examples in its place would read as the person's own being lost.
+      if (!now && had.current) return;
+      had.current = !!now;
+      setState(now ?? initial);
     } catch (e) {
       setProblem(message(e));
     }
@@ -203,12 +212,21 @@ export function useDevice(id: string, local: Library) {
   /** `leaving`: the page is hidden or going and may never come back, so its save can't wait for the lock. */
   async function edit(input: Edit, leaving = false) {
     // Show each keystroke before the lock is granted. The last writer picks up other tabs' edits too.
-    setState(edited(state, input));
+    const shown = edited(state, input);
+    setState(shown);
     pending.current++;
     try {
       const save = () => {
-        const next = edited(cached(id) ?? initial, input);
+        const now = cached(id);
+        // Not put back: it would be offered to the account again, with what was deleted there (alto-ui/shared-kept).
+        if (!now && had.current) {
+          setGone(true);
+          refused();
+          return { rev: shown.rev };
+        }
+        const next = edited(now ?? initial, input);
         localStorage.setItem(key(id), JSON.stringify(next));
+        had.current = true;
         return { rev: next.rev };
       };
       return leaving ? save() : await navigator.locks.request(key(id), save);
@@ -217,7 +235,7 @@ export function useDevice(id: string, local: Library) {
       refresh();
     }
   }
-  return { state, edit, problem };
+  return { state, edit, problem, gone, unsent: { toasts: note ? [note] : [], close } };
 }
 
 /** Hands the person a file: `name` with `ending` (".txt"). */

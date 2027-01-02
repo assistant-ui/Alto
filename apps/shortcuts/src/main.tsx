@@ -26,13 +26,15 @@ type FileProps = {
   connection?: Connection;
   edit: (input: Edit, leaving?: boolean) => Promise<{ rev: number }>;
   problem: string;
+  /** A device file no longer in this browser: what changes here isn't kept. */
+  gone?: boolean;
   /** What this device kept for the file, on its way into it. */
   moved?: Moved;
   /** What a page before this one made and the file refused. */
   unsent?: Pick<ReturnType<typeof useHosted>["unsent"], "toasts" | "close">;
 };
 
-function App({ state, worker, connection, edit, problem, moved, unsent }: FileProps) {
+function App({ state, worker, connection, edit, problem, gone, moved, unsent }: FileProps) {
   const { shortcuts } = state;
   const editable = useCanWrite(worker);
   const [selected, select] = useState<string>();
@@ -119,7 +121,7 @@ function App({ state, worker, connection, edit, problem, moved, unsent }: FilePr
       )}
     </>
   );
-  const saveStatus = unsaved || oversize || draft?.problem ? "Not saved" : pending || draft ? "Saving…" : worker ? "Saved" : "On this device";
+  const saveStatus = unsaved || oversize || draft?.problem || gone ? "Not saved" : pending || draft ? "Saving…" : worker ? "Saved" : "On this device";
   const header = current && (
     <ShortcutHeader
       shortcut={current}
