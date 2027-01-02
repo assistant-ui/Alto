@@ -295,20 +295,25 @@ export function addComment(comments: Comment[], input: CommentInput, by: { autho
   return made;
 }
 /** A comment's words, changed. The comment as it is then, or undefined where there is none or the words are as they were. Throws where they are none a comment holds. */
-export function editComment(comments: Comment[], which: string, words: unknown, at: number): Comment | undefined {
+export function editComment(comments: Comment[], which: string, words: unknown, at: number, from?: string): Comment | undefined {
   const text = typeof words === "string" ? words.trim() : "";
   if (!text || text.length > COMMENTS.text) throw new Error(`A comment is 1 to ${COMMENTS.text.toLocaleString("en-US")} characters.`);
   const comment = comments.find((c) => c.id === which);
   if (!comment || comment.text === text) return undefined;
-  comment.text = text;
+  const next = typeof from === "string" ? lay(from, text, comment.text).text : text;
+  if (!next.trim()) throw new Error("Those changes together would leave the comment empty.");
+  if (next.length > COMMENTS.text) throw new Error("There is no room in that comment for what each of you wrote.");
+  if (next === comment.text) return undefined;
+  comment.text = next;
   comment.edited = at;
   return comment;
 }
-/** Gives a comment one of REACTIONS from someone, or takes theirs back where they had given it. The comment as it is then, or undefined where there is none or the reaction isn't one. */
-export function reactComment(comments: Comment[], which: string, reaction: unknown, by: string): Comment | undefined {
+/** Gives a comment one of REACTIONS from someone, or takes theirs back where they had given it. The comment as it is then, or undefined where there is none or nothing changed. Without `give` it toggles. */
+export function reactComment(comments: Comment[], which: string, reaction: unknown, by: string, give?: boolean): Comment | undefined {
   const comment = comments.find((c) => c.id === which);
   if (!comment || typeof reaction !== "string" || !REACTIONS.includes(reaction)) return undefined;
   const given = comment.reactions?.[reaction] ?? [];
+  if (given.includes(by) === give) return undefined;
   const now = given.includes(by) ? given.filter((who) => who !== by) : [...given, by];
   const all = { ...comment.reactions, [reaction]: now };
   if (!now.length) delete all[reaction];
@@ -317,15 +322,19 @@ export function reactComment(comments: Comment[], which: string, reaction: unkno
   return comment;
 }
 /** Settles a thread, or opens it again, by its first comment. The comment as it is then, or undefined where nothing changed. */
-export function resolveComment(comments: Comment[], which: string, resolved: boolean): Comment | undefined {
+export function resolveComment(comments: Comment[], which: string, resolved: boolean, from?: boolean): Comment | undefined {
   const first = comments.find((c) => c.id === which && !c.parent);
-  if (!first || !!first.resolved === resolved) return undefined;
+  if (!first || !!first.resolved === resolved || (from !== undefined && !!first.resolved !== from)) return undefined;
   if (resolved) first.resolved = true;
   else delete first.resolved;
   return first;
 }
 /** Whether somebody answered in the thread `which` began since the page saw the comments `saw` there (alto-ui/as-seen). */
 export const answeredSince = (comments: Comment[], which: string, saw: unknown): boolean => leftOf(comments.filter((c) => c.parent === which), saw).length > 0;
+
+/** A thread goes with all its replies. A change to the words of any one of them keeps it. */
+export const editedSince = (comments: Comment[], which: string, revs?: Record<string, string>) =>
+  !!revs && comments.some((c) => (c.id === which || c.parent === which) && revs[c.id] !== markOf(c.text));
 
 /** Takes a comment away, and with a thread's first its answers. The ids that went. */
 export function removeComment(comments: Comment[], which: string): string[] {

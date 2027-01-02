@@ -110,10 +110,11 @@ import { useMinute } from "alto-ui/use-minute";
 import { useUnsaved } from "../../shared/use-unsaved";
 import { Fragment, lazy, Suspense, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useReducer, useRef, useState, type CSSProperties, type FormEvent, type PointerEvent as ReactPointerEvent, type ReactNode, useSyncExternalStore } from "react";
 import { useStatewire, type Statewire, type StatewireClient } from "statewire";
+import { useWordNotes } from "alto-ui/removed-words";
 import { isFromBefore, joinTyping, notKept, useKeepUnsent } from "../../shared/use-keep-unsent";
 import { useFirstContent } from "../../shared/first-content";
 import type { SandboxFile } from "../../shared/sandbox/files";
-import { addComment, answeredSince, apply, CODES, COMMENTS, diff, editComment, emptyPage, filesFrom, fromPage, gridText, MAX, mediaText, metadataOf, numbered, skillName, reactComment, readComment, readEdit, removeComment, resolveComment, sandboxText, PROJECT, SOLIDS, tableText, withIds, withIdsOn, type Block, type CommentInput, type Edit, type Kind, type Media, type Where, type PageLook } from "../shared/doc";
+import { addComment, answeredSince, editedSince, apply, CODES, COMMENTS, diff, editComment, emptyPage, filesFrom, fromPage, gridText, MAX, mediaText, metadataOf, numbered, skillName, reactComment, readComment, readEdit, removeComment, resolveComment, sandboxText, PROJECT, SOLIDS, tableText, withIds, withIdsOn, type Block, type CommentInput, type Edit, type Kind, type Media, type Where, type PageLook } from "../shared/doc";
 import type { Commands, State } from "../backend/src/host";
 import { isSeen, type Named, type Seen } from "../shared/named";
 import { GLYPHS } from "../shared/glyphs";
@@ -170,12 +171,19 @@ function optimistic(draft: State, command: Statewire.Command<Commands>, sent: St
     } catch {
       // One the file will refuse: it says why when it does.
     }
-  } else if (command.method === "resolve") resolveComment(draft.comments, command.params[0].id, command.params[0].resolved);
-  else if (command.method === "uncomment") answeredSince(draft.comments, command.params[0].id, command.params[0].saw) || removeComment(draft.comments, command.params[0].id);
-  else if (command.method === "react") reactComment(draft.comments, command.params[0].id, command.params[0].reaction, me.user);
-  else if (command.method === "recomment") {
+  } else if (command.method === "resolve") {
+    const { id, resolved, from } = command.params[0];
+    resolveComment(draft.comments, id, resolved, from);
+  } else if (command.method === "uncomment") {
+    const { id, saw, revs } = command.params[0];
+    if (!answeredSince(draft.comments, id, saw) && !editedSince(draft.comments, id, revs)) removeComment(draft.comments, id);
+  } else if (command.method === "react") {
+    const { id, reaction, give } = command.params[0];
+    reactComment(draft.comments, id, reaction, me.user, give);
+  } else if (command.method === "recomment") {
     try {
-      editComment(draft.comments, command.params[0].id, command.params[0].text, Date.now());
+      const { id, text, from } = command.params[0];
+      editComment(draft.comments, id, text, Date.now(), from);
     } catch {
       // Words the file will refuse: it says why when it does.
     }
@@ -1311,7 +1319,7 @@ type Sent = { ok: boolean; missed: string[] };
  * `onChange`: an edit to one of the person's pages, this one or another (its pin, the page it is under). `people`: who
  * has the page open now, this person first. `away`: the others it is shared with.
  */
-function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, cursors, onWhere, author, who, self, send, onNamed, onComment, onResolve, onUncomment, onRecomment, onReact, say, onDuplicate, onDelete, onMake, onChange, onShare, editor: held }: { file: string; state: State; canEdit: boolean; owned: boolean; people: Person[]; away: Person[]; members?: LiveWorkerProfile[]; onMembers: () => void; cursors: Cursor[]; onWhere: (where: Where | undefined) => void; author?: { name?: string; image?: string; me: boolean }; who: (author: string) => Writer; self: Writer; send: (edit: Edit, assistant?: boolean) => Promise<Sent>; onNamed: (now: Named, seen: Seen) => Promise<boolean>; onComment: (comment: CommentInput) => void; onResolve: (id: string, resolved: boolean) => void; onUncomment: (id: string, saw: string[]) => void; onRecomment: (id: string, text: string) => void; onReact: (id: string, reaction: string) => void; say: (text: string, problem?: boolean) => void; onDuplicate: () => void; onDelete: () => void; onMake: (edit: Edit) => void; onChange: (actor: string, edit: Edit) => Promise<unknown>; onShare: () => void; editor: { current: Editor | undefined } }) {
+function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, cursors, onWhere, author, who, self, send, onNamed, onComment, onResolve, onUncomment, onRecomment, onReact, say, onDuplicate, onDelete, onMake, onChange, onShare, editor: held }: { file: string; state: State; canEdit: boolean; owned: boolean; people: Person[]; away: Person[]; members?: LiveWorkerProfile[]; onMembers: () => void; cursors: Cursor[]; onWhere: (where: Where | undefined) => void; author?: { name?: string; image?: string; me: boolean }; who: (author: string) => Writer; self: Writer; send: (edit: Edit, assistant?: boolean) => Promise<Sent>; onNamed: (now: Named, seen: Seen) => Promise<boolean>; onComment: (comment: CommentInput) => void; onResolve: (id: string, resolved: boolean) => void; onUncomment: (id: string, saw: string[], revs: Record<string, string>) => void; onRecomment: (id: string, text: string, from: string) => void; onReact: (id: string, reaction: string) => void; say: (text: string, problem?: boolean) => void; onDuplicate: () => void; onDelete: () => void; onMake: (edit: Edit) => void; onChange: (actor: string, edit: Edit) => Promise<unknown>; onShare: () => void; editor: { current: Editor | undefined } }) {
   const root = useRef<HTMLDivElement>(null);
   const title = useRef<HTMLTextAreaElement>(null);
   // For paper (styles.css): the column's width on the screen.
@@ -2919,7 +2927,9 @@ export function Page({ worker, keeps, onSettled }: { worker: LiveWorker; keeps?:
   }
 
   /** A change to the comments, sent to the file: one it refuses says why. */
-  const commented = (sent: Promise<unknown>) => void sent.catch((e: unknown) => said(errorText(e)));
+  const refused = useWordNotes();
+  const commented = (sent: Promise<unknown>, words?: string) => void sent.catch((e: unknown) => refused.say({ text: errorText(e), problem: true }, words));
+  const commentNow = (id: string) => getState()?.comments.find((c) => c.id === id);
 
   const share = useCallback(() => void alto.share().catch((e: unknown) => said(errorText(e))), []);
 
@@ -2977,8 +2987,8 @@ export function Page({ worker, keeps, onSettled }: { worker: LiveWorker; keeps?:
   return (
     <>
       {/* Until its state comes there is the skeleton (open.tsx); Waiting says why it can't come. */}
-      {state ? <Files value={files}><Sheet file={worker.id} state={state} canEdit={canEdit} owned={worker.roles.includes("owner")} people={people} away={away} members={members} onMembers={readMembers} cursors={cursors} onWhere={tellWhere} author={state.author ? who(state.author) : undefined} who={who} self={who(self ?? "")} send={send} onNamed={(now, seen) => commands.named({ ...now, name: oneLine(now.name), title: oneLine(now.title) }, seen)} onComment={(comment) => commented(commands.comment(comment))} onResolve={(id, resolved) => commented(commands.resolve({ id, resolved }))} onUncomment={(id, saw) => commented(commands.uncomment({ id, saw }))} onRecomment={(id, text) => commented(commands.recomment({ id, text }))} onReact={(id, reaction) => commented(commands.react({ id, reaction }))} say={said} onDuplicate={duplicate} onDelete={remove} onMake={(edit) => make(edit)} onChange={change} onShare={share} editor={editor} /></Files> : connection.degraded && <Waiting connection={connection} worker={worker} what="page" />}
-      <Toasts connection={connection} canEdit={canEdit} toasts={[...unsent.toasts, ...toasts]} onClose={(id) => (unsent.close(id), setToasts((all) => all.filter((t) => t.id !== id)))} />
+      {state ? <Files value={files}><Sheet file={worker.id} state={state} canEdit={canEdit} owned={worker.roles.includes("owner")} people={people} away={away} members={members} onMembers={readMembers} cursors={cursors} onWhere={tellWhere} author={state.author ? who(state.author) : undefined} who={who} self={who(self ?? "")} send={send} onNamed={(now, seen) => commands.named({ ...now, name: oneLine(now.name), title: oneLine(now.title) }, seen)} onComment={(comment) => commented(commands.comment(comment), comment.text)} onResolve={(id, resolved) => commented(commands.resolve({ id, resolved, from: !!commentNow(id)?.resolved }))} onUncomment={(id, saw, revs) => commented(commands.uncomment({ id, saw, revs }))} onRecomment={(id, text, from) => commented(commands.recomment({ id, text, from }), text)} onReact={(id, reaction) => commented(commands.react({ id, reaction, give: !commentNow(id)?.reactions?.[reaction]?.includes(me.user) }))} say={said} onDuplicate={duplicate} onDelete={remove} onMake={(edit) => make(edit)} onChange={change} onShare={share} editor={editor} /></Files> : connection.degraded && <Waiting connection={connection} worker={worker} what="page" />}
+      <Toasts connection={connection} canEdit={canEdit} toasts={[...unsent.toasts, ...refused.toasts, ...toasts]} onClose={(id) => (unsent.close(id), refused.close(id), setToasts((all) => all.filter((t) => t.id !== id)))} />
     </>
   );
 }
