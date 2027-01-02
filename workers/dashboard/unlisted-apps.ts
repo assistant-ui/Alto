@@ -6,6 +6,8 @@
  * The release job publishes updates only for apps that still have source in `apps/`, such as Docs.
  */
 export const UNLISTED = [
+  // Its source is gone from here. Its identity and builds stay, so files made with it keep opening.
+  { id: "did:web:alto-os.com:apps:hiring", name: "Hiring", feed: "hiring/feed.json", bundle: "hiring/hiring.wbn" },
   // Pages took its place (Dec 26, 2026).
   { id: "did:web:alto-os.com:apps:docs", name: "Docs", feed: "docs/feed.json", bundle: "docs/docs.wbn" },
   { id: "did:web:alto-os.com:apps:indexical", name: "Indexical", feed: "indexical/feed.json", bundle: "indexical/indexical.wbn" },
