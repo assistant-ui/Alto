@@ -120,6 +120,7 @@ function AskForm({ p, field, busy }: { p: Proposal; field: Asking; busy?: boolea
         rows={3}
         className="max-h-[40dvh]"
         value={field.text}
+        readOnly={busy}
         onChange={(e) => patch({ asking: { ...field, text: e.target.value } })}
         onKeyDown={(e) => {
           // Enter and Esc while an input method composes are its own.
