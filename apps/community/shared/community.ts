@@ -177,14 +177,30 @@ export const happened = (what: string): string => (isSystemLine(what) ? HAPPENED
 /** How much of a message a reply quotes. */
 export const QUOTE_CHARS = 140;
 
+/** A link's address can have pairs of parentheses. Escaped ones and those in a quoted title don't count. */
+function linkEnd(text: string, start: number) {
+  let depth = 1, quote = "";
+  for (let i = start; i < text.length; i++) {
+    const ch = text[i];
+    if (ch === "\\") i++;
+    else if (quote) {
+      if (ch === quote) quote = "";
+    } else if ((ch === '"' || ch === "'") && /\s/.test(text[i - 1])) quote = ch;
+    else if (ch === "(") depth++;
+    else if (ch === ")" && --depth === 0) return i;
+    else if (text.startsWith("](", i)) break; // Leave the next link to be read on its own.
+  }
+  return -1;
+}
+
 /** Read up to the next ] once, even for a run of opening brackets. */
 function labels(text: string) {
   let out = "", from = 0;
   const link = /!?\[([^\]]*)(\]\()?/g;
   for (let m; (m = link.exec(text)); ) {
     if (!m[2]) continue;
-    const end = text.indexOf(")", link.lastIndex);
-    if (end < 0) break; // No later destination can close either.
+    const end = linkEnd(text, link.lastIndex);
+    if (end < 0) continue;
     out += text.slice(from, m.index) + m[1];
     from = link.lastIndex = end + 1;
   }
