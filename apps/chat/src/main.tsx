@@ -1716,7 +1716,7 @@ function Answered({ parts, whole, doing, model, live, onAgain, children }: { /**
       <Who said="Answer" />
       {groups.map((group, i) => {
         const [first] = group;
-        if (first!.type === "text") return <p key={i}>{first!.text}</p>;
+        if (first!.type === "text") return live ? <Growing key={i} text={first!.text} /> : <p key={i}>{first!.text}</p>;
         const steps = group as Step[];
         const count = steps.filter((s) => !saidNo(s)).length;
         const lines = steps.map((s, j) => <Did key={j} step={s} whole={whole && (async () => stepOf(await whole(), parts.filter((p) => p.type === "step").indexOf(s)))} />);
@@ -1731,6 +1731,9 @@ function Answered({ parts, whole, doing, model, live, onAgain, children }: { /**
     </li>
   );
 }
+
+/** Words still being written, each line a block: a browser lays out only the last one as more come, however long the answer is, and what is selected in the others stays so. */
+const Growing = ({ text }: { text: string }) => <p>{text.split(/(?<=\n)/).map((line, i) => <span key={i}>{line}</span>)}</p>;
 
 /** The answer being written, drawn by itself at each word. */
 function Writing({ now }: { now: Streamed }) {
