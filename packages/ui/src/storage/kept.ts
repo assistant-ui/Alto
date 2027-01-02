@@ -3,13 +3,15 @@
 //
 // It is in the app's own storage (its origin's localStorage), so it comes back when Alto puts a background tab to sleep and
 // later wakes it, or the page reloads. Each is kept a moment after the last change (and at once as the page goes away),
-// until the app drops it. One left behind (its page never opened again) goes after KEEP_DAYS.
+// until the app drops it. One left behind goes: a setting after KEEP_DAYS in which nobody read it, what is a person's alone
+// KEEP_DAYS after it was written.
 import { onPageAway } from "./on-page-away";
 import { KEPT, NOBODY, OWN } from "./kept-names";
 import { heldFrom, signedOutSince } from "./signed-out";
 
 const WAIT_MS = 300;
 const KEEP_DAYS = 30;
+const DAY_MS = 86_400_000;
 
 /** One change of what is kept: `was` with this page's earlier changes in it, `there` as storage has it. */
 type Change = (was: unknown, there: unknown) => unknown;
@@ -39,7 +41,17 @@ const waits = (own: { timer?: unknown; refused?: true }) => own.timer !== undefi
 function read(key: string): unknown {
   try {
     const raw = localStorage.getItem(KEPT + key);
-    return raw ? (JSON.parse(raw) as { value: unknown }).value : undefined;
+    if (!raw) return undefined;
+    const { value, at } = JSON.parse(raw) as { value: unknown; at: number };
+    // A setting in use stays: its time is put on once a day. Not that of a person's own, which a sign-out erases by.
+    if (!key.startsWith(OWN) && Date.now() - at > DAY_MS) {
+      try {
+        localStorage.setItem(KEPT + key, JSON.stringify({ value, at: Date.now() }));
+      } catch {
+        // No room: it is read all the same.
+      }
+    }
+    return value;
   } catch {
     return undefined;
   }
@@ -189,7 +201,7 @@ if (typeof window !== "undefined") {
     if ((e as PageTransitionEvent).persisted) for (const key of [...here.keys()]) gone(key);
   });
   try {
-    const old = Date.now() - KEEP_DAYS * 86_400_000;
+    const old = Date.now() - KEEP_DAYS * DAY_MS;
     for (let i = localStorage.length - 1; i >= 0; i--) {
       const key = localStorage.key(i);
       if (!key?.startsWith(KEPT)) continue;
