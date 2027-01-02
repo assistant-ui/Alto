@@ -181,7 +181,14 @@ export function endsOf(line: LineItem, byId: ById): { a: Pt; b: Pt; flat: boolea
 /** Where a line is, as its ends are now: what is kept of it, for when what it is joined to is gone. */
 export const lineBox = (line: LineItem, byId: ById) => {
   const { a, b } = endsOf(line, byId);
-  return { x: R(a.x), y: R(a.y), w: R(b.x - a.x), h: R(b.y - a.y) };
+  // Rounding the start and length independently can move a free end by a hundredth.
+  if (line.from && !line.to) {
+    const x = R(a.x);
+    const y = R(a.y);
+    return { x, y, w: R(R(b.x) - x), h: R(R(b.y) - y) };
+  }
+  const start = line.to && !line.from ? a : { x: R(a.x), y: R(a.y) };
+  return { ...start, w: R(b.x - a.x), h: R(b.y - a.y) };
 };
 
 /** A line's path from `a` to `b`, and the way it points as it arrives at each end. `flat`: an elbow or a curve leaves sideways. */

@@ -4,7 +4,7 @@
 
 import { markOf } from "alto-ui/as-seen";
 import { lay, layAgain } from "alto-ui/lay";
-import { lineBox, type ById } from "./geometry";
+import { R, lineBox, type ById } from "./geometry";
 
 /** The inks: a line, a pen, words. `ink` is the page's own, dark on a light board and light on a dark one. */
 export const COLORS = ["ink", "gray", "red", "orange", "yellow", "green", "teal", "blue", "purple", "pink"] as const;
@@ -45,7 +45,7 @@ export type TextItem = Base & Words & { kind: "text" };
 export type PenItem = Base & { kind: "pen"; points: number[]; color: Color; sw: number; hl: boolean };
 /**
  * A line from (x, y) to (x + w, y + h), so `w` and `h` may be less than nothing. `from`, `to`: the item an end is
- * joined to, which it then follows; its x, y, w, h are where it was when last moved by a person.
+ * joined to, which it then follows. The box keeps the position of any free end as the joined end moves.
  */
 export type LineItem = Base & { kind: "line"; from?: string; to?: string; route: Route; start: Head; end: Head; color: Color; sw: number; dash: Dash };
 /** A picture: `image` names its data, kept beside the board (the `image` command, and the file's `image` method). */
@@ -302,13 +302,20 @@ export type Observations = Record<string, Seen>;
 const box = ["x", "y", "w", "h", "rot"] as const;
 const geometry = [...box, "points", "from", "to"];
 
-/** Fields the page sets by itself, which are no change of a person's: the height of a note or a text goes by its words, and where a line is by what it is joined to. */
+/** The page fits word heights and joined lines' boxes. A joined line still keeps any free end. */
 const fittedFields = (item: Seen): string[] => (item.kind === "note" || item.kind === "text" ? ["h"] : item.kind === "line" && (item.from || item.to) ? ["x", "y", "w", "h"] : []);
+
+/** Compare the ends together, including when two people let go of the same joined end. */
+function freeEnds(item: Seen) {
+  if (item.kind !== "line") return;
+  const { from, to, x, y, w, h } = item as LineItem;
+  return JSON.stringify([from || [x, y], to || [R(x + w), R(y + h)]]);
+}
 
 /** Whether this field, and the others of its place and size that the page changed with it, still have the values it saw. */
 export function unchanged(now: Seen, seen: Seen, key: string): boolean {
   const changed = (field: string) => conflicts(now[field], seen[field]);
-  return geometry.includes(key) ? !geometry.some(changed) : !changed(key);
+  return geometry.includes(key) ? !geometry.some(changed) && !conflicts(freeEnds(now), seen.free) : !changed(key);
 }
 
 /** What a change depends on: the fields it makes another. Words have their own base for merging, and the height of a note or a text, which its words change too, goes with its width. */
@@ -316,20 +323,30 @@ export function seenFields(now: Seen, patch: Seen): Seen {
   const keys = new Set(Object.keys(patch));
   keys.delete("id");
   keys.delete("text");
+  let free;
   if (geometry.some((key) => keys.has(key))) {
-    if (now.kind === "line") keys.add("from").add("to");
+    if (now.kind === "line") {
+      keys.add("from").add("to");
+      if (now.from || now.to) free = freeEnds(now);
+    }
     if (keys.has("w") || now.kind === "line") for (const key of fittedFields(now)) keys.delete(key);
   }
-  return Object.fromEntries([...keys].map((key) => [key, valueOf(now[key])]));
+  const seen = Object.fromEntries([...keys].map((key) => [key, valueOf(now[key])]));
+  if (free) seen.free = free;
+  return seen;
 }
 
 /** A remove checks every field except those the page fits itself. */
-export const itemMark = (item: Item, but = fittedFields(item)) => markOf([item.kind, ...fieldsOf(item.kind).filter((key) => !but.includes(key)).map((key) => (item as Seen)[key])]);
+export const itemMark = (item: Item, but = fittedFields(item), free = true) => {
+  const values = fieldsOf(item.kind).filter((key) => !but.includes(key)).map((key) => (item as Seen)[key]);
+  if (free && but.length && item.kind === "line" && !(item.from && item.to)) values.push(freeEnds(item));
+  return markOf([item.kind, ...values]);
+};
 
 function stays(item: Item, saw?: Record<string, string>, marks?: Record<string, string>) {
   return ("text" in item && typeof saw?.[item.id] === "string" && item.text !== saw[item.id]) ||
-    // A page opened on January 1, 2027 marks the fitted height too. Its second look can go on January 3, when none of its removes can still come.
-    (typeof marks?.[item.id] === "string" && conflicts(itemMark(item), marks[item.id]) && conflicts(itemMark(item, []), marks[item.id]));
+    // A page opened on January 1, 2027 marks the fitted fields too, or not a line's free end. The two further looks can go on January 3, when hardly one is still open.
+    (typeof marks?.[item.id] === "string" && [itemMark(item), itemMark(item, []), itemMark(item, fittedFields(item), false)].every((mark) => conflicts(mark, marks[item.id])));
 }
 
 /** What the board can still take of a checked settings patch. */
@@ -382,7 +399,7 @@ export function changeItems(state: State, patches: Patch[], was: Record<string, 
     const saw = seen?.[item.id];
     if (saw) {
       const changed = (key: string) => conflicts(to[key], saw[key], keys.has(key) ? from[key] ?? null : undefined);
-      const moved = geometry.some(changed);
+      const moved = geometry.some(changed) || conflicts(freeEnds(item), saw.free, freeEnds(next));
       const refit = keys.has("text") ? fittedFields(item) : [];
       let skipped = false;
       for (const key of keys) {
