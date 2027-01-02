@@ -2,6 +2,7 @@
 // mentions, marked in its words (markMentions). Which names those are, the host reads (shared/mentions.ts).
 import { findByName, nameMatch } from "alto-ui/find";
 import { commitFirst, composing, escapes } from "alto-ui/keys";
+import { UNSPACED } from "alto-ui/name-start";
 import { Avatar, Icon } from "alto-ui/kit";
 import { UserGroupIcon } from "@hugeicons/core-free-icons";
 import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type RefObject } from "react";
@@ -16,7 +17,7 @@ export type Mentionable = { id: string; name: string; image?: string; agent?: bo
 /** Spaces as a mark nameMatch doesn't trim, so "@Ann " still asks for a name that goes on after "Ann", and the list closes when none does. */
 const unspaced = (s: string) => s.replace(/\s+/g, "_");
 /** What is typed of a name right before the caret, from its "@" on. */
-const TYPED = /(?:^|[\s(])@([^\n@]{0,40})$/;
+const TYPED = new RegExp(`(?:^|[\\s(${UNSPACED}]\\p{M}*)@([^\\n@]{0,40})$`, "u");
 const SHOWN = 6;
 
 /** The picker of the text box `box`: its list, to be drawn beside it, what the box takes (`props`), and its keys, which answer whether they took one. */

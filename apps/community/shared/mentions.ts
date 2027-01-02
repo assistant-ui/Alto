@@ -1,6 +1,7 @@
 // Who a message mentions: "@" and a member's whole name as the members show it, in any case, or @everyone, outside code.
 // The host reads them from the words, so a person who types a name, one who picks it and an agent mention alike.
 import { keptForm, nameKey } from "../../../packages/protocol/src/file-names";
+import { UNSPACED } from "alto-ui/name-start";
 import type { Mention } from "./community";
 
 /** Who a mention of everyone names. */
@@ -9,10 +10,11 @@ export const EVERYONE = "*";
 export const EVERYONE_NAME = "everyone";
 
 /**
- * Where a mention's "@" may be, for a regular expression with the flag u: not after a letter, digit, "_" or "@", nor in a web
- * address, after its "://" or its domain and "/" (x.com/@Ann). A closing bracket ends the address: "(x.com/a)@Ann".
+ * Where a mention's "@" may be, for a regular expression with the flag u: not after a letter, digit, "_" or "@" (the
+ * letters of UNSPACED may, as in "请看@王伟"), nor in a web address, after its "://" or its domain and "/" (x.com/@Ann).
+ * A closing bracket ends the address: "(x.com/a)@Ann".
  */
-export const MENTION_START = "(?<![\\p{L}\\p{N}_@]|(?::/|[\\p{L}\\p{N}]\\.[a-z]{2,}(?::\\d+)?)/[^\\s<>，、。（\\p{Pe}]*)";
+export const MENTION_START = `(?<!(?![${UNSPACED}])[\\p{L}\\p{N}_@]|(?::/|[\\p{L}\\p{N}]\\.[a-z]{2,}(?::\\d+)?)/[^\\s<>，、。（\\p{Pe}]*)`;
 const STARTS = new RegExp(`${MENTION_START}@`, "gu");
 
 /**

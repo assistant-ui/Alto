@@ -6,6 +6,7 @@ import { DashboardSquare01Icon, Message01Icon } from "@hugeicons/core-free-icons
 import { Fragment, isValidElement, useEffect, useId, useLayoutEffect, useReducer, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
 import { fileIcon } from "../files/file-icon";
 import { commitFirst, composing, escapes } from "../input/keys";
+import { mayStart } from "../text/name-start";
 import { Icon, type AnyIcon } from "./icons";
 import { ScrollFade } from "./scroll-fade";
 import type { Edit } from "./tag-field";
@@ -111,9 +112,6 @@ export function Float({ show, children }: { show: boolean; children: () => React
 
 /** A `textarea`, or a `TagField`. */
 type Field = HTMLElement & Pick<HTMLTextAreaElement, "value" | "selectionStart" | "setSelectionRange">;
-
-/** Whether an "@" after `before` starts a name: at the start, after a space, and after a letter of a language written without them (Chinese, Japanese, Thai, Lao, Khmer, Burmese), never within a word as in an email address. */
-const mayStart = (before: string) => /(?:^|[\s\p{scx=Han}\p{scx=Hira}\p{scx=Kana}\p{scx=Thai}\p{scx=Laoo}\p{scx=Khmr}\p{scx=Mymr}]\p{M}*)$/u.test(before);
 
 /**
  * The "@" of a text field whose `words` the app keeps: one typed where a name may start opens the menu, and so does

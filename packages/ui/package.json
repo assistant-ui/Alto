@@ -83,6 +83,7 @@
     "./hover-preview": "./src/controls/hover-preview.tsx",
     "./keys": "./src/input/keys.ts",
     "./named": "./src/text/named.ts",
+    "./name-start": "./src/text/name-start.ts",
     "./new-file": "./src/files/new-file.ts",
     "./textarea-focus": "./src/input/textarea-focus.ts",
     "./moved-caret": "./src/input/moved-caret.ts",
