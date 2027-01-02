@@ -265,14 +265,15 @@ supplied for that run. The examples use no AI.
 
 Each person has one Shortcuts library in Home. Owners and editors can change shortcuts. Viewers can
 run and export them. Statewire shows changes across tabs, and edits to different fields combine.
-What you type in a step is saved there while someone else adds, moves, changes or removes other steps.
+Shortcuts can save what you type in a step while someone else adds, moves, changes or removes other steps.
 If another editor changes what's in a step's row, its open add menu, options menu or choice list
 closes. Check the step and reopen the menu to continue.
 
 The note, the title and the text in steps save when you pause typing or leave the field. **Run** and
-**Export shortcut** use the words in the editor immediately. Shortcuts counts identical steps in order.
-If you edit the second of two identical steps, your words go into the second one even if the steps move.
-If the number of identical steps changes or someone else edits the same field, your unsaved words stay in the tab.
+**Export shortcut** use the words in the editor immediately. If you edit the second of two identical
+steps while someone changes a third, your words still go into the second step. Your unsaved words
+stay in the tab if the number of matching steps changes or someone else edits the same field.
+The same applies when a move leaves it unclear which of several identical steps you edited.
 If your edit would make a step identical to another one you saw when you started typing, the whole list
 of steps must still match the original or already match your edit. Run or export unsaved changes before
 choosing **Use saved version** to discard them and see the other edit.

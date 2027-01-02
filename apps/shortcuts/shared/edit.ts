@@ -28,10 +28,26 @@ export function change(s: Shortcut, values: Partial<Omit<Shortcut, "id">>): Edit
   return { kind: "change", id: s.id, before: pick(s), after: pick(values) };
 }
 
-/**
- * What a change writes in the shortcut as it is now. Typing changes one step where it stood: that one alone is written,
- * wherever it stands once others added, moved, changed or removed other steps. Count identical steps in order.
- */
+/** Which step of `was` each one of `now` is, by what they say. Undefined for a new one, and where it could be either of two alike. */
+export function origins(was: Step[], now: Step[]): (number | undefined)[] {
+  const more = now.length - was.length;
+  const least = Math.min(was.length, now.length);
+  let top = 0;
+  while (top < least && same(was[top], now[top])) top++;
+  let end = 0;
+  while (end < least && same(was.at(-1 - end), now.at(-1 - end))) end++;
+  // At most one changed where it stands, as by typing.
+  if (!more && top + end >= least - 1) return now.map((step, i) => (step.kind === was[i]!.kind ? i : undefined));
+  // Only added or only removed. Steps counted both from the top and from the end are alike: any of them may be the new or the removed one.
+  if (top + end >= least) return now.map((_, i) => (i < least - end ? i : i >= now.length - least + top ? i - more : undefined));
+  const only = (steps: Step[], step: Step) => {
+    const at = steps.flatMap((other, i) => (same(other, step) ? i : []));
+    return at.length === 1 ? at[0] : undefined;
+  };
+  return now.map((step) => (only(now, step) === undefined ? undefined : only(was, step)));
+}
+
+/** Write a single edited step over other changes only when we can still identify its row. */
 function written(s: Shortcut, { before, after }: Extract<Edit, { kind: "change" }>): typeof after {
   const [was, typed] = [before.steps, after.steps];
   if (!was || !typed || same(s.steps, was)) return after;
@@ -40,13 +56,15 @@ function written(s: Shortcut, { before, after }: Extract<Edit, { kind: "change" 
   const places = (steps: Step[], step: Step) => steps.flatMap((other, at) => (same(other, step) ? at : []));
   // If the new words were already there, a retry can look just like a deletion. Require an exact match.
   if (places(was, typed[i]!).length) return after;
-  const original = places(was, was[i]!);
   const to = places(s.steps, typed[i]!);
-  // On a retry, count the new words in place of the old ones only at the occurrence we edited.
+  // Undo a possible retry before matching rows, then check that the words are in the matched row.
   if (to.length > 1) return after;
-  const current = places(to.length ? s.steps.with(to[0]!, was[i]!) : s.steps, was[i]!);
-  if (current.length !== original.length) return after;
-  const at = current[original.indexOf(i)]!;
+  const current = to.length ? s.steps.with(to[0]!, was[i]!) : s.steps;
+  const alike = places(current, was[i]!);
+  if (alike.length !== places(was, was[i]!).length) return after;
+  // The only one that says this is the one, wherever it went.
+  const at = alike.length === 1 ? alike[0]! : origins(was, current).indexOf(i);
+  if (at < 0) return after;
   if (to.length) return to[0] === at ? { ...after, steps: s.steps } : after;
   return { ...after, steps: s.steps.with(at, typed[i]!) };
 }

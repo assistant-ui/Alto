@@ -9,7 +9,7 @@ import {
 } from "@hugeicons/core-free-icons";
 import { Confirm, Icon, IconButton, Item, Line, Menu, type Toast } from "alto-ui/kit";
 import { useRef, useState } from "react";
-import { same } from "../shared/edit";
+import { origins } from "../shared/edit";
 import { MAX_STEPS, type Step } from "../shared/model";
 import { actions, groups, type DragAction } from "./actions";
 import { Choice, Field, Parameter, type Editor } from "./parameters";
@@ -48,25 +48,6 @@ function Insert({ index, add, last, drop }: { index: number; add?: (step: Step, 
       )}
     </div>
   );
-}
-
-/** Which step of `was` each one of `now` is, by what they say. Undefined for a new one, and where it could be either of two alike. */
-function origins(was: Step[], now: Step[]): (number | undefined)[] {
-  const more = now.length - was.length;
-  const least = Math.min(was.length, now.length);
-  let top = 0;
-  while (top < least && same(was[top], now[top])) top++;
-  let end = 0;
-  while (end < least && same(was.at(-1 - end), now.at(-1 - end))) end++;
-  // At most one changed where it stands, as by typing.
-  if (!more && top + end >= least - 1) return now.map((step, i) => (step.kind === was[i]!.kind ? i : undefined));
-  // Only added or only removed. Steps counted both from the top and from the end are alike: any of them may be the new or the removed one.
-  if (top + end >= least) return now.map((_, i) => (i < least - end ? i : i >= now.length - least + top ? i - more : undefined));
-  const only = (steps: Step[], step: Step) => {
-    const at = steps.flatMap((other, i) => (same(other, step) ? i : []));
-    return at.length === 1 ? at[0] : undefined;
-  };
-  return now.map((step) => (only(now, step) === undefined ? undefined : only(was, step)));
 }
 
 /**
