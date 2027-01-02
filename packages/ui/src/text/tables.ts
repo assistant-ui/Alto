@@ -121,8 +121,9 @@ function laidLines(was: string[], mine: string[], now: string[], wrote: (side: 0
 export const laidTables = (was: Table, mine: Table, now: Table): Table => laid(was, mine, now).table;
 /**
  * The table `mine`, changed from `was`, without what can't stand beside `now`, for an Undo, which leaves what somebody else
- * has changed since: a cell in which both changed the same words says what it did in `was`, a row or column they wrote in stays,
- * and one they moved or took out is as they have it.
+ * has changed since: a cell in which both changed the same words says what it did in `was`, and a row or column they wrote in
+ * stays. One they moved is where `mine` has it, and one they took out is still in it, as in `was`: laid over `now`
+ * (laidTables), it is then as they have it.
  */
 export const tableBeside = (was: Table, mine: Table, now: Table): Table => laid(was, mine, now).apart;
 function laid(was: Table, mine: Table, now: Table): { table: Table; apart: Table } {
