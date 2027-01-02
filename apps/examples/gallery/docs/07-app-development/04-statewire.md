@@ -12,7 +12,7 @@ Use a copy of the [Arrivals project](03-live-files.md#create-the-project) with i
 
 Already shipped the first version? Keep its app identity and `Counter` class. Add to the existing database schema and support requests from older pages while they’re still open. For example, handle `/count` before sending other requests to Statewire. Make sure both paths update the same live total.
 
-In the new project folder, install the dependencies. Use Statewire 0.38 with this version of the Alto SDK.
+In the new project folder, install the dependencies:
 
 ```sh
 npm install react@19 react-dom@19 statewire@0.39.4 @assistant-ui/tap@0.9.29
