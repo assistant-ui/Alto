@@ -88,7 +88,7 @@ const ACCOUNTING: [RegExp, string][] = [
   [new RegExp(String.raw`^-\s+(${BEHIND})$`), "0 $1"],
   [new RegExp(String.raw`^(${BEFORE}?)\s*${BRACKETED}$`), "-$1$2"],
   [new RegExp(String.raw`^${BRACKETED}\s*(${BEHIND})$`), "-$1 $2"],
-  [new RegExp(String.raw`^-\s+(\d.*${BEHIND})$`), "-$1"],
+  [new RegExp(String.raw`^-\s+(${BEFORE}.*|\d.*${BEHIND})$`), "-$1"],
   [new RegExp(String.raw`^(-?${SYMBOL})\s+`), "$1"],
 ];
 /** A number in an accounting format as Sheets spells it: " $ (1,234.50) " is -$1,234.50, " $ 5.00 " is $5.00, " $ -   " is $0, " -   € " is 0 €. Undefined for other text. */
