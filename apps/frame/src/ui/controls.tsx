@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent, type Rea
 import { Icon, type IconName } from "./icons";
 import { commitFirst, composing, escapes, radioKeys } from "alto-ui/keys";
 import { Select } from "alto-ui";
-import { typedNumber } from "alto-ui/typed-number";
+import { fieldNumber } from "alto-ui/typed-number";
 
 /**
  * Ends typing in a field (a property's, a layer's name): blurred, its onBlur commits what was typed. For what comes while
@@ -109,7 +109,7 @@ export function NumberField({
   const clamp = (v: number) => Math.min(max ?? Infinity, Math.max(min ?? -Infinity, v));
   const readDraft = () => {
     if (draft === null || draft === shown.current) return;
-    const parsed = Number.parseFloat(typedNumber(draft));
+    const parsed = fieldNumber(draft);
     if (Number.isFinite(parsed) && parsed !== value) return clamp(parsed);
   };
   const commitDraft = () => {
