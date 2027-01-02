@@ -130,7 +130,7 @@
     opacity: 0;
   }
 }
-/* Its handle, and the note in hand, over the others. */
+/* Its handle, and the note in hand, over the others. The document says that there is one (moves.ts). */
 .note .handle {
   cursor: grab;
   touch-action: none;
@@ -139,10 +139,10 @@
   z-index: 1;
   box-shadow: var(--shadow-menu);
 }
-:root:has(.note[data-held]) * {
+:root[data-held] * {
   cursor: grabbing;
 }
-:root:has(.note[data-held]) .tip {
+:root[data-held] .tip {
   visibility: hidden;
 }
 /* Under the wallpapers, a picture of one's own, a hairline over it. */

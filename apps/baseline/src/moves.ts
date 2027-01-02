@@ -1,6 +1,6 @@
 // Moving a note about the wall by its handle: with the pointer, or with the arrow keys. The others make room as it goes,
 // and the file hears of it once, where it is let go. Escape puts it back.
-import { useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
+import { useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
 import { flushSync } from "react-dom";
 import { sawMove, type Moved, type SawMove } from "alto-ui/as-seen";
 import { above, place } from "../shared/order";
@@ -18,6 +18,13 @@ export function useMoves(notes: { id: number }[], current: () => (Moved & { id: 
   const shown = (held ? place(notes, held.id, held.under) : notes).map((note) => note.id).reverse();
   const latest = useRef({ shown, onMove });
   latest.current = { shown, onMove };
+  const holds = !!held;
+  // Said on the document, whose cursor it changes everywhere. A :has() there has Chrome style the whole wall again for each element that comes or goes.
+  useLayoutEffect(() => {
+    if (!holds) return;
+    document.documentElement.dataset.held = "";
+    return () => void delete document.documentElement.dataset.held;
+  }, [holds]);
 
   const cards = () => [...wall.current!.children] as HTMLElement[];
   /** Draws the wall anew, and glides each card there from where it was. `but`: the one in hand. */
