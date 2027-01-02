@@ -44,7 +44,7 @@ import { beganBy, marked, MAX_TITLE, sawTurn, withoutWriter, type Attached, type
 import type { Commands } from "../backend/src/host";
 import type { Place } from "./pick";
 import { markOf } from "alto-ui/as-seen";
-import { agents, askRefusedAgain, failed, useAgents, useHead, useHosts, useRemote, useRefused, type Host, type Remote } from "./agents";
+import { agents, askRefusedAgain, failed, threadWait, useAgents, useHead, useHosts, useRemote, useRefused, type Host, type Remote } from "./agents";
 import { answer, CHANGES, inFileName, isCut, isSomething, workedInFiles, type InFile, type Progress } from "./assistant";
 import { SAID_NO, type FrontOffer } from "../../../packages/sdk/src/experimental-assistant.ts";
 import { ACCEPT, attach } from "alto-ui/attach";
@@ -1333,11 +1333,20 @@ function List({ old, chats, loading, open, hosts, watched, onWatch, onHide, runn
   );
   const add = onNew && <IconButton icon={PencilEdit02Icon} label="New conversation" onClick={() => (onNew(), closeSheet())} />;
   /** One on a computer: what it does now where that matters, else where it is. */
-  const far = (id: string, { host, thread }: Remote) => (
-    <SidebarItem key={id} selected={watched?.host === host.id && watched.thread === thread.id} note={thread.status === "running" ? <Working /> : needsYou(thread) ? "Needs you" : host.name} onClick={() => (onWatch(host.id, thread.id), closeSheet())} end={thread.status === "ended" && onHide && <Menu label={thread.title || "Conversation"} align="end" width={200} trigger={<IconButton icon={MoreHorizontalIcon} label="More" />}><Item icon={Delete02Icon} onSelect={() => onHide(host, thread.id)}>Remove from Chat</Item></Menu>}>
-      {thread.title || "Conversation"}
-    </SidebarItem>
-  );
+  const far = (id: string, { host, thread }: Remote) => {
+    const wait = threadWait(host, thread);
+    return (
+      <SidebarItem
+        key={id}
+        selected={watched?.host === host.id && watched.thread === thread.id}
+        note={wait ? <span className="chat-agent-wait">{wait}</span> : thread.status === "running" ? <Working /> : needsYou(thread) ? "Needs you" : host.name}
+        onClick={() => (onWatch(host.id, thread.id), closeSheet())}
+        end={thread.status === "ended" && onHide && <Menu label={thread.title || "Conversation"} align="end" width={200} trigger={<IconButton icon={MoreHorizontalIcon} label="More" />}><Item icon={Delete02Icon} onSelect={() => onHide(host, thread.id)}>Remove from Chat</Item></Menu>}
+      >
+        {thread.title || "Conversation"}
+      </SidebarItem>
+    );
+  };
   const row = (c: Head) => away.has(c.id) ? far(c.id, away.get(c.id)!) : (
     <SidebarItem
       key={c.id}
@@ -1435,10 +1444,11 @@ const needsYou = (thread: Remote["thread"]) => thread.status === "waiting" && !t
 /** Over an agent's conversation: its name, and where it is or that it waits for the person, as its row in the list, which a phone doesn't show beside it. */
 function FarBar({ host, thread }: { host: Host; thread: string }) {
   const head = useHead(host.id, thread);
+  const wait = head && threadWait(host, head);
   return (
     <>
       <span>{head?.title || host.name}</span>
-      {head?.title && <small className="chat-where">{needsYou(head) ? "Needs you" : host.name}</small>}
+      {head && (head.title || wait) && <small className="chat-where">{wait ?? (needsYou(head) ? "Needs you" : host.name)}</small>}
     </>
   );
 }

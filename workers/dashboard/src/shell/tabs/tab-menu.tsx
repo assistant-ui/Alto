@@ -13,7 +13,7 @@ import { OPEN_AGENT_SESSION } from "../shell-actions";
 import { Name } from "../../components/file-name";
 
 /** Where a session runs, under its name: "Claude Code on Mac mini". */
-const where = (s: AppAgentSession) => (s.provider && s.host ? `${s.provider} on ${s.host}` : undefined);
+const where = (s: AppAgentSession) => s.problem ?? (s.provider && s.host ? `${s.provider} on ${s.host}` : undefined);
 
 /** Opens session `id`'s page in Agents (Layout listens). */
 export const showAgent = (id: string) => window.dispatchEvent(new CustomEvent(OPEN_AGENT_SESSION, { detail: id }));
@@ -44,7 +44,7 @@ function AgentItems({ file, agents, name }: { file: TabFile; agents: FileAgents;
         {others.map((s) => {
           const again = readsAgain(s, shownName(file.app.name, file.app.bundleId));
           return (
-            <MenuItem key={s.id} media={<AgentDots />} description={[where(s), again].filter(Boolean).join(". ") || undefined} whole={!!again} onClick={() => run(addToSession(file, s.id, again), `Couldn't add ${s.name}`)}>
+            <MenuItem key={s.id} media={<AgentDots />} description={[where(s), again].filter(Boolean).join(". ") || undefined} whole={!!s.problem || !!again} onClick={() => run(addToSession(file, s.id, again), `Couldn't add ${s.name}`)}>
               <Name>{s.name}</Name>
             </MenuItem>
           );
@@ -68,7 +68,7 @@ function AgentItems({ file, agents, name }: { file: TabFile; agents: FileAgents;
           ))}
       </MenuSub>
       {attached.map((s) => (
-        <MenuItem key={s.id} media={<AgentDots />} description={where(s)} onClick={() => showAgent(s.id)}>
+        <MenuItem key={s.id} media={<AgentDots />} description={where(s)} whole={!!s.problem} onClick={() => showAgent(s.id)}>
           <Name>{s.name}</Name>
         </MenuItem>
       ))}
@@ -80,7 +80,7 @@ function AgentItems({ file, agents, name }: { file: TabFile; agents: FileAgents;
       {attached.length > 1 && (
         <MenuSub label="Remove agent" icon="remove-circle">
           {attached.map((s) => (
-            <MenuItem key={s.id} description={where(s)} onClick={() => run(removeFromSession(file, s.id), `Couldn't remove ${s.name}`)}>
+            <MenuItem key={s.id} description={where(s)} whole={!!s.problem} onClick={() => run(removeFromSession(file, s.id), `Couldn't remove ${s.name}`)}>
               <Name>{s.name}</Name>
             </MenuItem>
           ))}

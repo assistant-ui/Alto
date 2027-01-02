@@ -16,7 +16,7 @@ import type { Favorite } from "../shared/chat";
 import { useFoot } from "alto-ui/use-foot";
 import { flushSync } from "react-dom";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { agents, askRefusedAgain, failed, useAgents, useEnded, useRefused, useThread, type Agent, type Host, type Message, type Older, type Model, type Thread, type Watched as Now, type Refusal } from "./agents";
+import { agents, askRefusedAgain, failed, threadWait, useAgents, useEnded, useRefused, useThread, type Agent, type Host, type Message, type Older, type Model, type Thread, type Watched as Now, type Refusal } from "./agents";
 import { Picker, type Picked, type Place, type Provider } from "./pick";
 
 const size = (bytes: number) => (bytes < 1000 ? `${bytes} B` : bytes < 1_000_000 ? `${Math.round(bytes / 1000)} kB` : `${(bytes / 1_000_000).toFixed(1)} MB`);
@@ -320,6 +320,7 @@ export function Watched({ host, now, box: words, onProblem, ...elsewhere }: { ho
   if (!host.online && !data) return <div className="chat-scroll"><div className="chat-messages"><Notice tone="warning" title={`${host.name} is offline`}>Open Alto on that host to read its agents' conversations here.</Notice></div></div>;
   if (status === "loading" && now.silent) return <div className="chat-scroll"><div className="chat-messages"><Silent host={host} /></div></div>;
   if (data && data.messages.length > 0 && !data.tree) return <div className="chat-scroll"><div className="chat-messages"><Notice title={`Update Alto's program on ${host.name}`}>It is too old to show its agents' conversations here.</Notice></div></div>;
+  const wait = data && threadWait(host, data);
   if (undrawn) return <div className="chat-scroll"><div className="chat-messages"><Notice tone="problem" title="This conversation couldn't be shown">Reload the page to try again.</Notice></div></div>;
   return (
     <>
@@ -342,7 +343,8 @@ export function Watched({ host, now, box: words, onProblem, ...elsewhere }: { ho
                 </small>
               </li>
             ))}
-            {data.interrupting && <li role="status"><ShimmerText>Stopping</ShimmerText></li>}
+            {wait && <li><Notice title={wait} /></li>}
+            {data.interrupting && !wait && <li role="status"><ShimmerText>Stopping</ShimmerText></li>}
             {data.status === "ended" && <li><Notice title="This conversation has ended">{ended && status === "live" ? `Its agent on ${host.name} runs no more. Write below to have a new one go on here: it will remember everything it read in this conversation.` : `Its agent on ${host.name} runs no more, so nothing can be sent to it. Start a new conversation to go on.`}</Notice></li>}
             {status === "offline" && <li><Notice tone="warning" title={`Not connected to ${host.name}`}>This is what Chat read last. The rest comes by itself once the connection is back.</Notice></li>}
           </ol>

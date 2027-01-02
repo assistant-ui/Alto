@@ -28,7 +28,7 @@ export function StartSheetDialog({ sheet }: { sheet: StartSheet }) {
   // The last one was on another computer: none here.
   const [folder, setFolder] = useState(() => (lastPick().host === host.id ? (lastPick().folder ?? "") : ""));
   const [busy, setBusy] = useState(false);
-  const [waits, setWaits] = useState(false);
+  const [waits, setWaits] = useState<string>();
   const [error, setError] = useState<string>();
   /** Not confirmed here: the computer can ask instead. */
   const [unconfirmed, setUnconfirmed] = useState(false);
@@ -49,7 +49,7 @@ export function StartSheetDialog({ sheet }: { sheet: StartSheet }) {
     setError(undefined);
     setUnconfirmed(false);
     const at = goesOn ? "" : folder.trim();
-    sheet.start({ ...(at ? { folder: at } : {}), asksThere, waits: () => setWaits(true), gone: gone.current.signal }).then(
+    sheet.start({ ...(at ? { folder: at } : {}), asksThere, waits: setWaits, gone: gone.current.signal }).then(
       (thread) => {
         if (!goesOn) keepPick({ host: host.id, ...(at ? { folder: at } : {}) });
         answer(thread);
@@ -58,7 +58,7 @@ export function StartSheetDialog({ sheet }: { sheet: StartSheet }) {
         if (answered.current) return;
         setError(e instanceof Error ? e.message : String(e));
         setUnconfirmed(e instanceof NotConfirmed);
-        setWaits(false);
+        setWaits(undefined);
         setBusy(false);
       },
     );
@@ -93,7 +93,7 @@ export function StartSheetDialog({ sheet }: { sheet: StartSheet }) {
             <input type="text" className="w-full box-border" placeholder={newFolderIn(host)} autoComplete="off" spellCheck={false} value={folder} disabled={busy} onChange={(e) => setFolder(e.target.value)} />
           </label>
         )}
-        {busy && <p className={noticeLine} role="status">{waits ? `${host.name} asks too: say yes there.` : `Starting on ${host.name}…`}</p>}
+        {busy && <p className={noticeLine} role="status">{waits ?? `Starting on ${host.name}…`}</p>}
         {error && <p className={errorLine} role="alert">{error}</p>}
         <div className={dialogActions}>
           <button type="button" className="ghost" autoFocus onClick={() => answer(null)}>

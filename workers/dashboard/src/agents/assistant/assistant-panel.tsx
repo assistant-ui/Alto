@@ -133,7 +133,7 @@ function LetIn({ file, name, app, sessions }: { file: TabFile; name: string; app
       {picking && (
         <Menu label={`Let into ${name}`} anchor={trigger.current} align="end" width={sessions.some(again) ? 300 : undefined} onClose={() => setPicking(false)}>
           {sessions.map((s) => (
-            <MenuItem key={s.id} media={<AgentDots />} description={[s.provider && s.host && `${s.provider} on ${s.host}`, again(s)].filter(Boolean).join(". ") || undefined} whole={!!again(s)} onClick={() => add(s)}>
+            <MenuItem key={s.id} media={<AgentDots />} description={[s.problem ?? (s.provider && s.host && `${s.provider} on ${s.host}`), again(s)].filter(Boolean).join(". ") || undefined} whole={!!s.problem || !!again(s)} onClick={() => add(s)}>
               <Name>{s.name}</Name>
             </MenuItem>
           ))}

@@ -49,7 +49,7 @@ function Pin({ pin: { session, here }, file, app }: { pin: PinnedAgent; file: Ta
   const [busy, setBusy] = useState(false);
   /** A touch held on it: its timer, and whether it opened the menu (then the touch's click does nothing more). */
   const hold = useRef<{ timer?: ReturnType<typeof setTimeout>; opened?: boolean }>({});
-  const where = session.provider && session.host ? `${session.provider} on ${session.host}` : "";
+  const where = session.problem ?? (session.provider && session.host ? `${session.provider} on ${session.host}` : "");
   const openMenu = (e: MouseEvent<HTMLElement> | { currentTarget: HTMLElement }) => {
     const r = e.currentTarget.getBoundingClientRect();
     setMenu({ x: r.left, y: r.bottom + 6 });
@@ -103,7 +103,7 @@ function Pin({ pin: { session, here }, file, app }: { pin: PinnedAgent; file: Ta
       </button>
       {menu && (
         <Menu label={session.name} x={menu.x} y={menu.y} width={220} onClose={() => setMenu(null)}>
-          <MenuItem media={<AgentDots />} description={where || undefined} onClick={() => showAgent(session.id)}>
+          <MenuItem media={<AgentDots />} description={where || undefined} whole={!!session.problem} onClick={() => showAgent(session.id)}>
             Show {session.name}
           </MenuItem>
           {file && again && (

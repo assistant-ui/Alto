@@ -321,7 +321,7 @@ function AgentAttachDialog({ prompt }: { prompt: AgentAttachPrompt }) {
             {prompt.sessions.map((s) => (
               <label key={s.id}>
                 <input type="radio" name="agent-session" checked={s.id === picked} onChange={() => setPicked(s.id)} /> <Name>{s.name}</Name>
-                <span className="text-muted-foreground">{s.provider && s.host ? `${s.provider} on ${s.host}${s.state === "offline" ? ", offline" : ""}` : SESSION_STATE[s.state]}</span>
+                <span className="text-muted-foreground wrap-anywhere">{s.problem ?? (s.provider && s.host ? `${s.provider} on ${s.host}${s.state === "offline" ? ", offline" : ""}` : SESSION_STATE[s.state])}</span>
               </label>
             ))}
           </fieldset>

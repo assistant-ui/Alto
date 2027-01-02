@@ -107,6 +107,8 @@ All start options are optional. Keep `name` within 80 characters and `brief` wit
 
 `start` has no idempotency key. An `AgentSession` has `id`, `name`, `host`, `provider`, `startedHere` and `state`. Handle `starting`, `working`, `idle`, `offline`, `ended` and `error`. An offline host can still be working. Check again before starting a replacement.
 
+In `list()` and `watch()`, experimental `waits: true` means the agent needs the person on its host, even when its state is `error`. Sending a message or stopping the turn then returns `try-again`, and the message says what it waits for.
+
 The app and file that start a session can read its conversation and, if the host supports it, stop its turn. Those sessions have `conversation: true` in `list()`, also after a reload. It works for the person who started it, while the file is open in the session. No other app, file or person can. Interrupting needs the host online and this browser paired with it, or the one that started the session. So does sending.
 
 Each message has `role` (`user` for the person, `app` for yours, or `assistant`), `text` and optional `tools` with a name, arguments, text output and failure flag when available. They can hold private data from the person’s other files and their host, so don’t store them in a file others can open.

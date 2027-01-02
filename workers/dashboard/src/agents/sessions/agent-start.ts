@@ -35,6 +35,7 @@ import { movedFromOf, type InstalledApp } from "../../apps/records/model";
 import { authorLine } from "../../apps/catalog/publisher";
 import { type Account, isUnread, loadAccount, signOutUnderWay } from "../../account/session";
 import { CloudError } from "../../platform/cloud/request";
+import { agentProblem } from "./agent-status";
 import { attachInSession, attachPicked, endSession, listHosts, listSessions, onSessionsChanged, readerOf, readHosts, SessionError, startOnHost, type AgentbaseHostView, type SessionBrief, type HostSessionView } from "./session-client";
 import { findLiveWorkerLiveFile } from "../../files/livefile/records";
 import { liveFileTitle } from "../../files/livefile/names";
@@ -61,12 +62,18 @@ export interface AppAgentSession {
   why?: "limit" | "asks" | "stopped";
   /** Experimental. With "limit": when its agent's usage limit ends, ISO 8601. */
   until?: string;
+  /** Its agent waits for the person on its host. */
+  waits?: true;
+  /** Only in Alto's own menus. Removed by asApp. */
+  problem?: string;
 }
 
 /** Why a session's agent doesn't answer, as its host said last; nothing while the host is away, where that is only a guess. */
-const whyOf = (h: AgentbaseHostView, hs: HostSessionView): Pick<AppAgentSession, "why" | "until"> => {
+const whyOf = (h: AgentbaseHostView, hs: HostSessionView): Pick<AppAgentSession, "why" | "until" | "waits" | "problem"> => {
   if (!h.online || hs.state === "ended") return {};
-  if (hs.waits) return { why: "asks" };
+  if (hs.waits === true) return { why: "asks" };
+  const problem = agentProblem(h.name, hs);
+  if (problem) return { problem, ...(hs.waits && { waits: true as const }) };
   if (hs.waitsUntil !== undefined && hs.waitsUntil > Date.now()) return { why: "limit", until: new Date(hs.waitsUntil).toISOString() };
   return hs.state === "stopped" ? { why: "stopped" } : {};
 };
@@ -200,7 +207,7 @@ async function asOpened(app: InstalledApp, file: AgentsFile) {
 export const isFile = (f: SessionBrief["files"][number], file: AgentsFile) => !f.kind && f.lw === file.lw && (!file.app || file.app.includes(f.app));
 
 /** The app's id for the session, and its name only for the file that started it. */
-async function asApp(view: SessionBrief, s: AppAgentSession, file: AgentsFile): Promise<AppAgentSession> {
+async function asApp(view: SessionBrief, { problem: _, ...s }: AppAgentSession, file: AgentsFile): Promise<AppAgentSession> {
   const f = view.files.find((x) => isFile(x, file));
   const name = s.startedHere ? s.name : sessionLabel(view.at, s.provider, Intl.DateTimeFormat().resolvedOptions().timeZone);
   return { ...s, name, id: f?.own ? await sessionIdIn(f.app, view.id) : s.id };

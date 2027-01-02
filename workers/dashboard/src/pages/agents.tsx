@@ -89,6 +89,7 @@ import {
   type Where,
   readerOf,
 } from "../agents/sessions/session-client";
+import { agentProblem } from "../agents/sessions/agent-status";
 import { beginAgain, draftKey, dropCommand, nameRefused, refusalOf, refusedOpens, sayHello, isOver, lookAtCommands, sendCommand, type Sent } from "../agents/sessions/agent-commands";
 import { sawOf } from "../agents/sessions/agent-said";
 import { forgetKept, keepAgain, useKept } from "../platform/storage/use-kept";
@@ -121,7 +122,7 @@ const agentsNew = "agents-new flex flex-wrap gap-2 items-center mt-3 [&_input]:m
 
 const agentsStart = "agents-start flex flex-col gap-0 mt-2 mx-0 mb-4 [&_textarea]:py-2 [&_textarea]:px-2.5 [&_textarea]:border [&_textarea]:border-input-line [&_textarea]:rounded-sm [&_textarea]:bg-transparent [&_textarea]:text-inherit [&_textarea]:[font-family:inherit] [&_textarea]:text-[length:inherit] [&_textarea]:[font-weight:inherit] [&_textarea]:[font-style:inherit] [&_textarea]:leading-[inherit] [&_textarea]:resize-y [&_select]:py-1.5 [&_select]:px-2.5 [&_select]:border [&_select]:border-input-line [&_select]:rounded-sm [&_select]:bg-transparent [&_select]:text-inherit [&_select]:[font-family:inherit] [&_select]:text-[length:inherit] [&_select]:[font-weight:inherit] [&_select]:[font-style:inherit] [&_select]:leading-[inherit]";
 
-const agentsStatus = "agents-status flex items-center gap-2 mt-0.5 mx-0 mb-0 text-muted-foreground text-ui";
+const agentsStatus = "agents-status wrap-anywhere flex items-center gap-2 mt-0.5 mx-0 mb-0 text-muted-foreground text-ui";
 
 const agentsItemAction = "agents-item-action flex-none can-hover:opacity-0 can-hover:[.agents-item:is(:hover,_:focus-within)_&]:opacity-100 max-md:ml-auto";
 
@@ -158,8 +159,14 @@ const AGENT_STATE: Record<HostSessionView["state"], string> = { starting: "Start
 /** "3:40 PM", with its day when that isn't today. */
 const timeOf = (at: number) => (new Date(at).toDateString() === new Date().toDateString() ? new Date(at).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" }) : shortDayTime(at));
 /** A session's agent's state, as its host says it: a start nobody there has said yes to yet says so, and so does one at its usage limit. */
-const stateOn = (h: AgentbaseHostView, s: HostSessionView) =>
-  s.waits && h.online ? (h.hello?.asks === "terminal" ? `Waiting for your yes, ${h.hello.approvers?.length ? "in Alto on your Mac or " : ""}in a terminal on ${h.name}` : `Waiting for your yes in ${appOn(h.hello)} on ${h.name}`) : s.waitsUntil && s.waitsUntil > Date.now() && s.state !== "error" ? `Usage limit reached, waits until ${timeOf(s.waitsUntil)}` : AGENT_STATE[s.state];
+const stateOn = (h: AgentbaseHostView, s: HostSessionView) => {
+  const problem = agentProblem(h.name, s);
+  if (problem) return problem;
+  if (s.waits === true && h.online)
+    return h.hello?.asks === "terminal" ? `Waiting for your yes, ${h.hello.approvers?.length ? "in Alto on your Mac or " : ""}in a terminal on ${h.name}` : `Waiting for your yes in ${appOn(h.hello)} on ${h.name}`;
+  if (s.waitsUntil && s.waitsUntil > Date.now() && s.state !== "error" && s.state !== "ended") return `Usage limit reached, waits until ${timeOf(s.waitsUntil)}`;
+  return AGENT_STATE[s.state];
+};
 /** A host session's page: its agent's transcript (with the composer), or what is open in its session. */
 const SESSION_TABS = [
   { value: "transcript", label: "Transcript" },
@@ -530,7 +537,7 @@ function HostList() {
       {hosts && hosts.length > 0 && (
         <ul className={agentsList}>
           {hosts.map((h) => {
-            const running = h.sessions.filter((s) => s.state !== "ended" && s.state !== "error").length;
+            const running = h.sessions.filter((s) => s.state !== "ended" && (s.state !== "error" || !!s.waits)).length;
             return (
               <li key={h.id}>
                 <Link className={agentsRow} to={`/agents/hosts/${h.id}`}>
@@ -639,10 +646,10 @@ function HostPage({ id }: { id: string }) {
             <li key={hs.id}>
               <Link className={agentsRow} to={`/agents/${hs.id}`}>
                 <span className={agentsRowName}>{v ? <Name>{v.name}</Name> : UNNAMED}</span>
-                <span className={agentsRowMeta}>
+                <span className={hs.waits || hs.state === "error" ? `${agentsRowMeta} whitespace-normal! wrap-anywhere` : agentsRowMeta}>
                   {`${PROVIDER_NAMES[hs.provider] ?? hs.provider}: ${stateOn(h, hs)}`} · started {shortDayTime(v?.at ?? hs.at)}
                   {unread ? ` · ${UNREAD}` : ""}
-                  {hs.error ? ` · ${hs.error}` : ""}
+                  {hs.error && !hs.waits ? ` · ${hs.error}` : ""}
                 </span>
               </Link>
             </li>
@@ -1170,7 +1177,7 @@ function SessionPage({ id, where }: { id: string; where: Where }) {
         </div>
         {onHost && !ended ? (
           <p className={agentsStatus}>
-            <span className={onHost.session.state === "working" || onHost.session.state === "idle" ? `${agentsDot} on [&.agents-dot]:bg-[#22a06b]` : onHost.session.state === "error" ? `${agentsDotLook2} agents-dot-bad bg-destructive` : agentsDot} aria-hidden />
+            <span className={onHost.session.waits ? agentsDot : onHost.session.state === "working" || onHost.session.state === "idle" ? `${agentsDot} on [&.agents-dot]:bg-[#22a06b]` : onHost.session.state === "error" ? `${agentsDotLook2} agents-dot-bad bg-destructive` : agentsDot} aria-hidden />
             <span>
               {`${PROVIDER_NAMES[onHost.session.provider] ?? onHost.session.provider} on `}
               <Link className="agents-host-link text-inherit" to={`/agents/hosts/${onHost.host.id}`}>
@@ -1207,12 +1214,12 @@ function SessionPage({ id, where }: { id: string; where: Where }) {
             )}
           </p>
         )}
-        {onHost && !ended && onHost.session.waits && onHost.host.online && onHost.host.hello?.asks === "terminal" && (
+        {onHost && !ended && onHost.session.waits === true && onHost.host.online && onHost.host.hello?.asks === "terminal" && (
           <p className="mt-1 mb-0 text-muted-foreground text-[length:12px]">
             In a terminal there: <code className="font-mono">alto-agent-host starts</code>
           </p>
         )}
-        {onHost && !ended && onHost.session.waits && onHost.host.online && onHost.host.hello?.asksNew && (
+        {onHost && !ended && onHost.session.waits === true && onHost.host.online && onHost.host.hello?.asksNew && (
           <>
             <CodeToCompare id={id} host={onHost.host} />
             {isStartedHere(id) && <SetUpBrowser host={onHost.host} why={yesLetsWrite(onHost.host.hello, id) ? "A yes is for this agent alone, which this browser may then write to." : "A yes there is for this start alone."} />}
@@ -1230,7 +1237,7 @@ function SessionPage({ id, where }: { id: string; where: Where }) {
         <Tabs label="Session" items={SESSION_TABS} value={tab} onChange={setTab}>
           {tab === "transcript" ? (
         <section className={agentsBlock} aria-label="Transcript">
-          {onHost?.session.error && <p className={agentsError}>{onHost.session.error}</p>}
+          {onHost?.session.error && !onHost.session.waits && <p className={agentsError}>{onHost.session.error}</p>}
           <Suspense fallback={<p className={agentsEmpty}>Loading…</p>}>
             <AgentTranscript id={id} />
           </Suspense>
@@ -1484,9 +1491,10 @@ function SignedComposer({ on, host, session }: { on: { id: string; host: string 
     return () => clearInterval(t);
   }, [id]);
   const unlisted = code !== undefined && host.hello?.devices !== undefined && !host.hello.devices.includes(code.kid) && session.writer !== code.key;
-  const comes = unlisted && session.waits && yesLetsWrite(host.hello, id);
+  const comes = unlisted && session.waits === true && yesLetsWrite(host.hello, id);
   // until its code is known, this browser may be one that is not on the list
-  const canSend = code !== undefined && !unlisted;
+  const canSend = code !== undefined && !unlisted && session.state !== "ended";
+  const canMessage = canSend && session.state !== "error" && (!session.waits || session.waits === true);
   const run = async (f: () => Promise<unknown>) => {
     if (busy || !canSend) return false;
     setBusy(true);
@@ -1502,7 +1510,7 @@ function SignedComposer({ on, host, session }: { on: { id: string; host: string 
   const say = async (words: string) => run(async () => sendCommand(id, on.host, { event: "message", text: words, ...(session.ofConversations && session.conversation && { conversation: session.conversation }), ...(await sawOf(id)) }));
   const send = (e?: FormEvent) => {
     e?.preventDefault();
-    if (!text.trim() || !canSend || busy) return;
+    if (!text.trim() || !canMessage || busy) return;
     const taken = sending();
     void say(text.trim()).then((ok) => (ok ? taken() : undefined));
   };
@@ -1542,7 +1550,7 @@ function SignedComposer({ on, host, session }: { on: { id: string; host: string 
               <span className="min-w-0 truncate">{s.own.event === "message" && s.own.text}</span>
               <span className="flex-none text-muted-foreground">{fateOf(s)}</span>
               {s.answer?.state === "refused" && (
-                <button type="button" disabled={!canSend} className={`flex-none ${linkButton}`} onClick={() => void (s.own.event === "message" && say(s.own.text).then((ok) => ok && dropCommand(id, s.command).then(look)))}>
+                <button type="button" disabled={!canMessage} className={`flex-none ${linkButton}`} onClick={() => void (s.own.event === "message" && say(s.own.text).then((ok) => ok && dropCommand(id, s.command).then(look)))}>
                   Send again
                 </button>
               )}
@@ -1577,7 +1585,7 @@ function SignedComposer({ on, host, session }: { on: { id: string; host: string 
         }}
       />
       <div className={agentsNew}>
-        <Button icon="arrow-up-02" type="submit" disabled={busy || !canSend || !text.trim()}>
+        <Button icon="arrow-up-02" type="submit" disabled={busy || !canMessage || !text.trim()}>
           Send
         </Button>
       </div>

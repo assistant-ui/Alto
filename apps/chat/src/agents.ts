@@ -8,6 +8,7 @@
 // A transcript can hold words a stranger wrote (a web page the agent read, a file, a tool's output). So what is read here
 // is drawn from a closed set of elements (transcript.tsx): no HTML and no picture, and a link only opens by a press. And it stays in
 // this page: none of it goes to Chat's file or backend, into a model's prompt, a title, or what Alto shares as selected.
+import { agentWait, waitWords, type AgentWait } from "../../../packages/protocol/src/agent-wait";
 import type { ExperimentalHost, HostAgent } from "../../../packages/sdk/src/experimental-hosts";
 import type { MessageTree } from "@assistant-ui/trajectory/react/tree";
 import { change, keep, kept } from "alto-ui/kept";
@@ -29,6 +30,7 @@ export interface ThreadHead {
   status: Thread["status"];
   /** With "waiting": it waits at a usage limit, until then. Without: it waits for the person. */
   waitsUntil?: string;
+  waits?: AgentWait;
   /** When something last changed in it, ISO 8601; none where the computer doesn't say. */
   at?: string;
 }
@@ -41,6 +43,7 @@ export interface Thread {
   status: "idle" | "running" | "waiting" | "ended";
   /** With "waiting": it waits at a usage limit, until then. Without: it waits for the person. */
   waitsUntil?: string;
+  waits?: AgentWait;
   /** A stop was asked for, and the agent hasn't confirmed it yet. */
   interrupting?: true;
   /** What the person sent that the agent hasn't read yet, the oldest first: each leaves here in the step in which it stands among the messages. */
@@ -57,6 +60,13 @@ export interface Thread {
   /** Messages that aren't here but on the computer, each by the one they stand before. */
   older?: Older[];
 }
+/** Chat reads the host directly, so check its answer here too. */
+export function threadWait(host: Host, thread: ThreadHead): string | undefined {
+  if (thread.status === "ended") return;
+  const wait = agentWait(thread.waits);
+  if (wait) return waitWords(host.name, thread.harness === "codex" ? "Codex" : "Claude Code", wait);
+}
+
 export interface Older {
   /** The id of the message right after them. */
   before: string;

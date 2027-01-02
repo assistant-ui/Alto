@@ -17,6 +17,7 @@ import { startSheets as sheets } from "../../runtime/permissions/app-questions";
 import { shownName } from "../../../../../packages/protocol/src/shown-name";
 import { say } from "../../shell/panels/say";
 import { cantStart, ENDED_AT, isChoice, MESSAGE_MAX, WORDS_ID } from "../../../../cloud/agents/sessions/protocol";
+import { agentProblem } from "../sessions/agent-status";
 import { commandsNow, isOver, sendCommand, type Own, type Sent } from "../sessions/agent-commands";
 import { isConversation } from "../../../../cloud/agents/sessions/hidden";
 import { endedOn, endSession, getSession, hideConversation, knownHosts, listHosts, onSessionsChanged, resumeOnHost, SessionError, startOnHost, type AgentbaseHostView, type HostSessionView } from "../sessions/session-client";
@@ -53,7 +54,7 @@ export interface StartSheet extends Asker {
   /** It goes on in a conversation that ended: the name of the session that ended in it and where that worked, as Alto noted them, and when it ended, as the computer said it (ISO 8601). */
   goesOn?: { name: string; folder?: string; ended: string };
   /** Starts it in `folder`; `waits` is told while the computer asks its person too. Resolves with the conversation's id, or throws what went wrong. */
-  start(how: { folder?: string; asksThere?: boolean; waits: () => void; gone: AbortSignal }): Promise<string>;
+  start(how: { folder?: string; asksThere?: boolean; waits: (message?: string) => void; gone: AbortSignal }): Promise<string>;
   answer: (thread: string | null) => void;
 }
 export const currentStartSheet = sheets.current;
@@ -84,7 +85,7 @@ const NOT_PAIRED = (h: AgentbaseHostView) => new CallError("not-paired", notPair
 const START_MS = 15 * 60_000;
 const cancelled = () => new CallError("cancelled", "The person closed Alto's window.");
 /** The conversation of the session `id`, once its agent has one. "late": it has none after START_MS. */
-function threadOf(host: string, id: string, waits: () => void, gone: AbortSignal): Promise<string> {
+function threadOf(host: string, id: string, waits: (message?: string) => void, gone: AbortSignal): Promise<string> {
   if (gone.aborted) return Promise.reject(cancelled());
   return new Promise((resolve, reject) => {
     const end = (then: () => void) => {
@@ -98,9 +99,9 @@ function threadOf(host: string, id: string, waits: () => void, gone: AbortSignal
       const h = (await listHosts().catch(() => undefined))?.find((x) => x.id === host);
       const s = h?.sessions.find((x) => x.id === id);
       if (!h) return;
-      if (s?.conversation && s.state !== "error") return end(() => resolve(s.conversation!));
-      if (!s || s.state === "ended" || s.state === "error") return end(() => reject(new CallError("no-agent", s?.error ?? `${h.name} didn't start it.`)));
-      if (s.waits) waits();
+      if (s?.conversation && (s.state !== "error" || s.waits)) return end(() => resolve(s.conversation!));
+      if (!s || s.state === "ended" || (s.state === "error" && !s.waits)) return end(() => reject(new CallError("no-agent", s?.error ?? `${h.name} didn't start it.`)));
+      waits(s.waits === true ? `${h.name} asks too: say yes there.` : agentProblem(h.name, s));
     };
     const off = onSessionsChanged(() => void look());
     const late = setTimeout(() => end(() => reject(new CallError("late", "It didn't start in time."))), START_MS);
@@ -211,19 +212,21 @@ const APP_REFUSED = ["no-session", "forbidden", "no-access", "unsupported", "too
 export async function command(host: string, target: { thread: unknown } | { session: string; from: { app: string; lw: string }; beforeSign: () => Promise<void> }, what: Extract<Own, { event: "message" | "interrupt" }>, over: AbortSignal, went?: () => void): Promise<void> {
   const { kid, key } = await deviceCode();
   const sessionOf = (h: AgentbaseHostView): HostSessionView | undefined => h.sessions.find((x) =>
-    ("session" in target ? x.id === target.session : typeof target.thread === "string" && x.conversation === target.thread) && x.state !== "ended" && x.state !== "error");
+    ("session" in target ? x.id === target.session : typeof target.thread === "string" && x.conversation === target.thread) && x.state !== "ended" && !x.failed);
   const mayWrite = (h: AgentbaseHostView, s: HostSessionView) => !!h.hello?.devices?.includes(kid) || s.writer === key;
   // Chat needs `ids`. For the file that started an agent, the host says what that agent accepts.
   const ids = "thread" in target;
   // As this page knows it, with no request, where it can be; else as it is now, so that every no is of now.
   const fits = (h: AgentbaseHostView) => {
     const s = h.online && (!ids || h.hello?.ids) ? sessionOf(h) : undefined;
-    return !!s && mayWrite(h, s);
+    return !!s && mayWrite(h, s) && !agentProblem(h.name, s);
   };
   const h = knownHosts().find((one) => one.id === host && fits(one)) ?? (await writable(host, ids));
   const s = sessionOf(h);
   if (!s) throw new CallError("ended", "This conversation has ended.");
   if (!mayWrite(h, s)) throw NOT_PAIRED(h);
+  const problem = agentProblem(h.name, s);
+  if (problem) throw new CallError("try-again", problem);
   // Before it is signed: an agent that can't be told whose words they are never gets an app's.
   if ("session" in target && (what.event === "message" ? !s.ofApps : s.interrupts !== true)) {
     if (s.state === "starting" || Date.now() - (s.runsSince ?? s.at) < STARTS_MS) throw new CallError("try-again", "This agent is still starting. Try again in a moment.");
@@ -253,7 +256,7 @@ async function hide(host: string, thread: unknown, over: AbortSignal): Promise<v
   if (!isConversation(thread)) throw bad("thread is a conversation's id.");
   const h = (await listHosts()).find((x) => x.id === host);
   if (!h) throw new CallError("offline", "This host isn't connected to Alto any more.");
-  if (h.sessions.some((s) => s.conversation === thread && s.state !== "ended" && s.state !== "error")) throw new CallError("not-ended", "Its agent still runs. End it first, then remove it.");
+  if (h.sessions.some((s) => s.conversation === thread && s.state !== "ended" && (s.state !== "error" || !!s.waits))) throw new CallError("not-ended", "Its agent still runs. End it first, then remove it.");
   if (over.aborted) throw NO_ACCESS();
   const there = await hideConversation(h, thread);
   if (there === "too-soon") throw new CallError(there, `It was brought back on ${h.name} just now. Try again in two minutes.`);

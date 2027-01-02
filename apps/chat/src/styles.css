@@ -31,6 +31,23 @@
   margin-top: 2px;
 }
 
+/* A host's question and when it came need a line of their own under the title. */
+.sidebar-item > button:has(.chat-agent-wait) {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 2px;
+  height: auto;
+  padding-block: 6px;
+  text-align: start;
+}
+.sidebar-item > button:has(.chat-agent-wait) .sidebar-text {
+  flex: none;
+}
+.chat-agent-wait {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 /* Over the conversation: its name, in plain words as the kit's titles are, though a menu opens from it. */
 .chat-title {
   flex: 0 1 auto;

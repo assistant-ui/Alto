@@ -34,7 +34,7 @@
 // A host's session ends in Alto when the host says its agent ended.
 //
 // The socket carries JSON { t, … }. From the host: hello { version, platform, providers, folders, sessions, confirms?, devices?, added?, asksNew?, choices?, runs?, asks? },
-// session.state { id, state, conversation?, error?, waitsUntil?, why? }, and the ping `{"t":"ping"}`, which the runtime answers
+// session.state { id, state, conversation?, error?, waits?, waitsUntil?, why? }, and the ping `{"t":"ping"}`, which the runtime answers
 // `{"t":"pong"}` without waking the object; and session.turn { id, turn, at, status }, a turn its agent ended, which the
 // file that started the session hears (AgentSession.turnEnded), answered turn.ack { id, turn } once that file's runner has
 // it, or nobody is to: until then the host says it again on each connect. To the host: session.start { id, provider, folder?, prompt?,
@@ -80,6 +80,7 @@
 import type { CloudExports } from "../../platform/rpc";
 import { DurableObject, type DurableObjectState } from "cloudflare:workers";
 import { randomId } from "../../b64";
+import { agentWait, type AgentWait } from "../../../../packages/protocol/src/agent-wait";
 import { answeredHidden, isConversation, stillHidden, withHidden, type HiddenAll } from "./hidden";
 import { offersOf } from "./offers";
 import type { HostAgent } from "../../../../packages/sdk/src/experimental-hosts";
@@ -191,6 +192,7 @@ export interface HostSession {
   model?: string;
   effort?: string;
   state: HostState;
+  waits?: AgentWait;
   conversation?: string;
   /** A person's words for it, and a stop, may name the conversation they saw: the host refuses them once it is in another, such as after a /clear typed there. */
   ofConversations?: true;
@@ -288,8 +290,8 @@ export interface Hello {
   /** The agents it starts, by provider; none: Claude Code alone. alto-agent-host lists only what is installed, here and in `providers`. */
   runs?: string[];
 }
-/** `waits`: its start waits there for the person's yes: the host asks for one, and hasn't said a state yet. */
-export type HostSessionView = HostSession & { waits?: true };
+/** `waits: true`: its start waits there for the person's yes: the host asks for one, and hasn't said a state yet. */
+export type HostSessionView = Omit<HostSession, "waits"> & { waits?: true | AgentWait };
 export interface HostView {
   id: string;
   name: string;
@@ -1240,7 +1242,7 @@ export class AgentbaseHost extends DurableObject<Env> {
     if (!Object.hasOwn(sessions, id) || known?.failed) return false;
     const conversation = str(m.conversation, 64);
     // Private once, private for good, the session and the conversation: also where a computer's older build, or one that doesn't know yet, says nothing of it.
-    const { placed: _, ...was } = sessions[id]!;
+    const { placed: _, waits: _waits, ...was } = sessions[id]!;
     const s: HostSession = { ...was, ...(m.placed === true && { placed: true as const }), ...((m.private === true || this.#isPrivate(conversation)) && { private: true as const }) };
     // Its agent ended here, so the session ends in Alto and goes to Trash. It is this host's until that is done: one cut
     // off in between ends when the daemon says so again, on its next connect.
@@ -1256,13 +1258,17 @@ export class AgentbaseHost extends DurableObject<Env> {
       const hidden = this.#hidden();
       if (conversation && hidden[conversation] && hidden[conversation].at < s.at) this.#kv.put("hidden", Object.fromEntries(Object.entries(hidden).filter(([c]) => c !== conversation)));
       const error = str(m.error, 300);
+      const waits = agentWait(m.waits);
+      // One that waits for the person as it starts still starts: it may come up yet, or fail as any start does.
+      const now = waits && state === "error" && s.state === "starting" ? "starting" : state;
       const waitsUntil = Date.parse(str(m.waitsUntil, 32) ?? "");
       const writer = str(m.writer, 200);
-      sessions[id] = { id, provider: s.provider, ...(s.folder ? { folder: s.folder } : {}), ...(s.model ? { model: s.model } : {}), ...(s.effort ? { effort: s.effort } : {}), state, ...(conversation ? { conversation, ...(m.ofConversations === true && conversation === m.conversation ? { ofConversations: true as const } : {}) } : {}), ...(m.ofApps === true ? { ofApps: true as const } : {}), ...(m.interrupts === true ? { interrupts: true as const } : {}), ...(error ? { error } : {}), ...(waitsUntil > Date.now() ? { waitsUntil } : {}), ...(writer ? { writer } : {}), ...(s.placed ? { placed: true as const } : {}), ...(s.private ? { private: true as const } : {}), ...(s.resumed !== undefined ? { resumed: s.resumed } : {}), at: s.at };
-      const runsSince = s.state === "starting" && state !== "starting" ? Date.now() : s.runsSince;
+      sessions[id] = { id, provider: s.provider, ...(s.folder ? { folder: s.folder } : {}), ...(s.model ? { model: s.model } : {}), ...(s.effort ? { effort: s.effort } : {}), state: now, ...(conversation ? { conversation, ...(m.ofConversations === true && conversation === m.conversation ? { ofConversations: true as const } : {}) } : {}), ...(m.ofApps === true ? { ofApps: true as const } : {}), ...(m.interrupts === true ? { interrupts: true as const } : {}), ...(error ? { error } : {}), ...(waitsUntil > Date.now() ? { waitsUntil } : {}), ...(writer ? { writer } : {}), ...(s.placed ? { placed: true as const } : {}), ...(s.private ? { private: true as const } : {}), ...(s.resumed !== undefined ? { resumed: s.resumed } : {}), at: s.at };
+      if (waits) sessions[id].waits = waits;
+      const runsSince = s.state === "starting" && now !== "starting" ? Date.now() : s.runsSince;
       if (runsSince !== undefined) sessions[id].runsSince = runsSince;
       // It didn't go on after all: its session goes back to Trash, as it was. Why stays here, for the page that asked.
-      if (s.resumed !== undefined && s.state === "starting" && state === "error") {
+      if (s.resumed !== undefined && s.state === "starting" && now === "error") {
         sessions[id].failed = true;
         this.#kv.delete(`commands:${id}`);
         const [ws, owner] = [this.#socket(), this.#host()?.owner];
@@ -1311,7 +1317,7 @@ export class AgentbaseHost extends DurableObject<Env> {
   #keepSessions(sessions: Record<string, HostSession>) {
     const all = Object.values(sessions);
     if (all.length > MAX_SESSIONS) {
-      const gone = all.filter((s) => s.state === "ended" || s.state === "error").sort((a, b) => a.at - b.at).slice(0, all.length - MAX_SESSIONS);
+      const gone = all.filter((s) => s.state === "ended" || (s.state === "error" && !s.waits)).sort((a, b) => a.at - b.at).slice(0, all.length - MAX_SESSIONS);
       for (const s of gone) {
         for (const k of ["commands", "apart", "leave"]) this.#kv.delete(`${k}:${s.id}`);
         delete sessions[s.id];

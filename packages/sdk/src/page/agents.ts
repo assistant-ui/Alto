@@ -18,6 +18,8 @@ export interface AgentSession {
    * agent ("starting" in its first minute).
    */
   state: "starting" | "working" | "idle" | "offline" | "ended" | "error";
+  /** Experimental. The agent waits for the person on its host. */
+  waits?: true;
   /** This app started it, from this file: the only kind it may end. */
   startedHere: boolean;
   /** Highly experimental: it may change or go without notice. This file may read its conversation and, if the host supports it, stop its turn. The app started it here and the person agreed. */
@@ -95,7 +97,7 @@ function heardAgents(sessions: AgentSession[]) {
   const now = new Map(sessions.map((s) => [s.id, s]));
   const changed = [
     ...sessions.filter((s) => JSON.stringify(watchedAgents.get(s.id)) !== JSON.stringify(s)),
-    ...[...watchedAgents.values()].filter((s) => !now.has(s.id)).map((s) => ({ ...s, state: "ended" as const })),
+    ...[...watchedAgents.values()].filter((s) => !now.has(s.id)).map(({ waits: _, ...s }) => ({ ...s, state: "ended" as const })),
   ];
   watchedAgents = now;
   for (const s of changed) for (const fn of [...agentWatchers]) fn(s);
