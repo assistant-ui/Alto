@@ -4,9 +4,10 @@ type Same<T> = (a: T, b: T) => boolean;
 
 /**
  * Which one of `was` each one of `now` is, by what they say. Undefined for a new one, and where it could be either of two
- * alike. `alike`: whether one may have become the other where it stands; any may, unless it says.
+ * alike. `alike`: whether one may have become the other where it stands; any may, unless it says. `appended`: new ones
+ * come at the end (a layer's paints), so rows after which more came are the ones that were there, alike or not.
  */
-export function rowOrigins<T>(was: readonly T[], now: readonly T[], same: Same<T>, alike: Same<T> = () => true): (number | undefined)[] {
+export function rowOrigins<T>(was: readonly T[], now: readonly T[], same: Same<T>, alike: Same<T> = () => true, appended = false): (number | undefined)[] {
   const more = now.length - was.length;
   const least = Math.min(was.length, now.length);
   let top = 0;
@@ -15,6 +16,7 @@ export function rowOrigins<T>(was: readonly T[], now: readonly T[], same: Same<T
   while (end < least && same(was.at(-1 - end)!, now.at(-1 - end)!)) end++;
   // At most one changed where it stands, as by typing.
   if (!more && top + end >= least - 1) return now.map((one, i) => (alike(one, was[i]!) ? i : undefined));
+  if (appended && more > 0 && top === was.length) return now.map((_, i) => (i < top ? i : undefined));
   // Only added or only removed. Those counted both from the top and from the end are alike: any of them may be the new or the removed one.
   if (top + end >= least) return now.map((_, i) => (i < least - end ? i : i >= now.length - least + top ? i - more : undefined));
   const only = (all: readonly T[], one: T) => {
