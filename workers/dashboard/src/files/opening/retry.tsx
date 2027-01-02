@@ -64,14 +64,15 @@ export function useOpeningRetry(id: string, active?: boolean, other?: ReactNode)
     return clock.cancel;
   }, [clock, run, active]);
   const why = online >= SAY_WHY ? next?.why : undefined;
-  return { wait, done, waiting, notice: waiting && slow && <OpeningWait pane={active !== undefined} why={why} other={other} retry={clock.now} /> };
+  return { wait, done, waiting, notice: waiting && slow && <OpeningWait pane={active !== undefined} text={`${why ?? "Connection lost."} Alto is trying again.`} other={why && other} title={why && "Can't open this file yet"} retry={clock.now} /> };
 }
 
-export const OpeningWait = ({ why, other, retry, pane }: { why?: string; other?: ReactNode; retry: () => void; pane?: boolean }) => (
+/** `text`: what it waits for, and that it goes on by itself. */
+export const OpeningWait = ({ title, text, other, retry, pane }: { title?: string; text: string; other?: ReactNode; retry: () => void; pane?: boolean }) => (
   <div className={pane ? appMessage : shareOpen} role="status">
-    {why && <h2>Can't open this file yet</h2>}
-    <p className="text-ui text-muted-foreground">{why ?? "Connection lost."} Alto is trying again.</p>
+    {title && <h2>{title}</h2>}
+    <p className="text-ui text-muted-foreground">{text}</p>
     <Button className="secondary" onClick={retry}>Try again</Button>
-    {why && other}
+    {other}
   </div>
 );

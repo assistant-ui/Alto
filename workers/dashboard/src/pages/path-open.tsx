@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { NothingHere } from "../components/nothing-here";
 import { SkeletonWait } from "../components/skeleton-reveal";
 import { useLocation, useNavigate } from "react-router";
-import { appToken, isUnread, loadAccount, useAccount } from "../account/session";
+import { appToken, isUnread, loadAccount, UNREAD_WORDS, useAccount } from "../account/session";
 import { CloudError } from "../platform/cloud/request";
 import { committedMoves } from "../apps/updates/identities";
 import { lostAt, noteOpened, startAsLast } from "../files/opening/last-opened";
@@ -143,5 +143,5 @@ function WaitingForAccount() {
     const timer = setTimeout(() => setSlow(true), 3000);
     return () => clearTimeout(timer);
   }, []);
-  return slow ? <OpeningWait retry={() => void loadAccount(true)} /> : <SkeletonWait label="Opening the file" className={pageWait} />;
+  return slow ? <OpeningWait text={UNREAD_WORDS} retry={() => void loadAccount(true)} /> : <SkeletonWait label="Opening the file" className={pageWait} />;
 }
