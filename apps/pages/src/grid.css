@@ -59,7 +59,7 @@
 }
 /* The menu shows under the pointer, or while it is open, and always on a touch screen. */
 @media (hover: hover) {
-  .doc-grid-cell:not(:hover, :focus-within) .doc-grid-head > .ib:last-child:not([data-open]) {
+  .doc-grid-cell:not(:hover, :focus-within) .doc-grid-head > .ib[aria-haspopup]:not([data-open]) {
     opacity: 0;
   }
 }
