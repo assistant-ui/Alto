@@ -18,7 +18,11 @@ export async function dbatVerifyingKey(exports: { KeyStore: { getByName(name: st
   return (verifyingCache = await importVerifyingKey(k.kid, k.publicJwk));
 }
 
-/** The sign-ins somebody signed out of, and when the access token was issued that they did it with: accounts' time, as in every token, and no clock of ours. */
+/**
+ * The sign-ins somebody signed out of (`sid`), and until which time of issue (`iat`) their access tokens are out. A browser's:
+ * when the token was issued that it signed out with, by accounts' clock, as in every token. A CLI's device login's (`dl_…`): a
+ * day after it ended, by ours (endDeviceLogin), which is also when its note goes (#forgetLogins).
+ */
 const DBAT_SIGNED_OUT = `CREATE TABLE IF NOT EXISTS dbat_signed_out (sid TEXT PRIMARY KEY, iat INTEGER NOT NULL)`;
 /**
  * What a CLI has open under its device login (`sid`): the files (AppRunner names) it opened an event stream or a WebSocket in,

@@ -40,13 +40,17 @@ export async function saidOnSocket(res: Response): Promise<Response> {
   return new Response(null, { status: 101, webSocket: client, headers: { "Sec-WebSocket-Protocol": REFUSAL_PROTOCOL } } as ResponseInit);
 }
 
-/**
- * `res` as a stream the platform can end, when it is an event stream (text/event-stream) with a body; undefined for
- * any other answer, which goes out as it is. `cut()` closes it for the client and cancels the app's side. With
- * `until` (epoch ms) it is cut then by itself. `onEnd` runs once, however it ends.
- */
+/** cuttable(), for an event stream with a body; undefined for any other answer, which goes out as it is. */
 export function endable(res: Response, until?: number, onEnd?: () => void): { res: Response; cut: () => void } | undefined {
-  if (!res.body || !isStream(res)) return undefined;
+  return isStream(res) ? cuttable(res, until, onEnd) : undefined;
+}
+
+/**
+ * `res` as an answer the platform can end, whatever its type; undefined for one without a body. `cut()` closes it for the
+ * client and cancels the app's side. With `until` (epoch ms) it is cut then by itself. `onEnd` runs once, however it ends.
+ */
+export function cuttable(res: Response, until?: number, onEnd?: () => void): { res: Response; cut: () => void } | undefined {
+  if (!res.body) return undefined;
   const reader = res.body.getReader();
   let ctrl!: ReadableStreamDefaultController<Uint8Array>;
   let ended = false;

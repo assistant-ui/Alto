@@ -29,7 +29,7 @@ import { withoutCookies } from "./identity/auth/cookies";
 import { FILE_TOKEN_TYPE, TokenError, peekTokenType, verifyFileToken, verifyAppToken } from "./identity/auth/token";
 import { NO_STORE, draftFail, fail, json } from "./answers";
 import { SAYS_WHY_PARAM, hearsWhy } from "../../packages/protocol/src/socket-refusal";
-import { endable, saidOnSocket } from "./platform/streams";
+import { cuttable, saidOnSocket } from "./platform/streams";
 import type { AppPerson } from "./identity/accounts/people";
 import type { KeysRefusal } from "./apps/store/app-builds";
 import { heldAnswer, sessionOfPath, sessionPath, sessionTokenFits } from "./agents/sessions/protocol";
@@ -76,6 +76,9 @@ const DEVICE = /^[0-9a-f-]{36}$/;
 
 /** The query parameters an app's WebSocket dial names its build with (the SDK's backend.connect), as the x-alto-client-* headers. */
 const CLIENT_PARAMS = new Set(["alto_v", "alto_b", "alto_h", ROLE_CAP_PARAM, SAYS_WHY_PARAM]);
+
+/** How often an app's server's answer to a CLI asks whether the CLI is still signed in. */
+const LOOK_MS = 60_000;
 
 /** What a create may send as ?once=. */
 const ONCE = /^[A-Za-z0-9_-]{16,128}$/;
@@ -271,11 +274,11 @@ export class AppEntry extends WorkerEntrypoint<Env> {
     url.search = withoutParams(url.search, CLIENT_PARAMS);
     if (target.kind === "server") {
       // Nothing could close it when the CLI signs out: no Durable Object holds it, as one holds a file's.
-      if (claims.via === "cli" && request.headers.get("upgrade")?.toLowerCase() === "websocket") {
-        return fail("no-websocket", "An app's server takes no WebSocket from a command line. Read an event stream (text/event-stream) from it instead, or open the WebSocket in one of the app's files.", 400);
+      if (claims.via === "cli" && request.headers.has("upgrade")) {
+        return fail("no-websocket", "An app's server takes no WebSocket or other upgrade from a command line. Read an event stream (text/event-stream) from it instead, or open the WebSocket in one of the app's files.", 400);
       }
-      const res = await this.#server(request, url, claims, hash, target.path, !direct && claims.via !== "cli", cap);
-      return claims.via === "cli" && claims.sid ? this.#whileSignedIn(res, claims.sub, claims.sid, claims.iat!) : res;
+      const answer = () => this.#server(request, url, claims, hash, target.path, !direct && claims.via !== "cli", cap);
+      return claims.via === "cli" && claims.sid ? this.#whileSignedIn(answer, claims.sub, claims.sid, claims.iat!) : answer();
     }
     if (target.kind === "network") {
       // The shell runs this build on the person's device: what it may reach is theirs to allow (server-network.ts).
@@ -469,16 +472,23 @@ export class AppEntry extends WorkerEntrypoint<Env> {
   }
 
   /**
-   * An app's server's answer to a CLI, its event stream cut within a minute of the CLI's sign-out. A file's runner hears of
-   * the sign-out (DbatStore endLogin); nobody can tell an app's server, which no Durable Object holds, so its stream asks.
+   * An app's server's answer to a CLI, cut within a minute of the CLI's sign-out, whatever it is. A file's runner hears of
+   * the sign-out (DbatStore endLogin); nobody can tell an app's server, which no Durable Object holds, so an answer that
+   * takes longer than a minute asks, and one that began that late asks first.
    */
-  #whileSignedIn(res: Response, user: string, login: string, iat: number): Response {
-    let look: ReturnType<typeof setInterval>;
-    const stream = endable(res, undefined, () => clearInterval(look));
-    if (!stream) return res;
+  async #whileSignedIn(answer: () => Promise<Response>, user: string, login: string, iat: number): Promise<Response> {
     const store = this.ctx.exports.DbatStore.getByName(user);
-    look = setInterval(() => void store.isSignedOut(login, iat).then((out) => out && stream.cut(), () => {}), 60_000);
-    return stream.res;
+    const asked = Date.now();
+    const res = await answer();
+    if (Date.now() - asked >= LOOK_MS && (await store.isSignedOut(login, iat))) {
+      await res.body?.cancel().catch(() => {});
+      return signedOut();
+    }
+    let look: ReturnType<typeof setInterval>;
+    const made = cuttable(res, undefined, () => clearInterval(look));
+    if (!made) return res;
+    look = setInterval(() => void store.isSignedOut(login, iat).then((out) => out && made.cut(), () => {}), LOOK_MS);
+    return made.res;
   }
 
   /**
