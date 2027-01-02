@@ -148,7 +148,7 @@ export function Overlay() {
   const dropTarget = dropTargetId ? doc.nodes[dropTargetId] : undefined;
   const selected = selection.flatMap((id) => (doc.nodes[id] ? [doc.nodes[id] as SceneNode] : []));
   return (
-    <svg className="pointer-events-none absolute inset-0 h-full w-full overflow-visible" aria-hidden="true">
+    <svg className="on-canvas pointer-events-none absolute inset-0 h-full w-full overflow-visible" aria-hidden="true">
       <FrameLabels doc={doc} viewport={viewport} selection={selection} />
       {hovered && <Outline doc={doc} node={hovered} viewport={viewport} width={1.5} />}
       {dropTarget && <Outline doc={doc} node={dropTarget} viewport={viewport} width={2} />}

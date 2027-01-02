@@ -93,7 +93,7 @@ function TextArea() {
         if (/^(Arrow|Home|End|Page)/.test(e.key)) requestAnimationFrame(() => see.current());
         if (escapes(e) || (e.key === "Enter" && (e.metaKey || e.ctrlKey) && !composing(e) && !commitFirst(e))) e.currentTarget.blur();
       }}
-      className="absolute top-0 left-0 m-0 resize-none overflow-hidden border-0 bg-transparent p-0 whitespace-pre outline-1 outline-mark"
+      className="on-canvas absolute top-0 left-0 m-0 resize-none overflow-hidden border-0 bg-transparent p-0 whitespace-pre outline-1 outline-mark"
       style={{
         transform: `matrix(${m.join(",")})`,
         transformOrigin: "0 0",

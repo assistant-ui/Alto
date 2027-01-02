@@ -100,7 +100,7 @@ export function Opening({ children }: { children: ReactNode }) {
   const empty = <div className="h-full" />;
   return (
     <Layout isPhone={isPhone} toolbar={<StaticToolbar />} left={empty} right={empty}>
-      <div className="flex h-full items-center justify-center bg-canvas p-6">{children}</div>
+      <div className="on-canvas flex h-full items-center justify-center bg-canvas p-6">{children}</div>
     </Layout>
   );
 }

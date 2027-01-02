@@ -7,7 +7,8 @@
 
 :root {
   --panel: var(--background);
-  --canvas: var(--sidebar);
+  /* Light in both themes, as a design is saved with its colors: new ink is dark. Everything around it goes with the theme. */
+  --canvas: oklch(0.955 0.003 280);
   --field: var(--secondary);
   --hover: color-mix(in oklch, var(--secondary), var(--foreground) 5%);
   --line: var(--border);
@@ -23,7 +24,16 @@
 @media (prefers-color-scheme: dark) {
   :root {
     --mark-soft: oklch(0.32 0.07 36);
-    --guide: oklch(0.7 0.16 258);
+  }
+  /* Before the page is drawn: the canvas where it will be, so that it doesn't come up light out of the dark. */
+  #root:empty {
+    background: linear-gradient(var(--canvas), var(--canvas)) 0 40px / 100% 100% no-repeat;
+  }
+  @media (min-width: 768px) {
+    #root:empty {
+      background-position: 240px 40px;
+      background-size: calc(100% - 480px) 100%;
+    }
   }
 }
 
@@ -42,6 +52,20 @@
 }
 
 @layer base {
+  /* What the page itself writes and draws on the canvas: the light theme's own values (alto-ui/styles.css), in both. */
+  .on-canvas {
+    color-scheme: light;
+    --foreground: oklch(0.145 0 0);
+    --muted-foreground: oklch(0.556 0 0);
+    --accent: oklch(0.97 0 0);
+    --accent-foreground: oklch(0.205 0 0);
+    --background: oklch(1 0 0);
+    --border: oklch(0.922 0 0);
+    --input: oklch(0.922 0 0);
+    --fg: var(--foreground);
+    --dim: var(--muted-foreground);
+    color: var(--foreground);
+  }
   html,
   body,
   #root {
