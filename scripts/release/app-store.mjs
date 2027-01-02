@@ -8,6 +8,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync 
 import { open } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { UploadRefused } from "./app-releases.mjs";
 import { committedApps } from "./committed-apps.mjs";
 import { keyedDid, newDid, oldDid } from "../../workers/dashboard/app-moves.ts";
 import { STORE_ORIGIN } from "../../packages/protocol/src/bundle-url.ts";
@@ -145,7 +146,11 @@ async function upload(did, file, { proof }) {
   const url = `${CLOUD}/store/${encodeURIComponent(did)}`;
   const answer = async (res) => {
     const body = await res.json().catch(() => ({}));
-    if (!res.ok) throw Object.assign(new Error(`The App Store refused ${file}: ${body.message ?? body.error ?? res.status}`), { code: body.error });
+    if (!res.ok) {
+      // A gateway error without the Store's answer leaves the outcome unknown.
+      if (typeof body?.error !== "string") throw new Error(`The upload of ${file} answered ${res.status} without an App Store error.`);
+      throw Object.assign(new UploadRefused(`The App Store refused ${file}: ${body.message ?? body.error}`), { code: body.error });
+    }
     return body;
   };
   const { size } = statSync(file);

@@ -6,7 +6,8 @@
 // released it and when. Nothing of it is in the build. It is made just before the upload, by GitHub's call that only creates
 // a ref (gh, signed in): of two releases at once one gets the number and the other stops, on whatever machines they run. A
 // push wouldn't do: it moves a ref forward to a newer commit.
-// A record is never changed or taken away. One whose release died names a build that never came: the next takes the number after.
+// A record is never changed or taken away. A refusal adds refs/releases/<app>/refused-<build> on the same commit:
+// the next release takes the number after it without waiting. An upload without an answer holds its place for CLAIM_MS.
 //
 //   git ls-remote origin 'refs/releases/<app>/*'     an app's records
 import { execFileSync } from "node:child_process";
@@ -27,17 +28,23 @@ export class NotReleased extends Error {
   }
 }
 
-/** The records of `app`: each build's ref, as { tag, commit }. */
+/** A refusal the Store answered, distinct from losing the connection during an upload. */
+export class UploadRefused extends Error {}
+
+/** The records of `app` and the commits whose uploads were refused. */
 function records(git, app) {
   const found = new Map();
+  const refused = new Map();
   for (const line of git("ls-remote", "origin", `refs/releases/${app}/*`).split("\n").filter(Boolean)) {
     const [sha, ref] = line.split("\t");
+    const rejection = /\/refused-(\d+)$/.exec(ref);
+    if (rejection) refused.set(Number(rejection[1]), sha);
     const [, build, peeled] = /\/(\d+)(\^\{\})?$/.exec(ref) ?? [];
     if (!build) continue;
     const record = found.get(Number(build)) ?? {};
     found.set(Number(build), peeled ? { ...record, commit: sha } : { commit: sha, ...record, tag: sha });
   }
-  return found;
+  return { found, refused };
 }
 
 /**
@@ -66,7 +73,7 @@ export async function releaseFrom({ repo, app, newest, back = false }, make) {
       `${head.slice(0, 9)} isn't on main. Land it first (pnpm land, or merge its pull request): the release job then releases it by itself within minutes. If it can't wait, or this is the app's first release, check out origin/main once it has landed and run this again.`,
     );
   const live = await newest();
-  const known = records(git, app);
+  const { found: known, refused } = records(git, app);
   const last = known.get(live);
   if (live && !back) {
     if (last) {
@@ -84,7 +91,8 @@ export async function releaseFrom({ repo, app, newest, back = false }, make) {
   // A record above the Store's newest: a release under way, or one that failed. The same commit's is used again.
   let build = live + 1;
   const above = Math.max(...known.keys(), 0);
-  if (above > live) {
+  if (above > live && refused.get(above) === known.get(above).commit) build = above + 1;
+  else if (above > live) {
     const { tag, commit } = known.get(above);
     git("fetch", "-q", "origin", `refs/releases/${app}/${above}`);
     const said = git("cat-file", "-p", tag);
@@ -96,17 +104,29 @@ export async function releaseFrom({ repo, app, newest, back = false }, make) {
   const upload = await make(build);
   // The build took a while: what was read above may be over.
   if ((await newest()) !== live) throw new NotReleased(`another release went out while this one was built. Run this again.`, "busy");
-  if (known.get(build)?.commit === head) return upload();
 
   const who = `${userInfo().username}@${hostname()}`;
   const github = (path, body) => JSON.parse(execFileSync("gh", ["api", "--method", "POST", `repos/{owner}/{repo}/git/${path}`, "--input", "-"], { cwd: repo, encoding: "utf8", input: JSON.stringify(body), stdio: ["pipe", "pipe", "pipe"] }));
-  try {
-    const tagger = { name: userInfo().username, email: who, date: new Date().toISOString() };
-    const { sha } = github("tags", { tag: `${app}-${build}`, message: `${app} build ${build}, by ${who}`, object: head, type: "commit", tagger });
-    github("refs", { ref: `refs/releases/${app}/${build}`, sha });
-  } catch (e) {
-    if (records(git, app).has(build)) throw new NotReleased(`another release took build ${build} just now. Run this again once that is over.`, "busy");
-    throw new NotReleased(`couldn't record build ${build} in the repository (gh must be signed in): ${String(e.stderr || e.message).trim().split("\n").at(-1)}`);
+  if (known.get(build)?.commit !== head) {
+    try {
+      const tagger = { name: userInfo().username, email: who, date: new Date().toISOString() };
+      const { sha } = github("tags", { tag: `${app}-${build}`, message: `${app} build ${build}, by ${who}`, object: head, type: "commit", tagger });
+      github("refs", { ref: `refs/releases/${app}/${build}`, sha });
+    } catch (e) {
+      if (records(git, app).found.has(build)) throw new NotReleased(`another release took build ${build} just now. Run this again once that is over.`, "busy");
+      throw new NotReleased(`couldn't record build ${build} in the repository (gh must be signed in): ${String(e.stderr || e.message).trim().split("\n").at(-1)}`);
+    }
   }
-  return upload();
+  try {
+    return await upload();
+  } catch (e) {
+    if (e instanceof UploadRefused) {
+      try {
+        github("refs", { ref: `refs/releases/${app}/refused-${build}`, sha: head });
+      } catch {
+        console.warn(`Couldn't record the refusal of build ${build}. Other releases may wait up to 15 minutes.`);
+      }
+    }
+    throw e;
+  }
 }
