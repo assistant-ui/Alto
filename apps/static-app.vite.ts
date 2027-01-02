@@ -46,7 +46,7 @@ const withoutPage = (apply?: "serve"): Plugin => ({
  * page waits as long as 200 kbit/s take for it, 8 minutes at most: about 12 MB. A host that doesn't say it (altod before
  * 0.0.12) gets 30 s, so an app joins only once its largest file arrives in time.
  */
-const SOCKETS_ONLY = ["artifacts", "blueprints", "harvest", "markdown", "preview", "slides", "stickies", "tictactoe"];
+const SOCKETS_ONLY = ["artifacts", "bakeoff", "blueprints", "harvest", "markdown", "preview", "shortcuts", "slides", "stickies", "tictactoe"];
 
 /** Our own apps say for each screen what it calls while viewing or locked: [] for nothing. */
 type OurScreen = ViteScreen & { calls: readonly string[] };
