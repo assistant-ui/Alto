@@ -30,6 +30,9 @@ export type Side = "top" | "right" | "bottom" | "left";
 // long page freezes as the pointer first rests on a button. One made and gone here, and where the kit has the other kinds
 // (menu.tsx, dialog.tsx), writes them as the app starts, before there is a page. A menu has only rules that a tip has too.
 tooltip({ id: "", open: false }).destroy();
+// Firefox tells of a pointer that enters only where somebody listened before it came over: a tip made as the button is
+// first reached (Reached) would miss the first one on the page.
+globalThis.document?.addEventListener("pointerenter", () => {});
 
 type Given = HTMLAttributes<HTMLElement>;
 
