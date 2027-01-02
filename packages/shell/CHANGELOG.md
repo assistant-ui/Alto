@@ -5,6 +5,14 @@ Versions up to 0.0.10 were published as `@alto-os/host`. Those below 0.0.1 (0.0.
 `/__appos/` paths. Their entries below use Alto's names for the same things. 0.0.1 still had `<AppOSApp>`
 (`AppOSAppProps`) and the `appos:` messages, `x-appos-*` headers and `/__appos/` paths; 0.0.2 renamed them.
 
+## 0.0.28
+
+- Nothing changes in what this package exports. It marks the commit that a host takes its host kit from: kit 108.
+  With it, many people can open a large file at the same time: pages of one file share the bytes of its state, a page that finds
+  no room waits its turn, and one that takes nothing for 60 seconds is ended. For that, give `bridgeSocket` a socket with the new,
+  optional `sendPart`. Without it each page's message is made whole, as before, and a page that takes nothing is
+  ended only after 8 minutes.
+
 ## 0.0.27
 
 - Nothing changes in what this package exports. It marks the commit that a host takes its host kit from: kit 107.
