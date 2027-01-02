@@ -328,6 +328,11 @@ page or its comments change, once a second at most while people type.
 Run it with `pnpm app:stub pages`. Release: `pnpm app publish pages` has Mint
 sign the next build and uploads it to the App Store.
 
+## Limits of late edits
+
+If you save one comment twice without a connection and somebody else edits the same comment before yours arrive, the
+words you changed both times can stand in it twice. None are lost.
+
 ## Where a paste goes
 
 Whatever is pasted or dropped becomes blocks first: a copy of whole blocks made in Pages, Markdown, a picture's line,

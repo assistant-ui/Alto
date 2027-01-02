@@ -52,9 +52,11 @@ export function layLine(base: string, mine: string, theirs: string): ReturnType<
  */
 export const layAgain = (base: string, mine: string, theirs: string): string => (!base.trim() && has(theirs, mine) ? theirs : lay(base, mine, theirs).text);
 
-/** The words of a comment and what the author started editing. `unanswered`: this page's own saves of it that may be in the file by then, the oldest first. */
+/** The words of a comment and what the author started editing. `unanswered`: what else it may say in the file by then, as far as this page knows: its own saves without an answer, and what the field opened on. */
 export type CommentEdit = { id: string; text: string; from: string; unanswered?: string[] };
 
+/** The comments a page remembers its saves of: a field opened long ago is still saved from what came of them. */
+const SAVED = 200;
 /** `from`: what the last answered save left. `drafts`: what a field of this page may have been opened on. `out`: the saves that may be in the file, as no answer says. `sent`: how many wait for one. */
 type CommentLine = { from: string; drafts: Set<string>; out: string[]; sent: number; waiting: (() => void)[] };
 
@@ -69,6 +71,12 @@ export class CommentSaves {
 
   constructor() {
     addEventListener("pagehide", () => this.#send());
+    // They are the person's words, and go as the person signs out (own-kept.ts).
+    addEventListener("message", (e: MessageEvent<{ type?: unknown } | null>) => {
+      if (e.source !== window.parent || e.data?.type !== "alto:signing-out") return;
+      this.#send();
+      this.#lines.clear();
+    });
   }
 
   get busy() {
@@ -87,7 +95,10 @@ export class CommentSaves {
 
   save(edit: CommentEdit, send: (edit: CommentEdit) => Promise<unknown>, key = edit.id): Promise<void> {
     const line: CommentLine = this.#lines.get(key) ?? { from: edit.from, drafts: new Set(), out: [], sent: 0, waiting: [] };
+    // The last saved stand last, and the first ones go.
+    this.#lines.delete(key);
     this.#lines.set(key, line);
+    for (const [old, { sent }] of this.#lines) if (this.#lines.size > SAVED && !sent) this.#lines.delete(old);
     return new Promise((done, failed) => {
       const go = () => {
         // A field opened on other words already includes what it saw of everybody's changes.
@@ -95,12 +106,13 @@ export class CommentSaves {
         const text = edit.text.trim();
         line.drafts.add(edit.from).add(text);
         line.sent++;
-        const answer = send({ ...edit, from: line.from, ...(line.out.length && { unanswered: [...line.out] }) });
+        // Where the comment says just what the field opened on, somebody has put that back since: then it was made from that.
+        const unanswered = [...line.out, ...(edit.from === line.from ? [] : [edit.from])];
+        const answer = send({ ...edit, from: line.from, ...(unanswered.length && { unanswered }) });
         line.out.push(text);
         const answered = () => {
           line.sent--;
           if (!line.sent) line.waiting.shift()?.();
-          if (!line.sent && !line.out.length) this.#lines.delete(key);
         };
         answer.then(
           () => {
