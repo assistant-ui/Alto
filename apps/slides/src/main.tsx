@@ -173,6 +173,9 @@ function Deck({ worker }: { worker: LiveWorker }) {
             value={ed.boxText}
             onChange={ed.onInput}
             onFocus={ed.onFocus}
+            onBlur={ed.onBlur}
+            onPointerDown={ed.onPointerDown}
+            onPointerCancel={ed.onPointerCancel}
             onScroll={ed.onScroll}
             onSelect={ed.onSelect}
             placeholder={"# Title\n\nA subtitle\n\n---\n\n## The next slide\n\n- A point\n- Another"}

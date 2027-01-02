@@ -214,7 +214,12 @@ class Field<El extends HTMLElement = any> {
 function press(back: boolean): boolean {
   const [from, to] = back ? [undos, redos] : [redos, undos];
   for (const step of from) step.field?.seek();
-  while (from.at(-1)?.field?.el.isConnected === false) from.pop();
+  // A field with a replacement may be between elements while the editor is closed.
+  while (from.length) {
+    const last = from.at(-1)!.field;
+    if (!last || last.el.isConnected || last.words.again) break;
+    from.pop();
+  }
   // Not in a field out of sight, such as another tab's: its steps wait there.
   const at = from.findLastIndex(({ field }) => !field || (field.el.isConnected && field.el.getClientRects().length));
   const step = from[at];

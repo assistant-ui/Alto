@@ -168,6 +168,9 @@ function read(deck: string): { slides: Slide[]; open: boolean } {
  */
 export const split = (deck: string): Slide[] => (deck.slice(startOf(deck)).trim() ? read(deck).slides : []);
 
+/** Whether split still has a code fence open at the end of this text. */
+export const openAtEnd = (text: string): boolean => read(text).open;
+
 /** A slide's blocks as Markdown has them, and the reader, which knows the addresses named under the text. None for more than the page draws. */
 function blocksOf(source: string): { reader: Lexer; blocks: Token[] } {
   const slide = withoutBom(source);
@@ -192,7 +195,7 @@ function closed({ raw }: Token): boolean {
 export function leftOpen(slide: string): boolean {
   const open = (block: Token): boolean =>
     block.type === "code" ? !closed(block) : block.type === "list" ? (block as Tokens.List).items.some(open) : block.type === "blockquote" || block.type === "list_item" ? !!block.tokens?.some(open) : false;
-  return read(slide).open || blocksOf(slide).blocks.some(open);
+  return openAtEnd(slide) || blocksOf(slide).blocks.some(open);
 }
 
 /**

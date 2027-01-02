@@ -411,6 +411,6 @@ export const editorRef = (el: HTMLTextAreaElement | null) => {
   behind = undefined;
   if (!el) return;
   boxed = el.value;
-  undo = ownUndo(el, BOX);
+  undo = ownUndo(el, { ...BOX, again: () => editor });
   el.focus();
 };

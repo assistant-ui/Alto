@@ -4,7 +4,7 @@ import { hunksOf, lineHunks } from "alto-ui/line-hunks";
 import { joinsOther } from "alto-ui/lay";
 import { mergeLines } from "alto-ui/merge-lines";
 import { kept, rebase as rebaseText, stretch } from "alto-ui/rebase";
-import { leftOpen, split } from "../shared/deck";
+import { openAtEnd, split } from "../shared/deck";
 
 /**
  * The typing in the slide it was typed in, where the slides' texts are the same as before in another order. Undefined where
@@ -119,9 +119,9 @@ export const swallowed = (was: string[], now: string[]) =>
       !was.includes(slide) &&
       was.some((text) => {
         const above = text && !now.includes(text) ? slide.slice(0, Math.max(0, slide.indexOf(text))) : "";
-        if (!above.trimEnd().endsWith("\n---") || !leftOpen(above)) return false;
+        if (!above.trimEnd().endsWith("\n---") || !openAtEnd(above)) return false;
         // If the block closes within the old slide's text, that fence was there before the typing.
-        return leftOpen(slide) || !leftOpen(above + text);
+        return openAtEnd(slide) || !openAtEnd(above + text);
       }),
   );
 

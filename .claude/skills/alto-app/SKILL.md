@@ -204,6 +204,7 @@ list) or saves, have that answer take a second or two, scroll and type meanwhile
 - [ ] A change to a saved format: what the last released version wrote, read by the new one, with real addresses (parentheses, `*`, `[]`)
 - [ ] A change to pasting: a plain and a rich clipboard, and a drop
 - [ ] A change to an editor: on an empty page too, with a look at what is sent and at what Undo does
+- [ ] For changes to focus, the caret or scrolling, try the app stub in Chromium, Safari (WebKit) and Firefox.
 - [ ] The checklist at the end of design.md
 - [ ] No errors in the console
 
