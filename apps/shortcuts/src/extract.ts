@@ -380,7 +380,9 @@ const numberSuffix = String.raw`(?:${exponent}|,${rangeDash}{1,2}(?![\p{L}\p{N}]
 const areaCode = String.raw`0[1-9]\d${space}(?!${yearFirstDate})(?:\d{3}${localSeparator})?\d{4}`;
 // The fraction belongs to “1–2 1/2”, but stands alone after a date or phone number like “2026-02-12” or “555-123-4567”.
 const rangeEnd = String.raw`(?:${exponent})?${rangeSeparator}(?:(?<!\d${rangeDash}\d+${rangeDash})${mixed}|\.?${digit}+)`;
-const numberEnd = String.raw`(?:${rangeEnd}|[.,:/\u2044'’]${digit}+|[${groupSpaces}](?!${areaCode})\d{3}${groupEnd})*${numberSuffix}`;
+const numberTail = (withRanges: boolean) =>
+  String.raw`(?:${withRanges ? `${rangeEnd}|` : ""}[.,:/\u2044'’]${digit}+|[${groupSpaces}](?!${areaCode})\d{3}${groupEnd})*${numberSuffix}`;
+const numberEnd = numberTail(true);
 const plain = `${firstDigits}${numberEnd}`;
 const currencyPrefix = `${currencySymbol}${space}?${priceSign}?`;
 const currencySuffix = String.raw`${space}?\p{Sc}(?!\d)`;
@@ -435,9 +437,17 @@ function phoneInRange(match: RegExpExecArray) {
 }
 
 // Check the whole amount so the middle comma in “1,234–2,345–3,456” stays with its digits.
-const rangeNumber = String.raw`(?:\d*\.)?\d+`;
-const numericRange = `${rangeNumber}${rangeSeparator}${rangeNumber}`;
-const rangeList = new RegExp(String.raw`^[^\d,]*${numericRange}(?:,${numericRange})+[^\d,]*$`);
+const rangeNumber = firstDigits + numberTail(false);
+const numericRange = new RegExp(
+  String.raw`^[^\d${fractions}]*${rangeNumber}${rangeSeparator}${rangeNumber}[^\d${fractions}]*$`,
+  "u",
+);
+const hasRangeDash = new RegExp(rangeDash);
+function rangeList(value: string) {
+  if (!value.includes(",") || !hasRangeDash.test(value)) return value;
+  const items = value.split(",");
+  return items.every((item) => numericRange.test(item)) ? items : value;
+}
 
 // Phone numbers first, then amounts in what is left: an amount is never read out of half a phone number, nor into one.
 function phonesAndAmounts(text: string) {
@@ -501,9 +511,7 @@ function phonesAndAmounts(text: string) {
     splitAtComma();
   }
   collectAmounts(rest.length);
-  return found
-    .sort((a, b) => a[0] - b[0])
-    .flatMap(([, value]) => (rangeList.test(value) ? value.split(",") : value));
+  return found.sort((a, b) => a[0] - b[0]).flatMap(([, value]) => rangeList(value));
 }
 
 // A fraction on each side makes the comma a separator in “1/2,3/4”. In “1/2,000” it can still group digits.
@@ -514,9 +522,15 @@ const listComma = new RegExp(
   String.raw`(?<=(?<!\d[.:/]?)(?:${listDate}|${timeRange})),` +
     String.raw`|,(?=(?:${listDate}|${listTime})(?![.:/]?\d))` +
     String.raw`|(?<=(?<!${wordChar}|\d[.:/\u2044])${listDecimal}),(?=${listDecimal}(?![.:/\u2044]?\d))` +
-    // In “€1 234,56,2 500 €” the first price already has cents and the second has its own currency.
-    String.raw`|(?<=${currencyPrefix}${groups}[.,]\d{1,2}),(?=${groups}${priceEnd})` +
     String.raw`|(?<=(?<!\d[.:/\u2044]?)${listFraction}),(?=${listFraction}(?![.:/\u2044]?\d)|${mixedDigits})`,
+  "u",
+);
+
+const listPriceDigits = String.raw`(?:${groups}|\d{1,3}(?:\.\d{3})+|\d+)`;
+// In “€1 234,56,500 €”, keep the cents with the first price when either comma could split the pair.
+const priceListComma = new RegExp(
+  listComma.source +
+    String.raw`|(?<=${currencyPrefix}${listPriceDigits}[.,]\d{1,2}),(?=${listPriceDigits}${priceEnd})`,
   "u",
 );
 
@@ -537,9 +551,10 @@ const amountAfterTime = new RegExp(
 function numbers(text: string) {
   const found: string[] = [];
   let start = 0;
+  const separator = /\p{Sc}/u.test(text) ? priceListComma : listComma;
   // Split dates and times first so a later price can't split the lap time in “1:23,45,29.12.2026,5 €”.
   function collect(end: number) {
-    for (const item of text.slice(start, end).split(listComma)) {
+    for (const item of text.slice(start, end).split(separator)) {
       for (const part of item.split(amountAfterTime)) found.push(...phonesAndAmounts(part));
     }
   }
