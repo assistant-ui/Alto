@@ -12,7 +12,7 @@ import { gateHeaders } from "./sign-in/gates";
 export const isFilesPath = (p: string) => p.startsWith("/api/cloud/files/");
 /** An app server's secrets: the publisher's signature is the credential, from the CLI. */
 export const isSecretsPath = (p: string) => p.startsWith("/api/cloud/secrets/");
-/** A webhook delivery to a LiveWorker: the path's key is the credential, from the sending service. */
+/** A webhook delivery to a LiveWorker: the path's key is the credential, from the sending service. /hook/accounts: accounts' events, by their signature. */
 export const isHookPath = (p: string) => p.startsWith("/api/cloud/hook/");
 /** An Agentbase host's own calls: its socket and its sessions' logs, on the host's token. */
 export const isAgentbasePath = (p: string) => p.startsWith("/api/cloud/agentbase/");

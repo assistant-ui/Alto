@@ -15,6 +15,7 @@ import { membershipNow, oauthRoute } from "./identity/oauth/routes";
 import { accountsMembership, accountsSignInLive } from "./identity/auth/accounts-membership";
 import { DISCORD_GATE, DISCORD_GATE_LISTED, discordAccess, discordBegin, discordFinish, DISCORD_REQUIRED, type DiscordAccess, type DiscordFinish, type DiscordStore } from "./integrations/discord";
 import { liveFileRoute } from "./files/live/livefile";
+import { accountsEvent, endDeviceLogin } from "./identity/accounts/accounts-events";
 import { relayRoute } from "./agents/relay/relay";
 import { RESTORING } from "./identity/recovery/restore";
 import { randomId } from "./b64";
@@ -789,6 +790,8 @@ export class ShellEntry extends WorkerEntrypoint<Env> {
       const relayed = await relayRoute(request, path, owner, shellOrigins(this.env)[0] ?? "", this.ctx.exports);
       if (relayed) return relayed;
     }
+    // accounts' word that a CLI's sign-in ended there: no sign-in, its signature.
+    if (path === "/hook/accounts") return accountsEvent(request, this.env, this.ctx.exports);
     // A webhook delivery to a LiveWorker (env.alto.webhookUrl()): no sign-in; the path's key names the LiveWorker.
     const hook = /^\/hook\/([^/]+)\/([^/]+)\/([A-Za-z0-9_-]{16,64})$/.exec(path);
     if (hook) {
@@ -969,12 +972,10 @@ export class ShellEntry extends WorkerEntrypoint<Env> {
     if (path === "/home/watch" && request.method === "GET") return this.ctx.exports.Drive.getByName(user).fetch(new Request("https://drive.internal/home", { headers: { upgrade: request.headers.get("upgrade") ?? "" } }));
     // alto logout: this device login is out of Alto at once, with every token it holds (#person, AppEntry) and every event
     // stream and WebSocket it opened in a file (endLogin); a stream from an app's server within a minute (AppEntry
-    // #whileSignedIn). A login never comes back under its name, so a token that a renewal under way still gets is out
-    // too: hence the day ahead.
+    // #whileSignedIn).
     if (path === "/cli/sign-out" && request.method === "POST") {
       if (!person!.deviceLogin) return fail("old-login", "This sign-in has no name of its own.", 400);
-      await this.#dbatStore(user).signedOut(person!.deviceLogin, Math.ceil(Date.now() / 1000) + 24 * 60 * 60);
-      await this.#dbatStore(user).endLogin(person!.deviceLogin);
+      await endDeviceLogin(this.ctx.exports, user, person!.deviceLogin);
       log("cli-sign-out", {});
       return json({ signedOut: true });
     }

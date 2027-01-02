@@ -29,6 +29,8 @@ export interface Env extends SealingEnv {
   ACCOUNTS_CLIENT_ID?: string;
   /** The oidcToken binding for accounts (cloudflare.config.ts): each token proves this Worker as that client. None under cf dev. */
   ACCOUNTS_OIDC?: { getToken(): Promise<string> };
+  /** Secret: what accounts signs its events to Alto with (accounts-events.ts). Unset, or under 32 characters: Alto hears none. */
+  ACCOUNTS_EVENTS_SECRET?: string;
   /** The shell origins (space-separated) whose page may use app backends. */
   ALTO_SHELL_ORIGINS: string;
   /**
