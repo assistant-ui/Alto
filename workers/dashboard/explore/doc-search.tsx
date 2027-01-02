@@ -16,11 +16,15 @@ export function DocSearch({ go, open }: { go: (path: string) => void; open?: Ref
   const dialog = useRef<HTMLDialogElement>(null);
   const list = useId();
   const [query, setQuery] = useState("");
-  const [selected, setSelected] = useState<Match>();
+  const [selected, setSelected] = useState<{ among: Match[]; at: number }>();
   const [index, setIndex] = useState<Awaited<ReturnType<typeof openSearch>>>();
-  const items = useMemo(() => results(query, index), [query, index]);
-  // The full text can change the order after someone has already used the arrow keys.
-  const active = Math.max(0, items.findIndex((item) => item.doc === selected?.doc));
+  const found = useMemo(() => results(query, index), [query, index]);
+  // Once someone has begun to choose, the rows they see stay where they are. What the full text adds comes below them.
+  const items = selected ? [...selected.among, ...found.filter(({ doc }) => !selected.among.some((item) => item.doc === doc))] : found;
+  const active = selected?.at ?? 0;
+  // What is on the screen. New results are in the page a moment before they show, and a key pressed then is about the old ones.
+  const drawn = useRef({ query, found });
+  useEffect(() => { requestAnimationFrame(() => requestAnimationFrame(() => { drawn.current = { query, found }; })); }, [found]);
   function clearQuery() {
     setQuery("");
     setSelected(undefined);
@@ -36,6 +40,9 @@ export function DocSearch({ go, open }: { go: (path: string) => void; open?: Ref
     clearQuery();
   }
   useImperativeHandle(open, () => show);
+  function point(at: number) {
+    if (at !== selected?.at) setSelected({ among: items, at });
+  }
   function choose(item: Match) {
     dialog.current?.close();
     go(destination(item));
@@ -49,14 +56,15 @@ export function DocSearch({ go, open }: { go: (path: string) => void; open?: Ref
       dialog.current?.close();
       return;
     }
-    if (!items.length) return;
+    const seen = !selected && drawn.current.query === query ? drawn.current.found : items;
+    if (!seen.length) return;
     if (e.key === "Enter") {
       e.preventDefault();
-      choose(items[active]);
+      choose(seen[active]);
     } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       e.preventDefault();
-      const next = (active + (e.key === "ArrowDown" ? 1 : -1) + items.length) % items.length;
-      setSelected(items[next]);
+      const next = (active + (e.key === "ArrowDown" ? 1 : -1) + seen.length) % seen.length;
+      setSelected({ among: seen, at: next });
       document.getElementById(list + next)?.scrollIntoView({ block: "nearest" });
     }
   }
@@ -105,7 +113,7 @@ export function DocSearch({ go, open }: { go: (path: string) => void; open?: Ref
           <div role="listbox" aria-label="Search results" id={list} key={query}>
             {items.map((item, i) => (
               <a key={item.doc.slug} id={list + i} role="option" href={destination(item)} tabIndex={-1} aria-selected={active === i}
-                onMouseMove={() => setSelected(item)} onClick={(e) => { if (plainPress(e)) { e.preventDefault(); choose(item); } }}>
+                onMouseMove={() => point(i)} onPointerDown={() => point(i)} onClick={(e) => { if (plainPress(e)) { e.preventDefault(); choose(item); } }}>
                 <Icon name={docIcon(item.doc)} size={19} />
                 <span>
                   {highlight(item.heading?.title ?? item.doc.title, item.mark)}
