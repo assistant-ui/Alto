@@ -291,7 +291,7 @@ function PaintSection({
   const editor = useEditor();
   const readOnly = useEditorState((s) => s.readOnly);
   const rows = Array.isArray(saved) ? saved : NONE;
-  const keys = useRowKeys(rows, samePaint);
+  const keys = useRowKeys(rows, samePaint, undefined, true);
   const noun = kind === "fills" ? "fill" : "stroke";
   const update = (i: number, patch: Partial<Stroke>) => (l: (Fill | Stroke)[]) => l.map((p, j) => (j === i ? { ...p, ...patch } : p));
   return (
