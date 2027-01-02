@@ -93,23 +93,50 @@ function cellsOf({ rows, ids }: Table) {
 }
 type Cells = ReturnType<typeof cellsOf>;
 /**
- * The rows, or columns, of two tables changed from `was`, in one order. One that the other took out goes, unless it was
- * written in meanwhile (`wrote`): then it stays with those words, where it was.
+ * Which of the lines `was` stand elsewhere among the others in `now`: as few as explain its order. Of two that changed
+ * places either may have moved: then not one of `others`.
+ */
+function movedIn(was: string[], now: string[], others?: Set<string>): Set<string> {
+  const at = new Map(was.map((id, i) => [id, i]));
+  const both = now.filter((id) => at.has(id));
+  /** The most lines up to each that kept their order, one of `others` counting a little more, and the one before it there. */
+  const worth = (id: string) => (others?.has(id) ? 1 + 1 / (both.length + 1) : 1);
+  const kept: { many: number; before: number }[] = [];
+  let last = -1;
+  for (const [i, id] of both.entries()) {
+    let [many, before] = [0, -1];
+    for (let j = 0; j < i; j++) if (kept[j]!.many > many && at.get(both[j]!)! < at.get(id)!) [many, before] = [kept[j]!.many, j];
+    many += worth(id);
+    kept.push({ many, before });
+    if (last < 0 || many > kept[last]!.many) last = i;
+  }
+  const moved = new Set(both);
+  for (let i = last; i >= 0; i = kept[i]!.before) moved.delete(both[i]!);
+  return moved;
+}
+
+/**
+ * The rows, or columns, of two tables changed from `was`, in one order. Each that one of them moved stands where they put
+ * it; where both moved the same one, the order is `mine`'s. One that the other took out goes, unless it was written in
+ * meanwhile (`wrote`): then it stays with those words, where it was.
  */
 function laidLines(was: string[], mine: string[], now: string[], wrote: (side: 0 | 1, id: string) => boolean): string[] {
   const at = new Map(was.map((id, i) => [id, i]));
   const sides = [mine, now] as const;
   const has = sides.map((ids) => new Set(ids));
-  // The order is that of the one that moved some; the other's own ones go after the one they are after there.
-  const stayed = mine.flatMap((id) => at.get(id) ?? []);
-  const s = stayed.every((place, i) => !i || place > stayed[i - 1]!) ? 1 : 0;
+  // Two orders that moved the same one can't both hold: two sorts laid together would be neither.
+  const moved = movedIn(was, mine, movedIn(was, now));
+  const theirs = movedIn(was, now, moved);
+  const s = moved.size && (!theirs.size || [...moved].some((id) => theirs.has(id))) ? 0 : 1;
   const o = s ? 0 : 1;
   const stays = (side: 0 | 1, id: string) => has[1 - side]!.has(id) || !at.has(id) || wrote(side, id);
-  const all = sides[s].filter((id) => stays(s, id));
+  // What the other put in or moved goes after the one it is after there.
+  const placed = (id: string) => s === 1 && moved.has(id) && has[1].has(id);
+  const all = sides[s].filter((id) => stays(s, id) && !placed(id));
   let next = 0;
   for (const id of sides[o]) {
-    if (has[s]!.has(id)) next = all.indexOf(id) + 1;
-    else if (stays(o, id)) all.splice(next++, 0, id);
+    if (has[s]!.has(id) && !placed(id)) next = all.indexOf(id) + 1;
+    else if (placed(id) || stays(o, id)) all.splice(next++, 0, id);
   }
   return all;
 }
@@ -123,7 +150,7 @@ export const laidTables = (was: Table, mine: Table, now: Table): Table => laid(w
  * The table `mine`, changed from `was`, without what can't stand beside `now`, for an Undo, which leaves what somebody else
  * has changed since: a cell in which both changed the same words says what it did in `was`, and a row or column they wrote in
  * stays. One they moved is where `mine` has it, and one they took out is still in it, as in `was`: laid over `now`
- * (laidTables), it is then as they have it, or in `mine`'s order if that moved some too (laidLines).
+ * (laidTables), it is then as they have it.
  */
 export const tableBeside = (was: Table, mine: Table, now: Table): Table => laid(was, mine, now).apart;
 function laid(was: Table, mine: Table, now: Table): { table: Table; apart: Table } {
