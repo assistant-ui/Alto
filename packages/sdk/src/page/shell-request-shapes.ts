@@ -76,6 +76,7 @@ export type ShellRequestShapes = ForEveryName<{
     ops: {
       watch: { data: { session: string; watch: string }; reply: Record<string, never> };
       unwatch: { data: { watch: string }; reply: Record<string, never> };
+      send: { data: { session: string; text: string }; reply: Record<string, never> };
       interrupt: { data: { session: string }; reply: Record<string, never> };
     };
   };

@@ -9,7 +9,7 @@ import { TrajectoryTreeTranscript } from "@assistant-ui/trajectory/react/tree";
 import { foldKeyOf, headerOf, stepToTree, totalsOf, treeContext, type TrajectoryNode } from "@assistant-ui/trajectory/tree";
 import { useFoot } from "alto-ui/use-foot";
 import { noteLines } from "./agent-said";
-import { saidByPerson, watchTrace, type Log } from "./agent-trace";
+import { asShown, watchTrace, type Log } from "./agent-trace";
 import { readTrace } from "./session-client";
 import { agentsError, agentsEmpty } from "../../components/looks";
 
@@ -33,7 +33,7 @@ function treeOf(log: Log, from: number): TrajectoryNode | undefined {
   const children = fold.steps.slice(from).map((s, i) => {
     const folded = JSON.stringify([context.hidden.get(s), s.actions?.map((a) => foldKeyOf(a, entry, context))]);
     let made = nodes.get(s);
-    if (made?.folded !== folded) nodes.set(s, (made = { node: stepToTree(saidByPerson(s), from + i, entry, context), folded }));
+    if (made?.folded !== folded) nodes.set(s, (made = { node: stepToTree(asShown(s), from + i, entry, context), folded }));
     return made.node;
   });
   return (log.tree = { ...(headerOf(entry) as TrajectoryNode), totals: totalsOf(doc), children });

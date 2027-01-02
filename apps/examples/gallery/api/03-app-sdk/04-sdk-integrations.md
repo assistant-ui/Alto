@@ -97,6 +97,7 @@ The account belongs to the file. A [scheduled job](07-liveworker-runtime.md#sche
 | `await alto.agents.list()` | Live sessions with this file open, newest first. `try-again` means Alto can’t tell right now. |
 | `alto.agents.watch(fn)` | Receive each session, then changes. An `ended` event can mean the file was detached. Returns an unsubscribe function. |
 | `alto.agents.watchConversation(id, fn, onError)` | Highly experimental. Receive the whole conversation as an array of `unstable_AgentMessage`, again each time it grows. `onError` means this file can’t read it any more. Alto retries a lost connection itself. Returns an unsubscribe function. |
+| `await alto.agents.send(id, text)` | Highly experimental. Write to the agent, for sessions with `writes`: up to 8,000 characters, 10 messages a minute. The agent is told that your app wrote it, not the person, so it never counts as their approval. Rejects with `unsupported` while the host’s program can’t tell the agent that. |
 | `await alto.agents.interrupt(id)` | Highly experimental. Stop the current turn and keep the session open. |
 | `await alto.agents.show(id)` | Show the session to the person. Call from a press. |
 | `await alto.agents.detach(id)` | Close this file and files opened with it there. The agent continues running. |
@@ -106,9 +107,9 @@ All start options are optional. Keep `name` within 80 characters and `brief` wit
 
 `start` has no idempotency key. An `AgentSession` has `id`, `name`, `host`, `provider`, `startedHere` and `state`. Handle `starting`, `working`, `idle`, `offline`, `ended` and `error`. An offline host can still be working. Check again before starting a replacement.
 
-The app and file that start a session can read its conversation and stop its turn: those sessions have `conversation: true` in `list()`, also after a reload. It works for the person who started it, while the file is open in the session. No other app, file or person can. Interrupting needs the host online and this browser paired with it, or the one that started the session. An app can’t write to the agent yet: it hears the file’s [events](07-liveworker-runtime.md).
+The app and file that start a session can read its conversation and stop its turn: those sessions have `conversation: true` in `list()`, also after a reload. It works for the person who started it, while the file is open in the session. No other app, file or person can. Interrupting needs the host online and this browser paired with it, or the one that started the session. So does sending.
 
-Each message has `role` (`user` or `assistant`), `text` and optional `tools` with a name, arguments, text output and failure flag when available. They can hold private data from the person’s other files and their host, so don’t store them in a file others can open.
+Each message has `role` (`user` for the person, `app` for yours, or `assistant`), `text` and optional `tools` with a name, arguments, text output and failure flag when available. They can hold private data from the person’s other files and their host, so don’t store them in a file others can open.
 
 Use [LiveWorker lifecycle methods](07-liveworker-runtime.md#lifecycle-methods) to hear when a turn or session ends. [Receive a result through a tool](#/agent-results) and check which session sent it.
 

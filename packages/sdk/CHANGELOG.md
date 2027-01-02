@@ -12,6 +12,10 @@ Versions below 0.0.1 (0.0.50 and down) were published as `@assistant-ui/appos`, 
   their turns: `alto.agents.watchConversation(id, fn, onError)` and `alto.agents.interrupt(id)`, for sessions with
   `conversation` in `alto.agents.list()`. Only the app and file that started the session can, and only for the person who
   started it. Messages are `unstable_AgentMessage`. Sessions started before this have no `conversation`.
+- Highly experimental: it may change or go at any time. An app can write to the agent it started:
+  `alto.agents.send(id, text)`, for sessions with `writes` in `alto.agents.list()`, up to 8,000 characters and 10 messages a
+  minute. The agent is told that the app wrote it, not the person. It rejects with `unsupported` where the host's program
+  can't tell the agent that yet. An `unstable_AgentMessage` of the app's has the `role` `app`.
 - In Alto Cloud, a call to a LiveWorker that isn't answered within half an hour no longer keeps the backend running. Alto
   does this: no update is needed.
 

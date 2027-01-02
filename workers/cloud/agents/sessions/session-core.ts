@@ -245,11 +245,14 @@ export interface SessionPair {
   as?: string;
 }
 
-/** The file that started the session. Only starts confirmed with conversation access include it. */
+/** The file that started the session, and what the person was told on the start sheet that its app may do from then on. */
 export interface SessionStarter {
   app: string;
   lw: string;
+  /** Read the conversation and stop its turn. */
   conversation?: true;
+  /** Write to the agent, each message named as the app's. */
+  writes?: true;
 }
 
 interface Meta {

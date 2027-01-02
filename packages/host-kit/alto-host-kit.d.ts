@@ -1311,7 +1311,7 @@ export type SwitchesInput = { refresh?: unknown } & (
 export declare class SessionCore {
   constructor(place: SessionPlace);
   /** agentsOpen false: agents open no files until the person turns it on. Absent, a place with files lets them. */
-  create(input: { id: string; owner: string; name: string; origin: string; url: string; agentsOpen?: boolean; startedBy?: { app: string; lw: string; conversation?: true } }): boolean;
+  create(input: { id: string; owner: string; name: string; origin: string; url: string; agentsOpen?: boolean; startedBy?: { app: string; lw: string; conversation?: true; writes?: true } }): boolean;
   view(user: string): {
     id: string;
     name: string;
@@ -1323,7 +1323,7 @@ export declare class SessionCore {
     agentsOpen: boolean;
     /** Kit 68. The host supports choosing tools when opening a file or connection. */
     toolAccess?: true;
-    startedBy?: { app: string; lw: string; conversation?: true };
+    startedBy?: { app: string; lw: string; conversation?: true; writes?: true };
     pinned?: number;
     pair?: { host: string; id: string; as?: string };
     logCount: number;

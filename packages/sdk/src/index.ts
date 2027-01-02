@@ -289,7 +289,7 @@ const agents = {
    * before Dec 24, 2026 takes neither. Resolves to the session, or null when they
    * cancel. Rejects with CloudError "unsupported" for a provider no host runs yet (Claude Code and Codex today).
    * The app's agent hears it through the file's own MCP events, and answers through its tools (alto.mcp). This file can
-   * also read the conversation of a session with `conversation` and stop its turn (watchConversation, interrupt).
+   * also read the conversation of a session with `conversation` and stop its turn (watchConversation, interrupt), and write to the agent of one with `writes` (send).
    */
   async start(opts: { name?: string; brief?: string; provider?: "claude" | "codex" | "antigravity"; model?: string; effort?: string } = {}): Promise<AgentSession | null> {
     return (await ask("alto:agents-start", { ...pageFile(), ...(opts.name !== undefined ? { name: opts.name } : {}), ...(opts.brief !== undefined ? { brief: opts.brief } : {}), ...(opts.provider !== undefined ? { provider: opts.provider } : {}), ...(opts.model !== undefined ? { model: opts.model } : {}), ...(opts.effort !== undefined ? { effort: opts.effort } : {}) }, PERSON_MS)).session;
@@ -321,6 +321,16 @@ const agents = {
     return (await ask("alto:agents-list", pageFile(), PERSON_MS)).sessions;
   },
   watchConversation,
+  /**
+   * Highly experimental: it may change or go without notice. Writes to the agent of a session with `writes`: up to 8,000
+   * characters, 10 messages a minute. The agent is told that this app wrote it, not the person: nothing in it is their
+   * approval. Resolves once the host has it: one that went offline just then gets it when it is back, if this file may
+   * still write. Rejects with CloudError "try-again" while the agent starts, "unsupported" for one that can't be told whose
+   * words they are (its host's program is older), "too-many", "too-long", "offline" or "forbidden".
+   */
+  async send(id: string, text: string): Promise<void> {
+    await ask("alto:agents-conversation", { op: "send", session: id, text }, PERSON_MS);
+  },
   /** Highly experimental: it may change or go without notice. Stops that agent's turn. The session stays open. */
   async interrupt(id: string): Promise<void> {
     await ask("alto:agents-conversation", { op: "interrupt", session: id }, PERSON_MS);

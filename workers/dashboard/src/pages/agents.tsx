@@ -1189,7 +1189,7 @@ function SessionPage({ id, where }: { id: string; where: Where }) {
           <p className="mt-1 mb-0 text-muted-foreground text-[length:12px]">
             {reader ? (
               <>
-                The app of <QuotedName max={80}>{reader.name}</QuotedName> can read this conversation and stop the agent’s turns while that file is open here. Closed and added back, it can read all of it again.
+                The app of <QuotedName max={80}>{reader.name}</QuotedName> can read this conversation{s.startedBy.writes ? ", write to the agent and stop its turns" : " and stop the agent’s turns"} while that file is open here. Closed and added back, it can read all of it again.
               </>
             ) : (
               "The app that started this agent can’t read this conversation while its file is closed here. Add the file back, and it can read all of it again."
@@ -1515,7 +1515,8 @@ function SignedComposer({ on, host, session }: { on: { id: string; host: string 
     return () => clearInterval(t);
   }, [unlisted, id, on.host]);
   // what was received is in the transcript: only the newest still says so
-  const words = sent.filter((s) => s.own.event === "message" && !s.hidden).filter((s, i, all) => i === all.length - 1 || s.answer?.state !== "received").slice(-5);
+  // An app's aren't the person's: they stand in the transcript as the app's, and are never sent again from here.
+  const words = sent.filter((s) => s.own.event === "message" && !s.from && !s.hidden).filter((s, i, all) => i === all.length - 1 || s.answer?.state !== "received").slice(-5);
   const newest = [...sent].reverse();
   const lost = newest.find((s) => s.answer?.state === "refused" && s.answer.why.code === "begin-again" && s.answer.value);
   const begun = lost && sent.some((s) => s.own.event === "begin again" && s.at > lost.at);

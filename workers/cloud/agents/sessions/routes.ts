@@ -56,7 +56,7 @@
 //   POST   /agents { host, provider?, folder?, prompt?, model?, effort?, name?, tz?, open?, id?, signature?, confirmation? }   a new session whose agent the
 //                                           host starts (online only). id: the session's, made by who asks, so that
 //                                           what they sign (signature, device-key.ts) or allow on the computer names it.
-//                                           open { app, lw, role?, conversation? }: an app's start (alto.agents.start, through the
+//                                           open { app, lw, role?, conversation?, writes? }: an app's start (alto.agents.start, through the
 //                                           shell): that file opens in it first (role at most the person's), the
 //                                           session hears all its events, and is the file's (startedBy)
 //   POST   /agents { host, resume: { conversation, ended }, prompt, promptId?, model?, effort?, name?, id, signature, confirmation? }
@@ -78,7 +78,8 @@ import { log } from "../../platform/log";
 import { formatSecret } from "../../identity/oauth/oauth";
 import { DESKTOP_APP } from "../../../../packages/protocol/src/cloud-headers";
 import { cleanText } from "../../../../packages/protocol/src/shown-name";
-import { SESSION_APP, SESSION_ID, filesBeside, pairOf, sessionLabel, sessionPath, startAsSent, appsOn, tooOld } from "./protocol";
+import { SESSION_APP, SESSION_ID, filesBeside, pairOf, sessionLabel, sessionPath, startAsSent, appsOn, tooOld, APP_MESSAGE_MAX, APP_MESSAGES_A_MINUTE } from "./protocol";
+import { mayConverse, type FileOf } from "./converse";
 import { fileToOpen, type FileAsk } from "./open-file";
 import { askBeside } from "./agent-session";
 import { lineRoute } from "./assistant-line";
@@ -88,6 +89,8 @@ import { APPROVER_KEY, COMMAND_MAX, HOST_ID, WATCH_OWNER, WATCH_URL, deleteSessi
 /** What a file's or connection's PATCH may carry. */
 const SWITCHES = new Set(["access", "readOnly", "off", "was", "refresh"]);
 
+/** The file whose app a call is for (?app=&lw=): then it may do only what that file may. */
+const fileIn = (q: URLSearchParams): FileOf | undefined => (q.has("app") || q.has("lw") ? { app: q.get("app") ?? "", lw: q.get("lw") ?? "" } : undefined);
 /** A command's name, made by the page that signed it. */
 const COMMAND_ID = /^[A-Za-z0-9_-]{10,64}$/;
 
@@ -187,7 +190,7 @@ export async function agentsRoute(request: Request, path: string, user: string, 
       if (typeof placed === "string") return fail("bad-request", placed, 400);
       const opens = body?.open !== undefined;
       if ((placed || opens) && cli) return browserOnly();
-      const asked = (typeof body?.open === "object" && body.open ? body.open : {}) as FileAsk & { conversation?: unknown };
+      const asked = (typeof body?.open === "object" && body.open ? body.open : {}) as FileAsk & { conversation?: unknown; writes?: unknown };
       const open = opens ? await fileToOpen({ app: asked.app, lw: asked.lw, name: asked.name, role: asked.role }, user, origin, exports) : undefined;
       if (opens && !open) return fail("not-found", "Nothing there, or it isn't shared with you.", 404);
       const onHost = placed && exports.AgentbaseHost.getByName(placed.host);
@@ -207,8 +210,8 @@ export async function agentsRoute(request: Request, path: string, user: string, 
         const live = sessions.length + unread.length;
         if ((await ws.noteSession(id)) === false) return fail("too-many", `You have ${live} agent sessions open, as many as Alto keeps. End one you no longer need in Alto's Settings, under Agents, then start a new one.`, 409);
       }
-      const conversation = placed && !goesOn && asked.conversation === true;
-      const startedBy = open && { app: open.app, lw: open.lw, ...(conversation && { conversation: true as const }) };
+      const isNew = placed && !goesOn;
+      const startedBy = open && { app: open.app, lw: open.lw, ...(isNew && asked.conversation === true && { conversation: true as const }), ...(isNew && asked.writes === true && { writes: true as const }) };
       const created = await session(id).create({ id, owner: user, name, origin, url: `${origin}${sessionPath(id)}`, ...(placed ? { agentsOpen: false } : {}), ...(startedBy && { startedBy }) });
       // The page's id is a session already (the same start sent twice): that one stays as it is.
       if (!created) return fail("exists", "This start was sent already.", 409);
@@ -271,6 +274,11 @@ export async function agentsRoute(request: Request, path: string, user: string, 
   const id = m[1]!;
   const rest = m[2] ?? "";
   const stub = session(id);
+  /** Why the app of `file` may not do that in this session; undefined: it may. */
+  const refuses = async (file: FileOf, what: "conversation" | "writes") => {
+    const may = await mayConverse(exports, user, id, file, what);
+    return may === "gone" ? fail("no-session", "No live session with this file open.", 404) : may === "no" ? fail("forbidden", "The person wasn't asked for that when this file started the session.", 403) : undefined;
+  };
   /** What a change answers: the session after it, kept so for when it can't be read (an app that just had its file opened there finds it in the list). */
   const changed = async () => {
     const v = await stub.view(user);
@@ -350,11 +358,24 @@ export async function agentsRoute(request: Request, path: string, user: string, 
     const body = (await jsonBody(request)) as { command?: unknown; event?: unknown; data?: unknown; signature?: unknown } | null;
     const { command, event, data, signature } = body ?? {};
     if (typeof command !== "string" || !COMMAND_ID.test(command) || typeof event !== "string" || event.length > 40 || typeof signature !== "object" || !signature || JSON.stringify(body).length > COMMAND_MAX) return fail("bad-request", "Send { command, event, data, signature }.", 400);
-    const one = { command, event, data, signature };
+    const from = fileIn(new URL(request.url).searchParams);
+    const { app, text } = (data ?? {}) as { app?: unknown; text?: unknown };
+    // An app's comes as its file's, whose access is asked each time: never without (a tab from before could send one again so).
+    if (!from && app !== undefined) return fail("bad-request", "An app's message names its file.", 400);
+    if (from) {
+      const isMessage = event === "message";
+      // Its name is in what is signed, and the host tells the agent of it: without one these would be the person's words.
+      if (isMessage ? typeof app !== "string" || !app.trim() || typeof text !== "string" || text.length > APP_MESSAGE_MAX : event !== "interrupt") return fail("bad-request", `An app sends an agent its own messages, up to ${APP_MESSAGE_MAX.toLocaleString("en-US")} characters, and interrupts.`, 400);
+      const no = await refuses(from, isMessage ? "writes" : "conversation");
+      if (no) return no;
+    }
+    const one = { command, event, data, signature, ...(from && { from }) };
     // The host object may run the build before, or restart, for a few minutes after a deploy: a `place` it didn't finish is none (its constructor).
     const sent = event === PLACE ? await host.place(user, id, one).catch(() => undefined) : await host.command(user, id, one);
     if (sent === undefined) return fail("try-again", "Alto is updating: try again in a minute.", 503);
     if (typeof sent === "object") return fail("shared", `Others can open or write into ${sent.shared.join(", ")}. Close it in this session first.`, 409);
+    if (sent === "unsupported") return fail("unsupported", "This agent can't be told yet that an app wrote something.", 409);
+    if (sent === "too-fast") return fail("too-many", `An app writes to an agent ${APP_MESSAGES_A_MINUTE} times a minute at most.`, 429);
     if (sent === "taken") return fail("taken", "This session has another command by that id already.", 409);
     if (sent === "full") return fail("too-many", "Too much waits for this host already. Send it again once it is connected.", 409);
     return sent ? json({ sent: true }) : fail("no-session", "No such session, or it ended.", 404);
@@ -374,13 +395,9 @@ export async function agentsRoute(request: Request, path: string, user: string, 
   }
   if (rest === "/trace" && request.method === "GET") {
     const q = new URL(request.url).searchParams;
-    if (q.has("app") || q.has("lw")) {
-      const file = await fileToOpen({ app: q.get("app"), lw: q.get("lw") }, user, origin, exports);
-      const v = file && (await stub.view(user));
-      if (!file || !v || v.ended !== undefined || !v.files.some((f) => !f.kind && f.app === file.app && f.lw === file.lw)) return fail("no-session", "No live session with this file open.", 404);
-      const starter = v.startedBy;
-      if (!starter?.conversation || starter.app !== file.app || starter.lw !== file.lw) return fail("forbidden", "This file doesn't have access to the conversation.", 403);
-    }
+    const file = fileIn(q);
+    const no = file && (await refuses(file, "conversation"));
+    if (no) return no;
     const after = Number(q.get("after") ?? 0);
     const read = await exports.AgentTrace.getByName(id).read(user, Number.isSafeInteger(after) && after >= 0 ? after : 0);
     return read ? json(read) : fail("no-trace", "This session runs on no host.", 404);

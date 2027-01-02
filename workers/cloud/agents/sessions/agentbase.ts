@@ -93,8 +93,9 @@ import { platformKeys } from "../../identity/keys";
 import type { Env } from "../../platform/config";
 import { FILE_TOKEN_TYPE, signPlatformJwt } from "../../identity/auth/token";
 import { OAUTH } from "../../identity/oauth/oauth";
-import { HOST_ID, HOSTS_CLOSED, LINE_CLOSED, PROVIDER_NAMES, SESSION_APP, appOn, appsOn, cantStart, tooOld, WORDS_ID, isChoice, isProvider, resumeAsSent, startAsSent, ENDED_AT, type EndedWhy, type HostResume, type HostStart } from "./protocol";
+import { HOST_ID, HOSTS_CLOSED, LINE_CLOSED, PROVIDER_NAMES, SESSION_APP, appOn, appsOn, cantStart, tooOld, WORDS_ID, isChoice, isProvider, resumeAsSent, startAsSent, ENDED_AT, type EndedWhy, type HostResume, type HostStart, APP_MESSAGES_A_MINUTE } from "./protocol";
 import { DISCORD_REQUIRED } from "../../integrations/discord";
+import { mayConverse, type FileOf } from "./converse";
 import { AGENTBASE_CLIENT, type SessionView, type Turn } from "./session-core";
 import type { Role } from "../../../../packages/protocol/src/live-workers";
 import { UNCONFIRMED_OWNER } from "../../identity/auth/auth";
@@ -193,6 +194,8 @@ export interface HostSession {
   conversation?: string;
   /** A person's words for it, and a stop, may name the conversation they saw: the host refuses them once it is in another, such as after a /clear typed there. */
   ofConversations?: true;
+  /** A message for it may name the app that wrote it, and it hears it as that app's, never as the person's. Not one that runs since before. */
+  ofApps?: true;
   error?: string;
   /** Its agent's usage limit stopped it: until when its messages wait there (ms). */
   waitsUntil?: number;
@@ -311,9 +314,11 @@ export interface SessionCommand {
   data?: unknown;
   signature?: unknown;
   at: number;
+  /** The file whose app it is from (routes.ts): none, it is the person's. */
+  from?: FileOf;
   answer?: CommandAnswer;
 }
-type Asked = Pick<SessionCommand, "command" | "event" | "data" | "signature">;
+type Asked = Pick<SessionCommand, "command" | "event" | "data" | "signature" | "from">;
 /** The newest of them; a PLACE that wasn't answered for good never goes, as nothing else tells of it. */
 const newestOf = (all: SessionCommand[]): SessionCommand[] => {
   const over = all.length - COMMANDS_KEPT;
@@ -768,7 +773,25 @@ export class AgentbaseHost extends DurableObject<Env> {
     this.#send(ws, { t: "session.command", id, command, event, data, signature });
   }
   #commandAll(ws: WebSocket, id: string) {
-    if (this.#sessions()[id]?.state !== "starting") for (const c of this.commands(id)) if (!c.answer || c.answer.state === "waits") this.#command(ws, id, c);
+    if (this.#sessions()[id]?.state === "starting") return;
+    for (const c of this.commands(id)) {
+      if (c.answer && c.answer.state !== "waits") continue;
+      if (c.from) this.ctx.waitUntil(this.#commandOfApp(ws, id, c, c.from));
+      else this.#command(ws, id, c);
+    }
+  }
+  /** An app's that waited for its host goes only if its file may still do that: else it is refused, and never goes. */
+  async #commandOfApp(ws: WebSocket, id: string, c: SessionCommand, from: FileOf) {
+    const may = await mayConverse(this.ctx.exports, this.#host()?.owner ?? "", id, from, c.event === "message" ? "writes" : "conversation").catch(() => undefined);
+    // Not known now: it waits for the next connect.
+    if (may === undefined) return;
+    if (may === "yes") return this.#command(ws, id, c);
+    const all = this.commands(id);
+    const at = all.findIndex((one) => one.command === c.command && (!one.answer || one.answer.state === "waits"));
+    if (at === -1) return;
+    all[at] = { command: c.command, event: c.event, at: c.at, from, answer: { state: "refused", why: { code: "no-access", text: "The app that sent it has no access to this agent any more." } } };
+    this.#kv.put(`commands:${id}`, all);
+    this.#changed();
   }
   /**
    * Whether a session keeps to what is its person's alone (SessionCore keepApart). Only this says so, from what is kept
@@ -854,9 +877,15 @@ export class AgentbaseHost extends DurableObject<Env> {
     }
   }
   /** Takes a command for a session's agent and passes it on: now, once the agent has started, or on the host's next connect. The same one again goes again. A PLACE goes by place. */
-  command(owner: string, id: string, c: Asked): boolean | "full" | "taken" {
+  command(owner: string, id: string, c: Asked): boolean | "full" | "taken" | "unsupported" | "too-fast" {
     const h = this.#host();
     if (!h || h.owner !== owner || !Object.hasOwn(this.#sessions(), id) || c.event === PLACE) return false;
+    if (c.from && c.event === "message") {
+      if (!this.#sessions()[id]!.ofApps) return "unsupported";
+      const all = this.commands(id);
+      const since = Date.now() - 60_000;
+      if (!all.some((one) => one.command === c.command) && all.filter((one) => one.from && one.event === "message" && one.at > since).length >= APP_MESSAGES_A_MINUTE) return "too-fast";
+    }
     return this.#take(id, c);
   }
   /** `taken`: another word has that name, and an answer names no more than that. */
@@ -866,7 +895,8 @@ export class AgentbaseHost extends DurableObject<Env> {
     if (had && had.event !== c.event) return "taken";
     // Sent again after a refusal, such as one that waits for a missing one: asked again, and answered as the computer has it.
     // A PLACE has no answer until then: refused before, it may be taken now (#isApart).
-    const one: SessionCommand = { ...c, at: had?.at ?? Date.now(), ...(had?.answer && c.event !== PLACE ? { answer: had.answer } : {}) };
+    const from = had?.from ?? c.from;
+    const one: SessionCommand = { ...c, ...(from && { from }), at: had?.at ?? Date.now(), ...(had?.answer && c.event !== PLACE ? { answer: had.answer } : {}) };
     const kept = newestOf(had ? all.map((o) => (o === had ? one : o)) : [...all, one]);
     if (new TextEncoder().encode(JSON.stringify(kept)).length > COMMANDS_MAX) return "full";
     this.#kv.put(`commands:${id}`, kept);
@@ -1066,8 +1096,8 @@ export class AgentbaseHost extends DurableObject<Env> {
       const all = Object.hasOwn(this.#sessions(), id) ? this.commands(id) : [];
       const at = all.findIndex((c) => c.command === m.command);
       if (at === -1 || !answer) return;
-      const { command, event, at: sentAt } = all[at]!;
-      all[at] = answer.state === "waits" ? { ...all[at]!, answer } : { command, event, at: sentAt, answer };
+      const { command, event, at: sentAt, from } = all[at]!;
+      all[at] = answer.state === "waits" ? { ...all[at]!, answer } : { command, event, at: sentAt, ...(from && { from }), answer };
       this.#kv.put(`commands:${id}`, all);
       if (event === PLACE) {
         // The computer marks the conversation private before it takes one: so it is here, whatever states come before the one that says so.
@@ -1223,7 +1253,7 @@ export class AgentbaseHost extends DurableObject<Env> {
       const error = str(m.error, 300);
       const waitsUntil = Date.parse(str(m.waitsUntil, 32) ?? "");
       const writer = str(m.writer, 200);
-      sessions[id] = { id, provider: s.provider, ...(s.folder ? { folder: s.folder } : {}), ...(s.model ? { model: s.model } : {}), ...(s.effort ? { effort: s.effort } : {}), state, ...(conversation ? { conversation, ...(m.ofConversations === true && conversation === m.conversation ? { ofConversations: true as const } : {}) } : {}), ...(error ? { error } : {}), ...(waitsUntil > Date.now() ? { waitsUntil } : {}), ...(writer ? { writer } : {}), ...(s.placed ? { placed: true as const } : {}), ...(s.private ? { private: true as const } : {}), ...(s.resumed !== undefined ? { resumed: s.resumed } : {}), at: s.at };
+      sessions[id] = { id, provider: s.provider, ...(s.folder ? { folder: s.folder } : {}), ...(s.model ? { model: s.model } : {}), ...(s.effort ? { effort: s.effort } : {}), state, ...(conversation ? { conversation, ...(m.ofConversations === true && conversation === m.conversation ? { ofConversations: true as const } : {}) } : {}), ...(m.ofApps === true ? { ofApps: true as const } : {}), ...(error ? { error } : {}), ...(waitsUntil > Date.now() ? { waitsUntil } : {}), ...(writer ? { writer } : {}), ...(s.placed ? { placed: true as const } : {}), ...(s.private ? { private: true as const } : {}), ...(s.resumed !== undefined ? { resumed: s.resumed } : {}), at: s.at };
       // It didn't go on after all: its session goes back to Trash, as it was. Why stays here, for the page that asked.
       if (s.resumed !== undefined && s.state === "starting" && state === "error") {
         sessions[id].failed = true;

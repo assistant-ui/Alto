@@ -2,7 +2,7 @@
 // the person's agent sessions that have the frame's file open, and new ones started from it. The app never sees a
 // host's id, a folder or a token: only each session's id, where it runs, how it is doing, and its name if this file
 // started it (any other is named by its agent and start day: asApp).
-//   watchConversation, interrupt   the file that started the session alone, as allowed at start (agent-conversation.ts).
+//   watchConversation, interrupt, send   the file that started the session alone, as allowed at start (agent-conversation.ts).
 //
 //   start   Alto's own sheet (PermissionPrompts' AgentStartDialog): the person picks the agent (the app's `provider`
 //           first, Claude Code when none), one of their online hosts, a folder there, and the model and effort (the app's
@@ -55,6 +55,8 @@ export interface AppAgentSession {
   startedHere: boolean;
   /** Started from this file, whose app may read the conversation while the file is open in it: closing the file ends nothing for good. */
   conversation?: true;
+  /** And write to its agent, as itself. */
+  writes?: true;
   /** Experimental. Why its agent doesn't answer now, where its host says: one of these words, never the host's own text. */
   why?: "limit" | "asks" | "stopped";
   /** Experimental. With "limit": when its agent's usage limit ends, ISO 8601. */
@@ -147,7 +149,8 @@ const STARTING_MS = 60_000;
 const unlisted = (s: SessionBrief): AppAgentSession["state"] => (Date.now() - s.at < STARTING_MS ? "starting" : "offline");
 
 /** What the person is told where they open the file that started session `s` in it again; nothing of any other. attachPicked takes it. */
-export const readsAgain = (s: Pick<AppAgentSession, "conversation">, app: string): string | undefined => (s.conversation ? `${app} can read the whole conversation again, also what was said since, and stop the agent` : undefined);
+export const readsAgain = (s: Pick<AppAgentSession, "conversation" | "writes">, app: string): string | undefined =>
+  s.conversation ? `${app} can read the whole conversation again, also what was said since, ${s.writes ? "write to the agent and stop it" : "and stop the agent"}` : undefined;
 
 /** A session as the person sees it in Alto, with its agent's state from their hosts. */
 export function seen(s: SessionBrief, hosts: AgentbaseHostView[], file: AgentsFile): AppAgentSession {
@@ -161,6 +164,7 @@ export function seen(s: SessionBrief, hosts: AgentbaseHostView[], file: AgentsFi
     state: on ? stateOf(on.h, on.hs) : unlisted(s),
     startedHere,
     ...(startedHere && s.startedBy?.conversation && { conversation: true as const }),
+    ...(startedHere && s.startedBy?.writes && { writes: true as const }),
     ...(on && whyOf(on.h, on.hs)),
   };
 }
@@ -233,7 +237,7 @@ async function sessionCalled(app: InstalledApp, file: AgentsFile, id: string) {
  */
 async function attach(app: InstalledApp, file: AgentsFile, id: string | undefined, gate: SheetGate): Promise<AppAgentSession | null> {
   /** `picked`: the person chose it just now. A session Alto says has the file open is joined, and nothing is signed for it. */
-  const join = async (s: Pick<AppAgentSession, "id" | "conversation">, picked = false) => {
+  const join = async (s: Pick<AppAgentSession, "id" | "conversation" | "writes">, picked = false) => {
     const opened = await asOpened(app, file);
     const view = await (picked ? attachPicked(s, opened, readsAgain(s, shownName(app.name, app.bundleId))) : attachInSession(s.id, opened));
     return asApp(view, seen(view, await listHosts().catch(() => []), file), file);
@@ -258,7 +262,7 @@ async function attach(app: InstalledApp, file: AgentsFile, id: string | undefine
 async function askToStart(app: InstalledApp, file: AgentsFile, name: string, brief: string | undefined, wants: Pick<AgentStartPrompt, "provider" | "model" | "effort">): Promise<AppAgentSession | null> {
   const start: AgentStartPrompt["start"] = async ({ host: known, folder, ...agent }) => {
     const host = known.id;
-    const made = await startOnHost({ host, known, ...agent, prompt: brief ?? "", name, ...(folder ? { folder } : {}), open: { ...(await asOpened(app, file)), conversation: true } });
+    const made = await startOnHost({ host, known, ...agent, prompt: brief ?? "", name, ...(folder ? { folder } : {}), open: { ...(await asOpened(app, file)), conversation: true, writes: true } });
     keepPick({ host, ...(folder ? { folder } : {}) });
     // Its host and state as the person's hosts say them now: just asked to start, it is starting.
     return asApp(made, seen(made, await listHosts().catch(() => []), file), file);
@@ -332,11 +336,11 @@ export async function agentsCall(app: InstalledApp, file: AgentsFile, msg: Recor
         const session = await sessionCalled(app, file, typeof msg.session === "string" ? msg.session : "");
         if (!session || session.view.ended !== undefined) throw new CloudError("no-session", "No live session with this file open.");
         if (!session.seen.conversation) throw new CloudError("forbidden", "This file doesn't have access to the conversation.");
-        return { user, id: session.view.id };
+        return { user, id: session.view.id, writes: !!session.seen.writes };
       };
       const { conversationCall } = await import("./agent-conversation");
       if (frame.signal.aborted) return {};
-      return await conversationCall({ app: app.bundleId, lw: file.lw, find }, msg, frame);
+      return await conversationCall({ app: app.bundleId, name: shownName(app.name, app.bundleId), lw: file.lw, find }, msg, frame);
     }
     if (msg.type === "alto:agents-list") {
       // Apps take one that isn't in it for ended, and let go of it: never said while one that may be the file's is unknown.

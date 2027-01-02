@@ -204,8 +204,12 @@ async function answered(session: string, host: string, sent: Sent, over: AbortSi
   }
 }
 
+/** How long an agent may take after its start until its host says what it can be told. */
+const STARTS_MS = 60_000;
+/** What the cloud refuses an app's command with (routes.ts /commands, agentbase.ts). */
+const APP_REFUSED = ["no-session", "forbidden", "no-access", "unsupported", "too-many", "bad-request", "other-user"];
 /** The assistant names a thread. A starting file is bound to one session even if a thread is reused. */
-export async function command(host: string, target: { thread: unknown } | { session: string; beforeSign: () => Promise<void> }, what: Extract<Own, { event: "message" | "interrupt" }>, over: AbortSignal, went?: () => void): Promise<void> {
+export async function command(host: string, target: { thread: unknown } | { session: string; from: { app: string; lw: string }; beforeSign: () => Promise<void> }, what: Extract<Own, { event: "message" | "interrupt" }>, over: AbortSignal, went?: () => void): Promise<void> {
   const { kid, key } = await deviceCode();
   const sessionOf = (h: AgentbaseHostView): HostSessionView | undefined => h.sessions.find((x) =>
     ("session" in target ? x.id === target.session : typeof target.thread === "string" && x.conversation === target.thread) && x.state !== "ended" && x.state !== "error");
@@ -219,12 +223,17 @@ export async function command(host: string, target: { thread: unknown } | { sess
   const s = sessionOf(h);
   if (!s) throw new CallError("ended", "This conversation has ended.");
   if (!mayWrite(h, s)) throw NOT_PAIRED(h);
+  // Before it is signed: an agent that can't be told whose words they are never gets an app's.
+  if (what.event === "message" && what.app !== undefined && !s.ofApps)
+    throw Date.now() - s.at < STARTS_MS ? new CallError("try-again", "This agent is still starting. Try again in a moment.") : new CallError("unsupported", `This agent can't take messages from apps. Update Alto's program on ${h.name}, then start a new one.`);
   if (over.aborted) throw NO_ACCESS();
-  const sent = await sendCommand(s.id, host, s.ofConversations ? { ...what, conversation: s.conversation } : what, "session" in target ? target.beforeSign : undefined);
+  const sent = await sendCommand(s.id, host, s.ofConversations ? { ...what, conversation: s.conversation } : what, "session" in target ? target : undefined);
   went?.();
   const now = await answered(s.id, host, sent, over);
   if (now.answer?.state !== "refused") return;
   const { code, text } = now.answer.why;
+  // The app is told in the cloud's words what the cloud refused.
+  if ("session" in target && APP_REFUSED.includes(code)) throw new CallError(code, text);
   if (code === "begin-again") throw new CallError(code, `${h.name} lost its record of what you sent, so it takes nothing more until you start over with it: in Alto's Settings, open Agents, then this conversation, and press "Start over with it".`);
   // One that names no conversation always ends the agent: Alto's own, on its page in Settings.
   const other = what.event === "interrupt" ? `so it wasn't stopped. To end the agent whatever it is in, open Agents in Alto's Settings, pick ${h.name}, then this agent, and end its session.` : "so it didn't get this.";

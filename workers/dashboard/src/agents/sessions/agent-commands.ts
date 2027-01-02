@@ -29,7 +29,7 @@ export interface CommandFile {
 }
 /** The conversation it is for, as the computer names it: only of an agent whose host says `ofConversations`, which refuses it once the agent is in another. */
 type Of = { conversation?: string };
-export type Own = ({ event: "message"; text: string; saw?: string; /** What wrote it calls it, which the message keeps: only to a computer whose hello says `ids`. */ id?: string } & Of) | ({ event: "interrupt" } & Of) | { event: "open"; file: CommandFile } | { event: "close"; file: string } | { event: "go on"; missing: number[] } | { event: "begin again"; value: string };
+export type Own = ({ event: "message"; text: string; saw?: string; /** What wrote it calls it, which the message keeps: only to a computer whose hello says `ids`. */ id?: string; /** The app that wrote it, as the agent is told: only to an agent whose host says `ofApps` of it. */ app?: string } & Of) | ({ event: "interrupt" } & Of) | { event: "open"; file: CommandFile } | { event: "close"; file: string } | { event: "go on"; missing: number[] } | { event: "begin again"; value: string };
 
 /** A command of this browser's: as it was signed, and what became of it. */
 export interface Sent {
@@ -39,6 +39,8 @@ export interface Sent {
   own: Own;
   data: unknown;
   signature: unknown;
+  /** The file whose app sent it (agent-conversation.ts), not the person: the cloud takes it only as long as that file may. */
+  from?: { app: string; lw: string };
   answer?: CommandAnswer;
   /** Why Alto doesn't have it yet. */
   error?: string;
@@ -54,9 +56,9 @@ const KEPT = 50;
  * One call about a session's commands, and what it answered. The lock is held meanwhile, and what Alto didn't take goes
  * again by itself: one that was only slow is the same command twice, which counts once.
  */
-const ask = (asked: Asked, session: string, init: RequestInit): Promise<{ res: Response; body: unknown }> =>
+const ask = (asked: Asked, session: string, init: RequestInit, from?: Sent["from"]): Promise<{ res: Response; body: unknown }> =>
   limited(asked, () => new Error("No answer."), async (signal, heard) => {
-    const res = await fetch(`/api/cloud/agents/${session}/commands`, { ...init, signal });
+    const res = await fetch(`/api/cloud/agents/${session}/commands${from ? `?${new URLSearchParams(from)}` : ""}`, { ...init, signal });
     heard();
     return { res, body: (await res.json().catch(() => null)) as unknown };
   });
@@ -99,10 +101,10 @@ const hashOf = (signature: unknown) => sha256((signature as { sig: string }).sig
 export const noteStart = (session: string, signature: unknown): Promise<void> => locked(session, async (at) => void (await write(at, { n: 0, last: await hashOf(signature), sent: [] })));
 
 /** Signs a command and keeps it, in the lock. */
-const make = async (at: string, session: string, host: string, { event, ...own }: Own, chain: Chain, n: number, prev: string): Promise<Sent> => {
+const make = async (at: string, session: string, host: string, { event, ...own }: Own, chain: Chain, n: number, prev: string, from?: Sent["from"]): Promise<Sent> => {
   const data = { n, prev, ...own };
   const signature = await sign(await deviceKey(), { aud: `https://alto-os.com/agentbase/hosts/${host}`, event: `session.${event}`, to: { session }, data });
-  const sent: Sent = { command: `${n}-${randomId(12)}`, n, at: Date.now(), own: { event, ...own } as Own, data, signature };
+  const sent: Sent = { command: `${n}-${randomId(12)}`, n, at: Date.now(), own: { event, ...own } as Own, data, signature, ...(from && { from }) };
   await write(at, { n, last: await hashOf(signature), sent: [...chain.sent, sent] });
   return sent;
 };
@@ -146,12 +148,13 @@ export const sayHello = async (session: string, host: string): Promise<void> => 
 const ALTO_REFUSED = "alto-refused";
 /** Hands it to Alto; the one it couldn't, with why. It goes again with the next look, unless Alto won't ever take it. */
 const post = async (session: string, { error: _, ...sent }: Sent): Promise<Sent> => {
-  const { command, own, data, signature } = sent;
-  const { res, body } = (await ask("closing", session, sending({ command, event: own.event, data, signature })).catch(() => undefined)) ?? {};
+  const { command, own, data, signature, from } = sent;
+  const { res, body } = (await ask("closing", session, sending({ command, event: own.event, data, signature }), from).catch(() => undefined)) ?? {};
   if (res?.ok) return sent;
-  const isForGood = res?.status === 400 || res?.status === 413;
-  const no = body as { message?: string } | null | undefined;
-  if (isForGood) return { ...sent, answer: { state: "refused", why: { code: ALTO_REFUSED, text: no?.message ?? `Alto answered ${res!.status}` } } };
+  // An app's is for now, and the app is told why: one that is refused never goes later.
+  const isForGood = res?.status === 400 || res?.status === 413 || (from !== undefined && !!res && res.status >= 400 && res.status < 500);
+  const no = body as { error?: string; message?: string } | null | undefined;
+  if (isForGood) return { ...sent, answer: { state: "refused", why: { code: (from && no?.error) || ALTO_REFUSED, text: no?.message ?? `Alto answered ${res!.status}` } } };
   return { ...sent, error: no?.message ?? (res ? `Alto answered ${res.status}.` : "Alto can't be reached.") };
 };
 
@@ -183,7 +186,7 @@ const passGaps = async (at: string, session: string, host: string) => {
 };
 
 /** Signs a command and sends it. It is kept first: one that couldn't be sent goes again with the next look. */
-export const sendCommand = async (session: string, host: string, own: Own, beforeSign?: () => Promise<void>): Promise<Sent> => {
+export const sendCommand = async (session: string, host: string, own: Own, app?: { from: Sent["from"]; beforeSign: () => Promise<void> }): Promise<Sent> => {
   // before it gets a number: the words stay with the person
   if (own.event === "message" && own.text.length > MESSAGE_MAX)
     throw new Error(`This message is too long: ${own.text.length.toLocaleString()} characters, and an agent takes ${MESSAGE_MAX.toLocaleString()} at most. Shorten it, or send it in parts.`);
@@ -191,8 +194,8 @@ export const sendCommand = async (session: string, host: string, own: Own, befor
     await passGaps(at, session, host);
     const chain = await read(at);
     // A file may have lost access while this browser waited for another tab.
-    if (beforeSign) await beforeSign();
-    const sent = await make(at, session, host, own, chain, chain.n + 1, chain.last);
+    await app?.beforeSign();
+    const sent = await make(at, session, host, own, chain, chain.n + 1, chain.last, app?.from);
     const now = await post(session, sent);
     if (now !== sent) await noted(at, [now]);
     return now;
@@ -227,7 +230,7 @@ export const nameRefused = (s: Sent & { own: { event: "open"; file: CommandFile 
 export const isOver = ({ answer }: Sent) => answer !== undefined && answer.state !== "waits";
 
 /** The newest words that are only received: the computer refuses them after all when the agent didn't get them, such as after a /clear. */
-const mayTurn = (sent: readonly Sent[]): Sent[] => sent.filter((s) => s.own.event === "message" && !s.hidden).slice(-5).filter((s) => s.answer?.state === "received");
+const mayTurn = (sent: readonly Sent[]): Sent[] => sent.filter((s) => s.own.event === "message" && !s.from && !s.hidden).slice(-5).filter((s) => s.answer?.state === "received");
 /** When that was last read, by session, and how often it is while nothing else waits. */
 const turnsRead = new Map<string, number>();
 const TURNS_MS = 15_000;

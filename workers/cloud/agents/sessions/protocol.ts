@@ -307,6 +307,9 @@ export function occurrenceFor(name: string, row: LaneRow, epoch: string): { even
 export const MAX_FILES = 30;
 /** How long a message to an agent may be, which harness-launcher takes no more of either. */
 export const MESSAGE_MAX = 32_000;
+/** The longest message an app sends the agent it started, and how many of them a session takes in a minute. */
+export const APP_MESSAGE_MAX = 8_000;
+export const APP_MESSAGES_A_MINUTE = 10;
 
 // --- The files a file lists beside itself (a workspace, its boards)
 

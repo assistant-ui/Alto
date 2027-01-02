@@ -86,7 +86,7 @@ export const CAPABILITIES: Record<Capability, { label: string; ask: string; deta
     label: "Agent sessions",
     ask: "wants to start and manage agent sessions on your hosts",
     detail:
-      "It sees sessions with its file open and can end those it started. Once you approve a start, it can read that whole conversation, tool results included, and stop the agent.",
+      "It sees sessions with its file open and can end those it started. Once you approve a start, it can read that whole conversation, tool results included, give the agent more work at any time, and stop it.",
   },
   // Asked at an app's first alto.files.links() that may ask.
   names: {

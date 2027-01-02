@@ -22,6 +22,8 @@ export interface AgentSession {
   startedHere: boolean;
   /** Highly experimental: it may change or go without notice. This file may read its conversation and stop its turn: the app started it here, and the person agreed. */
   conversation?: true;
+  /** Highly experimental: it may change or go without notice. This file may also write to its agent (send). */
+  writes?: true;
   /**
    * Experimental: it may change or go without notice. Why its agent doesn't answer now, where its host says: "limit",
    * its usage limit is used up until `until`; "asks", its start waits for the person's yes on its host; "stopped", it was
@@ -34,7 +36,8 @@ export interface AgentSession {
 
 /** Highly experimental: it may change or go without notice. One message of a session's conversation, oldest first. */
 export interface AgentMessage {
-  role: "user" | "assistant";
+  /** `app`: this app wrote it (alto.agents.send). */
+  role: "user" | "app" | "assistant";
   text: string;
   /** What the agent called, with the text of the answer. It can hold private data from the person's other files and their host. */
   tools?: { name: string; arguments?: Record<string, unknown>; output?: string; failed?: true }[];

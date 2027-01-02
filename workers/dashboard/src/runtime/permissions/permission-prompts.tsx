@@ -151,6 +151,7 @@ function AgentStartDialog({ prompt }: { prompt: AgentStartPrompt }) {
       <p className={noticeLine}>
         {PROVIDER_NAMES[provider] ?? provider} starts on the host you pick, in a session named <QuotedName max={80}>{prompt.name}</QuotedName> with {prompt.appName}’s file open. From then on {prompt.appName} can read the whole conversation, tool results included, and stop the agent, without asking you again. The agent can read files and run commands on that host, and what it finds can show up there.
       </p>
+      <p className={noticeLine}>It can also give the agent work at any time, without asking you again. The agent is told that {prompt.appName} wrote it, not you, and may run commands for it on that host.</p>
       {prompt.brief && (
         <>
           <p className={noticeLine}>Its first words:</p>

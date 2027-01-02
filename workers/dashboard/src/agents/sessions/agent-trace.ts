@@ -46,6 +46,22 @@ function traceFold() {
   };
 }
 
+/** The app whose message to the agent a step is, and its words: the host names it beside them (harness-launcher's channel), and never shows them as the person's. */
+export function saidByApp(step: Step): { app: string; text: string } | undefined {
+  for (const e of Object.values(step.extensions ?? {})) {
+    const c = (e as { channel?: { attributes?: Record<string, string>; body?: string } } | undefined)?.channel;
+    const { server, event, written_by: app } = c?.attributes ?? {};
+    if (c?.body && server === "app" && event === "message" && app) return { app, text: unescaped(c.body) };
+  }
+  return undefined;
+}
+
+/** A step as Agents shows it: the person's words under their device, an app's as that app's. */
+export function asShown(step: Step): Step {
+  const by = saidByApp(step);
+  return by ? { ...step, source: "system", content: [{ type: "text", text: `${by.app}, an app, wrote: ${by.text}` }] } : saidByPerson(step);
+}
+
 /** Words as they were before the host put them into its channel's tag. */
 const unescaped = (text: string) => text.replace(/&(lt|gt|amp);/g, (_, c: string) => ({ lt: "<", gt: ">", amp: "&" })[c]!);
 /** What this person signed for the agent, as their computer handed it over (harness-launcher's channel), is theirs, under their device's name there. */
