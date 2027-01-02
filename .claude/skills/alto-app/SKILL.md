@@ -211,7 +211,7 @@ list) or saves, have that answer take a second or two, scroll and type meanwhile
   Repeat with someone else inserting words above the caret while focus is elsewhere.
 - [ ] The checklist at the end of design.md
 - [ ] No errors in the console
-- [ ] After changing how ids are matched, try a deletion and a rewrite together locally. Merge in both orders with someone else’s edit to the deleted item and check where their words land.
+- [ ] After changing how ids are matched, try a deletion and a rewrite together locally. Merge in both orders with someone else’s edit to the deleted item and check where their words land. Then have two people change different parts of one unnamed item, its id sent: it stays one.
 
 Fix what you see before you say it is done. Then tell the person how to open it, and what you didn't check.
 

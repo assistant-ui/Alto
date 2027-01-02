@@ -78,6 +78,8 @@ export type Block = {
   ids?: TableIds;
   /** A grid's boxes in reading order. Like table ids, these stay out of what an agent reads. */
   boxIds?: string[];
+  /** Ids inferred by position alone on the last edit, in case a concurrent edit arrives later. */
+  guessedBoxIds?: string[];
   /** A ticked to-do. */
   checked?: true;
   /** How far in a list's row is set, from 1. Left out at the edge. */
@@ -650,10 +652,11 @@ function boxesWithIds(b: Block, was?: Block, beside?: Block): Block {
     if (gap.length === end - start && gap.length === limit - first) places.splice(start, gap.length, ...gap);
     start = end + 1;
   }
+  const guessedBoxIds = places.flatMap((i, j) => i !== undefined && paired[j] === undefined ? [ids[i]!] : []);
   const added = after.slice(from, toB).filter((_, j) => places[j] === undefined);
   const fresh = saidIds(added, new Set([...ids, ...(beside?.boxIds ?? [])])).rows;
   const middle = places.map((i) => (i === undefined ? fresh.shift()! : ids[i]!));
-  return { ...b, boxIds: [...ids.slice(0, from), ...middle, ...ids.slice(to)] };
+  return { ...b, boxIds: [...ids.slice(0, from), ...middle, ...ids.slice(to)], ...(guessedBoxIds.length && { guessedBoxIds }) };
 }
 
 /** A file supplies missing ids in memory. The next edit of that block keeps them. */
@@ -673,7 +676,7 @@ export const withIdsOn = <P extends Page>(page: P, last: Map<string, Block>): P 
   return blocks === page.blocks ? page : { ...page, blocks };
 };
 /** A block as an agent reads it. */
-export const withoutIds = ({ ids: _, boxIds: _boxes, ...b }: Block): Block => b;
+export const withoutIds = ({ ids: _, boxIds: _boxes, guessedBoxIds: _guessed, ...b }: Block): Block => b;
 
 /** A callout's look, of a block or on its own. */
 export type Look = Pick<Block, "color" | "ink" | "icon">;
@@ -1027,11 +1030,12 @@ function bothBoxes(from: Block, mine: Block, now: Block): Block | undefined {
   const grid = (b: Block, before?: Block) => {
     const boxes = gridRows(b.text);
     const flat = boxes.flat();
-    const ids = validBoxes(flat.length, b.boxIds) ?? boxesWithIds(b, before).boxIds!;
+    const identified = validBoxes(flat.length, b.boxIds) ? b : boxesWithIds(b, before);
+    const ids = identified.boxIds!;
     const cells = new Map(ids.map((id, i) => [id, flat[i]!]));
     let i = 0;
     const rows = boxes.map((row) => row.map(() => ids[i++]!));
-    return { cells, rows, layout: JSON.stringify(rows) };
+    return { cells, rows, guessed: identified.guessedBoxIds, layout: JSON.stringify(rows) };
   };
   const was = grid(from);
   const [my, their] = [grid(mine, from), grid(now, from)];
@@ -1073,7 +1077,7 @@ function bothBoxes(from: Block, mine: Block, now: Block): Block | undefined {
     if (a.name === b.name && a.html === b.html) return a;
     // Position alone cannot tell a rewrite from a replacement. Keep both versions if someone else edited it.
     if ((a.name !== had.name || a.html !== had.html) && (b.name !== had.name || b.html !== had.html)) {
-      touch ||= !boxMatch(had, a) || !boxMatch(had, b);
+      touch ||= !!my.guessed?.includes(id) || !!their.guessed?.includes(id);
     }
     return { name: laid(had.name, a.name, b.name), html: laid(had.html, a.html, b.html) };
   }));
