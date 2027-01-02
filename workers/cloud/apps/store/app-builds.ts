@@ -56,7 +56,7 @@ interface OpenUpload {
 }
 
 /** A full store (LIMITS.bundlesPerApp) prunes down to this many bundles, so it doesn't prune on every new build. */
-const BUNDLES_AFTER_PRUNE = 40;
+const BUNDLES_AFTER_PRUNE = 150;
 
 /** The newest builds a store never prunes: pages a few builds behind still find theirs. */
 const BUNDLES_KEPT_NEWEST = 10;
