@@ -172,12 +172,7 @@ function Deck({ worker }: { worker: LiveWorker }) {
             spellCheck
             value={ed.boxText}
             onChange={ed.onInput}
-            onFocus={ed.onFocus}
-            onBlur={ed.onBlur}
-            onPointerDown={ed.onPointerDown}
-            onPointerCancel={ed.onPointerCancel}
-            onScroll={ed.onScroll}
-            onSelect={ed.onSelect}
+            {...ed.editorFocus}
             placeholder={"# Title\n\nA subtitle\n\n---\n\n## The next slide\n\n- A point\n- Another"}
             className="min-h-48 resize-none rounded-lg border bg-transparent px-3 py-2.5 font-mono text-meta leading-5 outline-none placeholder:text-muted-foreground focus-visible:ring-3 focus-visible:ring-ring/50 md:order-1"
           />

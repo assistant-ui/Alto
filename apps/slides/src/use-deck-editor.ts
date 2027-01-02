@@ -438,8 +438,7 @@ export function useDeckEditor({
     refusal,
     editor,
     onInput,
-    ...place.handlers,
-    onFocus,
+    editorFocus: { ...place.handlers, onFocus },
     onCompositionStart: () => (composing.current = true),
     onCompositionEnd: () => {
       composing.current = false;

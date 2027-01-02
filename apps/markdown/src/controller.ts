@@ -57,7 +57,7 @@ let moveAgain: (() => void) | undefined;
 /** The text box, while editing. */
 let editor: HTMLTextAreaElement | null = null;
 const placeInEditor = textareaFocus(() => editor);
-export const editorFocus = { ...placeInEditor.handlers, onKeyDown: placeInEditor.restore };
+export const editorFocus = placeInEditor.handlers;
 let ready: Promise<void> = Promise.resolve();
 
 /** True when Alto didn't say which file this is: the page opens none (and writes none) until it asks again. */

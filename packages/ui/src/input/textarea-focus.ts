@@ -48,6 +48,7 @@ export function textareaFocus(editor: () => HTMLTextAreaElement | null, options:
     requestAnimationFrame(restore);
   }
 
+  const restore = () => pending?.();
   const place = {
     range: [0, 0] as [number, number],
     /** An edit while away moved the saved range and left the browser's at the end. */
@@ -55,9 +56,10 @@ export function textareaFocus(editor: () => HTMLTextAreaElement | null, options:
     top: 0,
     track,
     /** A key or a change to the text can come before the next frame. */
-    restore: () => pending?.(),
+    restore,
     handlers: {
       onFocus,
+      onKeyDown: restore,
       // A selection made just before blur may have no select event while the box still has focus.
       onBlur: () => {
         if (!pending || editor()?.selectionEnd) track();
