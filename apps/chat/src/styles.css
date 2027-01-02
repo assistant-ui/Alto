@@ -49,6 +49,19 @@
   color: var(--ink-3);
 }
 
+/* After the name of an agent's conversation: where it is. */
+.chat-where {
+  flex: none;
+  max-width: 40%;
+  padding: 0 8px 0 4px;
+  overflow: hidden;
+  color: var(--ink-3);
+  font-size: 12px;
+  line-height: 16px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 /* The bar over it has the conversation's own ground. */
 .panels-main .panels-head.is-glass {
   background: color-mix(in srgb, var(--ground) 80%, transparent);
@@ -182,6 +195,10 @@
   padding: 0;
   list-style: none;
 }
+/* Those of a message end where its words do, also in more than one row. */
+.chat-asked > .chat-files {
+  justify-content: flex-end;
+}
 .chat-files > li {
   display: flex;
   align-items: center;
@@ -204,6 +221,7 @@
   object-fit: cover;
 }
 .chat-files > li > svg {
+  flex: none;
   margin-left: 6px;
 }
 .chat-link:hover {

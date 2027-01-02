@@ -58,7 +58,7 @@ const Said = (said: { message: Message; drawing: Drawing }) => (
 /** Whether the person said it: what a channel brought is theirs only where the host checked that they signed it, whatever name it gives. */
 const isTheirs = ({ role, from }: Message) => role === "user" && (!from || from.signed === true);
 function Row({ message, drawing: { Drawn } }: { message: Message; drawing: Drawing }) {
-  if (isTheirs(message)) return <li className="chat-asked">{message.children.map((part, i) => part.type === "root" && <Typed key={i} part={part} />)}<More message={message} /></li>;
+  if (isTheirs(message)) return <li className="chat-asked">{message.children.map((part, i) => (part.type === "root" ? <Typed key={i} part={part} /> : part.type === "media" && <small key={i}>{part.mediaType.startsWith("image/") ? "A picture" : "A file"}</small>))}<More message={message} /></li>;
   const last = message.children.at(-1);
   // Words that grow and a call that runs show by themselves that it works.
   const shows = last?.type === "root" ? last.data.part === "text" : last?.type === "call" && last.status === "running";

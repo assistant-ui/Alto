@@ -202,10 +202,14 @@ function readThreads(s: Source, host: string, hear: (now: Answer<{ threads: Thre
     if (!mine.hear.size) (mine.end(), listing.delete(host));
   };
 }
-/** When conversation `id` on `host` ended, as the host's list says it; none while that isn't known, or it hasn't. */
-export function useEnded(host: string, id: string | undefined): string | undefined {
+/** Conversation `id` as `host` lists it; none while that isn't known. */
+export function useHead(host: string, id: string | undefined): ThreadHead | undefined {
   const now = useAnswer<{ threads: ThreadHead[] }>((s, tell) => (id ? readThreads(s, host, tell) : () => {}), `${host} ${id ?? ""}`);
-  const head = now.data?.threads.find((t) => t.id === id);
+  return now.data?.threads.find((t) => t.id === id);
+}
+/** When it ended, as the list says it; none while that isn't known, or it hasn't. */
+export function useEnded(host: string, id: string | undefined): string | undefined {
+  const head = useHead(host, id);
   return head?.status === "ended" ? head.at : undefined;
 }
 /** Why one refused: Alto's code for it, which says what kind it is, and its sentence for people. */
