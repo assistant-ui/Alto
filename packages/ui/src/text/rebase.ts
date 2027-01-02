@@ -5,6 +5,7 @@ import { diffArrays } from "diff";
 import { beginAt, findAgain, once } from "./find-again";
 import { hunksOf, lineHunks } from "./line-hunks";
 import { mergeLines } from "./merge-lines";
+import { stillIn } from "./still-in";
 
 /** Where `b` differs from `a`, two texts or two lists, as one stretch: from `from` in both, to `to` in `a` and `toB` in `b`. */
 export function stretch(a: ArrayLike<string>, b: ArrayLike<string>) {
@@ -87,10 +88,18 @@ export function byLines(was: string, now: string, at: number, hunks = changedLin
   if (`\n${was}\n`.slice(line, h.to + 1) === `\n${now}\n`.slice(line + by, h.toB + 1)) return at + by;
   const moved = sameLine(was, now, at, at);
   if (moved !== undefined) return moved;
-  // A line added elsewhere may be this one, moved and edited. Only follow a match into the added lines.
+  // The letters around the caret can match by chance. Follow a moved line only if it kept most of its words.
   if (hunks.some((part) => part.from === part.to)) {
     const found = findAgain(was, now, at, at);
-    if (found !== undefined && hunks.some((part) => part.from === part.to && part.fromB <= found && found < part.toB)) return found;
+    if (found !== undefined && hunks.some((part) => part.from === part.to && part.fromB <= found && found < part.toB)) {
+      const lineWords = (text: string, start: number) => {
+        const end = text.indexOf("\n", start);
+        return wordsOf(text.slice(start, end < 0 ? text.length : end)).filter((word) => /[\p{L}\p{M}\p{N}_]/u.test(word));
+      };
+      const words = lineWords(was, line);
+      const there = lineWords(now, found && now.lastIndexOf("\n", found - 1) + 1);
+      if (words.filter(stillIn(words, there)).length * 2 > words.length) return found;
+    }
   }
   return Math.min(h.toB, now.length);
 }

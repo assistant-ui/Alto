@@ -1,9 +1,10 @@
 // Two people's changes to one text, in one text (a dump, a sticky, a note on a board): what each of them wrote stays.
 // What becomes of the words both changed is decided here alone (lay). And how a field shows it while somebody types in it.
 import { once } from "./find-again";
-import { type Hunk, hunksOf, lineHunks } from "./line-hunks";
+import { type Hunk, lineHunks } from "./line-hunks";
 import { oneLine } from "./one-line";
 import { byLines, holds, kept, rebase, stretch, wordsOf } from "./rebase";
+import { stillIn } from "./still-in";
 
 /**
  * `mine`, changed from `base`, over the file as it is now (`theirs`): both changes (alto-ui/rebase). Where both changed
@@ -79,23 +80,6 @@ const lines = (text: string, from: number, to: number): [number, number] => {
 function changedLines(base: string, mine: string): [number, number] {
   const { from, toB } = stretch(base, mine);
   return lines(mine, from, toB);
-}
-
-/** The most work of comparing words letter by letter at one time, about 20 ms: the letters of the ones times those of the others. Past it, only whole words count. */
-const MAX_LETTERS = 200_000;
-/** Which of `words` are in `others` still, maybe corrected: more than half of the longer one's letters are in both. */
-function stillIn(words: string[], others: string[]): (word: string) => boolean {
-  const whole = new Set(others);
-  if (words.join("").length * others.join("").length > MAX_LETTERS) return (word) => whole.has(word);
-  const letters = others.map((other) => [...other.toLowerCase()]);
-  return (word) => {
-    if (whole.has(word)) return true;
-    const a = [...word.toLowerCase()];
-    return letters.some((b) => {
-      const most = Math.max(a.length, b.length);
-      return Math.min(a.length, b.length) * 2 > most && hunksOf(a, b).reduce((left, h) => left - (h.to - h.from), a.length) * 2 > most;
-    });
-  };
 }
 
 /** Whether the word of `base` that `at` is in, or right after (`before`) or before, became another one in `theirs`, or went: "colour" is still there in "color". */
