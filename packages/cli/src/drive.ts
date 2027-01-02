@@ -16,7 +16,7 @@
  * All take `--host <host>`: the Alto site by default (site.ts signedInSite, ALTO_SITE: another).
  * Renaming onto a name taken in the file's folder is refused (`name-taken`), as in Alto; the file's address changes.
  */
-import { Usage, flag, has, parseArgs } from "./args.ts";
+import { Usage, flag, has, parseArgs, refuseEmptyFlags } from "./args.ts";
 import { bearer, deviceHeaders, forgetToken } from "./auth.ts";
 import { shellWord } from "./shell.ts";
 import { Refused, answerOf, hostOrigin, type Out } from "./host.ts";
@@ -164,7 +164,7 @@ export async function driveCommand(given: string[], io: Out): Promise<number> {
   }
   const unknown = Object.keys(parsed.flags).filter((f) => !["host", "json", "all"].includes(f));
   if (unknown.length) throw new Usage(`alto drive doesn't take ${unknown.map((f) => `--${f}`).join(", ")}. It takes --host, --json, --all and --help.`);
-  if (has(parsed, "host") && !flag(parsed, "host")) throw new Usage("--host takes a value.");
+  refuseEmptyFlags(parsed, ["host"]);
   const host = cloudHost(flag(parsed, "host"));
   const json = has(parsed, "json");
   const [sub = "ls", ...rest] = parsed._;

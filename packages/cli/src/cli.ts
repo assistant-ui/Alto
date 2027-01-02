@@ -59,10 +59,8 @@ export const HELP = `alto inbox: read and write an inbox, follow its events, reg
 
 Sign-in and inboxes
   alto inbox login [<url>] | logout [<url>] | whoami [<url>]  [--board <PREFIX>]
-                                   Sign in with an inbox's host (the URL names it). Without one, every sign-in kept
-                                   here: each attached inbox's host, and each other host or app (on a personal host)
-                                   signed in here; login then only those with no sign-in yet. --board: that inbox's
-                                   host alone. whoami: who you are on each.
+                                   The same as alto login, logout and whoami: alto help says what each covers. --board:
+                                   for that attached inbox, as its URL does.
   alto inbox attach <url> [--name <name> --prefix <PREFIX>] [--routing-template personal|assistant-ui] [--pair <code>]
                                    Attach an inbox (the URL is in its "Connect an agent" dialog), or by its file's
                                    address in Alto (https://<host>/<handle>/<folders>/<name>), or its page's URL
@@ -1452,7 +1450,7 @@ async function run(command: string, args: Args, io: Out, argv: string[]): Promis
       const id = need(args._[0], `the id of the message the secret is in (${cmd("thread")} <KEY> or ${cmd("session")} lists them)`);
       // Never the secret itself on the command line (argv is in the shell's history and every process listing): and never echoed.
       if (args._.length > 1) throw new Usage(`${cmd("redact")} takes the secret from a file or stdin, never the command line: ${cmd("redact")} <message id> --board <PREFIX> --text-file -   (then the secret on stdin). Nothing was sent.`);
-      const path = flag(args, "text-file") ?? (args.flags["text-file"] === true ? "-" : undefined);
+      const path = flag(args, "text-file");
       if (path === undefined) throw new Usage(`Give the secret on stdin or in a file: ${cmd("redact")} <message id> --board <PREFIX> --text-file -   (or --text-file <path>). Nothing was sent.`);
       const board = flag(args, "board");
       if (!board) throw new Usage("Name the inbox the message is in: --board <PREFIX> (its tasks' keys start with it), or --board TRIAGE for a session's message. Nothing was sent.");

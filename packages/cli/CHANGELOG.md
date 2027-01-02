@@ -9,6 +9,7 @@ The Alto site serves the newest build, and an installed CLI updates itself to it
   sessions, which it names. With a host's URL it ends every sign-in kept for that host: each app's, and the ones for host
   actions and agent sessions. Without a URL it does so for every host. On a personal host, the URL of one app's file ends
   only that app's. It says so when something couldn't be ended, and where to end it.
+- A flag that takes a value, such as `--board`, is refused when it gets none, and nothing runs.
 - `--help` after an `alto inbox` command shows that command's part, and after a group such as `step` the commands in it.
 - `alto inbox events --since` is refused more than 500 events back: `alto inbox log <KEY>` says what a task went through.
 - `alto board` is gone: `alto inbox <command>` is the one name, and `alto headers inbox` prints the headers.

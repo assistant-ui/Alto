@@ -74,12 +74,21 @@ export function usageIn(help: string, name: string): string {
 }
 
 /**
+ * Refuses a flag of `names` that takes a value and got none (`--board` at the line's end, `--host=`): read as not given,
+ * it would mean every inbox, or another host than the caller's.
+ */
+export function refuseEmptyFlags(args: Args, names: readonly string[]): void {
+  const empty = names.find((f) => has(args, f) && !flag(args, f));
+  if (empty) throw new Usage(`--${empty} takes a value.`);
+}
+
+/**
  * Refuses a flag the command `name` doesn't take (`known`, and EVERY_COMMAND's), with its `usage`: dropped without a
- * word, it lost what the caller asked for while the command said it worked.
+ * word, it lost what the caller asked for while the command said it worked. One that takes a value needs it.
  */
 export function refuseUnknownFlags(name: string, args: Args, known: readonly string[], usage: string): void {
   const unknown = Object.keys(args.flags).filter((f) => !known.includes(f) && !EVERY_COMMAND.includes(f));
-  if (!unknown.length) return;
+  if (!unknown.length) return refuseEmptyFlags(args, known.filter((f) => !BOOLEANS.includes(f)));
   const takes = [...known, ...EVERY_COMMAND].map((f) => `--${f}`).join(", ");
   throw new Usage(`${cmd(name)} doesn't take ${unknown.map((f) => `--${f}`).join(", ")}. It takes: ${takes}.${usage ? `\n${usage}` : ""}\nSee: ${cmd("help")}`);
 }

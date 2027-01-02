@@ -65,11 +65,12 @@ ${groupHelp("files")}
                                   Put the Alto plugin in Codex (on, its hooks trusted, as Codex's /hooks would) or
                                   in Antigravity (on), so their sessions follow your inboxes too.
   alto login [<url>] | logout [<url>] | whoami [<url>]
-                                  Sign in with a file's host (without a URL: each attached inbox's). Without a URL,
-                                  whoami covers every app sign-in kept here. logout ends every sign-in kept for the
-                                  host, or for all of them without a URL: apps, host actions and agent sessions, and
-                                  disconnects this machine's agent from those sessions. On a personal host, the URL
-                                  of one app's file ends that app's sign-in alone.
+                                  Sign in with a file's host (without a URL: each attached inbox's, and every other
+                                  one kept here that has ended). Without a URL, whoami covers every app sign-in kept
+                                  here. logout ends every sign-in kept for the host, or for all of them without a
+                                  URL: apps, host actions and agent sessions, and disconnects this machine's agent
+                                  from those sessions. On a personal host, the URL of one app's file ends that app's
+                                  sign-in alone.
 ${groupHelp("hosts")}
   alto stream                     The attached inboxes' events, as the plugin's monitor runs it.
   alto events | ping | hook <Event> | skill | connect | rename '<name>' | leave

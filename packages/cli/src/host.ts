@@ -22,7 +22,7 @@
  */
 import { existsSync, readFileSync, rmSync, statSync } from "node:fs";
 import { defaultCredentialsFile } from "aui-auth/cli";
-import { Usage, flag, has, parseArgs } from "./args.ts";
+import { Usage, flag, has, parseArgs, refuseEmptyFlags } from "./args.ts";
 import { callersMistake } from "./exit.ts";
 import { SignedOut, approval, discoverIssuer, hostIssuer, isLoopback, keptSignIn, knownHosts, loginCommand, signInFetch } from "./auth.ts";
 import { shellWord } from "./shell.ts";
@@ -250,7 +250,7 @@ export async function hostCommand(argv: string[], io: Out): Promise<number> {
     case "new": {
       const host = hostOrigin(args[0]);
       if (!args[1]) throw new Usage("Usage: alto host new <host> <app> [--class <Class>]: the app by its DID or name, or its bundle (a .wbn URL, an install link or a file).");
-      if (has(parsed, "class") && !flag(parsed, "class")) throw new Usage("--class takes a value.");
+      refuseEmptyFlags(parsed, ["class"]);
       const className = flag(parsed, "class");
       const made = await newFile(host, args[1], { ...(className && { className }) });
       io.out(json ? JSON.stringify(made) : `Made ${made.id} on ${host}${made.home ? ", its home file there" : ""}. Open it: ${made.link}`);

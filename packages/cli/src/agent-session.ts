@@ -35,7 +35,7 @@
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
 import { dirname, join } from "node:path";
-import { Usage, flag, has, parseArgs } from "./args.ts";
+import { Usage, flag, has, parseArgs, refuseEmptyFlags } from "./args.ts";
 import { SignedOut, approval, deviceHeaders, knownHosts, unstoppable } from "./auth.ts";
 import { sameHost } from "./boards.ts";
 import { configDir, readJson, writeJson } from "./config.ts";
@@ -311,6 +311,7 @@ export const SESSION_HELP = `  alto session ls | new [name] | open <id> <address
 export async function sessionCommand(argv: string[], io: Out): Promise<number> {
   const [sub = "ls", ...rest] = argv;
   const args = parseArgs(rest, ["json", "view"]);
+  refuseEmptyFlags(args, ["host", "as"]);
   const host = hostOrigin(flag(args, "host") ?? signedInSite());
   const json = has(args, "json");
   const pos = args._;
