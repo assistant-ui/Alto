@@ -21,8 +21,9 @@ function cleanLink(link: string) {
 const selector = String.raw`[\ufe0e\ufe0f]`;
 const unicodeBullet = `[•‣◦▪●·]${selector}?`;
 const escapable = /[!-/:-@[-`{-~]/.source;
-const angleDestination = new RegExp(String.raw`^(?:\\${escapable}|[^\n\\<>])*(?=>)`);
-const autolink = /^[^\s\\<>]+(?=>)/;
+const invisibleMarks = String.raw`\u200b\u2060\p{Bidi_Control}`;
+const angleDestination = new RegExp(String.raw`^(?:\\${escapable}|[^\n\\<>${invisibleMarks}])*(?=>)`, "u");
+const autolink = new RegExp(String.raw`^[^\s\\<>|${invisibleMarks}]+(?=>)`, "u");
 
 /**
  * Only ASCII brackets can pair up inside a link. Unicode counts ＜ and ＞ as math symbols.
@@ -32,7 +33,8 @@ const autolink = /^[^\s\\<>]+(?=>)/;
  */
 const linkMark = new RegExp(
   [
-    /[()[\]{}\s\u200b\u2060\p{Bidi_Control}<>"“”«»‹›`|＜＞]/u.source,
+    /[()[\]{}\s<>"“”«»‹›`|＜＞]/u.source,
+    `[${invisibleMarks}]`,
     /(?!\p{ASCII})[\p{Ps}\p{Pe}\p{Terminal_Punctuation}]/u.source,
     /['’](?![\p{L}\p{N}])/u.source,
     String.raw`(?:[,;]|${unicodeBullet}|([—–…])\1?)(?=[Hh][Tt][Tt][Pp][Ss]?://)`,
