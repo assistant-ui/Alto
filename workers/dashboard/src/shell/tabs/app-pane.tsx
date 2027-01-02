@@ -14,6 +14,7 @@ import { focusFrame, opening } from "../../runtime/sandbox/frame-focus";
 import { leaveFrame } from "../../runtime/sandbox/leave-frame";
 import { followEntry } from "../../files/browser/drive-entry";
 import { homeInstead } from "../../files/opening/open-app";
+import { missed, useOpeningRetry } from "../../files/opening/retry";
 import { grantsToOpen, readPaneRecord } from "../../files/opening/pane-record";
 import { ownJar, signIn } from "../../account/sign-in/sign-in";
 import { isIos } from "../pwa";
@@ -119,6 +120,9 @@ export function AppPane({ id, active, side, behind, reopens }: PaneProps) {
   const [error, setError] = useState<string | null>(null);
   const [errorCode, setErrorCode] = useState<string | undefined>(undefined);
   const [generation, setGeneration] = useState(0);
+  const { wait, done, notice, waiting } = useOpeningRetry(id, active, errorCode === "publisher-unavailable" && installed && <ForkButton app={installed} />);
+  /** Counts the times the file was opened anew, from its record on, as the line was gone. */
+  const [attempt, setAttempt] = useState(0);
   /** The app is to move to another DID, and the frame keeps text not known to be saved (release-app-tabs.ts): said once that has lasted UNSAVED_MS, until it is saved. */
   const [sayUnsaved, setSayUnsaved] = useState<Unsaved | "closed">();
   /** Its frame is away while the app moves to another DID (release-app-tabs.ts). */
@@ -250,12 +254,18 @@ export function AppPane({ id, active, side, behind, reopens }: PaneProps) {
         if (cancelled) return;
         const record = performance.now();
         none = !g;
-        if (!g) return keep(undefined);
+        if (!g) {
+          done();
+          return keep(undefined);
+        }
         appId = g.app;
         // Asked before its app starts, so that an empty page doesn't show first.
         const home = raw && (await homeInstead(raw, g));
         if (cancelled) return;
-        if (home) return setOwn(home);
+        if (home) {
+          done();
+          return setOwn(home);
+        }
         // A host's file of an app with no update feed: the build the host names first (appForHostFile).
         const base = raw && g.kind === "cloud" && g.actor && !g.actors ? await appForHostFile(raw, g.actor) : raw;
         if (cancelled) return;
@@ -274,12 +284,18 @@ export function AppPane({ id, active, side, behind, reopens }: PaneProps) {
         setLiveFile(g);
         if (base) setInstalled(base);
         if (readyApp) setHeld({ did: readyApp.bundleId, grants: finalGrants });
+        if (!readyApp) done();
         keep(readyApp);
         opened = true;
         if (changed) reread();
       })
       .catch((e: Error) => {
         if (cancelled) return;
+        if (missed(e)) {
+          setErrorCode(e.code);
+          return wait(() => setAttempt((n) => n + 1), e.message);
+        }
+        done();
         setError(e.message);
         // Read or update failed before the frame launched: a refusal too (launch files its own). Before the file named
         // its app, or with the app unreadable, it is the shell's own.
@@ -308,7 +324,7 @@ export function AppPane({ id, active, side, behind, reopens }: PaneProps) {
       offApps();
       offLiveFiles();
     };
-  }, [id]);
+  }, [id, attempt, wait, done]);
 
   /** Runs the app's build `a` in a new frame, on the page the app is on. */
   const moveTo = (a: InstalledApp) => {
@@ -482,6 +498,7 @@ export function AppPane({ id, active, side, behind, reopens }: PaneProps) {
     restartAt.current = undefined;
     const origin = sandboxOrigin(runsOn(app));
     let ran = false;
+    let readingInfo = false;
     const seenNow = () => {
       let settle = () => {};
       const promise = new Promise<void>((r) => (settle = r));
@@ -496,12 +513,32 @@ export function AppPane({ id, active, side, behind, reopens }: PaneProps) {
       iframe,
       app,
       {
+        onInfoWait: (again) => {
+          readingInfo = !!again;
+          if (again) wait(again, "The file didn't answer.");
+          else done(false);
+        },
+        onInterrupted: (message, code) => {
+          readingInfo = false;
+          // The file is opened again from its record on: what was learned of the app since counts.
+          if (!linked && !ran) restartAt.current = startPath;
+          setLoaded(false);
+          setErrorCode(code);
+          // Its frame goes with it: nothing of this launch shows, or ends the wait.
+          setApp(undefined);
+          wait(() => setAttempt((n) => n + 1), message);
+        },
         onError: (message, code) => {
+          done();
           setError(message);
           setErrorCode(code);
         },
-        onContent: (content) => contentShown(opening, content),
+        onContent: (content) => {
+          if (!readingInfo) done();
+          contentShown(opening, content);
+        },
         onAppLoaded: (t) => {
+          if (!readingInfo) done(false);
           ran = true;
           opening.path = t.path;
           setTiming(t);
@@ -553,6 +590,7 @@ export function AppPane({ id, active, side, behind, reopens }: PaneProps) {
       frame.current = null;
       navigation.detach();
       stop();
+      if (readingInfo) done(false);
       // Closed before the app ran (a share link reopening its tab): the next launch lands on the link instead. Only a
       // link's path goes back; one from the URL or the tab's memory is read again by the next launch.
       if (linked && !ran) returnStartPath(id, linked);
@@ -574,10 +612,10 @@ export function AppPane({ id, active, side, behind, reopens }: PaneProps) {
   }, [unlisted]);
 
   /** A message is over the frame's page, which holds nothing of the person's. */
-  const covered = unread || access === "needs-account" || access === "needs-start";
+  const covered = !!notice || unread || access === "needs-account" || access === "needs-start";
   // A link opened this file (tabs.ts relaunchTab).
   const runs = useRef(false);
-  runs.current = loaded && !error && !access;
+  runs.current = loaded && !error && !access && !waiting;
   // What is asked before the person closes this tab (close-ask.ts): a page they wrote in, never one still on its way. Also while
   // the person is signed out of its file, say: what they wrote since is in the page alone.
   const written = useRef(false);
@@ -588,9 +626,16 @@ export function AppPane({ id, active, side, behind, reopens }: PaneProps) {
       onRelaunch((tab) => {
         if (tab !== id) return;
         if (runs.current) takeStartPath(id);
-        else setGeneration((g) => g + 1);
+        else {
+          // The link goes before the page an interrupted opening was to come back to.
+          restartAt.current = undefined;
+          // And opens from the file's record on, as any try does.
+          done(false);
+          setApp(undefined);
+          setAttempt((n) => n + 1);
+        }
       }),
-    [id],
+    [id, done],
   );
 
   useEffect(() => {
@@ -604,12 +649,12 @@ export function AppPane({ id, active, side, behind, reopens }: PaneProps) {
   const [empty, setEmpty] = useState(false);
   useEffect(() => {
     setEmpty(false);
-    if (!isStore || !routed || (drawn && !error)) return;
+    if (waiting || !isStore || !routed || (drawn && !error)) return;
     const own = isExploreApp(bundleDid);
     if (stopped && !own) return;
     const timer = setTimeout(() => (own ? giveUpStore() : setEmpty(true)), stopped ? 0 : STORE_WAIT_MS);
     return () => clearTimeout(timer);
-  }, [isStore, routed, drawn, error, stopped, bundleDid, generation]);
+  }, [isStore, routed, drawn, error, stopped, bundleDid, generation, waiting]);
   const instead = () => {
     giveUpStore();
     closeTab(id);
@@ -623,7 +668,7 @@ export function AppPane({ id, active, side, behind, reopens }: PaneProps) {
 
   // Opening behind what shows (src/shell/tabs/opening.ts): the open goes on once the app has painted, or has something to say, or
   // gives its tab to another file. A frame kept (a sleeping tab's lingering one, chosen again) is ready already: its new open is told so at once.
-  const settled = loaded || !!error || app === null || !!own;
+  const settled = (loaded && !waiting) || !!error || app === null || !!own;
   useEffect(() => {
     if (settled) return ready(id);
   }, [id, settled, behind]);
@@ -788,7 +833,7 @@ export function AppPane({ id, active, side, behind, reopens }: PaneProps) {
         </div>
       ) : access && unread && app ? (
         <FileShut problem={liveFile?.guest && access !== "not-member" ? "guest-gone" : access} app={app.name} lost={liveFile?.theirs && account.status === "signed-in" && liveFile.of === account.user.id ? liveFileTitle(liveFile, app) : undefined} onHome={() => navigate("/")} account={account} onNew={() => void newFile(app).then((made) => (closeTab(id), navigate(`/apps/${made}`)), failed)} onSignIn={() => signIn(launchLinks.get(id) ?? `/apps/${id}`)} onSwitch={() => openSettings("accounts")} />
-      ) : loaded && blank && !access ? (
+      ) : notice ? notice : loaded && blank && !access ? (
         <div className={appMessage} role="status">
           <h2>{app && <AppName name={app.name} did={app.bundleId} />}</h2>
           <p>This app ran into an error and didn't show anything.</p>

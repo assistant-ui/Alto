@@ -126,6 +126,7 @@ export function frameAccess({ liveFile, embed, onAccess, onRestart, startNow, po
 
   return {
     get problem() { return problem; },
+    get opening() { return !read && !problem; },
     found,
     answered,
     dispose() {

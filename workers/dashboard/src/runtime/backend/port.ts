@@ -30,6 +30,8 @@ export interface BackendFrame {
   current(): Promise<BackendApp>;
   onAiRefused?(refused: string): void;
   onAccess?(access: Access): void;
+  /** For the app's first read of its own file (liveWorkers.open): waits for the next try, and called with nothing, is over. */
+  takeOpening?(path: string): ((again?: () => void) => void) | undefined;
   onShareCall?(liveWorker: string): void;
   /** The file's host refused a screen's call: the file runs another build than the screen (screenRefusal). */
   onBuildChanged?(): void;
@@ -44,6 +46,43 @@ export interface BackendFrame {
   begun?(): Promise<string | undefined>;
 }
 
+/**
+ * The app's first read of its file, asked again after the pause `wait` keeps, for as long as nothing answers. The app's
+ * own call stays open meanwhile: started again, the app could repeat a change it has made. What the file or its host
+ * answers, an error too, is the app's. No other call is ever repeated.
+ */
+async function firstInfo(m: FrameRequest, frame: BackendFrame, signal: AbortSignal, wait: (again?: () => void) => void) {
+  let waiting = false;
+  const ask = async () => {
+    const { path, res } = await frameRequest(m, frame, signal);
+    if (!res.ok) {
+      // Made here, so it has no address: nothing came back from the file's host.
+      const unheard = !res.url && ["unreachable", "no-answer"].includes((await accessOf(res, path))?.state ?? "");
+      return unheard ? undefined : { path, res };
+    }
+    // Its body can be cut short as well.
+    const bytes = await res.arrayBuffer().catch(() => undefined);
+    return bytes && { path, res: new Response(bytes, res) };
+  };
+  try {
+    for (;;) {
+      const answer = await ask().catch((e: unknown) => {
+        if (!(e instanceof CloudError) || e.answered || e.lost) throw e;
+      });
+      signal.throwIfAborted();
+      if (answer) return answer;
+      waiting = true;
+      await new Promise<void>((resolve) => {
+        signal.addEventListener("abort", () => resolve(), { once: true });
+        wait(resolve);
+      });
+      signal.throwIfAborted();
+    }
+  } finally {
+    if (waiting) wait();
+  }
+}
+
 export function serveBackend(port: MessagePort, frame: BackendFrame): () => void {
   const { current, onAiRefused, onAccess } = frame;
   const aborts = new Map<number, AbortController>();
@@ -54,7 +93,8 @@ export function serveBackend(port: MessagePort, frame: BackendFrame): () => void
     aborts.set(m.id, abort);
     try {
       const { signal } = abort;
-      const { path, res: answer } = await frameRequest(m, frame, signal);
+      const wait = m.method === "GET" && frame.takeOpening?.(m.path);
+      const { path, res: answer } = await (wait ? firstInfo(m, frame, signal, wait) : frameRequest(m, frame, signal));
       if (signal.aborted) {
         void answer.body?.cancel().catch(() => {});
         return;

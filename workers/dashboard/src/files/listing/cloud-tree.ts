@@ -2,7 +2,7 @@ import type { EndedWhy } from "../../../../cloud/agents/sessions/protocol";
 import { noAnswer } from "../../platform/cloud/refusal";
 import type { AppRef, HostFile } from "../../runtime/live-workers/hosts";
 import type { Role } from "../../../../../packages/protocol/src/live-workers";
-import { signedInFetch, CloudError, cloudJson, cloudAnswer } from "../../platform/cloud/request";
+import { signedInFetch, CloudError, cloudAnswer, readSoon } from "../../platform/cloud/request";
 import { noteUploaded } from "../../apps/install/cloud-bundles";
 import { filesUnread } from "./unread";
 import { CLOUD_TREE_TTL_MS, cloudTreeDrops, cachedTree, recentTree } from "./cloud-cache";
@@ -269,7 +269,7 @@ export const peopleComing = (read: PeopleRead): boolean => read.ended === undefi
  * holds that one (ensureUploaded). `under`: the path may go on past the file, and `page` is that rest: the app's page.
  */
 export async function resolvePath(path: string, under = false): Promise<{ app: string; id: string; role: string; hash?: string; page?: string }> {
-  const at = await cloudJson<{ app: string; id: string; role: string; hash?: string; page?: string }>(`/path?p=${encodeURIComponent(path)}${under ? "&under=1" : ""}`);
+  const at = await readSoon<{ app: string; id: string; role: string; hash?: string; page?: string }>(`/path?p=${encodeURIComponent(path)}${under ? "&under=1" : ""}`);
   if (at.hash) noteUploaded(at.app, at.hash);
   return at;
 }

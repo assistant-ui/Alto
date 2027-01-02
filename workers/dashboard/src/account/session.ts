@@ -1,3 +1,4 @@
+import { reconnect } from "../platform/cloud/reconnect";
 import { noAnswer, noneHere } from "../platform/cloud/refusal";
 import { dpopProof, dpopThumbprint, newDpopKey } from "../runtime/live-workers/dpop";
 import { useSyncExternalStore } from "react";
@@ -151,11 +152,10 @@ function beGuest(guest: string, tell = true) {
 }
 
 /** A sign-in that couldn't be read is read again by the next ask this long after. */
-const SESSION_RETRY_MS = 3_000;
+const SESSION_RETRY_MS = 1_000;
 /** And by itself, waiting twice as long each time up to this: nothing on the page may ask again. */
 const SESSION_RETRY_MAX_MS = 30_000;
-let wait = SESSION_RETRY_MS;
-let rereading: ReturnType<typeof setTimeout> | undefined;
+const rereading = reconnect(SESSION_RETRY_MS, SESSION_RETRY_MAX_MS);
 
 async function readAccount(): Promise<Account> {
   // Of this read alone, whether it is answered or not: by the next, somebody else may have signed in.
@@ -186,6 +186,7 @@ export function loadAccount(force = false): Promise<Account> {
   const retry = !reading && account.status === "unavailable" && account.unreachable && Date.now() - readAt >= SESSION_RETRY_MS;
   if (loading && !force && !retry) return loading;
   if (force || retry) delete globalThis.window?.altoHome;
+  rereading.cancel();
   reading = true;
   const run: Promise<Account> = readAccount().then((read) => {
     // A forced read (e.g. another tab signed out) supersedes even a response already in flight.
@@ -199,11 +200,8 @@ export function loadAccount(force = false): Promise<Account> {
     readAt = Date.now();
     reads++;
     set(next);
-    clearTimeout(rereading);
-    if (next.status === "unavailable" && next.unreachable) {
-      rereading = setTimeout(() => void loadAccount(true), wait);
-      wait = Math.min(wait * 2, SESSION_RETRY_MAX_MS);
-    } else wait = SESSION_RETRY_MS;
+    if (isUnread(next)) rereading.wait(() => void loadAccount(true));
+    else rereading.reset();
     return next;
   });
   loading = run;

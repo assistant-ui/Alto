@@ -1,6 +1,7 @@
 // What a host says the file with a LiveWorker id is: whose app it is of, and its title. The one way from an id in an
 // address to a file here, for Alto's window and an app by itself: an id alone
 // says nothing of the file, so no record of it is made on this device before its host has answered for it.
+import { saidNo } from "../../platform/cloud/refusal";
 import { CloudError } from "../../platform/cloud/request";
 import { cloudFile } from "../listing/cloud-tree";
 import { loadAccount } from "../../account/session";
@@ -27,7 +28,13 @@ export async function fileAtHost(id: string, again = false): Promise<AtHost> {
     try {
       file = await cloudFile(account.user.id, id);
     } catch (e) {
-      return { no: e instanceof CloudError && e.code === "signed-out" ? "sign-in" : "unreachable", host };
+      if (e instanceof CloudError && e.answered) {
+        if (e.code === "signed-out") return { no: "sign-in", host };
+        if (e.code === "no-cloud") return { no: "unavailable", host };
+        if (e.code === "not-found" || e.code === "not-member" || e.code === "no-actor") return { no: "missing", host };
+        throw e;
+      }
+      return { no: "unreachable", host };
     }
   } else {
     const saved = (await loadHosts()).hosts.find((h) => h.id === host);
@@ -36,7 +43,10 @@ export async function fileAtHost(id: string, again = false): Promise<AtHost> {
       file = (await hostClient(saved).files()).find((f) => f.id === id);
     } catch (e) {
       const status = (e as { status?: number }).status;
-      return { no: status === 401 || status === 403 ? "refused" : "unreachable", host };
+      if (status === 404) return { no: "missing", host };
+      if (status === 401 || status === 403) return { no: "refused", host };
+      if (status && saidNo(status)) throw e;
+      return { no: "unreachable", host };
     }
   }
   return file ? { file, host } : { no: "missing", host };

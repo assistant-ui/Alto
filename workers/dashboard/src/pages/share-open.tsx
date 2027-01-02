@@ -1,3 +1,4 @@
+import { missed, useOpeningRetry } from "../files/opening/retry";
 import { useEffect, useState } from "react";
 import { SkeletonWait } from "../components/skeleton-reveal";
 import { useLocation, useNavigate, useParams } from "react-router";
@@ -168,6 +169,7 @@ export function ShareOpen() {
   const location = useLocation();
   const navigate = useNavigate();
   const [error, setError] = useState<{ text: string; signedOut: boolean; again: boolean } | null>(null);
+  const { wait, notice } = useOpeningRetry(did + "/" + id);
   const [attempt, setAttempt] = useState(0);
   // A share link's question: join the file, as the app it opens in (none known yet for a team app). `answer` says yes or no.
   const [asking, setAsking] = useState<{ app?: string; gives: LinkGives & { member?: undefined }; answer: (yes: boolean) => void } | null>(null);
@@ -193,6 +195,7 @@ export function ShareOpen() {
 
   useEffect(() => {
     let dead = false;
+    let joining = false;
     // The cloud's word on this file and its app alone, not on another link's. A clock set back since makes it none.
     const asked = (location.state as { asked?: { app: string; id: string; at: number } } | null)?.asked;
     const age = Date.now() - (asked?.at ?? 0);
@@ -220,7 +223,9 @@ export function ShareOpen() {
             void navigate("/", { replace: true });
             return false;
           }
+          joining = true;
           await joinByLink(did, id, key);
+          joining = false;
           return true;
         } catch (e) {
           if (!(e instanceof CloudError && e.code === "signed-out")) throw e;
@@ -249,13 +254,17 @@ export function ShareOpen() {
       }
       relaunchTab(liveFile.id, key && id ? liveWorkerStartPath(id, key) : undefined);
       navigate(`/apps/${liveFile.id}`, { replace: true });
-    })().catch((e: unknown) => !dead && setError({ text: e instanceof Error ? e.message : String(e), signedOut: e instanceof CloudError && e.code === "signed-out", again: e instanceof CloudError && !e.answered }));
+    })().catch((e: unknown) => {
+      if (dead) return;
+      if (!joining && missed(e)) return wait(() => setAttempt((n) => n + 1), e.message);
+      setError({ text: e instanceof Error ? e.message : String(e), signedOut: e instanceof CloudError && e.code === "signed-out", again: e instanceof CloudError && !e.answered });
+    });
     return () => {
       dead = true;
     };
     // The link is read once.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [did, hint, attempt]);
+  }, [did, id, hint, attempt]);
 
   if (signedOut) {
     return (
@@ -305,7 +314,7 @@ export function ShareOpen() {
       </div>
     );
   }
-  return (
+  return notice || (
     <SkeletonWait label="Opening the link" className={pageWait} />
   );
 }

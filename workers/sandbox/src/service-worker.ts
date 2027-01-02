@@ -36,6 +36,8 @@ async function register(workers: ServiceWorkerContainer) {
     return await workers.ready;
   } catch (error) {
     if (denied(error)) throw unavailable(error);
+    // Its script couldn't be read: a TypeError, in some browsers a NetworkError.
+    if (error instanceof TypeError || (error instanceof DOMException && error.name === "NetworkError")) throw Object.assign(new Error("The app's page couldn't be read.", { cause: error }), { code: "unreachable" });
     throw error;
   }
 }

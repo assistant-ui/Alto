@@ -245,6 +245,8 @@ function altoAgent(parent: string | null, cleanPath: typeof appPath, tokenKey: s
       if (el && el !== (window as unknown) && "tagName" in el) {
         const url = [el.src, el.href].find((u) => typeof u === "string" && u) ?? "";
         send("error", [`Failed to load ${url || el.tagName}`]);
+        // The line went in the middle of the page's own script, say: nothing throws, and the page stays empty.
+        if (el.tagName === "SCRIPT") threw({ message: `Failed to load ${url || "a script"}`, at: "" });
         return;
       }
       const ev = e as ErrorEvent;

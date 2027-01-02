@@ -1,3 +1,4 @@
+import { isStaleChunk } from "../../platform/browser/chunk-retry";
 import type { LaunchHandlers, LaunchOptions, OpenTiming } from "./sandbox";
 import type { frameVisibility } from "./frame-visibility";
 import { getApp, updateApp } from "../../apps/records/store";
@@ -54,6 +55,8 @@ async function firstCopy(key: string, signal: AbortSignal, start: () => Promise<
 }
 
 const INSTALL_TIMEOUT_MS = 120_000;
+/** The boot page says alto:ready before its load event. How much later that word may reach this page. */
+const READY_LATE_MS = 3000;
 
 function frameInstall(signal: AbortSignal, keeps: boolean, { open, onSilent, onError }: {
   open(app: InstalledApp, url: string, key?: string): boolean | void;
@@ -129,7 +132,7 @@ function frameInstall(signal: AbortSignal, keeps: boolean, { open, onSilent, onE
 export function frameBoot(
   iframe: HTMLIFrameElement,
   app: InstalledApp,
-  options: Pick<LaunchOptions, "startPath" | "liveFile" | "early"> & Pick<LaunchHandlers, "onIdentity" | "onError"> & {
+  options: Pick<LaunchOptions, "startPath" | "liveFile" | "early"> & Pick<LaunchHandlers, "onIdentity" | "onError" | "onInterrupted"> & {
     persist: boolean;
     picture: boolean;
     viewer: boolean;
@@ -199,6 +202,21 @@ export function frameBoot(
     return move;
   };
 
+  const pageSilent = () => {
+    if (signal.aborted) return;
+    if (options.onInterrupted) return options.onInterrupted("The app's page didn't answer.");
+    frame.clear("about:blank");
+    void handleBootError({ code: "unavailable", message: "The app's boot page didn't answer. Open it again." });
+  };
+  /** The frame was sent to the boot page, which hasn't said it is there. */
+  let awaited = false;
+  let late: ReturnType<typeof setTimeout> | undefined;
+  const openBoot = (url: string) => {
+    clearTimeout(late);
+    awaited = true;
+    frame.openBoot(url);
+  };
+
   let verifyKeys = false;
   let bootKey: string | undefined;
   const keyed = () => (bootKey ? { key: bootKey } : {});
@@ -211,7 +229,7 @@ export function frameBoot(
     frame.clear();
     path = "boot-cached";
     if (bootUrl) {
-      frame.openBoot(bootUrl);
+      openBoot(bootUrl);
       return;
     }
     // Resolves the app's placed origin and copy key for salted origins.
@@ -219,7 +237,7 @@ export function frameBoot(
       ({ url, key }) => {
         if (signal.aborted) return;
         bootKey = key;
-        frame.openBoot(url);
+        openBoot(url);
       },
       (error: unknown) => onError(error instanceof Error ? error.message : String(error)),
     );
@@ -385,6 +403,9 @@ export function frameBoot(
         ? `${app.name} loads from ${host}, which can't be read right now. Try again in a moment. (${problem})`
         : `You're offline. ${app.name} loads from ${host}, and opens offline only once it has run on this device.`;
     }
+    // No answer on the way, from Alto's side or the app's host (boot.ts gives an outage no code): no word about the app.
+    if (options.onInterrupted && ((app.bundleUrl && code === undefined) || code === "network-not-checked" || code === "unreachable" || code === "publisher-unavailable"))
+      return options.onInterrupted(problem, code);
     pushLog(app.id, { level: "error", text: problem, time: Date.now() });
     // App info shows what's kept: for an app that can no longer open, the words the person gets, not the check's.
     const shownProblem = noLongerOpens(code) ? `${app.name} can no longer open.` : code === "below-floor" ? `This version of ${app.name} is too old to open.` : problem;
@@ -395,7 +416,15 @@ export function frameBoot(
 
   const handlers: SandboxFrameOptions = {
     ...page,
+    onDocumentLoad: () => {
+      page.onDocumentLoad?.();
+      // Something else loaded in its place: the browser's own page for a line that is gone.
+      clearTimeout(late);
+      if (awaited && options.onInterrupted) late = setTimeout(pageSilent, READY_LATE_MS);
+    },
     onBootReady: () => {
+      awaited = false;
+      clearTimeout(late);
       install.ready();
       const gen = ++bootGen;
       void answerReady(gen);
@@ -475,10 +504,7 @@ export function frameBoot(
   const install = frameInstall(signal, keeps, {
     open,
     onError,
-    onSilent: () => {
-      frame.clear("about:blank");
-      void handleBootError({ code: "unavailable", message: "The app's boot page didn't answer. Open it again." });
-    },
+    onSilent: pageSilent,
   });
   const start = () => {
     // Placed first, as every boot of an installed app is (bootTarget): after the cut, an app on an old label
@@ -488,13 +514,21 @@ export function frameBoot(
       .then(({ afterMove }) => afterMove(app, getApp))
       .then((current) => bootTarget(asTried(current)))
       .then(install.start)
-      .catch((error: unknown) => !signal.aborted && onError(error instanceof Error ? error.message : String(error)));
+      .catch((error: unknown) => {
+        if (signal.aborted) return;
+        const message = error instanceof Error ? error.message : String(error);
+        if (options.onInterrupted && isStaleChunk(error)) options.onInterrupted(message);
+        else onError(message);
+      });
   };
   return {
     frame,
     start,
     moveOn,
     get path() { return path; },
-    dispose() { stopChecking?.(); },
+    dispose() {
+      clearTimeout(late);
+      stopChecking?.();
+    },
   };
 }

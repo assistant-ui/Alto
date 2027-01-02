@@ -144,6 +144,10 @@ export type LocationHandler = (path: string, step: { push: boolean; replaced: bo
 
 export interface LaunchHandlers {
   onError: (message: string, code?: string) => void;
+  /** The app's boot page never came, or got nothing of the app: a tab opens the file again. Without it that is an error. */
+  onInterrupted?: (message: string, code?: string) => void;
+  /** The app's first read of its file got no answer: `again` asks once more. Without it, it was answered, or nobody waits for it any more. */
+  onInfoWait?: (again?: () => void) => void;
   /** The app's own document has loaded; safe to show the frame. */
   onAppLoaded: (timing: OpenTiming) => void;
   onContent?: (content: FirstContent) => void;
@@ -285,7 +289,7 @@ export const quietApps = (): void => quiets.forEach((quiet) => quiet());
 export function launch(
   iframe: HTMLIFrameElement,
   app: InstalledApp,
-  { onError, onAppLoaded, onContent, onHide, onLocation, onBadge, onRestart, onIdentity, onAccess, onOpenFile, onSelection, onOffer, onDrawn, onBlank, onAssistantKey }: LaunchHandlers,
+  { onError, onInterrupted, onInfoWait, onAppLoaded, onContent, onHide, onLocation, onBadge, onRestart, onIdentity, onAccess, onOpenFile, onSelection, onOffer, onDrawn, onBlank, onAssistantKey }: LaunchHandlers,
   { startPath, persist = true, covers = false, liveFile, embed, picture = false, untouched = false, front, early, paints = false, hold, looked = () => document.visibilityState === "visible", seen: shows = Promise.resolve(), known, markSpace, keptCopy }: LaunchOptions = {},
 ): () => void {
   // The one way every copy to try runs: as the app on an origin of its own, with nothing of it in the app's record.
@@ -409,6 +413,7 @@ export function launch(
   const start = takeOpenStart();
   let disposed = false;
   const ports = framePorts();
+  let askedInfo = false;
   const access = frameAccess({ liveFile, embed, onAccess, onRestart, startNow, post: (message) => frame.post(message), signal: abort.signal });
   // Until its first press an app a link brought gets no file, and most draw nothing before they have one: a blank page gives
   // the person nothing to press, so Alto says over it what it waits for. `making`: it makes the file itself, with no dialog.
@@ -664,6 +669,13 @@ export function launch(
           if (refused === "other-provider") void askInstead(a);
         },
         onAccess: access.answered,
+        takeOpening(path) {
+          if (askedInfo || !onInfoWait || !access.opening || !liveFile?.actor || path !== `/actor/${encodeURIComponent(liveFile.actor)}/_info`) return;
+          askedInfo = true;
+          return (again) => {
+            if (!disposed) onInfoWait(again);
+          };
+        },
         // The app here looks for the build its file runs, and the slot opens the screen again on it. The page says when, so
         // at most once a minute. Not for an unlocked screen: something may be typed in it.
         onBuildChanged: locked && liveFile?.actor ? () => {
@@ -1029,7 +1041,7 @@ export function launch(
   const opening = frameBoot(iframe, app, {
     startPath, persist, picture, viewer, liveFile, early,
     signal: abort.signal, visibility, clearBadge, resetPorts: ports.reset, saveApp,
-    onApp: (next) => (app = next), onIdentity, onError,
+    onApp: (next) => (app = next), onIdentity, onError, onInterrupted,
   }, {
     // The shell's theme: a choice is the frame's; System, the device's, as the shell's color scheme takes "system".
     colorScheme: theme(),

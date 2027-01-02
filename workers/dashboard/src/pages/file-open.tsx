@@ -1,3 +1,4 @@
+import { missed, useOpeningRetry } from "../files/opening/retry";
 import { useEffect, useState } from "react";
 import { SkeletonWait } from "../components/skeleton-reveal";
 import { useNavigate, useParams } from "react-router";
@@ -22,6 +23,8 @@ export function FileOpen() {
   const { id = "" } = useParams();
   const navigate = useNavigate();
   const [error, setError] = useState<string | null>(null);
+  const { wait, notice } = useOpeningRetry(id);
+  const [attempt, setAttempt] = useState(0);
   // Back from a sign-in, the page's start has already put back the #k the redirect dropped.
   const [key] = useState(() => /^#k=([A-Za-z0-9_-]+)$/.exec(window.location.hash)?.[1]);
 
@@ -49,11 +52,11 @@ export function FileOpen() {
       // No launchLinks: sign-in comes back to the file here, whose record has the key this link has.
       relaunchTab(liveFile.id);
       navigate(`/apps/${liveFile.id}`, { replace: true });
-    })().catch((e: unknown) => !dead && setError(e instanceof Error ? e.message : String(e)));
+    })().catch((e: unknown) => !dead && (missed(e) ? wait(() => setAttempt((n) => n + 1), e.message) : setError(e instanceof Error ? e.message : String(e))));
     return () => {
       dead = true;
     };
-  }, [id, key, navigate]);
+  }, [id, key, navigate, attempt, wait]);
 
   if (error) {
     return (
@@ -64,7 +67,7 @@ export function FileOpen() {
       </div>
     );
   }
-  return (
+  return notice || (
     <SkeletonWait label="Opening the file" className={pageWait} />
   );
 }

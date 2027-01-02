@@ -1,3 +1,4 @@
+import { missed, useOpeningRetry } from "../files/opening/retry";
 import { useEffect, useState } from "react";
 import { SkeletonWait } from "../components/skeleton-reveal";
 import { useLocation, useNavigate } from "react-router";
@@ -25,7 +26,6 @@ type State =
   | { kind: "opening" }
   | { kind: "add-host"; host: string }
   | { kind: "sign-in" }
-  | { kind: "unreachable"; host: string }
   | { kind: "error"; message: string; host?: string };
 
 /** What to type to add a host by its name in ids: https, except on this machine (a host in development). */
@@ -37,13 +37,17 @@ export function LiveWorkerOpen({ id, page }: { id: string; page?: string }) {
   const { search, hash } = useLocation();
   const [state, setState] = useState<State>({ kind: "opening" });
   // Try again after the host or the cloud couldn't be reached.
+  const { wait, notice } = useOpeningRetry(id);
   const [attempt, setAttempt] = useState(0);
   const here = `/apps/${id}${page ?? ""}${search}${hash}`;
 
   useEffect(() => {
     let dead = false;
+    const retry = (why: string) => wait(() => setAttempt((n) => n + 1), why);
     (async (): Promise<State | undefined> => {
-      const go = (liveFile: string) => void navigate(`/apps/${liveFile}${page ?? ""}${search}${hash}`, { replace: true });
+      const go = (liveFile: string) => {
+        if (!dead) void navigate(`/apps/${liveFile}${page ?? ""}${search}${hash}`, { replace: true });
+      };
       // Opened here before: its live file.
       const had = (await listLiveFiles()).find((g) => g.actor === id && !g.actors);
       if (had) return go(had.id);
@@ -53,7 +57,10 @@ export function LiveWorkerOpen({ id, page }: { id: string; page?: string }) {
       if ("no" in at) {
         if (at.no === "sign-in") return { kind: "sign-in" };
         if (at.no === "add-host") return { kind: "add-host", host: at.host };
-        if (at.no === "unreachable") return { kind: "unreachable", host: at.host };
+        if (at.no === "unreachable") {
+          if (!dead) retry(`${hostInSentence(at.host)} didn't answer.`);
+          return;
+        }
         if (at.no === "unavailable") return { kind: "error", message: "The Alto cloud is not available here." };
         if (at.no === "refused") return { kind: "error", host: at.host, message: `${at.host} no longer takes this device's sign-in.` };
         return { kind: "error", message: `Nothing at this link on ${hostInSentence(at.host)}, or it isn't yours.` };
@@ -66,7 +73,7 @@ export function LiveWorkerOpen({ id, page }: { id: string; page?: string }) {
       return go(await liveFileForLiveWorker(app, id, "link", file.title, who));
     })().then(
       (s) => !dead && s && setState(s),
-      (e: unknown) => !dead && setState({ kind: "error", message: e instanceof Error ? e.message : String(e) }),
+      (e: unknown) => !dead && (missed(e) ? retry(e.message) : setState({ kind: "error", message: e instanceof Error ? e.message : String(e) })),
     );
     return () => {
       dead = true;
@@ -100,17 +107,6 @@ export function LiveWorkerOpen({ id, page }: { id: string; page?: string }) {
       </div>
     );
   }
-  if (state.kind === "unreachable") {
-    return (
-      <div className={shareOpen} role="alert">
-        <h2>Couldn't reach {hostInSentence(state.host)}</h2>
-        <p>The file may well be there. Try again in a moment.</p>
-        <button type="button" onClick={() => (setState({ kind: "opening" }), setAttempt((n) => n + 1))}>
-          Try again
-        </button>
-      </div>
-    );
-  }
   if (state.kind === "error") {
     return (
       <div className={shareOpen} role="alert">
@@ -124,7 +120,7 @@ export function LiveWorkerOpen({ id, page }: { id: string; page?: string }) {
       </div>
     );
   }
-  return (
+  return notice || (
     <SkeletonWait label="Opening the file" className={pageWait} />
   );
 }

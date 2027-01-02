@@ -1,8 +1,9 @@
+import { missed, OpeningWait, useOpeningRetry } from "../files/opening/retry";
 import { useEffect, useRef, useState } from "react";
 import { NothingHere } from "../components/nothing-here";
 import { SkeletonWait } from "../components/skeleton-reveal";
 import { useLocation, useNavigate } from "react-router";
-import { appToken, useAccount } from "../account/session";
+import { appToken, isUnread, loadAccount, useAccount } from "../account/session";
 import { CloudError } from "../platform/cloud/request";
 import { committedMoves } from "../apps/updates/identities";
 import { lostAt, noteOpened, startAsLast } from "../files/opening/last-opened";
@@ -41,6 +42,7 @@ export function PathOpen() {
   const account = useAccount();
   const { named, signInLabel } = useCloudSignIn();
   const [error, setError] = useState<string | null>(null);
+  const { wait, notice, done } = useOpeningRetry(pathname);
   const [attempt, setAttempt] = useState(0);
   // An open cloud file's own address: its tab.
   const tab = tabAt(pathname)?.id;
@@ -62,7 +64,11 @@ export function PathOpen() {
     return () => start.stop();
   }, [address, at, startPage]);
   useEffect(() => {
-    if (!address || account.status !== "signed-in") return;
+    if (!address || account.status !== "signed-in") {
+      done();
+      return;
+    }
+    setError(null);
     let dead = false;
     // An address encoded twice (the shell's own URLs were, for a while): the address it was meant to be.
     const once = /%25[0-9a-f]{2}/i.test(at) ? decodedOnce(at) : undefined;
@@ -79,6 +85,9 @@ export function PathOpen() {
           navigate(`/a/${encodeURIComponent(f.app)}/${encodeURIComponent(f.id)}${f.hash ? `?h=${f.hash}` : ""}`, { replace: true, state: { address: true, page: f.page ? cleanAppPath(`${f.page}${rest}${hash}`) : startPage, asked: { app: f.app, id: f.id, at: Date.now() } } });
         },
         async (e: unknown) => {
+          if (dead) return;
+          if (missed(e)) return wait(() => setAttempt((n) => n + 1), e.message);
+          done();
           const lost = e instanceof CloudError && e.code === "not-found" ? await lostAt(at) : undefined;
           if (dead) return;
           again.current?.stop();
@@ -90,7 +99,7 @@ export function PathOpen() {
     return () => {
       dead = true;
     };
-  }, [address, account.status, at, page, rest, hash, startPage, navigate, attempt]);
+  }, [address, account.status, at, page, rest, hash, startPage, navigate, attempt, wait, done]);
 
   if (tab) return <AppRoute tab={tab} />;
   const person = handleAt(pathname);
@@ -108,11 +117,12 @@ export function PathOpen() {
       </div>
     );
   }
+  if (isUnread(account)) return <WaitingForAccount />;
   if (account.status === "unavailable" || error) {
     return (
       <div className={shareOpen} role="alert">
         <h2>Can't open this file</h2>
-        <p>{error ?? (account.status === "unavailable" && account.unreachable ? "Alto can't reach the cloud right now. Try again in a moment." : "The Alto cloud is not available here.")}</p>
+        <p>{error ?? "The Alto cloud is not available here."}</p>
         {error && (
           <button type="button" onClick={() => (setError(null), setAttempt((n) => n + 1))}>
             Try again
@@ -121,7 +131,17 @@ export function PathOpen() {
       </div>
     );
   }
-  return (
+  return notice || (
     <SkeletonWait label="Opening the file" className={pageWait} />
   );
+}
+
+// loadAccount already schedules the next read for every page that needs the sign-in.
+function WaitingForAccount() {
+  const [slow, setSlow] = useState(false);
+  useEffect(() => {
+    const timer = setTimeout(() => setSlow(true), 3000);
+    return () => clearTimeout(timer);
+  }, []);
+  return slow ? <OpeningWait retry={() => void loadAccount(true)} /> : <SkeletonWait label="Opening the file" className={pageWait} />;
 }
