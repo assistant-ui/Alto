@@ -1,5 +1,5 @@
 import { LIMITS, quoteText, suggestedTitle, type Agent, type Attachment, type AuthorKind, type Category, type Channel, type Community, type Member, type Mention, type Message, type Pin, type Removed, type Role, type Saw, type State, type Stream, type Thread } from "../../shared/community";
-import { agentOf, categoryOf, channelOf, communityOf, fileOf, initSchema, isHalfSeeded, isSeeded, messageOf, pinOf, SEED, seedStore, SELECT, threadOf, type Sql } from "./store-schema";
+import { agentOf, categoryOf, channelOf, communityOf, fileOf, initSchema, isHalfSeeded, isSeeded, messageOf, pinOf, SEED, seedStore, SELECT, threadOf, type Sql, type StoredThread } from "./store-schema";
 
 /** Someone Alto says is or was on the file (env.alto.people()): role null once they left or were removed. */
 export type Person = { id: string; role: Role | null; name?: string; image?: string };
@@ -9,6 +9,12 @@ export type AccessEvent = { type: "granted" | "role" | "revoked" | "left"; user:
 
 /** Messages in thread ?1. With its channel too, SQLite finds them by messages_in, and doesn't read every message. */
 const IN_THREAD = "channel = (SELECT channel FROM thread_list WHERE id = ?1) AND thread_id = ?1";
+
+function pageThread(t: StoredThread): Thread {
+  if (t.suggested !== "unchecked") return t;
+  const { suggested, ...thread } = t;
+  return thread;
+}
 
 /** The community's file, in its SQLite: only what the commands read and write. A later part adds its own tables and columns. */
 export class Store {
@@ -24,11 +30,19 @@ export class Store {
   }
 
   /** A title from before the file recorded whether deleting the message should clear it. */
-  checkTitle(t: Thread): void {
-    if (t.root === t.id || t.suggested || !this.#sql(`SELECT 1 FROM thread_list WHERE id = ? AND suggested = -1`, t.id).length) return;
-    const root = this.message(t.root);
-    if (root && this.titleFor(root).startsWith(t.title)) t.suggested = true;
-    this.setThread(t);
+  checkTitle(t: StoredThread): Thread {
+    if (t.suggested !== "unchecked") {
+      if (t.root === t.id || t.suggested) return t;
+      // A copy may have checked the title since the page state was made.
+      const [row] = this.#sql(`SELECT suggested FROM thread_list WHERE id = ?`, t.id);
+      if (row?.suggested === 1) t.suggested = true;
+      if (row?.suggested !== -1) return t;
+    }
+    const thread = pageThread(t);
+    const root = this.message(thread.root);
+    if (root && this.titleFor(root).startsWith(thread.title)) thread.suggested = true;
+    this.setThread(thread);
+    return thread;
   }
 
   titleFor(m: Message): string {
@@ -122,7 +136,12 @@ export class Store {
     this.#sql(`DELETE FROM copy_parts WHERE part >= 0`);
   }
 
-  state(people: Person[] = []): State {
+  pageState(): State {
+    const state = this.state();
+    return { ...state, threads: state.threads.map(pageThread) };
+  }
+
+  state(people: Person[] = []): Omit<State, "threads"> & { threads: StoredThread[] } {
     const categories = this.#sql(`SELECT id, name, pos FROM categories ORDER BY pos`).map(categoryOf);
     const channels = this.#sql(`SELECT id, name, topic, forum, post_tags, category, pos, admins_only, slow, created_at FROM channels ORDER BY pos`).map((r) => this.#withLast(channelOf(r)));
     const pins = this.#sql(`SELECT channel, message, by_, at FROM pins ORDER BY at`).map(pinOf);
@@ -176,7 +195,7 @@ export class Store {
   }
 
   /** Every thread, or the one with this id, each with its replies counted and its newest message. */
-  threads(id?: string): Thread[] {
+  threads(id?: string): StoredThread[] {
     // SQLite takes the bare columns (id, at, author) from the row max() picked.
     const said = new Map(this.#sql(`SELECT m.thread_id AS t, sum(m.deleted = 0 AND m.id != l.root) AS count, max(m.n) AS n, m.id, m.at, m.author FROM thread_list l JOIN messages m ON m.channel = l.channel AND m.thread_id = l.id ${id === undefined ? "" : "WHERE l.id = ?"} GROUP BY m.thread_id`, ...(id === undefined ? [] : [id])).map((r) => [String(r.t), r]));
     return this.#sql(`SELECT id, channel, root, title, suggested, by_, at, locked, solved, post_tags FROM thread_list ${id === undefined ? "ORDER BY at" : "WHERE id = ?"}`, ...(id === undefined ? [] : [id])).map((r) => threadOf(r, said.get(String(r.id))));

@@ -157,7 +157,7 @@ export interface CommunityDeps {
 }
 
 const CommunityHost = resource((file: CommunityFile) => {
-  const [state, ctl] = useStatewireState<State>(() => file.store.state());
+  const [state, ctl] = useStatewireState<State>(() => file.store.pageState());
   /** The streams some attach has asked for: their documents stay mounted and follow every change. */
   const [mounted] = useState(() => new Set<string>());
   /** One read filter per person (and whether they own the file), kept: its identity is what their attaches share. */

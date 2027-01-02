@@ -13,6 +13,8 @@ import { FORMAT, COPY_CHARS, type CopyPart } from "../../shared/copy-format";
 
 type CopyMessage = { id: string; channel: string; thread?: string; kind?: AuthorKind; author: string; text: string; at: number; editedAt?: number; replyTo?: string; reactions?: { emoji: string; users: string[] }[]; files?: { name: string; type: string; size: number }[]; mentions?: Mention[]; deleted?: true };
 
+const copyThread = ({ id, channel, root, title, suggested, by, at, locked, solved, tags }: Thread) => ({ id, channel, root, title, suggested, by, at, locked, solved, tags });
+
 /** Messages in one piece of a copy on its way out: all that is in memory at a time. */
 const PIECE = 200;
 
@@ -31,7 +33,7 @@ export function* copyOf(store: Store, people: Person[]): Generator<string> {
     categories: categories.map(({ id, name, pos }) => ({ id, name, pos })),
     channels: channels.map(({ id, name, topic, forum, tags, category, pos, adminsOnly, slow, at }) => ({ id, name, topic, forum, tags, category, pos, adminsOnly, slow, at })),
     members: [...members.map(({ id, name, role, joinedAt }) => ({ id, name, role, joinedAt })), ...agents.map(({ id, name }) => ({ id, name, role: null }))],
-    threads: threads.map(({ id, channel, root, title, suggested, by, at, locked, solved, tags }) => ({ id, channel, root, title, suggested, by, at, locked, solved, tags })),
+    threads: threads.map((t) => copyThread(t.suggested === "unchecked" ? store.checkTitle(t) : t)),
     pins: pins.map(({ channel, message, by, at }) => ({ channel, message, by, at })),
   };
   yield `${JSON.stringify(head).slice(0, -1)},"messages":[`;

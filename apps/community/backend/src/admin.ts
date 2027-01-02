@@ -99,7 +99,7 @@ export function adminCommands({
         if (e instanceof BadCopy) reject(e.message, "bad-copy");
         throw e;
       }
-      const { here: _, removed: __, touched: ___, members: ____, ...now } = file.store.state();
+      const { here: _, removed: __, touched: ___, members: ____, ...now } = file.store.pageState();
       Object.assign(state, now);
       for (const id of [...mounted]) if (state.channels.some((c) => c.id === id) || state.threads.some((t) => t.id === id)) remount(id);
         else unmount(id);

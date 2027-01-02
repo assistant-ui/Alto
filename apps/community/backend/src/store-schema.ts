@@ -190,13 +190,16 @@ export function agentOf(r: Record<string, unknown>): Agent {
   };
 }
 
-export function threadOf(r: Record<string, unknown>, last: Record<string, unknown> | undefined): Thread {
+/** Older titles are checked against their root before a change or a copy. */
+export type StoredThread = Thread | (Omit<Thread, "suggested"> & { suggested: "unchecked" });
+
+export function threadOf(r: Record<string, unknown>, last: Record<string, unknown> | undefined): StoredThread {
   return {
     id: String(r.id),
     channel: String(r.channel),
     root: String(r.root),
     title: String(r.title),
-    ...(Number(r.suggested) === 1 ? { suggested: true as const } : {}),
+    ...(Number(r.suggested) === -1 ? { suggested: "unchecked" as const } : Number(r.suggested) === 1 ? { suggested: true as const } : {}),
     by: String(r.by_),
     at: Number(r.at),
     count: Number(last?.count ?? 0),
