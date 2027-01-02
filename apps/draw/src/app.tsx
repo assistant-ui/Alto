@@ -1,14 +1,14 @@
 // Draw's page: a whiteboard that fills the window, live for everyone on the board. Drawn with the kit (alto-ui/kit,
 // .claude/skills/alto-app/design.md): the board is the ground, and the pen, Undo, Clear and Share float over it.
 import { Delete02Icon, PencilEdit02Icon, Share08Icon, Undo02Icon } from "@hugeicons/core-free-icons";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useStatewire, type Statewire } from "statewire";
 import { alto, CloudError, type LiveWorker } from "@alto-os/sdk";
 import { cloudTransport } from "@alto-os/sdk/statewire";
 import { useAppName } from "alto-ui/app-name";
 import { errorText } from "alto-ui/error-text";
 import { Bar, Confirm, Icon, IconButton, Pop, Tip, Toasts, Waiting, useNarrow, type Toast } from "alto-ui/kit";
-import { radioKeys } from "alto-ui/keys";
+import { radioKeys, shortcutKey } from "alto-ui/keys";
 import { useCanWrite } from "alto-ui/live";
 import { forgetMove, useMoveIn, useMoveSend } from "alto-ui/move-in";
 import { MoveQuestion } from "alto-ui/move-question";
@@ -365,6 +365,19 @@ function Board({ board, kept }: { board: LiveWorker; kept?: Picked["kept"] }) {
     }
   };
 
+  const undoOwn = () => void commands.undo(seen()).catch((e: unknown) => flash(errorText(e)));
+  // ⌘Z is the Undo button's. Not under a question, and not a held key's repeats: there is no Redo.
+  const onKey = useEffectEvent((e: KeyboardEvent) => {
+    if (!(e.metaKey || e.ctrlKey) || e.shiftKey || e.altKey || shortcutKey(e) !== "z" || (e.target as Element).closest('[role="alertdialog"]')) return;
+    e.preventDefault();
+    if (!e.repeat && writer && state && !drawing.current) undoOwn();
+  });
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => onKey(e);
+    addEventListener("keydown", key);
+    return () => removeEventListener("keydown", key);
+  }, []);
+
   const pen = <Pen color={color} size={size} onColor={setColor} onSize={setSize} />;
   const blank = !!state && !state.strokes.length && !Object.keys(state.live).length;
   return (
@@ -391,7 +404,7 @@ function Board({ board, kept }: { board: LiveWorker; kept?: Picked["kept"] }) {
             {writer ? (
               // Only over a board that shows: one still on its way isn't what they'd undo or clear.
               <div className="pill">
-                <IconButton icon={Undo02Icon} label="Undo" disabled={!state} onClick={() => void commands.undo(seen()).catch((e: unknown) => flash(errorText(e)))} />
+                <IconButton icon={Undo02Icon} label="Undo" shortcut="mod+z" disabled={!state} onClick={undoOwn} />
                 <IconButton icon={Delete02Icon} label="Clear" disabled={!state} onClick={() => setClearing(seen())} />
               </div>
             ) : (
