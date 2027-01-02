@@ -168,9 +168,9 @@ export class Proposals {
       if (!Number.isSafeInteger(version) || version < p.version! || !Number.isSafeInteger(through) || through < 1 || through > Number(this.#sql("SELECT max(id) AS last FROM notes")[0]!.last))
         refuse(400, "no-look", "Open the changes together before saying they look good.");
       const title = titleOf(this.#store.versionText(p.blueprint, version) ?? "") ?? refuse(409, "changed", "Read the changes again.");
-      // An older edit may have come back with a reply since this diff was opened. Never close that reply unseen.
-      if (this.#sql(`SELECT 1 FROM notes n JOIN proposals p ON n.proposal = p.id
-        WHERE p.blueprint = ? AND p.status = 'applied' AND p.version <= ? AND n.id > ? LIMIT 1`, p.blueprint, version, through).length)
+      // An older edit may have come back with a reply since this diff was opened. Never close that reply unseen. Only what
+      // the page shows counts: it can't say of anything else that it was read.
+      if (this.#store.newsInLook(p.blueprint, version, through))
         refuse(409, "changed", "An edit has a new reply. Read the changes again.");
       const count = this.#closeEdits(p.blueprint, version, "acknowledged", "owner", by, now);
       this.#sql("UPDATE blueprints SET lookedThrough = ? WHERE id = ?", version, p.blueprint);

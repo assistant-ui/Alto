@@ -71,6 +71,9 @@ export function upTo<T>(sql: Sql, most: number, of: (row: Record<string, unknown
   return { rows: rows.slice(0, most).map(of), more: rows.length > most };
 }
 
+/** The notes (n) a look shows of its edits (p): what was said on each one the owner commented on or an agent answered. */
+const IN_LOOK = `p.status = 'applied' AND p.edit = 1 AND (n.kind IN ('comment', 'reply') OR (n.kind = 'revised' AND n.revision > 1))
+  AND EXISTS (SELECT 1 FROM notes WHERE proposal = p.id AND kind IN ('comment', 'reply'))`;
 /** What waits for the owner: a proposal to decide, or an edit he hasn't looked at. */
 const WAITING = `(status = 'pending' OR (edit = 1 AND status = 'applied'))`;
 /** Applied edits share a decision per blueprint. Each proposal and each returned conversation stands alone. */
@@ -223,10 +226,14 @@ export class Store {
     ), 0) AS base FROM blueprints WHERE id = ?`, id, edits[0]!.version, id)[0]!.base);
     const through = Number(this.#sql("SELECT max(id) AS last FROM notes")[0]!.last);
     const notes = this.#sql(`SELECT n.* FROM notes n JOIN proposals p ON n.proposal = p.id
-      WHERE p.blueprint = ? AND p.status = 'applied' AND p.edit = 1
-        AND EXISTS (SELECT 1 FROM notes WHERE proposal = p.id AND kind IN ('comment', 'reply'))
-      ORDER BY p.version, n.id`, id).map(noteRowOf);
+      WHERE p.blueprint = ? AND ${IN_LOOK} ORDER BY p.version, n.id`, id).map(noteRowOf);
     return { look: { base, version: bp.version, through, edits }, notes, diff: unified(this.versionText(id, base)!, bp.text) };
+  }
+
+  /** Whether one of the look's notes on its edits up to `version` came after note `through`. */
+  newsInLook(id: string, version: number, through: number): boolean {
+    return this.#sql(`SELECT 1 FROM notes n JOIN proposals p ON n.proposal = p.id
+      WHERE p.blueprint = ? AND ${IN_LOOK} AND p.version <= ? AND n.id > ? LIMIT 1`, id, version, through).length > 0;
   }
 
   notes(proposal: number): Note[] {
