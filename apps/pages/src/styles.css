@@ -830,9 +830,11 @@ button.page-icon:is(:hover, :focus-visible, [data-open]) {
 .faces[aria-pressed="true"] {
   background: var(--hover);
 }
-.share-word:disabled {
-  background: none;
+.share-word[aria-disabled="true"] {
   color: var(--ink-4);
+}
+.share-word[aria-disabled="true"]:not(:focus-visible) {
+  background: none;
 }
 .faces > .face {
   z-index: 1;

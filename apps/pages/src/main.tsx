@@ -2514,7 +2514,7 @@ function Sheet({ file, state, moved, canEdit, offline, owned, people, away, memb
               </Tip>
             )}
             <Tip label="Share">
-              <button type="button" className="share-word" aria-label="Share" disabled={offline} onClick={onShare}>
+              <button type="button" className="share-word" aria-label="Share" aria-disabled={offline || undefined} onClick={offline ? undefined : onShare}>
                 {tight ? <Icon name={Share08Icon} /> : "Share"}
               </button>
             </Tip>
