@@ -8,7 +8,7 @@ import remarkGfm from "remark-gfm";
 import { Boundary } from "../controls/boundary";
 import { cn } from "../controls/cn";
 import { bareAddresses } from "./bare-address";
-import { addressed, bounded, isQuick, tooMuch, unkerned } from "./markdown-limits";
+import { addressed, bounded, defined, isQuick, tooMuch, unkerned } from "./markdown-limits";
 import { ownPicture } from "./own-picture";
 import { useWithin } from "./use-within";
 
@@ -61,7 +61,7 @@ type Read = { text: string; tree?: Tree };
 const Drawn = ({ read: { text, tree }, pre, rehype }: Omit<Props, "text"> & { read: Read }) => (
   <div className={cn("prose", unkerned(text))}>
     <ReactMarkdown
-      remarkPlugins={tree ? [] : [[remarkGfm, { singleTilde: false }], remarkCjkFriendly, bareAddresses, addressed]}
+      remarkPlugins={tree ? [] : [[remarkGfm, { singleTilde: false }], remarkCjkFriendly, bareAddresses, addressed, defined]}
       // An app's steps change the tree they get, and React may draw more than once.
       rehypePlugins={[tree ? () => () => (rehype?.length ? structuredClone(tree) : tree) as never : bounded, ...(rehype ?? [])]}
       components={{ a: Link, img: Image, ...(pre && { pre }) }}

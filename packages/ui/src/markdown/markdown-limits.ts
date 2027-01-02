@@ -50,7 +50,7 @@ export const isQuick = (source: string): boolean => source.length <= SHORT && !/
 export const unkerned = (text: string): string | undefined => (text.split(/\s+/).some((word) => word.length > 5000) ? "unkerned" : undefined);
 
 /** What a step reads of a node of either tree. */
-type Node = { type: string; tagName?: string; children?: unknown[]; identifier?: string; url?: string; title?: string | null };
+type Node = { type: string; tagName?: string; children?: unknown[]; identifier?: string; url?: string; title?: string | null; position?: { start: { offset?: number }; end: { offset?: number } } };
 const TOO_MUCH = "Too much Markdown to draw.";
 
 /** How long the addresses may be together: one written once ([a]: …) may be used any number of times, and is copied for each. */
@@ -67,6 +67,29 @@ export const addressed = () => (tree: Node) => {
   }
   let sum = 0;
   for (const id of used) if ((sum += long.get(id) ?? 0) > ADDRESSES_MAX) throw new Error(TOO_MUCH);
+};
+
+/** What a definition nobody points to has to look like to be taken for an address: a path, a file or host name, a scheme, or a "#part". */
+const ADDRESS = /\/|\.[\p{L}\p{N}]|^[a-z][\w+.-]*:|^#(?!\d+$)/iu;
+
+/**
+ * A remark step: "[FYI]: done" is a link's definition to Markdown, and one nobody points to draws nothing, so a message of
+ * it showed empty. Where what it defines is no address (and has no title, as a hidden comment does), it shows as written.
+ */
+export const defined = () => (tree: Node, file: { value: unknown }) => {
+  const used = new Set<string>();
+  const found: Node[] = [];
+  const left = [tree];
+  for (let n = left.pop(); n; n = left.pop()) {
+    if (n.type === "definition") found.push(n);
+    else if (n.type === "linkReference" || n.type === "imageReference") used.add(n.identifier!);
+    for (const c of n.children ?? []) left.push(c as Node);
+  }
+  for (const n of found) {
+    if (used.has(n.identifier!) || n.title != null || ADDRESS.test(n.url!)) continue;
+    n.type = "paragraph";
+    n.children = [{ type: "text", value: String(file.value).slice(n.position!.start.offset, n.position!.end.offset) }];
+  }
 };
 
 /** How much of what is slow to lay out: each is held against the others of its kind, and time goes by the square. Code is a part of its own, with its button and its colors. */
