@@ -20,7 +20,7 @@ from elsewhere while the Mac is down: `node scripts/deploy.mjs build|sign|deploy
   nothing the build starts outlives it: the build can't change what runs with a secret, nor read it. Builder's folders
   are made anew once a day, so nothing a build left in them reaches later deploys for longer; that deploy installs cold.
 - A new CLI or Alto Agent Host release is packed twice. The verifier (uid 1002) gets a fresh checkout and a frozen install of the release workspaces without install scripts or pnpm hooks. Its package store is separate from the builder and deployer. The installer copies packages. Root puts the store out of reach before packing and retains it only if it has no hard links. The archives and release metadata must agree byte for byte before signing. Both packs compare with the same live releases. The lockfile itself must be trusted.
-- Independent changes can put the site live with the previous signed downloads during verification. The installer must match the signed archive. A change to the protocol or signing keys, an unknown diff or a missing previous release keeps the whole deployment together. A release can follow only while main and both dashboard versions still match. The Deploy check covers both steps.
+- The site goes live after this check and the signing. Every process of deployer's is ended as a deploy starts and again right before the signing.
 - The pre-push path, for a push from this Mac: Alto's pre-push hook (`scripts/pre-push.sh`, shared by every
   worktree of the clone) POSTs the commit to `/prepush` as the push starts. Nothing of it is fetched until GitHub's main is
   that commit (its push event, or an ls-remote every 300 ms): then the runner fetches it from the Mac's clone (mounted

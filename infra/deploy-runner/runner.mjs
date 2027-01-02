@@ -397,7 +397,7 @@ function confirmation(sha) {
 }
 
 /**
- * Ends every process of `as`, builder or checker (any of its real, effective, saved or filesystem uids), so nothing the install or
+ * Ends every process of `as`, a user of USERS (any of its real, effective, saved or filesystem uids), so nothing the install or
  * build started outlives it: such a process could swap a file for a link while it's copied. Fails when some remain.
  */
 async function stopUser(as) {
@@ -439,11 +439,6 @@ async function copyArtifacts(out) {
     if (!existsSync(from)) throw new Error(`the build made no ${from}`);
     const odd = await must("find", "find", [from, "!", "-type", "f", "!", "-type", "d"], { as: "root", out });
     if (odd.trim()) throw new Error(`the build left something that isn't a file or folder in ${from}: ${odd.trim().split("\n")[0]}`);
-    if (to === join(d.work, "run", "cli") && existsSync(to)) {
-      const previous = join(d.work, "run", "previous");
-      rmSync(previous, { recursive: true, force: true });
-      renameSync(to, previous);
-    }
     rmSync(to, { recursive: true, force: true });
     mkdirSync(dirname(to), { recursive: true });
     await must("copy", "cp", ["-RP", "--no-preserve=all", from, to], { as: "root", out });
@@ -466,21 +461,13 @@ function plainFile(path) {
   }
 }
 
-/** A site that can still serve the last signed downloads goes live while the verifier packs their replacements. */
-async function releasePlan(base, out) {
+/** The command-line releases of this build that still need a signature. */
+async function unsignedReleases(env, out) {
   const { tree, work } = TREES.deployer;
-  const options = { cwd: tree, env: base, out };
-  const cli = join(work, "run", "cli");
-  const said = await must("cli unsigned", "node", ["packages/cli/scripts/site.mjs", "--unsigned", cli], options);
+  const said = await must("cli unsigned", "node", ["packages/cli/scripts/site.mjs", "--unsigned", join(work, "run", "cli")], { as: "deployer", cwd: tree, env, out });
   const names = /^unsigned:(.*)$/m.exec(said)?.[1].trim().split(" ").filter(Boolean);
   if (!names) throw new Error("site.mjs didn't say which releases need a signature");
-  if (!names.length || !state.deployed) return { names, split: false };
-  // A change to the protocol, Workers, signing keys or release tooling must ship together.
-  const diff = await run("git", ["diff", "--name-only", "--no-renames", "-z", state.deployed, base.ALTO_DEPLOY_SHA], { ...options, quiet: true });
-  const independent = (path) => /^(apps\/|workers\/dashboard\/src\/|packages\/cli\/(src\/|agent-host\.json$))/.test(path) && path !== "packages/cli/src/release.ts";
-  if (diff.code !== 0 || !diff.text.split("\0").filter(Boolean).every(independent)) return { names, split: false };
-  const last = await run("node", ["packages/cli/scripts/site.mjs", "--current", join(work, "run", "previous")], options);
-  return { names, split: last.code === 0 };
+  return names;
 }
 
 /** Only the installer can reach its downloads. It copies packages, never links them into the tree that runs pack. */
@@ -683,7 +670,7 @@ async function deploy(reasons) {
       // Longer than deploy.mjs's own deadline (4 min), which kills its parts first.
       const r = await run("node", ["scripts/deploy.mjs", name, join(TREES[as].work, "run")], { as, cwd: TREES[as].tree, env: { ...base, ...env }, out, limit: 300_000 });
       const summary = JSON.parse(/^deploy\.mjs: (.*)$/m.exec(r.text)?.[1] ?? "{}");
-      for (const [part, detail] of Object.entries(summary.parts ?? {})) record.parts[name === "release" ? "release " + part : part] = detail;
+      for (const [part, detail] of Object.entries(summary.parts ?? {})) record.parts[part] = detail;
       if (r.code === 3) return { ...summary, olderUnder: true };
       if (r.code !== 0) throw new Error(`${name} failed (exit ${r.code}): ${(summary.errors ?? []).join("; ") || r.text.trim().split("\n").slice(-3).join(" | ").slice(0, 300)}`);
       if (name === "pack") record.parts["checker pack"] = { ms: Date.now() - start };
@@ -691,6 +678,7 @@ async function deploy(reasons) {
       return summary;
     };
     current.phase = "checkout";
+    await stopUser("deployer");
     // Builder's folders start over once a day, so nothing a build left there lasts longer than that.
     if (!(Date.now() - (state.builderFresh ?? 0) < BUILDER_FRESH_MS)) {
       await stopUser("builder");
@@ -736,27 +724,20 @@ async function deploy(reasons) {
     if (!token) throw new Error(`no cloudflare_api_token in ${SECRETS}`);
     const builtFiles = secret("built_files_r2_token");
     const main = `http://127.0.0.1:${PORT}/main`;
-    const publish = (name) => step(name, "deployer", { CLOUDFLARE_API_TOKEN: token, ALTO_DEPLOY_MAIN_URL: main, ...(builtFiles && { ALTO_BUILT_FILES_R2_TOKEN: builtFiles }) });
     const releaseKey = secret("alto_cli_release_key");
-    let deployed;
     if (releaseKey) {
       current.phase = "check";
-      const { names, split } = await releasePlan(base, out);
+      const names = await unsignedReleases(base, out);
       if (names.length) {
         record.releases = names;
-        const check = checkRelease({ names, checkout, step, out, record });
-        if (split) {
-          await settled(check, publish("site").then((site) => {
-            if (site.superseded || site.olderUnder) deployed = site;
-            else record.siteAt = new Date().toISOString();
-          }));
-        } else await check;
+        await checkRelease({ names, checkout, step, out, record });
         lap("check");
       }
-      if (!deployed && (await moved())) return;
-      if (!deployed) await step("sign", "deployer", { ALTO_CLI_RELEASE_KEY: releaseKey });
+      if (await moved()) return;
+      await stopUser("deployer");
+      await step("sign", "deployer", { ALTO_CLI_RELEASE_KEY: releaseKey });
     }
-    deployed ??= await publish(record.siteAt ? "release" : "deploy");
+    const deployed = await step("deploy", "deployer", { CLOUDFLARE_API_TOKEN: token, ALTO_DEPLOY_MAIN_URL: main, ...(builtFiles && { ALTO_BUILT_FILES_R2_TOKEN: builtFiles }) });
     if (deployed.olderUnder) {
       log(`${sha.slice(0, 8)}'s cloud or sandbox may be live under a newer dashboard (${(deployed.live ?? deployed.main)?.slice(0, 8)}): deploying main again`);
       record.superseded = deployed.live ?? deployed.main;
@@ -911,7 +892,6 @@ async function report(record, reasons) {
   ];
   if (record.eventAfter !== undefined) phases.push(`| delivery | ${secs(record.eventAfter)} |`);
   if (record.queued !== undefined) phases.push(`| queue | ${secs(record.queued)} |`);
-  if (record.siteAt) phases.push(`| site live | ${secs(Date.parse(record.siteAt) - at(record.sha))} |`);
   if (record.latency) {
     const { kind, count, p50, p95, p99 } = record.latency;
     phases.push("", `${kind} (last ${count}) · P50 ${secs(p50)} · P95 ${secs(p95)} · P99 ${secs(p99)}`);
