@@ -331,7 +331,8 @@ async function answer(request: Request, env: Env, ctx: Ctx, name: (route: string
     h.set("Cross-Origin-Opener-Policy", "same-origin-allow-popups");
     // no-transform: no proxy rewrites the page, Cloudflare's own included (it put its analytics beacon into alto-os.com's
     // pages, which the CSP refuses: the page is the one its startup script's hash was made for).
-    h.set("Cache-Control", "no-cache, no-transform");
+    // A sign-in's page isn't kept: Back to it asks again (handoffRoute's /open), where a kept one says what was.
+    h.set("Cache-Control", `${pathname.startsWith("/api/auth/") ? "no-store" : "no-cache"}, no-transform`);
     if ((out.status === 200 || out.status === 304) && !h.has("Link")) {
       const linkHeader = (cachedShell ?? (await loadShellHtml(env, request.url)))?.linkHeader;
       if (linkHeader) h.set("Link", linkHeader);

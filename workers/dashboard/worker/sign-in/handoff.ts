@@ -25,8 +25,10 @@
 //    pending (its marker cookie: src/account/sign-in/sign-in.ts resumeHandoff) goes back to it.
 //
 // Each step is repeatable by the browser that took it: the app's page comes back to its hand-off, and the Safari that
-// continued one can continue it again (back out of accounts, a second tap). Another browser's Continue on a hand-off
-// already continued ends it, so the app's next Sign in starts a new one.
+// continued one can continue it again (back out of accounts, a second tap). Once accounts answered, it sees the code
+// again there: Chrome's Back from an app that doesn't answer leaves out the page with the code, as nobody pressed
+// anything on it. Another browser's Continue on a hand-off already continued ends it, so the app's next Sign in starts
+// a new one.
 //
 // Every cookie that unlocks something stored carries a secret of its own, never the hand-off's name alone: the name is
 // in the link anyone can be sent, and its starter knows the sign-in's state. (Safari's cookie once was the name, so the
@@ -206,7 +208,7 @@ function showCode(code: string, back?: string, link = false): Response {
   const going = !back
     ? ""
     : link
-      ? `<p id="back" data-to="${backUrl(back)}?code=${code}" hidden>Going back to Alto… If it doesn't open, come back to this page and copy the code.</p>\n`
+      ? `<p id="back" data-to="${backUrl(back)}?code=${code}" hidden>Going back to Alto… If it doesn't open, go back until you see a code to copy.</p>\n`
       : `<form id="back" method="post" action="${backUrl(back)}" hidden><input type="hidden" name="code" value="${code}">Going back to Alto…</form>\n`;
   const res = noStore(
     page(
@@ -331,8 +333,17 @@ export async function handoffRoute(request: Request, deps: HandoffDeps): Promise
     if (!id || !NAME.test(id)) return ended(false);
     const back = backOf(url.searchParams.get("back"));
     const link = url.searchParams.get("go") === "link";
+    const held = await secretOf(request, "ok");
+    // The browser that continued it comes back after accounts answered: the code it was shown.
+    const again = async (h: (Started & { done: boolean }) | null) => {
+      const code = held?.id === id && h?.done && !h.native ? await deps.store.keep(id, held.key, "", "") : null;
+      if (code) await log("code-again", id);
+      return code ? showCode(code) : null;
+    };
     // The warning reads no record: it needs only the name, and Safari may load it before the app's /start lands.
     if (method === "GET") {
+      const shown = held?.id === id ? await again(await started(deps.store, id)) : null;
+      if (shown) return shown;
       await log("open", id);
       return askContinue(id, deps.takes, back, link);
     }
@@ -343,12 +354,13 @@ export async function handoffRoute(request: Request, deps: HandoffDeps): Promise
       return Response.json({ error: "cross_origin" }, { status: 403 });
     }
     const h = await started(deps.store, id);
+    const shown = await again(h);
+    if (shown) return shown;
     if (!h || h.done) {
       await log("continue-ended", id, { found: !!h });
       return ended(false);
     }
     const secret = base64url(random(32));
-    const held = await secretOf(request, "ok");
     let bound: "bound" | "again" | null;
     try {
       bound = await deps.store.continue(id, await sha256(secret), held?.id === id ? held.key : null);
