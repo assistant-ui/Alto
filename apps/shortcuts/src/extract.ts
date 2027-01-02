@@ -404,16 +404,29 @@ const numberSuffix = String.raw`(?:${exponent}|,${rangeDash}{1,2}(?![\p{L}\p{N}]
 const areaCode = String.raw`0[1-9]\d${space}(?!${yearFirstDate})(?:\d{3}${localSeparator})?\d{4}`;
 // The fraction belongs to “1–2 1/2”, but stands alone after a date or phone number like “2026-02-12” or “555-123-4567”.
 const rangeEnd = String.raw`(?:${exponent})?${rangeSeparator}(?:(?<!\d${rangeDash}\d+${rangeDash})${mixed}|\.?${digit}+)`;
-const numberTail = (withRanges: boolean) =>
-  String.raw`(?:${withRanges ? `${rangeEnd}|` : ""}[.,:/\u2044'’]${digit}+|[${groupSpaces}](?!${areaCode})\d{3}${groupEnd})*${numberSuffix}`;
-const numberEnd = numberTail(true);
+const numberEnd = String.raw`(?:${rangeEnd}|[.,:/\u2044'’]${digit}+|[${groupSpaces}](?!${areaCode})\d{3}${groupEnd})*${numberSuffix}`;
 const plain = `${firstDigits}${numberEnd}`;
+const currencyPrefix = `${currencySymbol}${space}?${priceSign}?`;
+const currencySuffix = String.raw`${space}?\p{Sc}(?!\d)`;
+// Ordinary spaces group thousands only with a currency symbol. Thin and nonbreaking spaces also group plain numbers.
+const groups = String.raw`\d{1,3}(?:${space}(?!${areaCode})\d{3})+${groupEnd}`;
+const grouped = numberStart + groups;
+const centsAndDash = String.raw`(?:[.,]\d{1,2})?${rangeSeparator}`;
+// In “99,50–1 200 €” the 1 alone has fewer digits than 99. In “€5–10 200” the 200 may be another number.
+const longerStart = String.raw`(?:\d{2}${centsAndDash}(?!\d{2})|\d{3}${centsAndDash}(?!\d{3})|\d{4,}${centsAndDash})`;
+const range = String.raw`${numberStart}(?:${groups}(?:[.,]\d+)?${rangeSeparator}(?:${groups}|\.?\d+)|${longerStart}${groups})`;
+const priceEnd = String.raw`(?:[.,]\d+)?${numberSuffix}${currencySuffix}`;
+// In “€100 200€” the last group has its own currency. In “€1 200 € 3 400” the next symbol starts a price.
+const prefixed = String.raw`${currencyPrefix}(?:${range}|${grouped}(?!${priceEnd}(?!${space}\d))|${firstDigits})${numberEnd}`;
 // A sign doesn't follow a word, nor a hyphen a Japanese, Chinese or Korean letter, which it can join to a number (“コロナ-19”). A plus is none either after another plus or a bracket (“C++11”), or where it adds (notAdding).
 const amountSign = (name: string) => String.raw`(?:${notSameUnit(name)}(?:(?<!${wordLetter}|[\p{N}_])${notUnit}−|(?<![\p{L}\p{N}_])[${hyphenChars}]|(?<!${wordLetter}|[\p{N}_+)])${notUnit}${notAdding}\+))?`;
+// “2026-12 200 €” starts with a month, but “€2000-10 500” and “2000-12 050 €” are price ranges.
+const yearMonth = String.raw`(?:19|20)\d{2}[${hyphenChars}](?:0[1-9]|1[0-2])${space}(?!0)`;
+const price = String.raw`${amountSign("ofPrice")}(?:(?:(?!${yearMonth})${range}|${grouped})${priceEnd}|${plain}${currencySuffix})`;
 const percentSuffix = String.raw`${space}?(?<unit>[%‰])(?:${rangeSeparator}${plain}${space}?\k<unit>)?(?!\d)`;
-const amount = `${amountSign("ofAmount")}${plain}(?:${percentSuffix})?`;
-const amounts = new RegExp(String.raw`${amount}(?![\ufe0f\u20e3])`, "gu");
-// Whichever begins first, after taking prices out of the text.
+const amount = `${amountSign("ofAmount")}(?:${prefixed}|${plain})(?:${percentSuffix})?`;
+const amounts = new RegExp(String.raw`(?:${price}|${amount})(?![\ufe0f\u20e3])`, "gu");
+// Whichever begins first: “€1 000 000” is no phone number from its second group on.
 const phoneOrAmount = new RegExp(`(?<phone>${phone})|${amounts.source}`, "gu");
 const phoneAt = new RegExp(phone, "uy");
 const phoneHyphen = new RegExp(`[${hyphenChars}]`);
@@ -431,31 +444,24 @@ const timestamp = new RegExp(
 const isoTime = new RegExp(String.raw`^(?:[01]\d|2[0-3]):${minutesAndSeconds}${offset}?$`);
 
 // A range can take the country code in “12–+49 30 1234567”. Check at the plus in the original text.
-function phoneInRange(text: string, at: number, range: string) {
+function phoneInRange(match: RegExpExecArray) {
+  const [range] = match;
   if (negativeStart.test(range)) return;
   for (let dash = range.indexOf("–+"); dash >= 0; dash = range.indexOf("–+", dash + 2)) {
-    phoneAt.lastIndex = at + dash + 1;
-    const candidate = phoneAt.exec(text);
+    phoneAt.lastIndex = match.index + dash + 1;
+    const candidate = phoneAt.exec(match.input);
     if (!candidate) continue;
     if (phoneHyphen.test(candidate[0]) || !amountMark.test(range)) return candidate;
     // In “€12–+49 30 1234567” the phone continues past the price. In “€1 200–+1 000 000 5 €” another price follows.
-    const end = at + range.length;
-    if (phoneAt.lastIndex > end && !amountAhead.test(text.slice(end))) return candidate;
+    const end = match.index + range.length;
+    if (phoneAt.lastIndex > end && !amountAhead.test(match.input.slice(end))) return candidate;
   }
 }
 
 // Check the whole amount so the middle comma in “1,234–2,345–3,456” stays with its digits.
-const rangeNumber = firstDigits + numberTail(false);
-const numericRange = new RegExp(
-  String.raw`^[^\d${fractions}]*${rangeNumber}${rangeSeparator}${rangeNumber}[^\d${fractions}]*$`,
-  "u",
-);
-const hasRangeDash = new RegExp(rangeDash);
-function rangeList(value: string) {
-  if (!value.includes(",") || !hasRangeDash.test(value)) return value;
-  const items = value.split(",");
-  return items.every((item) => numericRange.test(item)) ? items : value;
-}
+const rangeNumber = String.raw`(?:\d*\.)?\d+`;
+const numericRange = `${rangeNumber}${rangeSeparator}${rangeNumber}`;
+const rangeList = new RegExp(String.raw`^[^\d,]*${numericRange}(?:,${numericRange})+[^\d,]*$`);
 
 // Phone numbers first, then amounts in what is left: an amount is never read out of half a phone number, nor into one.
 function phonesAndAmounts(text: string) {
@@ -476,7 +482,7 @@ function phonesAndAmounts(text: string) {
   phoneOrAmount.lastIndex = 0;
   for (let match; (match = phoneOrAmount.exec(text.slice(start))); ) {
     if (!match.groups!.phone) {
-      const candidate = phoneInRange(match.input, match.index, match[0]);
+      const candidate = phoneInRange(match);
       if (!candidate) {
         if (endsInExponent.test(match[0])) splitAtComma();
         continue;
@@ -519,111 +525,24 @@ function phonesAndAmounts(text: string) {
     splitAtComma();
   }
   collectAmounts(rest.length);
-  return found.sort((a, b) => a[0] - b[0]).flatMap(([, value]) => rangeList(value));
+  return found
+    .sort((a, b) => a[0] - b[0])
+    .flatMap(([, value]) => (rangeList.test(value) ? value.split(",") : value));
 }
 
 // A fraction on each side makes the comma a separator in “1/2,3/4”. In “1/2,000” it can still group digits.
 const listFraction = String.raw`(?:\d+[/\u2044]\d+|\d*[${fractions}])`;
-const commaGroups = String.raw`\d{1,3}(?:,\d{3})+`;
 // A decimal point on each side rules out “1.234,56” and “1,234.56”. Don't take part of a dotted version or address.
-const listDecimal = String.raw`(?:${commaGroups}|\d*)\.\d+`;
+const listDecimal = String.raw`(?:\d{1,3}(?:,\d{3})+|\d*)\.\d+`;
 const listComma = new RegExp(
   String.raw`(?<=(?<!\d[.:/]?)(?:${listDate}|${timeRange})),` +
     String.raw`|,(?=(?:${listDate}|${listTime})(?![.:/]?\d))` +
     String.raw`|(?<=(?<!${wordChar}|\d[.:/\u2044])${listDecimal}),(?=${listDecimal}(?![.:/\u2044]?\d))` +
+    // In “€1 234,56,2 500 €” the first price already has cents and the second has its own currency.
+    String.raw`|(?<=${currencyPrefix}${groups}[.,]\d{1,2}),(?=${groups}${priceEnd})` +
     String.raw`|(?<=(?<!\d[.:/\u2044]?)${listFraction}),(?=${listFraction}(?![.:/\u2044]?\d)|${mixedDigits})`,
   "u",
 );
-
-// Advance the currency and number cursors together. Only the next mark can be a suffix.
-const currencies = String.raw`(?:${currencySymbol}|(?<!\p{L})(?:Rs\.?|INR|PKR|NPR|LKR|BDT|CHF|JPY|CNY|RMB|KRW)(?!\p{L}))`;
-const currencyMarks = new RegExp(currencies, "gu");
-const priceStart = new RegExp(
-  String.raw`${amountSign("ofPrice")}(?:(?<prefix>${currencies})${space}?${priceSign}?|(?<!${wordChar}))(?=\.?${digit})`,
-  "gu",
-);
-const priceSuffix = new RegExp(String.raw`${space}?${currencies}(?!\d)`, "uy");
-const nextPrice = new RegExp(String.raw`${space}\d`, "uy");
-const priceDash = new RegExp(rangeSeparator, "uy");
-const cents = new RegExp(String.raw`(?:[.,]\d{1,2}(?!\d)|[${fractions}])?${numberSuffix}`, "uy");
-function priceReader(currency: RegExp, extra = "") {
-  const groups = String.raw`\d{1,3}(?:(?:\.\d{3})+|(?:${space}\d{3})+)`;
-  const forms = [extra, commaGroups, groups, mixedDigits, String.raw`\d+[/\u2044]\d+(?![.,]\d)|\.?${digit}+`];
-  const digits = new RegExp(String.raw`(?:${forms.filter(Boolean).join("|")})(?!\d)`, "uy");
-  function read(text: string, at: number) {
-    digits.lastIndex = at;
-    const whole = digits.exec(text)?.[0];
-    if (!whole) return;
-    cents.lastIndex = digits.lastIndex;
-    // A grouping mark cannot double as the decimal mark.
-    if (!whole.includes(text[digits.lastIndex])) cents.test(text);
-    return { whole, end: cents.lastIndex };
-  }
-  return { currency, read };
-}
-const priceReaders = [
-  priceReader(/^(?:₹|₨|৳|Rs\.?|INR|PKR|NPR|LKR|BDT)$/, String.raw`\d{1,2}(?:,\d{2})+,\d{3}`),
-  priceReader(/^(?:[¥￥₩]|JPY|CNY|RMB|KRW)$/, String.raw`\d{1,4}(?:,\d{4})+`),
-  priceReader(/^(?:₣|CHF)$/, String.raw`\d{1,3}(?:['’]\d{3})+`),
-  priceReader(/./),
-];
-
-function prices(text: string, found: string[]) {
-  let start = 0;
-  currencyMarks.lastIndex = priceStart.lastIndex = 0;
-  let mark = currencyMarks.exec(text);
-  scan: for (let match; mark && (match = priceStart.exec(text)); ) {
-    const prefix = match.groups!.prefix;
-    const at = priceStart.lastIndex;
-    while (mark && mark.index < match.index) mark = currencyMarks.exec(text);
-    if (!mark) break;
-    const symbol = prefix || mark[0];
-    const { read } = priceReaders.find(({ currency }) => currency.test(symbol))!;
-    const first = read(text, at)!;
-    let next = first.end;
-    priceStart.lastIndex = at + first.whole.length;
-    priceDash.lastIndex = next;
-    while (priceDash.test(text)) {
-      const right = priceDash.lastIndex;
-      const second = read(text, right);
-      if (!second) break;
-      // “2026-12 200 €” starts with a month. In “€5–10 200” the 200 stands alone.
-      const head = second.whole.split(" ")[0];
-      if (!prefix && /^(19|20)\d\d$/.test(first.whole) && /^(0[1-9]|1[0-2]) [1-9]/.test(second.whole)) {
-        priceStart.lastIndex = right + head.length;
-        continue scan;
-      }
-      if (prefix && head !== second.whole && !first.whole.includes(" ") && head.length >= first.whole.length) {
-        next = right + head.length;
-        break;
-      }
-      if (text[next + 1] === "+" && phoneInRange(text, match.index, text.slice(match.index, second.end))) break;
-      next = second.end;
-      // Prefer two complete ranges in “€10–20,30–40 €”. Grouping commas are already in the whole part.
-      const wholeEnd = right + second.whole.length;
-      priceStart.lastIndex = wholeEnd;
-      priceDash.lastIndex = next;
-      if (text[wholeEnd] === "," && next > wholeEnd && priceDash.test(text)) {
-        next = wholeEnd;
-        priceStart.lastIndex = wholeEnd + 1;
-        break;
-      }
-      priceDash.lastIndex = next;
-    }
-    priceSuffix.lastIndex = next;
-    const suffix = priceSuffix.test(text);
-    if (!prefix && !suffix) continue;
-    // In “€100 200€” each group has a mark. In “€1 200 € 3 400” the second mark starts a price.
-    nextPrice.lastIndex = priceSuffix.lastIndex;
-    const gap = first.whole.lastIndexOf(" ");
-    if (prefix && suffix && gap > 0 && next === at + first.whole.length && !nextPrice.test(text)) next = at + gap;
-    const end = prefix ? next : priceSuffix.lastIndex;
-    if (match.index > start) found.push(...phonesAndAmounts(text.slice(start, match.index)));
-    found.push(text.slice(match.index, end));
-    start = priceStart.lastIndex = end;
-  }
-  if (start < text.length) found.push(...phonesAndAmounts(text.slice(start)));
-}
 
 // A group of three after the comma can continue a scale (“1:10,000,000”). In “9:30,1,200” the 1 starts a new amount.
 const groupedAfterTime = String.raw`(?:\d{1,3}[${spaceChars}.'’]|\d{1,2},)\d{3}(?!\d)`;
@@ -645,7 +564,7 @@ function numbers(text: string) {
   // Split dates and times first so a later price can't split the lap time in “1:23,45,29.12.2026,5 €”.
   function collect(end: number) {
     for (const item of text.slice(start, end).split(listComma)) {
-      for (const part of item.split(amountAfterTime)) prices(part, found);
+      for (const part of item.split(amountAfterTime)) found.push(...phonesAndAmounts(part));
     }
   }
   for (const match of text.matchAll(timestamp)) {

@@ -154,8 +154,7 @@ The same goes for two numbers with decimal points. `1.25,2.50 €` gives `1.25` 
 while `1.234,56 €` and `$1,234.56` each stay whole.
 It keeps ranges such as `.5–.75`, `1 1/2–2 1/2` and `2e-6–3e-4` as one item each.
 If every item is a range, commas separate them even without spaces. `10–20,30–40` gives `10–20` and `30–40`.
-The same rule applies to grouped thousands, fractions and exponents, as in `1 200–1 500,1½–2,2e-6–3e-4`.
-In `10–20,5`, `1,5–2,5`, `1,200–1,500` and `1,234–2,345–3,456`, the commas stay with the numbers.
+In `10–20,5`, `1,5–2,5` and `1,200–1,500`, the commas stay with the numbers.
 Ranges like `10%–20%` and `1‰–2‰` also stay whole. A space in `10% 20%` separates two items.
 After an en dash, the second number can have its own sign, as in `-10–-5` and `−10–+5`.
 If the first number is negative, as in `−10–+5` or `€−10–+5`, the `+` stays with the range
@@ -199,15 +198,7 @@ It keeps a timestamp such as `2026‑12‑20T14:35:20Z`
 or `2026-12-20T14:35:20.123+05:30` as one item, exactly as written. A currency symbol before
 or after the amount keeps groups of three digits together, as in `€1 234,56` or `1 234,56 €`.
 Thin spaces stay as written, including next to the currency symbol, as in `€ 1 234,56` or `2 500 €`.
-For a price or either end of a price range, Shortcuts reads the longest grouping allowed by the currency before or after it.
-Groups of three work for all currencies, with additional groups of two before the last three for rupees and neighbouring currencies,
-groups of four for yen, yuan and won, and apostrophes for Swiss francs.
-Grouping takes priority over cents, and a comma after cents starts another amount.
-
-For example, `₹ 1,50,000 ₹ 2,00,000` gives `₹ 1,50,000` and `₹ 2,00,000`, while `€12,50,300 €` gives `€12,50` and `300 €`.
-`€1 234,56,500 € 20 €` gives `€1 234,56`, `500 €` and `20 €`.
-`€1 234,56,500 €` gives `€1 234,56` and `500 €`, `€1234,56,2 500 €` gives `€1234,56` and `2 500 €`,
-and `$1,234.56,500 €` gives `$1,234.56` and `500 €`.
+In `€1 234,56,2 500 €`, only the second comma separates the two prices.
 In `800‐1 500 €` and `1 200‑1 500 €`, both amounts and the currency symbol form one item.
 In `99–1 200 €` and `€1000–1 200`, the `1` has fewer digits than the first price, so `1 200` stays together.
 Only digits before the decimal point or comma count, so `99,50–1 200 €` and `€99.50–1 200` also stay whole.
