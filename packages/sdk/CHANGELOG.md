@@ -19,8 +19,8 @@ Versions below 0.0.1 (0.0.50 and down) were published as `@assistant-ui/appos`, 
   minute, stops among them. The agent is told that the app wrote it, not the person. It rejects with `unsupported` where
   the host's program can't tell the agent that yet. An `unstable_AgentMessage` of the app's has the `role` `app`.
 - A file with a large state opens on a slow connection: the page waits as long as the state needs at 200 kbit/s, up to 8
-  minutes, where it gave up before. This needs `statewire` 0.39.4 in the page and in the backend, and for a file on your own
-  computer a host newer than altod 0.0.11.
+  minutes, where it gave up before. A file in Alto Cloud needs `statewire` 0.39.4 in its backend, one on your own computer altod
+  0.0.12. Your page needs nothing but this version.
 - In Alto Cloud, a call to a LiveWorker that isn't answered within half an hour no longer keeps the backend running. Alto
   does this: no update is needed.
 
