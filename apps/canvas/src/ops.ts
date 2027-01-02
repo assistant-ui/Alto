@@ -182,10 +182,10 @@ export function copied(data: DataTransfer | null): Copied | undefined {
   }
 }
 
-/** The changes that move `picked` in the pile: to its top or bottom, or past the next item that way. */
+/** The changes that move `picked` in the pile: to its top or bottom, or past the next item that way. A locked one stays where it is. */
 export function restack(picked: readonly Item[], items: readonly Item[], to: "front" | "forward" | "backward" | "back"): Patch[] {
-  const ids = new Set(picked.map((i) => i.id));
-  const mine = [...picked].sort((a, b) => a.z - b.z);
+  const mine = picked.filter((i) => !i.lock).sort((a, b) => a.z - b.z);
+  const ids = new Set(mine.map((i) => i.id));
   const rest = items.filter((i) => !ids.has(i.id));
   const below = [...rest].reverse();
   if (!mine.length || !rest.length) return [];
