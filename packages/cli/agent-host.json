@@ -1,6 +1,6 @@
 {
-  "version": "0.0.3",
-  "sha256": "2636334a0c3ba5b09517e5a7cf620a32f15b24c17983c186ccaa5cd9a1eec738",
-  "commit": "a1ad9a3be3f93a38bb482a041f73ef0cc995905d",
-  "url": "https://github.com/assistant-ui/alto/releases/download/agent-host-0.0.3/alto-os-agent-host-0.0.3.tgz"
+  "version": "0.0.4",
+  "sha256": "c56f7adfa52b2866ab70bcd307480e4d724990418d1c4d10d598db2965931b53",
+  "commit": "35197c654a29b880889195ad49db2d116dbd5370",
+  "url": "https://github.com/assistant-ui/alto/releases/download/agent-host-0.0.4/alto-os-agent-host-0.0.4.tgz"
 }
