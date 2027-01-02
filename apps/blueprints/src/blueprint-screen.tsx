@@ -10,7 +10,7 @@ import { History } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { MAX_NOTE } from "../shared/limits";
-import type { Blueprint, Look, Proposal } from "../backend/src/schema";
+import type { Blueprint, Look, Note, Proposal } from "../backend/src/schema";
 import { Constraints } from "./constraints";
 import { render } from "./markdown";
 import { call, Colophon, decider, go, Header, isOwner, Link, post, Quiet, Screen, Time } from "./page";
@@ -141,6 +141,8 @@ async function act(p: Proposal, path: string, body: unknown) {
     try {
       const fresh = await blueprintShown(id, p.id, undefined, !cur.front?.look);
       const s = here();
+      // What came in since stays new until it was on screen (Said).
+      if (fresh.front?.look && s?.front?.look) fresh.front.look.through = s.front.look.through;
       if (s) setShown({ ...fresh, asking: s.asking, failed });
     } catch {
       // The failure above says enough.
@@ -193,6 +195,71 @@ function AskForm({ p, field, busy }: { p: Proposal; field: Asking; busy?: boolea
         </Button>
       </div>
     </form>
+  );
+}
+
+/** How long a note that came in is on screen before it counts as read (ms): not one that comes as you press. */
+const READ_MS = 1000;
+
+/**
+ * What was said on the change in front. Looks good closes every edit of a `look`, so none of their notes is left out, and
+ * one that came in while it is open (after its `through`) is only covered once its end was on screen for a moment: until
+ * then the server refuses Looks good. Out of sight in the box, it is one tap away.
+ */
+function Said({ notes, look }: { notes: Note[]; look?: Look }) {
+  const box = useRef<HTMLDivElement>(null);
+  const [out, setOut] = useState(false);
+  const since = look?.through ?? Infinity;
+  const news = notes.filter((n) => n.id > since).map((n) => n.id).join();
+  useEffect(() => {
+    if (!news) return;
+    const left = new Set(news.split(","));
+    const inView = new Map<string, number>();
+    const seen = new IntersectionObserver((entries) => {
+      for (const { target, isIntersecting } of entries) {
+        const id = (target as HTMLElement).dataset.end!;
+        clearTimeout(inView.get(id));
+        inView.delete(id);
+        if (isIntersecting && left.has(id)) inView.set(id, window.setTimeout(() => read(id), READ_MS));
+      }
+      setOut([...left].some((id) => !inView.has(id)));
+    });
+    const read = (id: string) => {
+      left.delete(id);
+      const front = currentShown()?.name === "blueprint" ? (currentShown() as BlueprintShown).front : undefined;
+      if (!left.size && front?.look) patch({ front: { ...front, look: { ...front.look, through: Math.max(...news.split(",").map(Number)) } }, failed: undefined });
+    };
+    for (const id of left) seen.observe(box.current!.querySelector(`[data-end="${id}"]`)!);
+    return () => {
+      seen.disconnect();
+      for (const timer of inView.values()) clearTimeout(timer);
+      setOut(false);
+    };
+  }, [news]);
+  const toNews = () => {
+    const first = box.current!.querySelector(`[data-end="${news.split(",")[0]}"]`)!.parentElement!;
+    box.current!.scrollTop += first.getBoundingClientRect().top - box.current!.getBoundingClientRect().top;
+  };
+  return (
+    <>
+      <div ref={box} className={cn(look && "max-h-[40dvh] overflow-y-auto")}>
+        {notes.map((n) => (
+          <p key={n.id} className="mt-1.5 text-muted-foreground">
+            <span className="font-medium text-foreground">{n.who === "owner" && isOwner() ? "You" : n.by}</span>
+            {`: ${n.kind === "revised" ? `revised: ${n.text ?? ""}` : (n.text ?? "")}`}
+            <span data-end={n.id} className="inline-block h-px w-px" />
+          </p>
+        ))}
+      </div>
+      {news && out && (
+        <p role="status" className="mt-1.5 text-sm">
+          {"A new reply came in. "}
+          <button type="button" className="underline underline-offset-2" onClick={toNews}>
+            Show it
+          </button>
+        </p>
+      )}
+    </>
   );
 }
 
@@ -310,15 +377,7 @@ function ReviewBar({ s, lines, nextHunk }: { s: BlueprintShown; lines: readonly 
         )}
         {!front.since && p.edit && front.seen > 0 && front.seen < p.revision && <p className="mt-1.5 text-sm">{`Revision ${p.revision}: only what it changed since it was sent back.`}</p>}
         {conflict && <p className="mt-1.5 text-sm text-destructive">{conflictLine}</p>}
-        {/* Looks good closes every edit in the look, so none of their answers is left out. */}
-        <div className={cn(look && "max-h-[40dvh] overflow-y-auto")}>
-          {(look ? said : said.slice(-3)).map((n) => (
-            <p key={n.id} className="mt-1.5 text-muted-foreground">
-              <span className="font-medium text-foreground">{n.who === "owner" && isOwner() ? "You" : n.by}</span>
-              {`: ${n.kind === "revised" ? `revised: ${n.text ?? ""}` : (n.text ?? "")}`}
-            </p>
-          ))}
-        </div>
+        <Said notes={look ? said : said.slice(-3)} look={look} />
         {stale && (
           <p className="mt-1.5 text-sm">
             {"It changed while you read it. "}
