@@ -70,30 +70,61 @@ export const addressed = () => (tree: Node) => {
 };
 
 /**
- * A remark step for a message: "[PR]: https://…" defines a link to Markdown and "[^1]: …" a footnote, and one nobody points to
- * draws nothing, so a message of it would show empty. It shows as written, but for a hidden comment ("[//]: # (…)"). In a file it stays hidden.
+ * A remark step for a message: "[PR]: https://…" defines a link to Markdown and "[^1]: …" a footnote, and one that nothing drawn
+ * points to draws nothing, so its words would be missing. It is drawn where it stands, as written, but for a hidden comment
+ * ("[//]: # (…)"). In a file it stays hidden.
  */
 export function defined(this: { parse: (text: string) => unknown }) {
   const defines = (n: Node) => n.type === "definition" || n.type === "footnoteDefinition";
   /** [1] and [^1] may both be there. */
   const nameOf = (n: Node) => `${n.type.startsWith("footnote") ? "^" : ""}${n.identifier}`;
+  const inside = (n: Node) => (n.children ?? []) as Node[];
   return (tree: Node, file: { value: unknown }) => {
-    const used = new Set<string>();
+    const written = (n: Node) => String(file.value).slice(n.position!.start.offset, n.position!.end.offset);
+    /** What each name stands for: the first that defines it, as Markdown has it. */
+    const named = new Map<string, Node>();
+    const notes: Node[] = [];
     const over: Node[] = [];
     const left = [tree];
     for (let n = left.pop(); n; n = left.pop()) {
-      if (n.type === "linkReference" || n.type === "imageReference" || n.type === "footnoteReference") used.add(nameOf(n));
-      const children = (n.children ?? []) as Node[];
+      if (defines(n) && !named.has(nameOf(n))) named.set(nameOf(n), n);
+      if (n.type === "footnoteDefinition") notes.push(n);
+      const children = inside(n);
       if (children.some(defines)) over.push(n);
-      for (const c of children) left.push(c);
+      // The last one first on the pile, so they come off as they stand in the text.
+      for (let i = children.length; i--; ) left.push(children[i]!);
     }
-    const shown = (n: Node): Node[] => {
-      if (!defines(n) || used.has(nameOf(n)) || (n.type === "definition" && (n.url === "#" || !n.url))) return [n];
-      const written = String(file.value).slice(n.position!.start.offset, n.position!.end.offset);
-      // A footnote's further paragraphs are set in, which would make them code.
-      return (this.parse(`\\${written.replace(/\n {1,4}/g, "\n")}`) as Node).children as Node[];
+    /** Those that something drawn points to. */
+    const used = new Set<Node>();
+    /** The footnotes drawn where they stand. */
+    const placed = new Set<Node>();
+    const draw = (from: Node) => {
+      const left = [from];
+      for (let n = left.pop(); n; n = left.pop()) {
+        const to = n.type === "linkReference" || n.type === "imageReference" || n.type === "footnoteReference" ? named.get(nameOf(n)) : undefined;
+        // It has no footnote to lead to at the end.
+        if (to && placed.has(to)) Object.assign(n, { type: "text", value: written(n) });
+        else if (to && !used.has(to)) (used.add(to), left.push(to));
+        for (const c of inside(n)) if (!defines(c)) left.push(c);
+      }
     };
-    for (const n of over) n.children = (n.children as Node[]).flatMap(shown);
+    draw(tree);
+    for (const note of notes) if (!used.has(note)) (placed.add(note), draw(note));
+    const put = (n: Node, out: Node[]) => {
+      if (!defines(n) || used.has(n) || (n.type === "definition" && (n.url === "#" || !n.url))) return void out.push(n);
+      if (n.type === "definition") return void out.push(...inside(this.parse(`\\${written(n)}`) as Node));
+      const [first, ...rest] = inside(n);
+      const begins = { type: "text", value: `${/^\[\^(?:\\.|[^\\\]])*\]:/.exec(written(n))![0]} ` };
+      const paragraph = first?.type === "paragraph";
+      out.push({ type: "paragraph", children: [begins, ...(paragraph ? inside(first) : [])] });
+      for (const c of paragraph || !first ? rest : [first, ...rest]) put(c, out);
+    };
+    for (const n of over) {
+      if (placed.has(n)) continue;
+      const out: Node[] = [];
+      for (const c of inside(n)) put(c, out);
+      n.children = out;
+    }
   };
 }
 
