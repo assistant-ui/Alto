@@ -299,8 +299,9 @@ export function useDeckEditor({
       setProblem(deleted ? "Someone else deleted the slide you were in. Click where you want to write." : "Someone else changed the text you had selected. Select it again.");
     }
     const [from, to] = range ?? [Math.min(start, boxText.length), Math.min(start, boxText.length)];
-    const longer = t && seen ? t.scrollHeight - seen.height : 0;
-    if (t && seen && longer) {
+    if (t && seen) {
+      const longer = t.scrollHeight - seen.height;
+      const sameAfter = boxText.slice(to) === was.slice(end);
       /** How far below the top of what the person saw a place after the change was. */
       const y = (at: number) => {
         let down = 0;
@@ -308,12 +309,21 @@ export function useDeckEditor({
         return down;
       };
       // Lines that came or went above the ones they see, or above the one they write in, don't move those.
-      let above = y(stretch(was, boxText).toB) < 0;
-      if (!above && boxText.slice(to) === was.slice(end)) {
+      let above = longer !== 0 && y(stretch(was, boxText).toB) < 0;
+      if (!above && longer && sameAfter) {
         const caretY = y(to);
         above = caretY >= 0 && caretY < t.clientHeight;
       }
       if (above) t.scrollTop = seen.top + longer;
+      else if (!lostRange && !sameAfter && was.slice(0, end) !== boxText.slice(0, to)) {
+        // Changes below the caret can cancel the height of lines added above it. Measure its line in both texts.
+        atCaret(t, to, (spot, copy) => {
+          const now = spot.offsetTop;
+          copy.replaceChildren(was.slice(0, end), spot);
+          const caretY = spot.offsetTop - seen.top;
+          if (caretY >= 0 && caretY < t.clientHeight) t.scrollTop = now - caretY;
+        });
+      }
     }
     // Not in the text box (the deck shows, or the focus is elsewhere): the remembered selection moves with its text,
     // for Edit to put back.

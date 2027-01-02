@@ -40,6 +40,7 @@ Limits: the page merges each change it hears into what the person is typing, and
 revision it merged; the LiveWorker refuses a stale one, and the page merges the newer deck and saves again. So an
 agent's change to another part of the deck stays; where both change the same line at once, both lines stay, the person's
 below. Only where that would make other slides (a break in one of them) the person's typing wins, and the page offers the other version back.
+In Edit, the line you're typing on stays in place when someone changes text both above and below it.
 If someone deletes the line you're composing on, Slides may put it at the end of the deck. You keep typing on
 that line even if someone adds more text below it.
 If someone deletes the slide your caret is in, the page says so and takes no typing until you pick a place.
