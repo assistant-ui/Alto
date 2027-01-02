@@ -4,6 +4,7 @@ import { Add01Icon } from "@hugeicons/core-free-icons";
 import { errorText as message } from "alto-ui/error-text";
 import { IconButton, Notice, Toasts, Waiting, type Connection, type Toast } from "alto-ui/kit";
 import { useCanWrite } from "alto-ui/live";
+import type { Kept } from "alto-ui/shared-kept";
 import type { Moved } from "alto-ui/move-in";
 import { MoveQuestion } from "alto-ui/move-question";
 import { useEffect, useState } from "react";
@@ -53,7 +54,7 @@ function App({ state, worker, connection, edit, problem, gone, moved, unsent }: 
 
   useEffect(() => {
     const warn = (e: BeforeUnloadEvent) => {
-      if (pending || unsaved || drafts.length) e.preventDefault();
+      if (gone || pending || unsaved || drafts.length) e.preventDefault();
     };
     window.addEventListener("beforeunload", warn);
     // Help holds nothing the person wrote.
@@ -63,7 +64,7 @@ function App({ state, worker, connection, edit, problem, gone, moved, unsent }: 
       off();
       window.removeEventListener("beforeunload", warn);
     };
-  }, [pending, unsaved, drafts.length, dialogs.dialog]);
+  }, [gone, pending, unsaved, drafts.length, dialogs.dialog]);
 
   async function append(shortcut: Shortcut) {
     const from = current?.id;
@@ -186,7 +187,7 @@ function Hosted({ id, worker, moveIn }: { id: string; worker: LiveWorker; moveIn
   const { state, ...file } = useHosted(id, worker, moveIn);
   return state ? <App worker={worker} state={state} {...file} /> : <Waiting worker={worker} connection={file.connection} what="shortcuts" />;
 }
-function Device({ id, local }: { id: string; local: Library }) {
+function Device({ id, local }: { id: string; local: Kept<Library> }) {
   const file = useDevice(id, local);
   return <App {...file} />;
 }

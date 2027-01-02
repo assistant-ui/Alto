@@ -1,3 +1,4 @@
+import { alto } from "@alto-os/sdk";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Toast } from "../kit/toasts";
 
@@ -41,12 +42,16 @@ const GIVES_WAY_MS = 1000;
  * the same thing would take turns forever, so a change gives way to what is kept GIVES_WAY_MS after it was first
  * written. What this browser had no room for stays in this window, laid over each newer text, and is written with the
  * next change that fits.
+ *
+ * In locked mode the caller serializes writes and handles storage errors. Its edits can reject conflicts, so they
+ * are applied just once under the lock and never replayed.
  */
-export function keptDocument<S>(key: string, read: (text: string, was: S | undefined) => S | undefined, first: () => S, storage: Pick<Storage, "getItem" | "setItem"> = localStorage): Kept<S> {
+export function keptDocument<S>(key: string, read: (text: string, was: S | undefined) => S | undefined, first: () => S, storage: Pick<Storage, "getItem" | "setItem"> = localStorage, mode: "shared" | "locked" = "shared"): Kept<S> {
   const get = () => {
     try {
       return storage.getItem(key);
-    } catch {
+    } catch (e) {
+      if (mode === "locked") throw e;
       return null;
     }
   };
@@ -72,8 +77,9 @@ export function keptDocument<S>(key: string, read: (text: string, was: S | undef
   let unkept: Unkept | undefined;
   /** Reads what is kept, with this window's changes over it; undefined for none, or a text that isn't one. */
   const look = (): string | undefined => {
-    text = get();
-    const theirs = text === null ? undefined : read(text, state);
+    const next = get();
+    const theirs = next === null ? undefined : read(next, state);
+    text = next;
     if (theirs === undefined) return undefined;
     seen = true;
     // One written late (a page the browser slowed down) is still written again once.
@@ -83,15 +89,16 @@ export function keptDocument<S>(key: string, read: (text: string, was: S | undef
     if (lacking()) taken = true;
     return text!;
   };
-  const write = (): Unkept | undefined => {
+  const write = (next: S): Unkept | undefined => {
     if (seen && get() === null) {
       mine = [];
       return (unkept = "gone");
     }
-    const made = JSON.stringify(state);
+    const made = JSON.stringify(next);
     try {
       storage.setItem(key, made);
-    } catch {
+    } catch (e) {
+      if (mode === "locked") throw e;
       for (const change of mine) change.first = undefined;
       return (unkept = "full");
     }
@@ -120,9 +127,11 @@ export function keptDocument<S>(key: string, read: (text: string, was: S | undef
         return unkept;
       }
       if (get() !== text) look();
-      state = make(state);
-      mine.push({ make, at: performance.now() });
-      return write();
+      const next = make(state);
+      if (mode !== "locked") mine.push({ make, at: performance.now() });
+      const why = write(next);
+      state = next;
+      return why;
     },
     settle(older = 0) {
       if (!mine.length) return false;
@@ -142,7 +151,7 @@ export function keptDocument<S>(key: string, read: (text: string, was: S | undef
       // Another window kept the same meanwhile: nothing of this one's is missing.
       if (!lacking()) unkept = undefined;
       // No room: they stay here till the next change.
-      else if (write()) return false;
+      else if (write(state)) return false;
       mine = mine.filter(({ at }) => at > settled);
       return mine.length > 0;
     },
@@ -244,6 +253,7 @@ const GONE_ID = 2;
  * the next change that isn't kept: the page calls `refused` at each, or what is made after that would go unsaid. The same change tried again is no new one. `what`: "board".
  */
 export function useUnkeptNote(what: string, unkept: Unkept | undefined): { note?: Toast; close: (id: number) => void; refused: () => void } {
+  useEffect(() => (unkept ? alto.onRestart(() => false) : undefined), [unkept]);
   const [closed, setClosed] = useState(false);
   const note = useMemo<Toast | undefined>(() => (unkept === "gone" ? { id: GONE_ID, problem: true, ...goneNote(what) } : unkept && { id: FULL_ID, problem: true, ...fullNote(what) }), [what, unkept]);
   const close = useCallback((id: number) => void ((id === FULL_ID || id === GONE_ID) && setClosed(true)), []);

@@ -1,7 +1,7 @@
 import { alto, CloudError, type LiveWorker } from "@alto-os/sdk";
 import { carriedOut, errorText as message } from "alto-ui/error-text";
 import { markOf } from "alto-ui/as-seen";
-import { useUnkeptNote } from "alto-ui/shared-kept";
+import { keptDocument, useUnkeptNote, type Kept } from "alto-ui/shared-kept";
 import { MOVING, useMoveIn, useMoveSend, type MoveIn, type MoveWords } from "alto-ui/move-in";
 import { saveName } from "alto-ui/save-name";
 import { cloudTransport } from "@alto-os/sdk/statewire";
@@ -20,14 +20,17 @@ export async function openLibrary() {
     throw e;
   });
   if (!file) throw new Error("Open Shortcuts from Home to choose a file.");
-  if (!file.actor) return { id: file.id, local: cached(file.id) ?? initial };
+  if (!file.actor) return { id: file.id, local: keptDocument(key(file.id), readLibrary, () => initial, localStorage, "locked") };
   const worker = await alto.liveWorkers.open(file.actor);
   return { id: file.id, worker, moveIn: file.kind === "cloud" && worker.roles.includes("owner") };
 }
 
 function cached(id: string): Library | undefined {
   const text = localStorage.getItem(key(id));
-  if (text === null) return;
+  return text === null ? undefined : readLibrary(text);
+}
+
+function readLibrary(text: string): Library {
   const { shortcuts, rev } = JSON.parse(text);
   if (!Number.isSafeInteger(rev) || rev < 0) throw new Error("This device’s shortcut cache is damaged.");
   return { shortcuts: readShortcuts(shortcuts), rev };
@@ -179,23 +182,18 @@ export function useHosted(id: string, worker: LiveWorker, moveIn: boolean) {
 }
 
 /** A file with no host yet. Edits across tabs take turns by a lock, and each reads the latest copy; one saved as the page is left can't wait for it. */
-export function useDevice(id: string, local: Library) {
-  const [state, setState] = useState(local);
+export function useDevice(id: string, local: Kept<Library>) {
+  const [state, setState] = useState(local.state);
   const [problem, setProblem] = useState("");
   const pending = useRef(0);
-  /** Whether this browser had the library. Gone after that, it moved into a file or was deleted there. */
-  const had = useRef(false);
-  const [gone, setGone] = useState(false);
-  const { note, close, refused } = useUnkeptNote("file", gone ? "gone" : undefined);
+  const unkept = local.unkept();
+  const { note, close, refused } = useUnkeptNote("file", unkept);
   function refresh() {
     if (pending.current) return;
     try {
-      const now = cached(id);
+      local.sync();
       setProblem("");
-      // What is on screen stays: the examples in its place would read as the person's own being lost.
-      if (!now && had.current) return;
-      had.current = !!now;
-      setState(now ?? initial);
+      setState(local.state());
     } catch (e) {
       setProblem(message(e));
     }
@@ -207,7 +205,7 @@ export function useDevice(id: string, local: Library) {
     window.addEventListener("storage", onStorage);
     refresh();
     return () => window.removeEventListener("storage", onStorage);
-  }, [id]);
+  }, [id, local]);
 
   /** `leaving`: the page is hidden or going and may never come back, so its save can't wait for the lock. */
   async function edit(input: Edit, leaving = false) {
@@ -217,17 +215,8 @@ export function useDevice(id: string, local: Library) {
     pending.current++;
     try {
       const save = () => {
-        const now = cached(id);
-        // Not put back: it would be offered to the account again, with what was deleted there (alto-ui/shared-kept).
-        if (!now && had.current) {
-          setGone(true);
-          refused();
-          return { rev: shown.rev };
-        }
-        const next = edited(now ?? initial, input);
-        localStorage.setItem(key(id), JSON.stringify(next));
-        had.current = true;
-        return { rev: next.rev };
+        if (local.change((latest) => edited(latest, input))) refused();
+        return { rev: local.state().rev };
       };
       return leaving ? save() : await navigator.locks.request(key(id), save);
     } finally {
@@ -235,7 +224,7 @@ export function useDevice(id: string, local: Library) {
       refresh();
     }
   }
-  return { state, edit, problem, gone, unsent: { toasts: note ? [note] : [], close } };
+  return { state, edit, problem, gone: unkept === "gone", unsent: { toasts: note ? [note] : [], close } };
 }
 
 /** Hands the person a file: `name` with `ending` (".txt"). */
