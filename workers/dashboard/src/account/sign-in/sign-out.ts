@@ -302,7 +302,7 @@ export function watchSignOut(quiet: Promise<void> = Promise.resolve()): void {
     if (last) return;
     const mine = (last = {});
     keepWork("unknown");
-    void import("./left-in-apps").then((m) => m.lastCall(() => leaves || last !== mine, keepWork)).catch(() => {});
+    void import("./left-in-apps").then((m) => m.lastCall(() => leaves || last !== mine, (work) => keepWork((answered = work)))).catch(() => {});
   };
   const look = () => {
     clearTimeout(timer);
@@ -338,8 +338,8 @@ export function watchSignOut(quiet: Promise<void> = Promise.resolve()): void {
       const press = lastPress();
       if (!othersHere() && press && press !== openedAt) holdForSignOut();
       void loadAccount(true).then((now) => {
-        // Another signed-in person already starts a fresh page (next-person.ts), unless this one was held closed.
-        if (!leaves && (othersHere() || (was === null && now.status === "signed-in"))) goWithoutFrames(() => location.reload());
+        // For somebody else it already starts anew (next-person.ts), or is kept closed to them with its person's work (keep-open.ts).
+        if (!leaves && was === null && now.status === "signed-in") goWithoutFrames(() => location.reload());
       });
     }
     look();
