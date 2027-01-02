@@ -131,10 +131,26 @@ const ALTO = {
       "      const by = event.key === 'ArrowUp' ? -1 : 1;\n      if (!blocks[index + by]) return;\n      move(index, by);\n",
     ],
     // Enter replaces a selection inside one block. Keep Base's single cut when the selection extends outside it.
-    ["import { DocEditable, placeCaret }", "import { caretIn, DocEditable, placeCaret }"],
+    ["import { commitFirst, composing,", "import { selectionIn } from 'alto-ui/field-words';\nimport { commitFirst, composing,"],
     [
       "const offset = caretOffset(event.currentTarget);",
-      "const [start, end = start] = caretIn(event.currentTarget) ?? [caretOffset(event.currentTarget)];",
+      "const [start, end] = selectionIn(event.currentTarget) ?? [text.length, text.length];",
+    ],
+    [
+`/* How many characters of an element come before the caret. */
+function caretOffset(el: HTMLElement): number {
+  const selection = window.getSelection();
+  if (!selection || selection.rangeCount === 0) return (el.textContent ?? '').length;
+  const range = selection.getRangeAt(0);
+  if (!el.contains(range.startContainer)) return (el.textContent ?? '').length;
+  const before = document.createRange();
+  before.selectNodeContents(el);
+  before.setEnd(range.startContainer, range.startOffset);
+  return before.toString().length;
+}
+
+`,
+      "",
     ],
     ["text.slice(offset)", "text.slice(end)"],
     ["text.slice(0, offset)", "text.slice(0, start)"],
@@ -258,6 +274,7 @@ ${`${ROW}                    {menu}\n${ROW_END}`.replace(/^ {14}/gm, "")}});
 `,
 `import { useLayoutEffect, useRef, useState, type ClipboardEvent, type KeyboardEvent } from 'react';
 import { flushSync } from 'react-dom';
+import { selectIn, selectionIn, wordsIn } from 'alto-ui/field-words';
 import { gapKey } from 'alto-ui/gap';
 import { carried } from 'alto-ui/lay';
 import { acted, cellGap, cellIn, fillCell, tableOf, type CellGap, type TableIds } from 'alto-ui/tables';
@@ -300,7 +317,7 @@ import { acted, cellGap, cellIn, fillCell, tableOf, type CellGap, type TableIds 
       return root.current?.focus({ preventScroll: true });
     }
     cell.focus({ preventScroll: true });
-    window.getSelection()?.collapse(cell.firstChild ?? cell, carried(held.words, cell.textContent ?? '', held.at));
+    selectIn(cell, carried(held.words, wordsIn(cell), held.at));
   });
 `,
     ],
@@ -349,13 +366,10 @@ import { acted, cellGap, cellIn, fillCell, tableOf, type CellGap, type TableIds 
 /** The cell the keyboard is in, its words, and how many of them come before the caret. */
 function heldCell(root: HTMLElement | null) {
   const cell = document.activeElement?.closest<HTMLElement>('.os-doc-table-text');
-  const selection = window.getSelection();
-  if (!root || !cell || !root.contains(cell) || !selection?.focusNode || !cell.contains(selection.focusNode)) return null;
+  const at = cell ? selectionIn(cell)?.[1] : undefined;
+  if (!root || !cell || !root.contains(cell) || at === undefined) return null;
   const row = cell.closest('tr')!;
-  const before = document.createRange();
-  before.selectNodeContents(cell);
-  before.setEnd(selection.focusNode, selection.focusOffset);
-  return { r: [...root.querySelectorAll('tr')].indexOf(row), c: [...row.querySelectorAll('.os-doc-table-text')].indexOf(cell), at: before.toString().length, words: cell.textContent ?? '' };
+  return { r: [...root.querySelectorAll('tr')].indexOf(row), c: [...row.querySelectorAll('.os-doc-table-text')].indexOf(cell), at, words: wordsIn(cell) };
 }
 
 /** The table block of a document: hairlines,`,
@@ -368,6 +382,7 @@ function heldCell(root: HTMLElement | null) {
 `import { createElement, useLayoutEffect, useRef, type FocusEvent, type KeyboardEvent, type Ref } from 'react';
 `,
 `import { createElement, useLayoutEffect, useRef, useState, type FocusEvent, type KeyboardEvent, type Ref } from 'react';
+import { selectIn, selectionIn, wordsIn } from 'alto-ui/field-words';
 import { carriedSelection, lay } from 'alto-ui/lay';
 import { ownUndo } from 'alto-ui/own-undo';
 `,
@@ -383,38 +398,42 @@ import { ownUndo } from 'alto-ui/own-undo';
   const composing = useRef(false);
   /* Undo in it, once the person has been in it. */
   const undo = useRef<ReturnType<typeof ownUndo<HTMLElement>>>(undefined);
+  /* Whether \`value\` is the answer to what was put in here. */
+  const own = useRef(false);
   /* Goes up to show \`value\` again though it is the same. */
   const [again, showAgain] = useState(0);
   const show = () => {
     const el = ref.current;
     if (!el || composing.current) return;
     const was = wordsIn(el);
+    /* Safari brings several lines in an event each, and loses the rest where the element is written in between (the title, whose breaks become spaces). */
+    const wait = own.current && was !== value;
+    own.current = false;
+    if (wait) return void setTimeout(() => showAgain((n) => n + 1));
     shown.current = value;
     if (was === value) return;
-    const at = caretIn(el);
+    const at = selectionIn(el);
     const places = at && carriedSelection(was, value, ...at);
     putWords(el, value);
     /* The caret stays where it is in the words. */
-    const words = el.firstChild ?? el;
-    if (places) window.getSelection()?.setBaseAndExtent(words, places[0], words, places[1]);
+    if (places) selectIn(el, ...places);
     undo.current?.heard();
   };
   /* Another kind of block is another element, but not under a word being composed, which would break. What is written into the old one goes on in the new one, with the caret where it was. */
-  const held = useRef<[number, number] | null>(null);
+  const held = useRef<[number, number]>(undefined);
   const tag = useRef(as);
   const now = composing.current ? tag.current : as;
   useLayoutEffect(() => {
-    const at = tag.current === now ? null : held.current;
+    const at = tag.current === now ? undefined : held.current;
+    if (tag.current !== now) own.current = false;
     tag.current = now;
-    held.current = null;
+    held.current = undefined;
     const was = shown.current;
     show();
     const el = ref.current;
     if (!at || !el) return;
     el.focus({ preventScroll: true });
-    const words = el.firstChild ?? el;
-    const [start, end] = carriedSelection(was, value, ...at);
-    window.getSelection()?.setBaseAndExtent(words, start, words, end);
+    selectIn(el, ...carriedSelection(was, value, ...at));
   }, [value, now, again]);
 `,
     ],
@@ -437,6 +456,7 @@ import { ownUndo } from 'alto-ui/own-undo';
 `,
 `      const words = shown.current === value ? text : lay(shown.current, text, value, true).text;
       shown.current = text;
+      own.current = true;
       onChange?.(words);
       /* The end of a composition in Firefox: what someone else wrote meanwhile is the value already, and still to be shown. */
       if (!composing.current && event.nativeEvent.inputType === 'insertCompositionText' && words === value) showAgain((n) => n + 1);
@@ -454,7 +474,7 @@ import { ownUndo } from 'alto-ui/own-undo';
       ref.current = el;
 `,
 `    ref: (el: HTMLElement | null) => {
-      if (!el) held.current = ref.current && document.activeElement === ref.current ? caretIn(ref.current) : null;
+      if (!el) held.current = ref.current && document.activeElement === ref.current ? selectionIn(ref.current) : undefined;
       ref.current = el;
       if (el) undo.current?.move(el);
 `,
@@ -472,51 +492,23 @@ import { ownUndo } from 'alto-ui/own-undo';
     ],
     [
 `/** A plain-text \`contentEditable\` element`,
-`/** Puts a text into an element. */
+`/** Puts a text into an element. A line that is empty at its end is drawn by one more break (wordsIn). */
 function putWords(el: HTMLElement, text: string) {
-  el.textContent = text;
-  if (el.tagName === 'PRE' && text.endsWith('\\n')) el.append(document.createElement('br'));
+  el.textContent = text.replace(/\\n$/, '\\n\\n');
 }
 
 /** How Undo reads and writes the words (alto-ui/own-undo). */
 const WORDS = {
   read: wordsIn,
-  caret: (el: HTMLElement) => caretIn(el)?.[1] ?? wordsIn(el).length,
+  caret: (el: HTMLElement) => selectionIn(el)?.[1] ?? wordsIn(el).length,
   editable: (el: HTMLElement) => el.isContentEditable,
   again: (el: HTMLElement) => (el.dataset.name ? document.querySelector<HTMLElement>(\`[data-name="\${el.dataset.name}"]\`) : null),
   write(el: HTMLElement, text: string, caret: number) {
     putWords(el, text);
-    window.getSelection()?.collapse(el.firstChild ?? el, el.firstChild ? caret : 0);
+    selectIn(el, caret);
     el.scrollIntoView({ block: 'nearest' });
   },
 };
-
-/** An element's text. In code, Enter inserts a <br> (Chromium) or a newline (WebKit), and one more at the end holds the caret on the last line: that one isn't part of the text. */
-export function wordsIn(el: HTMLElement): string {
-  if (el.tagName !== 'PRE') return el.textContent ?? '';
-  return ((el.childElementCount ? el.innerText : el.textContent) ?? '').replace(/\\n$/, '');
-}
-
-/** Where the selection starts and ends in an element's text (wordsIn), or null when it isn't in it. */
-export function caretIn(el: HTMLElement): [number, number] | null {
-  const selection = window.getSelection();
-  if (!selection?.rangeCount || !el.contains(selection.anchorNode) || !el.contains(selection.focusNode)) return null;
-  const { startContainer, startOffset, endContainer, endOffset } = selection.getRangeAt(0);
-  const before = (node: Node, offset: number) => {
-    const range = document.createRange();
-    range.selectNodeContents(el);
-    range.setEnd(node, offset);
-    let at = range.toString().length;
-    if (el.tagName === 'PRE') {
-      for (const br of el.querySelectorAll('br')) {
-        if (br === el.lastChild || !range.intersectsNode(br)) break;
-        at++;
-      }
-    }
-    return at;
-  };
-  return [before(startContainer, startOffset), before(endContainer, endOffset)];
-}
 
 /** A plain-text \`contentEditable\` element`,
     ],

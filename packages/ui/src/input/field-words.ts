@@ -1,6 +1,6 @@
-// The words of a field that is a contentEditable of plain text (TagField, PromptBox, an item on Canvas's board), and where the
-// selection is in them, as a textarea has them. innerText isn't that: it adds a line for some of the elements a browser
-// puts there, and no places go with it.
+// The words of a field that is a contentEditable of plain text (TagField, PromptBox, an item on Canvas's board, a block or a
+// table's cell in Docs), and where the selection is in them, as a textarea has them. innerText isn't that: it adds a line for
+// some of the elements a browser puts there, and no places go with it.
 
 /** What an element that stands for a name is in the text (AppName, as TagField draws it). */
 export const nameOf = (node: Node) => (node instanceof HTMLElement ? node.dataset.tag : undefined);
@@ -35,3 +35,16 @@ export function selectionIn(field: HTMLElement): [start: number, end: number] | 
   const { startContainer, startOffset, endContainer, endOffset } = at.getRangeAt(0);
   return [textBefore(field, startContainer, startOffset), textBefore(field, endContainer, endOffset)];
 }
+
+/** Where a place in the field's text is in the field: after a tag, for one within it. */
+function placeOf(field: HTMLElement, to: number): [Node, number] {
+  let left = to;
+  for (const [n, text] of partsIn(field)) {
+    if (n.nodeValue === text && left <= text.length) return [n, left];
+    if (!left) return [n.parentNode!, [...n.parentNode!.childNodes].indexOf(n)];
+    left = Math.max(0, left - text.length);
+  }
+  return [field, field.childNodes.length];
+}
+/** Puts the selection there in the field's text. */
+export const selectIn = (field: HTMLElement, from: number, to = from) => getSelection()!.setBaseAndExtent(...placeOf(field, from), ...placeOf(field, to));

@@ -1,4 +1,5 @@
 import { createElement, useLayoutEffect, useRef, useState, type FocusEvent, type KeyboardEvent, type Ref } from 'react';
+import { selectIn, selectionIn, wordsIn } from 'alto-ui/field-words';
 import { carriedSelection, lay } from 'alto-ui/lay';
 import { ownUndo } from 'alto-ui/own-undo';
 
@@ -29,51 +30,23 @@ export interface DocEditableProps {
   innerRef?: Ref<HTMLElement>;
 }
 
-/** Puts a text into an element. */
+/** Puts a text into an element. A line that is empty at its end is drawn by one more break (wordsIn). */
 function putWords(el: HTMLElement, text: string) {
-  el.textContent = text;
-  if (el.tagName === 'PRE' && text.endsWith('\n')) el.append(document.createElement('br'));
+  el.textContent = text.replace(/\n$/, '\n\n');
 }
 
 /** How Undo reads and writes the words (alto-ui/own-undo). */
 const WORDS = {
   read: wordsIn,
-  caret: (el: HTMLElement) => caretIn(el)?.[1] ?? wordsIn(el).length,
+  caret: (el: HTMLElement) => selectionIn(el)?.[1] ?? wordsIn(el).length,
   editable: (el: HTMLElement) => el.isContentEditable,
   again: (el: HTMLElement) => (el.dataset.name ? document.querySelector<HTMLElement>(`[data-name="${el.dataset.name}"]`) : null),
   write(el: HTMLElement, text: string, caret: number) {
     putWords(el, text);
-    window.getSelection()?.collapse(el.firstChild ?? el, el.firstChild ? caret : 0);
+    selectIn(el, caret);
     el.scrollIntoView({ block: 'nearest' });
   },
 };
-
-/** An element's text. In code, Enter inserts a <br> (Chromium) or a newline (WebKit), and one more at the end holds the caret on the last line: that one isn't part of the text. */
-export function wordsIn(el: HTMLElement): string {
-  if (el.tagName !== 'PRE') return el.textContent ?? '';
-  return ((el.childElementCount ? el.innerText : el.textContent) ?? '').replace(/\n$/, '');
-}
-
-/** Where the selection starts and ends in an element's text (wordsIn), or null when it isn't in it. */
-export function caretIn(el: HTMLElement): [number, number] | null {
-  const selection = window.getSelection();
-  if (!selection?.rangeCount || !el.contains(selection.anchorNode) || !el.contains(selection.focusNode)) return null;
-  const { startContainer, startOffset, endContainer, endOffset } = selection.getRangeAt(0);
-  const before = (node: Node, offset: number) => {
-    const range = document.createRange();
-    range.selectNodeContents(el);
-    range.setEnd(node, offset);
-    let at = range.toString().length;
-    if (el.tagName === 'PRE') {
-      for (const br of el.querySelectorAll('br')) {
-        if (br === el.lastChild || !range.intersectsNode(br)) break;
-        at++;
-      }
-    }
-    return at;
-  };
-  return [before(startContainer, startOffset), before(endContainer, endOffset)];
-}
 
 /** A plain-text `contentEditable` element owned by a parent: it reports its text on input, and only writes to the DOM
     when the value it is given differs from what is there, so the caret stays put while typing. */
@@ -85,43 +58,47 @@ export function DocEditable({ as = 'div', value, onChange, placeholder, readOnly
   const composing = useRef(false);
   /* Undo in it, once the person has been in it. */
   const undo = useRef<ReturnType<typeof ownUndo<HTMLElement>>>(undefined);
+  /* Whether `value` is the answer to what was put in here. */
+  const own = useRef(false);
   /* Goes up to show `value` again though it is the same. */
   const [again, showAgain] = useState(0);
   const show = () => {
     const el = ref.current;
     if (!el || composing.current) return;
     const was = wordsIn(el);
+    /* Safari brings several lines in an event each, and loses the rest where the element is written in between (the title, whose breaks become spaces). */
+    const wait = own.current && was !== value;
+    own.current = false;
+    if (wait) return void setTimeout(() => showAgain((n) => n + 1));
     shown.current = value;
     if (was === value) return;
-    const at = caretIn(el);
+    const at = selectionIn(el);
     const places = at && carriedSelection(was, value, ...at);
     putWords(el, value);
     /* The caret stays where it is in the words. */
-    const words = el.firstChild ?? el;
-    if (places) window.getSelection()?.setBaseAndExtent(words, places[0], words, places[1]);
+    if (places) selectIn(el, ...places);
     undo.current?.heard();
   };
   /* Another kind of block is another element, but not under a word being composed, which would break. What is written into the old one goes on in the new one, with the caret where it was. */
-  const held = useRef<[number, number] | null>(null);
+  const held = useRef<[number, number]>(undefined);
   const tag = useRef(as);
   const now = composing.current ? tag.current : as;
   useLayoutEffect(() => {
-    const at = tag.current === now ? null : held.current;
+    const at = tag.current === now ? undefined : held.current;
+    if (tag.current !== now) own.current = false;
     tag.current = now;
-    held.current = null;
+    held.current = undefined;
     const was = shown.current;
     show();
     const el = ref.current;
     if (!at || !el) return;
     el.focus({ preventScroll: true });
-    const words = el.firstChild ?? el;
-    const [start, end] = carriedSelection(was, value, ...at);
-    window.getSelection()?.setBaseAndExtent(words, start, words, end);
+    selectIn(el, ...carriedSelection(was, value, ...at));
   }, [value, now, again]);
 
   return createElement(now, {
     ref: (el: HTMLElement | null) => {
-      if (!el) held.current = ref.current && document.activeElement === ref.current ? caretIn(ref.current) : null;
+      if (!el) held.current = ref.current && document.activeElement === ref.current ? selectionIn(ref.current) : undefined;
       ref.current = el;
       if (el) undo.current?.move(el);
       if (typeof innerRef === 'function') innerRef(el);
@@ -143,6 +120,7 @@ export function DocEditable({ as = 'div', value, onChange, placeholder, readOnly
       if (text === '' && el.firstChild) el.textContent = '';
       const words = shown.current === value ? text : lay(shown.current, text, value, true).text;
       shown.current = text;
+      own.current = true;
       onChange?.(words);
       /* The end of a composition in Firefox: what someone else wrote meanwhile is the value already, and still to be shown. */
       if (!composing.current && event.nativeEvent.inputType === 'insertCompositionText' && words === value) showAgain((n) => n + 1);

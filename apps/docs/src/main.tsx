@@ -7,6 +7,7 @@ import "./styles.css";
 import { alto, type LiveWorker } from "@alto-os/sdk";
 import "alto-ui/caret-in-sight";
 import { errorText } from "alto-ui/error-text";
+import { selectIn, selectionIn, wordsIn } from "alto-ui/field-words";
 import { type Gap, gapAfter, gapIndex, gapKey, gapOf } from "alto-ui/gap";
 import { Toasts } from "alto-ui/kit/toasts";
 import { Waiting } from "alto-ui/kit/waiting";
@@ -34,7 +35,6 @@ import type { Commands, State } from "../backend/src/host";
 import { DocEditor } from "./base/doc-editor";
 import { DocOutline, type DocOutlineHeading } from "./base/doc-outline";
 import { DocTopBar } from "./base/doc-top-bar";
-import { caretIn, wordsIn } from "./base/shared/doc-editable";
 import { pasteList } from "./paste-list";
 import { sawMove } from "alto-ui/as-seen";
 import { foreseeMoves, MoveHistory } from "alto-ui/lay-blocks";
@@ -52,7 +52,7 @@ const START: Block[] = [{ id: "b0", type: "paragraph", text: "" }];
 type Caret = { id: string; at: number; words: string };
 function caretNow(): Caret | undefined {
   const block = document.activeElement?.closest<HTMLElement>("[data-doc-block]");
-  const at = block && caretIn(block)?.[1];
+  const at = block && selectionIn(block)?.[1];
   return block?.dataset.docBlock && typeof at === "number" ? { id: block.dataset.docBlock, at, words: wordsIn(block) } : undefined;
 }
 /** Puts it there: between the same words, where somebody has changed others since. */
@@ -60,8 +60,7 @@ function putCaret({ id, at, words }: Caret) {
   const block = document.querySelector<HTMLElement>(`[data-doc-block="${id}"]`);
   if (!block) return;
   block.focus({ preventScroll: true });
-  const node = block.firstChild ?? block;
-  window.getSelection()?.collapse(node, Math.min(carried(words, wordsIn(block), at), node.textContent!.length));
+  selectIn(block, carried(words, wordsIn(block), at));
 }
 
 const LEVELS = { h1: 1, h2: 2, h3: 3 } as const;

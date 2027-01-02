@@ -1,4 +1,5 @@
 import { memo, useEffect, useLayoutEffect, useRef, useState, type Dispatch, type KeyboardEvent, type ReactNode, type RefObject, type SetStateAction } from 'react';
+import { selectionIn } from 'alto-ui/field-words';
 import { commitFirst, composing, escapes } from 'alto-ui/keys';
 import type { TableIds } from 'alto-ui/tables';
 import { DocBlockHandle } from './doc-block-handle';
@@ -7,7 +8,7 @@ import { DOC_BLOCK_LABELS, DOC_SLASH_BLOCKS, DOC_TEXT_BLOCKS, DocSlashMenu, filt
 import { DocTable } from './doc-table';
 import { Icon } from './icon';
 import { cx } from './shared/cx';
-import { caretIn, DocEditable, placeCaret } from './shared/doc-editable';
+import { DocEditable, placeCaret } from './shared/doc-editable';
 import { useControlled } from './shared/use-controlled';
 
 export interface DocBlock {
@@ -101,18 +102,6 @@ const PLACEHOLDERS: Partial<Record<DocBlockType, string>> = {
   callout: 'Callout',
   code: 'Code',
 };
-
-/* How many characters of an element come before the caret. */
-function caretOffset(el: HTMLElement): number {
-  const selection = window.getSelection();
-  if (!selection || selection.rangeCount === 0) return (el.textContent ?? '').length;
-  const range = selection.getRangeAt(0);
-  if (!el.contains(range.startContainer)) return (el.textContent ?? '').length;
-  const before = document.createRange();
-  before.selectNodeContents(el);
-  before.setEnd(range.startContainer, range.startOffset);
-  return before.toString().length;
-}
 
 const START: DocBlock[] = [{ id: 'b0', type: 'paragraph', text: '' }];
 
@@ -368,7 +357,7 @@ export function DocEditor({ value, defaultValue = START, onChange, title, defaul
         turnInto(index, 'paragraph');
         return;
       }
-      const [start, end = start] = caretIn(event.currentTarget) ?? [caretOffset(event.currentTarget)];
+      const [start, end] = selectionIn(event.currentTarget) ?? [text.length, text.length];
       const next = createDocBlock(isList(block.type) ? block.type : 'paragraph', text.slice(end));
       setBlocks([...blocks.slice(0, index), { ...block, text: text.slice(0, start) }, next, ...blocks.slice(index + 1)]);
       focusNext.current = { id: next.id, at: 'start' };

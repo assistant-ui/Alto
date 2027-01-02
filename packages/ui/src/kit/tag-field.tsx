@@ -3,7 +3,7 @@
 import { useImperativeHandle, useLayoutEffect, useRef, type HTMLAttributes, type ReactNode, type Ref } from "react";
 import { cx } from "./cx";
 import { AppName } from "./app-name";
-import { nameOf, partsIn, selectionIn, textBefore, wordsIn } from "../input/field-words";
+import { nameOf, selectIn, selectionIn, textBefore, wordsIn } from "../input/field-words";
 import "./tag-field.css";
 
 /** A thing that is named in a text. `at`: where its tags start there. None: it is from before they were kept, and is where the text names it. */
@@ -66,16 +66,6 @@ export function TagField({ box, label, placeholder, value, tags, onChange, onSel
   const drawn = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const el = field.current!;
-    /** Where a place in the text is in the field: after a tag, for one within it. */
-    const place = (to: number): [Node, number] => {
-      let left = to;
-      for (const [n, text] of partsIn(el)) {
-        if (n.nodeValue === text && left <= text.length) return [n, left];
-        if (!left) return [n.parentNode!, [...n.parentNode!.childNodes].indexOf(n)];
-        left = Math.max(0, left - text.length);
-      }
-      return [el, el.childNodes.length];
-    };
     Object.defineProperties(el, {
       value: { configurable: true, get: () => wordsIn(el) },
       selectionStart: { configurable: true, get: () => selectionIn(el)?.[0] ?? el.value.length },
@@ -88,7 +78,7 @@ export function TagField({ box, label, placeholder, value, tags, onChange, onSel
             at: [...el.querySelectorAll<HTMLElement>("[data-tag]")].filter((n) => nameOf(n) === t.name).map((n) => textBefore(el, n.parentNode!, [...n.parentNode!.childNodes].indexOf(n))),
           })),
       },
-      setSelectionRange: { configurable: true, value: (from: number, to: number) => getSelection()!.setBaseAndExtent(...place(from), ...place(to)) },
+      setSelectionRange: { configurable: true, value: (from: number, to: number) => selectIn(el, from, to) },
     });
   }, []);
   useImperativeHandle(box, () => field.current!, []);

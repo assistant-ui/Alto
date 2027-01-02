@@ -38,3 +38,6 @@ body { margin: 0; background: var(--os-surface); }
   > .os-doc-handle { direction: ltr; }
   > .os-doc-editor-slash { right: 0; left: auto; direction: ltr; }
 }
+
+/* A space typed last in the title stays, as in every block: what is drawn of it again is the same text. */
+.os-doc-page-title { white-space: pre-wrap; }

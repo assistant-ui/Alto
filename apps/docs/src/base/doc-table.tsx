@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState, type ClipboardEvent, type KeyboardEvent } from 'react';
 import { flushSync } from 'react-dom';
+import { selectIn, selectionIn, wordsIn } from 'alto-ui/field-words';
 import { gapKey } from 'alto-ui/gap';
 import { carried } from 'alto-ui/lay';
 import { acted, cellGap, cellIn, fillCell, tableOf, type CellGap, type TableIds } from 'alto-ui/tables';
@@ -97,13 +98,10 @@ const cellAt = (root: HTMLElement | null, { r, c }: { r: number; c: number }) =>
 /** The cell the keyboard is in, its words, and how many of them come before the caret. */
 function heldCell(root: HTMLElement | null) {
   const cell = document.activeElement?.closest<HTMLElement>('.os-doc-table-text');
-  const selection = window.getSelection();
-  if (!root || !cell || !root.contains(cell) || !selection?.focusNode || !cell.contains(selection.focusNode)) return null;
+  const at = cell ? selectionIn(cell)?.[1] : undefined;
+  if (!root || !cell || !root.contains(cell) || at === undefined) return null;
   const row = cell.closest('tr')!;
-  const before = document.createRange();
-  before.selectNodeContents(cell);
-  before.setEnd(selection.focusNode, selection.focusOffset);
-  return { r: [...root.querySelectorAll('tr')].indexOf(row), c: [...row.querySelectorAll('.os-doc-table-text')].indexOf(cell), at: before.toString().length, words: cell.textContent ?? '' };
+  return { r: [...root.querySelectorAll('tr')].indexOf(row), c: [...row.querySelectorAll('.os-doc-table-text')].indexOf(cell), at, words: wordsIn(cell) };
 }
 
 /** The table block of a document: hairlines, a muted header row, and cells edited in place as plain text. The row
@@ -152,7 +150,7 @@ export function DocTable({ id, value, ids, defaultValue = EMPTY, onChange, heade
       return root.current?.focus({ preventScroll: true });
     }
     cell.focus({ preventScroll: true });
-    window.getSelection()?.collapse(cell.firstChild ?? cell, carried(held.words, cell.textContent ?? '', held.at));
+    selectIn(cell, carried(held.words, wordsIn(cell), held.at));
   });
 
   const handle = (axis: 'row' | 'column', index: number) => {
