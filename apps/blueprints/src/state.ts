@@ -50,6 +50,8 @@ export async function show() {
   let next: Shown;
   try {
     next = withKept(await load(route));
+    if (route.name === "blueprint" && route.send && isOwner() && next.name === "blueprint" && next.front?.proposal.status === "applied" && !next.asking)
+      next.asking = { kind: "comment", text: "" };
   } catch (e) {
     next = { name: "problem", text: errorText(e), ...(route.name !== "list" && { back: "/" }) };
   }
@@ -156,6 +158,7 @@ export function withKept(s: Shown): Shown {
     offered = isOwner() && !s.page.removed ? own.kept<Rule>(ruleKey(s.page.id)) : undefined;
     return offered ? { ...s, rule: offered } : s;
   }
+  if (s.front.look) return s;
   const p = s.front.proposal;
   const asking = own.kept<Asking>(askKey(p.id));
   const open = p.status === "pending" || (p.edit && p.status === "applied" && asking?.kind === "comment");

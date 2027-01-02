@@ -27,7 +27,7 @@ import { HistoryScreen, VersionScreen } from "./history-screen";
 import { decider, Header, isOwner, liveWorker, Page, plural, Quiet, reportSelection, Row, Screen, Section, setMarkSpace, setWorker, Tag, Time } from "./page";
 import { ReviewScreen } from "./review-detail";
 import { ReviewRow, ReviewsScreen } from "./review-list";
-import type { Listed, Shown, Summary } from "./routes";
+import { reasonLine, type Listed, type Shown, type Summary } from "./routes";
 import { currentShown, initKept, onShown, openRoutes, refresh, show } from "./state";
 import { openById, openFound, type Opened } from "../../shared/open-file";
 import { showOpened } from "../../shared/show-app";
@@ -58,10 +58,10 @@ function ListScreen({ s }: { s: Extract<Shown, { name: "list" }> }) {
             {tag && <Tag>{tag}</Tag>}
           </>
         }
-        line={p.reason}
+        line={reasonLine(p)}
         meta={
           <>
-            {`${p.by} · `}
+            {!p.count && `${p.by} · `}
             <Time at={p.updated} />
             {meta}
           </>
@@ -80,6 +80,7 @@ function ListScreen({ s }: { s: Extract<Shown, { name: "list" }> }) {
               <>
                 {b.title}
                 {b.waiting > 0 && <Tag>{plural(b.waiting, "change")}</Tag>}
+                {b.noLook && <Tag>No look needed</Tag>}
               </>
             }
             line={b.summary || undefined}
@@ -96,7 +97,7 @@ function ListScreen({ s }: { s: Extract<Shown, { name: "list" }> }) {
   return (
     <Screen header={<Header title={<AppName />} />}>
       {waiting.length > 0 && (
-        <Section title={`Waiting for ${decider()}`}>
+        <Section title={`Waiting for ${decider()} · ${s.waitingCount}`}>
           {waiting.map((p) => change(p, `${p.edit ? ` · version ${p.version}` : ""}${p.revision > 1 ? " · revised" : ""}`))}
           {waitingMore && <Quiet className="my-2">{`Only the oldest ${waiting.length} are here.`}</Quiet>}
         </Section>

@@ -1,7 +1,7 @@
 // What Blueprints' page reads for each of its routes (the page draws it): read whole when you open a route, and again
 // as the file changes while it is on screen (liveRead).
 import type { ReviewSummary } from "../backend/src/reviews-schema";
-import type { Blueprint, Constraint, Note, Proposal, VersionMeta } from "../backend/src/schema";
+import type { Blueprint, Constraint, Look, Note, Proposal, VersionMeta } from "../backend/src/schema";
 import { call } from "./page";
 
 /** A blueprint's id in a path, as the backend's ID has it. */
@@ -11,8 +11,10 @@ import { loadReviews, type ReviewsData } from "./review-list";
 
 export type Listed = Omit<Blueprint, "text"> & { waiting: number; back: number; reads: number; summary: string };
 type Removed = Pick<Blueprint, "id" | "title" | "kind" | "version" | "updated">;
-export type Summary = Omit<Proposal, "text"> & { title: string; removal?: true; rule?: string };
-export type View = { proposal: Proposal; notes: Note[]; conflict: boolean; diff: string; seen: number; since?: string; landing?: { current: number; currentText: string } };
+export type Summary = Omit<Proposal, "text"> & { title: string; count?: number; authors?: string[]; removal?: true; rule?: string };
+export const editLine = (count: number, authors: string[]) => `${count} ${count === 1 ? "edit" : "edits"} by ${authors.join(", ")}`;
+export const reasonLine = (p: Summary) => (p.count && p.authors ? editLine(p.count, p.authors) : p.reason);
+export type View = { look?: Look; proposal: Proposal; notes: Note[]; conflict: boolean; diff: string; seen: number; since?: string; landing?: { current: number; currentText: string } };
 type Page = {
   blueprint: (Omit<Blueprint, "text" | "garden"> & { text?: undefined }) | null;
   id: string;
@@ -33,7 +35,7 @@ type Page = {
 
 type Route =
   | { name: "list" }
-  | { name: "blueprint"; id: string; focus?: number }
+  | { name: "blueprint"; id: string; focus?: number; single?: boolean; send?: boolean }
   | { name: "history"; id: string }
   | { name: "version"; id: string; version: number }
   | { name: "reviews" }
@@ -49,8 +51,9 @@ export function routeOf(loc: Location): Route {
   if (m) return { name: "version", id: m[1]!, version: Number(m[2]) };
   m = new RegExp(`^/b/(${ID})$`).exec(p);
   if (m) {
-    const f = new URLSearchParams(loc.search).get("p");
-    return { name: "blueprint", id: m[1]!, ...(f && /^\d+$/.test(f) && { focus: Number(f) }) };
+    const params = new URLSearchParams(loc.search);
+    const f = params.get("p");
+    return { name: "blueprint", id: m[1]!, ...(f && /^\d+$/.test(f) && { focus: Number(f), single: params.has("single") || params.has("send"), send: params.has("send") }) };
   }
   return { name: "list" };
 }
@@ -69,7 +72,7 @@ export type BlueprintShown = { name: "blueprint"; page: Page; waiting: Summary[]
 export type HistoryShown = { name: "history"; id: string; page: Page; notTaken: Summary[]; removing?: boolean; busy?: boolean; failed?: string };
 /** What a route shows, read whole before it replaces what's on screen. */
 export type Shown =
-  | { name: "list"; blueprints: Listed[]; waiting: Summary[]; waitingMore?: boolean; back: Summary[]; backMore?: boolean; removed: Removed[]; reviews: ReviewSummary[]; more?: boolean }
+  | { name: "list"; blueprints: Listed[]; waiting: Summary[]; waitingCount: number; waitingMore?: boolean; back: Summary[]; backMore?: boolean; removed: Removed[]; reviews: ReviewSummary[]; more?: boolean }
   | BlueprintShown
   | HistoryShown
   | { name: "version"; id: string; version: number; page: Page }
@@ -83,12 +86,12 @@ export type Shown =
  */
 export const pageOf = (id: string, at?: number) => call<Page>(`/blueprints/${id}${at === undefined ? "" : `?version=${at}`}`);
 
-export async function blueprintShown(id: string, focus?: number, at?: number): Promise<BlueprintShown> {
+export async function blueprintShown(id: string, focus?: number, at?: number, single = false): Promise<BlueprintShown> {
   const [page, { waiting, waitingMore }] = await Promise.all([pageOf(id, at), call<{ waiting: Summary[]; waitingMore?: boolean }>("/blueprints")]);
   // The change asked for: an open one, or any other (an edit that waits, one from its history).
   let front = page.open.find((v) => v.proposal.id === focus);
   if (focus !== undefined && !front) {
-    const v = await call<View>(`/proposals/${focus}`);
+    const v = await call<View>(`/proposals/${focus}${single ? "" : "?look"}`);
     if (v.proposal.blueprint === id) front = v;
   }
   return { name: "blueprint", page, waiting, waitingMore, ...(front && { front }) };
@@ -98,11 +101,11 @@ export async function blueprintShown(id: string, focus?: number, at?: number): P
 export async function load(route: Route, at?: number): Promise<Shown> {
   switch (route.name) {
     case "list": {
-      const [list, { reviews, more }] = await Promise.all([call<{ blueprints: Listed[]; waiting: Summary[]; waitingMore?: boolean; back: Summary[]; backMore?: boolean; removed: Removed[] }>("/blueprints"), call<{ reviews: ReviewSummary[]; more?: boolean }>("/reviews")]);
+      const [list, { reviews, more }] = await Promise.all([call<{ blueprints: Listed[]; waiting: Summary[]; waitingCount: number; waitingMore?: boolean; back: Summary[]; backMore?: boolean; removed: Removed[] }>("/blueprints"), call<{ reviews: ReviewSummary[]; more?: boolean }>("/reviews")]);
       return { name: "list", ...list, reviews, more };
     }
     case "blueprint":
-      return blueprintShown(route.id, route.focus, at);
+      return blueprintShown(route.id, route.focus, at, route.single);
     case "history": {
       // Each status by itself: of all, a list answers only the newest, and a spec's many edits would push these out.
       const closed = (status: string) => call<{ proposals: Summary[] }>(`/proposals?status=${status}&blueprint=${route.id}`);
@@ -139,5 +142,5 @@ function mergedIn(old: BlueprintShown, fresh: BlueprintShown): BlueprintShown {
   }
   const newer = fresh.page.blueprint?.version;
   if (newer === old.page.version) return { ...fresh, whole: old.whole };
-  return { ...old, page: { ...old.page, open: fresh.page.open, waiting: fresh.page.waiting, waitingMore: fresh.page.waitingMore }, waiting: fresh.waiting, waitingMore: fresh.waitingMore, newer };
+  return { ...old, page: { ...old.page, blueprint: old.page.blueprint && { ...old.page.blueprint, noLook: fresh.page.blueprint?.noLook }, open: fresh.page.open, waiting: fresh.page.waiting, waitingMore: fresh.page.waitingMore }, waiting: fresh.waiting, waitingMore: fresh.waitingMore, newer };
 }

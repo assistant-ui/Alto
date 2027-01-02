@@ -113,7 +113,7 @@ export class Proposals {
       const merged = base === current ? text : merge3(this.#store.versionText(p.blueprint, base) ?? "", bp!.text, text);
       if (merged === null) refuse(409, "conflict", `This was written against version ${base}, and a newer version changed the same lines. Read it again, then revise against the version you read.`);
       if (merged === bp!.text) refuse(400, "no-change", `${p.blueprint} already says that. If nothing should change, reply to the owner's comment instead.`);
-      const [row] = this.#sql(`UPDATE proposals SET text = ?, reason = ?, base = ?, status = 'applied', revision = revision + 1, updated = ? WHERE id = ? RETURNING *`, merged, reason, current, now, id);
+      const [row] = this.#sql(`UPDATE proposals SET text = ?, reason = ?, base = ?, by = ?, status = 'applied', revision = revision + 1, updated = ? WHERE id = ? RETURNING *`, merged, reason, current, o.by, now, id);
       return this.#applyEdit(proposalOf(row!), merged as string, o.by, "revised", now, title);
     }
     const base = o.base === undefined || o.base === null ? p.base : Number(o.base);
@@ -132,7 +132,8 @@ export class Proposals {
     const note = this.#note(id, "agent", o.by, "reply", text, p.revision, now);
     const status = p.status === "returned" ? (p.edit ? "applied" : "pending") : p.status;
     const [row] = this.#sql(`UPDATE proposals SET status = ?, updated = ? WHERE id = ? RETURNING *`, status, now, id);
-    this.#change("replied", proposalOf(row!), { text }, now);
+    const answered = proposalOf(row!);
+    this.#change("replied", answered.status === "applied" ? this.#archiveIfNeeded(answered, now) : answered, { text }, now);
     return note;
   }
 
@@ -156,17 +157,26 @@ export class Proposals {
    * proposal: it takes effect, as the blueprint's next version (merged onto the one there is now, unless they changed
    * the same lines), as the constraint it names, or as the blueprint's removal.
    */
-  acknowledge(id: number, revision: unknown, by: string, seen: { current?: unknown; rule?: unknown } = {}): { proposal: Proposal; version?: number; constraint?: Constraint } {
+  acknowledge(id: number, revision: unknown, by: string, seen: { current?: unknown; rule?: unknown; through?: unknown } = {}): { proposal: Proposal; version?: number; constraint?: Constraint } {
     const now = Date.now();
     const p = this.#store.proposal(id) ?? refuse(404, "not-found", "No such proposal.");
     if (p.edit) {
       if (p.status !== "applied") refuse(409, "not-waiting", p.status === "returned" ? "This edit went back to its author with your comment: it waits for their answer." : `This edit is ${p.status === "acknowledged" ? "looked at already" : p.status}.`);
       this.#sameRevision(p, revision);
-      const [row] = this.#sql(`UPDATE proposals SET status = 'acknowledged', decided = ?, updated = ? WHERE id = ? RETURNING *`, now, now, id);
-      const done = proposalOf(row!);
-      this.#note(id, "owner", by, "acknowledged", undefined, p.revision, now);
-      this.#change("acknowledged", done, { title: titleOf(done.text) ?? this.#store.get(p.blueprint)?.title, version: done.version, edit: true }, now);
-      return { proposal: done, version: done.version };
+      const version = Number(seen.current);
+      const through = Number(seen.through);
+      if (!Number.isSafeInteger(version) || version < p.version! || !Number.isSafeInteger(through) || through < 1 || through > Number(this.#sql("SELECT max(id) AS last FROM notes")[0]!.last))
+        refuse(400, "no-look", "Open the changes together before saying they look good.");
+      const title = titleOf(this.#store.versionText(p.blueprint, version) ?? "") ?? refuse(409, "changed", "Read the changes again.");
+      // An older edit may have come back with a reply since this diff was opened. Never close that reply unseen.
+      if (this.#sql(`SELECT 1 FROM notes n JOIN proposals p ON n.proposal = p.id
+        WHERE p.blueprint = ? AND p.status = 'applied' AND p.version <= ? AND n.id > ? LIMIT 1`, p.blueprint, version, through).length)
+        refuse(409, "changed", "An edit has a new reply. Read the changes again.");
+      const count = this.#closeEdits(p.blueprint, version, "acknowledged", "owner", by, now);
+      this.#sql("UPDATE blueprints SET lookedThrough = ? WHERE id = ?", version, p.blueprint);
+      const done = this.#store.proposal(id)!;
+      this.#change("acknowledged", done, { title, version, edit: true, count }, now);
+      return { proposal: done, version };
     }
     if (p.status !== "pending") refuse(409, "not-pending", p.status === "returned" ? "This one went back to its author: it waits for their answer." : `This proposal is ${p.status} already.`);
     this.#sameRevision(p, revision);
@@ -195,6 +205,38 @@ export class Proposals {
     if (!merged) this.#closeOpen(p.blueprint, by, now, id);
     this.#change("acknowledged", done, { title: titleOf(merged as string) ?? title, version: done.version, ...(!merged && { removed: true }) }, now);
     return { proposal: done, version: done.version! };
+  }
+
+  /** Only specs can skip a look. Returned edits still await an answer, and proposals still need a decision. */
+  setNoLook(id: string, enabled: unknown, reason: unknown, who: Note["who"], by: string) {
+    const bp = this.#store.get(id) ?? refuse(404, "not-found", "No such blueprint.");
+    if (!bp.text || bp.kind !== "spec") refuse(409, "not-spec", "Only a current spec can skip a look.");
+    if (typeof enabled !== "boolean") refuse(400, "bad-setting", "Set noLook to true or false.");
+    const why = reasonOf(reason);
+    if (!enabled && !bp.noLook) return { noLook: null, count: 0 };
+    // A host that could end it too could archive an edit unseen and leave no sign of it on the page.
+    if (!enabled && who !== "owner") refuse(403, "owner-only", "Only the owner can end this setting, on the blueprint's page.");
+    const now = Date.now();
+    const noLook = enabled ? { reason: why, by, who } : null;
+    this.#sql("UPDATE blueprints SET noLook = ?, lookedThrough = NULL WHERE id = ?", noLook ? JSON.stringify(noLook) : null, id);
+    const count = enabled ? this.#closeEdits(id, bp.version, "archived", who, by, now, why) : 0;
+    this.#store.record("look-setting", id, 0, { noLook: enabled, reason: why, by, count }, now);
+    return { noLook, count };
+  }
+
+  /** One note on each conversation, one change on the feed for the whole decision. */
+  #closeEdits(id: string, version: number, status: "acknowledged" | "archived", who: Note["who"], by: string, now: number, reason?: string) {
+    const where = "blueprint = ? AND edit = 1 AND status = 'applied' AND version <= ?";
+    this.#sql(`INSERT INTO notes (proposal, who, by, kind, text, revision, at)
+      SELECT id, ?, ?, ?, ?, revision, ? FROM proposals WHERE ${where}`, who, by, status, reason ?? null, now, id, version);
+    return this.#sql(`UPDATE proposals SET status = ?, decided = ?, updated = ? WHERE ${where} RETURNING id`, status, now, now, id, version).length;
+  }
+
+  #archiveIfNeeded(p: Proposal, now: number): Proposal {
+    const setting = this.#store.get(p.blueprint)?.noLook;
+    if (!setting) return p;
+    this.#note(p.id, setting.who, setting.by, "archived", setting.reason, p.revision, now);
+    return proposalOf(this.#sql("UPDATE proposals SET status = 'archived', decided = ? WHERE id = ? RETURNING *", now, p.id)[0]!);
   }
 
   /** Simon closes a proposal without taking it; a note says why, if he gave one. */
@@ -311,12 +353,14 @@ export class Proposals {
     const applied = this.#apply(proposal, text, now);
     this.#revision(applied, text);
     this.#note(applied.id, "agent", by, noteKind, applied.reason, applied.revision, now);
-    this.#change("applied", applied, { title: titleOf(text) ?? fallbackTitle, version: applied.version }, now);
-    return applied;
+    const done = this.#archiveIfNeeded(applied, now);
+    this.#change("applied", done, { title: titleOf(text) ?? fallbackTitle, version: applied.version }, now);
+    return done;
   }
 
   /** Removal archives open edits and rejects outstanding proposals. */
   #closeOpen(id: string, by: string, now: number, except = 0) {
+    this.#sql("UPDATE blueprints SET lookedThrough = NULL WHERE id = ?", id);
     for (const r of this.#sql(`SELECT * FROM proposals WHERE blueprint = ? AND id != ? AND (status IN ('pending', 'returned') OR (edit = 1 AND status = 'applied'))`, id, except)) {
       const p = proposalOf(r);
       const status = p.edit ? "archived" : "rejected";

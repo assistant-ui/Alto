@@ -1,9 +1,9 @@
 // A blueprint's history (/b/<id>/history) and single version diff (/b/<id>/v/<n>), plus removing and restoring it.
-import { Button } from "alto-ui";
+import { Button, confirm } from "alto-ui";
 import { DiffRows, lineDiff } from "alto-ui/diff";
 import { errorText } from "alto-ui/error-text";
 import { ErrorLine } from "alto-ui/kit/error-line";
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { Colophon, go, Header, isOwner, Link, post, Quiet, Row, Screen, Section, Time } from "./page";
 import type { HistoryShown, Shown } from "./routes";
 import { thisVisit, patchHistory } from "./state";
@@ -99,6 +99,22 @@ export function HistoryScreen({ s }: { s: HistoryShown }) {
 
 export function VersionScreen({ s }: { s: Extract<Shown, { name: "version" }> }) {
   const { id, version, page: data } = s;
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState("");
+  const restore = async () => {
+    const here = thisVisit();
+    if (!(await confirm({ title: `Restore version ${version}?`, text: "Its text becomes the next version. All versions stay in history.", action: "Restore" })) || !here()) return;
+    setBusy(true);
+    setFailed("");
+    try {
+      await post(`/blueprints/${id}/restore`, { from: version, current: data.blueprint?.version });
+      if (here()) go(`/b/${id}`, true);
+    } catch (e) {
+      if (here()) setFailed(errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
   const meta = data.history.find((v) => v.version === version);
   const lines = useMemo(() => lineDiff(data.previous ?? "", data.text ?? ""), [data.previous, data.text]);
   return (
@@ -110,7 +126,7 @@ export function VersionScreen({ s }: { s: Extract<Shown, { name: "version" }> })
           <Time at={meta.at} />
           {meta.proposal ? " · " : ""}
           {meta.proposal ? (
-            <Link to={`/b/${id}?p=${meta.proposal}`} className="underline underline-offset-2">
+            <Link to={`/b/${id}?p=${meta.proposal}&single`} className="underline underline-offset-2">
               its conversation
             </Link>
           ) : (
@@ -124,6 +140,12 @@ export function VersionScreen({ s }: { s: Extract<Shown, { name: "version" }> })
         </div>
       ) : (
         <Quiet>Too large to show as a diff.</Quiet>
+      )}
+      {isOwner() && meta && !meta.removed && version !== data.blueprint?.version && (
+        <div className="mt-4">
+          <Button variant="outline" disabled={busy} onClick={restore}>{busy ? "Restoring" : "Restore this version"}</Button>
+          {failed && <ErrorLine className="mt-2 text-sm">{failed}</ErrorLine>}
+        </div>
       )}
     </Screen>
   );

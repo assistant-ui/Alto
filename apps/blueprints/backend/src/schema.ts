@@ -35,6 +35,8 @@ export interface Blueprint {
   created: number;
   updated: number;
   garden?: Garden;
+  /** Why applied edits go straight to history, and who chose that. */
+  noLook?: { reason: string; who: Note["who"]; by: string };
 }
 
 export interface Note {
@@ -77,6 +79,13 @@ export interface Proposal {
   was?: string;
 }
 
+export interface Look {
+  base: number;
+  version: number;
+  through: number;
+  edits: (Pick<Proposal, "id" | "by" | "reason"> & { version: number; reply?: string })[];
+}
+
 export interface VersionMeta {
   version: number;
   title: string;
@@ -94,12 +103,12 @@ export interface Change {
   at: number;
   /**
    * A change's: applied (an edit), proposed, revised, returned, acknowledged (a proposal taken, or an edit the owner
-   * said looks good), archived (an applied edit closed by removal), rejected, withdrawn, replied.
+   * said looks good), archived (edits closed without a look), rejected, withdrawn, replied.
    * The owner's own changes include constrained (a constraint made, changed or removed), removed and restored
    * (a blueprint). Review events include reviewed (an agent filed one), answered and missed (the owner's
    * response, with data.removed for a miss taken back).
    */
-  kind: "applied" | "proposed" | "revised" | "returned" | "acknowledged" | "archived" | "rejected" | "withdrawn" | "replied" | "constrained" | "removed" | "restored" | "reviewed" | "answered" | "missed";
+  kind: "look-setting" | "applied" | "proposed" | "revised" | "returned" | "acknowledged" | "archived" | "rejected" | "withdrawn" | "replied" | "constrained" | "removed" | "restored" | "reviewed" | "answered" | "missed";
   /** The blueprint: a review's is the philosophy it was judged against. */
   blueprint: string;
   /** The change's number; 0 for a review's (its number is data.review) and the owner's own. */
@@ -195,6 +204,9 @@ export function initSchema(sql: Sql, onConstraintMigration: (proposal: Proposal,
       PRIMARY KEY (blueprint, day)
     )`);
   migrateKinds(sql);
+  const columns = new Set(sql("PRAGMA table_info(blueprints)").map((column) => column.name));
+  if (!columns.has("noLook")) sql("ALTER TABLE blueprints ADD COLUMN noLook TEXT");
+  if (!columns.has("lookedThrough")) sql("ALTER TABLE blueprints ADD COLUMN lookedThrough INTEGER");
   migrateRecords(sql, onConstraintMigration);
   // Only removing a blueprint ever marked an edit rejected. Repair its note and feed entry before changing the status.
   const edits = `SELECT id FROM proposals WHERE status = 'rejected' AND edit = 1`;
@@ -290,6 +302,7 @@ export function blueprintOf(r: Record<string, unknown>): Blueprint {
     created: Number(r.created),
     updated: Number(r.updated),
     ...(garden && { garden }),
+    noLook: parse<Blueprint["noLook"]>(r.noLook, undefined),
   };
 }
 

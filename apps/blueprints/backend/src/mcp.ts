@@ -22,6 +22,7 @@
 //           revise { id, text, reason, by?, base? }     owner, editor: a change's new text after the owner's comment
 //           reply { id, text, by? }                     owner, editor: words on a change, no new text
 //           withdraw { id, by? }                        owner, editor: a proposal that waits
+//           set_no_look { id, noLook, reason }          the owner's host only: edits need no look. Only the owner ends it, on the page
 //           set_code { id, code }                       owner, editor: the code a blueprint describes
 //           set_garden { id, garden }                   owner, editor: the gardener's record of its last look
 //           list_reviews { blueprint? }                 hunch reviews, newest first, and trust per principle
@@ -123,7 +124,7 @@ const CHANGE = {
   properties: {
     seq: { type: "integer" },
     at: { type: "integer", description: "When (ms)." },
-    kind: { type: "string", description: "applied (an edit), proposed, revised, returned (the owner commented), acknowledged, archived (an edit closed by blueprint removal), rejected, withdrawn or replied." },
+    kind: { type: "string", description: "applied (an edit), proposed, revised, returned (the owner commented), acknowledged, archived (an edit closed without a look), rejected, withdrawn or replied." },
     blueprint: { type: "string" },
     proposal: { type: "integer" },
     data: { type: "object", description: "reason, by, status, revision; comment for returned, archived or rejected. Not the version: read_blueprint has that, with its text." },
@@ -190,6 +191,11 @@ const BlueprintsHost = resource((file: BlueprintsFile) => {
       if (!canWrite(this)) throw new StatewireReject("Only the file's owner and editors propose removing a blueprint here.", { code: "forbidden" });
       return run(() => ({ proposal: file.proposals.remove(id, { reason, by: byOf(by, "an agent"), via: "mcp", owner: false }).proposal!.id, status: "pending" }), this.caller);
     },
+    setNoLook(id: string, noLook: boolean, reason: string) {
+      const { roles } = this.caller.claims as { roles: string[] };
+      if (!roles.includes("owner") || !roles.includes("host")) throw new StatewireReject("Only the owner's host can change this setting through a tool.", { code: "forbidden" });
+      return run(() => file.proposals.setNoLook(id, noLook, reason, "agent", "the host"), this.caller);
+    },
     setCode(id: string, code: unknown) {
       if (!canWrite(this)) throw new StatewireReject("Only the file's owner and editors bind code here.", { code: "forbidden" });
       return run(() => ({ code: file.store.setCode(id, code) }), this.caller);
@@ -237,11 +243,11 @@ const BlueprintsHost = resource((file: BlueprintsFile) => {
             if (text === undefined || v < 1) throw new Refusal(404, "no-version", `${name} has no version ${v}.`);
             if (version === undefined && canWrite({ caller } as StatewireHost.Ctx)) file.store.read(name);
             // The gardener's record names the version it last looked at, so it goes only with the text as it is now.
-            return { id: name, title: bp.title, kind: bp.kind, version: v, text, ...(!bp.text && { removed: true }), constraints: file.store.constraints(name).map(({ id: n, text: rule }) => ({ id: n, text: rule })), code: bp.code, open, ...historyTo(v, file.store.history(name)), ...(v === bp.version && bp.garden && { garden: bp.garden }) };
+            return { id: name, title: bp.title, kind: bp.kind, noLook: bp.noLook, version: v, text, ...(!bp.text && { removed: true }), constraints: file.store.constraints(name).map(({ id: n, text: rule }) => ({ id: n, text: rule })), code: bp.code, open, ...historyTo(v, file.store.history(name)), ...(v === bp.version && bp.garden && { garden: bp.garden }) };
           }),
       }),
       list_proposals: tool({
-        description: `Changes, newest first: open ones (pending: a proposal waiting for the owner; returned: back with the owner's comment) unless a status is named (applied: edits in effect). At most ${MOST_PROPOSALS}: more says whether older ones are left out.`,
+        description: `Changes, newest first: open ones (pending: a proposal waiting for the owner; returned: back with the owner's comment) unless a status is named (applied: one group per spec waiting for a look). At most ${MOST_PROPOSALS}: more says whether older ones are left out.`,
         parameters: { type: "object", properties: { status: { type: "string", enum: ["open", "all", ...STATUSES] }, blueprint: { type: "string" } } },
         annotations: { readOnlyHint: true },
         execute: ({ status, blueprint }) => {
@@ -264,7 +270,7 @@ const BlueprintsHost = resource((file: BlueprintsFile) => {
           }),
       }),
       edit: tool({
-        description: "A blueprint's whole new text (or a new blueprint's, starting with its # title) and why, in one line. A spec's applies at once (status applied, its version); a philosophy's waits for the owner (status pending). A text never holds a constraint (propose_constraint). Without base, or over lines that somebody has changed since, an edit of one that is there is refused. Answers its number.",
+        description: "A blueprint's whole new text (or a new blueprint's, starting with its # title) and why, in one line. A spec's applies at once (status applied, or archived when no look is needed, and its version); a philosophy's waits for the owner (status pending). A text never holds a constraint (propose_constraint). Without base, or over lines that somebody has changed since, an edit of one that is there is refused. Answers its number.",
         parameters: {
           type: "object",
           properties: {
@@ -322,6 +328,11 @@ const BlueprintsHost = resource((file: BlueprintsFile) => {
         parameters: { type: "object", properties: { id, by }, required: ["id"], additionalProperties: false },
         annotations: { idempotentHint: true },
         execute: ({ id: n, by: who }, { caller }) => commands.as(caller).withdraw(n, who),
+      }),
+      set_no_look: tool({
+        description: "Only the owner's host can set this. On a spec used only by agents, archive waiting and future edits with a reason, which stays on its page. Only the owner can end it, on that page (false is refused while it is set). Proposals still need a decision.",
+        parameters: { type: "object", properties: { id: { type: "string" }, noLook: { type: "boolean" }, reason: { type: "string" } }, required: ["id", "noLook", "reason"], additionalProperties: false },
+        execute: ({ id: name, noLook, reason }, { caller }) => commands.as(caller).setNoLook(name, noLook, reason),
       }),
       set_code: tool({
         description: "The code a blueprint describes, which the gardener reads on main: repositories on GitHub and paths in each. Replaces what was set; an empty list unbinds it.",

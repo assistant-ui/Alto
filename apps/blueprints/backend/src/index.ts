@@ -9,7 +9,7 @@
 // other caller with owner or editor is an agent, and may edit, propose, revise, reply and withdraw, never decide.
 //
 //   Signed in, through Alto (the page, an agent's CLI token, a host's own calls):
-//     GET  /blueprints                        { blueprints, waiting, waitingMore, back, backMore, removed }: each
+//     GET  /blueprints                        { blueprints, waiting, waitingCount, waitingMore, back, backMore, removed }: each
 //                                             blueprint (no text); what waits for the owner, the oldest 200 (proposals,
 //                                             and edits he hasn't looked at); what went back to its author with his
 //                                             comment, the newest 100; the removed ones. waitingMore, backMore: whether
@@ -20,10 +20,10 @@
 //                                             use, which the gardener's schedule counts.
 //     GET  /proposals[?status=&blueprint=]    { proposals, more }: the newest 100; open ones unless a status (or all) is
 //                                             named. more: whether there are older ones
-//     GET  /proposals/<id>                    { proposal, notes, landing, diff, seen, since? }: diff is unified, from the
+//     GET  /proposals/<id>[?look]             { proposal, notes, landing, diff, seen, since? }: diff is unified, from the
 //                                             text before to the text it makes (or from its base, in conflict); seen,
 //                                             the revision the owner last looked at; since, a proposal's diff from that
-//                                             revision to this one
+//                                             revision to this one. With look, an applied edit opens the whole document diff.
 //     GET  /constraints[?blueprint=]          { constraints }: each blueprint's constraints
 //     POST /edits { blueprint?, kind?, text, reason, by?, base? }   an agent's change (owner or editor), base: the version it
 //                                             was written from, needed for a blueprint that is there: a spec's
@@ -33,13 +33,13 @@
 //                                             was: the rule as read, refused (409) once it changed
 //     POST /blueprints/<id>/remove { version?, reason?, by? }       the owner in person's at once, an agent's a proposal;
 //                                             version: the one read, refused (409) once a newer one came in
-//     POST /blueprints/<id>/restore                                 the owner in person: a removed one comes back, its
-//                                                                   last text as its next version
+//     POST /blueprints/<id>/restore { from?, current? }               restore a version or bring back a removed blueprint
+//     POST /blueprints/<id>/look { noLook, reason }                 specs only: the owner in person, or the owner's host to set it, not to end it
 //     POST /proposals/<id>/revise { text, reason, by?, base? }      its new text: pending again, or applied again
 //     POST /proposals/<id>/reply { text, by? }                      words, no new text
 //     POST /proposals/<id>/withdraw { by? }
-//     POST /proposals/<id>/acknowledge { revision }                 the owner in person: a proposal takes effect; an
-//                                                                   edit looks good
+//     POST /proposals/<id>/acknowledge { revision, current?, through? }  a proposal takes effect, an
+//                                                                   edit closes the group through the version and notes shown
 //     POST /proposals/<id>/reject { revision?, note? }              the owner in person
 //     POST /proposals/<id>/comment { revision?, text }              the owner in person: back to its author
 //     POST /blueprints/<id>/code { code }                           the code it describes (an agent)
@@ -104,7 +104,7 @@ function whoOf(caller: ReturnType<Env["alto"]["caller"]>): Who | undefined {
 }
 
 const proposalPath = /^\/proposals\/(\d{1,12})(?:\/(revise|reply|withdraw|acknowledge|reject|comment))?$/;
-const blueprintPath = new RegExp(`^/blueprints/(${ID.source.slice(1, -1)})(?:/(code|garden|remove|restore))?$`);
+const blueprintPath = new RegExp(`^/blueprints/(${ID.source.slice(1, -1)})(?:/(code|garden|remove|restore|look))?$`);
 const reviewPath = /^\/reviews\/(\d{1,12})(?:\/(answer|miss)|\/miss\/(m\d{1,6})\/remove)?$/;
 
 export class Blueprints extends DurableObject<Env> {
@@ -229,7 +229,7 @@ export class Blueprints extends DurableObject<Env> {
     if (path === "/blueprints" && method === "GET") {
       const waiting = store.waiting();
       const back = store.proposals({ status: "returned" });
-      return json({ blueprints: store.list(), waiting: waiting.rows.map(summary), waitingMore: waiting.more, back: back.rows.map(summary), backMore: back.more, removed: store.removed() });
+      return json({ blueprints: store.list(), waiting: waiting.rows.map(summary), waitingCount: waiting.total, waitingMore: waiting.more, back: back.rows.map(summary), backMore: back.more, removed: store.removed() });
     }
     if (path === "/constraints" && method === "GET") return json({ constraints: store.constraints(url.searchParams.get("blueprint") ?? undefined) });
     if (path === "/constraints" && method === "POST") {
@@ -292,11 +292,15 @@ export class Blueprints extends DurableObject<Env> {
         const r = proposals.remove(id, { version: b.version, reason: b.reason, by: who.simon ? await this.#ownerName(who.user) : by(b), via: who.via, owner: who.simon });
         return r.proposal ? json({ proposal: summary(r.proposal) }, 201) : json({ version: r.version });
       }
-      if (bp[2] === "restore") {
+      if (bp[2] === "restore" || bp[2] === "look") {
         if (method !== "POST") return fail(405, "method", "POST.");
+        const b: Record<string, unknown> = request.body ? await body() : {};
+        if (bp[2] === "look" && who.roles.includes("owner") && who.roles.includes("host"))
+          return json(proposals.setNoLook(id, b.noLook, b.reason, "agent", "the host"));
         simon();
         const name = await this.#ownerName(who.user);
-        return json(this.#whole(() => store.restore(id, name)));
+        if (bp[2] === "look") return json(proposals.setNoLook(id, b.noLook, b.reason, "owner", name));
+        return json(this.#whole(() => store.restore(id, name, b.from, b.current)));
       }
       if (bp[2]) {
         if (method !== "POST") return fail(405, "method", "POST.");
@@ -346,6 +350,8 @@ export class Blueprints extends DurableObject<Env> {
       if (!action) {
         if (method !== "GET") return fail(405, "method", "GET.");
         const p = store.proposal(id);
+        if (p?.edit && p.status === "applied" && url.searchParams.has("look"))
+          return json({ proposal: p, notes: [], seen: 0, conflict: false, ...store.look(p.blueprint) });
         return p ? json(this.#view(p)) : fail(404, "not-found", "No such proposal.");
       }
       if (method !== "POST") return fail(405, "method", "POST.");
@@ -359,7 +365,7 @@ export class Blueprints extends DurableObject<Env> {
       simon();
       const name = await this.#ownerName(who.user);
       if (action === "acknowledge") {
-        const { proposal, version, constraint } = proposals.acknowledge(id, b.revision, name, { current: b.current, rule: b.rule });
+        const { proposal, version, constraint } = proposals.acknowledge(id, b.revision, name, { current: b.current, rule: b.rule, through: b.through });
         return json({ proposal: summary(proposal), ...(version !== undefined && { version }), ...(constraint && { constraint }) });
       }
       if (action === "reject") return json({ proposal: summary(proposals.reject(id, { revision: b.revision, note: b.note, by: name })) });

@@ -26,7 +26,7 @@
 //                 the next version (merged onto a newer version when they don't touch the same lines), the constraint
 //                 it names, or the removal; reject closes it; a comment returns it to its author, who revises it or
 //                 replies (pending again) or withdraws it.
-import { merge3 } from "./diff";
+import { merge3, unified } from "./diff";
 import {
   blueprintOf,
   changeOf,
@@ -39,6 +39,7 @@ import {
   type Constraint,
   type Garden,
   type Kind,
+  type Look,
   type Note,
   type Proposal,
   type Sql,
@@ -71,6 +72,8 @@ export function upTo<T>(sql: Sql, most: number, of: (row: Record<string, unknown
 
 /** What waits for the owner: a proposal to decide, or an edit he hasn't looked at. */
 const WAITING = `(status = 'pending' OR (edit = 1 AND status = 'applied'))`;
+/** Applied edits share a decision per blueprint. Each proposal and each returned conversation stands alone. */
+const DECISION = "CASE WHEN status = 'applied' THEN 0 ELSE id END";
 
 export class Store {
   readonly #sql: Sql;
@@ -92,7 +95,7 @@ export class Store {
   list(): (Omit<Blueprint, "text"> & { waiting: number; back: number; reads: number; summary: string })[] {
     const now = Date.now();
     const open = new Map<string, { waiting: number; back: number }>();
-    for (const r of this.#sql(`SELECT blueprint, status = 'returned' AS back, count(*) AS n FROM proposals WHERE ${WAITING} OR status = 'returned' GROUP BY blueprint, back`)) {
+    for (const r of this.#sql(`SELECT blueprint, status = 'returned' AS back, count(DISTINCT ${DECISION}) AS n FROM proposals WHERE ${WAITING} OR status = 'returned' GROUP BY blueprint, back`)) {
       const o = open.get(String(r.blueprint)) ?? { waiting: 0, back: 0 };
       o[Number(r.back) ? "back" : "waiting"] = Number(r.n);
       open.set(String(r.blueprint), o);
@@ -166,6 +169,7 @@ export class Store {
 
   /** The newest MOST_PROPOSALS (by when it last moved), and whether there are more; open ones (pending, returned) unless a status is named. */
   proposals({ status, blueprint }: { status?: Status | "open" | "all"; blueprint?: string } = {}): { rows: Proposal[]; more: boolean } {
+    if (status === "applied") return this.waiting(blueprint, true);
     const where: string[] = [];
     const args: unknown[] = [];
     const s = status ?? "open";
@@ -181,9 +185,40 @@ export class Store {
     return upTo(this.#sql, MOST_PROPOSALS, proposalOf, `SELECT * FROM proposals ${where.length ? `WHERE ${where.join(" AND ")}` : ""} ORDER BY updated DESC, id DESC`, ...args);
   }
 
-  /** The oldest MOST_WAITING of what waits for Simon, as he goes through it (proposals to decide, and edits he hasn't looked at), and whether there are more; one blueprint's, if named. */
-  waiting(blueprint?: string): { rows: Proposal[]; more: boolean } {
-    return upTo(this.#sql, MOST_WAITING, proposalOf, `SELECT * FROM proposals WHERE ${WAITING} ${blueprint ? "AND blueprint = ? " : ""}ORDER BY updated, id`, ...(blueprint ? [blueprint] : []));
+  /** Group before limiting. The newest edit opens the group, in the place of its oldest member. */
+  waiting(blueprint?: string, editsOnly = false): { rows: (Proposal & { count?: number; authors?: string[] })[]; more: boolean; total: number } {
+    const groups = `SELECT blueprint, ${DECISION} AS decision, max(version) AS latest,
+        min(updated) AS oldest, count(*) AS n, json_group_array(DISTINCT by) AS authors
+      FROM proposals WHERE ${editsOnly ? "status = 'applied'" : WAITING} ${blueprint ? "AND blueprint = ?" : ""}
+      GROUP BY blueprint, decision`;
+    const args = blueprint ? [blueprint] : [];
+    const result = upTo(
+      this.#sql,
+      editsOnly ? MOST_PROPOSALS : MOST_WAITING,
+      (r) => ({ ...proposalOf(r), ...(Number(r.edit) === 1 && { count: Number(r.n), authors: JSON.parse(String(r.authors)) as string[] }) }),
+      `SELECT p.*, g.n, g.authors FROM (${groups}) g JOIN proposals p ON p.blueprint = g.blueprint
+        AND (p.id = g.decision OR (g.decision = 0 AND p.version = g.latest AND p.edit = 1))
+        ORDER BY ${editsOnly ? "p.updated DESC, p.id DESC" : "g.oldest, p.id"}`,
+      ...args,
+    );
+    const total = result.more ? Number(this.#sql(`SELECT count(*) AS n FROM (${groups})`, ...args)[0]!.n) : result.rows.length;
+    return { ...result, total };
+  }
+
+  /** No list limit here. Only the endpoints need their texts. Keep a gap in older, individually decided edits visible. */
+  look(id: string): { look: Look; diff: string } {
+    const bp = this.get(id)!;
+    const edits = this.#sql(`SELECT id, version, by, reason,
+        (SELECT text FROM notes WHERE proposal = p.id AND kind = 'reply' AND revision = p.revision ORDER BY id DESC LIMIT 1) AS reply
+      FROM proposals p WHERE blueprint = ? AND status = 'applied' AND edit = 1 ORDER BY version`, id)
+      .map((r) => ({ id: Number(r.id), version: Number(r.version), by: String(r.by), reason: String(r.reason), ...(r.reply != null && { reply: String(r.reply) }) }));
+    // A reply can reopen an edit older than the last combined look. Older files only have individual decisions.
+    const base = Number(this.#sql(`SELECT coalesce(lookedThrough, (
+      SELECT max(v.version) FROM versions v LEFT JOIN proposals p ON v.proposal = p.id
+      WHERE v.blueprint = ? AND v.version < ? AND (v.proposal IS NULL OR p.status IN ('acknowledged', 'archived'))
+    ), 0) AS base FROM blueprints WHERE id = ?`, id, edits[0]!.version, id)[0]!.base);
+    const through = Number(this.#sql("SELECT max(id) AS last FROM notes")[0]!.last);
+    return { look: { base, version: bp.version, through, edits }, diff: unified(this.versionText(id, base)!, bp.text) };
   }
 
   notes(proposal: number): Note[] {
@@ -223,15 +258,19 @@ export class Store {
 
   // Writes.
 
-  /** The owner in person brings a removed blueprint back: its last text as its next version, its constraints with it. */
-  restore(id: string, by: string): { version: number } {
+  /** Bring back a removed blueprint, or restore an older text as the next version. */
+  restore(id: string, by: string, target?: unknown, current?: unknown): { version: number } {
     const now = Date.now();
     const bp = this.get(id) ?? refuse(404, "not-found", `No blueprint ${id}.`);
-    if (bp.text) refuse(409, "not-removed", `${id} isn't removed.`);
-    const last = this.#sql(`SELECT version, text FROM versions WHERE blueprint = ? AND text != '' ORDER BY version DESC LIMIT 1`, id)[0] ?? refuse(409, "no-text", `${id} has no version to restore.`);
+    if (target !== undefined && (!Number.isSafeInteger(target) || Number(target) < 1)) refuse(400, "bad-version", "Choose a version to restore.");
+    if (target !== undefined && current !== bp.version) refuse(409, "changed", "The blueprint changed. Read it again before restoring.");
+    if (target === undefined && bp.text) refuse(409, "not-removed", `${id} isn't removed.`);
+    const last = this.#sql(`SELECT version, text FROM versions WHERE blueprint = ? AND text != '' AND (? IS NULL OR version = ?) ORDER BY version DESC LIMIT 1`, id, target ?? null, target ?? null)[0]
+      ?? refuse(409, "no-text", "There is no text to restore at that version.");
+    if (last.text === bp.text) refuse(409, "no-change", "The blueprint already has this text.");
     const from = Number(last.version);
     const version = this.version(id, bp.kind, String(last.text), { by, reason: `Restored version ${from}` }, now);
-    this.record("restored", id, 0, { title: bp.title, version, from, by }, now);
+    this.record("restored", id, 0, { title: titleOf(String(last.text)), version, from, by }, now);
     return { version };
   }
 

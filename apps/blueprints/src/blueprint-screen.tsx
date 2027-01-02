@@ -4,16 +4,17 @@ import { Button, confirm, Textarea } from "alto-ui";
 import { DiffRows, LineCounts, patchLines, tally, type DiffLine } from "alto-ui/diff";
 import { errorText } from "alto-ui/error-text";
 import { ErrorLine } from "alto-ui/kit/error-line";
+import { Fold } from "alto-ui/kit/fold";
 import { commitFirst, composing, escapes } from "alto-ui/keys";
 import { History } from "lucide-react";
-import { useEffect, useMemo, useRef } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { MAX_NOTE } from "../shared/limits";
-import type { Proposal } from "../backend/src/schema";
+import type { Blueprint, Look, Proposal } from "../backend/src/schema";
 import { Constraints } from "./constraints";
 import { render } from "./markdown";
 import { call, Colophon, decider, go, Header, isOwner, Link, post, Quiet, Screen, Time } from "./page";
-import { blueprintShown, pageOf, type Asking, type BlueprintShown, type Summary, type View } from "./routes";
+import { blueprintShown, editLine, pageOf, reasonLine, type Asking, type BlueprintShown, type Summary, type View } from "./routes";
 import { clearAsk, currentShown, thisVisit, patch, setShown, show } from "./state";
 import { TooLong } from "./too-long";
 
@@ -23,7 +24,7 @@ function whatOf(p: Proposal): string {
     if (p.status === "applied") return `Edit, version ${p.version}, in effect: waits for ${decider()}`;
     if (p.status === "returned") return `Edit, version ${p.version}: sent back to ${p.by} with a comment`;
     if (p.status === "acknowledged") return `Edit, version ${p.version}: ${decider()} said it looks good`;
-    if (p.status === "archived") return `Edit, version ${p.version}, applied before the blueprint was removed`;
+    if (p.status === "archived") return `Edit, version ${p.version}, archived`;
     return `Edit, version ${p.version}, ${p.status}`;
   }
   if (p.status === "returned") return `Proposal: sent back to ${p.by} with a comment`;
@@ -34,8 +35,56 @@ function whatOf(p: Proposal): string {
   return `Philosophy change: waits for ${decider()}`;
 }
 
-const kindLine = (kind: "philosophy" | "spec" | undefined) =>
-  kind === "philosophy" ? `A philosophy: only ${isOwner() ? "you change" : "the owner changes"} it.` : `A spec: agents edit it, and ${isOwner() ? "you look" : "the owner looks"} at each change.`;
+function kindLine(bp: Pick<Blueprint, "kind" | "noLook">) {
+  if (bp.kind === "philosophy") return `A philosophy: only ${isOwner() ? "you change" : "the owner changes"} it.`;
+  return bp.noLook ? `No look needed. Agent edits go straight to history. Set by ${bp.noLook.by}: ${bp.noLook.reason}` : "A spec. Agent edits take effect right away and wait here for a look.";
+}
+
+async function changeLook(id: string, noLook: boolean) {
+  const here = thisVisit();
+  if (noLook && !(await confirm({ title: "No look needed?", text: "Waiting and future edits go straight to history. Every version stays available. Proposals still need a decision.", action: "Skip looks" }))) return;
+  if (!here()) return;
+  patch({ busy: true, failed: undefined });
+  try {
+    await post(`/blueprints/${id}/look`, { noLook, reason: noLook ? "The owner chose to skip looks for this spec." : "The owner wants to see new edits." });
+    if (here()) {
+      patch({ busy: false });
+      await show();
+    }
+  } catch (e) {
+    if (here()) patch({ busy: false, failed: errorText(e) });
+  }
+}
+
+function EditList({ look, id }: { look: Look; id: string }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="mb-3">
+      <div className="flex flex-wrap items-center justify-between gap-x-2">
+        <p className="min-w-0 font-medium">{editLine(look.edits.length, [...new Set(look.edits.map((e) => e.by))])}</p>
+        <Button variant="ghost" className="-mx-2.5 text-muted-foreground" aria-expanded={open} onClick={() => setOpen(!open)}>
+          {open ? "Hide reasons" : "Show reasons"}
+        </Button>
+      </div>
+      <Fold open={open}>
+        {look.edits.map((e) => (
+          <div key={e.id} className="flex flex-wrap items-center justify-between gap-2 border-b py-3">
+            <Link className="min-w-0 flex-1 basis-44" to={`/b/${id}?p=${e.id}&single`}>
+              {e.reason}
+              {e.reply && <span className="block text-sm">Reply · {e.reply}</span>}
+              <span className="block text-meta text-muted-foreground">{`Version ${e.version} · ${e.by}`}</span>
+            </Link>
+            {isOwner() && (
+              <Button asChild variant="outline">
+                <Link to={`/b/${id}?p=${e.id}&send`} aria-label={`Send back version ${e.version}`}>Send back</Link>
+              </Button>
+            )}
+          </div>
+        ))}
+      </Fold>
+    </div>
+  );
+}
 
 /** The change that waits after `id` in the order you go through them (`was`), as `now` has them; else the first. */
 function nextOf(was: Summary[], now: Summary[], id: number): Summary | undefined {
@@ -47,6 +96,8 @@ function orderOf({ page, waiting, waitingMore }: BlueprintShown, id: number): { 
   const cut = waitingMore && !waiting.slice(0, -1).some((w) => w.id === id);
   return cut && page.waiting?.some((w) => w.id === id) ? { rows: page.waiting, more: page.waitingMore } : { rows: waiting, more: waitingMore };
 }
+/** The row `p` waits in: a blueprint's edits share one, whose number is the newest's. */
+const rowOf = (rows: Summary[], p: Proposal) => (p.edit ? rows.find((w) => w.edit && w.blueprint === p.blueprint)?.id : undefined) ?? p.id;
 const open = (p: Pick<Summary, "blueprint" | "id">) => go(`/b/${p.blueprint}?p=${p.id}`, true);
 
 /** A decision on the change in front, then the next change that waits for you (or the list, once nothing does). */
@@ -54,7 +105,8 @@ async function act(p: Proposal, path: string, body: unknown) {
   const cur = currentShown();
   if (cur?.name !== "blueprint") return;
   const was = cur.waiting;
-  const { rows } = orderOf(cur, p.id);
+  const row = rowOf(was, p);
+  const { rows } = orderOf(cur, row);
   const id = cur.page.id;
   /** Still on this change: gone elsewhere meanwhile (Back, another change), its answer moves and replaces nothing. */
   const onScreen = thisVisit();
@@ -70,14 +122,14 @@ async function act(p: Proposal, path: string, body: unknown) {
     const [waiting, own] = await Promise.all([
       call<{ waiting: Summary[] }>("/blueprints").then(
         (r) => r.waiting,
-        () => was.filter((w) => w.id !== p.id),
+        () => was.filter((w) => w.id !== row),
       ),
       // This blueprint's own, when it goes on by that. At a version, so it doesn't count as reading it.
       rows === was ? undefined : pageOf(id, cur.page.version ?? 1).then((r) => r.waiting, () => undefined),
     ]);
     const s = here();
     if (!s) return;
-    const next = nextOf(rows, rows === was ? waiting : (own ?? s.page.waiting ?? []), p.id) ?? nextOf(was, waiting, p.id);
+    const next = nextOf(rows, rows === was ? waiting : (own ?? s.page.waiting ?? []), row) ?? nextOf(was, waiting, row);
     if (next) open(next);
     else go("/", true);
   } catch (e) {
@@ -85,7 +137,7 @@ async function act(p: Proposal, path: string, body: unknown) {
     const failed = errorText(e);
     // It may have changed meanwhile (revised, decided elsewhere): read it again, keep the words typed.
     try {
-      const fresh = await blueprintShown(id, p.id);
+      const fresh = await blueprintShown(id, p.id, undefined, !cur.front?.look);
       const s = here();
       if (s) setShown({ ...fresh, asking: s.asking, failed });
     } catch {
@@ -156,7 +208,7 @@ function ReviewBar({ s, lines, nextHunk }: { s: BlueprintShown; lines: readonly 
         <div className={sheet}>
           <div>
             <p className={kicker}>{here.length === 1 ? `A change waits for ${decider()}` : `${here.length}${data.waitingMore ? "+" : ""} changes wait for ${decider()}`}</p>
-            <p>{first.reason}</p>
+            <p>{reasonLine(first)}</p>
           </div>
           <div>
             <Button size="lg" className="max-sm:w-full" onClick={() => go(`/b/${first.blueprint}?p=${first.id}`)}>
@@ -178,10 +230,11 @@ function ReviewBar({ s, lines, nextHunk }: { s: BlueprintShown; lines: readonly 
       </div>
     );
   }
-  const p = front.proposal;
-  const { rows, more } = orderOf(s, p.id);
-  const at = rows.findIndex((w) => w.id === p.id);
-  const next = at >= 0 ? (nextOf(rows, rows, p.id) ?? nextOf(waiting, waiting, p.id)) : undefined;
+  const { proposal: p, look } = front;
+  const row = rowOf(waiting, p);
+  const { rows, more } = orderOf(s, row);
+  const at = rows.findIndex((w) => w.id === row);
+  const next = at >= 0 ? (nextOf(rows, rows, row) ?? nextOf(waiting, waiting, row)) : undefined;
   const fresh = p.base === 0 && p.status === "pending" && p.kind !== "constraint";
   const conflict = front.conflict && !fresh;
   const decides = isOwner() && p.status === "pending";
@@ -192,7 +245,7 @@ function ReviewBar({ s, lines, nextHunk }: { s: BlueprintShown; lines: readonly 
       : `Written against version ${p.base}, and a newer version changed the same lines. ${decides ? "Send it back for a rewrite." : "It needs a rewrite first."}`;
   const { add, del } = tally(lines);
   const hunks = lines.filter((l) => l.kind === "hunk").length;
-  const said = front.notes.filter((n) => n.kind === "comment" || n.kind === "reply" || (n.kind === "revised" && n.revision > 1));
+  const said = front.notes.filter((n) => n.kind === "archived" || n.kind === "comment" || n.kind === "reply" || (n.kind === "revised" && n.revision > 1));
   const ask = (kind: Asking["kind"]) => patch({ asking: { kind, text: "" }, failed: undefined });
   const stale = !!s.revised;
   // Acknowledging a removal removes the blueprint: it reads so, and asks first.
@@ -219,25 +272,28 @@ function ReviewBar({ s, lines, nextHunk }: { s: BlueprintShown; lines: readonly 
             Reject
           </Button>,
         ]
-      : p.edit && p.status === "applied"
+      : look
         ? [
-            <Button key="a" size="lg" disabled={busy || stale} className="max-sm:flex-1" onClick={() => void acknowledge(p, front.landing)}>
+            <Button key="a" size="lg" disabled={busy || stale} className="max-sm:flex-1" onClick={() => void act(p, "acknowledge", { revision: p.revision, current: look.version, through: look.through })}>
               {busy ? "Saying so" : "Looks good"}
             </Button>,
-            <Button key="c" size="lg" variant="outline" disabled={busy || stale} className="max-sm:flex-1" onClick={() => ask("comment")}>
-              Send back
-            </Button>,
           ]
-        : [];
+        : p.edit && p.status === "applied"
+          ? [
+              <Button key="c" size="lg" variant="outline" disabled={busy || stale} className="max-sm:flex-1" onClick={() => ask("comment")}>
+                Send back
+              </Button>,
+            ]
+          : [];
   return (
     <div className={sheet}>
       <div>
-        <p className={kicker}>{whatOf(p)}</p>
-        <p className="font-medium">{p.reason}</p>
+        <p className={kicker}>{look ? (look.base ? `Version ${look.base} to ${look.version}` : `New through version ${look.version}`) : whatOf(p)}</p>
+        {!look && <p className="font-medium">{p.reason}</p>}
         <p className="mt-0.5 text-meta text-muted-foreground">
-          {`${p.by} · `}
+          {look ? `${look.edits.length} ${look.edits.length === 1 ? "edit" : "edits"} · ` : `${p.by} · `}
           <Time at={p.updated} />
-          {p.revision > 1 ? ` · revision ${p.revision}` : ""}
+          {!look && p.revision > 1 ? ` · revision ${p.revision}` : ""}
           {" · "}
           {add || del ? <LineCounts add={add} del={del} /> : "no line changes"}
           {rows.length > 1 && at >= 0 ? ` · ${at + 1} of ${rows.length}${more ? "+" : ""} waiting` : ""}
@@ -327,15 +383,20 @@ export function BlueprintScreen({ s }: { s: BlueprintShown }) {
   return (
     <Screen header={<Header title={title} back="/" extra={historyLink} />} foot={<ReviewBar s={s} lines={lines} nextHunk={nextHunk} />}>
       {front ? (
-        <div ref={diff} className="overflow-hidden rounded-surface border">
-          <DiffRows lines={lines} />
-        </div>
+        <>
+          {front.look && <EditList key={data.id} look={front.look} id={data.id} />}
+          {front.look && !lines.length ? <Quiet>No change to the text since the last look.</Quiet> : (
+            <div ref={diff} className="overflow-hidden rounded-surface border">
+              <DiffRows lines={lines} />
+            </div>
+          )}
+        </>
       ) : (
         <>
           {ruled && <Constraints s={s} />}
           {data.removed ? <Quiet>Removed. Its versions stay in its history.</Quiet> : render(data.text ?? "")}
           <Colophon>
-            {data.removed ? "Removed " : data.blueprint ? `${kindLine(data.blueprint.kind)} Version ${data.blueprint.version}, ` : "A new philosophy, not yet acknowledged"}
+            {data.removed ? "Removed " : data.blueprint ? `${kindLine(data.blueprint)} Version ${data.blueprint.version}, ` : "A new philosophy, not yet acknowledged"}
             {data.blueprint && <Time at={data.blueprint.updated} />}
             {returned.length > 0 && ` · ${returned.length === 1 ? "1 change went" : `${returned.length} changes went`} back with a comment`}
             {!!data.reviews && " · "}
@@ -344,15 +405,24 @@ export function BlueprintScreen({ s }: { s: BlueprintShown }) {
                 {data.reviews === 1 ? "1 review judged against it" : `${data.reviews} reviews judged against it`}
               </Link>
             )}
+            {data.blueprint?.kind === "spec" && !data.removed && isOwner() && !s.rule && (
+              <>
+                {" · "}
+                <button type="button" disabled={s.busy} className="underline underline-offset-2" onClick={() => void changeLook(data.id, !data.blueprint?.noLook)}>
+                  {data.blueprint.noLook ? "Show new edits" : "No look needed"}
+                </button>
+              </>
+            )}
             {!ruled && data.blueprint?.kind === "spec" && !data.removed && isOwner() && (
               <>
                 {" · "}
-                <button type="button" className="underline underline-offset-2" onClick={() => patch({ rule: { text: "" }, failed: undefined })}>
+                <button type="button" className="underline underline-offset-2" disabled={s.busy} onClick={() => patch({ rule: { text: "" }, failed: undefined })}>
                   Add a constraint
                 </button>
               </>
             )}
           </Colophon>
+          {!s.rule && s.failed && <ErrorLine className="mt-2 text-sm">{s.failed}</ErrorLine>}
         </>
       )}
     </Screen>
