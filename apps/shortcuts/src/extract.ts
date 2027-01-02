@@ -160,7 +160,8 @@ export function links(text: string): string[] {
   return found;
 }
 
-const listMarker = String.raw`(?:[-*+]|\d{1,9}[.)])(?:\s{1,4}|$)`;
+const listDigits = String.raw`\d{1,9}`;
+const listMarker = String.raw`(?:[-*+]|${listDigits}[.)])(?:\s{1,4}|$)`;
 const listPrefix = new RegExp(String.raw`^\s*(?:${listMarker})+`);
 const quoteStart = new RegExp(String.raw`^\s*(?:${listMarker})*>[ \t]?`);
 const indentation = (line: string) => columns(/^\s*/.exec(line)![0]);
@@ -231,7 +232,7 @@ const digit = String.raw`[\d${fractions}]`;
 const month =
   String.raw`(?:Jan(?:uar)?|Jän(?:ner)?|Feb(?:ruar)?|März?|Mrz|Apr(?:il)?|Mai|Juni?|Juli?|Aug(?:ust)?|Sept?(?:ember)?|Okt(?:ober)?|Nov(?:ember)?|Dez(?:ember)?|January|February|Mar(?:ch)?|May|June|July|Oct(?:ober)?|Dec(?:ember)?)(?![\p{L}\p{N}-])`;
 /** The ">" quotes a list in "> 1. Bread" and compares values in "> 1.5 kg", ">= -5" and "> €5". */
-const magnitude = String.raw`(?!\d+[.)]\s)(?:${currencySymbol}\s*${priceSign}?)?\.?${digit}`;
+const magnitude = String.raw`(?!${listDigits}[.)]\s)(?:${currencySymbol}\s*${priceSign}?)?\.?${digit}`;
 const signed = String.raw`(?:${priceSign}|–)\s*${magnitude}`;
 const comparison = String.raw`(?!\s*[-+–]\s)=?\s*(?:${signed}|${magnitude})`;
 const quoteMarker = String.raw`>(?!${comparison})`;
@@ -241,14 +242,14 @@ const monthNumber = String.raw`(?:0?[1-9]|1[0-2])`;
 const dottedMonth = String.raw`\.\s+${monthNumber}\.\s+`;
 const fullDate = String.raw`(?:\d{4}${dottedMonth}${day}|${day}${dottedMonth}\d{4})(?![\p{L}\p{N}])`;
 // In "1. 5. 12. 2026" and "1. 5. Oktober", the third number or the month name makes "1." a list marker.
-const dottedDate = String.raw`(?:${fullDate}|${day}${dottedMonth}(?!\s|\d+\.\s|${month}))`;
+const dottedDate = String.raw`(?:${fullDate}|${day}${dottedMonth}(?!\s|${listDigits}\.\s|${month}))`;
 // "1. 2. [ ]" can be a nested list. Keep the date before a checkbox only with a year or a day above 12.
 const taskDateEnd = String.raw`(?:[-*+]\s+)?$`;
 const taskDate = new RegExp(
   String.raw`(?<!\S)(?!${monthNumber}${dottedMonth}${taskDateEnd})${dottedDate}\.?\s*(?=${taskDateEnd})`,
   "iu",
 );
-const numberMarker = String.raw`(?:(?!${dottedDate})\d+\.(?!\s+${month})|\d+\))(?=\s+\S)`;
+const numberMarker = String.raw`(?:(?!${dottedDate})${listDigits}\.(?!\s+${month})|${listDigits}\))(?=\s+\S)`;
 const marker = new RegExp(
   String.raw`^(?:(?<box>${checkbox})|(?<quote>${quoteMarker})|(?<number>${numberMarker})|[-*+–](?=\s|$)|${unicodeBullet})\s*`,
   "iu",

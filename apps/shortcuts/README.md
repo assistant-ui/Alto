@@ -109,6 +109,8 @@ It cleans each line, so it can also come before **Split text**.
 Like **Meeting tasks**, it accepts a single tab or Unicode space in place of the space in `[ ]`.
 It skips empty bullets (`-`, `*`, `+` or `–`) and checkboxes without a label, such as `- [ ]` and `[x]`.
 A number on its own, like `2.`, stays in the list.
+As in **Get unchecked tasks**, a list number has one to nine digits before `.` or `)`.
+`1234567890) Book` stays intact, as do consecutive lines like `1234567890. Invoice` and `1234567891. Invoice`.
 It keeps `24. 12. Gifts` and `24. 12. - [ ] Gifts` intact. In a numbered list, `1. 5. 12. 2026: dentist`
 becomes `5. 12. 2026: dentist`, and `2. 3. Oktober` becomes `3. Oktober`.
 
