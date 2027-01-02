@@ -33,6 +33,9 @@ export function useAgents(state: State, me: string | undefined, send: Send): Map
   const [sessions, setSessions] = useState(new Map<string, AgentSession>());
   const now = useRef(own);
   now.current = own;
+  useEffect(() => {
+    if (import.meta.env.DEV && me && new URLSearchParams(location.search).get("agents") === "made-up") void import("./agents-made-up").then((m) => m.addMadeUp(state, send));
+  }, [me]);
   const any = Object.keys(own).length > 0;
   useEffect(() => {
     if (!any) return;

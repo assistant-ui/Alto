@@ -6,12 +6,13 @@
 // for a check to read, with `alto` itself for a check to call. A sign-in (liveWorker.oauth) takes
 // the tab to the stub's own /dbcr/<DID>/start, as outside Alto. Alto's connections (alto.connections.fetch and list,
 // alto.github) are the stub's platform.connections, the LiveWorker's too: with none given, none is
-// connected. What the shell gives the Files app (alto.files.all() and the rest) is a small local index.
+// connected. ?agents=made-up gives the person agent sessions (agents.ts). What the shell gives the Files app (alto.files.all() and the rest) is a small local index.
 // Anything else that asks the shell fails as it does outside Alto.
 import { alto, backend, CloudError, LiveWorker, type Connection, type Selection } from "../../packages/sdk/src/index.ts";
 import { controlCall } from "../../packages/protocol/src/shell-calls.ts";
 import { appAnswer } from "../../packages/sdk/src/page/answer.ts";
 import { leaving } from "../../packages/sdk/src/page/leaving.ts";
+import { madeUpSessions } from "./agents.ts";
 import "./files.ts";
 import { installLiveFiles } from "./live-files.ts";
 import { installTheme } from "./theme.ts";
@@ -26,7 +27,11 @@ const stub = {
   alto,
   /** The SDK's ask() tries the stub first. Return undefined to ask the shell. */
   ask: (type: string, data: Record<string, unknown>): Promise<unknown> | undefined =>
-    type === "alto:connections" && (data.op === "fetch" || data.op === "list") ? connection(data) : undefined,
+    type === "alto:connections" && (data.op === "fetch" || data.op === "list")
+      ? connection(data)
+      : madeUpSessions && (type === "alto:agents-list" || type === "alto:agents-watch")
+        ? Promise.resolve({ sessions: madeUpSessions })
+        : undefined,
   /**
    * Set by a check, for answers that come late or never: called once the backend has handled a request, before the page
    * hears. The page waits for what it returns; where it throws, the answer is lost, and a WebSocket closes. `body` is the

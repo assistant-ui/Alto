@@ -1,6 +1,7 @@
 /* The right panel: who is here, by group. */
 .members {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 20px;
   padding: 4px 8px 16px;
 }
@@ -37,15 +38,16 @@
   color: var(--ink-3);
   font-size: 12px;
 }
-/* Under an agent's name: whose it is, and what it hears. */
+/* Under an agent's name: whose it is, and what it hears or waits for, whole. */
 .member.is-agent {
   padding-block: 4px;
 }
 .is-agent > .member-name > small {
   display: block;
-  overflow: hidden;
   line-height: 16px;
-  text-overflow: ellipsis;
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
+  white-space: normal;
 }
 @media (hover: hover) {
   .member:not(:hover) > :last-child:not(.member-name, :focus-within, :has([aria-expanded="true"])) {
