@@ -80,7 +80,7 @@
 .info-head > .ib {
   color: var(--ink-2);
 }
-.info-head > .ib + .like {
+.info-head > .ib ~ .like {
   margin-left: -6px;
 }
 .info-head h3 {

@@ -141,7 +141,7 @@
   padding-right: 34px;
 }
 /* Two buttons at its end, such as a folder's More and New. */
-.sidebar-item:has(> .sidebar-end > :nth-child(2)) > :is(a, button) {
+.sidebar-item:has(> .sidebar-end > button ~ button) > :is(a, button) {
   padding-right: 64px;
 }
 .sidebar-item > :is(a, button) > svg {
