@@ -6,9 +6,9 @@ import { normalizeMinus } from "./minus";
 /** The currency signs, and the letters some have instead, which a space may keep from the number. */
 const SYMBOL = "[$₩€£¥]";
 const LETTERS = String.raw`(?:R\$|CHF|kr\.?|zł|Kč)`;
-export const SPACE = String.raw`[ \u00a0\u202f]`;
+export const SPACES = " \u00a0\u2009\u202f";
 /** A currency before a number, and behind it. */
-export const BEFORE = `(?:${SYMBOL}|${LETTERS}${SPACE}?)`;
+export const BEFORE = `(?:${SYMBOL}|${LETTERS}[${SPACES}]?)`;
 export const BEHIND = `(?:${SYMBOL}|${LETTERS})`;
 
 /** Trim spaces and normalize the minus sign and full-width characters (−１２％ as -12% and ￥（800） as ¥(800)). */
@@ -19,7 +19,7 @@ const SUFFIX = new RegExp(`${BEHIND}$`);
 export const DECIMAL_COMMA = /^\d+,\d+$/;
 export const PLAIN = /^(?:\d{1,3}(?:,\d{3})+(?:\.\d*)?|\d+(?:\.\d*)?|\.\d+)$/;
 /** An amount in the other ways to write one: 1.200,50 and 1 200,50 and 1'200.50. */
-export const GROUPED = /^[1-9]\d{0,2}([.'’ \u00a0\u202f])\d{3}(?:\1\d{3})*(?:([.,])\d+)?$/;
+export const GROUPED = new RegExp(String.raw`^[1-9]\d{0,2}([.'’${SPACES}])\d{3}(?:\1\d{3})*(?:([.,])\d+)?$`);
 
 const codes = Intl.supportedValuesOf("currency").join("|");
 // Q1,100 starts with a label, and in EUR,50 the comma separates a code from a value.

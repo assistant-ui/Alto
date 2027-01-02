@@ -12,7 +12,7 @@
 // arguments), #ERROR! (a formula that can't be read, or that Sheets has a fault with) and #CALC! (more calculation than one run does: MAX_WORK). Each
 // comes with a sentence saying why.
 
-import { BEFORE, BEHIND, DECIMAL_COMMA, GROUPED, narrow, PLAIN, SPACE } from "../../shared/amount";
+import { BEFORE, BEHIND, DECIMAL_COMMA, GROUPED, narrow, PLAIN, SPACES } from "../../shared/amount";
 export { narrow } from "../../shared/amount";
 
 /** The sheet's size: rows 1 to 1000, columns A to Z. */
@@ -305,9 +305,9 @@ function percentage(mantissa: string, exponent = ""): number {
 }
 
 /** What a currency and its number are written with, besides digits. */
-export const MONEY_CHARS = "$₩€£¥RCHFkrzłKč '’\u00a0\u202f";
+export const MONEY_CHARS = `$₩€£¥RCHFkrzłKč'’${SPACES}`;
 
-const NUMBER = new RegExp(String.raw`^([+-]?)(${BEFORE}?)([\d.][\d.,'’ \u00a0\u202f]*)([eE][+-]?\d+)?(%?)${SPACE}?(${BEHIND}?)$`);
+const NUMBER = new RegExp(String.raw`^([+-]?)(${BEFORE}?)([\d.][\d.,'’${SPACES}]*)([eE][+-]?\d+)?(%?)[${SPACES}]?(${BEHIND}?)$`);
 
 /** How a number is spelled: `digits` in plain ones with a decimal point, `before` and `behind` its currency (behind with a space), and whether it has marks of thousands and a comma for the decimals. */
 export type Spelling = { sign: string; before: string; digits: string; power: string; percent: string; behind: string; grouped: boolean; comma: boolean };
