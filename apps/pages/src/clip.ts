@@ -211,7 +211,9 @@ export function mediaIn(text: string): Media | undefined {
 const ruled = (line: string) => /^\s*\|?\s*:?-{1,}:?\s*(\|\s*:?-{1,}:?\s*)*\|?\s*$/.test(line) && line.includes("-") && line.includes("|");
 
 // A Unicode line or paragraph separator belongs to the words, even just after the space following a marker.
-const ROW = /^([^\S\u2028\u2029]*)(?:([-*+])|(\d+)[.)])[^\S\u2028\u2029]+(?:\[([ \txX])\](?:[^\S\u2028\u2029]+|$))?([^\r\n]*)$/;
+const ROW = /^([^\S\u2028\u2029]*)(?:([-*+])|(\d{1,9})[.)])[^\S\u2028\u2029]+(?:\[([ \txX])\](?:[^\S\u2028\u2029]+|$))?([^\r\n]*)$/;
+/** Older exports escaped longer numbers too, after the digits in a paragraph and before them inside a list item. */
+const LONG_NUMBER = /^[^\S\u2028\u2029]*\d{10,}[.)][^\S\u2028\u2029]/;
 const FULL_DATE = /^(?:\d{4}\.\s+\d+\.\s+\d+|\d{1,2}\.\s+\d{1,2}\.\s+\d{4})\b/;
 /**
  * A dotted date would lose its first number as a list item, also with words or a time after it ("2026. 12. 29. 14:00").
@@ -270,9 +272,10 @@ function bulletText(text: string, direction: "read" | "write"): string {
   return direction === "read" ? words : text.replace(/^[ \t]*/, "$&\\");
 }
 /** Lines inside a list's item that get a backslash, so that a blank line or a nested list can still end it. */
-const endsItem = (line: string) =>
+const endsItem = (line: string, escaped = false) =>
   !line.trim() ||
   ROW.test(line) ||
+  (escaped && LONG_NUMBER.test(line)) ||
   DIVIDER.test(line) ||
   FENCE.test(line) ||
   /^\s*\$\$/.test(line) ||
@@ -280,7 +283,7 @@ const endsItem = (line: string) =>
 /** A backslash before a star, a backtick or a "~" already belongs to inline Markdown. */
 function escapeItemLine(line: string) {
   const marker = line.replace(/^\\(?![*`~])/, "");
-  return endsItem(marker) ? "\\" + line : line;
+  return endsItem(marker, marker !== line) ? "\\" + line : line;
 }
 
 /** Lines as one block, or as several where one can't hold them all: `rest` is what the others are. */
@@ -320,7 +323,7 @@ function startsBlock(line: string): boolean {
 function paragraph(line: string, direction: "read" | "write"): string {
   const words = line.replace(/^(\s*\d*)\\(?=[.)#>+_!$|:-])/, "$1");
   if (direction === "read" && words === line) return line;
-  const marker = startsBlock(words) || ruled(words) || (words !== line && (ROW.test(words) || EQUATIONS.test(words)));
+  const marker = startsBlock(words) || ruled(words) || (words !== line && (ROW.test(words) || LONG_NUMBER.test(words) || EQUATIONS.test(words)));
   if (!marker) return line;
   return direction === "read" ? words : line.replace(/^(\s*\d*)/, "$1\\");
 }
@@ -491,7 +494,7 @@ function read(text: string, inLines: boolean, sources: Map<string, string>): Loo
         const next = raw.startsWith(row[1]! + "\t") ? prefix + raw.slice(row[1]!.length + 1) : raw.startsWith(prefix) ? raw : raw.replace(/^[ \t]+/, spaces);
         if (!next.startsWith(prefix) || leavesItem(j, next)) break;
         const more = next.slice(prefix.length).replace(new RegExp(`^ {0,${gap - 1}}`), "");
-        words.push(more.startsWith("\\") && endsItem(more.slice(1)) ? more.slice(1) : more);
+        words.push(more.startsWith("\\") && endsItem(more.slice(1), true) ? more.slice(1) : more);
       }
       // A repeated or consecutive marker beside another numbered item disambiguates "2. 10. Draft".
       if (dated(row)) {

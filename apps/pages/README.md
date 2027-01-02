@@ -144,6 +144,9 @@ block's words are inline Markdown (`shared/doc.ts` says how).
   counts on. A list typed in Pages starts at 1, also when it is begun with
   `5. `. Markdown copies and downloads put a blank line before a list that
   starts at another number than 1 under a row, so other readers keep them apart.
+  On Markdown import or multiline plain-text paste, a numbered list marker
+  takes one to nine digits before `.` or `)`, counting leading zeros.
+  A line like `1234567890. Account` stays text, even inside a list item.
 - **Markdown code blocks.** On import or multiline plain-text paste, three or
   more backticks or tildes (`~~~`) at the start of a line can open a code block
   only if the rest of that line contains none of the same. Four or more tildes
