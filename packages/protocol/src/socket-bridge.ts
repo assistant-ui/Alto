@@ -38,8 +38,9 @@ const MOST_HEADERS = 16 * 1024;
 /**
  * What all the sockets of this host hold at once, in bytes: events, frames that wait, and what pages haven't taken. One app's
  * page and its file write all of it, and every other app's files are on the same host. A page that finds no room waits its
- * turn; nobody who is being served is ended for it. At most one event (MOST_EVENT) goes over each limit, where waiting frames
- * alone fill it, and beside it each socket has one piece of an event that is no larger.
+ * turn; one that is being served is ended only where what others haven't taken fills the limit and an event more. At most one
+ * event (MOST_EVENT) goes over each limit, where waiting frames and what pages haven't taken fill it alone, and beside it each
+ * socket has one piece of an event that is no larger.
  */
 const MOST_HELD = 256 * 1024 * 1024;
 const MOST_OF_APP = 64 * 1024 * 1024;
@@ -72,9 +73,10 @@ function budget(limit: number) {
   return {
     held: 0,
     frames: 0,
+    unsent: 0,
     sockets: 0,
-    // Frames wait for their page's attach. Where they alone fill the budget, one event has room all the same, or none would ever go.
-    room() { return this.held + MOST_EVENT <= limit || (this.held === this.frames && this.held <= limit); },
+    // Where no event is held, and only waiting frames and what pages haven't taken fill the budget, one has room all the same.
+    room() { return this.held + MOST_EVENT <= limit || (this.held === this.frames + this.unsent && this.held <= limit); },
     fits(more: number) { return this.frames + more <= limit && this.held + more <= limit + MOST_EVENT; },
   };
 }
@@ -112,8 +114,8 @@ function share({ app, file }: Counted) {
     const more = bytes - kinds[kind];
     if (more > 0 && kind === "frames" && (!host.fits(more) || !owner.fits(more))) return false;
     kinds[kind] = bytes;
-    host.frames += more;
-    owner.frames += more;
+    host[kind] += more;
+    owner[kind] += more;
     add(more);
     return true;
   };
@@ -309,6 +311,11 @@ export function bridgeSocket(socket: PageSocket, dial: Request, token: string | 
   let own: Record<string, string> = {};
   let lease: string | undefined;
   let waiting = 0;
+  /** Answers to the page's frames that wait for the end of the event that is going out, and their bytes. */
+  const answers: string[] = [];
+  let owed = 0;
+  /** Counts both, as the host holds them: two bytes a letter at most. */
+  const count = () => mine.set("frames", (waiting + owed) * 2);
   /** The page has sent its first frame. */
   let said = false;
   const parts = tries();
@@ -346,7 +353,7 @@ export function bridgeSocket(socket: PageSocket, dial: Request, token: string | 
   let sending: Promise<void> | undefined;
   let pong = false;
   let invalid = false;
-  let answering = false;
+  let watching = false;
   /** `bytes`: how long it is, where that is known. */
   const say = (packet: string, bytes = new TextEncoder().encode(packet).length) => {
     if (gone.signal.aborted) return;
@@ -384,6 +391,22 @@ export function bridgeSocket(socket: PageSocket, dial: Request, token: string | 
     }
     gone.signal.throwIfAborted();
     if (began !== undefined) moves();
+  };
+  /** Counts what the page hasn't taken until it has, without holding up what it sends. */
+  const watch = () => {
+    if (watching || !socket.bufferedAmount) return;
+    watching = true;
+    void drain(0).then(() => {
+      watching = false;
+      mine.set("unsent", socket.bufferedAmount);
+      watch();
+    }, () => {});
+  };
+  const answer = () => {
+    for (const text of answers.splice(0)) say(text);
+    owed = 0;
+    count();
+    watch();
   };
   const packet = async (size: number | undefined, sizes: boolean) => {
     if (size === undefined) return say("{}");
@@ -443,6 +466,7 @@ export function bridgeSocket(socket: PageSocket, dial: Request, token: string | 
         sending = undefined;
         if (pong) say("{}");
         pong = false;
+        if (answers.length) answer();
         await drain(socket.sendPart && mine.parts.length > 1 ? 0 : AHEAD);
         mine.set("unsent", socket.bufferedAmount);
         mine.release();
@@ -475,10 +499,14 @@ export function bridgeSocket(socket: PageSocket, dial: Request, token: string | 
         syn = undefined;
       }
       if (typeof syn === "object" && syn !== null) {
-        while (sending) await sending;
-        say(JSON.stringify({ syn }));
-        await drain(0);
-        mine.set("unsent", 0);
+        // Nothing goes between an event's pieces. What the page sends goes on to the file meanwhile, and isn't lost if it leaves.
+        answers.push(JSON.stringify({ syn }));
+        if (!sending) {
+          answer();
+          // A page that takes little must not have answers pile up without end: its next frame waits. AHEAD of it is the stream's.
+          return drain(2 * AHEAD);
+        }
+        if ((owed += answers.at(-1)!.length) > WAITING || !count()) close(1013, "try again");
         return;
       }
       if (res.ok) return;
@@ -500,15 +528,9 @@ export function bridgeSocket(socket: PageSocket, dial: Request, token: string | 
       if (data === "{}") {
         if (!said) return refuseProbe(say, close);
         if (sending) pong = true;
-        else if (!answering) {
+        else if (!watching) {
           say("{}");
-          if (socket.bufferedAmount) {
-            answering = true;
-            void drain(0).then(() => {
-              answering = false;
-              mine.set("unsent", 0);
-            }, () => {});
-          }
+          watch();
         }
         return;
       }
@@ -529,8 +551,7 @@ export function bridgeSocket(socket: PageSocket, dial: Request, token: string | 
       }
       const size = (data as string).length;
       if ((waiting += size) > WAITING) return close(1009, "too much at once");
-      // As the host holds it: two bytes a letter at most.
-      if (!mine.set("frames", waiting * 2)) return close(1013, "try again");
+      if (!count()) return close(1013, "try again");
       // One after another, as the page sent them.
       work = work
         .then(async () => {
@@ -541,7 +562,10 @@ export function bridgeSocket(socket: PageSocket, dial: Request, token: string | 
           await (lease === undefined ? attach(rest) : change(rest));
         })
         .catch(() => close(1011, "cut"))
-        .finally(() => void mine.set("frames", (waiting -= size) * 2));
+        .finally(() => {
+          waiting -= size;
+          count();
+        });
     },
     closed() {
       stop();
