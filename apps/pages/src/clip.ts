@@ -659,7 +659,10 @@ function inlineHtml(b: Loose): string {
     .join("");
 }
 
-/** Blocks as HTML: rows of a list in their `ul` or `ol`, one inside another where set in. */
+/**
+ * Blocks as HTML: rows of a list in their `ul` or `ol`, one inside another where set in. `dir="auto"` is where the
+ * editor has it, so words written right to left read in the same order.
+ */
 export function toHtml(blocks: Loose[]): string {
   let out = "";
   /** One list per level, each with its last item open for nested lists. */
@@ -680,10 +683,12 @@ export function toHtml(blocks: Loose[]): string {
         // A selection can start nested or skip a level. Its missing parents need no bullet or number.
         while (open.length < indent) {
           open.push("ul");
-          out += '<ul><li style="list-style:none">';
+          out += `<ul${open.length > 1 ? "" : ' dir="auto"'}><li style="list-style:none">`;
         }
+        // A list inside another takes its direction, as on the page.
+        const dir = open.length ? "" : ' dir="auto"';
         open.push(tag);
-        out += rows[i] && rows[i].n !== 1 ? `<ol start="${rows[i].n}">` : `<${tag}>`;
+        out += rows[i] && rows[i].n !== 1 ? `<ol start="${rows[i].n}"${dir}>` : `<${tag}${dir}>`;
       }
       out += `<li>${b.kind === "todo" ? `<input type="checkbox"${b.checked ? " checked" : ""} disabled> ` : ""}${inlineHtml(b)}`;
       continue;
@@ -694,10 +699,10 @@ export function toHtml(blocks: Loose[]): string {
     else if (b.kind === "sandbox") out += filesOf(b.text).map((f, _, all) => `${all.length > 1 ? `<p><code>${safe(f.path)}</code></p>` : ""}<pre><code>${safe(f.text)}</code></pre>`).join("");
     else if (b.kind === "grid") out += gridIn(b.text).flat().map((c) => `<p>${safe(c.name)}</p><pre><code>${safe(c.html)}</code></pre>`).join("");
     else if (b.kind === "media") out += `<p>${safe(mediaIn(b.text)?.name ?? "")}</p>`;
-    else if (CODES.includes(b.kind) || b.kind === "app" || b.kind === "example") out += `<pre><code>${safe(b.text)}</code></pre>`;
-    else if (b.kind === "quote") out += `<blockquote>${inlineHtml(b)}</blockquote>`;
-    else if (b.kind === "callout") out += `<aside${b.color || b.ink ? ` style="${[b.color && `background-color:${HUES[b.color][1]}`, b.ink && `color:${HUES[b.ink][0]}`].filter(Boolean).join(";")}"` : ""}>${inlineHtml(b)}</aside>`;
-    else out += `<${b.kind === "text" ? "p" : b.kind}>${inlineHtml(b)}</${b.kind === "text" ? "p" : b.kind}>`;
+    else if (CODES.includes(b.kind) || b.kind === "app" || b.kind === "example") out += `<pre${b.kind === "code" ? ' dir="auto"' : ""}><code>${safe(b.text)}</code></pre>`;
+    else if (b.kind === "quote") out += `<blockquote dir="auto">${inlineHtml(b)}</blockquote>`;
+    else if (b.kind === "callout") out += `<aside dir="auto"${b.color || b.ink ? ` style="${[b.color && `background-color:${HUES[b.color][1]}`, b.ink && `color:${HUES[b.ink][0]}`].filter(Boolean).join(";")}"` : ""}>${inlineHtml(b)}</aside>`;
+    else out += `<${b.kind === "text" ? "p" : b.kind} dir="auto">${inlineHtml(b)}</${b.kind === "text" ? "p" : b.kind}>`;
   }
   shut(0);
   return out;
@@ -737,7 +742,7 @@ export function toDocument(title: string, blocks: Loose[]): string {
   body { max-width: 720px; margin: 48px auto; padding: 0 24px; font: 16px/1.6 system-ui, sans-serif; color: #171717; }
   blockquote { margin: 0; padding-left: 14px; border-left: 2px solid currentColor; }
   pre { padding: 12px 16px; border-radius: 12px; background: #f3f3f3; overflow-x: auto; }
-  li:has(> input) { list-style: none; margin-left: -1.4em; }
+  li:has(> input) { list-style: none; margin-inline-start: -1.4em; }
 </style>
 <h1>${safe(title)}</h1>
 ${toHtml(blocks)}
