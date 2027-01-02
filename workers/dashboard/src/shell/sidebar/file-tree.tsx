@@ -147,6 +147,9 @@ export function FileTree({ files, folders, coming, filtered, sort, changed, open
     setOver(undefined);
   };
 
+  /** The folders that have been open. Only theirs are drawn: a tree has many more that stay folded, and one folded again keeps its rows while they fold away. */
+  const drawn = useRef(new Set<string>()).current;
+  for (const key of open) drawn.add(key);
   const rows = (key: string): ReactNode => {
     const { folders: its = [], files: here = [] } = inside.get(key) ?? {};
     if (key && !its.length && !here.length) return !coming && <SidebarNote>No files inside</SidebarNote>;
@@ -200,7 +203,7 @@ export function FileTree({ files, folders, coming, filtered, sort, changed, open
           </>
         }
       >
-        {rows(key)}
+        {drawn.has(key) && rows(key)}
       </SidebarFolder>
     );
   };
