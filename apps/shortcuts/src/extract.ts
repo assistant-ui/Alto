@@ -543,10 +543,13 @@ const listFraction = String.raw`(?:\d+[/\u2044]\d+|\d*[${fractions}])`;
 const commaGroups = String.raw`\d{1,3}(?:,\d{3})+`;
 // A decimal point on each side rules out “1.234,56” and “1,234.56”. Don't take part of a dotted version or address.
 const listDecimal = String.raw`(?:${commaGroups}|\d*)\.\d+`;
+const decimalOrFraction = String.raw`(?:${listDecimal}|${listFraction})(?![.:/\u2044]?\d)|(?!\d{2})${mixedDigits}`;
 const listPriceDigits = String.raw`(?:${priceDigits}|${commaGroups}(?=\.))`;
 const listComma = new RegExp(
   String.raw`(?<=(?<!\d[.:/]?)(?:${listDate}|${timeRange})),` +
     String.raw`|,(?=(?:${listDate}|${listTime})(?![.:/]?\d))` +
+    // The second comma ends the scale in “1:12,500,0.5”. Three more digits can still group a decimal in “1:12,500,000.50”.
+    String.raw`|(?!,\d{3}(?!\d))(?<=(?<!\d[.:/]?)1:${commaGroups}),(?=${decimalOrFraction})` +
     String.raw`|(?<=(?<!${wordChar}|\d[.:/\u2044])${listDecimal}),(?=${listDecimal}(?![.:/\u2044]?\d))` +
     // In “€1 234,56,2 500 €” the first price already has cents and the second has its own currency.
     String.raw`|(?<=${currencyPrefix}(?!(?<=[₹₨৳]\s*)\d{1,2}(?:,\d\d)+,\d{3}${priceEnd})${listPriceDigits}[.,]\d{1,2}),(?=${listPriceDigits}${priceEnd})` +
@@ -563,7 +566,7 @@ const groupedScale = String.raw`1:(?:\d|[6-9]\d|[1-9]\d\d)(?:,\d{3})+`;
 const amountAfterTime = new RegExp(
   String.raw`(?!,000(?!\d))(?<=(?<!\d[.:/]?)(?:${bareTime}(?:,000)*|${groupedScale})),` +
     String.raw`(?=(?!000)${phones[2]}|${phones[3]}(?!\d)|\d+(?:[.,]\d+)?${exponent}|` +
-    String.raw`(?:${listDecimal}|${listFraction})(?![.:/\u2044]?\d)|(?!\d{2})${mixedDigits}|` +
+    `${decimalOrFraction}|` +
     String.raw`${groupedAfterTime}|${digit}+${numberEnd}${space}?[%‰\p{Sc}](?!\d))`,
   "u",
 );
