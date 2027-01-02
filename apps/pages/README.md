@@ -99,8 +99,10 @@ block's words are inline Markdown (`shared/doc.ts` says how).
   and paragraph separators stay in the text.
   On import or multiline plain-text paste, `- [ ]` on a line by
   itself makes an empty to-do. `- [x]` and `- [X]` make checked ones.
-  A tab between the brackets works like a space. A marker must be followed
-  by whitespace or the end of the line, so `[x]word` and links stay intact.
+  An unchecked box holds one tab or one Unicode space separator, including
+  a nonbreaking space copied from rich text. A line break or a second space
+  leaves the brackets as text. A marker must be followed by whitespace or
+  the end of the line, so `[x]word` and links stay intact.
   If a bullet or numbered item starts with one of these markers,
   Pages escapes the opening bracket (`1. \[x] Draft`) so the item keeps
   its bullet or number on import.

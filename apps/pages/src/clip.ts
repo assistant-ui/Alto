@@ -211,7 +211,7 @@ export function mediaIn(text: string): Media | undefined {
 const ruled = (line: string) => /^\s*\|?\s*:?-{1,}:?\s*(\|\s*:?-{1,}:?\s*)*\|?\s*$/.test(line) && line.includes("-") && line.includes("|");
 
 // A Unicode line or paragraph separator belongs to the words, even just after the space following a marker.
-const ROW = /^([^\S\u2028\u2029]*)(?:([-*+])|(\d{1,9})[.)])[^\S\u2028\u2029]+(?:\[([ \txX])\](?:[^\S\u2028\u2029]+|$))?([^\r\n]*)$/;
+const ROW = /^([^\S\u2028\u2029]*)(?:([-*+])|(\d{1,9})[.)])[^\S\u2028\u2029]+(?:\[([\p{Zs}\txX])\](?:[^\S\u2028\u2029]+|$))?([^\r\n]*)$/u;
 /** Older exports escaped longer numbers too, after the digits in a paragraph and before them inside a list item. */
 const LONG_NUMBER = /^[^\S\u2028\u2029]*\d{10,}[.)][^\S\u2028\u2029]/;
 const FULL_DATE = /^(?:\d{4}\.\s+\d+\.\s+\d+|\d{1,2}\.\s+\d{1,2}\.\s+\d{4})\b/;
@@ -611,7 +611,7 @@ export function toText(blocks: Loose[]): string {
           /\n([^\n]*)/g,
           (_, line: string) => `\n${indent}${b.kind === "number" ? " ".repeat(markers[i]!.length) : "  "}${escapeItemLine(line)}`,
         );
-        if (b.kind !== "todo") text = text.replace(/^([^\S\n]*)(\[[ \txX]\])(?=\s|$)/, "$1\\$2");
+        if (b.kind !== "todo") text = text.replace(/^([^\S\n]*)(\[[\p{Zs}\txX]\])(?=\s|$)/u, "$1\\$2");
         if (b.kind === "bullet") text = bulletText(text, "write");
         if (b.kind === "number") text = text.replace(OPENING_NUMBER, "$1\\.");
       } else if (b.kind === "h1" || b.kind === "h2" || b.kind === "h3") {
