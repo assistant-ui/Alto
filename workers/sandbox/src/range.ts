@@ -137,7 +137,9 @@ export async function primeScripts(head: RangeHead): Promise<void> {
  */
 export async function cachedScript(url: string, e: FileEntry, body?: Uint8Array): Promise<Response | undefined> {
   if (!(await caches.has(SCRIPTS_CACHE))) return undefined;
-  const hit = await (await caches.open(SCRIPTS_CACHE)).match(url);
+  // Not match(): for a script with kept compiled code, Chrome drops that answer when this worker collects garbage while
+  // the page reads it (ERR_ABORTED), and the app never runs. matchAll()'s arrives.
+  const [hit] = await (await caches.open(SCRIPTS_CACHE)).matchAll(url);
   if (!hit || hit.status !== 200 || hit.url !== url) return undefined;
   const type = Object.entries(e.headers).find(([k]) => k.toLowerCase() === "content-type")?.[1];
   if (hit.headers.get("content-type") !== type) return undefined;
