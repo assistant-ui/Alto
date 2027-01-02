@@ -229,8 +229,10 @@ export function daySegments(events: CalendarEvent[], day: DayKey): Segment[] {
     const endsAfter = en > to;
     const top = startsBefore ? 0 : wallMinutes(s);
     let bottom = endsAfter || en === to ? MINUTES_PER_DAY : wallMinutes(en);
-    // Across the autumn change the wall clock can run backwards inside one event: keep it in the day, in order.
-    if (bottom < top) bottom = Math.min(MINUTES_PER_DAY, top + Math.round((en - Math.max(s, from)) / MINUTE));
+    // When the clock goes back, an event can end at the same wall minute or an earlier one.
+    const segmentStart = Math.max(s, from);
+    const repeatedMinute = bottom === top && new Date(segmentStart).getTimezoneOffset() !== new Date(en).getTimezoneOffset();
+    if (bottom < top || repeatedMinute) bottom = Math.min(MINUTES_PER_DAY, top + Math.round((en - segmentStart) / MINUTE));
     out.push({ event: e, day, top, bottom: Math.max(bottom, top), startsBefore, endsAfter });
   }
   return out;
