@@ -1,13 +1,13 @@
 // A session's agent, live: its Claude Code or Codex log as its Agentbase host sent it (the cloud keeps the raw chunks,
 // workers/cloud/agents/sessions/agentbase.ts AgentTrace), folded here with @assistant-ui/trajectory's LogFold, a line at a time, and
 // drawn with its TrajectoryTreeTranscript (trajectory-ui, styled by the shell's Tailwind, src/tailwind.css). The transcript
-// tree is made here as trajectory-tail's host makes it, without its code colored: only the steps the fold changed are
+// tree is made here as trajectory-tail's host makes it, without its code colored: only the steps that changed are
 // made again, so the others keep their nodes. Loaded only on the page of a session that runs on a host (agents.tsx).
 import { useEffect, useRef, useState } from "react";
 import { claudeCodeFold, claudeCodeSessionDocument, codexFold, codexSessionDocument, type LogFold } from "@assistant-ui/trajectory/convert";
 import type { Step } from "@assistant-ui/trajectory";
 import { TrajectoryTreeTranscript } from "@assistant-ui/trajectory/react/tree";
-import { headerOf, stepToTree, totalsOf, treeContext, type StepNode, type TrajectoryNode } from "@assistant-ui/trajectory/tree";
+import { foldKeyOf, headerOf, stepToTree, totalsOf, treeContext, type StepNode, type TrajectoryNode } from "@assistant-ui/trajectory/tree";
 import { useFoot } from "alto-ui/use-foot";
 import { noteLines } from "./agent-said";
 import { readTrace, type TraceRow } from "./session-client";
@@ -16,7 +16,7 @@ import { agentsError, agentsEmpty } from "../../components/looks";
 /** How often the page asks for what the host sent since, while it is shown. */
 const POLL_MS = 1500;
 
-type Log = { fold: LogFold; codex: boolean; session: string; lines: string[]; size: number; first: number; nodes: Map<Step, StepNode>; tree?: TrajectoryNode };
+type Log = { fold: LogFold; codex: boolean; session: string; lines: string[]; size: number; first: number; nodes: WeakMap<Step, { node: StepNode; folded: string }>; tree?: TrajectoryNode };
 const encoder = new TextEncoder();
 const isCodex = (path: string) => path.startsWith("sessions/") && path.includes("/rollout-");
 
@@ -36,7 +36,7 @@ function traceFold() {
         // The session's id is at the end of the log's name: <project>/<session>.jsonl, or Codex's sessions/<day>/rollout-<time>-<session>.jsonl.
         const session = row.path.slice(-".jsonl".length - 36, -".jsonl".length);
         const codex = isCodex(row.path);
-        log = { fold: codex ? codexFold({ path: row.path, session }) : claudeCodeFold({ path: row.path, session, persisted: (name) => wholes.get(name) }), codex, session, lines: [], size: 0, first: row.seq, nodes: new Map() };
+        log = { fold: codex ? codexFold({ path: row.path, session }) : claudeCodeFold({ path: row.path, session, persisted: (name) => wholes.get(name) }), codex, session, lines: [], size: 0, first: row.seq, nodes: new WeakMap() };
         logs.set(row.path, log);
       }
       if (row.offset !== log.size) return false;
@@ -66,21 +66,21 @@ function saidByPerson(step: Step): Step {
   return step;
 }
 
-/** The log's transcript tree now: a step the fold didn't change since keeps its node. */
+/** The log's transcript tree now: a step keeps its node until the fold changes it, or later steps say something else of its calls (a background task's end, a skill's instructions). */
 function treeOf(log: Log): TrajectoryNode | undefined {
   const { fold, nodes } = log;
   const { changed, removed } = fold.takeChanges();
   if (!removed && changed.size === 0 && log.tree) return log.tree;
-  if (removed) nodes.clear();
-  else for (const s of changed) nodes.delete(s);
+  for (const s of changed) nodes.delete(s);
   const doc = log.codex ? codexSessionDocument([fold.trajectory()], log.session) : claudeCodeSessionDocument([fold.trajectory()], log.session, fold.title, fold.cost);
   const entry = doc.trajectories[0];
   if (!entry) return undefined;
   const context = treeContext(doc);
   const children = fold.steps.map((s, i) => {
-    let node = nodes.get(s);
-    if (!node) nodes.set(s, (node = stepToTree(saidByPerson(s), i, entry, context)));
-    return node;
+    const folded = JSON.stringify([context.hidden.get(s), s.actions?.map((a) => foldKeyOf(a, entry, context))]);
+    let made = nodes.get(s);
+    if (made?.folded !== folded) nodes.set(s, (made = { node: stepToTree(saidByPerson(s), i, entry, context), folded }));
+    return made.node;
   });
   return (log.tree = { ...(headerOf(entry) as TrajectoryNode), totals: totalsOf(doc), children });
 }
