@@ -5,7 +5,8 @@ import { lay } from "alto-ui/lay";
 import { behind, onPageAway } from "alto-ui/on-page-away";
 import { ownKept } from "alto-ui/own-kept";
 import { BOX, ownUndo } from "alto-ui/own-undo";
-import { useCallback, useEffect, useRef, useState, type CompositionEvent } from "react";
+import { textareaFocus } from "alto-ui/textarea-focus";
+import { useCallback, useEffect, useRef, useState, type CompositionEvent, type FocusEvent } from "react";
 import type { State, Wrote } from "../backend/src/host";
 import { MAX_CHARS, type Source } from "./local";
 
@@ -69,7 +70,11 @@ export function useDumpSync({
   const box = useRef<HTMLTextAreaElement>(null);
   /** Undo in the box is the page's (alto-ui/own-undo): it takes back this person's words alone. */
   const undo = useRef<ReturnType<typeof ownUndo<HTMLTextAreaElement>>>(undefined);
-  const onFocus = useCallback(() => void (undo.current = ownUndo(box.current!, BOX)), []);
+  const [place] = useState(() => textareaFocus(() => box.current));
+  function onFocus(e: FocusEvent<HTMLTextAreaElement>) {
+    undo.current = ownUndo(box.current!, BOX);
+    place.handlers.onFocus(e);
+  }
   /** How many times a change from the file (another person's, or this one's other window's) changed the box. */
   const heard = useRef(0);
   /**
@@ -93,15 +98,25 @@ export function useDumpSync({
   const fill = useCallback((whose: "heard" | "typed" | "forget", next: string, move = (offset: number) => Math.min(offset, next.length)) => {
     const el = box.current;
     if (el && el.value !== next) {
-      const { selectionStart: start, selectionEnd: end, value } = el;
+      place.restore();
+      const focused = document.activeElement === el;
+      const { value } = el;
+      const [start, end] = focused ? [el.selectionStart, el.selectionEnd] : place.range;
       const [from, to] = [move(start), move(end)];
       el.value = next;
       undo.current?.[whose]();
       // Words picked that changed are picked no more: typing would take out what isn't seen yet.
-      if (document.activeElement === el) el.setSelectionRange(next.slice(from, to) === value.slice(start, end) ? from : to, to);
+      const at = next.slice(from, to) === value.slice(start, end) ? from : to;
+      if (focused) {
+        el.setSelectionRange(at, to);
+        place.track();
+      } else if (undo.current) {
+        place.range = [at, to];
+        place.moved = true;
+      }
     } else if (whose === "forget") undo.current?.forget(); // They may have emptied the box before Clear.
     put(next);
-  }, [put]);
+  }, [put, place]);
 
   /** The file's text, first or as somebody else changed it: what was changed here and isn't saved is laid over it (lay). */
   const hear = useCallback((theirs: string, rev: number | undefined) => {
@@ -229,9 +244,10 @@ export function useDumpSync({
 
   /** What is typed: the box has it already. */
   const change = useCallback((next: string) => {
+    place.track();
     put(next, waits.current);
     changed();
-  }, [put, changed]);
+  }, [put, changed, place]);
 
   /** A finished phrase from the microphone, added to the end of the dump: at once in what is saved, in the box once nothing is composed there. */
   const appendPhrase = useCallback(
@@ -297,5 +313,5 @@ export function useDumpSync({
     if (!pressed.current) rest();
   }, [change, rest]);
 
-  return { box, problem, text, typed, said, latest, heard, fill, change, changed, appendPhrase, save, onFocus, onCompositionStart, onCompositionEnd };
+  return { box, problem, text, typed, said, latest, heard, fill, change, changed, appendPhrase, save, editorFocus: { ...place.handlers, onFocus }, onCompositionStart, onCompositionEnd };
 }

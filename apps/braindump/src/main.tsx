@@ -187,7 +187,7 @@ function Dump({ file, state, commands, outbox, canEdit = true, unkept: stays }: 
             disabled={!state}
             readOnly={!canEdit}
             onChange={(e) => sync.change(e.target.value)}
-            onFocus={sync.onFocus}
+            {...sync.editorFocus}
             onCompositionStart={sync.onCompositionStart}
             onCompositionEnd={sync.onCompositionEnd}
           />
