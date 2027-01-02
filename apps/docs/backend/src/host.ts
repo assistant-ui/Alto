@@ -24,7 +24,7 @@ import { wholeCommands } from "../../../shared/whole-commands";
 
 export type State = Doc;
 export type Commands = {
-  edit(edit: Edit): { blocks: number };
+  edit(edit: Edit): { blocks: number; skipped?: true };
 };
 
 type Sql = (query: string, ...bindings: unknown[]) => Record<string, unknown>[];
@@ -113,9 +113,11 @@ const DocsHost = resource((file: DocsFile) => {
       } catch (e) {
         throw new StatewireReject((e as Error).message, { code: "invalid" });
       }
-      file.doc.write(state, apply(state, edit));
+      const touched = apply(state, edit);
+      const { skipped } = touched;
+      file.doc.write(state, touched);
       file.changed(state, this.caller);
-      return { blocks: state.order.length };
+      return { blocks: state.order.length, ...(skipped && { skipped }) };
     },
   }));
 

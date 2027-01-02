@@ -2,6 +2,7 @@
 // laid over the block as it is now. What each of them wrote stays. Where both changed the same words, both versions
 // stand, one below the other: what becomes of those is decided here alone (layBlocks' `beside`). The file and every page
 // on it run the same edits through this, so they come to the same document.
+import { beforeMove, moveCovered, moveId, sawLastMove, sawMove, type Moved, type SawMove } from "../storage/as-seen";
 import { beganTwice, carried } from "./lay";
 import { hunksOf } from "./line-hunks";
 import { rebase, stretch } from "./rebase";
@@ -12,8 +13,8 @@ export interface Blocks<B extends { id: string }> {
   words(b: B): string | undefined;
   /** `b` with other words. */
   reworded(b: B, words: string): B;
-  /** What a block says in `mine` and in `now`, each changed from `from`, as one block with both. Undefined where both changed the same. */
-  both(from: B, mine: B, now: B): B | undefined;
+  /** What a block says in `mine` and in `now`, each changed from `from`, as one block with both. Undefined where the words need two blocks. `skipped` reports a setting that could not be applied. */
+  both(from: B, mine: B, now: B, skipped?: () => void): B | undefined;
   /** What a block says, as text: "" where it says nothing. */
   says(b: B): string;
   same(a: B, b: B): boolean;
@@ -22,14 +23,82 @@ export interface Blocks<B extends { id: string }> {
   /** The most blocks a document holds. */
   most: number;
 }
-export type BlocksEdit<B> = { put?: B[]; place?: { id: string; after: string | null }[]; remove?: string[]; from?: B[] };
+/** A move names the block's last confirmed move and this page's pending ones. An insert has no move. */
+export type Placement = Partial<SawMove> & { id: string; after: string | null; move?: string };
+/** Undo writes a fresh mark too. Remember which earlier move it restored, so another Undo can follow it. */
+export type MoveStep = { id: string; was: string | null; is: string | null };
+export class MoveHistory {
+  #restored = new Map<string, { mark: string; was: string | null }>();
 
-/** `mine`, changed from `from`, over `now`: each thing besides the words (a kind, a tick) as `mine` has it where it was changed there, else as it is now. */
-export function eitherWay<B extends object>(from: B, mine: B, now: B): B {
+  #at(id: string, mark?: string | null) {
+    const back = this.#restored.get(id);
+    return back && mark === back.mark ? back.was : mark ?? null;
+  }
+
+  step({ id, saw, move }: Placement): MoveStep {
+    return { id, was: this.#at(id, saw), is: move! };
+  }
+
+  back(step: MoveStep, seen: SawMove, after: string | null): Placement | undefined {
+    const mark = seen.saw;
+    // An older host never returns marks.
+    if (mark && this.#at(step.id, mark) !== step.is) return;
+    const move = moveId();
+    this.#restored.set(step.id, { mark: move, was: step.was });
+    [step.was, step.is] = [step.is, step.was];
+    return { id: step.id, after, ...seen, move };
+  }
+}
+
+export type BlocksEdit<B> = { put?: B[]; place?: Placement[]; remove?: string[]; from?: B[] };
+
+export function placements(before: readonly (Moved & { id: string })[], after: readonly { id: string }[], moved: ReadonlySet<string>): Placement[] {
+  const had = new Map(before.map((b) => [b.id, b]));
+  return after.flatMap(({ id }, i) => {
+    if (had.has(id) && !moved.has(id)) return [];
+    return [{ id, after: after[i - 1]?.id ?? null, ...(moved.has(id) && { ...sawMove(had.get(id)), move: moveId() }) }];
+  });
+}
+
+/** An older page or an agent moves without a guard. Give that move an id too. */
+export function readPlacement(input: unknown, id: (value: unknown) => string, blocks?: Record<string, unknown>): Placement {
+  const { id: which, after, saw, earlier, move } = (input ?? {}) as Partial<Placement>;
+  const place: Placement = { id: id(which), after: after == null ? null : id(after) };
+  if (saw !== undefined) place.saw = saw === null ? null : id(saw);
+  if (Array.isArray(earlier)) place.earlier = earlier.map((mark) => (mark === null ? null : id(mark)));
+  if (move !== undefined) place.move = id(move);
+  else if (blocks?.[place.id]) place.move = crypto.randomUUID();
+  return place;
+}
+
+/** Statewire rebuilds this list from the file on each answer. Only moves the draft actually made belong in it. */
+export function foreseeMoves<B extends Moved>(doc: { blocks: Record<string, B> }, edit: BlocksEdit<B>, apply: () => void) {
+  const pending = edit.place?.flatMap(({ id, move }) => {
+    const block = doc.blocks[id];
+    return move && block && move !== block.moved ? [{ id, move, earlier: beforeMove(block) }] : [];
+  });
+  apply();
+  for (const { id, move, earlier } of pending ?? []) {
+    const block = doc.blocks[id];
+    if (block?.moved === move) block.earlier = earlier;
+  }
+}
+
+/** The file settles edits in order. For a field both changed, the first one there stays. Pages lay their pending
+ * edits over that same state until the file answers. Words and table cells have their own merge. */
+export function eitherWay<B extends object>(from: B, mine: B, now: B, skipped?: () => void): B {
   const out = { ...now } as Record<string, unknown>;
   const [was, my] = [from, mine] as Record<string, unknown>[] as [Record<string, unknown>, Record<string, unknown>];
   for (const key of new Set([...Object.keys(was), ...Object.keys(my)])) {
-    if (JSON.stringify(was[key]) === JSON.stringify(my[key])) continue;
+    if (key === "moved" || key === "earlier") continue;
+    const before = JSON.stringify(was[key]);
+    const next = JSON.stringify(my[key]);
+    if (before === next) continue;
+    const there = JSON.stringify(out[key]);
+    if (there !== before) {
+      if (there !== next && key !== "text") skipped?.();
+      continue;
+    }
     if (my[key] === undefined) delete out[key];
     else out[key] = my[key];
   }
@@ -161,10 +230,11 @@ export function overfills<B extends { id: string }>(doc: { blocks: Record<string
 /**
  * Makes the edit's changes to blocks in `doc`, in place, and answers the ids of the blocks it changed or took away, which
  * are more than it names where words were laid together with somebody else's. A block the edit has no `from` for is
- * put or removed as it says.
+ * put or removed as it says. `skipped` tells the sender that a conflicting move or setting stayed as it was.
  */
-export function layBlocks<B extends { id: string }>(doc: { blocks: Record<string, B>; order: string[] }, edit: BlocksEdit<B>, of: Blocks<B>): Set<string> {
-  const touched = new Set<string>();
+export function layBlocks<B extends Moved & { id: string }>(doc: { blocks: Record<string, B>; order: string[] }, edit: BlocksEdit<B>, of: Blocks<B>) {
+  const touched: Set<string> & { skipped?: true } = new Set<string>();
+  const skipped = () => void (touched.skipped = true);
   // The order is made here and set once: a file's state keeps and sends each set of it whole.
   const was = doc.order;
   let order = [...was];
@@ -172,7 +242,15 @@ export function layBlocks<B extends { id: string }>(doc: { blocks: Record<string
   const set = (b: B) => {
     const now = doc.blocks[b.id];
     if (!now) order.push(b.id);
-    if (!now || !of.same(now, b)) doc.blocks[b.id] = b;
+    // Words and settings never transfer a move to a copy, or erase it from the original.
+    if (!now || !of.same(now, b)) {
+      const next = { ...b };
+      if (now?.moved) next.moved = now.moved;
+      else delete next.moved;
+      if (now?.earlier) next.earlier = now.earlier;
+      else delete next.earlier;
+      doc.blocks[b.id] = next;
+    }
     touched.add(b.id);
   };
   const puts = new Map(edit.put?.map((b) => [b.id, b]));
@@ -249,7 +327,7 @@ export function layBlocks<B extends { id: string }>(doc: { blocks: Record<string
     const begun = !!now && !!then && beganTwice(of.says(then), of.words(b) ?? "", of.words(now) ?? "", true);
     // A table that is `b` already may have a letter in one of its cells that is two people's.
     const alike = !!now && of.same(now, b);
-    const both = !now || !then || of.same(now, then) || (alike && of.words(b) !== undefined && !begun) ? b : begun ? undefined : (of.both(then, b, now) ?? (alike ? b : undefined));
+    const both = !now || !then || of.same(now, then) || (alike && of.words(b) !== undefined && !begun) ? b : begun ? undefined : (of.both(then, b, now, skipped) ?? (alike ? b : undefined));
     // Copied before `b` takes its place, a table's rows too: in a file's state `now` and all in it is that place, whatever it holds.
     const beside = now && (JSON.parse(JSON.stringify(now)) as B);
     set(both ?? b);
@@ -268,8 +346,23 @@ export function layBlocks<B extends { id: string }>(doc: { blocks: Record<string
     set({ ...beside, id });
     order.splice(order.indexOf(b.id) + 1, 0, order.pop()!);
   }
-  for (const { id, after } of place) {
-    if (!doc.blocks[id] || id === after || (after !== null && !doc.blocks[after])) continue;
+  for (const placement of place) {
+    const { id, after, saw, move } = placement;
+    const block = doc.blocks[id];
+    if (move && moveCovered(block?.moved, move)) continue;
+    if (!block || id === after || (after !== null && !doc.blocks[after])) {
+      if (saw !== undefined) skipped();
+      continue;
+    }
+    const already = (order[order.indexOf(id) - 1] ?? null) === after;
+    if (!sawLastMove(block, placement)) {
+      if (!already) skipped();
+      continue;
+    }
+    if (move && (saw !== undefined || !already)) {
+      doc.blocks[id] = { ...block, moved: move };
+      touched.add(id);
+    }
     order = order.filter((o) => o !== id);
     order.splice(after === null ? 0 : order.indexOf(after) + 1, 0, id);
   }

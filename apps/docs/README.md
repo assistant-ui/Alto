@@ -14,7 +14,8 @@ code, a table or a divider.
 - **The file** (`backend/`): the document in the LiveWorker's SQLite, a row per block. Every change is an edit that
   names blocks by id (`shared/doc.ts`): `put` whole blocks, `place` them after another, `remove` them. The page
   sends one as the person types, with what each block was before it, and shows it before the file answers: two people's
-  words in one block both stay, and where both changed the same words both versions stand, one below the other, or in a table side by side in their cell. Agents use its MCP tools: `read`, `edit` (the
+  words in one block both stay, and where both changed the same words both versions stand, one below the other, or in a table side by side in their cell.
+  A move names the block’s last confirmed move and any moves still on their way from this page. Where somebody moved it since or changed the same setting, the file keeps the first change it received and makes the rest of the edit. Agents use its MCP tools: `read`, `edit` (the
   same edit), and `wait_for_events` for `changed`, raised once a second at most while people type.
 
 Paste a flat Markdown list into an empty paragraph, with a heading over it (`#`, `##` or `###`) or none. Docs turns the

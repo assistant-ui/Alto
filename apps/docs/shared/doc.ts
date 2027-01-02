@@ -2,8 +2,8 @@
 // file has them. A document is a title and blocks in an order. Every change is an Edit, which names
 // blocks by id: two people's edits to different blocks both stay, and so do their edits to different words of one block.
 // Where both changed the same words, both versions stand, one below the other, or in a table side by side in their cell (alto-ui/lay-blocks).
-import { eitherWay, layBlocks, overfills, type Blocks } from "alto-ui/lay-blocks";
-import { markOf } from "alto-ui/as-seen";
+import { eitherWay, layBlocks, overfills, placements, readPlacement, type Blocks, type Placement } from "alto-ui/lay-blocks";
+import { markOf, type Moved } from "alto-ui/as-seen";
 import { layLine } from "alto-ui/lay";
 import { isOneLine } from "alto-ui/one-line";
 import { rebase } from "alto-ui/rebase";
@@ -13,7 +13,7 @@ export const TYPES = ["paragraph", "h1", "h2", "h3", "check", "bullet", "numbere
 export const MARKS = ["bold", "italic", "underline", "strike", "code"] as const;
 
 /** One block, as Base's DocEditor holds it (DocBlock). */
-export type Block = {
+export type Block = Moved & {
   id: string;
   type: (typeof TYPES)[number];
   /** Its text, plain. A divider and a table have none. */
@@ -37,7 +37,7 @@ export type Edit = {
   /** Blocks that are new or changed, whole. A new one goes last unless `place` names it. */
   put?: Block[];
   /** Where blocks go, one after another: after that block, or first (null). One whose `after` is gone stays where it is. */
-  place?: { id: string; after: string | null }[];
+  place?: Placement[];
   remove?: string[];
   /** The blocks of `put` and `remove` as they were where the change was made. What somebody else changed in one since stays (apply); without it, the change wins whole. */
   from?: Block[];
@@ -92,7 +92,7 @@ export const withIdsOn = (doc: Doc, last: Map<string, Block>): Doc => {
   return blocks === doc.blocks ? doc : { ...doc, blocks };
 };
 /** A block as an agent reads it. */
-export const withoutIds = ({ ids: _, ...b }: Block): Block => b;
+export const withoutIds = ({ moved: _move, earlier: _earlier, ids: _, ...b }: Block): Block => b;
 
 /**
  * An Edit read from what a caller sent, for the document it is about to change: only what a document holds, within
@@ -108,10 +108,7 @@ export function readEdit(input: unknown, doc: Doc): Edit {
     if (titleAfter(doc, edit).length > MAX.title) throw new Error(`Someone else is writing the title too. Together it is over ${MAX.title} characters.`);
   }
   const put = list(e.put, "put").map(block);
-  const place = list(e.place, "place").map((p) => {
-    const { id: which, after } = (typeof p === "object" && p ? p : {}) as { id?: unknown; after?: unknown };
-    return { id: id(which), after: after === null || after === undefined ? null : id(after) };
-  });
+  const place = list(e.place, "place").map((p) => readPlacement(p, id, doc.blocks));
   const remove = list(e.remove, "remove").map(id);
   if (place.length) edit.place = place;
   if (remove.length) edit.remove = remove;
@@ -151,17 +148,16 @@ export const BLOCKS: Blocks<Block> = {
   same,
   max: MAX.text,
   most: MAX.blocks,
-  both(from, mine, now) {
-    const more = eitherWay(from, mine, now);
+  both(from, mine, now, skipped) {
     if (mine.rows || now.rows) {
       if (!from.rows || !mine.rows || !now.rows) return undefined;
       const was = tableIn(from);
       const { rows, ids } = laidTables(was, tableIn(mine, was), tableIn(now, was));
-      return rows.length <= MAX.rows && rows.every((row) => row.length <= MAX.columns && row.every((cell) => cell.length <= MAX.cell)) ? { ...more, rows, ids } : undefined;
+      return rows.length <= MAX.rows && rows.every((row) => row.length <= MAX.columns && row.every((cell) => cell.length <= MAX.cell)) ? { ...now, rows, ids } : undefined;
     }
     if (mine.type !== now.type && (mine.type === "divider" || now.type === "divider")) return undefined;
     const laid = rebase(from.text ?? "", mine.text ?? "", now.text ?? "");
-    return laid.lost || laid.text.length > MAX.text ? undefined : block({ ...more, text: laid.text });
+    return laid.lost || laid.text.length > MAX.text ? undefined : block({ ...eitherWay(from, mine, now, skipped), text: laid.text });
   },
 };
 
@@ -169,14 +165,14 @@ export const BLOCKS: Blocks<Block> = {
 const titleAfter = (doc: Pick<Doc, "title">, { title, titleFrom }: Edit): string => (titleFrom === undefined ? title! : layLine(titleFrom, title!, doc.title).text);
 
 /** Makes the edit in `doc`, in place, and answers the ids of the blocks it changed or took away. A page lays its own over what the file has with this too. */
-export function apply(doc: Doc, edit: Edit): Set<string> {
+export function apply(doc: Doc, edit: Edit) {
   if (edit.title !== undefined) doc.title = titleAfter(doc, edit);
   return layBlocks(doc, edit, BLOCKS);
 }
 
 /**
  * The blocks in both lists that changed place: all but the most that kept their order (a longest run, found from the
- * end). Of two that swapped, the lower one moved, so it goes after the other wherever someone else has put that.
+ * end). A move made with the controls names the block itself, since either one can make the same swap.
  */
 function movedIds(before: Block[], after: Block[]): Set<string> {
   const at = new Map(before.map((b, i) => [b.id, i]));
@@ -204,15 +200,15 @@ function movedIds(before: Block[], after: Block[]): Set<string> {
  * the ones that went. Only those are placed, so someone else's moves of other blocks stay; `from` is what they were, so
  * someone else's words in them do too.
  */
-export function diff(before: Block[], after: Block[]): Edit {
+export function diff(before: Block[], after: Block[], moving?: string): Edit {
   const was = new Map(before.map((b) => [b.id, b]));
   const ids = new Set(after.map((b) => b.id));
-  const moved = movedIds(before, after);
+  const moved = moving ? new Set([moving]) : movedIds(before, after);
   const put = after.filter((b) => was.get(b.id) !== b && JSON.stringify(was.get(b.id)) !== JSON.stringify(b));
   const remove = before.filter((b) => !ids.has(b.id)).map((b) => b.id);
   return {
     put,
-    place: after.flatMap((b, i) => (moved.has(b.id) || !was.has(b.id) ? [{ id: b.id, after: after[i - 1]?.id ?? null }] : [])),
+    place: placements(before, after, moved),
     remove,
     from: [...put.map((b) => b.id), ...remove].flatMap((id) => was.get(id) ?? []),
   };

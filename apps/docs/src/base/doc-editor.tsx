@@ -40,7 +40,7 @@ export interface DocEditorProps {
   /** The blocks at first, when uncontrolled. Default: one empty paragraph. */
   defaultValue?: DocBlock[];
   /** Called with the whole list after any edit. */
-  onChange?: (blocks: DocBlock[]) => void;
+  onChange?: (blocks: DocBlock[], moving?: string) => void;
   /** The page's title. Pass it with onTitleChange to own it yourself. */
   title?: string;
   /** The title at first, when uncontrolled. */
@@ -300,7 +300,8 @@ export function DocEditor({ value, defaultValue = START, onChange, title, defaul
     if (to < 0 || to >= blocks.length) return;
     const next = [...blocks];
     [next[index], next[to]] = [next[to], next[index]];
-    setBlocks(next);
+    if (value && onChange) onChange(next, blocks[index].id);
+    else setBlocks(next);
   };
 
   const slashBlock = slash ? blocks.find((block) => block.id === slash.id) : undefined;

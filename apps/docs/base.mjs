@@ -105,6 +105,8 @@ const ALTO = {
   ],
   "DropdownMenu.tsx": [["/** appOS's Menu,", "/** Alto's Menu,"]],
   "DocEditor.tsx": [
+    ["onChange?: (blocks: DocBlock[]) => void;", "onChange?: (blocks: DocBlock[], moving?: string) => void;"],
+    ["[next[index], next[to]] = [next[to], next[index]];\n    setBlocks(next);", "[next[index], next[to]] = [next[to], next[index]];\n    if (value && onChange) onChange(next, blocks[index].id);\n    else setBlocks(next);"],
     KEYS,
     COMPOSING,
     ["if (event.key === 'Enter') {\n", "if (event.key === 'Enter') {\n        if (commitFirst(event)) return;\n"],

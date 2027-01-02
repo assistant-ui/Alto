@@ -1,14 +1,16 @@
-import { MARKS, type Block, type Doc, type Edit } from "../shared/doc";
+import { BLOCKS, MARKS, withoutIds, type Block, type Doc, type Edit } from "../shared/doc";
+import { sawLastMove, sawMove } from "alto-ui/as-seen";
+import { MoveHistory, type MoveStep } from "alto-ui/lay-blocks";
 import { gapAfter, gapOf } from "alto-ui/gap";
 import { laidTables, sameIds, tableOf, type Table } from "alto-ui/tables";
 
-export type Step = { list: Block[] } | { block: Block; before: string[] } | { table: Block; before: Block } | { was: Block; is: Block; line?: string } | { swapped: [string, string] } | { split: Block; rest: Block };
+export type Step = { list: Block[] } | { block: Block; before: string[] } | { table: Block; before: Block } | { was: Block; is: Block; line?: string } | { move: MoveStep; before: string[] } | { split: Block; rest: Block };
 
 /** What a block is besides its words. */
 const look = (b?: Block) => b && JSON.stringify([b.type, !!b.checked, MARKS.filter((mark) => b.marks?.includes(mark))]);
 
 /** What Undo takes back of an edit made in `blocks`: a delete, a move, a table's row or column added, moved or deleted, a tick, a "/" pick, a change of kind or style, or a block added or split. Typing has its own steps (alto-ui/own-undo). */
-export function stepOf(blocks: Block[], edit: Edit): Step | undefined {
+export function stepOf(blocks: Block[], edit: Edit, moves = new MoveHistory()): Step | undefined {
   const removed = edit.remove?.[0];
   if (removed) {
     const block = blocks.find((b) => b.id === removed);
@@ -17,12 +19,8 @@ export function stepOf(blocks: Block[], edit: Edit): Step | undefined {
   // Redo lists the halves in document order. Someone may have moved the new one before the original.
   const [first, second, more] = edit.put ?? [];
   const [put, line] = second && edit.from?.[0]?.id === second.id ? [second, first] : [first, second];
-  // A move is two neighbors changing places: diff places the one that was first after the other.
   const placed = edit.place?.[0];
-  if (placed?.after && !put) {
-    const i = blocks.findIndex((b) => b.id === placed.id);
-    if (blocks[i + 1]?.id === placed.after) return { swapped: [placed.id, placed.after] };
-  }
+  if (placed?.move && !put) return { move: moves.step(placed), before: blocks.map((b) => b.id) };
   const was = put && blocks.find((b) => b.id === put.id);
   if (put?.rows && was?.rows && !sameIds(put.ids, was.ids)) return { table: put, before: was };
   if (!was) return put && { list: edit.put! };
@@ -33,24 +31,27 @@ export function stepOf(blocks: Block[], edit: Edit): Step | undefined {
   return other ? undefined : { was, is: put, line: line?.id };
 }
 
+/** The file normalizes defaults and supplies table ids. Only changes to what the person added keep it from Undo. */
+const unchanged = (now: Block | undefined, added: Block) => !!now && BLOCKS.same(withoutIds(now), withoutIds(added));
+
 /** Make the inverse against the document as it is now. Someone else's edits stay. `text`: what a split block says again. */
-export function undoEdit(step: Step, { blocks, order }: Doc, text?: string): Edit | undefined {
+export function undoEdit(step: Step, { blocks, order }: Doc, text?: string, moves = new MoveHistory()): Edit | undefined {
   if ("list" in step) {
-    const from = step.list.filter((b) => JSON.stringify(blocks[b.id]) === JSON.stringify(b));
+    const from = step.list.filter((b) => unchanged(blocks[b.id], b));
     if (from.length) return { remove: from.map((b) => b.id), from };
   } else if ("block" in step) {
     const { block, before } = step;
     if (!blocks[block.id]) return { put: [block], place: [{ id: block.id, ...gapOf(before, block.id, order) }] };
-  } else if ("swapped" in step) {
-    // Only while the two still stand as the move left them: one that somebody else moved or took away stays so.
-    const [first, second] = step.swapped;
-    const i = order.indexOf(second);
-    if (i >= 0 && order[i + 1] === first) return { place: [{ id: first, after: order[i - 1] ?? null }] };
+  } else if ("move" in step) {
+    const { move, before } = step;
+    if (!blocks[move.id]) return;
+    const place = moves.back(move, sawMove(blocks[move.id]), gapOf(before, move.id, order).after);
+    if (place) return { place: [place] };
   } else if ("split" in step) {
     // Only while what Enter moved down is as it was: else its words would stand twice.
     const { split, rest } = step;
     const [now, next] = [blocks[split.id], blocks[rest.id]];
-    if (now?.text !== undefined && JSON.stringify(next) === JSON.stringify(rest)) return { put: [{ ...now, text: text ?? now.text }], remove: [rest.id], from: [now, next!] };
+    if (now?.text !== undefined && unchanged(next, rest)) return { put: [{ ...now, text: text ?? now.text }], remove: [rest.id], from: [now, next!] };
   } else if ("is" in step) {
     const { was, is, line } = step;
     const now = blocks[is.id];
@@ -74,12 +75,12 @@ const matches = (now: Block | undefined, was: Block) =>
   look(now) === look(was) && JSON.stringify(now?.rows) === JSON.stringify(was.rows);
 
 /** Whether `edit`, which Undo or Redo made before, still fits: what somebody else has changed, moved or taken away since stays so. */
-export function fits({ put, place = [], from }: Edit, { blocks, order }: Doc): boolean {
+export function fits({ put, place = [], from }: Edit, { blocks }: Doc): boolean {
   if (from?.some((b) => !matches(blocks[b.id], b))) return false;
-  return place.every(({ id, after }) => {
+  return place.every((placement) => {
+    const { id } = placement;
     if (put?.some((b) => b.id === id)) return !blocks[id];
-    const i = order.indexOf(id);
-    return i >= 0 && order[i + 1] === after;
+    return blocks[id] && sawLastMove(blocks[id], placement);
   });
 }
 
@@ -87,5 +88,5 @@ export function fits({ put, place = [], from }: Edit, { blocks, order }: Doc): b
 export function placeRestored(edit: Edit, before: string[], { order }: Doc): Edit {
   // A pasted item can follow another one coming back in the same edit.
   const here = order.concat((edit.place ?? []).map(({ id }) => id));
-  return { ...edit, place: edit.place?.map(({ id, after }) => ({ id, ...gapAfter({ after }, before, here) })) };
+  return { ...edit, place: edit.place?.map(({ after, ...move }) => ({ ...move, ...gapAfter({ after }, before, here) })) };
 }

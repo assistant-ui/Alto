@@ -36,11 +36,13 @@ import { DocOutline, type DocOutlineHeading } from "./base/doc-outline";
 import { DocTopBar } from "./base/doc-top-bar";
 import { caretIn, wordsIn } from "./base/shared/doc-editable";
 import { pasteList } from "./paste-list";
+import { sawMove } from "alto-ui/as-seen";
+import { foreseeMoves, MoveHistory } from "alto-ui/lay-blocks";
 import { fits, placeRestored, stepOf, undoEdit, type Step } from "./undo";
 
 /** This page's edits the file hasn't answered yet, made in the document as the file has it. */
 function optimistic(draft: State, command: Statewire.Command<Commands>, sent: StatewireClient.OptimisticContext) {
-  if (!isFromBefore(sent) && command.method === "edit") apply(draft, command.params[0]);
+  if (!isFromBefore(sent) && command.method === "edit") foreseeMoves(draft, command.params[0], () => apply(draft, command.params[0]));
 }
 
 /** What a document with no blocks shows, so there is a line to type in. It is kept with the first edit. */
@@ -82,11 +84,16 @@ const writtenIn = ({ put = [], title }: Edit): Record<string, string> => ({
 });
 
 function Doc({ worker }: { worker: LiveWorker }) {
-  const kept = useKeepUnsent<Commands>(worker, ({ params: [edit] }, answer) => (answer ? undefined : writtenIn(edit)), joinTyping);
+  const kept = useKeepUnsent<Commands>(worker, ({ params: [edit] }, answer) => (answer ? answer.skipped : writtenIn(edit)), joinTyping);
   const [transport] = useState(() => cloudTransport<State, Commands>(worker));
-  const { state: said, commands, connection } = useStatewire<State | undefined, Commands>({ transport, optimistic, ...kept.keeps });
+  const { state: said, getState, commands, connection } = useStatewire<State | undefined, Commands>({ transport, optimistic, ...kept.keeps });
+  const [moves] = useState(() => new MoveHistory());
   const [tables] = useState(() => new Map<string, Block>());
   const state = said && withIdsOn(said, tables);
+  const current = () => {
+    const now = getState();
+    return now === said ? state : now && withIdsOn(now, tables);
+  };
   const canEdit = useCanWrite(worker);
   const [saving, setSaving] = useState(0);
   const [problem, setProblem] = useState<string>();
@@ -148,16 +155,18 @@ function Doc({ worker }: { worker: LiveWorker }) {
   });
   /** Makes an edit that takes one of this page's back, or does it again, and answers what does the opposite. None: somebody else's change since stays. `to`: where the caret goes. `before`: the order that an edit made here goes back to. */
   const takeBack = useEffectEvent((made: Step | Edit, text?: string, to?: Caret, before: string[] = []): ReturnType<Take> => {
+    const state = current();
     if (!state || !canEdit) return false;
-    const edit = "from" in made ? fits(made, state) && placeRestored(made, before, state) : undoEdit(made as Step, state, text);
+    const blocks = state.order.flatMap((id) => state.blocks[id] ?? []);
+    const edit = "from" in made ? fits(made, state) && placeRestored(made, before, state) : undoEdit(made as Step, state, text, moves);
     if (!edit) return;
     const at = caretNow();
     const gone = at && edit.remove?.includes(at.id) ? at : undefined;
     flushSync(() => send(edit));
-    const now = shown.current!;
+    const now = current()!;
     // A block split again is joined by the same rule as the first time, and a table goes back by its own.
-    const own = stepOf(blocks, edit);
-    const back = (own && ("table" in own || (text !== undefined && !edit.remove?.length)) && own) || diff(now.order.flatMap((id) => now.blocks[id] ?? []), blocks);
+    const own = "move" in made ? { ...made, before: state.order } : stepOf(blocks, edit, moves);
+    const back = (own && ("move" in own || "table" in own || (text !== undefined && !edit.remove?.length)) && own) || diff(now.order.flatMap((id) => now.blocks[id] ?? []), blocks);
     // A divider or a table came or went: what is typed next goes in the line that was it, or in the one after it.
     const [put] = edit.put ?? [];
     if (put && state.blocks[put.id] && (state.blocks[put.id]!.text === undefined) !== (now.blocks[put.id]?.text === undefined)) {
@@ -177,12 +186,13 @@ function Doc({ worker }: { worker: LiveWorker }) {
     return (text) => takeBack(back, text, gone, state.order);
   });
   // A document with nothing in it yet starts with the name its file was given, in New say.
-  const shown = useRef(state);
-  shown.current = state;
   useEffect(() => {
-    const blank = () => !!shown.current && !shown.current.title && !shown.current.order.length;
+    const blank = () => {
+      const doc = getState();
+      return doc && !doc.title && !doc.order.length;
+    };
     if (!blank() || !canEdit) return;
-    void typedName(worker.id).then((name) => name && blank() && send({ title: cut(oneLine(name), MAX.title) })).catch(() => {});
+    void typedName(worker.id).then((name) => name && blank() && send({ title: cut(oneLine(name), MAX.title), titleFrom: "" })).catch(() => {});
     // Only as the page opens: a title taken out later stays out.
   }, [!state]);
   if (!state)
@@ -202,7 +212,7 @@ function Doc({ worker }: { worker: LiveWorker }) {
   function send(raw: Edit, step?: Step) {
     let edit: Edit;
     try {
-      edit = readEdit(raw, state!);
+      edit = readEdit(raw, current() ?? state!);
     } catch (e) {
       setRefused(({ times }) => ({ times: times + 1, block: raw.put?.[0]?.id ?? "" }));
       return setProblem(errorText(e));
@@ -213,7 +223,7 @@ function Doc({ worker }: { worker: LiveWorker }) {
     sending
       .add(commands.edit(edit))
       .then(
-        () => setProblem(undefined),
+        ({ skipped }) => setProblem(skipped ? "Someone changed the same part of the document, so their change stays." : undefined),
         (e: unknown) => {
           words.add(e, writtenIn(edit));
           setProblem(errorText(e));
@@ -259,16 +269,17 @@ function Doc({ worker }: { worker: LiveWorker }) {
     <DocEditor
       key={refused.times}
       value={visible}
-      onChange={(made) => {
+      onChange={(made, moving) => {
         // A table made here has its ids from the start.
         const next = made.map(withIds);
-        const edit = diff(blocks, next);
+        const edit = diff(blocks, next, moving);
+        if (moving && edit.place?.[0]) edit.place[0] = { id: moving, after: edit.place[0].after, move: edit.place[0].move, ...sawMove(current()?.blocks[moving]) };
         // START has the same id for everyone: two who begin an empty document at once write in one block, each from nothing.
         // An empty document's line is on screen and not in the file yet: Undo is told what changed on screen.
-        send({ ...edit, ...(!blocks.length && { from: START }) }, stepOf(visible, diff(visible, next)));
+        send({ ...edit, ...(!blocks.length && { from: START }) }, stepOf(visible, blocks.length ? edit : diff(visible, next), moves));
       }}
       title={state.title}
-      onTitleChange={(title) => send({ title: oneLine(title), titleFrom: state.title })}
+      onTitleChange={(title) => send({ title: oneLine(title), titleFrom: getState()?.title ?? state.title })}
       readOnly={!canEdit}
       header={
         <DocTopBar
