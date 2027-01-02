@@ -1,7 +1,8 @@
 // The panels beside a page of the shell's, as Pages has its own (UnderPanel): an app's start page (StartPane) has
 // the app's own (Info, Updates, Tools and Permissions, as tabs) and New, which share one card, and Explore has an app's info (BesidePage). On a phone the card is
 // a sheet over the page. And the rows a panel is made of (SwitchRow, Choice), which Customize has too.
-import { createContext, useContext, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from "react";
+import { BesidePageContext, roomOf } from "./panel-space";
+import { useContext, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { glassParts, onThemeChanged, panelsFloat } from "../theme";
 import { useKept } from "../../platform/storage/use-kept";
@@ -12,6 +13,8 @@ import { escapes } from "alto-ui/keys";
 import { Strip } from "alto-ui/kit/strip";
 import { barFocus, choicePill, flatBar, switchToggle } from "../../components/looks";
 
+export { BesidePageContext, CustomizeSlot, TellPanePanels, roomOf, type PanePanels } from "./panel-space";
+
 /** How wide a panel is at first, so an app's tabs fit, and the least and the most a drag of its edge makes it. */
 const PANEL_WIDTH = 336;
 const PANEL_LIMITS = [200, 480] as const;
@@ -20,9 +23,6 @@ const PAGE_LEAST = 320;
 
 /** A start page's own (StartPane). */
 export type PanelId = "info" | "updates" | "tools" | "permissions" | "new";
-
-/** The room a panel takes from the page beside it: a card has 8px on both its sides. */
-export const roomOf = (width: number, floats: boolean) => width + (floats ? 16 : 0);
 
 /**
  * Which of a start page's panels is open, one at a time in one card, and how wide the card is: as wide as it was left, on
@@ -207,22 +207,6 @@ export function Choice<T extends string>({ label, value, options, onChange }: { 
   );
 }
 
-/** What the shell knows of the panels of the pane in front, where that is a page of its own (isPagePane): the room the open one takes, and whether it is a sheet. `frame`: the page is an app's own, which has none. */
-export interface PanePanels {
-  taken: number;
-  sheet: boolean;
-  frame?: boolean;
-}
-/** That page says it here as it changes, so the assistant's button in the corner keeps clear of them. */
-export const TellPanePanels = createContext<(now: PanePanels) => void>(() => {});
-
-/**
- * The place beside the shell's own page in front, for a panel of that page's (BesidePage): over the window from Alto's sidebar to
- * the assistant's panel, and what tells the shell how much room the panel takes there. Undefined for a page
- * that isn't in front: a tab's picture, or under all tabs.
- */
-export const BesidePageContext = createContext<{ place: HTMLElement; tell: (now: PanePanels) => void } | undefined>(undefined);
-
 const BESIDE_WIDTH = 360;
 const BESIDE_LIMITS = [280, 560] as const;
 
@@ -288,6 +272,3 @@ export function BesidePage({ name, title, label, open, onClose, onOpen, children
     place,
   );
 }
-
-/** Where Customize has what is of the page in front, for a page that draws that itself (a new tab's); undefined while Customize isn't open. */
-export const CustomizeSlot = createContext<HTMLElement | null>(null);

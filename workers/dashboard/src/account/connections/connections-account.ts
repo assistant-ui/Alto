@@ -27,7 +27,7 @@ export type {
   ConnectionsSummary as CloudConnections,
 } from "../../../../cloud/integrations/connections/connections";
 import type { ConnectionPolicy, CustomSummary as CustomConnection, ProviderSummary as CloudProvider, ConnectionsSummary as CloudConnections } from "../../../../cloud/integrations/connections/connections";
-import { promptQueue } from "../../runtime/permissions/prompt-queue";
+import { connections as prompts } from "../../runtime/permissions/app-questions";
 import { answerAddPrompt } from "../../shell/shell-actions";
 import { standing } from "../../runtime/capabilities/ai-account";
 import { SIGN_IN_ENDED } from "../../../../../packages/protocol/src/live-workers";
@@ -171,7 +171,6 @@ export interface ConnectionPrompt {
   answer: (added: { id: string } | undefined | null) => void;
 }
 
-const prompts = promptQueue<ConnectionPrompt>();
 export const currentConnectionPrompt = prompts.current;
 export const onConnectionPrompts = prompts.on;
 

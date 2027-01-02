@@ -2,6 +2,7 @@
 import { reads } from "../../scripts/build/reads.ts";
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { defineConfig, normalizePath, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
@@ -45,7 +46,14 @@ const keepComponentNames: Plugin = {
   },
 };
 
-/** What the page of an app by itself starts with. */
+/** What Home and a file link add to the window. The standalone app uses its own finder. */
+const home = ["pages/dashboard.tsx"];
+const file = ["pages/path-open.tsx", "pages/share-open.tsx", "pages/file-open.tsx", "pages/live-worker-open.tsx"];
+const fromRoute = (sources: string[]) => startsWith(...sources.map((name) => path.join(import.meta.dirname, "src", name)));
+const inHome = fromRoute(home);
+const inFile = fromRoute(file);
+const inFinder = fromRoute(["mini/find.ts"]);
+const inWindow = startsWith(path.join(import.meta.dirname, "index.html"));
 const inMini = startsWith(path.join(import.meta.dirname, "app/index.html"));
 /**
  * What it loads on demand, soon after its start or at a first ask: files of their own too, each with what it needs besides. In the window's
@@ -56,9 +64,13 @@ const askedInMini = Object.entries({ blanks: "files/livefile/drop-blank", lists:
 // A function, so each start of the server makes its own plugins. Vite restarts it when a file this config imports changes
 // (the explore page's guides, say), and Node keeps every version of the config it has loaded: plugins in it would keep the old
 // server and all its modules with them.
-export default defineConfig(() => ({
+export default defineConfig(({ command }) => ({
   // index.html, public/ and dist/ are this folder's; run from the repo root (pnpm dev, pnpm dashboard:build).
   root: import.meta.dirname,
+  // The package's per-icon entry lets glyphs used only by a lazy page stay with that page.
+  resolve: command === "build" ? {
+    alias: [{ find: /^@hugeicons\/core-free-icons$/, replacement: fileURLToPath(new URL("index.barrel.js", import.meta.resolve("@hugeicons/core-free-icons"))) }],
+  } : undefined,
   define: {
     // Shared with the packer and the standalone embeds script, which have no import.meta.env.
     __ALTO_APP_SCREENS__: JSON.stringify(process.env.VITE_APP_SCREENS === "1"),
@@ -90,14 +102,32 @@ export default defineConfig(() => ({
     brotli(),
     // Home waits for these pictures on a return visit. Fetch them alongside the shell, before icon-set runs.
     {
-      name: "alto:preload-color-icons",
+      name: "alto:preload-shell",
       apply: "build",
-      transformIndexHtml(_, { path: page, bundle }) {
+      transformIndexHtml(html, { path: page, bundle }) {
         if (page !== "/index.html" || !bundle) return;
-        const source = normalizePath(path.join(import.meta.dirname, "src/components/color-icons.ts"));
-        const icons = Object.values(bundle).find((file) => file.type === "chunk" && file.moduleIds.includes(source));
-        if (!icons) throw new Error("Missing color icons in the shell build");
-        return [{ tag: "link", attrs: { rel: "modulepreload", crossorigin: "", href: `/${icons.fileName}` }, injectTo: "head" }];
+        const chunk = (source: string) => {
+          const id = normalizePath(path.join(import.meta.dirname, "src", source));
+          const part = Object.values(bundle).find((file) => file.type === "chunk" && file.moduleIds.includes(id));
+          if (!part) throw new Error(`Missing ${source} in the shell build`);
+          return part.fileName;
+        };
+        // Keep both lists for warming the other route and for the service worker's offline cache.
+        const scripts = (...sources: string[]) => {
+          const files = new Set(sources.map(chunk));
+          for (const name of files) {
+            const file = bundle[name];
+            if (file?.type === "chunk") for (const dep of file.imports) if (bundle[dep]) files.add(dep);
+          }
+          return [...files].filter((name) => !html.includes(`"/${name}"`)).map((name) => `/${name}`);
+        };
+        const routes = { home: scripts(...home), file: scripts(...file, "files/app-scope.ts", "runtime/live-workers/saved-client.ts") };
+        return [
+          { tag: "link", attrs: { rel: "modulepreload", crossorigin: "", href: `/${chunk("components/color-icons.ts")}` }, injectTo: "head" },
+          // The Worker keeps these tags and their Link headers only on Home.
+          ...routes.home.map((href) => ({ tag: "link", attrs: { "data-home": "", rel: "modulepreload", crossorigin: "", fetchpriority: "high", href }, injectTo: "head-prepend" as const })),
+          ...Object.entries(routes).map(([key, paths]) => ({ tag: "meta", attrs: { name: `alto-${key}-scripts`, content: paths.join(" ") }, injectTo: "head-prepend" as const })),
+        ];
       },
     },
     firstHome(),
@@ -156,12 +186,24 @@ export default defineConfig(() => ({
         intro: "(globalThis.__zod_globalConfig ??= {}).jitless = true;",
         codeSplitting: {
           groups: [
-            // What an app by itself starts with too is a file of its own, which both pages have from the other's visit.
-            { name: (id, graph) => (!/dashboard[\\/]src[\\/]mini[\\/](?!apps\.ts)/.test(id) && inMini(id, (of) => graph.getModuleInfo(of)) ? "core" : null), debugName: "core", tags: ["$initial"], priority: 4 },
+            // Both entries include the code that launches a frame, so even an immediate press can start one.
+            { name: (id, graph) => inMini(id, (of) => graph.getModuleInfo(of)) && inWindow(id, (of) => graph.getModuleInfo(of)) ? "core" : null, debugName: "core", tags: ["$initial"], priority: 5 },
+            { name: (id, graph) => inMini(id, (of) => graph.getModuleInfo(of)) ? "mini" : null, debugName: "mini", tags: ["$initial"], priority: 4 },
             { name: (id, graph) => askedInMini.find((part) => part.has(id, (of) => graph.getModuleInfo(of)))?.name ?? null, debugName: "asked", tags: ["$initial"], priority: 3 },
             { name: "libs", test: /node_modules[\\/](?!.*@hugeicons[\\/]core)/, tags: ["$initial"], priority: 2 },
             { name: "icons", test: /@hugeicons[\\/]core|dashboard[\\/]src[\\/]components[\\/]icon\.tsx$|ui[\\/]src[\\/]kit[\\/]icons\.tsx$/, tags: ["$initial"], priority: 1 },
             { name: "shell", tags: ["$initial"] },
+            {
+              // Bundle each route without pulling its shared dependencies out of the initial groups.
+              debugName: "route",
+              includeDependenciesRecursively: false,
+              name(id, graph) {
+                const info = (source: string) => graph.getModuleInfo(source);
+                if (inWindow(id, info) || inMini(id, info) || inFinder(id, info) || askedInMini.some((part) => part.has(id, info))) return null;
+                if (inFile(id, info)) return inHome(id, info) ? "route-shared" : "file-open";
+                return inHome(id, info) ? "home" : null;
+              },
+            },
           ],
         },
       },

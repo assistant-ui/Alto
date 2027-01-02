@@ -3,7 +3,7 @@
 import { asker, askKey, saveKey, type KeyAsked, type KeyThen } from "../../account/key-ask";
 import { loadRoles, onRolesChanged } from "../../account/roles-account";
 import { loadCloudAi, onCloudAiChanged } from "../../runtime/capabilities/ai-account";
-import { promptQueue } from "../../runtime/permissions/prompt-queue";
+import { keyQuestions as questions } from "../../runtime/permissions/app-questions";
 
 /** The key, as Settings names it too, and what it is for. */
 export const AI_KEY: { label: string; then: KeyThen } = { label: "Anthropic API key", then: { kind: "ai", field: "anthropicKey" } };
@@ -19,7 +19,6 @@ export interface KeyQuestion {
   /** Whether a key was saved. */
   answer: (saved?: true) => void;
 }
-const questions = promptQueue<KeyQuestion>();
 export const currentKeyQuestion = questions.current;
 export const onKeyQuestions = questions.on;
 export const answerKeyQuestion = questions.answer;

@@ -1,12 +1,24 @@
+import { useState, type ComponentType } from "react";
 import { Link } from "react-router";
 import { closeTab } from "./tabs";
 import { NEW_TAB_ID, isStartId } from "./tab-ids";
 import { ErrorBoundary, GONE, IfGone, errorText } from "../../components/error-boundary";
-import { StartPane } from "../../apps/start/start-pane";
-import { NewTabPane } from "./new-tab-pane";
+import { download, useDownload, type Download } from "../../../explore/reader-load";
 import { ghostButton } from "../../components/button";
 import { appMessage, activeLook, appPane } from "../../components/looks";
-import { type PaneProps, AppPane } from "./app-pane";
+import { AppPane, type PaneProps } from "./app-pane";
+
+// Read a warm pane on the first render. A new Suspense boundary can delay it even after the import resolves.
+function pane(load: () => Promise<ComponentType<PaneProps>>) {
+  let code: Download<ComponentType<PaneProps>> | undefined;
+  return () => {
+    if (!code || (code.result && "error" in code.result)) code = download(load());
+    return code;
+  };
+}
+
+const loadStartPane = pane(() => import("../../apps/start/start-pane").then((m) => m.StartPane));
+const loadNewTabPane = pane(() => import("./new-tab-pane").then((m) => m.NewTabPane));
 
 /** One tab's pane; one that fails to render says so in its place, and the rest of the shell runs on. */
 export function TabPane(props: PaneProps) {
@@ -33,12 +45,9 @@ export function TabPane(props: PaneProps) {
   );
 }
 
-function Pane({ id, active, side, behind, reopens }: PaneProps) {
-  return id === NEW_TAB_ID ? (
-    <NewTabPane active={active} side={side} />
-  ) : isStartId(id) ? (
-    <StartPane id={id} active={active} side={side} />
-  ) : (
-    <AppPane id={id} active={active} side={side} behind={behind} reopens={reopens} />
-  );
+function Pane(props: PaneProps) {
+  const [code] = useState(() => props.id === NEW_TAB_ID ? loadNewTabPane() : isStartId(props.id) ? loadStartPane() : undefined);
+  const Ready = useDownload(code);
+  if (!code) return <AppPane {...props} />;
+  return Ready ? <Ready {...props} /> : null;
 }

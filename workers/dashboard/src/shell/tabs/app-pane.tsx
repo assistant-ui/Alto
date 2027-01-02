@@ -1,3 +1,4 @@
+import { firstPicture } from "../route-scripts";
 import { shownExtension } from "alto-ui/file-kinds";
 import { setFileAddress } from "./navigation/addresses";
 import { fileAppErrorReport, fileShellError, noLongerOpens, reportOpenRefusal } from "../../platform/telemetry/error-filing";
@@ -637,6 +638,7 @@ export function AppPane({ id, active, side, behind, reopens }: PaneProps) {
   const opensAs = app?.bundleId;
   useEffect(() => {
     if (!routed) return;
+    if (loaded || error || app === null || covered) firstPicture("file");
     if (error || app === null) refused(id);
     else if (covered) refused(id, asks);
     else if (loaded && opensAs) tellShown(id, { did: opensAs, ready: readyAt.current, stages: stages.current });

@@ -54,6 +54,7 @@ import { CLOUD } from "../../../../packages/protocol/src/live-workers";
 import type { LiveFile } from "../files/livefile/records";
 import { removeAppsConfirm } from "../files/livefile/remove";
 import { removeApps, takeRemoveFailure, useRemovals } from "../apps/records/remove-app";
+import { firstPicture } from "../shell/route-scripts";
 import { showHome } from "../shell/home/first-picture";
 import { homeNow, readHome, watchHome } from "../shell/home/home-here";
 import { useHomeView } from "../shell/home/home-view";
@@ -613,7 +614,9 @@ export function Dashboard() {
   /** The apps here are still being read. The page's skeleton stands for it (SkeletonReveal), and nothing says the page is empty meanwhile. */
   const waiting = (!apps || !begun || reloading) && !error;
   useEffect(() => {
-    if (!waiting) showHome();
+    if (waiting) return;
+    showHome();
+    firstPicture("home");
   }, [waiting]);
   // A pull from Home's top loads it again in place, the whole of it: its apps and files, every host's, and with them
   // its widgets, which go while it waits. The skeleton stays long enough to be seen (SkeletonReveal shows it after

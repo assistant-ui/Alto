@@ -1,3 +1,4 @@
+import { filePressed } from "../route-scripts";
 import { useSyncExternalStore } from "react";
 import { isBuiltinId } from "./tab-ids";
 import { activeAppId } from "./navigation/addresses";
@@ -10,6 +11,7 @@ let openStart: number | undefined;
 
 /** Call when the user asks to open an app; the open is timed from here. */
 export function markOpenStart(startTime = performance.now()) {
+  filePressed();
   openStart = startTime;
   performance.mark("alto:open-start", { startTime });
 }
@@ -196,6 +198,7 @@ const pressed = new Map<string, Promise<string | undefined>>();
  * makes one): that file's frame starts loading.
  */
 export function press(key: string, find: () => Promise<string | undefined>) {
+  filePressed();
   const id = find().catch(() => undefined);
   pressed.set(key, id);
   void id.then((f) => f && preload(f));

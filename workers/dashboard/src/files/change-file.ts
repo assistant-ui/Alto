@@ -2,10 +2,10 @@
 // delete or share it, as the Files app does.
 import type { FolderLook } from "alto-ui/folder";
 import { CLOUD } from "../../../../packages/protocol/src/live-workers";
+import { waited } from "../platform/browser/stale-chunks";
 import { createAnyFile } from "./picker/picker";
 import { driveChange } from "./listing/cloud-cache";
 import { liveFileForLiveWorker } from "./opening/open-file";
-import { filesChange } from "./library";
 import type { HomeFile } from "./listing/entries";
 import { deleteFolder } from "./trash/delete-folder";
 import { askFolderGone } from "./trash/delete-question";
@@ -17,6 +17,7 @@ import { eraseAppData } from "../runtime/sandbox/erase";
  * Renames, moves, deletes or shares the file. The page asked before a delete already, and says so (deleteGuards).
  */
 export async function changeFile(f: HomeFile, op: "rename" | "move" | "delete" | "share", more: Record<string, unknown> = {}) {
+  const { filesChange } = await waited(import("./library"));
   await filesChange(f.app.bundleId, { op, key: f.key, from: f.title, ...more }, { erase: eraseAppData, share: openShare, open: () => {}, askFork: async () => false, askGone: async () => true, askFolder: async () => undefined }, true);
 }
 

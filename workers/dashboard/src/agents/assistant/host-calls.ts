@@ -13,7 +13,7 @@
 import type { InstalledApp } from "../../apps/records/model";
 import { deviceCode } from "../../account/identity/device-key";
 import { authorLine } from "../../apps/catalog/publisher";
-import { promptQueue } from "../../runtime/permissions/prompt-queue";
+import { startSheets as sheets } from "../../runtime/permissions/app-questions";
 import { shownName } from "../../../../../packages/protocol/src/shown-name";
 import { say } from "../../shell/panels/say";
 import { cantStart, ENDED_AT, isChoice, MESSAGE_MAX, WORDS_ID } from "../../../../cloud/agents/sessions/protocol";
@@ -56,7 +56,6 @@ export interface StartSheet extends Asker {
   start(how: { folder?: string; asksThere?: boolean; waits: () => void; gone: AbortSignal }): Promise<string>;
   answer: (thread: string | null) => void;
 }
-const sheets = promptQueue<StartSheet>();
 export const currentStartSheet = sheets.current;
 export const onStartSheets = sheets.on;
 export const answerStartSheet = sheets.answer;

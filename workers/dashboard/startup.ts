@@ -1,7 +1,10 @@
+import { PAGE_NAMES } from "../../packages/protocol/src/shell-pages.ts";
+
 declare global {
   interface Window {
     altoHome?: { session: Promise<Response>; store?: Promise<boolean>; changes?: BroadcastChannel };
     altoStarted?: boolean;
+    altoFirstRoute?: "home" | "file";
     /** Set where the browser blocks localStorage or sessionStorage: a stand-in, gone with the page, is in its place. */
     altoNoStorage?: true;
   }
@@ -76,6 +79,23 @@ try {
   }
 } catch {}
 ${firstTheme(THEME_KEY)}
+{
+  const [page, name] = location.pathname.toLowerCase().split("/").filter(Boolean);
+  const route = !page || page === "settings" || page === "accounts" ? "home" :
+    name && (["apps", "f", "a"].includes(page) || !${JSON.stringify(PAGE_NAMES)}.includes(page)) ? "file" : undefined;
+  const scripts = route && document.querySelector('meta[name="alto-' + route + '-scripts"]')?.content;
+  if (scripts) window.altoFirstRoute = route;
+  if (scripts && location.pathname !== "/") {
+    for (const href of scripts.split(" ")) {
+      const link = document.createElement("link");
+      link.rel = "modulepreload";
+      link.crossOrigin = "";
+      link.fetchPriority = "high";
+      link.href = href;
+      document.head.append(link);
+    }
+  }
+}
 {
   const changes = typeof BroadcastChannel === "function" ? new BroadcastChannel("alto-account") : undefined;
   if (changes) changes.onmessage = () => {

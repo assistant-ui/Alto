@@ -19,35 +19,20 @@
 // to its authorization endpoint; the host sends it back to /accounts with a
 // code, and finishAddHost() trades it for the token. This shell's client_id is
 // its metadata document (/oauth-client.json, served by the dashboard worker).
+import { waited } from "../../platform/browser/stale-chunks";
 import { limited, takenBack } from "../../platform/cloud/answer-limit";
 import { META, SAVED_HOSTS, committed, req, store } from "../../platform/storage/db";
 import { liveWorkerHosts, onLocalNetwork, registerLiveWorkerHost, setDefaultLiveWorkerHost, type HostFile, type LiveWorkerHost } from "./hosts";
-import {
-  HostError,
-  LiveWorkerHostClient,
-  authorizeUrl,
-  discoverHost,
-  newAuthorization,
-  newDpopKey,
-  parseHostInput,
-  redeemCode,
-  revokeHostToken,
-  tokenHash,
-  type HostAccount,
-  type HostKey,
-  type HostLogin,
-} from "./host-client";
-import { CLOUD, SIGN_IN_ENDED, parseLiveWorkerId } from "../../../../../packages/protocol/src/live-workers";
+import type { HostAccount, HostLogin, LiveWorkerHostClient } from "./host-client";
+import { CLOUD, parseLiveWorkerId } from "../../../../../packages/protocol/src/live-workers";
 import { altoDesktop } from "../../platform/desktop/alto-desktop";
 import { ownJar } from "../../account/sign-in/sign-in";
 
 const PENDING = "alto-host-pending";
 const listeners = new Set<() => void>();
 const unregister = new Map<string, () => void>();
-/** Each saved host's sign-in metadata read at registration, by id. */
-const discovered = new Map<string, Promise<unknown>>();
-/** Each saved host's client, by id. */
-const clients = new Map<string, LiveWorkerHostClient>();
+type RegisteredHost = LiveWorkerHost & Pick<LiveWorkerHostClient, "origin" | "signedOut" | "agentSessions" | "shellCall"> & { discover(): Promise<void> };
+const clients = new Map<string, RegisteredHost>();
 
 export interface SavedHost {
   /** Its name in LiveWorker ids: its URL's host. */
@@ -62,21 +47,6 @@ export interface SavedHost {
   /** Its sign-in metadata said it's on the person's own network (alto_local_network), when last read. */
   localNetwork?: boolean;
 }
-
-/** What proves a request to a saved host: its key here, or Alto Desktop, asked for one proof at a time. */
-function keyOf({ url: host, key }: Pick<SavedHost, "url" | "key">): HostKey {
-  if (key !== "app") return key;
-  return {
-    async prove(method, url, token) {
-      const proof = await altoDesktop()?.hostProof?.({ host, method, url, ...(token && { tokenHash: await tokenHash(token) }) });
-      // As the host itself refuses a sign-in it no longer takes: "signed-out" is the Alto cloud's word, with its own way back.
-      if (!proof) throw new HostError(SIGN_IN_ENDED, `Alto on this computer has no key for ${new URL(host).host} any more. Sign in to it again.`, 401);
-      return proof;
-    },
-  };
-}
-/** A saved host's client. */
-export const hostClient = (h: SavedHost) => new LiveWorkerHostClient({ url: h.url, token: h.token, key: keyOf(h) });
 
 export interface SavedHosts {
   hosts: SavedHost[];
@@ -99,12 +69,16 @@ async function readHosts(s?: IDBObjectStore): Promise<SavedHosts> {
   return { hosts, default: def };
 }
 
+const loadClient = () => waited(import("./saved-client"));
+
 /**
  * Changes the saved hosts, read and written in one transaction: a change at the same time, another tab's too, isn't
  * undone, and nothing is written when they can't be read. `change` answers undefined to leave them. Once committed, they
  * are registered again and the listeners told, unless `quiet`. Resolves with the hosts as they were.
  */
 async function save(change: (saved: SavedHosts) => SavedHosts | undefined, { quiet = false } = {}): Promise<SavedHosts> {
+  // Finish the initial registration before replacing it. Never wait for a module inside the transaction.
+  if (!quiet) await startHosts();
   const s = await store("readwrite", META);
   const saved = await readHosts(s);
   const next = change(saved);
@@ -117,28 +91,69 @@ async function save(change: (saved: SavedHosts) => SavedHosts | undefined, { qui
   return saved;
 }
 
+/** Route by the saved address as soon as storage answers. Only calls need the client, and a failed load is retryable. */
+function savedClient(h: SavedHost): RegisteredHost {
+  let client: LiveWorkerHostClient | undefined;
+  let loading: Promise<LiveWorkerHostClient> | undefined;
+  let discovered: Promise<void> | undefined;
+  function load() {
+    return loading ??= import("./saved-client").then(({ clientFor, discoverHost }) => {
+      if (clients.get(h.id) !== host) throw new TypeError();
+      const ready = clientFor(h);
+      if (ready.id !== h.id) throw new TypeError();
+      client = ready;
+      ready.localNetwork = h.localNetwork === true;
+      discovered = discoverHost(ready.origin).then(
+        (signIn) => {
+          if (clients.get(h.id) !== host) return;
+          ready.alwaysOn = signIn.alwaysOn;
+          ready.localNetwork = signIn.localNetwork;
+          ready.agentSessions = signIn.agentSessions;
+          if ((h.localNetwork === true) !== signIn.localNetwork) void keepLocalNetwork(h.id, signIn.localNetwork);
+        },
+        () => {},
+      );
+      return ready;
+    }).catch(() => {
+      loading = undefined;
+      throw new TypeError(`${h.id} didn't answer.`);
+    });
+  }
+  const host: RegisteredHost = {
+    id: h.id,
+    origin: new URL(h.url).origin,
+    get localNetwork() { return client?.localNetwork ?? h.localNetwork === true; },
+    get alwaysOn() { return client?.alwaysOn ?? false; },
+    get agentSessions() { return client?.agentSessions ?? false; },
+    get signedOut() { return client?.signedOut ?? false; },
+    discover: () => load().then(() => discovered, () => {}),
+    create: async (...args) => (await load()).create(...args),
+    list: async (...args) => (await load()).list(...args),
+    files: async (...args) => (await load()).files(...args),
+    askAgain: () => client?.askAgain(),
+    fetch: (...args) => load().then(
+      (c) => c.fetch(...args),
+      (e: TypeError) => Response.json({ error: "no-answer", message: e.message }, { status: 503, headers: { "retry-after": "1" } }),
+    ),
+    holdBuild: async (...args) => (await load()).holdBuild(...args),
+    shellCall: async (...args) => (await load()).shellCall(...args),
+    prepareErrorReports: (n) => { void load().then((c) => c.prepareErrorReports(n), () => {}); },
+    // With a proof ready, pagehide must send before the first await.
+    errorReports: (...args) => client ? client.errorReports(...args) : load().then((c) => c.errorReports(...args)),
+  };
+  return host;
+}
+
 function register({ hosts, default: def }: SavedHosts) {
   for (const off of unregister.values()) off();
   unregister.clear();
   clients.clear();
   for (const h of hosts) {
     try {
-      const client = hostClient(h);
-      client.localNetwork = h.localNetwork === true;
+      const client = savedClient(h);
       unregister.set(h.id, registerLiveWorkerHost(client));
       clients.set(h.id, client);
-      discovered.set(
-        h.id,
-        discoverHost(client.origin).then(
-          (signIn) => {
-            client.alwaysOn = signIn.alwaysOn;
-            client.localNetwork = signIn.localNetwork;
-            client.agentSessions = signIn.agentSessions;
-            if ((h.localNetwork === true) !== signIn.localNetwork) void keepLocalNetwork(h.id, signIn.localNetwork);
-          },
-          () => {},
-        ),
-      );
+      void client.discover();
     } catch {
       /* a stored host this build can't read: left out */
     }
@@ -158,7 +173,8 @@ async function keepLocalNetwork(id: string, on: boolean) {
 export async function fileOnLocalNetwork(actor: string | undefined): Promise<boolean> {
   const host = parseLiveWorkerId(actor)?.host;
   if (!host || host === CLOUD) return false;
-  const read = discovered.get(host);
+  await startHosts();
+  const read = clients.get(host)?.discover();
   if (read) await Promise.race([read, new Promise((done) => setTimeout(done, 3_000))]);
   return onLocalNetwork(host);
 }
@@ -170,8 +186,9 @@ export async function fileOnLocalNetwork(actor: string | undefined): Promise<boo
 export function startHosts(): Promise<void> {
   return (started ??= (async () => {
     const saved = await loadHosts();
+    if (!saved.hosts.length) return;
     register(saved);
-    if (saved.hosts.length) for (const fn of listeners) fn();
+    for (const fn of listeners) fn();
   })());
 }
 let started: Promise<void> | undefined;
@@ -187,7 +204,7 @@ export async function hostSaved(id: string | undefined): Promise<boolean> {
 /** Until the saved hosts are registered and their sign-in metadata read (5 s at most each). */
 async function hostsRead(): Promise<void> {
   await started?.catch(() => {});
-  await Promise.all([...discovered.values()].map((d) => Promise.race([d, new Promise((done) => setTimeout(done, 5_000))])));
+  await Promise.all([...clients.values()].map((c) => Promise.race([c.discover(), new Promise((done) => setTimeout(done, 5_000))])));
 }
 
 /**
@@ -197,6 +214,7 @@ async function hostsRead(): Promise<void> {
  * (a file's link on that host).
  */
 export async function addHost(raw: string, then?: string): Promise<void> {
+  const { parseHostInput, discoverHost, newAuthorization, authorizeUrl } = await loadClient();
   const typed = parseHostInput(raw);
   if (!typed) throw new Error("Type the host's address, like home.example.com (https; http only on localhost or 127.0.0.1).");
   const signIn = await discoverHost(typed.origin);
@@ -226,6 +244,7 @@ export async function finishAddHost(search: string): Promise<{ host: SavedHost; 
   // Alto Desktop's word that the person closed the host's sign-in window (of harness-sdk).
   if (error === "closed") throw new Error(`The sign-in at ${new URL(pending.url).host} was closed before it was done. Add the account again to go on.`);
   if (error) throw new Error(error === "access_denied" ? "The host said no." : `The host refused: ${q.get("error_description") ?? error}.`);
+  const { keyOf, newDpopKey, redeemCode, revokeHostToken } = await loadClient();
   const key = altoDesktop()?.hostProof ? "app" : await newDpopKey();
   const { token, account } = await redeemCode(pending.url, { code: q.get("code")!, verifier: pending.verifier, clientId: clientId(), redirectUri: redirectUri(), key: keyOf({ url: pending.url, key }) });
   const host: SavedHost = { id: new URL(pending.url).host, url: pending.url, token, key, ...(account && { account }), addedAt: Date.now(), ...(pending.localNetwork === true && { localNetwork: true }) };
@@ -254,7 +273,10 @@ const FILES_WAIT_MS = 5_000;
  * of them doesn't answer within FILES_WAIT_MS: then nobody here can say the app has no files there.
  */
 export async function hostKeeping(did: string, to?: string): Promise<string | undefined> {
-  const asked = await Promise.all((await readHosts()).hosts.map(async (h) => ({ id: h.id, keeps: await hostClient(h).keeps(did, to, AbortSignal.timeout(FILES_WAIT_MS)) })));
+  const { hosts } = await readHosts();
+  if (!hosts.length) return undefined;
+  const { clientFor } = await loadClient();
+  const asked = await Promise.all(hosts.map(async (h) => ({ id: h.id, keeps: await clientFor(h).keeps(did, to, AbortSignal.timeout(FILES_WAIT_MS)) })));
   return asked.find((h) => h.keeps)?.id;
 }
 
@@ -265,7 +287,7 @@ export async function removeHost(id: string): Promise<void> {
     return { hosts: saved.hosts.filter((h) => h.id !== id), default: saved.default === id ? CLOUD : saved.default };
   });
   const host = hosts.find((h) => h.id === id);
-  if (host) await revokeHostToken(host.url, host.token, keyOf(host)).catch(() => {});
+  if (host) void import("./saved-client").then(({ keyOf, revokeHostToken }) => revokeHostToken(host.url, host.token, keyOf(host))).catch(() => {});
 }
 
 /** Makes "cloud" or a saved host the one new LiveWorkers go to. */
@@ -273,16 +295,28 @@ export async function setDefaultHost(id: string): Promise<void> {
   await save((saved) => (id === CLOUD || saved.hosts.some((h) => h.id === id) ? { ...saved, default: id } : undefined));
 }
 
+/** Files of a host read straight from storage, even before registration. */
+export const hostClient = (host: SavedHost) => ({
+  async files(signal?: AbortSignal) {
+    const { clientFor } = await loadClient();
+    return clientFor(host).files(signal);
+  },
+});
+
 /** The agents signed in to a saved host by device login, with what each may do and did (Accounts). */
 export async function hostLogins(id: string): Promise<HostLogin[]> {
   const host = (await loadHosts()).hosts.find((h) => h.id === id);
-  return host ? limited("read", () => new Error(`${id} didn't answer. Try again.`), (signal) => hostClient(host).logins(signal)) : [];
+  if (!host) return [];
+  const { clientFor } = await loadClient();
+  return limited("read", () => new Error(`${id} didn't answer. Try again.`), (signal) => clientFor(host).logins(signal));
 }
 
 /** Ends one of them at once: its tokens stop working on that host. Again does no harm. */
 export async function endHostLogin(id: string, login: string): Promise<void> {
   const host = (await loadHosts()).hosts.find((h) => h.id === id);
-  if (host) await takenBack(id, () => hostClient(host).endLogin(login));
+  if (!host) return;
+  const { clientFor } = await loadClient();
+  await takenBack(id, () => clientFor(host).endLogin(login));
 }
 
 /**

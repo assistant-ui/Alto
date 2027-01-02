@@ -28,4 +28,4 @@ export const wasHere = (): boolean => personHere() !== undefined;
 
 /** Until that is in memory. It never fails. */
 export const firstReady = (): Promise<unknown> =>
-  Promise.race([Promise.allSettled([keptFiles(), readHome(), readTabs(), iconsIn()]), new Promise((late) => setTimeout(late, FIRST_MS))]);
+  Promise.race([Promise.allSettled([keptFiles(), window.altoFirstRoute === "file" ? undefined : readHome(), readTabs(), iconsIn()]), new Promise((late) => setTimeout(late, FIRST_MS))]);

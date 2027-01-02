@@ -9,7 +9,6 @@ import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type 
 import { accountNow, onAccount } from "../../account/session";
 import type { LiveFile } from "../livefile/records";
 import { NOT_DRAWN } from "../../runtime/sandbox/picture";
-import { showFileIn } from "../../runtime/sandbox/inline-frames";
 
 /** What a widget's card names its slot by: its icon's key on Home. */
 export const WIDGET_SLOT = "data-widget-slot";
@@ -67,11 +66,13 @@ function useLiveFile(box: RefObject<HTMLElement | null>, key: string, show: File
       latest.current.onState?.(state);
       retry();
     };
-    void latest.current
-      .show()
-      .then(({ appId, liveFile, path }) => showFileIn(box.current!, appId, liveFile, { loaded: (on) => say(on ? "shown" : undefined), fail: (why) => say(why === NOT_DRAWN ? "still" : "failed") }, { path }))
+    void Promise.all([latest.current.show(), import("../../runtime/sandbox/inline-frames")])
+      .then(([{ appId, liveFile, path }, { showFileIn }]) => {
+        if (gone) return;
+        return showFileIn(box.current!, appId, liveFile, { loaded: (on) => say(on ? "shown" : undefined), fail: (why) => say(why === NOT_DRAWN ? "still" : "failed") }, { path });
+      })
       .then(
-        (off) => (gone ? off() : (stop = off)),
+        (off) => (gone ? off?.() : (stop = off)),
         () => say("failed"),
       );
     return () => {

@@ -6,9 +6,9 @@ import { OpeningDoc } from "../explore/first-doc";
 import { download, loadReader, useDownload } from "../explore/reader-load";
 import { SkeletonWait } from "./components/skeleton-reveal";
 import { AppRoute } from "./shell/tabs/app-route";
-import { Dashboard } from "./pages/dashboard";
 import { startUpdateChecks } from "./apps/updates/schedule";
 import { startOverForNextPerson } from "./account/identity/next-person";
+import { quiet } from "./shell/route-scripts";
 import { startPwa } from "./shell/pwa";
 import { firstReady, wasHere } from "./shell/start";
 import { pinViewport } from "./platform/browser/viewport";
@@ -81,6 +81,7 @@ function OwnPage() {
   return there ? null : <Navigate to="/" replace />;
 }
 
+const Dashboard = lazy(() => import("./pages/dashboard").then((m) => ({ default: m.Dashboard })));
 const PathOpen = lazy(() => import("./pages/path-open").then((m) => ({ default: m.PathOpen })));
 const FileOpen = lazy(() => import("./pages/file-open").then((m) => ({ default: m.FileOpen })));
 const Dev = lazy(() => import("./pages/dev").then((m) => ({ default: m.Dev })));
@@ -428,7 +429,7 @@ function start() {
     startOverForNextPerson();
     void startHosts();
     void noteEarly().catch(() => {}).then(startHomeSync);
-    watchSignOut();
+    watchSignOut(quiet);
     finishSignOut();
     // Somebody is signed in: what others before them wrote here and didn't send goes, but for those who have a day for it.
     onPerson((user) => void import("./account/sign-in/left-in-apps").then((m) => m.forgetUnsent("signed-in", [user, ...whoseUnsentStays()])).catch(() => {}));

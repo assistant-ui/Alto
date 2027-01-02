@@ -1,5 +1,5 @@
 import { noAnswer, noneHere } from "../platform/cloud/refusal";
-import { dpopProof, dpopThumbprint, newDpopKey } from "../runtime/live-workers/host-client";
+import { dpopProof, dpopThumbprint, newDpopKey } from "../runtime/live-workers/dpop";
 import { useSyncExternalStore } from "react";
 import { SESSION_ANSWER_MS } from "../../startup";
 import { GUEST_ID_HEADER } from "../../../../packages/protocol/src/cloud-headers";

@@ -9,7 +9,7 @@ import { RefusalError } from "../../platform/cloud/refusal";
 import { getLiveFile } from "../../files/livefile/records";
 import { liveFileTitle } from "../../files/livefile/names";
 import { plainly } from "../../lib/plainly";
-import { promptQueue } from "../../runtime/permissions/prompt-queue";
+import { fileQuestions as questions } from "../../runtime/permissions/app-questions";
 import { authorLine } from "../../apps/catalog/publisher";
 import { plainName, shownName } from "../../../../../packages/protocol/src/shown-name";
 import type { AppOffer, Said, Turn } from "./offers";
@@ -40,7 +40,6 @@ export interface FileQuestion extends AssistantAsk {
   loss?: ShownLoss;
   answer: (how: Answer | undefined) => void;
 }
-const questions = promptQueue<FileQuestion>();
 export const currentFileQuestion = questions.current;
 export const onFileQuestions = questions.on;
 export const answerFileQuestion = questions.answer;

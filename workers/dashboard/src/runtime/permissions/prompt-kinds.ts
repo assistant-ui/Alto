@@ -1,6 +1,7 @@
 // Alto's own questions, one list for the two places that read them: Layout mounts the prompt layer while any is
-// waiting, and PermissionPrompts shows one dialog at a time, the first kind here with a question (each keeps its queue
-// in its own module: prompt-queue.ts).
+// waiting, and PermissionPrompts shows one dialog at a time, the first kind here with a question (prompt-queue.ts).
+import { answerAddPrompt as answerConnection } from "../../shell/shell-actions";
+import { connections, fileQuestions, keyQuestions, startSheets } from "./app-questions";
 import { answerPrompt, currentLimitNotice, currentPrompt, currentSetupNotice, dismissLimitNotice, dismissSetupNotice, onPrompts } from "./permissions";
 import { answerInsteadPrompt, currentInsteadPrompt, onInsteadPrompts } from "../capabilities/ai-instead";
 import { answerOwnerPrompt, currentOwnerPrompt, onOwnerPrompts } from "./owner-prompts";
@@ -8,15 +9,11 @@ import { answerDeletePrompt, currentDeletePrompt, onDeletePrompts } from "../../
 import { answerHomePrompt, currentHomePrompt, onHomePrompts } from "../../files/opening/host-question";
 import { answerAddPrompt, currentAddPrompt, onAddPrompts } from "../../apps/install/add-question";
 import { answerUrlInstallPrompt, currentUrlInstallPrompt, onUrlInstallPrompts } from "../../apps/install/install-question";
-import { answerConnectionPrompt, currentConnectionPrompt, onConnectionPrompts } from "../../account/connections/connections-account";
 import { answerLeavePrompt, currentLeavePrompt, onLeavePrompts } from "../dbat/dbcr";
 import { answerConnectPrompt, currentConnectPrompt, onConnectPrompts } from "../dbat/prompts";
 import { answerNetworkPrompt, currentNetworkPrompt, onNetworkPrompts } from "../../apps/updates/network-question";
 import { answerPressPrompt, currentPressPrompt, onPressPrompts } from "./press-question";
 import { answerAgentAttachPrompt, answerAgentStartPrompt, currentAgentAttachPrompt, currentAgentStartPrompt, onAgentAttachPrompts, onAgentStartPrompts } from "../../agents/sessions/agent-start";
-import { answerFileQuestion, currentFileQuestion, onFileQuestions } from "../../agents/assistant/file-access";
-import { answerKeyQuestion, currentKeyQuestion, onKeyQuestions } from "../../agents/assistant/ai-key";
-import { answerStartSheet, currentStartSheet, onStartSheets } from "../../agents/assistant/host-calls";
 
 const row = <K extends string, V extends object>(kind: K, current: () => V | undefined, on: (fn: () => void) => () => void, no: (value: V) => void) => ({
   on,
@@ -32,7 +29,7 @@ const row = <K extends string, V extends object>(kind: K, current: () => V | und
  */
 const PROMPT_KINDS = [
   row("permission", currentPrompt, onPrompts, (p) => answerPrompt(p.id, undefined)),
-  row("assistant-key", currentKeyQuestion, onKeyQuestions, (p) => answerKeyQuestion(p.id)),
+  row("assistant-key", keyQuestions.current, keyQuestions.on, (p) => keyQuestions.answer(p.id)),
   row("setup", currentSetupNotice, onPrompts, dismissSetupNotice),
   row("instead", currentInsteadPrompt, onInsteadPrompts, (p) => answerInsteadPrompt(p.id, undefined)),
   row("owner", currentOwnerPrompt, onOwnerPrompts, (p) => answerOwnerPrompt(p.id, false)),
@@ -41,14 +38,14 @@ const PROMPT_KINDS = [
   row("press", currentPressPrompt, onPressPrompts, (p) => answerPressPrompt(p.id, false)),
   row("add", currentAddPrompt, onAddPrompts, (p) => answerAddPrompt(p.id, false)),
   row("url-install", currentUrlInstallPrompt, onUrlInstallPrompts, (p) => answerUrlInstallPrompt(p.id, false)),
-  row("connection", currentConnectionPrompt, onConnectionPrompts, (p) => answerConnectionPrompt(p.id, undefined)),
+  row("connection", connections.current, connections.on, (p) => answerConnection(connections, p.id, undefined)),
   row("leave", currentLeavePrompt, onLeavePrompts, (p) => answerLeavePrompt(p.id, false)),
   row("connect-host", currentConnectPrompt, onConnectPrompts, (p) => answerConnectPrompt(p.id, false)),
   row("network", currentNetworkPrompt, onNetworkPrompts, (p) => answerNetworkPrompt(p.id, false)),
   row("agent-start", currentAgentStartPrompt, onAgentStartPrompts, (p) => answerAgentStartPrompt(p.id, null)),
   row("agent-attach", currentAgentAttachPrompt, onAgentAttachPrompts, (p) => answerAgentAttachPrompt(p.id, null)),
-  row("assistant-start", currentStartSheet, onStartSheets, (p) => answerStartSheet(p.id, null)),
-  row("assistant-file", currentFileQuestion, onFileQuestions, (p) => answerFileQuestion(p.id, undefined)),
+  row("assistant-start", startSheets.current, startSheets.on, (p) => startSheets.answer(p.id, null)),
+  row("assistant-file", fileQuestions.current, fileQuestions.on, (p) => fileQuestions.answer(p.id, undefined)),
 ] as const;
 
 export type Shown = NonNullable<ReturnType<(typeof PROMPT_KINDS)[number]["shown"]>>;

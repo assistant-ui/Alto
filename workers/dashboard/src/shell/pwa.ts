@@ -2,6 +2,7 @@
 // (production builds only), its updates (applied once every tab agrees: at once when nothing is in use or running,
 // else when the page is hidden, its work is done and the open apps' pages hold nothing a reload would lose). Alto doesn't
 // offer to be installed so: it offers Alto for Mac, and what a browser offers by itself is the browser's.
+import { afterPicture } from "./route-scripts";
 import { useSyncExternalStore } from "react";
 import { serviceWorkers } from "../../../sandbox/src/service-worker";
 import { APP_ASK_MS, AWAY_MS, HIDDEN_ANSWER_MS, blockedBy, lastWord } from "../apps/updates/build-moves";
@@ -54,8 +55,10 @@ export function startPwa() {
     if (idle) idle(start, { timeout: 2000 });
     else setTimeout(start, 1000);
   };
-  if (document.readyState === "complete") schedule();
-  else window.addEventListener("load", schedule, { once: true });
+  void afterPicture.then(() => {
+    if (document.readyState === "complete") schedule();
+    else window.addEventListener("load", schedule, { once: true });
+  });
 }
 
 let registration: ServiceWorkerRegistration | undefined;

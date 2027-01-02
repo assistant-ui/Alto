@@ -1,5 +1,6 @@
 import { Suspense, lazy, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type MouseEvent } from "react";
 import { TabName } from "./components/file-name";
+import { quiet } from "./shell/route-scripts";
 import { TabSelection, useTabSlide } from "./components/tabs";
 import { useReorder } from "./shell/use-reorder";
 import { createPath, NavLink, Outlet, useLocation, useNavigate, useNavigationType } from "react-router";
@@ -19,7 +20,7 @@ import { dropBlank } from "./files/livefile/drop-blank";
 import { closeTab, getTabInfo, getTabs, openTab, reorderTabs, useIsAwake, useTabBadge, useTabInfo, useTabInfoVersion, useTabNames, useTabs } from "./shell/tabs/tabs";
 import { closeSide, isWide, openDraftBeside, openFromApp, pruneSide, setMain, sideId, useWindows } from "./shell/windows/windows";
 import { appManifest } from "./apps/bundles/manifest";
-import { BesidePageContext, CustomizeSlot, TellPanePanels, roomOf, type PanePanels } from "./shell/panels/page-panels";
+import { BesidePageContext, CustomizeSlot, TellPanePanels, roomOf, type PanePanels } from "./shell/panels/panel-space";
 import { Menu, MenuItem, loadMenus } from "./components/menu";
 import { shortcutKey } from "alto-ui/keys";
 import { AgentDots } from "alto-ui/kit/agent-dots";
@@ -364,15 +365,20 @@ export function Layout() {
   const prompting = useSyncExternalStore(onAnyPrompt, anyPrompt, anyPrompt);
   const [voiceShown, setVoiceShown] = useState(false);
   const [bridgeReady, setBridgeReady] = useState(false);
-  // The menus' code and Search's, once the shell is up and idle, so the first opens at once.
+  // The menus' code and Search's once the first page is up and idle.
   useEffect(() => {
+    let gone = false;
     const load = () => {
+      if (gone) return;
       void loadMenus().catch(() => {});
       void loadQuickOpen().catch(() => {});
       void loadMore().catch(() => {});
     };
-    if (typeof requestIdleCallback === "function") requestIdleCallback(load, { timeout: 4000 });
-    else setTimeout(load, 1500);
+    void quiet.then(() => {
+      if (typeof requestIdleCallback === "function") requestIdleCallback(load, { timeout: 4000 });
+      else setTimeout(load, 1500);
+    });
+    return () => { gone = true; };
   }, []);
   useEffect(() => {
     setBridgeReady(true);

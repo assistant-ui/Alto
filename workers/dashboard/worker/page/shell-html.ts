@@ -8,6 +8,7 @@ interface CachedShellHtml extends CachedAsset {
 
 // Settled shell index.html per isolate, skipping env.ASSETS.fetch() on warm SPA navigations (each deploy starts fresh isolates).
 export let cachedShell: CachedShellHtml | undefined;
+let homeShell: CachedShellHtml | undefined;
 
 /** The page's own scripts and styles under `dir` (the shell's /assets/, the landing page's /explore/assets/) as a Link header. */
 export function extractShellLinks(html: string, dir = "/"): string | undefined {
@@ -22,29 +23,36 @@ export function extractShellLinks(html: string, dir = "/"): string | undefined {
     links.push(
       asset.endsWith(".css")
         ? `<${asset}>; rel=preload; as=style; crossorigin`
-        : `<${asset}>; rel=modulepreload; crossorigin`,
+        : `<${asset}>; rel=modulepreload; crossorigin${m[0].includes('fetchpriority="high"') ? "; fetchpriority=high" : ""}`,
     );
   }
   return links.length ? links.join(", ") : undefined;
 }
 
 export async function loadShellHtml(env: Env, url: string): Promise<CachedShellHtml | undefined> {
-  if (cachedShell) return cachedShell;
+  const home = new URL(url).pathname === "/";
+  if (cachedShell) return home ? homeShell : cachedShell;
   try {
     const r = await env.ASSETS.fetch(new Request(new URL("/", url)));
     if (!r.ok || !(r.headers.get("Content-Type") ?? "").startsWith("text/html")) return undefined;
     const body = await r.arrayBuffer();
     const html = new TextDecoder().decode(body);
-    const linkHeader = extractShellLinks(html);
-    cachedShell = {
-      body,
-      contentType: r.headers.get("Content-Type") ?? "text/html; charset=utf-8",
-      etag: r.headers.get("ETag") ?? undefined,
-      linkHeader,
-      firstScripts: html.match(/<meta name="first-home-scripts" content="('sha256-[A-Za-z0-9+/]{43}=' 'sha256-[A-Za-z0-9+/]{43}=')">/)?.[1],
-      headers: linkHeader ? { Link: linkHeader } : undefined,
+    // A file link shares the entry with Home. Keep Home's preload tags out of both
+    // its document and its Link header, whichever address this isolate served first.
+    const page = (source: string): CachedShellHtml => {
+      const linkHeader = extractShellLinks(source);
+      return {
+        body: source === html ? body : new TextEncoder().encode(source).buffer,
+        contentType: r.headers.get("Content-Type") ?? "text/html; charset=utf-8",
+        etag: r.headers.get("ETag") ?? undefined,
+        linkHeader,
+        firstScripts: html.match(/<meta name="first-home-scripts" content="('sha256-[A-Za-z0-9+/]{43}=' 'sha256-[A-Za-z0-9+/]{43}=')">/)?.[1],
+        headers: linkHeader ? { Link: linkHeader } : undefined,
+      };
     };
-    return cachedShell;
+    homeShell = page(html);
+    cachedShell = page(html.replace(/\s*<link\b[^>]*\bdata-home=""[^>]*>/g, ""));
+    return home ? homeShell : cachedShell;
   } catch {
     return undefined;
   }
