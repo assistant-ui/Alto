@@ -233,7 +233,7 @@ const month =
 /** The ">" quotes a list in "> 1. Bread" and compares values in "> 1.5 kg", ">= -5" and "> €5". */
 const magnitude = String.raw`(?!\d+[.)]\s)(?:${currencySymbol}\s*${priceSign}?)?\.?${digit}`;
 const signed = String.raw`(?:${priceSign}|–)\s*${magnitude}`;
-const comparison = String.raw`=?\s*(?:${signed}|${magnitude})`;
+const comparison = String.raw`=?\s*(?:${priceSign}|–)?${magnitude}`;
 const quoteMarker = String.raw`>(?!${comparison})`;
 const checkbox = String.raw`(?:\[[\sxX]\](?=\s|$)|[☐☑☒]${selector}?)`;
 const day = String.raw`(?:0?[1-9]|[12]\d|3[01])`;
@@ -257,9 +257,8 @@ const signedValue = new RegExp(`^${signed}`, "iu");
 const taskOrQuote = new RegExp(`^(?:${checkbox}|${quoteMarker})`, "iu");
 
 function readMarkers(item: string) {
-  const start = item.trimStart();
-  let text = start;
-  let bullet = false;
+  let text = item.trimStart();
+  let afterListMarker = false;
   let listNumber: string | undefined;
   let unnumbered: string | undefined;
   for (let match; (match = marker.exec(text)); ) {
@@ -270,14 +269,14 @@ function readMarkers(item: string) {
       if (listNumber) break;
       if (number.endsWith(".")) {
         // In "- 24. Gifts" the bullet already marks the line. A quote or checkbox can start a nested list.
-        if (bullet && !taskOrQuote.test(rest)) break;
+        if (afterListMarker && !taskOrQuote.test(rest)) break;
         unnumbered = text;
       }
       listNumber = number;
-    } else {
-      if (text !== start && signedValue.test(text)) break;
-      bullet = !quote;
     }
+    // The dash in "> - 5 eggs" starts a list. In "- - 5 °C" the list already has a bullet.
+    if (afterListMarker && signedValue.test(text)) break;
+    afterListMarker = !quote;
     text = rest;
   }
   return { text, listNumber, unnumbered };
