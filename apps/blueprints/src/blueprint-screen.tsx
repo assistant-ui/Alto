@@ -1,6 +1,6 @@
 // A blueprint's screen (/b/<id> and /b/<id>?p=<n>): reading a blueprint whole under its constraints, or reviewing one
 // proposal/edit as a diff with the review bar and ask form.
-import { Button, confirm, Textarea } from "alto-ui";
+import { Button, cn, confirm, Textarea } from "alto-ui";
 import { DiffRows, LineCounts, patchLines, tally, type DiffLine } from "alto-ui/diff";
 import { errorText } from "alto-ui/error-text";
 import { ErrorLine } from "alto-ui/kit/error-line";
@@ -310,12 +310,15 @@ function ReviewBar({ s, lines, nextHunk }: { s: BlueprintShown; lines: readonly 
         )}
         {!front.since && p.edit && front.seen > 0 && front.seen < p.revision && <p className="mt-1.5 text-sm">{`Revision ${p.revision}: only what it changed since it was sent back.`}</p>}
         {conflict && <p className="mt-1.5 text-sm text-destructive">{conflictLine}</p>}
-        {said.slice(-3).map((n, i) => (
-          <p key={i} className="mt-1.5 text-muted-foreground">
-            <span className="font-medium text-foreground">{n.who === "owner" && isOwner() ? "You" : n.by}</span>
-            {`: ${n.kind === "revised" ? `revised: ${n.text ?? ""}` : (n.text ?? "")}`}
-          </p>
-        ))}
+        {/* Looks good closes every edit in the look, so none of their answers is left out. */}
+        <div className={cn(look && "max-h-[40dvh] overflow-y-auto")}>
+          {(look ? said : said.slice(-3)).map((n) => (
+            <p key={n.id} className="mt-1.5 text-muted-foreground">
+              <span className="font-medium text-foreground">{n.who === "owner" && isOwner() ? "You" : n.by}</span>
+              {`: ${n.kind === "revised" ? `revised: ${n.text ?? ""}` : (n.text ?? "")}`}
+            </p>
+          ))}
+        </div>
         {stale && (
           <p className="mt-1.5 text-sm">
             {"It changed while you read it. "}

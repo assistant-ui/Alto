@@ -23,7 +23,8 @@
 //     GET  /proposals/<id>[?look]             { proposal, notes, landing, diff, seen, since? }: diff is unified, from the
 //                                             text before to the text it makes (or from its base, in conflict); seen,
 //                                             the revision the owner last looked at; since, a proposal's diff from that
-//                                             revision to this one. With look, an applied edit opens the whole document diff.
+//                                             revision to this one. With look, an applied edit opens the whole document diff,
+//                                             with the notes of every edit in it that has a comment or a reply.
 //     GET  /constraints[?blueprint=]          { constraints }: each blueprint's constraints
 //     POST /edits { blueprint?, kind?, text, reason, by?, base? }   an agent's change (owner or editor), base: the version it
 //                                             was written from, needed for a blueprint that is there: a spec's
@@ -351,7 +352,7 @@ export class Blueprints extends DurableObject<Env> {
         if (method !== "GET") return fail(405, "method", "GET.");
         const p = store.proposal(id);
         if (p?.edit && p.status === "applied" && url.searchParams.has("look"))
-          return json({ proposal: p, notes: [], seen: 0, conflict: false, ...store.look(p.blueprint) });
+          return json({ proposal: p, seen: 0, conflict: false, ...store.look(p.blueprint) });
         return p ? json(this.#view(p)) : fail(404, "not-found", "No such proposal.");
       }
       if (method !== "POST") return fail(405, "method", "POST.");

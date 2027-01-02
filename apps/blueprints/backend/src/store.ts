@@ -206,8 +206,11 @@ export class Store {
     return { ...result, total };
   }
 
-  /** No list limit here. Only the endpoints need their texts. Keep a gap in older, individually decided edits visible. */
-  look(id: string): { look: Look; diff: string } {
+  /**
+   * No list limit here. Only the endpoints need their texts. Keep a gap in older, individually decided edits visible.
+   * notes: what was said on the edits the owner commented on or an agent answered, edit by edit.
+   */
+  look(id: string): { look: Look; notes: Note[]; diff: string } {
     const bp = this.get(id)!;
     const edits = this.#sql(`SELECT id, version, by, reason,
         (SELECT text FROM notes WHERE proposal = p.id AND kind = 'reply' AND revision = p.revision ORDER BY id DESC LIMIT 1) AS reply
@@ -219,7 +222,11 @@ export class Store {
       WHERE v.blueprint = ? AND v.version < ? AND (v.proposal IS NULL OR p.status IN ('acknowledged', 'archived'))
     ), 0) AS base FROM blueprints WHERE id = ?`, id, edits[0]!.version, id)[0]!.base);
     const through = Number(this.#sql("SELECT max(id) AS last FROM notes")[0]!.last);
-    return { look: { base, version: bp.version, through, edits }, diff: unified(this.versionText(id, base)!, bp.text) };
+    const notes = this.#sql(`SELECT n.* FROM notes n JOIN proposals p ON n.proposal = p.id
+      WHERE p.blueprint = ? AND p.status = 'applied' AND p.edit = 1
+        AND EXISTS (SELECT 1 FROM notes WHERE proposal = p.id AND kind IN ('comment', 'reply'))
+      ORDER BY p.version, n.id`, id).map(noteRowOf);
+    return { look: { base, version: bp.version, through, edits }, notes, diff: unified(this.versionText(id, base)!, bp.text) };
   }
 
   notes(proposal: number): Note[] {

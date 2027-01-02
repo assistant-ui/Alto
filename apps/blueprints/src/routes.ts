@@ -137,8 +137,11 @@ function mergedIn(old: BlueprintShown, fresh: BlueprintShown): BlueprintShown {
     const f = fresh.front;
     // The proposal as it was, landing on the blueprint (or rule) as it was: a newer one under it is a change too.
     const same = f && f.proposal.revision === old.front.proposal.revision && f.proposal.status === old.front.proposal.status && f.landing?.current === old.front.landing?.current && f.landing?.currentText === old.front.landing?.currentText;
-    // The same revision, said more about (a reply, a comment from elsewhere): its words show in place.
-    return { ...old, page: { ...old.page, open: fresh.page.open, waiting: fresh.page.waiting, waitingMore: fresh.page.waitingMore, constraints: fresh.page.constraints }, waiting: fresh.waiting, waitingMore: fresh.waitingMore, ...(same && { front: { ...old.front, notes: f.notes } }), revised: same ? undefined : f };
+    // The same revision, said more about (a reply, a comment from elsewhere): its words show in place. Edits looked at
+    // together are as read now while their diff is the same one, so Looks good covers the words that came in.
+    const was = old.front.look;
+    const asRead = was && f?.look?.base === was.base && f.look.version === was.version;
+    return { ...old, page: { ...old.page, open: fresh.page.open, waiting: fresh.page.waiting, waitingMore: fresh.page.waitingMore, constraints: fresh.page.constraints }, waiting: fresh.waiting, waitingMore: fresh.waitingMore, ...(same && { front: asRead ? f : { ...old.front, notes: f.notes } }), revised: same ? undefined : f };
   }
   const newer = fresh.page.blueprint?.version;
   if (newer === old.page.version) return { ...fresh, whole: old.whole };
