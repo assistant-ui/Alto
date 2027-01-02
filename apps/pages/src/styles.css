@@ -80,8 +80,9 @@
   .page[data-panel] ~ .alto-eyes {
     --chat-aside: calc(var(--side-width) + 8px);
   }
-  /* While a panel's edge is dragged, what makes room for it keeps up, with no easing between. */
-  :root:has(.panel-size:active) :is(.page, .app-btn, .alto-eyes) {
+  /* While a panel's edge is dragged, what makes room for it keeps up, with no easing between. A :has() of the document, or of
+     the page's column, for what is inside it would have Chrome style all of it again for each element that comes or goes. */
+  :is(.page, .app-btn, .alto-eyes):has(~ .panel > .panel-size:active) {
     transition: none;
   }
 }
@@ -411,7 +412,7 @@ button.page-icon:is(:hover, :focus-visible, [data-open]) {
   transition: opacity 80ms ease-out;
 }
 .head:is(:hover, :focus-within) .adds,
-.sheet:has(> .title:focus) .adds,
+.head:has(+ .title:focus) .adds,
 .adds:has([data-open]),
 .cover:is(:hover, :focus-within) > .pill,
 .cover > .pill:has([data-open]) {
