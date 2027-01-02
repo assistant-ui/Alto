@@ -541,10 +541,11 @@ const emailPart = String.raw`(?:${letter()}|[_%+-]|\.(?![.@]))+`;
 const emailLocal = String.raw`${emailStart}(?!\.)${emailPart}(?:['’]${emailPart})*`;
 const punycodePrefix = "[Xx][Nn]--";
 const emailSuffix = String.raw`(?:(?!${punycodePrefix})(?:\p{L}${marks}){2,}|${punycodePrefix}[A-Za-z0-9-]*[A-Za-z0-9])`;
-const emailDomain = String.raw`(?:${letter()}(?:-*${letter()})*\.)+${emailSuffix}`;
-// Periods, Markdown underscores and trailing dashes can end an address. Look past them so
+const domainLabel = String.raw`${letter()}(?:-*${letter()})*`;
+const domainPrefix = String.raw`(?:${domainLabel}\.)+`;
+// Periods, Markdown underscores and trailing dashes can end an address or mention. Look past them so
 // good.co..bad.com, good.co-.com and good.co.-bad.com never yield just good.co.
-const emailEnd = String.raw`(?!_*(?:\.+_*)?(?:-[._-]*)?[\p{L}\p{M}\p{N}@])`;
+const domainEnd = String.raw`(?!_*(?:\.+_*)?(?:-[._-]*)?[\p{L}\p{M}\p{N}@])`;
 // The space that Japanese, Chinese and Korean leave out around an ASCII address: after the letters before it, and before
 // those after it. Where the letters can be part of the address (“kim영희a@…”, “홍길동2@…”, “….com日本.jp”) there is none.
 const cjkLetters = String.raw`(?:${cjk}${marks})+`;
@@ -559,11 +560,10 @@ const lettersThenAddress = new RegExp(
   "gu",
 );
 const mentionName = String.raw`${notAfter("_.@/")}@${letter("_")}(?:[.-]*${letter("_")})*`;
-const mentionLabel = String.raw`(?:${letter()}|-)+`;
 const patterns = {
-  emails: new RegExp(`${emailLocal}@${emailDomain}${emailEnd}`, "gu"),
+  emails: new RegExp(`${emailLocal}@${domainPrefix}${emailSuffix}${domainEnd}`, "gu"),
   tags: new RegExp(String.raw`${notAfter("_&/#?=")}#[\p{L}_]${marks}(?:${letter("_")}|-)*`, "gu"),
-  mentions: new RegExp(String.raw`${mentionName}(?:@${mentionLabel}(?:\.${mentionLabel})+)?`, "gu"),
+  mentions: new RegExp(`${mentionName}(?:@${domainPrefix}${domainLabel})?${domainEnd}`, "gu"),
 };
 
 export function extract(text: string, what: Extract<Step, { kind: "extract" }>["what"]): string[] {

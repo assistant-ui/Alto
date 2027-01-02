@@ -129,7 +129,9 @@ in ASCII letters is read out of such text: `メールはtaro@example.comまで` 
 `홍길동2@example.com` or `kim영희a@example.com`, it stays whole.
 
 **#Tags** and **@Mentions** keep names with combining marks intact, including `#हिन्दी`,
-`@মিতা` and `@ana@भारत.भारत`.
+`@মিতা` and `@ana@भारत.भारत`. **@Mentions** keeps hyphens inside a host label and leaves out
+trailing dashes, so `@ana@my-home.org-` gives `@ana@my-home.org`. Each label must start and end
+with a letter or number. **@Mentions** skips `@ana@good.co.-bad.com` and `@ana@good.co-.com` entirely.
 
 **Numbers & prices** keeps signs in `+3.50`, `−10%`, `+€5` and `$+80`. In `2+3`, it returns `2` and `3`.
 It reads numbers next to Japanese, Chinese and Korean letters, as in `合計1200円`, but not ones joined to letters of
