@@ -123,7 +123,7 @@ export function DocGrid({ text, ids, canEdit, focus, dark, onWrite, onRemove, on
               </Menu>
             </GridCell>
           )),
-          <div key={`row:${r}`} className="doc-grid-row" />,
+          row[0] && <div key={`row:${row[0].key}`} className="doc-grid-row" />,
         ])}
       </div>
       {canEdit && (

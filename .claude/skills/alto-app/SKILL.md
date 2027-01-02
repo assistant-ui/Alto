@@ -151,6 +151,7 @@ Put it under the category Explore lists it in for the team, by what it is for: `
 
 **Code an app doesn't trust.** A sandboxed frame has an origin of its own but not a thread: a script in it that never ends
 freezes the page around it. Run it only after a press, never in a list or a preview (Artifacts' still pictures).
+Moving an iframe in the DOM reloads it. Give its siblings stable keys so inserting one doesn't make React move the frame.
 
 **Where an app runs.** It is a sandboxed frame: no full screen, print, `alert`, `confirm`, `prompt` or reading the
 clipboard, and a request is at most 1 MB. `env.alto.blobs` takes that much in one `put`, so an app whose files are at

@@ -28,7 +28,7 @@ import { isOneLine, oneLine } from "alto-ui/one-line";
 import { eitherWay, layBlocks, overfills, type Blocks } from "alto-ui/lay-blocks";
 import { hunksOf, lineHunks, type Hunk } from "alto-ui/line-hunks";
 import { rebase, stretch, wordsOf } from "alto-ui/rebase";
-import { idsFor, laidTables, saidIds, sameIds, tableBeside, tableOf, withIds as tableWithIds, withIdsIn, withIdsOn as tablesOn, type Table, type TableIds } from "alto-ui/tables";
+import { carriedIds, idsFor, laidTables, saidIds, sameIds, tableBeside, tableOf, withIds as tableWithIds, withIdsIn, withIdsOn as tablesOn, type Table, type TableIds } from "alto-ui/tables";
 import { BIT, colorOf, fromMarkdown, isTag, MARKS, plain, toMarkdown, type Run } from "./inline";
 
 export const KINDS = ["text", "h1", "h2", "h3", "bullet", "number", "todo", "quote", "callout", "code", "math", "sandbox", "app", "grid", "example", "media", "table", "divider"] as const;
@@ -587,8 +587,8 @@ function boxesIn(b: Block): Cell[] {
   }
 }
 
-/** Only where a grid came without ids do its words tell which box is which. Match both ends first,
- * then equal boxes in order, then the ones written in. New ids are the same whoever opens the file. */
+/** Only where a grid came without ids do its words tell which box is which. Keep exact matches even across
+ * arbitrary moves, then match the remaining boxes by their names and HTML. */
 function boxesWithIds(b: Block, was?: Block, beside?: Block): Block {
   if (b.kind !== "grid") return b;
   const cells = boxesIn(b);
@@ -606,10 +606,13 @@ function boxesWithIds(b: Block, was?: Block, beside?: Block): Block {
     const at = left.findIndex((i) => a[i] === line);
     return at < 0 ? undefined : left.splice(at, 1)[0];
   });
-  const places = paired.map((match) => match ?? left.shift());
-  const added = after.slice(from, toB).filter((_, j) => places[j] === undefined);
-  const fresh = saidIds(added, new Set([...ids, ...(beside?.boxIds ?? [])])).rows;
-  const middle = places.map((i) => (i === undefined ? fresh.shift()! : ids[i]!));
+  const unmatched = after.slice(from, toB).filter((_, j) => paired[j] === undefined);
+  const remaining = carriedIds(
+    unmatched,
+    { rows: left.map((i) => before[i]!), ids: { rows: left.map((i) => ids[i]!), columns: [] } },
+    { rows: [...ids, ...(beside?.boxIds ?? [])], columns: [] },
+  ).rows;
+  const middle = paired.map((i) => (i === undefined ? remaining.shift()! : ids[i]!));
   return { ...b, boxIds: [...ids.slice(0, from), ...middle, ...ids.slice(to)] };
 }
 

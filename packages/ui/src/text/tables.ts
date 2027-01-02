@@ -216,9 +216,8 @@ function pairs(before: string[][], after: string[][]): number[] {
   return placed((j) => (way[j]! >= 0 && worth[way[j]!]![j]! >= 0 ? from + way[j]! : -1));
 }
 /**
- * The ids of `rows`, which came without any, once they were the table `was`: an edit by an agent, which sends cells alone,
- * or by a page from before there were ids. Only here the texts tell which row is which. One that is new gets an id that
- * neither `was` nor `beside` has.
+ * Carry ids by content for lines that came without ids, including table rows and grid boxes ([name, html]).
+ * A new line gets an id that neither `was` nor `beside` has.
  */
 export function carriedIds(rows: string[][], was: Table, beside?: TableIds): TableIds {
   const taken = new Set([was.ids, beside].flatMap((ids) => (ids ? [...ids.rows, ...ids.columns] : [])));
