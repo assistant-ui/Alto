@@ -4,7 +4,7 @@ import { once } from "./find-again";
 import { type Hunk, lineHunks } from "./line-hunks";
 import { oneLine } from "./one-line";
 import { byLines, holds, kept, rebase, stretch, wordsOf } from "./rebase";
-import { countStillIn, stillIn } from "./still-in";
+import { countStillIn } from "./still-in";
 
 /**
  * `mine`, changed from `base`, over the file as it is now (`theirs`): both changes (alto-ui/rebase). Where both changed
@@ -93,7 +93,7 @@ function otherWord(base: string, theirs: string, at: number, before: boolean): b
   if (!changed) return false;
   let end = 0;
   const word = wordsOf(was).find((one) => (end += one.length) > at || (before && end === at))!;
-  return !stillIn([word], wordsOf(now.slice(changed.fromB, changed.toB)))(word);
+  return countStillIn([word], wordsOf(now.slice(changed.fromB, changed.toB))) === 0;
 }
 
 /** Whether new typing in `mine` goes on in a word that somebody made another one in `theirs`: laid letter by letter it would join that. */

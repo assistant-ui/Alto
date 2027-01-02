@@ -14,13 +14,6 @@ function correction(word: string, others: string[][]) {
   });
 }
 
-/** Which of `words` are in `others` still, maybe corrected. */
-export function stillIn(words: string[], others: string[]): (word: string) => boolean {
-  const whole = new Set(others);
-  const candidates = size(words) * size(others) > MAX_LETTERS ? [] : others.map(letters);
-  return (word) => whole.has(word) || (candidates.length > 0 && correction(word, candidates) >= 0);
-}
-
 /** How many words remain, using each occurrence once. Match whole words before corrections. */
 export function countStillIn(words: string[], others: string[]): number {
   const left = new Map<string, number>();
