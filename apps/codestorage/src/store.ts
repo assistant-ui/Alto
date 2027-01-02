@@ -150,6 +150,22 @@ function sameFiles(a: Draft, b: Draft) {
   });
 }
 
+/** The note owns the message and its sync state. Only file versions come from the main record. */
+function mergeMessages(drafts: Map<string, Draft>) {
+  const merged: string[] = [];
+  for (const [key, note] of drafts) {
+    if (!key.endsWith(PARTING) || typeof note.revision !== "string") continue;
+    const id = key.slice(0, -PARTING.length);
+    const base = drafts.get(id);
+    if (!base) continue;
+    const sent = note.sent && { ...note.sent, files: base.sent?.files ?? [] };
+    drafts.set(id, { ...base, message: note.message, sent });
+    drafts.delete(key);
+    merged.push(id);
+  }
+  return merged;
+}
+
 /**
  * Changes the drafts of the repository `id` in one transaction, so no window writes over what another one just did: `change`
  * gets them all by their ids, or only `at` and its notes. Answers what `change` does.
@@ -176,12 +192,9 @@ export async function inDrafts<T>(id: string, change: (all: Map<string, Draft>) 
         for (const entry of base.changes) if (same(entry[1], before.get(entry[0]))) entry[1] = before.get(entry[0])!;
       }
     }
-    if (base && revision && note) {
-      const sent = note.sent && { ...note.sent, files: base.sent?.files ?? [] };
-      was.set(at, { ...base, message: note.message, sent });
-      was.delete(key);
-    } else if (base) was.set(at, base);
+    if (base) was.set(at, base);
   }
+  const merged = mergeMessages(was);
   const now = new Map(was);
   const parted = partedKeys(id).filter((k) => !at || k.startsWith(PARTED + key)).map((k) => [k, localStorage.getItem(k) ?? ""] as const);
   for (const [k, message] of parted) {
@@ -191,7 +204,10 @@ export async function inDrafts<T>(id: string, change: (all: Map<string, Draft>) 
   const answer = change(now);
   for (const at of was.keys()) if (!now.has(at)) s.delete(at);
   for (const [slot, draft] of now) if (slot !== at && was.get(slot) !== draft) s.put(draft);
-  if (at) {
+  if (!at) {
+    // A claim writes the whole draft or moves it away. Leave untouched drafts split.
+    for (const slot of merged) if (was.get(slot) !== now.get(slot)) s.delete(slot + PARTING);
+  } else {
     const draft = now.get(at);
     if (!draft || !draft.changes.length) {
       if (draft && draft !== was.get(at)) s.put(draft);
