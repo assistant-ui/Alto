@@ -78,7 +78,7 @@ import { log } from "../../platform/log";
 import { formatSecret } from "../../identity/oauth/oauth";
 import { DESKTOP_APP } from "../../../../packages/protocol/src/cloud-headers";
 import { cleanText } from "../../../../packages/protocol/src/shown-name";
-import { SESSION_APP, SESSION_ID, filesBeside, hasAgent, pairOf, sessionLabel, sessionPath, startAsSent, appsOn, tooOld, APP_MESSAGE_MAX, APP_COMMANDS_A_MINUTE } from "./protocol";
+import { SESSION_APP, SESSION_ID, filesBeside, pairOf, sessionLabel, sessionPath, startAsSent, appsOn, tooOld, APP_MESSAGE_MAX, APP_COMMANDS_A_MINUTE } from "./protocol";
 import { mayConverse, type FileOf } from "./converse";
 import { fileToOpen, type FileAsk } from "./open-file";
 import { askBeside } from "./agent-session";
@@ -289,8 +289,8 @@ export async function agentsRoute(request: Request, path: string, user: string, 
     if (v) await keepSession(exports, user, v);
     return json({ session: v });
   };
-  // A session on a host, from the CLI: read only, and the agent in it is the host's, signed in yet or not.
-  if (cli && request.method !== "GET" && (await exports.AgentTrace.getByName(id).placement(user))) return rest === "/grant" ? fail("has-agent", hasAgent(), 409) : browserOnly();
+  // A session that a host ran an agent in, from the CLI: read only. Whether its place is free, the session says (cliGrant).
+  if (cli && rest !== "/grant" && request.method !== "GET" && (await exports.AgentTrace.getByName(id).placement(user))) return browserOnly();
   if (rest === "" && request.method === "GET") {
     // `trace`: it has its agent's log here (/trace), though it may run on no host now.
     const [v, placed] = await Promise.all([stub.view(user), exports.AgentTrace.getByName(id).placement(user)]);
