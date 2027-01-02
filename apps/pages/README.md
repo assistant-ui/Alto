@@ -118,9 +118,10 @@ block's words are inline Markdown (`shared/doc.ts` says how).
   `5. `. Markdown copies and downloads put a blank line before a list that
   starts at another number than 1 under a row, so other readers keep them apart.
 - **Markdown code blocks.** On import or multiline plain-text paste, three or
-  more backticks at the start of a line can open a code block only if the
-  rest of that line contains no backticks. The closing line needs at least
-  as many backticks. Only spaces and tabs may follow them. Backticks four
+  more backticks or tildes (`~~~`) at the start of a line can open a code block
+  only if the rest of that line contains none of the same. Four or more tildes
+  with nothing after them stay a line. The closing line needs at least as many
+  of the sign that opened it. Only spaces and tabs may follow them. Signs four
   or more columns farther in than the opening line stay in the code. A tab
   advances to the next multiple of four columns.
   Each line of the code loses as much indentation as the opening line has, so

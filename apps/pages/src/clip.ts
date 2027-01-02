@@ -31,7 +31,8 @@ export function firstNumbers(blocks: Loose[]): Loose[] {
   return blocks.map(({ start, ...b }, i) => (start === undefined || rows[i]?.n !== rows[i]?.from ? b : { ...b, start }));
 }
 
-const FENCE = /^(\s*)(`{3,})[^`]*$/;
+/** The line that opens code, of "`" or of "~". Four or more "~" alone are a line somebody drew, as under a heading in plain text. */
+const FENCE = /^(\s*)(`{3,}(?=[^`]*$)|(?!~{4,}\s*$)~{3,}(?=[^~]*$))/;
 /** A sandbox fence can name a language, one word, before the word sandbox and a file path after it. Any other title is plain code's. */
 const SANDBOX = /^\s*`{3,}\s*(?:[\w+#.-]+\s+)?sandbox(?:\s+(\S+))?\s*$/;
 /** Whether a fence is a sandbox's, another app's page, an example or plain code. */
@@ -71,8 +72,8 @@ function fenceAt(lines: string[], i: number): { block: Loose; end: number } | un
     if (!open) return -1;
     const indent = columns(open[1]!);
     for (let j = from + 1; j < lines.length; j++) {
-      const close = /^(\s*)(`+)[ \t]*$/.exec(lines[j]!);
-      if (!close || close[2]!.length < open[2]!.length) continue;
+      const close = /^(\s*)(`+|~+)[ \t]*$/.exec(lines[j]!);
+      if (!close || !close[2]!.startsWith(open[2]!)) continue;
       if (columns(close[1]!) < indent + 4) return j;
     }
     return -1;
@@ -275,9 +276,9 @@ const endsItem = (line: string) =>
   FENCE.test(line) ||
   /^\s*\$\$/.test(line) ||
   (line.includes("|") && ruled(line));
-/** A backslash before a star or backtick already belongs to inline Markdown. */
+/** A backslash before a star, a backtick or a "~" already belongs to inline Markdown. */
 function escapeItemLine(line: string) {
-  const marker = line.replace(/^\\(?![*`])/, "");
+  const marker = line.replace(/^\\(?![*`~])/, "");
   return endsItem(marker) ? "\\" + line : line;
 }
 
@@ -366,7 +367,7 @@ export function fromText(text: string, inLines = false): Loose[] {
   };
   /** Whether line `i`, set in as `line`, ends the list item above it. A heading, quote or picture there is the item's words. */
   const leavesItem = (i: number, line: string) =>
-    startsTable(i) || (/^\s*(?:```|\$\$)/.test(line) ? opens(i) : endsItem(line) && !FULL_DATE.test(line.trimStart()));
+    startsTable(i) || (/^\s*(?:```|~~~|\$\$)/.test(line) ? opens(i) : endsItem(line) && !FULL_DATE.test(line.trimStart()));
   /** The rows that are open since one with a long marker (WIDE), each with the column its text is in. toText sets those under them in with a tab and spaces. */
   const wide: { depth: number; text: number }[] = [];
   let previous: { row: RegExpExecArray; end: number } | undefined;
