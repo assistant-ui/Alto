@@ -4,16 +4,17 @@ import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "re
 
 let open: Element[] | undefined;
 
-/** The dialogs, menus and notices that are open. Every card with a file on it asks at each change of the page: one look is for all that ask at once. */
+/** The dialogs, menus and notices that are open. Each file shown over the page asks at each change of it: one look is for all that ask at once. With `:popover-open` in the selector, Chrome takes many times as long over a long list. */
 function opened() {
   if (!open) queueMicrotask(() => (open = undefined));
-  return (open ??= [...document.querySelectorAll(`:is(.menu, .toasts):popover-open, ${MODAL}`)]);
+  return (open ??= [...[...document.querySelectorAll(".menu, .toasts")].filter((el) => el.matches(":popover-open")), ...document.querySelectorAll(MODAL)]);
 }
 
-/** Whether a dialog that `slot` isn't in is open, or a menu or a notice over the box it is in. */
-function useCovered(slot: RefObject<HTMLElement | null>) {
+/** Whether a dialog that `slot` isn't in is open, or a menu or a notice over the box it is in. One `under` the page has what covers it over it already. */
+function useCovered(slot: RefObject<HTMLElement | null>, under: boolean) {
   const [covered, setCovered] = useState(false);
   useEffect(() => {
+    if (under) return;
     const over = (el: Element) => {
       if (el.contains(slot.current)) return false;
       if (el.matches(MODAL)) return true;
@@ -29,8 +30,8 @@ function useCovered(slot: RefObject<HTMLElement | null>) {
     document.addEventListener("toggle", toggled, true);
     look();
     return () => (gone.disconnect(), document.removeEventListener("toggle", toggled, true));
-  }, [slot]);
-  return covered;
+  }, [slot, under]);
+  return covered && !under;
 }
 
 /**
@@ -40,9 +41,7 @@ function useCovered(slot: RefObject<HTMLElement | null>) {
  */
 export function LiveFile({ address, away = false, wait = 350 }: { address: string; away?: boolean; wait?: number }) {
   const slot = useRef<HTMLDivElement>(null);
-  // One behind this page has what covers it over it already.
-  const covered = useCovered(slot);
-  const aside = (covered && !address.startsWith("under:")) || away;
+  const aside = useCovered(slot, address.startsWith("under:")) || away;
   useEffect(() => {
     let shown: { remove(): void } | undefined;
     const start = setTimeout(() => (shown = alto.embedFile(slot.current!, address)), wait);
