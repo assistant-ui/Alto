@@ -84,8 +84,31 @@ function moveOf(id: string, to: string, file: () => Library, edit: (change: Edit
 
 /** What a person wrote in a change, each by the field it is for. */
 function wordsIn(change: Edit): Record<string, string> {
-  const [id, values] = change.kind === "add" ? [change.shortcut.id, change.shortcut] : change.kind === "change" ? [change.id, change.after] : ["", {}];
-  return Object.fromEntries((["name", "input"] as const).flatMap((field) => (values as Partial<Shortcut>)[field] ? [[`${id}/${field}`, (values as Partial<Shortcut>)[field]!]] : []));
+  if (change.kind !== "add" && change.kind !== "change") return {};
+  const id = change.kind === "add" ? change.shortcut.id : change.id;
+  const { steps, ...fields } = change.kind === "add" ? change.shortcut : change.after;
+  const before = change.kind === "change" ? change.before.steps : undefined;
+  const words: Record<string, string> = {};
+  for (const [field, value] of Object.entries(fields)) {
+    if (typeof value === "string" && value && !["id", "icon", "format"].includes(field)) words[`${id}/${field}`] = value;
+  }
+  const unmatched = before?.filter((old, i) => !same(old, steps?.[i])) ?? [];
+  steps?.forEach((step, i) => {
+    // Steps have no ids. Moving a step doesn't change its words.
+    if (same(before?.[i], step)) return;
+    const match = unmatched.findIndex((old) => same(old, step));
+    if (match >= 0) {
+      unmatched.splice(match, 1);
+      return;
+    }
+    const old = before?.length === steps.length ? before[i] : undefined;
+    for (const [field, value] of Object.entries(step)) {
+      if (typeof value !== "string" || !value || ["kind", "by", "what", "from"].includes(field)) continue;
+      if (old?.kind === step.kind && Reflect.get(old, field) === value) continue;
+      words[`${id}/steps/${i}/${step.kind}/${field}`] = value;
+    }
+  });
+  return words;
 }
 
 /** How often a change goes out in all while nobody says what became of it: one the backend breaks on would never end. */

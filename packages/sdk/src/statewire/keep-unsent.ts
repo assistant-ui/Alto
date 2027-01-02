@@ -14,11 +14,12 @@
 //   - for UNSENT_MS since the page last wrote it. With nobody signed in nothing is kept, nor on a host that hands out no
 //     token, nor by a page that got none as it started although it asked three more times (7 s, while the host
 //     couldn't tell or was still loading: dbatToken's `temporary`): the connection needs the token too;
-//   - one page holds a place at a time (Web Locks), as a file's host knows a page by its id: a second tab on the same
+//   - only one page holds each place at a time (Web Locks), as a file's host knows a page by its id: a second tab on the same
 //     file gets a place of its own, and a place whose page is gone is taken by the next that opens the file;
 //   - a page only shown inside another (a card in Library) takes no place: it could send nothing;
 //   - where storage is full or blocked it stays in the page, as without this.
 // The file's host lets a page's id be used by the person it belongs to alone, and runs no number twice (statewire.ts).
+import { StatewireClient, type Statewire } from "statewire";
 import { KeyValueSessionStorage } from "statewire/storage";
 import { shownInside } from "../../../ui/src/files/here.ts";
 import { KEPT, OWN, UNSENT_COMMANDS, UNSENT_MS } from "../../../ui/src/storage/kept-names.ts";
@@ -29,6 +30,7 @@ import { CloudError } from "../page/cloud-error.ts";
 import { type LiveWorker } from "../page/live-workers.ts";
 import { tellKeepsUnsent } from "../page/keeps-unsent.ts";
 import { fromShell } from "../page/shell-ask.ts";
+import { cloudTransport } from "./cloud-transport.ts";
 
 /** The pages of one person that each keep theirs for one file. One more keeps it in the page only. */
 const PLACES = 4;
@@ -74,7 +76,7 @@ const hold = (name: string) =>
   });
 
 /** Where this page keeps what the file hasn't answered; undefined: in the page only. */
-async function place(liveWorker: LiveWorker): Promise<string | undefined> {
+async function place(liveWorker: LiveWorker, replay: (key: string) => Promise<void>): Promise<string | undefined> {
   if (typeof navigator === "undefined" || !navigator.locks) return undefined;
   // One only shown inside another reads the file, whoever looks at it: what it took over would be refused.
   if (shownInside()) return undefined;
@@ -87,12 +89,22 @@ async function place(liveWorker: LiveWorker): Promise<string | undefined> {
     const theirs = key.startsWith(`${KEPT}${OWN}${host} `) && !key.startsWith(`${KEPT}${OWN}${who} `);
     if (theirs || !(Date.now() - keptAt(key).at < UNSENT_MS)) localStorage.removeItem(key);
   }
-  // A place with something unanswered in it first: its page is gone, and this one sends it. A page whose every change was answered leaves a record too.
+  // Take one place for this page. Each other waiting place needs its own client id and command numbers.
+  let mine: string | undefined;
   for (const waits of [true, false]) {
     for (let i = 0; i < PLACES; i++) {
       const key = `${KEPT}${OWN}${who} ${UNSENT_COMMANDS}${liveWorker.id}:${i}`;
-      if (keptAt(key).waits === waits && (await hold(key))) return key;
+      if (keptAt(key).waits !== waits) continue;
+      if (mine) {
+        void navigator.locks.request(key, { ifAvailable: true }, (lock) => {
+          if (lock && !left && !signedOutSince() && keptAt(key).waits) return replay(key);
+        }).catch(() => {});
+      } else if (await hold(key)) {
+        if (!waits) return key;
+        mine = key;
+      }
     }
+    if (mine) return mine;
   }
   return undefined;
 }
@@ -154,25 +166,33 @@ function toKeep(value: string, join?: Join): string {
 /**
  * How many commands Statewire's record `value` holds that the file hasn't answered, with the refusals no page has been
  * told of yet: what Alto names to the person before they sign out (the erase page's unsentOf). One where it can't be read.
+ * A temporary client stays through all answers: even a successful result may say some words weren't saved.
  */
-function waiting(value: string): number {
+function waiting(value: string, allAnswers = false): number {
   try {
     const { lanes } = JSON.parse(value) as { lanes: Record<string, { commands: { localMeta?: unknown }[]; outbox?: unknown[]; inbox?: { failure?: unknown }[] }> };
-    return Object.values(lanes).reduce((n, lane) => n + lane.commands.filter(own).length + (lane.outbox?.length ?? 0) + (lane.inbox?.filter((told) => told.failure).length ?? 0), 0);
+    return Object.values(lanes).reduce((n, lane) => n + lane.commands.filter(own).length + (lane.outbox?.length ?? 0) + (lane.inbox?.filter((told) => allAnswers || told.failure).length ?? 0), 0);
   } catch {
     return 1;
   }
 }
 
-function backendOf(liveWorker: LiveWorker, join?: Join): Backend {
+function backendOf(take: () => Promise<string | undefined>, join?: Join, done?: () => void): Backend {
   /** What the page has of it: storage may not. Undefined until it is read. */
   let here: string | null | undefined;
   let key: string | undefined;
-  const placed = place(liveWorker).then(
-    (at) => void (key = left ? undefined : at),
-    () => {},
-  );
-  leaving.add(() => void (key = undefined));
+  // Some pages prepare this storage but never mount it. Only a reader starts replay.
+  let placing: Promise<void> | undefined;
+  const placed = () =>
+    (placing ??= take().then(
+      (at) => void (key = left ? undefined : at),
+      () => {},
+    ));
+  const leave = () => {
+    key = undefined;
+    if (leaving.delete(leave)) done?.();
+  };
+  leaving.add(leave);
   const drop = () => {
     try {
       if (key) localStorage.removeItem(key);
@@ -182,7 +202,7 @@ function backendOf(liveWorker: LiveWorker, join?: Join): Backend {
   };
   return {
     async getItem() {
-      await placed;
+      await placed();
       if (here !== undefined) return here;
       try {
         here = (key && (JSON.parse(localStorage.getItem(key) ?? "null") as { value?: string } | null)?.value) || null;
@@ -193,12 +213,14 @@ function backendOf(liveWorker: LiveWorker, join?: Join): Backend {
       }
       // Said again by the page that takes it over: the shell may be another than the one that heard it first.
       if (here && waiting(here)) tellKeepsUnsent();
+      if (done && (!here || !waiting(here, true))) leave();
       return here;
     },
     async setItem(_, value) {
-      await placed;
+      await placed();
       here = value;
-      if (!key || signedOutSince()) return;
+      if (!key) return;
+      if (signedOutSince()) return leave();
       try {
         const keeps = toKeep(value, join);
         const waits = waiting(keeps);
@@ -208,11 +230,13 @@ function backendOf(liveWorker: LiveWorker, join?: Join): Backend {
         // Full or blocked: an older copy would lack what was sent since, so none stays.
         drop();
       }
+      if (done && !waiting(value, true)) leave();
     },
     async removeItem() {
-      await placed;
+      await placed();
       here = null;
       drop();
+      if (done) leave();
     },
   };
 }
@@ -228,11 +252,28 @@ const unsendable = () => null;
  * commands say what they saw, so the file can tell that somebody changed the same thing meanwhile: it then merges, or
  * refuses, and `onCommandChange` hears a kept command's end (`status: "settled"`, with `failure` where it was refused)
  * in the page that sent it again, which can hand the person their words back. A kept
- * command has KEPT_COMMAND as its `localMeta` there, the page's own none. Needs statewire 0.38.7 or newer.
+ * command has KEPT_COMMAND as its `localMeta` there, the page's own none. Pass `answered` for updates from the other
+ * closed tabs, each under its own storage key. Needs statewire 0.38.7 or newer.
  */
-export function unstable_keepUnsent(liveWorker: LiveWorker, join?: Join) {
+export function unstable_keepUnsent<C extends Statewire.Commands>(liveWorker: LiveWorker, join?: Join, answered?: (command: Statewire.CommandUpdate<C>, place: string) => void) {
   listen();
   let backend = backends.get(liveWorker.path);
-  if (!backend) backends.set(liveWorker.path, (backend = backendOf(liveWorker, join)));
-  return KeyValueSessionStorage({ backend, key: liveWorker.id, principal: "own", migrate: unsendable });
+  const session = (backend: Backend) => KeyValueSessionStorage({ backend, key: liveWorker.id, principal: "own", migrate: unsendable });
+  if (!backend) {
+    const replay = (key: string) =>
+      new Promise<void>((resolve) => {
+        const extra = backendOf(async () => key, join, () => {
+          client.dispose();
+          resolve();
+        });
+        const client = new StatewireClient<unknown, C>({
+          transport: cloudTransport<unknown, C>(liveWorker),
+          storage: { session: session(extra) },
+          onCommandChange: (command) => answered?.(command, key),
+        });
+      });
+    backend = backendOf(() => place(liveWorker, replay), join);
+    backends.set(liveWorker.path, backend);
+  }
+  return session(backend);
 }
