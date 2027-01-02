@@ -964,29 +964,62 @@ function altoAgent(parent: string | null, cleanPath: typeof appPath, tokenKey: s
   // it, and a text box in <main> more than half the window high; or <main> on paper (paper-height.ts), where that is
   // higher. At most what <main> says in data-paper-most, where an app draws less for paper than it scrolls: no empty
   // sheets come after that. Measured half a second after the last added or removed node, input, size change or font.
+  // Laying a long <main> out for paper holds up what the person types by a fifth of a second and more. So that waits
+  // until three seconds after their last letter, or till they press ⌘P or the pointer leaves the page, as for the
+  // browser's menu; meanwhile <main> is as much higher on paper as it last was.
   let measuring: ReturnType<typeof setTimeout> | undefined;
+  /** When they last pressed a key, but for a shortcut. */
+  let typed = -Infinity;
+  /** How much higher <main> was on paper than what scrolls. */
+  let more = 0;
   const measured = new WeakSet<Element>();
   const paper = onPaper();
   const sizes = new ResizeObserver(() => measure());
   const nodes = new MutationObserver(() => measure());
+  const size = () => {
+    const main = document.querySelector("main");
+    const boxes: Element[] = [...(main?.querySelectorAll("textarea") ?? [])].filter((box) => box.clientHeight > innerHeight / 2);
+    // With such a text box the page is an editor, and a copy would take long.
+    const sheet = boxes.length ? null : main;
+    for (let el: Element | null = main ?? document.documentElement; el; el = el.parentElement) boxes.push(el);
+    const height = innerHeight + Math.max(...boxes.map((el) => el.scrollHeight - el.clientHeight));
+    const wait = sheet ? typed + 3000 - performance.now() : 0;
+    measuring = undefined;
+    if (wait > 0) measuring = setTimeout(size, wait);
+    else more = sheet ? Math.max(0, paper(sheet) - height) : 0;
+    // The copy it measured is no change of the page's.
+    nodes.takeRecords();
+    const most = Number(main?.dataset.paperMost) || Infinity;
+    post({ type: "alto:page-size", height: Math.min(most, height + more) });
+    for (const el of [document.documentElement, document.body, main, ...(main?.children ?? [])])
+      if (el && !measured.has(el)) sizes.observe((measured.add(el), el));
+  };
   const measure = () => {
     clearTimeout(measuring);
-    measuring = setTimeout(() => {
-      const main = document.querySelector("main");
-      const boxes: Element[] = [...(main?.querySelectorAll("textarea") ?? [])].filter((box) => box.clientHeight > innerHeight / 2);
-      // With such a text box the page is an editor, and a copy would take long.
-      const sheet = main && !boxes.length ? paper(main) : 0;
-      for (let el: Element | null = main ?? document.documentElement; el; el = el.parentElement) boxes.push(el);
-      // The copy it measured is no change of the page's.
-      nodes.takeRecords();
-      const most = Number(main?.dataset.paperMost) || Infinity;
-      post({ type: "alto:page-size", height: Math.min(most, Math.max(sheet, innerHeight + Math.max(...boxes.map((el) => el.scrollHeight - el.clientHeight)))) });
-      for (const el of [document.documentElement, document.body, main, ...(main?.children ?? [])])
-        if (el && !measured.has(el)) sizes.observe((measured.add(el), el));
-    }, 500);
+    measuring = setTimeout(size, 500);
   };
   nodes.observe(document, { childList: true, subtree: true });
   for (const type of ["input", "resize"]) window.addEventListener(type, measure, { capture: true, passive: true });
+  window.addEventListener(
+    "keydown",
+    (e) => {
+      const shortcut = (e.metaKey || e.ctrlKey) && !e.altKey;
+      typed = shortcut ? -Infinity : performance.now();
+      if (!measuring || !shortcut || e.keyCode !== 80) return;
+      clearTimeout(measuring);
+      size();
+    },
+    { capture: true, passive: true },
+  );
+  window.addEventListener(
+    "pointerout",
+    (e) => {
+      if (e.relatedTarget) return;
+      typed = -Infinity;
+      if (measuring) measure();
+    },
+    { capture: true, passive: true },
+  );
   document.fonts?.addEventListener("loadingdone", measure);
   measure();
   // The margins of the app's IntersectionObservers, which browsers leave out in a frame (observer-margins.ts). Another
