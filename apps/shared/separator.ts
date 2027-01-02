@@ -3,7 +3,7 @@ import { isQuotedTsvField } from "./tsv-quote";
 
 /** What can part the cells of a CSV. */
 export type Separator = "," | ";" | "\t" | "|";
-const MARKS: Separator[] = [",", ";", "\t", "|"];
+export const MARKS: readonly Separator[] = [",", ";", "\t", "|"];
 
 /** The rows that decide, at most. */
 const READ = 1000;
@@ -31,7 +31,7 @@ function rowsBy(text: string, by: Separator): Row[] {
       next.lastIndex = i;
       let mark = next.exec(text);
       while (mark?.[0] === '"') {
-        if ((MARKS as string[]).includes(text[mark.index - 1]!)) sound = false;
+        if ((MARKS as readonly string[]).includes(text[mark.index - 1]!)) sound = false;
         mark = next.exec(text);
       }
       i = mark?.index ?? text.length;
