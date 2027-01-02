@@ -841,7 +841,7 @@ export interface EditorOptions {
   /** A link was pressed to be opened. */
   onOpen(href: string): void;
   /** A day in the words was pressed, by someone who can change it: `redate` changes that one. */
-  onDate(el: HTMLElement, day: string): void;
+  onDate(day: string): void;
   /** ⌘K: a link is asked for. */
   onLink(): void;
 }
@@ -1943,13 +1943,18 @@ export class Editor {
     return [...(this.el(id)?.querySelectorAll("a") ?? [])].filter((a) => hrefOf(a) === href);
   }
 
-  /** The day that was pressed becomes another one, in the look it has. */
-  redate(day: string, words: string) {
-    if (!this.#editable || !this.#dated) return;
+  dateAnchor() {
+    if (!this.#dated) return;
     const { id, href, n, of } = this.#dated;
     const days = this.#days(id, href);
     // Somebody else may have changed, moved or removed it since the calendar opened: none is picked by guess.
-    const el = days.length === of ? days[n] : undefined;
+    return days.length === of ? days[n] : undefined;
+  }
+
+  /** The day that was pressed becomes another one, in the look it has. */
+  redate(day: string, words: string) {
+    if (!this.#editable || !this.#dated) return;
+    const el = this.dateAnchor();
     if (!el) return this.#opts.onProblem(new Error("The date wasn't changed, as its line changed meanwhile."));
     this.#editor.update(
       () => {
@@ -2508,7 +2513,7 @@ export class Editor {
       });
       const days = this.#days(id!, href!);
       this.#dated = { id: id!, href: href!, n: days.indexOf(link), of: days.length };
-      return this.#opts.onDate(link, day);
+      return this.#opts.onDate(day);
     }
     if (href && (!this.#editable || e.metaKey || e.ctrlKey)) this.#opts.onOpen(href);
   }

@@ -53,14 +53,23 @@ export function Calendar({ label, min, max, ...picks }: { label: string; min?: s
  * A calendar under a day that is on the page, `at`: open while it is given. Picking a day, Escape or a press elsewhere
  * closes it (`onClose`), and the focus goes to `refocus`.
  */
-export function CalendarPop({ at, onChange, onClose, refocus }: { at?: { anchor: HTMLElement; day: string }; onChange: (day: string) => void; onClose: () => void; refocus: () => HTMLElement | null }) {
+export function CalendarPop({ at, onChange, onClose, refocus }: { at?: { anchor: () => HTMLElement | undefined; day: string }; onChange: (day: string) => void; onClose: () => void; refocus: () => HTMLElement | null }) {
   // As it closes it still shows the day it was on.
   const last = useRef(at);
   if (at) last.current = at;
+  // The page can redraw the day between placements. Keep the last position if the day disappears.
+  const box = useRef<DOMRect | undefined>(undefined);
+  const anchor = {
+    getBoundingClientRect() {
+      const el = last.current?.anchor();
+      if (el) box.current = el.getBoundingClientRect();
+      return box.current ?? new DOMRect();
+    },
+  };
   const content = useRef<HTMLDivElement>(null);
   return (
     <Popover open={!!at} onOpenChange={(open) => !open && onClose()}>
-      <PopoverContent ref={content} className="pop calendar-pop" anchor={last.current?.anchor} align="start" sideOffset={6} aria-label="Pick a date" initialFocus={() => content.current?.querySelector<HTMLElement>("td[tabindex='0']") ?? null} finalFocus={refocus}>
+      <PopoverContent ref={content} className="pop calendar-pop" anchor={anchor} align="start" sideOffset={6} aria-label="Pick a date" initialFocus={() => content.current?.querySelector<HTMLElement>("td[tabindex='0']") ?? null} finalFocus={refocus}>
         {/* The day it was on, pressed again, stays: the page has a day there. */}
         <Calendar label="Date" value={last.current?.day ?? null} onChange={(day) => (day && onChange(day), onClose())} />
       </PopoverContent>

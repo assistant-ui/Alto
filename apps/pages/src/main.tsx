@@ -1464,7 +1464,7 @@ function Sheet({ file, state, moved, canEdit, owned, people, away, members, onMe
   /** The templates' dialog: for this page (it is filled while it is empty), or for a new one whatever is on this one. */
   const [templates, setTemplates] = useState<false | "here" | "new">(false);
   /** The day in the words whose calendar is open. */
-  const [dating, setDating] = useState<{ anchor: HTMLElement; day: string }>();
+  const [dating, setDating] = useState<string>();
   /** The person's pages are shown to link to one, where the caret is. */
   const [linking, setLinking] = useState(false);
   /** Opens what a link goes to: another page in Alto, by its file, or an address in a new tab. */
@@ -1709,7 +1709,7 @@ function Sheet({ file, state, moved, canEdit, owned, people, away, members, onMe
         field.setSelectionRange(field.value.length, field.value.length);
       },
       onOpen: (href) => latest.current.openLink(href),
-      onDate: (anchor, day) => setDating({ anchor, day }),
+      onDate: setDating,
       onLink: () => document.querySelector<HTMLElement>("[data-link]")?.click(),
     });
     held.current = made;
@@ -2602,7 +2602,7 @@ function Sheet({ file, state, moved, canEdit, owned, people, away, members, onMe
         />
       )}
 
-      <CalendarPop at={dating} onChange={(day) => held.current?.redate(day, sayDay(day))} onClose={() => setDating(undefined)} refocus={() => root.current} />
+      <CalendarPop at={dating ? { day: dating, anchor: () => held.current?.dateAnchor() } : undefined} onChange={(day) => held.current?.redate(day, sayDay(day))} onClose={() => setDating(undefined)} refocus={() => root.current} />
 
       <Float show={linked && !marking}>
         {() => (
