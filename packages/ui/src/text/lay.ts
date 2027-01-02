@@ -1,5 +1,6 @@
 // Two people's changes to one text, in one text (a dump, a sticky, a note on a board): what each of them wrote stays.
 // What becomes of the words both changed is decided here alone (lay). And how a field shows it while somebody types in it.
+import { carriedOut } from "./error-text";
 import { once } from "./find-again";
 import { type Hunk, lineHunks } from "./line-hunks";
 import { oneLine } from "./one-line";
@@ -51,10 +52,83 @@ export function layLine(base: string, mine: string, theirs: string): ReturnType<
  */
 export const layAgain = (base: string, mine: string, theirs: string): string => (!base.trim() && has(theirs, mine) ? theirs : lay(base, mine, theirs).text);
 
-/** The words of a comment and what the author started editing. */
-export type CommentEdit = { id: string; text: string; from: string };
+/** The words of a comment and what the author started editing. `unanswered`: this page's own saves of it that may be in the file by then, the oldest first. */
+export type CommentEdit = { id: string; text: string; from: string; unanswered?: string[] };
 
-export function layComment({ from, text }: CommentEdit, current: string, most: number): string {
+/** `from`: what the last answered save left. `drafts`: what a field of this page may have been opened on. `out`: the saves that may be in the file, as no answer says. `sent`: how many wait for one. */
+type CommentLine = { from: string; drafts: Set<string>; out: string[]; sent: number; waiting: (() => void)[] };
+
+/**
+ * A page's saves of its comments. One comment's go one after another, each made from what the one before left: a field can
+ * close and open again on words that are still on their way. Without a connection none waits, and none as the page goes
+ * away: a command that was sent is kept with the page's unsent changes, one that waits here would be lost.
+ */
+export class CommentSaves {
+  #lines = new Map<string, CommentLine>();
+  #online = true;
+
+  constructor() {
+    addEventListener("pagehide", () => this.#send());
+  }
+
+  get busy() {
+    return [...this.#lines.values()].some((line) => line.sent > 0);
+  }
+
+  online(is: boolean) {
+    this.#online = is;
+    if (!is) this.#send();
+  }
+
+  /** All that wait, now. */
+  #send() {
+    for (const line of this.#lines.values()) for (const go of line.waiting.splice(0)) go();
+  }
+
+  save(edit: CommentEdit, send: (edit: CommentEdit) => Promise<unknown>, key = edit.id): Promise<void> {
+    const line: CommentLine = this.#lines.get(key) ?? { from: edit.from, drafts: new Set(), out: [], sent: 0, waiting: [] };
+    this.#lines.set(key, line);
+    return new Promise((done, failed) => {
+      const go = () => {
+        // A field opened on other words already includes what it saw of everybody's changes.
+        if (!line.drafts.has(edit.from)) Object.assign(line, { from: edit.from, drafts: new Set(), out: [] });
+        const text = edit.text.trim();
+        line.drafts.add(edit.from).add(text);
+        line.sent++;
+        const answer = send({ ...edit, from: line.from, ...(line.out.length && { unanswered: [...line.out] }) });
+        line.out.push(text);
+        const answered = () => {
+          line.sent--;
+          if (!line.sent) line.waiting.shift()?.();
+          if (!line.sent && !line.out.length) this.#lines.delete(key);
+        };
+        answer.then(
+          () => {
+            line.from = text;
+            line.out.splice(0, line.out.indexOf(text) + 1);
+            answered();
+            done();
+          },
+          (e: unknown) => {
+            if (carriedOut(e) !== "maybe" && line.out.includes(text)) line.out.splice(line.out.indexOf(text), 1);
+            answered();
+            failed(e);
+          },
+        );
+      };
+      if (!line.sent || !this.#online) go();
+      else line.waiting.push(go);
+    });
+  }
+}
+
+/** An unanswered save can serve as the base when the file still has exactly those words. */
+export const commentFrom = (edit: CommentEdit, current: string) =>
+  Array.isArray(edit.unanswered) && edit.unanswered.includes(current) ? current : edit.from;
+
+export function layComment(edit: CommentEdit, current: string, most: number): string {
+  const { text } = edit;
+  const from = commentFrom(edit, current);
   const words = typeof text === "string" ? text.trim() : "";
   if (!words || words.length > most) throw new Error(`A comment is 1 to ${most.toLocaleString("en-US")} characters.`);
   if (typeof from !== "string" || !from.trim() || from.length > most) throw new Error("The original comment is missing or invalid.");

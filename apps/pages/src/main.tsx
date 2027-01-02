@@ -110,7 +110,7 @@ import { useMinute } from "alto-ui/use-minute";
 import { useUnsaved } from "../../shared/use-unsaved";
 import { Fragment, lazy, Suspense, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useReducer, useRef, useState, type CSSProperties, type FormEvent, type PointerEvent as ReactPointerEvent, type ReactNode, useSyncExternalStore } from "react";
 import { useStatewire, type Statewire, type StatewireClient } from "statewire";
-import type { CommentEdit } from "alto-ui/lay";
+import { CommentSaves, type CommentEdit } from "alto-ui/lay";
 import { useWordNotes } from "alto-ui/removed-words";
 import { isFromBefore, joinTyping, notKept, useKeepUnsent } from "../../shared/use-keep-unsent";
 import { useFirstContent } from "../../shared/first-content";
@@ -2854,6 +2854,8 @@ export function Page({ worker, keeps, onSettled }: { worker: LiveWorker; keeps?:
   useLayoutEffect(() => files.next(), [files, state?.blocks]);
   // Every edit goes to the file as it is made: the page restarts once none is on its way.
   const [sending] = useState(() => new Sending());
+  const [saves] = useState(() => new CommentSaves());
+  useEffect(() => saves.online(connection.status === "connected"), [saves, connection.status]);
   /** Its files that this person took away last, not brought back since. */
   const leaving = useRef(new Set<string>());
   /** One at a time: a second press while a copy is being made makes no second copy, and Alto doesn't restart the page meanwhile. */
@@ -2983,7 +2985,7 @@ export function Page({ worker, keeps, onSettled }: { worker: LiveWorker; keeps?:
   return (
     <>
       {/* Until its state comes there is the skeleton (open.tsx); Waiting says why it can't come. */}
-      {state ? <Files value={files}><Sheet file={worker.id} state={state} canEdit={canEdit} owned={worker.roles.includes("owner")} people={people} away={away} members={members} onMembers={readMembers} cursors={cursors} onWhere={tellWhere} author={state.author ? who(state.author) : undefined} who={who} self={who(self ?? "")} send={send} onNamed={(now, seen) => commands.named({ ...now, name: oneLine(now.name), title: oneLine(now.title) }, seen)} onComment={(comment) => commented(commands.comment(comment), comment.text)} onResolve={(id, resolved) => commented(commands.resolve({ id, resolved }))} onUncomment={(id, saw, revs) => commented(commands.uncomment({ id, saw, revs }))} onRecomment={(edit) => commented(commands.recomment(edit), edit.text)} onReact={(id, reaction) => commented(commands.react({ id, reaction, give: !commentNow(id)?.reactions?.[reaction]?.includes(me.user) }))} say={said} onDuplicate={duplicate} onDelete={remove} onMake={(edit) => make(edit)} onChange={change} onShare={share} editor={editor} /></Files> : connection.degraded && <Waiting connection={connection} worker={worker} what="page" />}
+      {state ? <Files value={files}><Sheet file={worker.id} state={state} canEdit={canEdit} owned={worker.roles.includes("owner")} people={people} away={away} members={members} onMembers={readMembers} cursors={cursors} onWhere={tellWhere} author={state.author ? who(state.author) : undefined} who={who} self={who(self ?? "")} send={send} onNamed={(now, seen) => commands.named({ ...now, name: oneLine(now.name), title: oneLine(now.title) }, seen)} onComment={(comment) => commented(commands.comment(comment), comment.text)} onResolve={(id, resolved) => commented(commands.resolve({ id, resolved }))} onUncomment={(id, saw, revs) => commented(commands.uncomment({ id, saw, revs }))} onRecomment={(edit) => commented(sending.add(saves.save(edit, (next) => commands.recomment(next))), edit.text)} onReact={(id, reaction) => commented(commands.react({ id, reaction, give: !commentNow(id)?.reactions?.[reaction]?.includes(me.user) }))} say={said} onDuplicate={duplicate} onDelete={remove} onMake={(edit) => make(edit)} onChange={change} onShare={share} editor={editor} /></Files> : connection.degraded && <Waiting connection={connection} worker={worker} what="page" />}
       <Toasts connection={connection} canEdit={canEdit} toasts={[...unsent.toasts, ...refused.toasts, ...toasts]} onClose={(id) => (unsent.close(id), refused.close(id), setToasts((all) => all.filter((t) => t.id !== id)))} />
     </>
   );

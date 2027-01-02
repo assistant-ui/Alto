@@ -411,7 +411,7 @@ export function StreamView({ place, start, documents, send, touched, read, me, m
                       }}
                       onEdited={async (text) => {
                         const [mine, was] = [typed.current, typed.current.text];
-                        if (!mine.over || mine.over.id !== m.id) return;
+                        if (!mine.over || mine.over.id !== m.id || mine.sent === text) return;
                         mine.sent = text;
                         const saved = await onEdit({ id: m.id, text, from: mine.over.text });
                         if (saved) mine.over = { ...mine.over, text: text.trim() };
@@ -422,7 +422,7 @@ export function StreamView({ place, start, documents, send, touched, read, me, m
                           return void (!saved && was?.trim() && mine.told !== text && onLost("That edit wasn't saved.", text));
                         }
                         // What was typed since stays, as does a refused edit.
-                        if (saved && mine.text === was) doneEditing(m.id);
+                        if (saved && mine.sent === undefined && mine.text === was) doneEditing(m.id);
                       }}
                       onCancelEdit={() => doneEditing(m.id)}
                       onDelete={() => onDelete(m)}

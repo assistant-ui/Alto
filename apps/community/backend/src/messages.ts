@@ -1,5 +1,5 @@
 import { markOf } from "alto-ui/as-seen";
-import { lay, type CommentEdit } from "alto-ui/lay";
+import { commentFrom, lay, type CommentEdit } from "alto-ui/lay";
 import type { StatewireHost } from "statewire/host";
 import { LIMITS, sameWords, STREAM_SIZE, type Channel, type Mention, type Message, type Pin, type PostWords, type Saw, type Thread } from "../../shared/community";
 import { EVERYONE, EVERYONE_NAME, mentionsIn } from "../../shared/mentions";
@@ -210,7 +210,7 @@ export function messageCommands({
       const text = words(edit.text, !!m.files);
       if (text === m.text) return { id: m.id };
       if ("from" in edit) {
-        const from = words(edit.from, !!m.files);
+        const from = words(commentFrom(edit, m.text), !!m.files);
         reword(this, m, lay(from, text, m.text).text, { page: page ?? "" });
       } else {
         if (edit.rev !== markOf(m.text)) reject(edit.rev ? "This message has changed since you read it. Read the message again and give its rev." : "An edit needs the message's rev. Read the message again and give its rev.", "changed");

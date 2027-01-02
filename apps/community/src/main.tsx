@@ -15,7 +15,7 @@ import { shownInside } from "alto-ui/here";
 import { Toasts, Waiting, type Connection, type Toast } from "alto-ui/kit";
 import { CopyButton } from "alto-ui/kit/copy-button";
 import { Panels } from "alto-ui/kit/panels";
-import type { CommentEdit } from "alto-ui/lay";
+import { CommentSaves, type CommentEdit } from "alto-ui/lay";
 import { useCanWrite } from "alto-ui/live";
 import { useOnce } from "alto-ui/once";
 import { useEffect, useRef, useState } from "react";
@@ -166,6 +166,8 @@ function CommunityPage({ worker, state, send, outbox, documents, me, canEdit, co
 
   /** What a dialog adds, by the dialog: once however often it is tried, and never later, when the dialog may be gone. */
   const sendOnce = useOnce(outbox);
+  const [saves] = useState(() => new CommentSaves());
+  useEffect(() => saves.online(live), [saves, live]);
   // What went wrong before is over once it is tried again.
   const once: typeof sendOnce = (key, send, how) => (setToasts([]), sendOnce(key, send, how));
   const canPostIn = (stream: string) => {
@@ -184,7 +186,7 @@ function CommunityPage({ worker, state, send, outbox, documents, me, canEdit, co
     onStreamDeleted: (id) => setEditing((e) => (e?.what === "post" && e.channel.id === id ? undefined : e)),
   });
   // Alto wants to restart the page. For what else is open, a new channel's name, say, Alto looks for itself.
-  useEffect(() => alto.onRestart(() => (unsent.onlyHere() ? false : undefined)), []);
+  useEffect(() => alto.onRestart(() => (saves.busy || unsent.onlyHere() ? false : undefined)), []);
   /** Says what is going on while it takes long, and then what went wrong, if anything did. */
   function busy(text: string, work: Promise<unknown>) {
     const id = Date.now();
@@ -264,7 +266,7 @@ function CommunityPage({ worker, state, send, outbox, documents, me, canEdit, co
     onSend: (text: string, replyTo?: Answered) => sendMessage(channel!.id, id, text, replyTo),
     onArrived: arrived,
     onRetry: post,
-    onEdit: (edit: CommentEdit) => run(send.edit(edit, saw().page)),
+    onEdit: (edit: CommentEdit) => run(saves.save(edit, (next) => send.edit(next, saw().page))),
     onLost: keepLost,
     onDelete: (m: Message) => setDeleting({ kind: "message", message: m, thread: state.threads.find((t) => t.root === m.id) }),
     onCopy: copy,
