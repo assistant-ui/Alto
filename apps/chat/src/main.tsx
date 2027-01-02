@@ -883,6 +883,7 @@ function Chats({ state, loading, commands, outbox, connection, canEdit, worker, 
     setPlace(host);
   };
   const watching = hosts.find((h) => h.id === watched?.host);
+  const watchedHead = useHead(watching?.id ?? "", watching && watched?.thread);
   /** The computer a new conversation would run on, in place of this browser. */
   const [place, setPlace] = useState(() => keptOver("host"));
   const placed = hosts.find((h) => h.id === place && h.online);
@@ -1080,7 +1081,7 @@ function Chats({ state, loading, commands, outbox, connection, canEdit, worker, 
         headers={{ left: <span className="chat-name"><AppName /></span>, main: watching && watched ? <FarBar host={watching} thread={watched.thread} /> : <Bar head={head} waiting={loading && !!open && !head} canEdit={canEdit} does={does} running={!!running} /> }}
         left={inHead ? undefined : <List old={old && earlier ? { ...old, toMove: toMove.length, rest: toMove.every((c) => kind(c) !== "here"), kind, reading: reading?.chat.id, onShow: () => void oldAgain(true).catch(problem), onRead: readOne, onMove: () => void move(toMove), toDrop, onDrop: () => void drop(toDrop) } : undefined} chats={state.chats} loading={loading} open={watching ? undefined : open} hosts={hosts} watched={watched} onWatch={(id, thread) => (go(undefined), setWatched(id, thread))} onHide={(host, thread) => void hideFar(host, thread)} running={{ ...others, ...runs }} onOpen={(id) => (setReading(undefined), go(id))} onNew={canEdit ? () => (setReading(undefined), go(undefined)) : undefined} does={canEdit ? does : undefined} />}
       >
-        <section className="chat" aria-label={reading?.chat.title ?? head?.title ?? (fresh ? "New conversation" : "Conversation")}>
+        <section className="chat" aria-label={watching && watched ? watchedHead?.title || "Conversation" : reading?.chat.title ?? head?.title ?? (fresh ? "New conversation" : "Conversation")}>
           {watching && watched ? (
             <Watch key={`${watching.id} ${watched.thread}`} host={watching} thread={watched.thread} hosts={hosts.length > 0 ? hosts : undefined} onElsewhere={hosts.length > 0 ? startOn : undefined} onProblem={told} mayRestart={mayRestart} answering={midAnswer} {...stars} />
           ) : reading ? (
@@ -1335,7 +1336,7 @@ function List({ old, chats, loading, open, hosts, watched, onWatch, onHide, runn
   const add = onNew && <IconButton icon={PencilEdit02Icon} label="New conversation" onClick={() => (onNew(), closeSheet())} />;
   /** One on a computer: what it does now where that matters, else where it is. */
   const far = (id: string, { host, thread }: Remote) => (
-    <SidebarItem key={id} selected={watched?.host === host.id && watched.thread === thread.id} note={thread.status === "running" ? "…" : needsYou(thread) ? "Needs you" : host.name} onClick={() => (onWatch(host.id, thread.id), closeSheet())} end={thread.status === "ended" && onHide && <Menu label={thread.title || "Conversation"} align="end" width={200} trigger={<IconButton icon={MoreHorizontalIcon} label="More" />}><Item icon={Delete02Icon} onSelect={() => onHide(host, thread.id)}>Remove from Chat</Item></Menu>}>
+    <SidebarItem key={id} selected={watched?.host === host.id && watched.thread === thread.id} note={thread.status === "running" ? <Working /> : needsYou(thread) ? "Needs you" : host.name} onClick={() => (onWatch(host.id, thread.id), closeSheet())} end={thread.status === "ended" && onHide && <Menu label={thread.title || "Conversation"} align="end" width={200} trigger={<IconButton icon={MoreHorizontalIcon} label="More" />}><Item icon={Delete02Icon} onSelect={() => onHide(host, thread.id)}>Remove from Chat</Item></Menu>}>
       {thread.title || "Conversation"}
     </SidebarItem>
   );
@@ -1343,7 +1344,7 @@ function List({ old, chats, loading, open, hosts, watched, onWatch, onHide, runn
     <SidebarItem
       key={c.id}
       selected={c.id === open}
-      note={running[c.id] ? "…" : c.forked && <><Icon name={GitForkIcon} size={14} /><span className="sr-only">Fork</span></>}
+      note={running[c.id] ? <Working /> : c.forked && <><Icon name={GitForkIcon} size={14} /><span className="sr-only">Fork</span></>}
       end={does && <Menu label={c.title} align="end" width={180} trigger={<IconButton icon={MoreHorizontalIcon} label="More" />}><ChatItems chat={c} running={!!running[c.id]} does={does} /></Menu>}
       onClick={() => (onOpen(c.id), closeSheet())}
     >
@@ -1429,6 +1430,8 @@ function Bar({ head, waiting, canEdit, does, running }: { head?: Head; /** There
   );
 }
 
+/** A row's mark for one that is being answered: dots to the eye, which a screen reader doesn't say. */
+const Working = () => <><span aria-hidden="true">…</span><span className="sr-only">Working</span></>;
 /** It waits for the person, not at a usage limit. */
 const needsYou = (thread: Remote["thread"]) => thread.status === "waiting" && !thread.waitsUntil;
 /** Over an agent's conversation: its name, and where it is or that it waits for the person, as its row in the list, which a phone doesn't show beside it. */
