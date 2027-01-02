@@ -6,7 +6,7 @@ import { type LiveWorker } from "@alto-os/sdk";
 import { Fold, ShimmerText } from "alto-ui/kit";
 import type { CommentEdit } from "alto-ui/lay";
 import { useFoot } from "alto-ui/use-foot";
-import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { happened, type Agent, type Member, type Message, type State, type Thread } from "../shared/community";
 import { answering } from "./agents";
 import { Composer, type Pending, type Place } from "./composer";
@@ -14,7 +14,7 @@ import { MessageFiles, UploadTray, type Upload } from "./files";
 import { useStream, type Documents } from "./history";
 import type { Send } from "./main";
 import { type Mentionable } from "./mentions";
-import { MessageRow, PendingRow, when } from "./message-row";
+import { MessageRow, PendingRow, when, type RowActs } from "./message-row";
 import { draftOf, replyOf, unsent, type Answered, type Words } from "./unsent";
 import { useReadUpTo } from "./use-read-up-to";
 
@@ -102,8 +102,8 @@ export function StreamView({ place, start, documents, send, touched, read, me, m
   const scroller = useRef<HTMLDivElement>(null);
   /** Where the person had read to as the stream opened, or the newest message shown before the last break: the "New" line stays above the first message after it. */
   const [readFrom, setReadFrom] = useState(read);
-  const byId = new Map(members.map((m) => [m.id, m]));
-  const nameOf = (id: string) => byId.get(id)?.name ?? agents.find((a) => a.id === id)?.name ?? (id === me ? "You" : "Someone");
+  const byId = useMemo(() => new Map(members.map((m) => [m.id, m])), [members]);
+  const nameOf = useCallback((id: string) => byId.get(id)?.name ?? agents.find((a) => a.id === id)?.name ?? (id === me ? "You" : "Someone"), [byId, agents, me]);
 
   // The document's messages, after the older ones history brought that it no longer holds: a run with none missing.
   const doc = stream?.messages ?? [];
@@ -321,6 +321,44 @@ export function StreamView({ place, start, documents, send, touched, read, me, m
   /** The live agent a reply is to, by its name: it hears a reply that mentions it. */
   const replyAgent = replying?.authorKind === "agent" ? agents.find((a) => a.id === replying.author && a.endedAt === undefined)?.name : undefined;
 
+  const acts = useRef<RowActs>(null!);
+  acts.current = {
+    onReply: setReplying,
+    onThread,
+    onTyped: (text) => ((typed.current.text = text), unsent.type(place.id, typed.current)),
+    onEdit: (m) => {
+      const { text, over, sent } = typed.current;
+      // One is changed at a time: what was typed over another is for the person to copy, what isn't in its save on the way.
+      if (text?.trim() && text !== over?.text && text !== sent) onLost("Your other edit was closed.", text);
+      typed.current = { over: m };
+      unsent.type(place.id, typed.current);
+      setEditing(m);
+    },
+    onEdited: async (m, text) => {
+      const [mine, was] = [typed.current, typed.current.text];
+      if (!mine.over || mine.over.id !== m.id || mine.sent === text) return;
+      mine.sent = text;
+      const saved = await onEdit({ id: m.id, text, from: mine.over.text });
+      if (saved) mine.over = { ...mine.over, text: text.trim() };
+      if (mine.sent === text) delete mine.sent;
+      // Its field closed since, or the stream was left: another one open by now stays as it is, and what was sent and refused has no other place.
+      if (!scroller.current || typed.current !== mine) {
+        if (mine.text === was) unsent.edited(place.id, mine);
+        return void (!saved && was?.trim() && mine.told !== text && onLost("That edit wasn't saved.", text));
+      }
+      // What was typed since stays, as does a refused edit.
+      if (saved && mine.sent === undefined && mine.text === was) doneEditing(m.id);
+    },
+    onCancelEdit: (m) => doneEditing(m.id),
+    onDelete,
+    onCopy,
+    onReact,
+    onPin,
+    onJump: (id) => void jump(id),
+    onInvite,
+    problem,
+  };
+
   let previous: Message | undefined;
   return (
     <div className="stream" data-stream={place.id}>
@@ -374,6 +412,7 @@ export function StreamView({ place, start, documents, send, touched, read, me, m
                     </li>
                   ) : (
                     <MessageRow
+                      acts={acts}
                       m={m}
                       run={!!run}
                       apart={m === apart}
@@ -382,56 +421,21 @@ export function StreamView({ place, start, documents, send, touched, read, me, m
                       me={me}
                       canWrite={canWrite}
                       canReply={canPost && m.id !== stream?.root?.id}
+                      canThread={!!onThread && (!!thread || canPost)}
+                      canPin={isAdmin && !!onPin}
                       isAdmin={isAdmin}
                       nameOf={nameOf}
                       thread={thread}
                       threadUnread={!!thread && !!unreadThread?.(thread)}
-                      onThread={onThread && (thread || canPost) ? () => onThread(m) : undefined}
                       pinned={pinned.has(m.id)}
                       flash={flash === m.id}
                       editing={editing?.id === m.id && !m.deleted}
-                      typed={typed.current.text}
-                      onTyped={(text) => ((typed.current.text = text), unsent.type(place.id, typed.current))}
+                      typed={editing?.id === m.id ? typed.current.text : undefined}
                       reveal={firstRun && m.id === "welcome" && !revealed && (revealed = true)}
                       quoteName={m.reply ? nameOf(m.reply.author) : ""}
-                      onReply={() => setReplying(m)}
-                      onEdit={() => {
-                        const { text, over, sent } = typed.current;
-                        // One is changed at a time: what was typed over another is for the person to copy, what isn't in its save on the way.
-                        if (text?.trim() && text !== over?.text && text !== sent) onLost("Your other edit was closed.", text);
-                        typed.current = { over: m };
-                        unsent.type(place.id, typed.current);
-                        setEditing(m);
-                      }}
-                      onEdited={async (text) => {
-                        const [mine, was] = [typed.current, typed.current.text];
-                        if (!mine.over || mine.over.id !== m.id || mine.sent === text) return;
-                        mine.sent = text;
-                        const saved = await onEdit({ id: m.id, text, from: mine.over.text });
-                        if (saved) mine.over = { ...mine.over, text: text.trim() };
-                        if (mine.sent === text) delete mine.sent;
-                        // Its field closed since, or the stream was left: another one open by now stays as it is, and what was sent and refused has no other place.
-                        if (!scroller.current || typed.current !== mine) {
-                          if (mine.text === was) unsent.edited(place.id, mine);
-                          return void (!saved && was?.trim() && mine.told !== text && onLost("That edit wasn't saved.", text));
-                        }
-                        // What was typed since stays, as does a refused edit.
-                        if (saved && mine.sent === undefined && mine.text === was) doneEditing(m.id);
-                      }}
-                      onCancelEdit={() => doneEditing(m.id)}
-                      onDelete={() => onDelete(m)}
-                      onCopy={() => onCopy(m.text)}
-                      onReact={(emoji, on) => onReact(m, emoji, on)}
-                      onPin={onPin && ((on) => onPin(m, on))}
-                      onJump={(id) => void jump(id)}
-                      files={m.files && <MessageFiles files={m.files} worker={worker} problem={problem} />}
-                    >
-                      {firstRun && m.id === "welcome" && (
-                        <button type="button" className="solid-btn invite" onClick={onInvite}>
-                          Invite people
-                        </button>
-                      )}
-                    </MessageRow>
+                      invite={firstRun && m.id === "welcome"}
+                      worker={worker}
+                    />
                   )}
                 </Fragment>
               );
