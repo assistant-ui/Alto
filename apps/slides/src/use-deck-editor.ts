@@ -309,7 +309,7 @@ export function useDeckEditor({
     if (was === boxText && !move) return;
     const range: [number, number] | undefined =
       move && start === end ? [move(start), move(end)] : kept(was, boxText, start, end);
-    const deleted = seen && start === end && document.activeElement === t && slideGone(was, boxText, start);
+    const deleted = seen && start === end && document.activeElement === t && slideGone(was, boxText, start, move ? undefined : range);
     // The selected text changed under it, or the slide went: typing goes nowhere until the person picks again.
     const lostRange = !range || deleted;
     if (lostRange) {

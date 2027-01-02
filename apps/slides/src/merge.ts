@@ -1,6 +1,6 @@
 // How the page lays one person's typing and others' changes together: typing over a deck that moved (rebase),
 // and, where the typing won over someone's lines, just those lines (lineRanges, conflicts) and putting them back (restore).
-import { hunksOf, lineHunks } from "alto-ui/line-hunks";
+import { hunksOf, lineHunks, type Hunk } from "alto-ui/line-hunks";
 import { joinsOther } from "alto-ui/lay";
 import { mergeLines } from "alto-ui/merge-lines";
 import { kept, rebase as rebaseText, stretch } from "alto-ui/rebase";
@@ -67,6 +67,29 @@ const words = (slide: string) => {
   return new Set(lower.match(/[\p{L}\p{M}\p{N}]+/gu));
 };
 
+const sharedWords = (a: Set<string>, b: Set<string>) => [...a].filter((word) => b.has(word)).length;
+
+/** Where a slide removed in one hunk reappears in another. A copy that stayed put is outside the hunks. */
+function movedTo(was: string[], now: string[], at: number, hunks: Hunk[]): number | undefined {
+  const text = was[at]!;
+  const had = words(text);
+  let best: number | undefined;
+  let most = 0;
+  for (const h of hunks) {
+    for (let i = h.fromB; i < h.toB; i++) {
+      if (now[i] === text) return i;
+      const candidate = words(now[i]!);
+      const shared = sharedWords(candidate, had);
+      // Keep most of the old words and at least half the new ones. An edit to another slide can share a heading.
+      if (shared * 2 <= had.size || shared * 2 < candidate.size || shared < most) continue;
+      if (was.slice(h.from, h.to).some((other) => sharedWords(words(other), candidate) >= shared)) continue;
+      best = shared > most ? i : undefined;
+      most = shared;
+    }
+  }
+  return best;
+}
+
 /**
  * Where the slide at `at` in `was` went in `now`. A move can be a removal and an insertion in separate hunks, so
  * follow the text anywhere if it's unique in both decks. Tell duplicates apart by their place among the slides that
@@ -79,16 +102,17 @@ export function slideAfter(was: string[], now: string[], at: number): number {
   if (exact >= 0 && now.lastIndexOf(shown) === exact && was.indexOf(shown) === was.lastIndexOf(shown)) return exact;
 
   let shift = 0;
-  for (const h of hunksOf(was, now)) {
+  const hunks = hunksOf(was, now);
+  for (const h of hunks) {
     if (h.from > at) break;
     if (h.to > at) {
-      if (h.fromB === h.toB) return Math.max(0, Math.min(h.fromB, now.length - 1));
+      if (h.fromB === h.toB) return movedTo(was, now, at, hunks) ?? Math.max(0, Math.min(h.fromB, now.length - 1));
       const had = words(shown);
       const place = h.fromB + (at - h.from);
       let best = h.fromB;
       let most = 0;
       for (let i = h.fromB; i < h.toB; i++) {
-        const shared = [...words(now[i]!)].filter((word) => had.has(word)).length;
+        const shared = sharedWords(words(now[i]!), had);
         if (shared > most || (shared === most && Math.abs(i - place) < Math.abs(best - place))) {
           best = i;
           most = shared;
@@ -101,15 +125,22 @@ export function slideAfter(was: string[], now: string[], at: number): number {
   return at + shift;
 }
 
-/** Whether the slide the caret is in was removed without a replacement. */
-export function slideGone(was: string, now: string, caret: number) {
-  const [before, after] = [split(was), split(now).map((s) => s.text)];
+/** Whether the caret's slide went away. For a move, map the caret within its slide and update `range` in place. */
+export function slideGone(was: string, now: string, caret: number, range?: [number, number]) {
+  const [before, after] = [split(was), split(now)];
   const at = before.findLastIndex((s) => s.from <= caret);
   const texts = before.map((s) => s.text);
-  const hunks = hunksOf(texts, after);
+  const next = after.map((s) => s.text);
+  const hunks = hunksOf(texts, next);
   if (!hunks.some((h) => h.from <= at && at < h.to && h.fromB === h.toB)) return false;
-  // A move puts the text back in another hunk. A copy that stayed put is outside the hunks.
-  return !hunks.some((h) => after.slice(h.fromB, h.toB).includes(texts[at]!));
+  const to = movedTo(texts, next, at, hunks);
+  if (to === undefined) return true;
+  if (range) {
+    const [old, slide] = [before[at]!, after[to]!];
+    const offset = Math.max(0, Math.min(old.text.length, caret - was.indexOf(old.text, old.from)));
+    range[0] = range[1] = now.indexOf(slide.text, slide.from) + kept(old.text, slide.text, offset, offset)![0];
+  }
+  return false;
 }
 
 /** Whether slides of `was` are inside another one in `now`: a code block somebody is typing takes in those after it, up to the next fence, until they close it. */
