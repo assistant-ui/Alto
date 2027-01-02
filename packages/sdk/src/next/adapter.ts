@@ -13,6 +13,9 @@
 // app's own: the app's `next build` can run beside it, and `next start` still
 // serves the app's own build.
 //
+// Before landing a warning that recommends a code change, build a throwaway
+// app in each mode where it appears and try the change there.
+//
 // - Prerendered pages, their RSC payloads, prerendered 200 responses from
 //   route handlers, static files and static metadata routes become bundle
 //   files, and so does public/, as is. With `output: "export"`, what Next
@@ -368,10 +371,14 @@ async function writeApp(
   const out = join(ctx.distDir, "alto");
   rmSync(out, { recursive: true, force: true });
   mkdirSync(out, { recursive: true });
-  const put = (path: string, from: string) => {
+  // Next lists every export as a static file. Keep its source for comparison before Alto's HTML edits.
+  type Origin = "public" | "page" | "route" | { exported: string };
+  const origins = new Map<string, Origin>();
+  const put = (path: string, from: string, origin: Origin) => {
     const target = join(out, path);
     mkdirSync(dirname(target), { recursive: true });
     copyFileSync(from, target);
+    origins.set(path, origin);
   };
 
   const warnings: string[] = [];
@@ -397,9 +404,9 @@ async function writeApp(
   // Static files and prerenders: what a CDN would serve.
   const served = new Set<string>();
   /** Puts a file Next built, unless a public file has its URL. */
-  const putBuilt = (pathname: string, file: string) => {
+  const putBuilt = (pathname: string, file: string, origin: "page" | "route" = "page") => {
     const path = bundlePath(pathname, file);
-    if (path !== pathname || !publicFiles.has(path)) put(path, file);
+    if (path !== pathname || !publicFiles.has(path)) put(path, file, origin);
     served.add(pathname);
     return path;
   };
@@ -410,7 +417,7 @@ async function writeApp(
       // Next strips .html from the pathname. Restore the exact path in out/, including for HTML assets.
       const path = html ? `${f.pathname}.html` : f.pathname;
       if (reserved(path)) warnings.push(`out${path} is left out of the bundle: /_alto/ holds Alto's own files.`);
-      else put(path, f.filePath);
+      else put(path, f.filePath, { exported: f.filePath });
       continue;
     }
     // rsc-fallback.json is the `{}` Next gives as the .rsc of a page in pages/. The App Router logs an error over it,
@@ -422,8 +429,6 @@ async function writeApp(
     putBuilt(addedIndex ? f.id : f.pathname, f.filePath);
   }
   const extensions = ctx.config.pageExtensions ?? ["tsx", "ts", "jsx", "js"];
-  /** The bundle paths of route handlers' prerendered bodies. */
-  const routeBodies = new Set<string>();
   /** Route handlers that still run for some path: a response a file can't carry, or params Next builds on request. */
   const stillRun = new Set<string>();
   /** Routes whose params Next builds on request (dynamicParams): their handler runs for any path they match. */
@@ -458,13 +463,12 @@ async function writeApp(
       // A route's shell for the params Next didn't build is at no path a link has, and an empty file shows nothing:
       // they don't count as served, so a page with nothing else is named as a dynamic one.
       if (/\[/.test(p.pathname) || !statSync(file).size) {
-        put(bundlePath(p.pathname, file), file);
+        put(bundlePath(p.pathname, file), file, "page");
         continue;
       }
       if (!p.pathname.startsWith("/_")) partial.add(p.parentOutputId!);
     }
-    const path = putBuilt(p.pathname, file);
-    if (route) routeBodies.add(path);
+    const path = putBuilt(p.pathname, file, route ? "route" : "page");
     // A page's payloads alone don't open it.
     if (p.parentOutputId && !file.endsWith(".rsc")) {
       served.add(p.parentOutputId);
@@ -478,18 +482,13 @@ async function writeApp(
     }
   }
   for (const id of stillRun) served.delete(id);
-  /** The bundle paths copied from public/. */
-  const fromPublic = new Set<string>();
   for (const path of publicFiles) {
     if (reserved(path)) warnings.push(`public${path} is left out of the bundle: /_alto/ holds Alto's own files.`);
     else if (existsSync(join(out, path))) warnings.push(`public${path} is left out of the bundle: a page Next built is served from that file.`);
-    else {
-      put(path, join(publicDir, path));
-      fromPublic.add(path);
-    }
+    else put(path, join(publicDir, path), "public");
   }
   /** Whether the bundle answers Next's output `o`: with a file Next built, or with a public file at its URL. */
-  const isServed = (o: Output) => served.has(o.pathname) || served.has(o.id) || fromPublic.has(o.pathname);
+  const isServed = (o: Output) => served.has(o.pathname) || served.has(o.id) || origins.get(o.pathname) === "public";
 
   // Route handlers with no static answer run in the app's server module.
   /** `only`: a closed route's paths that need its handler; any other path of it is 404, as in Next. */
@@ -530,21 +529,32 @@ async function writeApp(
   for (const p of outputs.pages) {
     if (timed.has(p.id)) timedPages.add(p.pathname);
   }
-  // An intercepted route's path (/feed/(..)photo/[id]) is at no address a link has.
-  const open = [...outputs.appPages, ...outputs.pages].filter((p) => openPages.has(p.id) && !/\/\(\.+\)/.test(p.pathname)).map((p) => p.pathname);
-  if (open.length) {
+  const warnOpen = (pages: Output[], advice: string) => {
+    // An intercepted route's path (/feed/(..)photo/[id]) is at no address a link has.
+    const open = pages.filter((p) => openPages.has(p.id) && !/\/\(\.+\)/.test(p.pathname)).map((p) => p.pathname);
+    if (!open.length) return;
     warnings.push(
-      `${listed(open.sort())}: Alto has only the paths Next built ahead. A link to any other opens the app's start page. Give every path in generateStaticParams and set dynamicParams = false (in pages/, getStaticPaths and fallback: false), or show the rest on a static page that reads its search params.`,
+      `${listed(open.sort())}: Alto has only the paths Next built ahead. A link to any other opens the app's start page. ${advice} Or show the rest on a static page that reads the query string in the browser.`,
     );
-  }
+  };
+  warnOpen(
+    outputs.appPages,
+    ctx.config.cacheComponents
+      ? "Give every path in generateStaticParams. With cacheComponents, Next can still build other paths on request, so Alto warns even for a complete list."
+      : "Give every path in generateStaticParams and set dynamicParams = false.",
+  );
+  warnOpen(outputs.pages, "Give every path in getStaticPaths and return fallback: false.");
   if (timedPages.size) {
     warnings.push(
       `${listed([...timedPages].sort())}: Alto skips time-based revalidation. Each page stays as built until the next app update. Have a client component fetch changing data from a dynamic route handler.`,
     );
   }
   if (timedHandlers.size) {
+    const change = ctx.config.cacheComponents
+      ? "Import connection from next/server and call `await connection()` in GET before calling any cached function."
+      : 'Set `export const dynamic = "force-dynamic"` in the route.';
     warnings.push(
-      `${listed([...timedHandlers].sort())}: Alto skips time-based revalidation. Prerendered route handler responses are bundle files that stay unchanged until the next app update. Make the handler dynamic with \`export const dynamic = "force-dynamic"\` or, with \`cacheComponents\`, call \`await connection()\` from \`next/server\`.`,
+      `${listed([...timedHandlers].sort())}: Alto skips time-based revalidation. Prerendered route handler responses are bundle files that stay unchanged until the next app update. To run GET at request time, make it dynamic. ${change}`,
     );
   }
   if (timedMetadata.size) {
@@ -563,7 +573,7 @@ async function writeApp(
   for (const p of [...outputs.pages, ...outputs.pagesApi]) {
     if (!isServed(p) && !p.pathname.startsWith("/_")) warnings.push(`${p.pathname}: pages/ routes that run on a server aren't supported.`);
   }
-  const publicWins = new Set(Object.values(outputs).flat().flatMap((o) => (o && fromPublic.has(o.pathname) ? [o.pathname] : [])));
+  const publicWins = new Set(Object.values(outputs).flat().flatMap((o) => (o && origins.get(o.pathname) === "public" ? [o.pathname] : [])));
   for (const path of [...publicWins].sort()) warnings.push(`public${path} is served at ${path}, not what Next builds there, as in \`next start\`.`);
   if (outputs.middleware) warnings.push("middleware (proxy) doesn't run in Alto yet; it is skipped.");
   // next.config's rules. Next hands them on with rules of its own: a trailing slash's redirects (`priority`), and in
@@ -577,7 +587,7 @@ async function writeApp(
   const set = (["redirects", "rewrites", "headers"] as const).filter((key) => ctx.config[key] && rules[key].length);
   if (set.length) {
     const addresses = " An address that only a redirect or rewrite answers isn't there: a link opens the app's start page, and a fetch gets a 404. Use the address it leads to.";
-    const headers = " Files are served without those headers; a route handler can set them on its answers.";
+    const headers = " Files are served without those headers." + (exported ? "" : " A dynamic route handler can set headers on its own responses.");
     warnings.push(`next.config's ${listed(set)} do nothing in Alto.${set.some((key) => key !== "headers") ? addresses : ""}${set.includes("headers") ? headers : ""}`);
   }
 
@@ -687,8 +697,11 @@ async function writeApp(
     const routesOf = (pick: (module: string) => boolean) =>
       listed([...new Set([...uses.other].flatMap(([file, modules]) => ([...modules].some(pick) ? reaching(file).map((r) => r.pathname) : [])))].sort());
     if (others(needsNode)) {
+      const route = ctx.config.cacheComponents
+        ? ""
+        : ' Or prerender a GET route with `export const dynamic = "force-static"` (with params, also generateStaticParams and `dynamicParams = false`).';
       throw new Error(
-        `Alto: ${routesOf(needsNode)} can't be built for Alto: ${others(needsNode)}, which needs Node, and Alto runs route handlers without it. Where a route makes a picture with it, have Next make the picture at build time: use an opengraph-image file that reads nothing of the request, or add \`export const dynamic = "force-static"\` to the route (with params, also generateStaticParams and \`dynamicParams = false\`). Where a route doesn't need it, move the import to a file no route handler imports.`,
+        `Alto: ${routesOf(needsNode)} can't be built for Alto: ${others(needsNode)}, which needs Node, and Alto runs route handlers without it. For a static preview, use an opengraph-image file that reads nothing of the request.${route} Otherwise move the import to a file no route handler imports.`,
       );
     }
     if (uses.revalidating.size) {
@@ -728,7 +741,7 @@ async function writeApp(
   }
   let linked = manifestPath(index, "/");
   if (!linked && !writeManifest) {
-    throw new Error("index.html links no web app manifest, and withAlto's manifest: false adds none. Link one (app/manifest.ts does).");
+    throw new Error("index.html links no web app manifest, and withAlto's manifest: false adds none. Put a manifest in public/ and link it from the start page.");
   } else if (!linked) {
     const own = ["manifest.webmanifest", "manifest.json"].find((f) => existsSync(join(out, f)));
     if (!own) writeFileSync(join(out, "manifest.webmanifest"), JSON.stringify(defaultManifest(projectDir, index, "Next.js app"), null, 2) + "\n");
@@ -807,10 +820,17 @@ async function writeApp(
       if (values.some(holds)) found.get(k)!.push(path);
     }
     if (isCode(path)) continue;
-    const kind = fromPublic.has(path) ? "public" : routeBodies.has(path) ? "route" : "page";
-    for (const [k, v] of secrets) {
+    const matches = secrets.filter(([, v]) => holds(v));
+    if (!matches.length) continue;
+    let kind = origins.get(path) ?? "page";
+    if (typeof kind === "object") {
+      // Next may have overwritten the public file with a page at the same path.
+      const original = join(publicDir, path);
+      kind = statSync(original, { throwIfNoEntry: false })?.isFile() && readFileSync(original).equals(readFileSync(kind.exported)) ? "public" : "page";
+    }
+    for (const [k] of matches) {
       const paths = leaked.get(k)![kind];
-      if (holds(v) && !paths.includes(path)) paths.push(path);
+      if (!paths.includes(path)) paths.push(path);
     }
   }
   for (const [k, paths] of found) if (!paths.length) found.delete(k);
@@ -818,12 +838,14 @@ async function writeApp(
   const where = (paths: string[]) => listed(paths.length > 3 ? [...paths.slice(0, 3), more(paths.length - 3)] : paths);
   for (const [k, { page, route, public: files }] of leaked) {
     const download = "which anyone who can open the app can download";
-    if (page.length) warnings.push(`.env ${k}'s value is in ${where(page)}, ${download} (a page rendered it at build time). If it is secret, take it out of the page.`);
-    if (route.length) warnings.push(`.env ${k}'s value is in ${where(route)}, ${download} (a route handler answered with it at build time). If it is secret, remove the route's \`dynamic = "force-static"\` so it runs at request time.`);
-    if (files.length) warnings.push(`.env ${k}'s value is in ${where(files)}, ${download} (the app's public/ folder ships as is). If it is secret, take it out of public/.`);
+    if (page.length) warnings.push(`.env ${k}'s value is in ${where(page)}, ${download}. If it is secret, keep it out of generated files.`);
+    if (route.length) warnings.push(`.env ${k}'s value is in ${where(route)}, ${download} (a route handler answered with it at build time). If it is secret, keep it out of the response, even at request time.`);
+    if (files.length) warnings.push(`.env ${k}'s value is in ${where(files)}, ${download} (copied from public/). If it is secret, take it out of public/.`);
   }
   if (found.size) {
-    const advice = "have a route handler read its .env name and build the value from it there, not in next.config.";
+    const advice = exported
+      ? "remove it from the export. A static export cannot keep a secret."
+      : "remove it from client code and build configuration. Read it from server env only in a dynamic route handler.";
     const [[key, paths]] = found;
     warnings.push(
       found.size === 1

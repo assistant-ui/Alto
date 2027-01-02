@@ -7,6 +7,7 @@
 export interface NextConfig {
   pageExtensions?: string[];
   output?: string;
+  cacheComponents?: boolean;
   turbopack?: { rules?: Record<string, unknown>; resolveAlias?: Record<string, unknown> };
   webpack?: ((config: unknown, context: unknown) => unknown) | null;
   env?: Record<string, string | undefined>;
