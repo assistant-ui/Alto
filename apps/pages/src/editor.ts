@@ -26,7 +26,6 @@ import { lastAnswer } from "alto-ui/last-answer";
 import { composing, escapes, shortcutKey } from "alto-ui/keys";
 import { type Gap, gapAfter, gapIndex, gapKey, gapOf } from "alto-ui/gap";
 import { carryCaret } from "alto-ui/lay-blocks";
-import type { TableIds } from "alto-ui/tables";
 import {
   $addUpdateTag,
   $createLineBreakNode,
@@ -80,7 +79,7 @@ import {
   type TextFormatType,
 } from "lexical";
 import { withoutBom } from "../../shared/bom";
-import { apply, block, BLOCKS, CODES, diff, emptyPage, filesFrom, lineBreaks, LISTS, lookOf, MAX, numbered, readEdit, same, sameLook, SOLIDS, startOf, tableApart, tableText, tagsAfter, withIds, type Block, type Edit, type Kind, type Look, type Page, type PageLook } from "../shared/doc";
+import { apply, block, BLOCKS, CODES, diff, emptyPage, filesFrom, lineBreaks, LISTS, lookOf, MAX, newBoxId, numbered, readEdit, same, sameLook, SOLIDS, startOf, tableApart, tableText, tagsAfter, withIds, type Block, type Edit, type Kind, type Look, type Page, type PageLook } from "../shared/doc";
 import { firstNumbers, fromText, isMarkdownPaste, MEDIA_LINE, toHtml, toPlain, toText, type Loose } from "./clip";
 import { BIT, colorOf, dateOf, fromMarkdown, inAlto, isTag, length, linkAt, linkOf, pageOf, plain, slice, tidy, toMarkdown, type Color, type Mark, type Run } from "../shared/inline";
 
@@ -259,6 +258,13 @@ function readCodeLines(div: HTMLDivElement) {
 
 /** Whether a copy, a cut or a drag is being written to the clipboard. */
 let copying = false;
+
+type DrawnIds = Pick<Block, "ids" | "boxIds">;
+const drawnIds = (kind: Drawn, text: string, given: DrawnIds): DrawnIds => {
+  const { ids, boxIds } = withIds({ id: "", kind, text, ids: given.ids, boxIds: given.boxIds });
+  return { ids, boxIds };
+};
+
 /**
  * A table's or a sandbox's row in Lexical's tree: one node with no caret in it, as a rule is, that holds the block's
  * text (a table's rows, doc.ts's tableText; a sandbox's files, its sandboxText). Its element is only the room the
@@ -267,8 +273,8 @@ let copying = false;
 class TableNode extends DecoratorNode<null> {
   __kind: Drawn;
   __text: string;
-  /** A table's ids: it has them from the start, also pasted without. */
-  __ids: TableIds | undefined;
+  /** A table or grid has ids from the start, also pasted without. */
+  __ids: DrawnIds;
   static getType() {
     return "pages-drawn";
   }
@@ -282,17 +288,17 @@ class TableNode extends DecoratorNode<null> {
   static clone(node: TableNode) {
     return new TableNode(node.__kind, node.__text, node.__ids, node.__key);
   }
-  static importJSON(json: SerializedLexicalNode & { kind?: string; text?: string; ids?: TableIds }) {
-    return new TableNode(isDrawn(json.kind) ? json.kind : "table", typeof json.text === "string" ? json.text : "", json.ids);
+  static importJSON(json: SerializedLexicalNode & { kind?: string; text?: string } & DrawnIds) {
+    return new TableNode(isDrawn(json.kind) ? json.kind : "table", typeof json.text === "string" ? json.text : "", json);
   }
-  constructor(kind: Drawn = "table", text = "", ids?: TableIds, key?: NodeKey) {
+  constructor(kind: Drawn = "table", text = "", ids: DrawnIds = {}, key?: NodeKey) {
     super(key);
     this.__kind = kind;
     this.__text = text;
-    this.__ids = withIds({ id: "", kind, text, ids }).ids;
+    this.__ids = drawnIds(kind, text, ids);
   }
   exportJSON() {
-    return { ...super.exportJSON(), kind: this.__kind, text: this.__text, ids: this.__ids };
+    return { ...super.exportJSON(), kind: this.__kind, text: this.__text, ...this.__ids };
   }
   getKind(): Drawn {
     return this.getLatest().__kind;
@@ -300,14 +306,14 @@ class TableNode extends DecoratorNode<null> {
   getText(): string {
     return this.getLatest().__text;
   }
-  getIds(): TableIds | undefined {
+  getIds(): DrawnIds {
     return this.getLatest().__ids;
   }
-  /** `ids`: of a table, for the rows and columns in `text`. */
-  setText(text: string, ids?: TableIds) {
+  /** `ids`: for the rows and columns or boxes in `text`. */
+  setText(text: string, ids: DrawnIds = {}) {
     const node = this.getWritable();
     node.__text = text;
-    node.__ids = withIds({ id: "", kind: node.__kind, text, ids }).ids;
+    node.__ids = drawnIds(node.__kind, text, ids);
   }
   createDOM() {
     return document.createElement("div");
@@ -411,10 +417,11 @@ const worded = (b: { kind: Kind }) => !CODES.includes(b.kind) && !SOLIDS.include
 const nothing = (blocks: Loose[]) => blocks.every((b) => worded(b) && !b.text);
 /** The language Lexical's code node has when it is math: how the two kinds of code are told apart in its tree. */
 const MATH = "math";
-const loose = (kind: Kind, runs: Run[], more: { checked?: boolean; indent?: number; start?: number; ids?: TableIds } & Look = {}): Loose => ({
+const loose = (kind: Kind, runs: Run[], more: { checked?: boolean; indent?: number; start?: number } & DrawnIds & Look = {}): Loose => ({
   kind,
   text: kind === "divider" ? "" : CODES.includes(kind) || SOLIDS.includes(kind) ? plain(runs) : toMarkdown(runs),
   ...(kind === "table" && more.ids && { ids: more.ids }),
+  ...(kind === "grid" && more.boxIds && { boxIds: more.boxIds }),
   ...(kind === "todo" && more.checked && { checked: true as const }),
   ...(LISTS.includes(kind) && more.indent ? { indent: Math.min(more.indent, MAX.indent) } : {}),
   ...(kind === "number" && startOf(more.start) !== undefined && { start: more.start }),
@@ -519,7 +526,7 @@ const $row = (item: ListItemNode, kind: Kind, depth: number, runs = $runs(item),
 function $blockOf(node: LexicalNode): Loose | undefined {
   if ($isListNode(node)) return undefined;
   if ($isHorizontalRuleNode(node)) return loose("divider", []);
-  if ($isTableNode(node)) return loose(node.getKind(), [{ text: node.getText(), marks: 0 }], { ids: node.getIds() });
+  if ($isTableNode(node)) return loose(node.getKind(), [{ text: node.getText(), marks: 0 }], node.getIds());
   if ($isCodeNode(node)) return loose(node.getLanguage() === MATH ? "math" : "code", [{ text: node.getTextContent(), marks: 0 }]);
   if ($isHeadingNode(node)) return loose(node.getTag() === "h1" ? "h1" : node.getTag() === "h2" ? "h2" : "h3", $runs(node));
   if ($isQuoteNode(node)) return loose("quote", $runs(node));
@@ -557,7 +564,7 @@ function $nodes<B extends Loose>(blocks: B[], made: (node: LexicalNode, block: B
   for (const b of blocks) {
     if (!LISTS.includes(b.kind)) {
       lists = [];
-      const node = b.kind === "divider" ? $createHorizontalRuleNode() : isDrawn(b.kind) ? new TableNode(b.kind, b.text, b.ids) : (b.kind === "math" ? $createCodeNode(MATH) : b.kind === "code" ? $createCodeNode() : b.kind === "callout" ? new CalloutNode(b) : b.kind === "quote" ? $createQuoteNode() : b.kind === "text" ? $createParagraphNode() : $createHeadingNode(b.kind as "h1" | "h2" | "h3")).append(...$inline(runsOf(b)));
+      const node = b.kind === "divider" ? $createHorizontalRuleNode() : isDrawn(b.kind) ? new TableNode(b.kind, b.text, b) : (b.kind === "math" ? $createCodeNode(MATH) : b.kind === "code" ? $createCodeNode() : b.kind === "callout" ? new CalloutNode(b) : b.kind === "quote" ? $createQuoteNode() : b.kind === "text" ? $createParagraphNode() : $createHeadingNode(b.kind as "h1" | "h2" | "h3")).append(...$inline(runsOf(b)));
       out.push(node);
       made(node, b);
       continue;
@@ -983,7 +990,7 @@ export class Editor {
             if (drawn(b, this.blocks[i])) return;
             const row = $getNodeByKey(this.#keys.get(b.id)!);
             if ($isTableNode(row)) {
-              row.setText(b.text, b.ids);
+              row.setText(b.text, b);
               this.#from.set(b.id, b);
             }
             if (!$isElementNode(row)) return;
@@ -1629,7 +1636,7 @@ export class Editor {
   /** A copy of each of these blocks, together under the last of them. Copies of blocks picked whole are what is picked then. */
   duplicate(ids: string[]) {
     const chosen = new Set(ids);
-    const copies = this.blocks.filter((b) => chosen.has(b.id)).map((b) => ({ ...b, id: this.#opts.id() }));
+    const copies = this.blocks.filter((b) => chosen.has(b.id)).map((b) => ({ ...b, id: this.#opts.id(), ...(b.boxIds && { boxIds: b.boxIds.map(newBoxId) }) }));
     const last = copies.at(-1);
     if (!last || !this.#editable) return;
     const i = this.blocks.map((b) => chosen.has(b.id)).lastIndexOf(true);
@@ -1685,11 +1692,11 @@ export class Editor {
   }
 
   /**
-   * A table's or a sandbox's text, set in its row as this person's change: what they type in what is drawn over it.
+   * A drawn block's text and ids, set in its row as this person's change: what they type in what is drawn over it.
    * The row stays the row it was, so what draws it keeps its place and its focus. False: the page didn't take it (#check
    * said why), and what draws the row shows what it had.
    */
-  write(id: string, text: string, ids?: TableIds): boolean {
+  write(id: string, text: string, ids: DrawnIds = {}): boolean {
     const key = this.#keys.get(id);
     if (!this.#editable || !key) return false;
     this.#editor.update(
@@ -1904,7 +1911,7 @@ export class Editor {
     if (SOLIDS.includes(kind)) {
       // A line of its own to go on typing under it, whatever follows: the caret is there after a rule or a sandbox. A table, a grid and an example take the keyboard themselves (main.tsx).
       const { line } = this.#onward();
-      blocks.splice(i, 1, ...(length(rest) ? [withRuns(b, rest)] : []), made(id, kind, first), line);
+      blocks.splice(i, 1, ...(length(rest) ? [withRuns(b, rest)] : []), { ...made(id, kind, first), ...(kind === "grid" && { boxIds: [newBoxId()] }) }, line);
       this.#rebuild(blocks, kind === "table" || kind === "grid" || kind === "example" ? undefined : caret(line.id, 0));
       return id;
     }

@@ -113,7 +113,7 @@ import { useStatewire, type Statewire, type StatewireClient } from "statewire";
 import { isFromBefore, joinTyping, notKept, useKeepUnsent } from "../../shared/use-keep-unsent";
 import { useFirstContent } from "../../shared/first-content";
 import type { SandboxFile } from "../../shared/sandbox/files";
-import { addComment, answeredSince, apply, CODES, COMMENTS, diff, editComment, emptyPage, filesFrom, fromPage, gridText, MAX, mediaText, metadataOf, numbered, skillName, reactComment, readComment, readEdit, removeComment, resolveComment, sandboxText, PROJECT, SOLIDS, tableText, withIdsOn, type Block, type CommentInput, type Edit, type Kind, type Media, type Where, type PageLook } from "../shared/doc";
+import { addComment, answeredSince, apply, CODES, COMMENTS, diff, editComment, emptyPage, filesFrom, fromPage, gridText, MAX, mediaText, metadataOf, numbered, skillName, reactComment, readComment, readEdit, removeComment, resolveComment, sandboxText, PROJECT, SOLIDS, tableText, withIds, withIdsOn, type Block, type CommentInput, type Edit, type Kind, type Media, type Where, type PageLook } from "../shared/doc";
 import type { Commands, State } from "../backend/src/host";
 import { isSeen, type Named, type Seen } from "../shared/named";
 import { GLYPHS } from "../shared/glyphs";
@@ -1153,7 +1153,7 @@ function Drawn({ editor, root, blocks, at, canEdit, made, ran, onRun, onAnnotate
           <Sandbox key={b.id} id={b.id} text={b.text} canEdit={canEdit} dark={dark} place={place} onAnnotate={canEdit ? () => onAnnotate(b.id) : undefined} onWrite={(text) => !!editor?.write(b.id, text)} onProblem={(text) => say(text, true)} />
         ) : b.kind === "grid" ? (
           <div key={b.id} className="drawn-grid" data-for={b.id} data-kind="grid">
-            <DocGrid text={b.text} canEdit={canEdit} focus={b.id === made} dark={dark} onRemove={() => editor?.remove([b.id])} onWrite={(text) => !!editor?.write(b.id, text)} onProblem={(text) => say(text, true)} />
+            <DocGrid text={b.text} ids={b.boxIds ?? withIds(b).boxIds!} canEdit={canEdit} focus={b.id === made} dark={dark} onRemove={() => editor?.remove([b.id])} onWrite={(text, boxIds) => !!editor?.write(b.id, text, { boxIds })} onProblem={(text) => say(text, true)} />
           </div>
         ) : b.kind === "example" ? (
           <div key={b.id} className="drawn-example" data-for={b.id} data-kind="example">
@@ -2746,7 +2746,7 @@ export function Page({ worker, keeps, onSettled }: { worker: LiveWorker; keeps?:
   const [files] = useState(() => new PageFiles(worker));
   const { state: served, getState, commands, invoke, connection, setContext } = useStatewire<State | undefined, Commands>({ transport, optimistic, ...unsent.keeps });
   const [tables] = useState(() => new Map<string, Block>());
-  // A file still served by a build from before pages had files, or could be skills, or tables had ids, says none.
+  // A file still served by a build from before pages had files, or could be skills, or tables and grids had ids, says none.
   const state = useMemo(() => served && withIdsOn({ ...served, files: served.files ?? {}, skill: served.skill ?? null, look: served.look ?? {} }, tables), [served, tables]);
   // The copy kept of the page (kept-copy.ts), where one may be: written as the file says what is on it. It shows when the
   // file can't be reached as the page opens, and goes when the file says no then (open.tsx).

@@ -21,10 +21,11 @@
    the grid's own edge is there. */
 .doc-grid-rows {
   clip-path: inset(0 1px 1px 0);
-}
-.doc-grid-row {
   display: flex;
   flex-wrap: wrap;
+}
+.doc-grid-row {
+  flex-basis: 100%;
 }
 .doc-grid-cell {
   display: flex;

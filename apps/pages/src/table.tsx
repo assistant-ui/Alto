@@ -20,7 +20,7 @@ export const DocTable = memo(function DocTable({ id, text, ids, editor, canEdit,
     const written = tableText(made);
     const fits = written.length <= MAX.text;
     if (!fits) say(`A table holds at most ${MAX.text.toLocaleString("en-US")} characters.`, true);
-    const taken = fits && !!editor?.write(id, written, ids);
+    const taken = fits && !!editor?.write(id, written, { ids });
     // Nothing of it changed then, but the cell still shows what was typed: drawn again, it has its words and its caret back.
     if (!taken) redraw();
     return taken;

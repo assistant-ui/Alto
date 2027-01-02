@@ -28,7 +28,7 @@ import { isOneLine, oneLine } from "alto-ui/one-line";
 import { eitherWay, layBlocks, overfills, type Blocks } from "alto-ui/lay-blocks";
 import { hunksOf, lineHunks, type Hunk } from "alto-ui/line-hunks";
 import { rebase, stretch, wordsOf } from "alto-ui/rebase";
-import { idsFor, laidTables, sameIds, tableBeside, tableOf, withIds as tableWithIds, withIdsIn, withIdsOn as tablesOn, type Table, type TableIds } from "alto-ui/tables";
+import { idsFor, laidTables, saidIds, sameIds, tableBeside, tableOf, withIds as tableWithIds, withIdsIn, withIdsOn as tablesOn, type Table, type TableIds } from "alto-ui/tables";
 import { BIT, colorOf, fromMarkdown, isTag, MARKS, plain, toMarkdown, type Run } from "./inline";
 
 export const KINDS = ["text", "h1", "h2", "h3", "bullet", "number", "todo", "quote", "callout", "code", "math", "sandbox", "app", "grid", "example", "media", "table", "divider"] as const;
@@ -76,6 +76,8 @@ export type Block = {
   text: string;
   /** An id for each of a table's rows and columns, which two people's changes are laid together by (alto-ui/tables). Every table in the file and on a page has them (withIds, readEdit); what an agent sends and reads doesn't. */
   ids?: TableIds;
+  /** A grid's boxes in reading order. Like table ids, these stay out of what an agent reads. */
+  boxIds?: string[];
   /** A ticked to-do. */
   checked?: true;
   /** How far in a list's row is set, from 1. Left out at the edge. */
@@ -528,7 +530,9 @@ export function block(input: unknown): Block {
   // A sandbox is kept as sandboxText writes it, the same way: HTML alone becomes its one page.
   const rows = kind === "table" ? (given ? tableRows(given) : [[""]]) : undefined;
   const ids = rows && idsFor(rows, b.ids);
-  const text = rows ? tableText(rows) : kind === "sandbox" ? sandboxText(sandboxFiles(given)) : kind === "grid" ? gridText(given ? gridRows(given) : []) : kind === "media" ? mediaText(mediaOf(given)) : inlineText(kind, given);
+  const grid = kind === "grid" ? (given ? gridRows(given) : []) : undefined;
+  const boxIds = grid && validBoxes(grid.flat().length, b.boxIds);
+  const text = rows ? tableText(rows) : kind === "sandbox" ? sandboxText(sandboxFiles(given)) : grid ? gridText(grid) : kind === "media" ? mediaText(mediaOf(given)) : inlineText(kind, given);
   // What is kept can be longer than what was sent: JSON's quotes and escapes.
   if (text.length > MAX.text) throw new Error(`A block holds at most ${MAX.text.toLocaleString("en-US")} characters.`);
   const indent = LISTS.includes(kind) && Number.isInteger(b.indent) ? Math.min(Math.max(b.indent as number, 0), MAX.indent) : 0;
@@ -537,7 +541,7 @@ export function block(input: unknown): Block {
   const color = kind === "callout" ? COLORS.find((c) => c === b.color) : undefined;
   const ink = kind === "callout" ? COLORS.find((c) => c === b.ink) : undefined;
   const icon = kind === "callout" && typeof b.icon === "string" && (EMOJI.test(b.icon) || GLYPH.test(b.icon)) ? b.icon : undefined;
-  return { id: id(b.id), kind, text, ...(ids && { ids }), ...(kind === "todo" && b.checked === true && { checked: true as const }), ...(indent > 0 && { indent }), ...(start !== undefined && { start }), ...(color && { color }), ...(ink && { ink }), ...(icon && { icon }) };
+  return { id: id(b.id), kind, text, ...(ids && { ids }), ...(boxIds && { boxIds }), ...(kind === "todo" && b.checked === true && { checked: true as const }), ...(indent > 0 && { indent }), ...(start !== undefined && { start }), ...(color && { color }), ...(ink && { ink }), ...(icon && { icon }) };
 }
 
 /** A block kept by an older page, also when sent back as the base of an edit. */
@@ -566,15 +570,67 @@ const tableIn = (b: Block, from?: Table): Table | undefined => {
   const rows = rowsIn(b);
   return rows && tableOf(rows, b.ids, from);
 };
-/** A block as a file holds it: a table kept or made without ids has some now (alto-ui/tables). */
-export const withIds = (b: Block): Block => tableWithIds(b, rowsIn);
-/** A page's blocks from its file (alto-ui/tables). */
+
+export const newBoxId = () => crypto.randomUUID().slice(0, 18);
+function validBoxes(count: number, ids: unknown): string[] | undefined {
+  if (!Array.isArray(ids) || ids.length !== count || new Set(ids).size !== count) return undefined;
+  const all = [...ids];
+  return all.every((id) => typeof id === "string" && /^[\w-]{1,24}$/.test(id)) ? all : undefined;
+}
+
+/** A grid kept before today's limits can still be opened and replaced. */
+function boxesIn(b: Block): Cell[] {
+  try {
+    return gridRows(b.text).flat();
+  } catch {
+    return [];
+  }
+}
+
+/** Only where a grid came without ids do its words tell which box is which. Match both ends first,
+ * then equal boxes in order, then the ones written in. New ids are the same whoever opens the file. */
+function boxesWithIds(b: Block, was?: Block, beside?: Block): Block {
+  if (b.kind !== "grid") return b;
+  const cells = boxesIn(b);
+  if (validBoxes(cells.length, b.boxIds)) return b;
+  const lines = (cells: Cell[]) => cells.map(({ name, html }) => [name, html]);
+  const after = lines(cells);
+  if (was?.kind !== "grid") return { ...b, boxIds: saidIds(after).rows };
+  const before = lines(boxesIn(was));
+  const ids = validBoxes(before.length, was.boxIds) ?? saidIds(before).rows;
+  const says = (rows: string[][]) => rows.map((line) => JSON.stringify(line));
+  const [a, z] = [says(before), says(after)];
+  const { from, to, toB } = stretch(a, z);
+  const left = a.slice(from, to).map((_, i) => i + from);
+  const paired = z.slice(from, toB).map((line) => {
+    const at = left.findIndex((i) => a[i] === line);
+    return at < 0 ? undefined : left.splice(at, 1)[0];
+  });
+  const places = paired.map((match) => match ?? left.shift());
+  const added = after.slice(from, toB).filter((_, j) => places[j] === undefined);
+  const fresh = saidIds(added, new Set([...ids, ...(beside?.boxIds ?? [])])).rows;
+  const middle = places.map((i) => (i === undefined ? fresh.shift()! : ids[i]!));
+  return { ...b, boxIds: [...ids.slice(0, from), ...middle, ...ids.slice(to)] };
+}
+
+/** A file supplies missing ids in memory. The next edit of that block keeps them. */
+export const withIds = (b: Block): Block => boxesWithIds(tableWithIds(b, rowsIn));
+/** A page's blocks from its file, including hosts that still send text alone. */
 export const withIdsOn = <P extends Page>(page: P, last: Map<string, Block>): P => {
-  const blocks = tablesOn(page.blocks, last, rowsIn);
+  let blocks = tablesOn(page.blocks, last, rowsIn);
+  for (const [id, b] of Object.entries(blocks)) {
+    if (b.kind !== "grid") continue;
+    const now = boxesWithIds(b, last.get(id));
+    last.set(id, now);
+    if (now !== b) {
+      if (blocks === page.blocks) blocks = { ...blocks };
+      blocks[id] = now;
+    }
+  }
   return blocks === page.blocks ? page : { ...page, blocks };
 };
 /** A block as an agent reads it. */
-export const withoutIds = ({ ids: _, ...b }: Block): Block => b;
+export const withoutIds = ({ ids: _, boxIds: _boxes, ...b }: Block): Block => b;
 
 /** A callout's look, of a block or on its own. */
 export type Look = Pick<Block, "color" | "ink" | "icon">;
@@ -609,7 +665,7 @@ export function revsOf(page: Pick<Page, "blocks" | "files">, edit: Edit): { revs
 }
 
 /** Whether two blocks hold the same. */
-export const same = (a: Block | undefined, b: Block | undefined): boolean => a === b || (!!a && !!b && a.id === b.id && a.kind === b.kind && a.text === b.text && a.checked === b.checked && a.indent === b.indent && a.start === b.start && sameIds(a.ids, b.ids) && sameLook(a, b));
+export const same = (a: Block | undefined, b: Block | undefined): boolean => a === b || (!!a && !!b && a.id === b.id && a.kind === b.kind && a.text === b.text && a.checked === b.checked && a.indent === b.indent && a.start === b.start && sameIds(a.ids, b.ids) && (a.boxIds === b.boxIds || a.boxIds?.join() === b.boxIds?.join()) && sameLook(a, b));
 
 /** What changes in how a page is set, read from what a caller sent. false is as good as null: the plain one. */
 function readLook(input: unknown): NonNullable<Edit["look"]> {
@@ -734,8 +790,9 @@ export function readEdit(input: unknown, page: Page): Edit {
   const named = new Set([...put.map((b) => b.id), ...remove]);
   const from = (Array.isArray(e.from) ? (e.from as (Block | null)[]) : []).filter((b): b is Block => !!b && named.has(b.id) && KINDS.includes(b.kind) && typeof b.text === "string" && b.text.length <= MAX.text);
   const given = withIdsIn(put, from.map(keptBlock), page.blocks, rowsIn);
-  if (put.length) edit.put = given.put;
-  if (from.length) edit.from = given.from;
+  const was = new Map(given.from.map((b) => [b.id, boxesWithIds(b, page.blocks[b.id])]));
+  if (put.length) edit.put = given.put.map((b) => boxesWithIds(b, was.get(b.id) ?? page.blocks[b.id], page.blocks[b.id]));
+  if (from.length) edit.from = [...was.values()];
   const over = overfills(page, edit, BLOCKS, (b) => b.text.length, MAX.chars);
   if (over) throw new Error(over === "blocks" ? full : `A page holds at most ${MAX.chars.toLocaleString("en-US")} characters. Start another page for the rest.`);
   return edit;
@@ -922,30 +979,58 @@ function bothFiles(from: string, mine: string, now: string): string | undefined 
   return sandboxText(files);
 }
 
-/**
- * A grid whose text changed twice from `from`, each time in one box, with both changes. Undefined where they touch, or where a box
- * they changed is or was just like another one: boxes have no ids, so it may be that one, moved.
- */
-function bothBoxes(from: string, mine: string, now: string): string | undefined {
-  const [was, my, their] = [from, mine, now].map(gridRows) as [Cell[][], Cell[][], Cell[][]];
-  const says = (rows: Cell[][]) => rows.flat().map((cell) => JSON.stringify(cell));
-  const shape = (rows: Cell[][]) => rows.map((row) => row.length).join();
-  const inOne = (rows: Cell[][]) => {
-    const [before, after] = [says(was), says(rows)];
-    const [at, ...more] = before.flatMap((cell, i) => (cell === after[i] ? [] : [i]));
-    return shape(rows) === shape(was) && at !== undefined && !more.length && [before, after].every((all) => all.indexOf(all[at]!) === all.lastIndexOf(all[at]!));
+/** Use the layout of whoever rearranged the grid. Two different new layouts stand separately. */
+function bothBoxes(from: Block, mine: Block, now: Block): Block | undefined {
+  const grid = (b: Block, before?: Block) => {
+    const boxes = gridRows(b.text);
+    const flat = boxes.flat();
+    const ids = validBoxes(flat.length, b.boxIds) ?? boxesWithIds(b, before).boxIds!;
+    const cells = new Map(ids.map((id, i) => [id, flat[i]!]));
+    let i = 0;
+    const rows = boxes.map((row) => row.map(() => ids[i++]!));
+    return { cells, rows, layout: JSON.stringify(rows) };
   };
-  if (!inOne(my) || !inOne(their)) return undefined;
+  const was = grid(from);
+  const [my, their] = [grid(mine, from), grid(now, from)];
+  if (my.layout !== was.layout && their.layout !== was.layout && my.layout !== their.layout) return undefined;
+  const [changed, other] = my.layout === was.layout ? [their, my] : [my, their];
+  const { rows } = changed;
+  // A deleted box somebody wrote in stays by its neighbours, or in its own row if the whole row went.
+  for (const [r, row] of was.rows.entries()) {
+    for (const [c, id] of row.entries()) {
+      const cell = other.cells.get(id);
+      const had = was.cells.get(id)!;
+      if (changed.cells.has(id) || !cell || (cell.name === had.name && cell.html === had.html)) continue;
+      const beside = rows.find((line) => line.some((key) => row.includes(key)));
+      if (!beside) rows.splice(r, 0, [id]);
+      else {
+        const next = beside.findIndex((key) => row.indexOf(key) > c);
+        beside.splice(next < 0 ? beside.length : next, 0, id);
+      }
+    }
+  }
+  const boxIds = rows.flat();
+  if (boxIds.length > GRID.cells || rows.some((row) => row.length > GRID.across)) return undefined;
   let touch = false;
   const laid = (text: string, a: string, b: string) => {
+    if (a === b) return a;
     if (a === text || b === text) return a === text ? b : a;
     const [m, t] = [stretch(text, a), stretch(text, b)];
     if (m.to < t.from) return a.slice(0, m.toB) + b.slice(m.to);
     touch ||= m.from <= t.to;
     return b.slice(0, t.toB) + a.slice(t.to);
   };
-  const rows = was.map((row, r) => row.map((cell, c) => ({ name: laid(cell.name, my[r]![c]!.name, their[r]![c]!.name), html: laid(cell.html, my[r]![c]!.html, their[r]![c]!.html) })));
-  return touch || rows.flat().some((cell) => cell.name.length > GRID.name) ? undefined : gridText(rows);
+  const cells = rows.map((row) => row.map((id) => {
+    const [had, a, b] = [was.cells.get(id), my.cells.get(id), their.cells.get(id)];
+    if (!a || !b) return (a ?? b)!;
+    if (!had) {
+      touch ||= a.name !== b.name || a.html !== b.html;
+      return a;
+    }
+    return { name: laid(had.name, a.name, b.name), html: laid(had.html, a.html, b.html) };
+  }));
+  if (touch || cells.flat().some((cell) => cell.name.length > GRID.name)) return undefined;
+  return block({ ...mine, text: gridText(cells), boxIds });
 }
 
 /** `mine` and `now`, each changed from `from`, as one block's words with both changes. Undefined where both changed the same ones. */
@@ -956,9 +1041,8 @@ function both(kind: Kind, from: string, mine: string, now: string): string | und
   switch (kind) {
     case "sandbox":
       return bothFiles(from, mine, now);
+    // Grid boxes and table rows are told apart by their ids (BLOCKS).
     case "grid":
-      return bothBoxes(from, mine, now);
-    // A table's rows are told apart by their ids (BLOCKS).
     case "table":
     case "app":
     case "media":
@@ -1014,6 +1098,7 @@ export const BLOCKS: Blocks<Block> = {
     // Words and a table (or a rule) are not laid together.
     if (mine.kind !== now.kind && (SOLIDS.includes(mine.kind) || SOLIDS.includes(now.kind))) return undefined;
     try {
+      if (mine.kind === "grid" && from.kind === "grid") return bothBoxes(from, mine, now);
       const was = tableIn(from);
       const [my, there] = [tableIn(mine, was), tableIn(now, was)];
       if (was && my && there) {

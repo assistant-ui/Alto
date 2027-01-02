@@ -166,7 +166,10 @@ block's words are inline Markdown (`shared/doc.ts` says how).
   quote. For example, `"Yes"` becomes `"""Yes"""`. Pages writes a row with
   just one empty cell as `""` so Sheets keeps it even at the end of the table.
   Settings counts five characters in `"Yes"`.
-- **HTML grids.** In Markdown, adjacent `html grid` fences form columns in one
+- **HTML grids.** The file keeps one id per box beside the grid text. Moving
+  or editing a box keeps its id, and duplicating it makes a new one. If one
+  person deletes a box while another writes in it, the edited box stays.
+  In Markdown, adjacent `html grid` fences form columns in one
   row. One blank line starts a new row. Two or more start a new grid.
   If the name after `html grid` exceeds 80 UTF-16 code units,
   Pages stops the Markdown import or plain-text paste and shows which line
