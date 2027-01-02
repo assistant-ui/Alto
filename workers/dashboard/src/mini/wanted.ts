@@ -24,6 +24,9 @@ export const chromeWanted = () => state;
 export const onChromeWanted = (fn: () => void) => (listeners.add(fn), () => void listeners.delete(fn));
 export const wantMenu = (menu: boolean) => set({ menu, ...(menu && { any: true }) });
 
+/** The dialogs' code didn't load: what wants them next asks for it again. */
+export const chromeMissed = () => set({ any: false, menu: false });
+
 /** The dialogs are here and listen: what was asked for meanwhile is told again. */
 export function takeHeld(): void {
   if (taken) return;

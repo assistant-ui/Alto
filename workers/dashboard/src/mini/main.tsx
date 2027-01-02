@@ -35,7 +35,7 @@ import { startUpdateChecks } from "../apps/updates/schedule";
 import { getApp, onAppsChanged } from "../apps/records/store";
 import { missed, useRetry } from "../files/opening/use-retry";
 import { isStaleChunk } from "../platform/browser/chunk-retry";
-import { PartError, partError } from "../platform/browser/stale-chunks";
+import { offerCurrent, PartError, partError } from "../platform/browser/stale-chunks";
 import type { InstalledApp } from "../apps/records/model";
 import { whenQuiet } from "../apps/updates/build-moves";
 import { holds } from "../apps/updates/release-app-tabs";
@@ -46,7 +46,7 @@ import { miniAt, miniRoot, ownPage, readAddress, writeAddress } from "./apps";
 import { keepsCopy, opensHere } from "./opens";
 import { keepLast, lastFile } from "./last";
 import { askServerNext, signInHere } from "./kept-page";
-import { chromeWanted, onChromeWanted, OPEN_HERE, wantMenu, watchWanted } from "./wanted";
+import { chromeMissed, chromeWanted, onChromeWanted, OPEN_HERE, wantMenu, watchWanted } from "./wanted";
 
 const app = miniAt(location.pathname)!;
 
@@ -247,7 +247,7 @@ function Chrome({ open }: { open?: string }) {
   const { any } = useSyncExternalStore(onChromeWanted, chromeWanted);
   const [Part, setPart] = useState<typeof import("./chrome").Chrome>();
   useEffect(() => {
-    if (any && !Part) void import("./chrome").then((m) => setPart(() => m.Chrome), () => wantMenu(false));
+    if (any && !Part) void import("./chrome").then((m) => setPart(() => m.Chrome), (e: unknown) => (chromeMissed(), void offerCurrent(e)));
   }, [any, Part]);
   return Part ? <Part app={app} open={open} /> : null;
 }
@@ -367,7 +367,7 @@ function Frame({ open, account, owner, known, onTitle, onGone, onOther }: { open
             noteWrote(owner);
           },
           onRestart: again,
-          onOpenFile: (id) => void import("./find").then((m) => m.openFile(app, id)),
+          onOpenFile: (id) => void import("./find").then((m) => m.openFile(app, id)).catch(failed),
         },
         { startPath: page.current, liveFile, paints: true, covers: true, hold: startWork, known, markSpace: MARK_SPACE, keptCopy: () => keepsCopy(liveFile) },
       );

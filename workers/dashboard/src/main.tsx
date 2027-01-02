@@ -22,7 +22,7 @@ import { tryFiles } from "./files/trying/try-list";
 import { resumeRemovals } from "./apps/records/remove-app";
 import { db, storageBlocked } from "./platform/storage/db";
 import { isStaleChunk } from "./platform/browser/chunk-retry";
-import { notice } from "./platform/browser/stale-chunks";
+import { notice, waited } from "./platform/browser/stale-chunks";
 import { listApps } from "./apps/records/store";
 import { watchBrought } from "./apps/records/brought";
 import { keepDecisions } from "./runtime/permissions/decisions";
@@ -341,7 +341,7 @@ function stop(error: unknown): void {
 // The page a key is typed on is alone: nothing of the shell starts beside it, and no app.
 if (location.pathname.startsWith(KEY_PATH)) {
   window.altoStarted = true;
-  void import("./pages/key").then(({ KeyPage }) => createRoot(document.getElementById("root")!).render(<KeyPage />));
+  void waited(import("./pages/key")).then(({ KeyPage }) => createRoot(document.getElementById("root")!).render(<KeyPage />));
 }
 // Not in the page of an app by itself: what that loads later may share a file with this one.
 else if (!ownPage()) {

@@ -1,3 +1,6 @@
+import { isStaleChunk } from "../../platform/browser/chunk-retry";
+import { offerCurrent } from "../../platform/browser/stale-chunks";
+
 /** The shell's own words about something just done, or what went wrong with it: the shell's toasts show them for a moment. */
 export const SAY = "alto:say";
 
@@ -38,8 +41,8 @@ export function hearSaid(onWord: (it: Word) => void, onGoing: (it: Going) => () 
   };
 }
 
-/** Says what went wrong. */
-export const failed = (e: unknown): void => say(e instanceof Error ? e.message : String(e), true);
+/** Says what went wrong. A part of Alto that didn't load has a notice of its own, which offers what helps. */
+export const failed = (e: unknown): void => (isStaleChunk(e) ? void offerCurrent(e) : say(e instanceof Error ? e.message : String(e), true));
 
 /** Says what is going on until the returned function is called, with a Cancel where it can be stopped. */
 export const SAY_WHILE = "alto:say-while";

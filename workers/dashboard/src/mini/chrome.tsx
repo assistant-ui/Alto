@@ -3,7 +3,7 @@
 import { Suspense, lazy, useEffect, useState, useSyncExternalStore } from "react";
 import { Router, type Navigator } from "react-router";
 import "../tailwind.css";
-import { Menu, MenuItem, MenuLabel, MenuSeparator, loadMenus } from "../components/menu";
+import { Menu, MenuItem, MenuLabel, MenuSeparator } from "../components/menu";
 import { LazyPart } from "../components/error-boundary";
 import { Add01Icon, LinkSquare02Icon, Login03Icon, Logout03Icon, Settings01Icon, UserCircleIcon } from "@hugeicons/core-free-icons";
 import { Said } from "../shell/panels/said";
@@ -95,13 +95,11 @@ const FILES = 12;
 
 function AppMenu({ app, open }: { app: MiniApp; open?: string }) {
   const account = useAccount();
-  const [ready, setReady] = useState(false);
   const [files, setFiles] = useState<Own[]>();
   const [hosts, setHosts] = useState<{ missing: string[]; loading: string[] }>({ missing: [], loading: [] });
   const [makes, setMakes] = useState(false);
   useEffect(() => {
     let gone = false;
-    void loadMenus().then(() => !gone && setReady(true), () => wantMenu(false));
     if (account.status !== "signed-in") return;
     void theApp(app)
       .then(async (installed) => {
@@ -119,7 +117,6 @@ function AppMenu({ app, open }: { app: MiniApp; open?: string }) {
       .catch(failed);
     return () => void (gone = true);
   }, [app, account.status]);
-  if (!ready) return null;
   const several = new Set(files?.map((f) => f.file.host)).size > 1;
   return (
     <Menu label={app.name} anchor={document.getElementById("mini-name")!} sideOffset={4} className="min-w-[248px] max-w-[min(340px,100vw_-_16px)]" onClose={() => wantMenu(false)}>
