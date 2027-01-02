@@ -1178,7 +1178,7 @@ function Sheet({ worker }: { worker: LiveWorker }) {
   /** Opens Try numbers on the numbers selected, or closes it and forgets what was tried. */
   function tryNumbers() {
     if (trial.trying) return stopTrying();
-    if (!commit()) return;
+    if (pickAgain() || !commit()) return;
     follow.current = active;
     trial.start([...each(inUse(sel, cells))].map((p) => addr(p.r, p.c)));
   }
@@ -1646,7 +1646,7 @@ function Sheet({ worker }: { worker: LiveWorker }) {
           </footer>
         )
       )}
-      {trial.trying && <TryPanel key={trial.trying.id} trial={trial} cells={cells} values={values} active={activeKey} canEdit={canEdit} onKeep={keepTried} onBack={stopTrying} />}
+      {trial.trying && <TryPanel key={trial.trying.id} trial={trial} cells={cells} values={values} active={activeKey} pickAgain={pickAgain} canEdit={canEdit} onKeep={keepTried} onBack={stopTrying} />}
       <Toasts connection={connection} canEdit={canEdit} />
       <RefusedWords words={words} name="Sheets text.txt" />
     </main>

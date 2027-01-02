@@ -384,8 +384,8 @@ export function useTrying(cells: Cells, values: Values, moves: Moves) {
   };
 }
 
-/** The panel with the sliders and what they do. `values`: the sheet's own; `active`: the selected cell, which can be added. */
-export function TryPanel({ trial, cells, values, active, canEdit, onKeep, onBack }: { trial: ReturnType<typeof useTrying>; cells: Cells; values: Values; active: string; canEdit: boolean; onKeep: (before: Trying["before"]) => void; onBack: () => void }) {
+/** The panel with the sliders and what they do. `values`: the sheet's own; `active`: the selected cell, which can be added, unless `pickAgain` says that its row was taken away. */
+export function TryPanel({ trial, cells, values, active, pickAgain, canEdit, onKeep, onBack }: { trial: ReturnType<typeof useTrying>; cells: Cells; values: Values; active: string; pickAgain: () => boolean; canEdit: boolean; onKeep: (before: Trying["before"]) => void; onBack: () => void }) {
   const { trying, here, signOf } = trial;
   const keeping = trying?.state === "keeping";
   const [open, setOpen] = useState<string>();
@@ -496,7 +496,7 @@ export function TryPanel({ trial, cells, values, active, canEdit, onKeep, onBack
           );
         })}
         {canSlide && !keeping && (
-          <button type="button" className="muted-btn" onClick={() => trial.add(active)}>
+          <button type="button" className="muted-btn" onClick={() => pickAgain() || trial.add(active)}>
             Add a slider for {active}
           </button>
         )}
@@ -522,7 +522,7 @@ export function TryPanel({ trial, cells, values, active, canEdit, onKeep, onBack
       )}
       <section className="panel-part">
         {canFollow && !keeping && (
-          <button type="button" className="muted-btn" onClick={() => trial.follow([...results, active])}>
+          <button type="button" className="muted-btn" onClick={() => pickAgain() || trial.follow([...results, active])}>
             Follow {active}
           </button>
         )}
