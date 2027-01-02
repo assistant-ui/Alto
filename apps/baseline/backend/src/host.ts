@@ -23,7 +23,7 @@ import { tool, useMcpEvent, useMcpServer } from "statewire/mcp";
 import { mayGo, notDone } from "alto-ui/as-seen";
 import { revOf, sameNote, samePicture, type Saw } from "../../shared/saw";
 import { MAX_CHARS } from "../../shared/limits";
-import { place } from "../../shared/order";
+import { between, movedSince, place, type Between } from "../../shared/order";
 import type { Atomic } from "../../../shared/statewire-app";
 import { wholeCommands } from "../../../shared/whole-commands";
 
@@ -43,8 +43,8 @@ export type Commands = {
   picture(id: number, data: string | null, saw?: Partial<Saw>): { id: number; picture?: number | null };
   /** The picture on a note. */
   look(id: number): { data: string };
-  /** Moves a note right after another on the wall, or with null to its top. */
-  move(id: number, under: number | null): { id: number };
+  /** Moves a note right after another on the wall, or with null to its top. `saw`: the two it was between on the page; one somebody else moved since stays. */
+  move(id: number, under: number | null, saw?: Between): { id: number };
   /** `saw`, here and in picture: the note as it was on the page; what somebody else changed since stays. */
   remove(id: number, saw?: Partial<Saw>): { removed: number };
 };
@@ -205,11 +205,13 @@ const BaselineHost = resource((file: BaselineFile) => {
       if (!data) throw new StatewireReject("This note has no picture.", { code: "not-found" });
       return { data };
     },
-    move(id: number, under: number | null) {
+    move(id: number, under: number | null, saw?: Between) {
       if (!canWrite(this)) throw new StatewireReject("Only the file's owner and editors move notes.", { code: "forbidden" });
       const has = (one: number) => state.notes.some((n) => n.id === one);
       if (!has(id) || (under !== null && !has(under))) throw new StatewireReject("This note was removed.", { code: "not-found" });
       if (id === under) throw new StatewireReject("A note can't go under itself.", { code: "invalid" });
+      if (between(state.notes, id).above === under) return { id };
+      if (movedSince(state.notes, id, saw)) throw new StatewireReject("Someone has moved that note since, so it stays.", { code: "changed" });
       const ids = place(state.notes.map((n) => ({ id: n.id })), id, under).map((n) => n.id);
       file.notes.arrange(ids);
       state.notes = ids.map((one) => state.notes.find((n) => n.id === one)!);
