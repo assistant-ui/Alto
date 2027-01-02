@@ -1,6 +1,9 @@
+import { isFocusFromKeyboard } from "@ui-sdk/core";
 import { tooltip } from "@ui-sdk/core/tooltip";
+import { renderElement } from "@ui-sdk/react/primitive";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@ui-sdk/react/tooltip";
-import { useSyncExternalStore, type ReactElement } from "react";
+import { useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type FocusEvent, type HTMLAttributes, type MouseEvent, type ReactElement, type ReactNode } from "react";
+import { flushSync } from "react-dom";
 import { MAC } from "../input/keys";
 
 export { MAC };
@@ -28,16 +31,85 @@ export type Side = "top" | "right" | "bottom" | "left";
 // (menu.tsx, dialog.tsx), writes them as the app starts, before there is a page. A menu has only rules that a tip has too.
 tooltip({ id: "", open: false }).destroy();
 
+type Given = HTMLAttributes<HTMLElement>;
+
+/** Hands on what a tip or a menu gives the button it is for. */
+function Hand({ to, ...given }: { to: (given: Given) => void }) {
+  useLayoutEffect(() => to(given));
+  return null;
+}
+
+/**
+ * A button that gets its tip or its menu (`children`, around the trigger they are given) as it is first reached: in a list of
+ * hundreds they were most of what it took to draw, and few are ever used. Until then it `says` what they have it say, and
+ * `until` stands in their place. It stays the same button, and what reached it goes to them too.
+ */
+export function Reached({ button, says, until, children }: { button: ReactElement; says: Given; until?: ReactNode; children: (trigger: ReactElement) => ReactNode }) {
+  const [reached, setReached] = useState(false);
+  const [given, give] = useState<Given>();
+  const came = useRef<{ focus?: FocusEvent<HTMLElement>; click?: MouseEvent<HTMLElement> }>({});
+  const popups = useMemo(() => {
+    if (!reached) return until;
+    const to = (given: Given) => {
+      give(given);
+      // Once the button has it.
+      queueMicrotask(() => {
+        const { focus, click } = came.current;
+        came.current = {};
+        if (focus) given.onFocus?.(focus);
+        if (click) given.onClick?.(click);
+      });
+    };
+    return children(<Hand to={to} />);
+  }, [reached, until, children]);
+  const first: Given = {
+    ...says,
+    // At once: the pointer enters it next, which is what a tip waits for. A focus or a click may come from an effect, where React can't.
+    onPointerOverCapture: () => flushSync(() => setReached(true)),
+    onFocus: (e) => {
+      if (isFocusFromKeyboard()) came.current.focus = e;
+      setReached(true);
+    },
+    onClick: (e) => {
+      came.current.click = e;
+      setReached(true);
+    },
+  };
+  return (
+    <>
+      {renderElement("button", given ?? first, button)}
+      {popups}
+    </>
+  );
+}
+
+function Keys({ shortcut }: { shortcut: string }) {
+  return <span className="tip-keys">{keys(shortcut, useMac())}</span>;
+}
+
 /** A control's name, on hover and on keyboard focus, unless what it opens is open. The control is its one child. */
 export function Tip({ label, shortcut, side = "bottom", children }: { label: string; shortcut?: string; side?: Side; children: ReactElement }) {
-  const mac = useMac();
-  return (
+  const id = useId();
+  const words = (
+    <>
+      {label}
+      {shortcut && <Keys shortcut={shortcut} />}
+    </>
+  );
+  const tip = (trigger: ReactElement) => (
     <Tooltip delay={500} onOpenChange={(open, { event, cancel }) => open && (event?.target as Element | null)?.closest("[aria-expanded='true']") && cancel()}>
-      <TooltipTrigger render={children} />
+      <TooltipTrigger render={trigger} />
       <TooltipContent className="tip" side={side} sideOffset={8}>
-        {label}
-        {shortcut && <span className="tip-keys">{keys(shortcut, mac)}</span>}
+        {words}
       </TooltipContent>
     </Tooltip>
+  );
+  // One with no name of its own may get it from the tip, which finds that out on the page.
+  if (!(children.props as Given)["aria-label"]) return tip(children);
+  // The words are there from the start, in the tip's own place: a screen reader says them, and the last child of a bar is the same one after.
+  return (
+    <Reached button={children} says={{ type: "button", "aria-describedby": id } as Given} until={<div id={id} hidden>{words}</div>}>
+      {tip}
+    </Reached>
   );
 }

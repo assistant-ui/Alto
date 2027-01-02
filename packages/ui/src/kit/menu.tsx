@@ -6,7 +6,7 @@ import { Icon, type AnyIcon } from "./icons";
 import { cx } from "./cx";
 import { keep } from "./keep";
 import { useNarrow } from "./panel";
-import { useMac, keys, type Side, Tip } from "./tip";
+import { useMac, keys, Reached, type Side, Tip } from "./tip";
 
 /**
  * Where the focus goes when a popup closes: back to what had it, so a text being written keeps its caret. With
@@ -25,11 +25,7 @@ export function useBack() {
   };
 }
 
-/**
- * A menu and the control that opens it. `trigger` is an element that passes its props to a button; give it a tooltip with
- * `tip`. `width`: in px, or "trigger" for as wide as that is, as an account's at a sidebar's foot is. `refocus`: where the focus goes once it closes, when that isn't where it was (useBack).
- */
-export function Menu({ trigger, disabled, tip, side = "bottom", align = "start", offset = 7, shift = 0, width, label, className, refocus, onOpenChange, children }: {
+type MenuProps = {
   trigger: ReactElement;
   disabled?: boolean;
   tip?: string;
@@ -43,7 +39,26 @@ export function Menu({ trigger, disabled, tip, side = "bottom", align = "start",
   refocus?: () => HTMLElement | null;
   onOpenChange?: (open: boolean) => void;
   children: ReactNode;
-}) {
+};
+
+/** What the button of a closed one says. */
+const closed = (popup: "menu" | "dialog", disabled?: boolean) => ({ type: "button", "aria-haspopup": popup, "aria-expanded": false, "aria-disabled": disabled || undefined, "data-disabled": disabled ? "" : undefined });
+
+/**
+ * A menu and the control that opens it. `trigger` is an element that passes its props to a button; give it a tooltip with
+ * `tip`. `width`: in px, or "trigger" for as wide as that is, as an account's at a sidebar's foot is. `refocus`: where the focus goes once it closes, when that isn't where it was (useBack).
+ */
+export function Menu(props: MenuProps) {
+  // With a `tip` it is there at once, as that may have to name the button.
+  if (props.tip) return <MenuMade {...props} />;
+  return (
+    <Reached button={props.trigger} says={closed("menu", props.disabled)}>
+      {(trigger) => <MenuMade {...props} trigger={trigger} />}
+    </Reached>
+  );
+}
+
+function MenuMade({ trigger, disabled, tip, side = "bottom", align = "start", offset = 7, shift = 0, width, label, className, refocus, onOpenChange, children }: MenuProps) {
   const back = useBack();
   const to = refocus ?? back.refocus;
   const button = <MenuTrigger render={trigger} disabled={disabled} focusableWhenDisabled onMouseDown={keep} />;
@@ -126,8 +141,7 @@ export const Line = () => <div className="menu-line" role="separator" />;
 // Its rules, before there is a page (tip.tsx).
 popover({ id: "", open: false }).destroy();
 
-/** A panel opened from a control: anything that isn't a list of rows. `children` may be a function of what closes it. `sheet`: from the foot of the page. */
-export function Pop({ trigger, disabled, tip, side = "bottom", align = "center", offset = 7, shift = 0, sheet, className, label, onOpenChange, refocus, focus = "content", children }: {
+type PopProps = {
   trigger: ReactElement;
   disabled?: boolean;
   tip?: string;
@@ -142,7 +156,19 @@ export function Pop({ trigger, disabled, tip, side = "bottom", align = "center",
   refocus?: () => HTMLElement | null;
   focus?: "auto" | "content" | "none" | (() => HTMLElement | null);
   children: ReactNode | ((close: () => void) => ReactNode);
-}) {
+};
+
+/** A panel opened from a control: anything that isn't a list of rows. `children` may be a function of what closes it. `sheet`: from the foot of the page. */
+export function Pop(props: PopProps) {
+  if (props.tip) return <PopMade {...props} />;
+  return (
+    <Reached button={props.trigger} says={closed("dialog", props.disabled)}>
+      {(trigger) => <PopMade {...props} trigger={trigger} />}
+    </Reached>
+  );
+}
+
+function PopMade({ trigger, disabled, tip, side = "bottom", align = "center", offset = 7, shift = 0, sheet, className, label, onOpenChange, refocus, focus = "content", children }: PopProps) {
   const [open, setOpen] = useState(false);
   const back = useBack();
   const to = refocus ?? back.refocus;
