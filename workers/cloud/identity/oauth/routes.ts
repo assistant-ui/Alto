@@ -356,7 +356,7 @@ async function sessionFor(raw: unknown, user: string, deps: OAuthDeps) {
   if (!v || v.ended !== undefined) return null;
   const agent = v.agents[0];
   // Read by the person, on the consent page.
-  const blocked = v.hosted ? "Alto runs this session's agent, so no other can connect. Start a new session for this one in Alto's Settings, under Agents."
+  const blocked = v.hosted ? "Alto runs this session's agent, so no other can connect. Make a session for this one with the Alto CLI: alto session new."
     : v.agents.length > 1 ? "This session has several agents. Disconnect them on its page in Alto before you connect another." : undefined;
   if (blocked) deps.log("session-has-agent", { why: v.hosted ? "hosted" : "several" });
   return {
