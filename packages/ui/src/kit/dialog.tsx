@@ -4,8 +4,8 @@ import { useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode }
 import { ScrollFade } from "./scroll-fade";
 import { IconButton } from "./icon-button";
 
-/** Finds the kit's dialogs while they are open: Dialog, Confirm and a panel's sheet. Popovers aren't among them, though their role is dialog too. */
-export const MODAL = '[aria-modal="true"]';
+/** Finds Dialog, Confirm, a panel's sheet and the host of an SDK sheet whose dialog is inside a shadow root. Popovers aren't among them. */
+export const MODAL = '[aria-modal="true"], [data-alto-sheet]';
 
 /**
  * A few things to fill in or look at, over the page. Escape, its Close and a press beside it close it, unless `onOpenChange`
