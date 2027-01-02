@@ -45,6 +45,8 @@ export function saveToken(url: string, token: Token | undefined): void {
 }
 
 const hostsFile = () => join(configDir(), "hosts.json");
+/** Every host this CLI ever looked up for a sign-in, whatever that one was for. */
+export const knownHosts = (): string[] => Object.keys(readJson<Record<string, unknown>>(hostsFile(), {}));
 export const hostIssuer = (host: string): string | undefined => readJson<Record<string, { issuer: string }>>(hostsFile(), {})[host]?.issuer;
 export function saveHostIssuer(host: string, issuer: string): void {
   const all = readJson<Record<string, { issuer: string }>>(hostsFile(), {});
@@ -485,6 +487,9 @@ export async function bearer(entry: BoardEntry, fetcher: typeof fetch = fetch, s
   saveToken(entry.url, { token: body.token, expiresAt });
   return body.token;
 }
+
+/** Forgets every cached token: one may be left of a sign-in that ended by itself. */
+export const forgetTokens = () => writeJson(tokensFile(), {});
 
 /** Forget a cached token (after a 401, so the next call trades for a new one). */
 export const forgetToken = (entry: BoardEntry) => saveToken(entry.url, undefined);

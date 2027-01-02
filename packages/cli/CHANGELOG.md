@@ -6,7 +6,8 @@ The Alto site serves the newest build, and an installed CLI updates itself to it
 ## 0.1.6, built from Dec 27, 2026
 
 - `alto logout` also ends this computer's access to files and inboxes, and disconnects its agent from your agent
-  sessions, which it names. It says so when something couldn't be ended, and where to end it.
+  sessions, which it names. Without a URL it ends the sign-ins for host actions and agent sessions too. It says so when
+  something couldn't be ended, and where to end it.
 - `--help` after an `alto inbox` command shows that command's part, and after a group such as `step` the commands in it.
 - `alto inbox events --since` is refused more than 500 events back: `alto inbox log <KEY>` says what a task went through.
 - `alto board` is gone: `alto inbox <command>` is the one name, and `alto headers inbox` prints the headers.

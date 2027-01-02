@@ -36,11 +36,11 @@ import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } 
 import { hostname } from "node:os";
 import { dirname, join } from "node:path";
 import { Usage, flag, has, parseArgs } from "./args.ts";
-import { SignedOut, approval, deviceHeaders, unstoppable } from "./auth.ts";
+import { SignedOut, approval, deviceHeaders, knownHosts, unstoppable } from "./auth.ts";
 import { sameHost } from "./boards.ts";
 import { configDir, readJson, writeJson } from "./config.ts";
 import { defaultCredentialsFile } from "aui-auth/cli";
-import { Refused, answerOf, hostOrigin, personalSignIn, type Out } from "./host.ts";
+import { Refused, answerOf, endPersonalSignIn, hostOrigin, personalSignIn, type Out } from "./host.ts";
 import { shellWord } from "./shell.ts";
 import { signedInSite } from "./site.ts";
 import { fetch } from "./fetch.ts";
@@ -72,7 +72,8 @@ async function placeOf(host: string): Promise<Place> {
 }
 
 /** This machine's sign-in on a personal host for its agent sessions: its own, beside the host's other sign-ins. */
-const sessionsLogin = (host: string, notice?: (line: string) => void) => personalSignIn(host, `openid profile offline_access ${SESSIONS_SCOPE}`, sessionsFile(host), notice);
+const sessionsLogin = (host: string, notice?: (line: string) => void) => personalSignIn(host, SESSIONS_SIGN_IN, sessionsFile(host), notice);
+const SESSIONS_SIGN_IN = `openid profile offline_access ${SESSIONS_SCOPE}`;
 const sessionsFile = (host: string) => defaultCredentialsFile(host, `${host} sessions`);
 
 async function call(place: Place, path: string, method = "GET", body?: unknown, answerMs?: number): Promise<any> {
@@ -179,8 +180,8 @@ async function accessToken(key: string, id: string): Promise<string> {
   return fresh(kept) ?? withGrants(() => unstoppable(() => refresh(key, id)));
 }
 
-/** The hosts of the sessions this machine is connected to. */
-export const connectedHosts = (): string[] => [...new Set(Object.values(grants()).map((g) => new URL(g.url).origin))];
+/** Every host something for agent sessions is kept here for: a session this machine is connected to, or a sign-in (letGo ends both). */
+export const sessionHosts = (): string[] => [...new Set([...Object.values(grants()).map((g) => new URL(g.url).origin), ...knownHosts().filter((host) => existsSync(sessionsFile(host)))])];
 
 /**
  * Signing out of `host` lets go of every session there that this machine's agent is connected to: at the host, then here.
@@ -190,17 +191,13 @@ export const connectedHosts = (): string[] => [...new Set(Object.values(grants()
  */
 export async function letGo(host: string, io: Out): Promise<boolean> {
   const held = Object.entries(grants()).filter(([, g]) => sameHost(g.url, host));
-  const personal = held.length ? held.some(([, g]) => g.tokenEndpoint) : existsSync(sessionsFile(host));
+  const signedIn = existsSync(sessionsFile(host));
+  const personal = signedIn || held.some(([, g]) => g.tokenEndpoint);
   if (!held.length && !personal) return true;
   const list = held.length ? ((await call({ host, personal }, "").catch(() => undefined)) as { sessions?: { id: string; name: string }[] } | undefined)?.sessions ?? [] : [];
-  let out = true;
   // On a personal host the sign-in for sessions holds the grants: they end with it.
-  if (personal) {
-    await (await sessionsLogin(host)).logout().catch(() => {
-      out = false;
-      io.err(`${host} didn't confirm the end of this machine's sign-in for agent sessions. It is gone from this machine; end it on that host too.`);
-    });
-  }
+  const out = !signedIn || (await endPersonalSignIn(host, SESSIONS_SIGN_IN, sessionsFile(host)));
+  if (!out) io.err(`${host} didn't confirm the end of this machine's sign-in for agent sessions. It is gone from this machine; end it on that host too.`);
   const gone: string[] = [];
   const stay: string[] = [];
   for (const [key, g] of held) {
@@ -208,6 +205,7 @@ export async function letGo(host: string, io: Out): Promise<boolean> {
     const name = list.find((s) => s.id === id)?.name;
     ((await letGoOf(key, id)) ? gone : stay).push(name ? `${name} (${id})` : id);
   }
+  if (signedIn && out) io.out(`Signed out of ${host}'s agent sessions.`);
   if (gone.length) io.out(`This machine's agent is no longer connected to ${gone.join(", ")}.`);
   if (stay.length) io.err(`${host} didn't confirm that this machine's agent is disconnected from ${stay.join(", ")}. Disconnect it in Alto's Settings, under Agents, or run alto logout ${shellWord(host)} again.`);
   return out && !stay.length;
@@ -333,9 +331,8 @@ export async function sessionCommand(argv: string[], io: Out): Promise<number> {
     }
     case "logout": {
       if (!at.personal) throw new Usage(`${host} runs no agent sessions of its own: on the Alto site, sign out with alto logout.`);
-      const out = await letGo(host, io);
-      io.out(`Signed out of ${host}'s agent sessions.`);
-      return out ? 0 : 1;
+      if (!sessionHosts().includes(host)) io.out(`No sign-in for ${host}'s agent sessions is kept here.`);
+      return (await letGo(host, io)) ? 0 : 1;
     }
     case "ls": {
       // `unread`: ids of those Alto can't read just now and keeps nothing of. One it keeps is listed as last read.

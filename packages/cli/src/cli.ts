@@ -5,8 +5,9 @@ import { basename, dirname, join, resolve } from "node:path";
 import { plainName, savedName, sentAs } from "./file-name.ts";
 import { BOOLEANS, Usage, asksHelp, flag, has, parseArgs, refuseUnknownFlags, usageIn, type Args } from "./args.ts";
 import { textFromStdin } from "./stdin-text.ts";
-import { SignedOut, auth, bearer, hostOf, isLoopback, loginCommand, signIn, signIns, signInAt, signOut, userName } from "./auth.ts";
-import { connectedHosts, letGo } from "./agent-session.ts";
+import { SignedOut, auth, bearer, forgetTokens, hostIssuer, hostOf, isLoopback, loginCommand, signIn, signIns, signInAt, signOut, userName } from "./auth.ts";
+import { letGo, sessionHosts } from "./agent-session.ts";
+import { endHostSignIn, hostSignIns } from "./host.ts";
 import { NONE, anyAttached, attached, boardFor, boardLine, boardsFor, fullKey, sameBoardUrl, sameHost, type Attached } from "./boards.ts";
 import { BoardClient, LOOK_WAIT_MS, Refused, agentAt, agentSays, refusedByCaller, type TaskRead } from "./client.ts";
 import { boards, dropSessionState, forgetPositions, identityAs, position, saveBoards, sessionState, updateSessionState, type BoardEntry } from "./config.ts";
@@ -1301,17 +1302,32 @@ async function run(command: string, args: Args, io: Out, argv: string[]): Promis
     case "logout": {
       const hosts = hostsFor(args);
       let out = true;
+      // Each on its own: what goes wrong with one is said, and never keeps the next from ending.
+      const end = async (host: string, work: () => Promise<boolean>) => {
+        out = (await work().catch((error: unknown) => {
+          io.err(`${host}: ${error instanceof Error ? error.message : String(error)}`);
+          return false;
+        })) && out;
+      };
+      const endOthers = async (host: string) => {
+        await end(host, () => letGo(host, io));
+        if (hostSignIns().includes(host)) await end(host, () => endHostSignIn(host, io));
+      };
       for (const host of hosts) {
-        // One app's sign-in on a personal host (signInAt) is no sign-in for its sessions.
-        if (host === hostOf(host)) out = (await letGo(host, io)) && out;
-        const open = await signOut(host);
-        io.out(`Signed out of ${host}.`);
-        if (open) io.err(open);
-        out &&= !open;
+        // Of a personal host: its sign-ins for agent sessions and host actions too. --board, or its URL for one app (signInAt), names that one's alone.
+        if (host === hostOf(host) && (!has(args, "board") || hostIssuer(host) !== host)) await endOthers(host);
+        await end(host, async () => {
+          const open = await signOut(host);
+          io.out(`Signed out of ${host}.`);
+          if (open) io.err(open);
+          return !open;
+        });
       }
-      // Sessions this machine is still connected to where it has no sign-in any more.
-      const left = args._[0] || has(args, "board") ? [] : connectedHosts().filter((at) => !hosts.some((host) => sameHost(host, at)));
-      for (const host of left) out = (await letGo(host, io)) && out;
+      // Without a URL, everything kept here ends, where no app's sign-in is kept too.
+      const all = !args._[0] && !has(args, "board");
+      const left = all ? [...new Set([...sessionHosts(), ...hostSignIns()])].filter((at) => !hosts.some((host) => host === hostOf(host) && sameHost(host, at))) : [];
+      for (const host of left) await endOthers(host);
+      if (all) forgetTokens();
       if (!hosts.length && !left.length) io.out("No sign-in is kept here.");
       return out ? 0 : 1;
     }

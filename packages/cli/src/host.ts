@@ -20,13 +20,11 @@
  * The sign-in is kept as every login of this CLI is (aui-auth/cli, ~/.config/aui/credentials, 0600), in its own file
  * per host, beside any app sign-in on the same host. Nothing here prints a token.
  */
-import { existsSync, readFileSync, statSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, readFileSync, rmSync, statSync } from "node:fs";
 import { defaultCredentialsFile } from "aui-auth/cli";
 import { Usage, flag, has, parseArgs } from "./args.ts";
 import { callersMistake } from "./exit.ts";
-import { SignedOut, approval, discoverIssuer, hostIssuer, isLoopback, keptSignIn, loginCommand, signInFetch } from "./auth.ts";
-import { configDir, readJson } from "./config.ts";
+import { SignedOut, approval, discoverIssuer, hostIssuer, isLoopback, keptSignIn, knownHosts, loginCommand, signInFetch } from "./auth.ts";
 import { shellWord } from "./shell.ts";
 import { signedInSite } from "./site.ts";
 import { fetch } from "./fetch.ts";
@@ -63,13 +61,39 @@ const hostLogin = (host: string, notice?: (line: string) => void) => personalSig
 export async function personalSignIn(host: string, scope: string, file: string, notice?: (line: string) => void) {
   const issuer = hostIssuer(host) ?? (await discoverIssuer(host, fetch, false));
   if (issuer !== host) throw new Usage(`${host} signs in through ${issuer}. Host actions only work on a personal host, one that signs you in itself (like Alto on a Mac).`);
-  return keptSignIn({ issuer: host, clientId: host, app: host, audience: host, scope, file, fetch: signInFetch(host, fetch, undefined, notice) });
+  return personalLogin(host, scope, file, notice);
 }
 
-/** The hosts with a host sign-in on this machine (from the hosts this CLI has looked up). */
+/** The sign-in `file` keeps, made with the host as its own provider, whoever it names now: what signing out takes. */
+const personalLogin = (host: string, scope: string, file: string, notice?: (line: string) => void) =>
+  keptSignIn({ issuer: host, clientId: host, app: host, audience: host, scope, file, fetch: signInFetch(host, fetch, undefined, notice) });
+
+/** Ends the sign-in `file` keeps on a personal host: there, and here whatever the host answers. Answers whether it confirmed it. */
+export async function endPersonalSignIn(host: string, scope: string, file: string): Promise<boolean> {
+  try {
+    await personalLogin(host, scope, file).logout();
+    return true;
+  } catch {
+    return false;
+  } finally {
+    // One that can't be read any more is no sign-in, and goes too.
+    rmSync(file, { force: true });
+  }
+}
+
+/** The hosts with a host sign-in on this machine. */
+export const hostSignIns = (): string[] => knownHosts().filter((h) => existsSync(loginFile(h))).sort();
+
+/** Ends the host sign-in on `host`, and says so. Answers whether the host confirmed it. */
+export async function endHostSignIn(host: string, io: Out): Promise<boolean> {
+  const out = await endPersonalSignIn(host, SCOPE, loginFile(host));
+  if (out) io.out(`Signed out of ${host}'s host actions.`);
+  else io.err(`${host} didn't confirm the end of this machine's sign-in for host actions. It is gone from this machine; end it on that host too.`);
+  return out;
+}
+
 export async function hostsCommand(_argv: string[], io: Out): Promise<number> {
-  const known = Object.keys(readJson<Record<string, unknown>>(join(configDir(), "hosts.json"), {}));
-  const hosts = known.filter((h) => existsSync(loginFile(h))).sort();
+  const hosts = hostSignIns();
   io.out(hosts.length ? hosts.join("\n") : "No host sign-ins here. Sign in to one: alto host login <host>.");
   return 0;
 }
@@ -213,9 +237,7 @@ export async function hostCommand(argv: string[], io: Out): Promise<number> {
     }
     case "logout": {
       const host = hostOrigin(args[0]);
-      await (await hostLogin(host)).logout();
-      io.out(`Signed out of ${host}'s host actions.`);
-      return 0;
+      return (await endHostSignIn(host, io)) ? 0 : 1;
     }
     case "apps": {
       const host = hostOrigin(args[0]);
