@@ -476,7 +476,8 @@ function LinkForm({ href, file, onSet }: { href?: string; file: string; onSet: (
   const pages = (asShown(usePages(true)) ?? []).filter((p) => p.file.actor !== file);
   // A link to a page has no address to show: the page it goes to is marked among the pages under the field.
   const [text, setText] = useState(pageOf(href) || isTag(href) ? "" : (href ?? ""));
-  const link = newLinkOf(text);
+  // An email address typed alone is mail: with https before it, it would lead to the website after the "@".
+  const link = newLinkOf(/^[^\s/?#:@]+@[^\s/?#:@]+\.[^\s/?#:@]+$/.test(text.trim()) ? `mailto:${text.trim()}` : text);
   const set = (e: FormEvent) => {
     e.preventDefault();
     if (link) onSet(link);
