@@ -73,7 +73,8 @@ block's words are inline Markdown (`shared/doc.ts` says how).
   `## Report \##`. Pages does this when you copy or download Markdown.
 - **Escaped `#`, `>` and `|`.** Other apps, Riff among them, put a backslash
   before these in the middle of a line too. Import and multiline plain-text paste
-  remove it. Code and math keep it.
+  remove it. Code and math blocks keep it. LaTeX inside a sentence loses it, as
+  it does before `_` and `*`.
 - **Escaped numbers.** Import and multiline plain-text paste read
   `1986\. A year` as `1986. A year` and `2026\. 12. 29.` as `2026. 12. 29.`.
   This works at the start of a paragraph, heading, list item or to-do, and
