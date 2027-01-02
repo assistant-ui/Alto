@@ -2,8 +2,10 @@ import { typedNumber } from "alto-ui/typed-number";
 
 type Read = (cell: string) => unknown;
 
+/** Without the point of a currency's letters, as in 1,200 kr. and kr. 1,200: it is no decimal one. */
+export const pointless = (cell: string) => cell.replace(/(?<=\p{L})\./gu, "");
 /** A cell that only a decimal comma makes a number, as 4,50 and 1.234,56, and one that only a decimal point does, as 4.50. */
-const byComma = (cell: string, comma: Read) => cell.includes(",") && comma(cell) !== undefined && typedNumber(cell).includes(".");
+const byComma = (cell: string, comma: Read) => cell.includes(",") && comma(cell) !== undefined && typedNumber(pointless(cell)).includes(".");
 const byPoint = (cell: string, point: Read, comma: Read) => /[.,]/.test(cell) && point(cell) !== undefined && comma(cell) === undefined;
 const signOf = (commas: boolean, points: boolean) => (commas && points ? "both" : commas ? "," : points ? "." : undefined);
 

@@ -130,7 +130,7 @@ const BEHIND = new RegExp(String.raw`(?:${CURRENCY}|[円元원])$`, "iu");
 const bare = (cell: string) => cell.trim().replace(BEFORE, "$1").replace(BEHIND, "");
 const numberOf = (cell: string) => {
   const n = bare(cell);
-  return /^\s*[-+]?[\d,]*\.?\d+(e[-+]?\d+)?\s*%?\s*$/i.test(n) ? Number(n.replace(/[,%\s]/g, "")) : undefined;
+  return /^\s*[-+]?(?:[\d,]*\.?\d+|[1-9]\d{0,2}([ \u00a0\u2009\u202f])\d{3}(?:\1\d{3})*(?:\.\d+)?)(e[-+]?\d+)?\s*%?\s*$/i.test(n) ? Number(n.replace(/[,%\s]/g, "")) : undefined;
 };
 /** The same where the comma is the decimal point, as in 1.234,56 and 1 234,56. Won, yen and yuan never have it: 1,200원 is 1,200. */
 const commaNumberOf = (cell: string) => {

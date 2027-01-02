@@ -1,5 +1,5 @@
 import { amountOf, narrow } from "../../shared/amount";
-import { decimalSignsOf } from "../../shared/decimal-sign";
+import { decimalSignsOf, pointless } from "../../shared/decimal-sign";
 import { cellsOf, nextBar } from "../../shared/markdown-table";
 import { separatorOf, type Separator } from "../../shared/separator";
 import { isQuotedTsvField } from "../../shared/tsv-quote";
@@ -147,9 +147,10 @@ export function inputsOf(csv: string): { rows: string[][]; commas?: string } {
       // 5,00 € and 1.200,50 € can be read one way only, and 1.200 € is 1200 if its column doesn't say otherwise.
       if (currency && number.comma && (pointing === undefined || sign !== "both")) return input;
     }
+    const hasPoint = pointless(spelled).includes(".");
     // In 1,200.50 the point settles what the comma means, even in a mixed column.
-    if (number.grouped && !number.comma && spelled.includes(",") && spelled.includes(".")) return input;
-    const either = spelled.includes(",") || (turned !== undefined && spelled.includes(".") && sign !== ".");
+    if (number.grouped && !number.comma && spelled.includes(",") && hasPoint) return input;
+    const either = spelled.includes(",") || (turned !== undefined && hasPoint && sign !== ".");
     return either && parseNumber(input) !== undefined ? `'${field}` : input;
   };
   return { rows: rows.map((row) => row.map(inputOf)), commas };
