@@ -124,8 +124,7 @@ function savedClient(h: SavedHost): RegisteredHost {
       const part = await partError(error);
       if (part) void offerCurrent(error);
       loading = undefined;
-      // Nothing was sent, so nothing can have gone through.
-      throw part ?? new CloudError("unreachable", noAnswer("repeatable", h.id));
+      throw part ?? new CloudError("unreachable", noAnswer("repeatable", h.id), { unsent: true });
     });
   }
   const host: RegisteredHost = {

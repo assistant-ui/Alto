@@ -5,7 +5,7 @@
 import type { BesideFile, ToolAccess } from "../../../../cloud/agents/sessions/protocol";
 import type { SessionPair, SessionStarter } from "../../../../cloud/agents/sessions/session-core";
 import { PartError } from "../../platform/browser/stale-chunks";
-import { brokeOff, neverSent, readRefusal } from "../../platform/cloud/refusal";
+import { brokeOff, neverSent, noAnswer as cloudSilent, readRefusal } from "../../platform/cloud/refusal";
 import { CLOUD, SIGN_IN_ENDED, parseLiveWorkerId } from "../../../../../packages/protocol/src/live-workers";
 import { limited, type Asked } from "../../platform/cloud/answer-limit";
 import { hostSessionCall } from "../../runtime/live-workers/saved-hosts";
@@ -152,8 +152,8 @@ export type Where = string | undefined;
 
 type Init = { method?: string; body?: unknown; as?: string; asked?: Asked };
 /** What a server that didn't answer, or whose answer broke off, is said to have done. What is added by a POST may be there all the same, and twice if sent again. */
-const noAnswer = (where: Where, { method, asked }: Init, online = true) =>
-  new SessionError("try-again", `${where ?? "The Alto cloud"} didn't answer. ${method === "POST" && asked !== "closing" ? "It may be done all the same: look before you try again." : "Try again."}`, online && method !== undefined);
+const noAnswer = (where: Where, { method, asked }: Init) =>
+  new SessionError("try-again", `${where ?? "The Alto cloud"} didn't answer. ${method === "POST" && asked !== "closing" ? "It may be done all the same: look before you try again." : "Try again."}`, method !== undefined);
 /** Limited as answer-limit.ts has it: a read, or a change, unless it says what else it is (`asked`). */
 const call = <T>(where: Where, path: string, init: Init = {}): Promise<T> =>
   limited(init.asked ?? (init.method === undefined ? "read" : "change"), () => noAnswer(where, init), (signal, heard) => ask<T>(where, path, init, signal, heard));
@@ -178,11 +178,13 @@ async function ask<T>(where: Where, path: string, init: Init, signal: AbortSigna
         signal,
         ...(init.body !== undefined && { body: JSON.stringify(init.body), headers: { "content-type": "application/json" } }),
       });
-  const online = navigator.onLine;
+  // A device already offline sent the cloud nothing. A host may be on this very computer, in reach all the same.
+  const sendable = !!where || navigator.onLine;
   // Out of reach, or the connection was lost: no answer either.
   const res = await sent.catch((e: unknown) => {
     // It never went out (saved-hosts.ts ready): its own words, which never say it may be done.
-    throw e instanceof PartError || neverSent(e) ? new SessionError("try-again", (e as Error).message) : noAnswer(where, init, online);
+    if (e instanceof PartError || neverSent(e)) throw new SessionError("try-again", (e as Error).message);
+    throw sendable ? noAnswer(where, init) : new SessionError("try-again", cloudSilent());
   });
   heard();
   const text = await textOf(res, heard).catch(() => {

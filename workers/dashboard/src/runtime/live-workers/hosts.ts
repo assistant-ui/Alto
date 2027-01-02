@@ -10,7 +10,7 @@
 // they plug in with registerLiveWorkerHost.
 import type { LazyBundle } from "../../apps/install/cloud-bundles";
 import { PartError } from "../../platform/browser/stale-chunks";
-import { noAnswer } from "../../platform/cloud/refusal";
+import { neverSent, noAnswer } from "../../platform/cloud/refusal";
 import { baseName, wholeCharacters } from "../../../../../packages/protocol/src/file-names.ts";
 import { CLOUD, CLOUD_NAME, parseLiveWorkerId, type LiveWorkerRef, type Role } from "../../../../../packages/protocol/src/live-workers.ts";
 import type { ErrorReport } from "../../../../../packages/protocol/src/error-reports";
@@ -348,7 +348,7 @@ export async function createLiveWorker(
       const message = e instanceof Error ? e.message : String(e);
       return typeof code === "string" && typeof status === "number" && status >= 400 && status < 600
         ? json({ error: code, message }, status)
-        : json({ error: "no-answer", message: e instanceof PartError || code === "unreachable" ? message : e instanceof TypeError ? noAnswer("once", host.id) : `${host.id} didn't answer: ${message}` }, 503);
+        : json({ error: "no-answer", message: e instanceof PartError || neverSent(e) ? message : e instanceof TypeError ? noAnswer("once", host.id) : `${host.id} didn't answer: ${message}` }, 503);
     }
     return json({ id, name, role: "owner", host: host.id, ...(home === true && { home: true }), url: await cloud.link(id) }, 201);
   }
