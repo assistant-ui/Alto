@@ -45,6 +45,7 @@
   background: var(--pick);
 }
 .post-title {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 6px;
