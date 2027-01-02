@@ -1,7 +1,8 @@
 // One stream as the page shows it, a channel in the middle or a thread beside it: its messages in a column that scrolls
 // under the bar, oldest at the top, and the composer at its foot. The newest messages are the stream's document (the
 // host's Stream, which view follows); older ones come from history as the person scrolls up, and stay until a break, such
-// as a reconnect (history.ts). What the person sends shows at once and is marked "Not sent. Retry" if it fails; its words are never lost.
+// as a reconnect, or most of them until they are back at the newest (history.ts). What the person sends shows at once and is
+// marked "Not sent. Retry" if it fails; its words are never lost.
 import { type LiveWorker } from "@alto-os/sdk";
 import { Fold, ShimmerText } from "alto-ui/kit";
 import type { CommentEdit } from "alto-ui/lay";
@@ -97,7 +98,7 @@ export function StreamView({ place, start, documents, send, touched, read, me, m
   const [editing, setEditing] = useState(left?.over);
   /** What is typed over that message now: an object of its own each time one is opened. */
   const typed = useRef<Words>(left ?? {});
-  const { stream, older, readOlder, broke, held, gone } = useStream(place.id, documents, send, touched, problem, editing?.id, left?.over);
+  const { stream, older, readOlder, letGo, broke, held, gone } = useStream(place.id, documents, send, touched, problem, editing?.id, left?.over);
   const [flash, setFlash] = useState<string>();
   const scroller = useRef<HTMLDivElement>(null);
   /** Where the person had read to as the stream opened, or the newest message shown before the last break: the "New" line stays above the first message after it. */
@@ -240,6 +241,10 @@ export function StreamView({ place, start, documents, send, touched, read, me, m
   };
   /** The jump under way. A break doesn't end it, as it does the search: the message they asked for is still the one they want. */
   const jumping = useRef<object>(undefined);
+  // Once they scrolled up, what slides out of the document stays too: on a page left open all day that is every message. Not while older ones are read for them.
+  useEffect(() => {
+    if (foot.along && search.current.over && !jumping.current && !loading.current) letGo();
+  }, [newest?.id]);
   const spot = useRef<{ id: string; n: number; top: number; writing: boolean }>(undefined);
   // Before the list, shorter now, scrolls by itself.
   useLayoutEffect(() => {

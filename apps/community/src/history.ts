@@ -1,9 +1,10 @@
 // The messages of one stream as its view has them: its document (the newest, which the host keeps in step), and the older
 // ones history answered as the person scrolled up. Older ones are kept only while each new document goes on from the last:
 // then what slides out of it joins them, as it was there, and one that changes is read again (State's `touched`). After any
-// break they are dropped, so scrolling up reads them as they are by then. After each reconnect there is no document until
-// view answers: the last one stays in view till then. One message can be held (someone is changing it): it stays in the list
-// when the rest around it goes, and is gone only when the host says so.
+// break they are dropped, so scrolling up reads them as they are by then, and once the person is back at the newest all but
+// the last go (letGo). After each reconnect there is no document until view answers: the last one stays in view till then.
+// One message can be held (someone is changing it): it stays in the list when the rest around it goes, and is gone only
+// when the host says so.
 import { useEffect, useLayoutEffect, useReducer, useRef, useState, useSyncExternalStore } from "react";
 import { flushSync } from "react-dom";
 import { quoteText, STREAM_PROTOCOL, STREAM_SIZE, type Message, type State, type Stream } from "../shared/community";
@@ -115,6 +116,13 @@ class Kept {
     }
   }
 
+  /** For who is back at the newest: of many older ones only the last stay, and scrolling up reads the others again. */
+  letGo(): void {
+    if (!this.older || this.held || this.older.messages.length < 2 * STREAM_SIZE) return;
+    this.older = { messages: this.older.messages.slice(-STREAM_SIZE), more: true };
+    this.#draw();
+  }
+
   get #oldest(): Message | undefined {
     return this.older?.messages[0] ?? this.doc?.messages[0];
   }
@@ -166,7 +174,7 @@ export function useStream(id: string, documents: Documents | undefined, send: Se
       (came) => (before?.(), flushSync(draw), came),
       (e: unknown) => (problem(e), false),
     );
-  return { stream: doc ?? kept.doc, older: kept.older, readOlder, broke: kept.broke, held: kept.held?.message, gone: !!kept.held?.gone };
+  return { stream: doc ?? kept.doc, older: kept.older, readOlder, letGo: () => kept.letGo(), broke: kept.broke, held: kept.held?.message, gone: !!kept.held?.gone };
 }
 
 /** A message whose reply quotes message `id`, with that one as it is now. */
