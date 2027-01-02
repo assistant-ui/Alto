@@ -92,6 +92,12 @@ export async function directBackend(h: Hello, path: string): Promise<DirectBacke
   return (st.last = direct);
 }
 
+/** The file at `path` refused the app's token, or lost the build the page runs: the next call to it has another. */
+export async function renewed(path: string, what: "token" | "build"): Promise<void> {
+  const direct = await directBackend(await getHello(), path);
+  await (what === "token" ? direct.token(true) : direct.build(true));
+}
+
 /**
  * Sends to the backend path `path` as the page goes, with the token it has. Where it can't for certain, `asEver` sends it
  * as any other call: it has no token that is still good, never heard which build that host runs (asking for either takes

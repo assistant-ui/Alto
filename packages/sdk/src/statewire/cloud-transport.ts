@@ -7,6 +7,10 @@ import { fromShell } from "../page/shell-ask.ts";
 import { reportError } from "../page/report-error.ts";
 import { DRAFT_ANSWER, DRAFT_DISPLACED } from "../../../protocol/src/guest-calls.ts";
 import { DISPLACED, statewireFetch } from "./statewire-socket.ts";
+import { socketTransport } from "./socket-transport.ts";
+
+/** Whether this app's pages use sockets alone: set as the app is built (SOCKETS_ONLY, apps/static-app.vite.ts). */
+declare const __ALTO_SOCKETS_ONLY__: boolean | undefined;
 
 type HttpOptions = Parameters<typeof StatewireHttp>[0];
 
@@ -27,7 +31,7 @@ function connectAsSignedIn() {
   });
 }
 
-export function cloudTransport<TState = unknown, TCommands extends Commands = Commands>(
+function httpTransport<TState = unknown, TCommands extends Commands = Commands>(
   liveWorker: LiveWorker,
   options: Omit<HttpOptions, "url" | "fetch"> = {},
 ) {
@@ -83,3 +87,5 @@ export function cloudTransport<TState = unknown, TCommands extends Commands = Co
     },
   } as HttpOptions);
 }
+
+export const cloudTransport = typeof __ALTO_SOCKETS_ONLY__ !== "undefined" && __ALTO_SOCKETS_ONLY__ ? (socketTransport as unknown as typeof httpTransport) : httpTransport;

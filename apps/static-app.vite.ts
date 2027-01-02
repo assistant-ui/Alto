@@ -40,6 +40,12 @@ const withoutPage = (apply?: "serve"): Plugin => ({
   resolveId: (id, importer) => (id === ENTITIES && importer ? createRequire(importer).resolve(id) : undefined),
 });
 
+/**
+ * The apps whose pages talk to their files over a WebSocket alone (packages/sdk/src/statewire/socket-transport.ts); the others
+ * also go over HTTP. They move over one by one; with the last, this list goes.
+ */
+const SOCKETS_ONLY = ["baseline"];
+
 /** Our own apps say for each screen what it calls while viewing or locked: [] for nothing. */
 type OurScreen = ViteScreen & { calls: readonly string[] };
 
@@ -116,6 +122,7 @@ export function staticApp(root: string, port: number, { startup = [], csp = {}, 
     // Its own, or a second dev server (pnpm dev's, another app's) replaces the dependencies this one serves, and both go blank.
     cacheDir: resolve(import.meta.dirname, "../node_modules/.vite", `app-${name}`),
     base: "/",
+    define: { __ALTO_SOCKETS_ONLY__: String(SOCKETS_ONLY.includes(name)) },
     plugins: [withoutPage("serve"), react(), reactRuntime(), tailwindcss(), manifest(), apis, pageCsp, evalCheck, startupAssets(startup), dependencies.plugin(), ...(entry ? [backendModule(entry)] : []), listing],
     worker: { format: "es", plugins: () => [withoutPage(), evalCheck] },
     server: { port, strictPort: true, host: "127.0.0.1" },

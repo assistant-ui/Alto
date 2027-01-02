@@ -41,6 +41,8 @@ export const draftOf = (file: LiveFile | undefined): string | undefined => (file
  * comes back to its page: there may be more for it before the day is over. The cloud looks no more often (GUEST_NO_MS).
  */
 const REST_MS = 5 * 60_000 + 5_000;
+/** What the cloud refuses a draft's page for with a 429 (guest-calls.ts DRAFT_ANSWER, and too many calls at once). */
+const WAITS = new Set(["guest-day", "guest-fast", "guest-pages", "too-many"]);
 /**
  * cloudTransport's options for a draft made without an account. Statewire takes a 429 for a host that is busy, and would ask on.
  * `keepCommandsOnStop` off: what had no answer as the line stopped is the queue's to send again (Queue), held against the file
@@ -50,17 +52,17 @@ function resting(worker: Pick<LiveWorker, "info">) {
   let refused = false;
   return {
     keepCommandsOnStop: false as const,
-    onChange: (connection: { status: string; message?: string }) => {
-      // Said again without a message before each new try, before `rest` looks.
-      if (connection.status === "retrying" && connection.message === undefined) return;
-      refused = connection.status === "retrying" && connection.message === "HTTP 429";
+    onChange: (connection: { status: string; code?: string; message?: string }) => {
+      // Over HTTP it is said again with no word of why before each new try, before `rest` looks.
+      if (connection.status === "retrying" && connection.message === undefined && connection.code === undefined) return;
+      refused = connection.status === "retrying" && (connection.message === "HTTP 429" || WAITS.has(connection.code ?? ""));
       // Lost for another reason since: that is to be said.
       if (!refused) dayOver = false;
     },
     rest: async () => {
       if (!refused) return;
       refused = false;
-      // Statewire says no more than 429: the file says why. Over for the day, or too much asked in a minute.
+      // The file says why, and until when. Over for the day, or too much asked in a minute.
       const why = await worker.info().then(() => undefined, (e: unknown) => (e instanceof CloudError ? e : new CloudError("", "")));
       dayOver = why?.code === "guest-day";
       if (!why) return;
@@ -108,7 +110,7 @@ export interface Begun {
   /** The file, whose id and address are the real ones once it is made. */
   worker: LiveWorker;
   /** cloudTransport's. */
-  options: { isNew: true; keepCommandsOnStop: false; headers: () => Promise<Record<string, string>>; onChange: (connection: { status: string; message?: string }) => void };
+  options: { isNew: true; keepCommandsOnStop: false; headers: () => Promise<Record<string, string>>; onChange: (connection: { status: string; code?: string; message?: string }) => void };
   made(): boolean;
   /** Calls `fn` once the file is there, or when it couldn't be made. */
   on(fn: () => void): () => void;

@@ -47,13 +47,13 @@ const SUBPROTOCOL = "statewire.v1";
  * in a request log, so a context holds ids and versions, never content or anything about a person.
  */
 export const firstWithDial = { on: false };
-const FIRST = "statewire.first.";
+export const FIRST = "statewire.first.";
 /** The dial's header grows by a third more than this, to about 2.7 KB, beside the app's token. */
-const FIRST_MOST = 2000;
+export const FIRST_MOST = 2000;
 /** Where a page notes that a dial as long as one with the frame doesn't open here, while a plain one does: no frame goes with a dial of this app in this browser for FIRST_OFF_MS. */
 const FIRST_OFF = "alto:first-with-dial-off";
 const FIRST_OFF_MS = 24 * 3600_000;
-function firstOff(now?: true): boolean {
+export function firstOff(now?: true): boolean {
   try {
     if (now) localStorage.setItem(FIRST_OFF, String(Date.now()));
     return Date.now() - Number(localStorage.getItem(FIRST_OFF) ?? 0) < FIRST_OFF_MS;

@@ -86,6 +86,9 @@ export function Toasts({ connection, canEdit = true, toasts = NONE, at = "50%", 
   // A newer page took this one's place on such a draft: it goes on here when asked.
   const elsewhere = !!connection?.degraded && connection.status === "stopped" && connection.code === "guest-displaced";
   const crowded = !!connection?.degraded && connection.status === "retrying" && connection.code === "guest-pages";
+  // Its host answers, but no live connection to it opens (cloudTransport names it): a network that takes none, or an old altod.
+  const oldHost = !!connection?.degraded && connection.status === "retrying" && connection.code === "host-no-sockets";
+  const blocked = oldHost || (!!connection?.degraded && connection.status === "retrying" && connection.code === "no-sockets");
   const node = useRef<HTMLDivElement>(null);
   // A toast that is closed stays a moment, where it was, to fade out.
   const [shown, setShown] = useState<(Toast & { leaving?: number })[]>(toasts);
@@ -166,8 +169,8 @@ export function Toasts({ connection, canEdit = true, toasts = NONE, at = "50%", 
               ? { text: "You don't have access to this file", detail: "What's here stays until you leave" }
               : {
                   busy: !stopped,
-                  text: elsewhere ? "Open in another tab" : stopped ? "Disconnected" : paused ? "Changes are paused for a moment" : crowded ? "Open in too many tabs" : "Offline",
-                  detail: elsewhere ? "Changes made here wait" : stopped ? (canEdit ? "Changes aren't saved" : undefined) : paused ? "Keep this tab open so they save" : crowded ? "Close one, and this one goes on" : canEdit ? "Keep this tab open so changes save" : "Connecting again",
+                  text: elsewhere ? "Open in another tab" : stopped ? "Disconnected" : paused ? "Changes are paused for a moment" : crowded ? "Open in too many tabs" : blocked ? "No live connection" : "Offline",
+                  detail: elsewhere ? "Changes made here wait" : stopped ? (canEdit ? "Changes aren't saved" : undefined) : paused ? "Keep this tab open so they save" : crowded ? "Close one, and this one goes on" : blocked ? (oldHost ? "If you run its host, update altod on that computer" : "This network doesn't allow one") : canEdit ? "Keep this tab open so changes save" : "Connecting again",
                   action: stopped ? { label: elsewhere ? "Go on here" : "Try again", run: () => connection.reconnect() } : undefined,
                 }
           }
