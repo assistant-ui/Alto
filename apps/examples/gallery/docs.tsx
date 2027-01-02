@@ -35,16 +35,13 @@ interface Article {
 
 const conceptSources = import.meta.glob<Article>("./docs/**/*.md", { query: "?article", import: "default", eager: true });
 const apiSources = import.meta.glob<Article>(["./api/*/*.md", "./api/frame-protocol.md"], { query: "?article", import: "default", eager: true });
-const screens = import.meta.glob<string>("./docs/screens/*.png", { query: "?url", import: "default", eager: true });
+const screens = import.meta.glob<{ src: string; width: number; height: number }>("./docs/screens/*.png", { query: "?screen", import: "default", eager: true });
 const diagrams = import.meta.glob<string>("./docs/*.svg", { query: "?raw", import: "default", eager: true });
 const icons = import.meta.glob<string>("./icons/apps/*", { query: "?url", import: "default", eager: true });
 
 /** The pages' diagrams and the dock's app icons, from this folder. */
 const assets: DocAssets = {
-  screen: (name) => {
-    const src = screens[`./docs/screens/${name}`];
-    return src ? { src } : undefined;
-  },
+  screen: (name) => screens[`./docs/screens/${name}`],
   diagram: (name) => diagrams[`./docs/${name}.svg`],
   icon: (name) => ["svg", "png", "webp"].map((ext) => icons[`./icons/apps/${iconName(name)}.${ext}`]).find(Boolean),
 };

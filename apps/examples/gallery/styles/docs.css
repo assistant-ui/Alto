@@ -10,12 +10,13 @@
 }
 .doc-screen {
   display: block;
-  max-width: 100%;
+  /* Its width is the picture's own, without the border. */
+  box-sizing: content-box;
+  max-width: calc(100% - 2px);
   height: auto;
   margin: 1.5em auto;
   border: 1px solid var(--border);
   border-radius: 12px;
-  box-sizing: border-box;
 }
 .doc h2 {
   font-size: 17px;
