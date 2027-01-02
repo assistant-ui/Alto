@@ -2929,10 +2929,10 @@ export function Page({ worker, keeps, onSettled }: { worker: LiveWorker; keeps?:
       if (!made) throw new Error(`${edit.title || "The page"} was made, but didn't open. Find it in your files.`);
       await alto.files.open(made.address);
     });
-  /** A copy of what this page holds now. Who this one is shared with, and its pin, stay with it. */
+  /** A copy of what this page holds now, under the same page. Who this one is shared with, and its pin, stay with it. */
   const duplicate = () => {
     const now = page.current;
-    if (now) make({ title: cut(`${now.title || "Untitled"} copy`, MAX.title), ...(now.icon && { icon: now.icon }), ...(now.cover && { cover: now.cover, coverMotion: now.coverMotion }), ...(now.tags.length > 0 && { tags: now.tags }), ...(now.details && { details: true }), look: now.look, ...(now.skill !== null && { skill: now.skill }), ...(Object.keys(now.files).length > 0 && { files: now.files }), ...diff([], now.order.flatMap((b) => now.blocks[b] ?? [])) }, now.order.flatMap((b) => (now.blocks[b]?.kind === "media" ? (mediaIn(now.blocks[b].text) ?? []) : [])));
+    if (now) make({ title: cut(`${now.title || "Untitled"} copy`, MAX.title), ...(now.icon && { icon: now.icon }), ...(now.parent && { parent: now.parent }), ...(now.cover && { cover: now.cover, coverMotion: now.coverMotion }), ...(now.tags.length > 0 && { tags: now.tags }), ...(now.details && { details: true }), look: now.look, ...(now.skill !== null && { skill: now.skill }), ...(Object.keys(now.files).length > 0 && { files: now.files }), ...diff([], now.order.flatMap((b) => now.blocks[b] ?? [])) }, now.order.flatMap((b) => (now.blocks[b]?.kind === "media" ? (mediaIn(now.blocks[b].text) ?? []) : [])));
   };
   // Alto asks the person first, saying what Delete does to this file, and closes the page once it is gone.
   const remove = () =>
