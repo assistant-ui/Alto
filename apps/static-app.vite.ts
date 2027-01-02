@@ -42,10 +42,11 @@ const withoutPage = (apply?: "serve"): Plugin => ({
 
 /**
  * The apps whose pages talk to their files over a WebSocket alone (packages/sdk/src/statewire/socket-transport.ts); the others
- * also go over HTTP. Here are only apps whose state is small: a host sends a file's whole state as one message, and a socket that
- * brings none for 30 s is given up, so a large file on a slow line would never open. With parts from Statewire the others follow.
+ * also go over HTTP, and follow a few at a time. A host sends a file's whole state as one message and says its size first, so a
+ * page waits as long as 200 kbit/s take for it, 8 minutes at most: about 12 MB. A host that doesn't say it (altod before
+ * 0.0.12) gets 30 s, so an app joins only once its largest file arrives in time.
  */
-const SOCKETS_ONLY = ["artifacts", "blueprints", "harvest", "markdown", "preview", "tictactoe"];
+const SOCKETS_ONLY = ["artifacts", "blueprints", "harvest", "markdown", "preview", "slides", "stickies", "tictactoe"];
 
 /** Our own apps say for each screen what it calls while viewing or locked: [] for nothing. */
 type OurScreen = ViteScreen & { calls: readonly string[] };
