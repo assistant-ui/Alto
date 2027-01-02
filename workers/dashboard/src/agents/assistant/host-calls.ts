@@ -180,7 +180,7 @@ async function resume(app: InstalledApp, host: string, { thread, ended, how }: E
 }
 
 /** Why the computer didn't take a command, as the app hears it. */
-const REFUSED: Readonly<Record<string, string>> = { late: "late", unlisted: "not-paired", "before-added": "not-paired", "too-many-wait": "too-many-wait", "wrong-place": "ended", "no-interrupt": "try-again" };
+const REFUSED: Readonly<Record<string, string>> = { late: "late", unlisted: "not-paired", "before-added": "not-paired", "too-many-wait": "too-many-wait", "wrong-place": "ended" };
 
 /** How often it is looked whether the computer answered, unless it says so before. */
 const LOOK_MS = 1_000;
@@ -238,6 +238,7 @@ export async function command(host: string, target: { thread: unknown } | { sess
   const { code, text } = now.answer.why;
   // Chat shows the turn's end itself: a stop that came just after it has nothing left to do.
   if (code === "idle" && "thread" in target) return;
+  if (code === "no-interrupt") throw new CallError("try-again", `${h.name} couldn't stop it now. A question may be open on the agent's screen there.`);
   // The app is told in the cloud's words what the cloud refused.
   if ("session" in target && APP_REFUSED.includes(code)) throw new CallError(code, text);
   if (code === "begin-again") throw new CallError(code, `${h.name} lost its record of what you sent, so it takes nothing more until you start over with it: in Alto's Settings, open Agents, then this conversation, and press "Start over with it".`);
