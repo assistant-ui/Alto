@@ -623,12 +623,12 @@ function Sheet({ worker }: { worker: LiveWorker }) {
     followRows();
   }
 
-  /** The open edit to save: with every reference where its cell is now, also one that waited for the caret or a composition (followRows). */
+  /** The open edit to save: with every reference where its cell is now, also one that waited for the caret or a composition (followRows), at its own cell's address by now: "" where its row is gone. */
   function settled(): Editing | undefined {
     const e = editingRef.current;
     const since = e && movesSince(moves, typedEdit.current!.seen);
     const typed = typedEdit.current!;
-    return since ? { ...e, text: inputAfter(typed.text, since, typed.key, undefined, halfOf(typed)), initial: inputAfter(typed.initial, since, typed.key) } : e;
+    return since ? { ...e, key: cellOf(e) ?? "", seen: moves.n, text: inputAfter(typed.text, since, typed.key, undefined, halfOf(typed)), initial: inputAfter(typed.initial, since, typed.key) } : e;
   }
 
   /** What holds the grid's focus: its field, or under a finger the grid itself. */
@@ -802,7 +802,7 @@ function Sheet({ worker }: { worker: LiveWorker }) {
     if (draft?.text) return void left.keep(activeKey, moves.n, asTyped(draft.text));
     if (!e || !writes(e)) return;
     const input = asTyped(e.text);
-    const saved = left.keep(e.key, e.seen, input);
+    const saved = left.keep(e.key || editingRef.current!.key, e.seen, input);
     const key = cellOf(e);
     if (!canEdit || !key || theirs(e, key) !== undefined || checkChanges(cells, { [key]: { input } }).problems.length) return;
     const was = editingRef.current!;
