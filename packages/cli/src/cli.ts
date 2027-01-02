@@ -1591,8 +1591,9 @@ async function run(command: string, args: Args, io: Out, argv: string[]): Promis
             return false;
           }
           const back = result.value.head - Number(since);
-          if (back > 500) throw new Usage(`That is ${back} events back. What a task went through: alto inbox log <KEY>.`);
-          return true;
+          // Each inbox has its own numbers: one that is far ahead doesn't keep the others from being read.
+          if (back > 500) io.err(`${prefix}: not read. --since ${since} is ${back} events back there, and 500 is the most. What a task went through: alto inbox log <KEY>. Another inbox alone: --board <PREFIX>.`);
+          return back <= 500;
         });
       }
       // Your own workspace's lane too, as alto inbox stream reads it (not with --board, which names one inbox; nor --since).
