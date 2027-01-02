@@ -3,7 +3,7 @@
 import { markOf, ruleMark, type Unread } from "alto-ui/as-seen";
 import { fromTable } from "alto-ui/from-table";
 import { layerMark, outside, RULE } from "../../shared/model/apply";
-import type { NodeProps, Op, SceneNode } from "../../shared/model/types";
+import type { NodeProps, Op, SceneNode, Vec } from "../../shared/model/types";
 
 type Nodes = Readonly<Record<string, SceneNode>>;
 
@@ -27,6 +27,8 @@ function sayOf(node: SceneNode) {
   return Object.entries(shownOf(node)).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0);
 }
 
+/** A hair between two ways to the same number (shared/model/apply.ts). */
+const HAIR = 1e-6;
 const field = (value: unknown) => typeof value === "number" ? String(value) : markOf(value);
 const revs = new WeakMap<SceneNode, { parent?: SceneNode; marks: string; rev: string }>();
 
@@ -47,12 +49,15 @@ export const revOf = (node: SceneNode, nodes: Nodes) => revision(node, nodes).re
 
 export type Named = Op & { rev?: unknown };
 
-/** What places a layer, in its parent (shared/model/apply.ts parts). */
+/** What places a layer in its parent. */
 const PLACE = new Set(["parentId", "index", "x", "y", "rotation"]);
 
-/** Turn a read followed by a write into just the changes since that read. A clash
- * leaves the old rev on the op for unreadLayers to report. */
-export function agentChange(nodes: Nodes, op: Named, remembered: string, current: SceneNode | undefined): Named {
+/**
+ * Turn a read followed by a write into just the changes since that read. A clash leaves the old rev on the op for
+ * unreadLayers to report. Numbers of a place are never adjusted: `fitted`: its group's fit, or its own, has
+ * given the layer other ones since the read, and then a place is refused. Words, colors and names go on.
+ */
+export function agentChange(nodes: Nodes, op: Named, remembered: string, current: SceneNode | undefined): Named | { fitted: true } {
   const node = fromTable(nodes, op.type === "create" ? op.node.id : op.id);
   if (!node) return op;
   const rev = revOf(node, nodes);
@@ -65,44 +70,24 @@ export function agentChange(nodes: Nodes, op: Named, remembered: string, current
   if (read.id !== markOf(node.id) || read.type !== markOf(node.type)) return op;
   const sent = op.type === "create" ? shownOf(op.node) : op.props;
   const now = Object.fromEntries(fields);
-  // As the batch has it so far.
-  const so = current ?? node;
-  const working = so === node ? now : Object.fromEntries(sayOf(so));
-  // A place is meant in the parent it is sent for. Another one than the layer was read in, by this op or an earlier one of
-  // the batch: all that is sent of it counts as it is, also a number that was the same there.
-  const [wasIn, isIn, putIn] = [read.parentId, field(node.parentId), field(working.parentId)];
-  const put = putIn !== isIn;
-  const goes = sent.parentId !== undefined && field(sent.parentId) !== putIn && (put || field(sent.parentId) !== wasIn);
-  const elsewhere = put || goes;
-  const whole = (key: string) => elsewhere && PLACE.has(key);
-  // Sending a read value again can undo an earlier op in this batch.
-  const props: NodeProps = Object.fromEntries(Object.entries(sent).filter(([key, value]) => whole(key) || field(value) !== read[key] || working[key] !== now[key]));
-  const placed = props.x !== undefined || props.y !== undefined || props.parentId !== undefined;
-  if ((placed || props.index !== undefined) && isIn !== wasIn) return op;
-  if (placed) {
+  // As the batch has it so far. Sending a read value again can undo an earlier op in it.
+  const working = current && current !== node ? Object.fromEntries(sayOf(current)) : now;
+  const own = new Set(Object.entries(sent).flatMap(([key, value]) => (field(value) !== read[key] || working[key] !== now[key] ? [key] : [])));
+  // A place is meant as it is sent, also a number in it that was the same where the layer was.
+  if (own.has("parentId") || working.parentId !== now.parentId) for (const key of PLACE) if (key in sent) own.add(key);
+  if ([...own].some((key) => PLACE.has(key))) {
     const here = outside(node, nodes[node.parentId ?? ""]);
-    const moved = here.x !== Number(px) || here.y !== Number(py);
-    const x = Number(read.x), y = Number(read.y);
-    if (elsewhere) {
-      if (!put && (moved || read.index !== field(node.index) || read.rotation !== field(node.rotation))) return op;
-      // The parent's fit since the read shifts only what stands in it. As the layer leaves, that is taken off a number that
-      // isn't sent, and as it comes back in the same batch, it is added to both.
-      const back = put && goes && field(sent.parentId) === isIn;
-      const fit = { x: node.x - x, y: node.y - y };
-      for (const key of ["x", "y"] as const) {
-        if (back) props[key] = (props[key] ?? so[key]) + fit[key];
-        else if (!put) props[key] ??= so[key] - fit[key];
-      }
-    } else if (moved) {
-      // A retry may already be at the intended position.
-      if (here.x !== (props.x ?? x) + (Number(px) - x) || here.y !== (props.y ?? y) + (Number(py) - y)) return op;
-      delete props.x;
-      delete props.y;
-    } else {
-      if (props.x !== undefined) props.x += node.x - x;
-      if (props.y !== undefined) props.y += node.y - y;
-    }
+    const by = { x: here.x - Number(px), y: here.y - Number(py) };
+    const fit = (key: keyof Vec) => node[key] - Number(read[key]) - by[key];
+    const same = (key: string) => read[key] === field(now[key]);
+    if (!same("parentId")) return op;
+    if (Math.abs(fit("x")) > HAIR || Math.abs(fit("y")) > HAIR) return { fitted: true };
+    const moved = Math.abs(by.x) > HAIR || Math.abs(by.y) > HAIR;
+    if (own.has("parentId") && (moved || !same("index") || !same("rotation"))) return op;
+    // A retry may already be at the intended position.
+    if (moved && (["x", "y"] as const).some((key) => own.has(key) && sent[key] !== node[key])) return op;
   }
+  const props: NodeProps = Object.fromEntries(Object.entries(sent).filter(([key]) => own.has(key)));
   for (const [key, value] of Object.entries(props)) {
     if (key === "x" || key === "y") continue;
     if (read[key] !== field(now[key]) && field(value) !== field(now[key])) return op;

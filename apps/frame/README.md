@@ -46,7 +46,8 @@ When two people type, a measured box can change as their words merge. A new laye
 The page offers the unsaved words to copy if the combined text is too long.
 
 An agent can send the revision from `read` with a whole node or a `set`. Only fields changed from that read
-are written. A competing edit to the same field refuses the batch. The file keeps up to 4,096 revisions in
+are written. A competing edit to the same field refuses the batch. So does a place, an index or a parent read before
+a fit gave the layer, or the group it goes into, other numbers: none is adjusted. The file keeps up to 4,096 revisions in
 memory for a day. A current revision still works after a restart. Read again if an older revision is no
 longer available or a merge returned none.
 

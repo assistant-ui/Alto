@@ -85,7 +85,11 @@ const sizeOf = (node: SceneNode | null | undefined) => (node ? JSON.stringify(no
 /** The file's nodes, a JSON row each in its SQLite, with a plain copy in memory that every batch starts from. */
 export class Store {
   readonly #sql: Sql;
-  readonly #reads = new Map<string, { marks: string; at: number }>();
+  /** What agents read: `seen` is how many changes the file had had by then (`#changes`), as far as the one who has the rev knows them. */
+  readonly #reads = new Map<string, { marks: string; at: number; seen: number }>();
+  #changes = 0;
+  /** When a group's fit last gave what is in it other numbers, by `#changes`. */
+  readonly #fitted = new Map<string, number>();
   readonly #nodes: Record<string, SceneNode>;
   /** Every row's length together, as MAX_SIZE counts it. */
   #size: number;
@@ -110,8 +114,8 @@ export class Store {
     return this.#size;
   }
 
-  /** Recent reads, the last one last: one handed out just now is the last to go. */
-  remember(ids: string[]) {
+  /** Recent reads, the last one last: one handed out just now is the last to go. `seen`: who gets a layer's new rev with an answer knows the others only as they knew them before. */
+  remember(ids: string[], seen?: ReadonlyMap<string, number>) {
     const at = Date.now();
     for (const [key, read] of this.#reads) {
       if (read.at > at - REV_LIFETIME) break;
@@ -124,12 +128,13 @@ export class Store {
       const key = id + rev;
       this.#reads.delete(key);
       if (this.#reads.size >= MAX_REVS) this.#reads.delete(this.#reads.keys().next().value!);
-      this.#reads.set(key, { marks, at });
+      this.#reads.set(key, { marks, at, seen: seen ? (seen.get(id) ?? 0) : this.#changes });
     }
   }
 
   /** Check the read against the file, but carry the agent's own writes forward within the batch. */
-  changes(ops: Named[]): Named[] {
+  changes(ops: Named[], seen = new Map<string, number>()): Named[] {
+    const again = (id: string, why: string) => new StatewireReject(`Nothing was done. Read layer ${id} again first: ${why}`, { code: "stale" });
     const current = { ...this.#nodes };
     const since = Date.now() - REV_LIFETIME;
     return ops.map((op) => {
@@ -137,14 +142,18 @@ export class Store {
       const before = fromTable(this.#nodes, id);
       const node = fromTable(current, id);
       let change = op;
+      const read = typeof op.rev === "string" && byRule(RULE, op.rev) ? this.#reads.get(id + op.rev) : undefined;
+      if (read) seen.set(id, Math.min(read.seen, seen.get(id) ?? read.seen));
       // A current revision works even after a restart. Its ops already say exactly what to do.
       if (op.rev !== undefined && (!before || op.rev !== revOf(before, this.#nodes))) {
-        const read = byRule(RULE, op.rev) && this.#reads.get(id + op.rev);
-        if (!read || read.at <= since) {
-          throw new StatewireReject(`Nothing was done. Read layer ${id} again first: its revision is unknown or expired.`, { code: "stale" });
-        }
-        change = agentChange(this.#nodes, op, read.marks, node);
+        if (!read || read.at <= since) throw again(id, "its revision is unknown or expired.");
+        const mine = agentChange(this.#nodes, op, read.marks, node);
+        if ("fitted" in mine) throw again(id, `the group it is in was fitted to its layers since you read it${node?.type === "group" ? ", or it was itself" : ""}, so x and y are other numbers now. The same batch goes through once they are from a new read.`);
+        change = mine;
       }
+      // The numbers it is given in another group are of that group as it was read.
+      const into = change.type === "create" ? change.node.parentId : change.type === "set" ? change.props.parentId : undefined;
+      if (read && into && into !== node?.parentId && (this.#fitted.get(into) ?? 0) > read.seen) throw again(into, `it was fitted to its layers since you read it, so what goes into it has other x and y now. The same batch goes through once they are from a new read.`);
       if (change.type === "delete") delete current[id];
       else if (change.type === "create") current[id] = change.node;
       else if (node) current[id] = { ...node, ...change.props };
@@ -154,12 +163,16 @@ export class Store {
 
   /** Writes each changed node, or deletes it where it is null: the rows first, as one of them may be refused. */
   write(changed: Readonly<Record<string, SceneNode | null>>) {
+    this.#changes++;
     for (const [id, node] of Object.entries(changed)) {
       if (node) this.#sql(`INSERT INTO nodes (id, json) VALUES (?, ?) ON CONFLICT (id) DO UPDATE SET json = excluded.json`, id, JSON.stringify(node));
       else this.#sql(`DELETE FROM nodes WHERE id = ?`, id);
     }
     for (const [id, node] of Object.entries(changed)) {
-      this.#size += sizeOf(node) - sizeOf(this.#nodes[id]);
+      const was = this.#nodes[id];
+      const origin = (one: SceneNode | null | undefined) => (one?.type === "group" ? JSON.stringify(one.fit?.origin ?? { x: 0, y: 0 }) : undefined);
+      if (was && origin(was) !== origin(node)) this.#fitted.set(id, this.#changes);
+      this.#size += sizeOf(node) - sizeOf(was);
       if (node) this.#nodes[id] = node;
       else delete this.#nodes[id];
     }
@@ -289,7 +302,7 @@ const FrameHost = resource((file: FrameFile) => {
         },
       }),
       apply: tool({
-        description: `Runs one batch of ops on the design: { type: "create", node }, { type: "set", id, props }, { type: "delete", id, rev }. rev is the one read or apply answered for the node. Every delete needs it, and a frame or group goes only with all that is in it, each by its own; so do a set that gives a text other content or a path other points, and a create under an id that is there. Pass rev on edits too. Only fields changed from that read are written, even for a whole node. Conflicting edits or a new child in a frame being deleted refuse the whole batch. Read again if a revision expired or a merge returned no rev. A create with a rev is refused where somebody has deleted that node since. An auto layout frame places what is in it, and a group fits its layers and goes with the last of them: a place or size set against that does nothing. A text is drawn as its lines are, never wrapped: a set that gives it other content or another fontSize and no width or height makes its box about big enough. Answers how many nodes changed, in missing the ids it set or made that aren't in the design after it, and by id the new revs of those it made or named with their rev, up to 200.`,
+        description: `Runs one batch of ops on the design: { type: "create", node }, { type: "set", id, props }, { type: "delete", id, rev }. rev is the one read or apply answered for the node. Every delete needs it, and a frame or group goes only with all that is in it, each by its own; so do a set that gives a text other content or a path other points, and a create under an id that is there. Pass rev on edits too. Only fields changed from that read are written, even for a whole node. Conflicting edits or a new child in a frame being deleted refuse the whole batch, and so does a place, an index or a parent from before a group was fitted to its layers, as x and y are other numbers then. A new node inside a group has no rev to tell that by: take its x and y from a read since the group last changed. Read again if a revision expired or a merge returned no rev. A create with a rev is refused where somebody has deleted that node since. An auto layout frame places what is in it, and a group fits its layers and goes with the last of them: a place or size set against that does nothing. A text is drawn as its lines are, never wrapped: a set that gives it other content or another fontSize and no width or height makes its box about big enough. Answers how many nodes changed, in missing the ids it set or made that aren't in the design after it, and by id the new revs of those it made or named with their rev, up to 200.`,
         parameters: { type: "object", properties: { ops: { type: "array", items: { type: "object", additionalProperties: true } } }, required: ["ops"], additionalProperties: false },
         annotations: { destructiveHint: true },
         execute: async ({ ops }, { caller }) => {
@@ -303,12 +316,13 @@ const FrameHost = resource((file: FrameFile) => {
             return { ...op, rev };
           }) : [];
           const before = { ...nodes.all() };
-          const changes = nodes.changes(named);
+          const seen = new Map<string, number>();
+          const changes = nodes.changes(named, seen);
           if (parsed.ok) {
             const unread = unreadLayers(before, changes);
             if (unread.size) {
               // Only the first few refusals show a revision.
-              nodes.remember([...unread.keys()].slice(0, 200));
+              nodes.remember([...unread.keys()].slice(0, 200), seen);
               throw new StatewireReject(notDone(...unread.values()), { code: "stale" });
             }
             // parseOps leaves out what an op, a new node's type, a fill, a stroke or a point doesn't have, and the agent would believe it done.
@@ -322,7 +336,7 @@ const FrameHost = resource((file: FrameFile) => {
           const done = commands.as(caller).apply(parsed.ok ? withTextBoxes(before, changes).map((op) => withHidden(before, op)) : sent);
           // Before anything is waited for: another call may change them.
           const revs = revsAfter(before, nodes.all(), named);
-          nodes.remember(Object.keys(revs));
+          nodes.remember(Object.keys(revs), seen);
           const missing = missingAfter(nodes.all(), named);
           return { ...(await done), ...(missing.length && { missing }), ...(Object.keys(revs).length && { revs }) };
         },
