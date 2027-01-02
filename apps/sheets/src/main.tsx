@@ -30,7 +30,7 @@ import { errorText } from "alto-ui/error-text";
 import { FileBar } from "alto-ui/file-bar";
 import { textOf } from "alto-ui/file-text";
 import { useHere } from "alto-ui/here";
-import { commitFirst, composing, escapes, shortcutKey } from "alto-ui/keys";
+import { MAC, commitFirst, composing, escapes, shortcutKey } from "alto-ui/keys";
 import { cx, Icon, IconButton, Item, Menu, Toasts, useNarrow, Waiting } from "alto-ui/kit";
 import { useCanWrite } from "alto-ui/live";
 import { keepScroll } from "alto-ui/places";
@@ -530,6 +530,7 @@ function Sheet({ worker }: { worker: LiveWorker }) {
     selectRange,
     setProblem,
     redraw,
+    composing: () => !!composition.current,
     handle: doWaiting,
     focus: () => {
       if (!editingRef.current) focusGrid();
@@ -711,8 +712,15 @@ function Sheet({ worker }: { worker: LiveWorker }) {
   function addText(text: string) {
     if (!text || hold({ do: "text", text })) return;
     const e = editingRef.current;
-    if (e) setEditing({ ...e, text: e.text + text, pointing: undefined });
-    else startEdit(text, true);
+    if (!e) return startEdit(text, true);
+    replaceSelection(text);
+  }
+
+  function replaceSelection(text: string) {
+    const { value, selectionStart, selectionEnd } = editorInput.current!;
+    const at = selectionStart + text.length;
+    caret.current = [at, at];
+    onFieldText(value.slice(0, selectionStart) + text + value.slice(selectionEnd));
   }
 
   /** `text`: what the field has now. In Firefox the input event for the last of it comes only after this. */
@@ -721,8 +729,10 @@ function Sheet({ worker }: { worker: LiveWorker }) {
     composition.current = undefined;
     if (composedRef.current !== undefined) {
       // The field is emptied at once, or that event would add the text again.
-      flushSync(() => setComposed(undefined));
-      addText(text);
+      flushSync(() => {
+        setComposed(undefined);
+        addText(text);
+      });
     } // Cancelled: the edit it opened goes too, or leaving the cell would empty it.
     else if (opened && editingRef.current?.from === "cell" && !text) setEditing(undefined);
     else composedIn(text);
@@ -822,6 +832,39 @@ function Sheet({ worker }: { worker: LiveWorker }) {
     track(sendRows(at, count, active.c));
   }
 
+  /** A key that waited, in an open edit: what the browser would have done with it, at the field's caret. */
+  function fieldKey(e: Key) {
+    const input = editorInput.current!;
+    const { key } = e;
+    if (e.metaKey || e.ctrlKey) {
+      if (shortcutKey(e) === "a") input.select();
+      else editKey(e);
+      return;
+    }
+    if (key.length === 1) return replaceSelection(key);
+    // On a Mac, Home and End leave a text box's caret where it is.
+    if (!["ArrowLeft", "ArrowRight", ...(MAC ? [] : ["Home", "End"]), "Backspace", "Delete"].includes(key)) return editKey(e);
+
+    const { selectionStart: start, selectionEnd: end, selectionDirection, value } = input;
+    const backward = selectionDirection === "backward";
+    const at = backward ? start : end;
+    const left = key === "ArrowLeft" || key === "Backspace";
+    const letters = new Intl.Segmenter().segment(value);
+    let to = left ? letters.containing(at - 1)?.index ?? 0 : at + (letters.containing(at)?.segment.length ?? 0);
+    if (key === "Backspace" || key === "Delete") {
+      if (start === end) {
+        if (at === to) return;
+        input.setSelectionRange(Math.min(at, to), Math.max(at, to));
+      }
+      return replaceSelection("");
+    }
+    if (key === "Home") to = 0;
+    else if (key === "End") to = value.length;
+    else if (!e.shiftKey && start !== end) to = left ? start : end;
+    const anchor = e.shiftKey ? (backward ? end : start) : to;
+    input.setSelectionRange(Math.min(anchor, to), Math.max(anchor, to), to < anchor ? "backward" : "forward");
+  }
+
   function doWaiting(w: Waiting) {
     /** The cell that was at `p` when the page had `n` row moves; undefined when its row is gone. */
     const here = (p: Pos, n: number): Pos | undefined => {
@@ -832,10 +875,8 @@ function Sheet({ worker }: { worker: LiveWorker }) {
     if (w.do === "key") {
       const e = editingRef.current;
       if (!e) gridKey(w.key);
-      // In an open edit, a key is what the text box would have made of it.
-      else if (w.key.key.length === 1 && !w.key.metaKey && !w.key.ctrlKey) setEditing({ ...e, text: e.text + w.key.key, pointing: undefined });
-      else if (w.key.key === "Backspace") setEditing({ ...e, text: e.text.slice(0, -1), pointing: undefined });
-      else editKey(w.key);
+      else if (e.arrows && w.key.key.startsWith("Arrow")) editKey(w.key);
+      else fieldKey(w.key);
     } else if (w.do === "text") addText(w.text);
     else if (w.do === "press") {
       const p = here(w.p, w.n);
@@ -1621,7 +1662,10 @@ function Sheet({ worker }: { worker: LiveWorker }) {
             ref={editorInput}
             onSelect={followRows}
             onChange={(e) => onFieldText(e.target.value)}
-            onCompositionStart={() => (composition.current = { opened: !editingRef.current })}
+            onCompositionStart={(e) => {
+              composition.current = { opened: !editingRef.current };
+              if (!editingRef.current && waits()) setComposed(e.currentTarget.value);
+            }}
             onCompositionEnd={(e) => onCompositionEnd(e.currentTarget.value)}
             onBlur={() => editingRef.current?.from === "cell" && commit()}
           />
