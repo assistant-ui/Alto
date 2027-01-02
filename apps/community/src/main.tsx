@@ -15,6 +15,7 @@ import { shownInside } from "alto-ui/here";
 import { Toasts, Waiting, type Connection, type Toast } from "alto-ui/kit";
 import { CopyButton } from "alto-ui/kit/copy-button";
 import { Panels } from "alto-ui/kit/panels";
+import type { CommentEdit } from "alto-ui/lay";
 import { useCanWrite } from "alto-ui/live";
 import { useOnce } from "alto-ui/once";
 import { useEffect, useRef, useState } from "react";
@@ -263,7 +264,7 @@ function CommunityPage({ worker, state, send, outbox, documents, me, canEdit, co
     onSend: (text: string, replyTo?: Answered) => sendMessage(channel!.id, id, text, replyTo),
     onArrived: arrived,
     onRetry: post,
-    onEdit: (m: Message, text: string, at?: number) => run(send.edit(m.id, text, saw(at))),
+    onEdit: (edit: CommentEdit) => run(send.edit(edit, saw().page)),
     onLost: keepLost,
     onDelete: (m: Message) => setDeleting({ kind: "message", message: m, thread: state.threads.find((t) => t.root === m.id) }),
     onCopy: copy,

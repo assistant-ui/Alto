@@ -51,6 +51,19 @@ export function layLine(base: string, mine: string, theirs: string): ReturnType<
  */
 export const layAgain = (base: string, mine: string, theirs: string): string => (!base.trim() && has(theirs, mine) ? theirs : lay(base, mine, theirs).text);
 
+/** The words of a comment and what the author started editing. */
+export type CommentEdit = { id: string; text: string; from: string };
+
+export function layComment({ from, text }: CommentEdit, current: string, most: number): string {
+  const words = typeof text === "string" ? text.trim() : "";
+  if (!words || words.length > most) throw new Error(`A comment is 1 to ${most.toLocaleString("en-US")} characters.`);
+  if (typeof from !== "string" || !from.trim() || from.length > most) throw new Error("The original comment is missing or invalid.");
+  const next = lay(from, words, current).text;
+  if (!next.trim()) throw new Error("Those changes together would leave the comment empty.");
+  if (next.length > most) throw new Error("There is no room in that comment for what each of you wrote.");
+  return next;
+}
+
 /**
  * Whether two who had nothing there both wrote something: two texts, not one, also where they are alike so far ("no" and
  * "not now"). In one line (`line`), where every key is sent, more than a letter alike is one text: it was put in whole.

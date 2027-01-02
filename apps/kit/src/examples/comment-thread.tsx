@@ -1,4 +1,5 @@
 import { CommentThread, type ThreadComment } from "alto-ui/kit";
+import { lay } from "alto-ui/lay";
 import { useState } from "react";
 
 const HOUR = 3_600_000;
@@ -27,7 +28,7 @@ export default function Comments() {
         onReply={(text) => setComments([...comments, { id: crypto.randomUUID(), by: { name: "Ana Reis" }, mine: true, at: Date.now(), text }])}
         onResolve={setResolved}
         onReact={react}
-        onEdit={(id, text) => change(id, (c) => ({ ...c, text, edited: true }))}
+        onEdit={({ id, text, from }) => change(id, (c) => ({ ...c, text: lay(from, text, c.text).text, edited: true }))}
         onRemove={(id) => setComments(comments.filter((c) => c.id !== id))}
       />
     </div>

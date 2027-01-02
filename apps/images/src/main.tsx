@@ -7,6 +7,7 @@ import { alto, CloudError, type LiveWorker } from "@alto-os/sdk";
 import { cloudTransport } from "@alto-os/sdk/statewire";
 import { AltoEyes, useAltoReady } from "alto-ui/alto-eyes";
 import { onRestart } from "alto-ui/restart";
+import { useWordNotes } from "alto-ui/removed-words";
 import { errorText } from "alto-ui/error-text";
 import { FileBar } from "alto-ui/file-bar";
 import { shownInside, useHere, useProfiles } from "alto-ui/here";
@@ -56,6 +57,7 @@ function Images({ worker }: { worker: LiveWorker }) {
   const { strokes, marks, threads } = state ?? NOTHING;
   const names = useProfiles(worker, [...threads.flatMap((thread) => thread.notes.map((note) => note.by.user)), me ?? ""]);
 
+  const edits = useWordNotes();
   const [toasts, setToasts] = useState<(Note & { id: number })[]>([]);
   const say = (note: Note) => {
     const id = Date.now() + Math.random();
@@ -278,7 +280,7 @@ function Images({ worker }: { worker: LiveWorker }) {
                           reply: (thread, text) => void run(() => commands.reply(thread, crypto.randomUUID(), text)),
                           resolve: (thread, resolved) => void run(() => commands.resolve(thread, resolved)),
                           react: (thread, note, emoji, on) => void run(() => commands.react(thread, note, emoji, on)),
-                          edit: (thread, note, text) => void run(() => commands.edit(thread, note, text)),
+                          edit: (thread, edit) => void commands.edit(thread, edit).catch((e: unknown) => edits.say({ text: errorText(e), problem: true }, edit.text)),
                           drop: (thread, note, saw) => void run(() => commands.drop(thread, note, saw)),
                         }
                       : undefined
@@ -363,7 +365,7 @@ function Images({ worker }: { worker: LiveWorker }) {
           e.target.value = "";
         }}
       />
-      <Toasts connection={connection} canEdit={canEdit} toasts={toasts} onClose={(id) => setToasts((all) => all.filter((one) => one.id !== id))} />
+      <Toasts connection={connection} canEdit={canEdit} toasts={[...edits.toasts, ...toasts]} onClose={(id) => (edits.close(id), setToasts((all) => all.filter((one) => one.id !== id)))} />
     </div>
   );
 }

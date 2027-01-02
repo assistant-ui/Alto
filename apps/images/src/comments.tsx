@@ -1,5 +1,6 @@
 // Comments on the picture: a pin on the point or the part each is about, with the face of who wrote it. Pressed, it opens
 // the thread. A new one is written beside the place it is put on.
+import type { CommentEdit } from "alto-ui/lay";
 import { CommentFace, CommentField, CommentThread, Pop, commentAuthor, type ThreadComment } from "alto-ui/kit";
 import { useEffect, type CSSProperties } from "react";
 import { at, MAX_TEXT, type Matrix, type Size, type Thread } from "../shared/picture";
@@ -9,7 +10,7 @@ type Talk = {
   reply: (thread: string, text: string) => void;
   resolve: (thread: string, resolved: boolean) => void;
   react: (thread: string, note: string, emoji: string, on: boolean) => void;
-  edit: (thread: string, note: string, text: string) => void;
+  edit: (thread: string, edit: CommentEdit) => void;
   drop: (thread: string, note: string, saw: string[]) => void;
 };
 export type Place = { x: number; y: number; w?: number; h?: number };
@@ -71,7 +72,7 @@ export function Pins({ picture, threads, onOpen, matrix, size, names, me, talk }
                 onReply={talk && ((text) => talk.reply(thread.id, text))}
                 onResolve={talk && ((resolved) => (resolved && close(), talk.resolve(thread.id, resolved)))}
                 onReact={talk && ((note, emoji) => talk.react(thread.id, note, emoji, !comments.find((one) => one.id === note)?.reactions?.some((one) => one.emoji === emoji && one.mine)))}
-                onEdit={talk && ((note, text) => talk.edit(thread.id, note, text))}
+                onEdit={talk && ((edit) => talk.edit(thread.id, edit))}
                 onRemove={talk && ((note, seen) => (note === first.id && close(), talk.drop(thread.id, note, seen)))}
               />
             )}

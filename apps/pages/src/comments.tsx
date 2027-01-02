@@ -7,6 +7,7 @@ import { Search01Icon } from "@hugeicons/core-free-icons";
 import { markOf } from "alto-ui/as-seen";
 import { nameMatch } from "alto-ui/find";
 import { escapes } from "alto-ui/keys";
+import type { CommentEdit } from "alto-ui/lay";
 import { commentAuthor, CommentFace, CommentField, CommentThread, CommentTime, Icon, type ThreadComment } from "alto-ui/kit";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { nearestQuote } from "../shared/comments";
@@ -49,7 +50,7 @@ export const Thread = ({ first, answers, who, me, canEdit, onReply, onResolve, o
   onReply: (text: string) => void;
   onResolve: (resolved: boolean) => void;
   onReact: (id: string, reaction: string) => void;
-  onEdit: (id: string, text: string, from: string) => void;
+  onEdit: (edit: CommentEdit) => void;
   onRemove: (id: string, seen: string[], revs: Record<string, string>) => void;
 }) => (
   <div className="pop comment-card" role="dialog" aria-label="Comments">

@@ -1,3 +1,4 @@
+import { markOf } from "alto-ui/as-seen";
 import { useEffect } from "react";
 import { tool, toolResult, useMcpEvent, useMcpServer } from "statewire/mcp";
 import { sessionOf, type McpCommands } from "../../../shared/mcp";
@@ -32,6 +33,7 @@ export function useCommunityMcp({ file, state, reaches, agentOf, within, sibling
   /** A message as an agent reads it: who wrote it by name, what it answers, the thread from it, and its reactions with how many of each. */
   const forAgent = (m: Message) => ({
     id: m.id,
+    ...(!m.deleted && m.authorKind !== "system" && { rev: markOf(m.text) }),
     author: m.authorKind === "system" ? "Community" : nameOf(m.author),
     authorId: m.author,
     ...(m.authorKind === "agent" ? { agent: true } : {}),
@@ -111,7 +113,7 @@ export function useCommunityMcp({ file, state, reaches, agentOf, within, sibling
         },
       }),
       read: tool({
-        description: `A channel's messages, or with thread (a thread's or post's id) that one's, oldest first: the newest ${STREAM_SIZE}, or with before (a message's id) the ones before it, or with upTo that one and the ones before it, at most limit. more says whether older ones are kept. channel is its id or its name. A message's files are listed with their id, name, type and size; file reads one. A forum answers its posts instead, the most recently active first (at most limit), each with its thread's id.`,
+        description: `A channel's messages, or with thread (a thread's or post's id) that one's, oldest first: the newest ${STREAM_SIZE}, or with before (a message's id) the ones before it, or with upTo that one and the ones before it, at most limit. more says whether older ones are kept. channel is its id or its name. Each has its rev, which edit takes. A message's files are listed with their id, name, type and size; file reads one. A forum answers its posts instead, the most recently active first (at most limit), each with its thread's id.`,
         parameters: { type: "object", properties: { channel: { type: "string" }, thread: { type: "string" }, before: { type: "string" }, upTo: { type: "string" }, limit: { type: "integer", minimum: 1, maximum: STREAM_SIZE } }, required: ["channel"] },
         annotations: { readOnlyHint: true },
         execute: ({ channel, thread, before, upTo, limit }, { caller }) => {
@@ -173,10 +175,11 @@ export function useCommunityMcp({ file, state, reaches, agentOf, within, sibling
         },
       }),
       edit: tool({
-        description: "Gives one of your messages new words: { id, text }.",
-        parameters: { type: "object", properties: { id: { type: "string" }, text: { type: "string" } }, required: ["id", "text"], additionalProperties: false },
+        description: "Gives one of your messages new words: { id, text, rev }. rev is the one read answers with the message, and it is needed: where the message has changed since, nothing is done, and you read it again and give its new rev.",
+        parameters: { type: "object", properties: { id: { type: "string" }, text: { type: "string" }, rev: { type: "string", description: "The message's rev, from read." } }, required: ["id", "text"], additionalProperties: false },
         annotations: { idempotentHint: true },
-        execute: ({ id, text }, { caller }) => commands.as(caller).edit(id, text),
+        // Not in `required`: the command's refusal says where to get one.
+        execute: ({ id, text, rev }, { caller }) => commands.as(caller).edit({ id, text, rev: rev ?? "" }),
       }),
       delete: tool({
         description: "Deletes one of your messages by its id. One a reply quotes shows as \"Message deleted\".",

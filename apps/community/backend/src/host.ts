@@ -17,7 +17,7 @@
 //                                                       last; a forum's posts
 //              file { id }                              anyone: a file on a message (its bytes)
 //              send { channel, thread?, text, replyTo?, id? }  owner, editors: a message; answers its id
-//              edit { id, text }                        its author: new words for their message
+//              edit { id, text, rev }                   its author: new words for the message as read
 //              delete { id }                            its author: their message goes ("Message deleted" if a
 //                                                       reply quotes it)
 //              react { id, emoji, on? }                 owner, editors: an emoji on a message, or off it again
@@ -54,6 +54,7 @@ import { canWrite, statewireFile, type AltoClaims, type FileEvents, type Sql as 
 import { getStateHost, readFilter, useOnConnect, useStatewireCommands, useStatewireState, type StatewireHost } from "statewire/host";
 import { useEffect, useState } from "react";
 import { sessionOf, type Heard } from "../../../shared/mcp";
+import type { CommentEdit } from "alto-ui/lay";
 import { channelName, siblings as inOrder, STREAM_PROTOCOL, STREAM_SIZE, type Agent, type Channel, type Message, type PostWords, type Rank, type Saw, type State, type Stream, type SystemLine, type Thread } from "../../shared/community";
 import type { CopyPart } from "../../shared/copy-format";
 import { adminCommands } from "./admin";
@@ -74,7 +75,7 @@ export type Commands = {
   message(id: string): Message | null;
   send(channel: string, id: string, text: string, replyTo?: string | null, files?: string[], thread?: string): { id: string };
   discard(file: string): Record<string, never>;
-  edit(id: string, text: string, saw?: Saw): { id: string };
+  edit(edit: CommentEdit | { id: string; text: string; rev: string }, page?: string): { id: string };
   delete(id: string, saw?: Saw): { deleted: string };
   react(id: string, emoji: string, on: boolean): { id: string };
   pin(id: string, on: boolean, saw?: Saw): { id: string };

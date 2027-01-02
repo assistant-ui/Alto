@@ -1,3 +1,5 @@
+import { markOf } from "alto-ui/as-seen";
+import { lay, type CommentEdit } from "alto-ui/lay";
 import type { StatewireHost } from "statewire/host";
 import { LIMITS, sameWords, STREAM_SIZE, type Channel, type Mention, type Message, type Pin, type PostWords, type Saw, type Thread } from "../../shared/community";
 import { EVERYONE, EVERYONE_NAME, mentionsIn } from "../../shared/mentions";
@@ -195,13 +197,26 @@ export function messageCommands({
       }
       return {};
     },
-    edit(id: string, raw: string, saw?: Saw) {
+    /** A page opened before January 2, 2027 sends the message's id, its words and what it saw. */
+    edit(edit: CommentEdit | { id: string; text: string; rev: string } | string, page?: string, saw?: Saw) {
       const me = writer(this, "edit");
-      const m = messageOfId(id);
+      const m = messageOfId(typeof edit === "string" ? edit : edit?.id);
       within(this.caller, m.channel, m.thread);
       if (m.authorKind !== me.kind || m.author !== me.id) reject("Only its author edits a message.", "forbidden");
-      reword(this, m, raw, saw);
-      return { id };
+      if (typeof edit === "string") {
+        reword(this, m, page ?? "", saw);
+        return { id: m.id };
+      }
+      const text = words(edit.text, !!m.files);
+      if (text === m.text) return { id: m.id };
+      if ("from" in edit) {
+        const from = words(edit.from, !!m.files);
+        reword(this, m, lay(from, text, m.text).text, { page: page ?? "" });
+      } else {
+        if (edit.rev !== markOf(m.text)) reject(edit.rev ? "This message has changed since you read it. Read the message again and give its rev." : "An edit needs the message's rev. Read the message again and give its rev.", "changed");
+        reword(this, m, text);
+      }
+      return { id: m.id };
     },
     delete(id: string, saw?: Saw) {
       const me = writer(this, "delete messages");

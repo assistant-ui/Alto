@@ -21,11 +21,12 @@ import { useMcpEvent, useMcpServer } from "statewire/mcp";
 import { asSeen, leftOf } from "alto-ui/as-seen";
 import { REACTIONS } from "alto-ui/file-rules";
 import { Here, type OpenIn } from "alto-ui/here-host";
+import { layComment, type CommentEdit } from "alto-ui/lay";
 import type { Original } from "alto-ui/original";
 import { PART } from "alto-ui/original";
 import { begin, type Store } from "alto-ui/original-host";
 import { drawnAs } from "../../shared/agent";
-import { carried, KEPT, PLAIN, type Look, type Mark, type Note, type Size, type Stroke, type Thread } from "../../shared/picture";
+import { carried, KEPT, MAX_TEXT, PLAIN, type Look, type Mark, type Note, type Size, type Stroke, type Thread } from "../../shared/picture";
 import { idOf, idsOf, lookOf, markOf, placeOf, reject, sizeOf, strokeOf, wordsOf } from "./check";
 import { MOST, type Edits } from "./edits";
 import { imagesMcpTools, MCP_INSTRUCTIONS } from "./mcp";
@@ -68,7 +69,7 @@ export type Commands = {
   /** `agent`, here and in reply: an agent writes it for the person. */
   comment(place: { x: number; y: number; w?: number; h?: number }, id: string, text: string, agent?: boolean, of?: string): { thread: string };
   reply(thread: string, id: string, text: string, agent?: boolean): { thread: string };
-  edit(thread: string, note: string, text: string): { thread: string };
+  edit(thread: string, edit: CommentEdit): { thread: string };
   /** Deletes an answer, or with the first one the thread: not where somebody answered since the page saw the notes `saw` in it (alto-ui/as-seen). */
   drop(thread: string, note: string, saw?: string[]): { thread: string };
   resolve(thread: string, resolved: boolean): { thread: string };
@@ -278,13 +279,19 @@ const ImagesHost = resource((file: ImagesFile) => {
       events.emit("commented", { thread, note: id, text: note.text, by: note.by }, this.caller);
       return setThread({ ...to, notes: [...to.notes, note] });
     },
-    edit(thread: string, id: string, text: string) {
+    /** A page opened before January 2, 2027 sends the comment's id and then its words, without what they were made from. */
+    edit(thread: string, edit: CommentEdit | string, text?: string) {
       mayWrite(this, "comment");
       const to = threadOf(thread);
-      const note = noteOf(to, id);
+      const note = noteOf(to, typeof edit === "string" ? edit : edit?.id);
       if (note.by.user !== this.caller.auth) reject("Only who wrote a comment changes it.", "forbidden");
-      const words = wordsOf(text);
-      if (words !== note.text) events.emit("commented", { thread, note: id, text: words, by: note.by }, this.caller);
+      let words: string;
+      try {
+        words = layComment(typeof edit === "string" ? { id: edit, text: text ?? "", from: note.text } : edit, note.text, MAX_TEXT);
+      } catch (e) {
+        return reject((e as Error).message, "invalid");
+      }
+      if (words !== note.text) events.emit("commented", { thread, note: note.id, text: words, by: note.by }, this.caller);
       return setThread({ ...to, notes: put(to.notes, { ...note, text: words, edited: true as const }) });
     },
     drop(thread: string, id: string, saw?: string[]) {

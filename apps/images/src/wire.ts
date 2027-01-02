@@ -1,10 +1,11 @@
 // Statewire sync for Images: optimistic updates while commands are in flight, and history pieces that read and set the
 // file's state. Made at module scope, not in the page's component: a step is kept long after, and a closure made inside
 // the component would retain everything on the page then, including the painted picture.
+import { layComment } from "alto-ui/lay";
 import { leftOf } from "alto-ui/as-seen";
 import type { Statewire, useStatewire } from "statewire";
 import type { Commands, State } from "../backend/src/host";
-import { lookKept, markKept, PLAIN, strokeKept, type Look, type Mark, type MarkEdit, type Note, type Stroke, type Thread } from "../shared/picture";
+import { lookKept, markKept, MAX_TEXT, PLAIN, strokeKept, type Look, type Mark, type MarkEdit, type Note, type Stroke, type Thread } from "../shared/picture";
 import { change, type Change, type History, type Piece } from "./history";
 
 const put = <T extends { id: string }>(list: T[], things: T[]) => things.reduce((all, one) => (all.some(({ id }) => id === one.id) ? all.map((was) => (was.id === one.id ? one : was)) : [...all, one]), list);
@@ -40,8 +41,13 @@ export const optimistic = (me: () => string) => (draft: State, command: Statewir
       return inThread(thread, (one) => (one.notes.some((was) => was.id === id) ? one : { ...one, notes: [...one.notes, note(id, text)] }));
     }
     case "edit": {
-      const [thread, id, text] = command.params;
-      return inThread(thread, (one) => ({ ...one, notes: one.notes.map((was) => (was.id === id ? { ...was, text, edited: true as const } : was)) }));
+      const [thread, edit] = command.params;
+      try {
+        return inThread(thread, (one) => ({ ...one, notes: one.notes.map((was) => (was.id === edit.id ? { ...was, text: layComment(edit, was.text, MAX_TEXT), edited: true as const } : was)) }));
+      } catch {
+        // The file will say why the words don't fit.
+        return;
+      }
     }
     case "drop": {
       const [thread, id, saw] = command.params;

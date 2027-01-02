@@ -1,6 +1,7 @@
 // A thread of comments, and the field one is written in. From Pages.
 import { ArrowUp02Icon, Cancel01Icon, Delete02Icon, MoreHorizontalIcon, PencilEdit02Icon, SmileIcon, SparklesIcon, Tick02Icon, UndoIcon, UserIcon } from "@hugeicons/core-free-icons";
 import { useLayoutEffect, useRef, useState, type FormEvent } from "react";
+import type { CommentEdit } from "../text/lay";
 import { agoShort } from "../text/ago";
 import { useMinute } from "../text/use-minute";
 import { REACTIONS } from "../files/file-rules";
@@ -110,7 +111,7 @@ export function CommentThread({ comments, resolved, me, on, most, keep, onReply,
   onReply?: (text: string) => void;
   onResolve?: (resolved: boolean) => void;
   onReact?: (id: string, emoji: string) => void;
-  onEdit?: (id: string, text: string, from: string) => void;
+  onEdit?: (edit: CommentEdit) => void;
   onRemove?: (id: string, seen: string[], before: ThreadComment[]) => void;
 }) {
   const [editing, setEditing] = useState<string>();
@@ -150,7 +151,7 @@ export function CommentThread({ comments, resolved, me, on, most, keep, onReply,
                 )}
               </span>
             </header>
-            {editing === id ? <CommentField label="Comment" was={text} keep={keep && `${keep} ${id}`} focus most={most} readOnly={!onEdit} refocus={() => self.current?.querySelector<HTMLElement>(`[data-note="${CSS.escape(id)}"] [aria-label="More"]`) ?? null} onSend={(to, from) => (setEditing(undefined), onEdit!(id, to, from))} onCancel={() => setEditing(undefined)} /> : <p>{text}</p>}
+            {editing === id ? <CommentField label="Comment" was={text} keep={keep && `${keep} ${id}`} focus most={most} readOnly={!onEdit} refocus={() => self.current?.querySelector<HTMLElement>(`[data-note="${CSS.escape(id)}"] [aria-label="More"]`) ?? null} onSend={(to, from) => (setEditing(undefined), onEdit!({ id, text: to, from }))} onCancel={() => setEditing(undefined)} /> : <p>{text}</p>}
             {reactions.length > 0 && (
               <div className="talk-given">
                 {reactions.map(({ emoji, count, mine }) => (

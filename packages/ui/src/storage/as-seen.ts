@@ -2,6 +2,7 @@
 // connection stopped meanwhile), when somebody else has changed the thing, or added to it. What nobody saw stays. A
 // page from before this names nothing, and it goes as it is. An agent reads, thinks, and changes what may be another thing
 // by then: its tools take the `rev` it read of whatever has words to lose, and refuse without it (mayGo).
+// A command that sets a state, such as resolving a thread, needs only the state wanted.
 //
 // The page reads `saw` as it sends, from getState(), with its own changes that are still on their way: it foresees every
 // command that changes the thing (`optimistic`), with the function the backend has for it. Without that, what the person

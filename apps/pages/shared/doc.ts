@@ -23,7 +23,7 @@ import { pathProblem, SANDBOX, type SandboxFile } from "../../shared/sandbox/fil
 import { revsAfter, unreadBlocks } from "alto-ui/agent-blocks";
 import { leftOf, markOf, revsOfParts, unreadParts, type Unread } from "alto-ui/as-seen";
 import { REACTIONS, TABLE } from "alto-ui/file-rules";
-import { lay, layLine } from "alto-ui/lay";
+import { lay, layComment, layLine, type CommentEdit } from "alto-ui/lay";
 import { isOneLine, oneLine } from "alto-ui/one-line";
 import { eitherWay, layBlocks, overfills, type Blocks } from "alto-ui/lay-blocks";
 import { hunksOf, lineHunks, type Hunk } from "alto-ui/line-hunks";
@@ -295,14 +295,10 @@ export function addComment(comments: Comment[], input: CommentInput, by: { autho
   return made;
 }
 /** A comment's words, changed. The comment as it is then, or undefined where there is none or the words are as they were. Throws where they are none a comment holds. */
-export function editComment(comments: Comment[], which: string, words: unknown, at: number, from?: string): Comment | undefined {
-  const text = typeof words === "string" ? words.trim() : "";
-  if (!text || text.length > COMMENTS.text) throw new Error(`A comment is 1 to ${COMMENTS.text.toLocaleString("en-US")} characters.`);
-  const comment = comments.find((c) => c.id === which);
-  if (!comment || comment.text === text) return undefined;
-  const next = typeof from === "string" ? lay(from, text, comment.text).text : text;
-  if (!next.trim()) throw new Error("Those changes together would leave the comment empty.");
-  if (next.length > COMMENTS.text) throw new Error("There is no room in that comment for what each of you wrote.");
+export function editComment(comments: Comment[], edit: CommentEdit, at: number): Comment | undefined {
+  const comment = comments.find((c) => c.id === edit.id);
+  if (!comment) return undefined;
+  const next = layComment(edit, comment.text, COMMENTS.text);
   if (next === comment.text) return undefined;
   comment.text = next;
   comment.edited = at;
@@ -322,9 +318,9 @@ export function reactComment(comments: Comment[], which: string, reaction: unkno
   return comment;
 }
 /** Settles a thread, or opens it again, by its first comment. The comment as it is then, or undefined where nothing changed. */
-export function resolveComment(comments: Comment[], which: string, resolved: boolean, from?: boolean): Comment | undefined {
+export function resolveComment(comments: Comment[], which: string, resolved: boolean): Comment | undefined {
   const first = comments.find((c) => c.id === which && !c.parent);
-  if (!first || !!first.resolved === resolved || (from !== undefined && !!first.resolved !== from)) return undefined;
+  if (!first || !!first.resolved === resolved) return undefined;
   if (resolved) first.resolved = true;
   else delete first.resolved;
   return first;

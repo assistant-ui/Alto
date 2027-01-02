@@ -131,8 +131,8 @@ const postWords = (forum: string, posted: Posted) => {
 type Posted = (id: string) => boolean;
 /** Words typed over a message until they are saved, by the stream it is in. */
 const typed: Record<string, Words> = {};
-/** `over`: the message, with State's count as they were begun. `told`: what of them the notice of a deletion had, so a save of just that has nothing to add when it is refused. `sent`: the words of them that are being saved. */
-export type Words = { text?: string; over?: { message: Message; at?: number }; told?: string; sent?: string };
+/** `over`: the message as the edit began. `told`: what of them the notice of a deletion had, so a save of just that has nothing to add when it is refused. `sent`: the words of them that are being saved. */
+export type Words = { text?: string; over?: Message; told?: string; sent?: string };
 /** Everything the person wrote on this page that the file doesn't have, by the channel or thread it is in. */
 export const unsent = {
   /** The messages on their way. */

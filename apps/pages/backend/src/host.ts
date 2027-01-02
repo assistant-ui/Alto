@@ -17,6 +17,7 @@
 // as tap's react-shim, so a hook inside the resource below runs as tap's.
 import { resource } from "@assistant-ui/tap";
 import { canWrite, statewireFile, type AltoClaims, type FileEvents, type Sql as FileSql } from "@alto-os/sdk/statewire";
+import type { CommentEdit } from "alto-ui/lay";
 import { Here, type OpenIn } from "alto-ui/here-host";
 import { readFilter, StatewireReject, useStatewireCommands, useStatewireState, type StatewireHost } from "statewire/host";
 import { useEffect, useState } from "react";
@@ -45,10 +46,10 @@ export type About = Pick<Page, "title" | "icon" | "pinned" | "parent">;
 export type Commands = {
   edit(edit: Edit): { blocks: number };
   comment(comment: CommentInput): { comments: number };
-  resolve(thread: { id: string; resolved: boolean; from?: boolean }): { open: number };
+  resolve(thread: { id: string; resolved: boolean }): { open: number };
   /** The comments in the thread as Delete opened, and the marks of the words it would take away. */
   uncomment(comment: { id: string; saw?: string[]; revs?: Record<string, string> }): { comments: number };
-  recomment(comment: { id: string; text: string; from?: string }): { comments: number };
+  recomment(comment: CommentEdit): { comments: number };
   react(reaction: { id: string; reaction: string; give?: boolean }): { comments: number };
   /** How the title and the file's name are now, from a page that had `seen` before. False, with nothing done, where that isn't how they are. */
   named(now: Named, seen: Seen): boolean;
@@ -242,11 +243,10 @@ const PagesHost = resource((file: PagesFile) => {
       } else if (!had) throw new StatewireReject("The page holds as many comments as it can. Delete some first.", { code: "full" });
       return { comments: state.comments.length };
     },
-    resolve(input: { id: string; resolved: boolean; from?: boolean }) {
+    resolve(input: { id: string; resolved: boolean }) {
       if (!canWrite(this)) throw new StatewireReject("Only the file's owner and editors settle a thread.", { code: "forbidden" });
-      const first = resolveComment(state.comments, String(input?.id), input?.resolved === true, input?.from);
-      if (!first && input?.from !== undefined && !state.comments.some((c) => c.id === input.id && !c.parent && !!c.resolved === input.resolved))
-        throw new StatewireReject("Someone changed or removed that thread since.", { code: "changed" });
+      const first = resolveComment(state.comments, String(input?.id), input?.resolved === true);
+      if (!first && !state.comments.some((c) => c.id === input?.id && !c.parent)) throw new StatewireReject("That thread is gone.", { code: "missing" });
       if (first) {
         file.page.keep(first);
         file.changed(state, this.caller);
@@ -265,13 +265,14 @@ const PagesHost = resource((file: PagesFile) => {
       file.changed(state, this.caller);
       return { comments: state.comments.length };
     },
-    recomment(input: { id: string; text: string; from?: string }) {
+    /** A page opened before January 2, 2027 may not say what its words were made from. */
+    recomment(input: Omit<CommentEdit, "from"> & { from?: string }) {
       const comment = state.comments.find((c) => c.id === input?.id);
       if (!comment) throw new StatewireReject("That comment is gone.", { code: "missing" });
       if (!canWrite(this) || !this.caller.auth || comment.author !== this.caller.auth) throw new StatewireReject("A comment's words are changed by whoever wrote it.", { code: "forbidden" });
       let changed: Comment | undefined;
       try {
-        changed = editComment(state.comments, comment.id, input.text, Date.now(), input.from);
+        changed = editComment(state.comments, { ...input, from: input.from ?? comment.text }, Date.now());
       } catch (e) {
         throw new StatewireReject((e as Error).message, { code: "invalid" });
       }
