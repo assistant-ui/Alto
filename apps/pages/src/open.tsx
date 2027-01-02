@@ -45,6 +45,8 @@ function App() {
       (next) => {
         if (!current) return;
         if (next.worker || next.template) off();
+        // A copy that showed goes now, and the page has nothing to show until its state is here.
+        if (next.worker) setSettled(false);
         setShown(next);
       },
       (error) => current && setShown({ problem: errorText(error) }),
