@@ -70,6 +70,7 @@ import {
   UNDO_COMMAND,
   type BaseSelection,
   type DOMConversionMap,
+  type EditorState,
   type LexicalEditor,
   type LexicalNode,
   type NodeKey,
@@ -433,9 +434,9 @@ const worded = (b: { kind: Kind }) => !CODES.includes(b.kind) && !SOLIDS.include
 const nothing = (blocks: Loose[]) => blocks.every((b) => worded(b) && !b.text);
 /** The language Lexical's code node has when it is math: how the two kinds of code are told apart in its tree. */
 const MATH = "math";
-const loose = (kind: Kind, runs: Run[], more: { checked?: boolean; indent?: number; start?: number } & DrawnIds & Look = {}): Loose => ({
+const loose = (kind: Kind, words: Run[] | string, more: { checked?: boolean; indent?: number; start?: number } & DrawnIds & Look = {}): Loose => ({
   kind,
-  text: kind === "divider" ? "" : CODES.includes(kind) || SOLIDS.includes(kind) ? plain(runs) : toMarkdown(runs),
+  text: kind === "divider" ? "" : typeof words === "string" ? words : CODES.includes(kind) || SOLIDS.includes(kind) ? plain(words) : toMarkdown(words),
   ...(kind === "table" && more.ids && { ids: more.ids }),
   ...(kind === "grid" && more.boxIds && { boxIds: more.boxIds }),
   ...(kind === "todo" && more.checked && { checked: true as const }),
@@ -494,13 +495,14 @@ function $inline(runs: Run[]): LexicalNode[] {
   return out;
 }
 
-/** The words of a row, or of these nodes, as runs. A list set in under a row is rows of its own, and no words of this one. In what is pasted, a link can be around whole blocks. */
-function $runs(row: ElementNode | LexicalNode[], readLink = linkOf): Run[] {
+/** The words of a row, or of these nodes, as runs. A list set in under a row is rows of its own, and no words of this one. In what is pasted, a link can be around whole blocks. `read` takes the nodes the words are in. */
+function $runs(row: ElementNode | LexicalNode[], readLink = linkOf, read: LexicalNode[] = []): Run[] {
   const runs: Run[] = [];
   let around: LexicalNode | null | undefined = Array.isArray(row) ? row[0]?.getParent() : row;
   while (around && !$isLinkNode(around)) around = around.getParent();
   const walk = (nodes: LexicalNode[], href?: string) => {
     for (const child of nodes) {
+      read.push(child);
       if ($isTextNode(child)) {
         let marks = 0;
         for (const [mark, format] of FORMATS) if (child.hasFormat(format)) marks |= BIT[mark];
@@ -515,6 +517,21 @@ function $runs(row: ElementNode | LexicalNode[], readLink = linkOf): Run[] {
   };
   walk(Array.isArray(row) ? row : row.getChildren(), around ? readLink(around.getURL()) : undefined);
   return tidy(runs);
+}
+
+/** Each row's words as the file keeps them, and the nodes they were read from. */
+const written = new WeakMap<ElementNode, { text: string; nodes: LexicalNode[] }>();
+/**
+ * A row's words as the file keeps them. Every row is read at each key, and all but one say what they did. Lexical changes no
+ * node of a state it has drawn (`drawn`), it puts another in its place: a row whose nodes are still those isn't read again.
+ */
+function $words(row: ElementNode, drawn: EditorState): string {
+  const was = written.get(row);
+  if (was?.nodes.every((node) => $getNodeByKey(node.getKey()) === node)) return was.text;
+  const nodes: LexicalNode[] = [row];
+  const text = toMarkdown($runs(row, linkOf, nodes));
+  if (nodes.every((node) => $getNodeByKey(node.getKey(), drawn) === node)) written.set(row, { text, nodes });
+  return text;
 }
 
 /** A row's text and line breaks, in order: what a place in it is counted in. */
@@ -536,33 +553,33 @@ const size = (leaf: LexicalNode) => ($isTextNode(leaf) ? leaf.getTextContentSize
 
 /** The kind a list's rows are. */
 const listKind = (list: ListNode): Kind => (list.getListType() === "number" ? "number" : list.getListType() === "check" ? "todo" : "bullet");
-/** A list's row as a block: its words (`runs`, where they are not all it holds), ticked or not, `depth` steps in, with the number it has (`start`). */
-const $row = (item: ListItemNode, kind: Kind, depth: number, runs = $runs(item), start?: number): Loose => loose(kind, runs, { checked: !!item.getChecked(), indent: depth, start });
-/** The block a node is that stands by itself. None for a list, which is its rows, and for what is no block. */
-function $blockOf(node: LexicalNode, readLink = linkOf): Loose | undefined {
+/** A list's row as a block: its words, ticked or not, `depth` steps in, with the number it has (`start`). */
+const $row = (item: ListItemNode, kind: Kind, depth: number, words: Run[] | string, start?: number): Loose => loose(kind, words, { checked: !!item.getChecked(), indent: depth, start });
+/** The block a node is that stands by itself. None for a list, which is its rows, and for what is no block. `$read` reads its words. */
+function $blockOf(node: LexicalNode, $read: (row: ElementNode) => Run[] | string): Loose | undefined {
   if ($isListNode(node)) return undefined;
   if ($isHorizontalRuleNode(node)) return loose("divider", []);
   if ($isTableNode(node)) return loose(node.getKind(), [{ text: node.getText(), marks: 0 }], node.getIds());
   if ($isCodeNode(node)) return loose(node.getLanguage() === MATH ? "math" : "code", [{ text: node.getTextContent(), marks: 0 }]);
-  if ($isHeadingNode(node)) return loose(node.getTag() === "h1" ? "h1" : node.getTag() === "h2" ? "h2" : "h3", $runs(node, readLink));
-  if ($isQuoteNode(node)) return loose("quote", $runs(node, readLink));
-  if ($isCalloutNode(node)) return loose("callout", $runs(node, readLink), node.getLook());
-  return $isElementNode(node) ? loose("text", $runs(node, readLink)) : undefined;
+  if ($isHeadingNode(node)) return loose(node.getTag() === "h1" ? "h1" : node.getTag() === "h2" ? "h2" : "h3", $read(node));
+  if ($isQuoteNode(node)) return loose("quote", $read(node));
+  if ($isCalloutNode(node)) return loose("callout", $read(node), node.getLook());
+  return $isElementNode(node) ? loose("text", $read(node)) : undefined;
 }
 
-/** The page's rows, in order: each the node that is a block, and the block it holds. */
-function $rows(): { key: NodeKey; block: Loose }[] {
+/** The page's rows, in order: each the node that is a block, and the block it holds. `drawn`: the state on the screen ($words). */
+function $rows(drawn: EditorState): { key: NodeKey; block: Loose }[] {
   const rows: { key: NodeKey; block: Loose }[] = [];
   const list = (node: ListNode, depth: number) => {
     const kind = listKind(node);
     for (const item of node.getChildren()) {
       if (!$isListItemNode(item)) continue;
-      if (!$setsIn(item)) rows.push({ key: item.getKey(), block: $row(item, kind, depth) });
+      if (!$setsIn(item)) rows.push({ key: item.getKey(), block: $row(item, kind, depth, $words(item, drawn)) });
       for (const under of item.getChildren().filter($isListNode)) list(under, depth + 1);
     }
   };
   for (const node of $getRoot().getChildren()) {
-    const block = $blockOf(node);
+    const block = $blockOf(node, (row) => $words(row, drawn));
     if ($isListNode(node)) list(node, 0);
     else if (block) rows.push({ key: node.getKey(), block });
   }
@@ -676,7 +693,7 @@ function $pasted(nodes: LexicalNode[]): Loose[] {
     flush();
   };
   const stand = (node: LexicalNode, depth: number) => {
-    const block = $blockOf(node, newLinkOf);
+    const block = $blockOf(node, (row) => $runs(row, newLinkOf));
     if ($isListNode(node)) list(node, depth);
     else if ($isQuoteNode(node)) apart(node, (runs) => loose("quote", runs), depth, 0);
     else if ($isCalloutNode(node)) apart(node, (runs) => loose("callout", runs, node.getLook()), depth, 0);
@@ -1083,7 +1100,7 @@ export class Editor {
 
   /** The tree's rows as blocks, and which block each row is. */
   #read(): { blocks: Block[]; ids: Map<NodeKey, string> } {
-    const rows = $rows();
+    const rows = $rows(this.#editor.getEditorState());
     const kept = new Set(rows.flatMap((row) => this.#ids.get(row.key) ?? []));
     const ids = new Map<NodeKey, string>();
     const last = new Map(this.blocks.map((b) => [b.id, b]));

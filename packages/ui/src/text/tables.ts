@@ -254,8 +254,8 @@ export function withIdsIn<B extends MaybeTable>(put: B[], from: B[], there: Read
 export function withIdsOn<B extends MaybeTable>(blocks: Record<string, B>, last: Map<string, B>, rowsOf: RowsOf<B>): Record<string, B> {
   let all = blocks;
   for (const [id, b] of Object.entries(blocks)) {
-    if (!rowsOf(b)) continue;
     const was = last.get(id);
+    if (b === was || !rowsOf(b)) continue;
     const now = withIdsIn([b], [], was ? { [id]: was } : {}, rowsOf).put[0]!;
     last.set(id, now);
     if (now !== b) all = { ...all, [id]: now };
