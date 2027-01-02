@@ -12,7 +12,7 @@ import {
   type SandboxFile,
 } from "../../shared/sandbox/files";
 import { appPage, block, CODES, GRID, gridRows, gridText, inlineText, lineBreaks, linkEnd, LISTS, MAX, mediaOf, mediaText, numbered, sandboxFiles, sandboxText, SOLIDS, startOf, tableRows, tableText, type Block, type Cell, type Kind, type Media } from "../shared/doc";
-import { BIT, ESCAPED_NUMBER, fromMarkdown, isTag, linkOf, OPENING_NUMBER, plain, slice, toMarkdown, type Color, type Run } from "../shared/inline";
+import { BIT, ESCAPED_NUMBER, fromMarkdown, isTag, linkOf, OPENING_NUMBER, plain, slice, toMarkdown, toOutside, type Color, type Run } from "../shared/inline";
 
 /** A block with no id yet. */
 export type Loose = Omit<Block, "id">;
@@ -562,10 +562,11 @@ export function toText(blocks: Loose[]): string {
       const indent = indents[i]!;
       let text = inlineText(b.kind, b.text);
       if (b.kind === "quote" || b.kind === "callout") {
+        text = toOutside(text);
         if (b.kind === "quote" && noteAt(text)?.kind === "callout") text = "\\" + text;
         text = text.split("\n").map(protectNumber).join("\n> ");
       } else if (LISTS.includes(b.kind)) {
-        text = protectNumber(text).replace(
+        text = protectNumber(toOutside(text)).replace(
           /\n([^\n]*)/g,
           (_, line: string) => `\n${indent}${b.kind === "number" ? " ".repeat(markers[i]!.length) : "  "}${escapeItemLine(line)}`,
         );
@@ -573,10 +574,10 @@ export function toText(blocks: Loose[]): string {
         if (b.kind === "bullet") text = bulletText(text, "write");
         if (b.kind === "number") text = text.replace(OPENING_NUMBER, "$1\\.");
       } else if (b.kind === "h1" || b.kind === "h2" || b.kind === "h3") {
-        text = headingText(protectNumber(text), "write").replace(/(^|[ \t])(#+[ \t]*)$/, "$1\\$2");
+        text = headingText(protectNumber(toOutside(text)), "write").replace(/(^|[ \t])(#+[ \t]*)$/, "$1\\$2");
       } else if (b.kind === "text") {
         if (text.includes("\n")) text = lineByLine(text);
-        text = text.replace(/[^\r\n]+/g, (line) => paragraph(line, "write"));
+        text = text.replace(/[^\r\n]+/g, (line) => paragraph(toOutside(line), "write"));
       }
       // A sandbox is fences that say so (sandboxFences), which this app reads back as one and any other reads as code.
       // A callout is GitHub's note: a quote whose first line says so. Math is its LaTeX between lines of two dollar signs.

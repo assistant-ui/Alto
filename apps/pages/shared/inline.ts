@@ -103,12 +103,18 @@ export function linkOf(typed: string): string | undefined {
 type Row = { signs: number; spaced: boolean; alone: boolean; text?: boolean };
 /** `row`: the row a sign is in, and `left` how many of it are left from there on. */
 type Sign = { open: boolean; close: boolean; row: Row | undefined; left: number };
-type Token = { t: "text"; s: string } | { t: "code"; s: string } | ({ t: "**" | "*" | "~~" | "==" } & Sign) | { t: "color"; name?: Color } | { t: "bg"; name?: Color } | { t: "<u>" } | { t: "</u>" } | { t: "[" } | { t: "]("; href: string };
+/** A row of "_" in Markdown from outside, or the "__" and the "_" of three: whether it begins or ends a mark. */
+type Under = { t: "_"; s: string; mark: boolean };
+type Token = { t: "text"; s: string } | { t: "code"; s: string } | ({ t: "**" | "*" | "~~" | "==" } & Sign) | Under | { t: "color"; name?: Color } | { t: "bg"; name?: Color } | { t: "<u>" } | { t: "</u>" } | { t: "[" } | { t: "]("; href: string };
 
 /** What each sign marks its words as. */
 const SIGN = { "**": BIT.bold, "*": BIT.italic, "~~": BIT.strike, "==": BIT.highlight };
 
 const space = (ch: string | undefined) => ch === undefined || /\s/.test(ch);
+/** Whether a character beside a "_" is a word's: no space and no sign, but for a path's and LaTeX's, as in "src/__tests__/a.ts" and "\hat{y}_i = x_{j}". */
+const wordy = (ch: string | undefined) => ch !== undefined && /[^\s\p{P}\p{S}\p{Cs}]|[/{}\\]/u.test(ch);
+/** A web address in the words, up to its last letter or digit. */
+const ADDRESS = /https?:\/\/[^\s<\]]*[\p{L}\p{N}]/uy;
 /** A color's tag at the start of what is given: its start, with one of the names, or its end. Made when it is read with: doc.ts reads with this file too, and may load after it. */
 const tagOf = () => new RegExp(`^<(?:(/)(color|bg)|(?:(color|bg) (${COLORS.join("|")})))>`);
 
@@ -137,6 +143,8 @@ function tokens(md: string, outside?: Outside): Token[] {
   const numbers = outside?.numbers;
   let row: Row | undefined;
   let rowEnd = 0;
+  let addressEnd = 0;
+  const open: Under[] = [];
   const text = (s: string) => {
     const last = out.at(-1);
     if (last?.t === "text") last.s += s;
@@ -149,6 +157,10 @@ function tokens(md: string, outside?: Outside): Token[] {
       while (md[rowEnd] === ch) rowEnd++;
       row = rowEnd - i < 4 ? undefined : { signs: rowEnd - i, spaced: space(md[i - 1]), alone: space(md[i - 1]) && space(md[rowEnd]) };
     }
+    if (outside && ch === "h" && i >= addressEnd) {
+      ADDRESS.lastIndex = i;
+      if (ADDRESS.test(md)) addressEnd = ADDRESS.lastIndex;
+    }
     // A code span can run across quoted lines. Let its reader below take those lines whole.
     const number =
       numbers &&
@@ -157,7 +169,7 @@ function tokens(md: string, outside?: Outside): Token[] {
     if (number) {
       text(number[1] + ".");
       i += number[0].length;
-    } else if (ch === "\\" && i + 1 < md.length && "\\*~`[]<=".includes(md[i + 1]!)) {
+    } else if (ch === "\\" && i + 1 < md.length && ("\\*~`[]<=".includes(md[i + 1]!) || (outside && md[i + 1] === "_"))) {
       text(md[i + 1]!);
       i += 2;
     } else if (ch === "`") {
@@ -171,6 +183,22 @@ function tokens(md: string, outside?: Outside): Token[] {
       // It opens before a word and closes after one: "2 * 3" is a star.
       out.push({ t: n === 2 ? "**" : "*", open: !space(md[row ? rowEnd : i + n]), close: row ? !row.spaced : !space(md[i - 1]), row, left: rowEnd - i });
       i += n;
+    } else if (outside && ch === "_") {
+      // CommonMark's: it opens before a word and closes after one, the nearest that is open. In a word ("snake_case") or
+      // an address it is a letter, and four or more are a line to write on.
+      let end = i + 1;
+      while (md[end] === ch) end++;
+      const marks = i >= addressEnd && end - i < 4;
+      const opens = marks && !space(md[end]) && !wordy(md[i - 1]);
+      const closes = marks && !space(md[i - 1]) && !wordy(md[end]);
+      for (const s of end - i === 3 ? ["__", "_"] : [md.slice(i, end)]) {
+        const from = closes ? open.findLastIndex((o) => o.s === s) : -1;
+        const token: Under = { t: "_", s, mark: from >= 0 };
+        if (token.mark) open.splice(from, 1)[0]!.mark = true;
+        else if (opens) open.push(token);
+        out.push(token);
+      }
+      i = end;
     } else if (md.startsWith("~~", i) || md.startsWith("==", i)) {
       out.push({ t: ch === "~" ? "~~" : "==", open: true, close: !row?.spaced, row, left: rowEnd - i });
       i += 2;
@@ -220,15 +248,20 @@ export function fromMarkdown(md: string, outside?: Outside): Run[] {
   }
   const runs: Run[] = [];
   let marks = 0;
+  /** The marks of "_": a "*" ends none of them. */
+  let under = 0;
   let href: string | undefined;
   let color: Color | undefined;
   let bg: Color | undefined;
-  const add = (text: string, more = 0) => runs.push({ text, marks: marks | more, ...(href && { href }), ...(color && { color }), ...(bg && { bg }) });
+  const add = (text: string, more = 0) => runs.push({ text, marks: marks | under | more, ...(href && { href }), ...(color && { color }), ...(bg && { bg }) });
   const later = (i: number, fits: (t: Token) => boolean) => all.slice(i + 1).some(fits);
   all.forEach((token, i) => {
     if (token.t === "text") add(token.s);
     else if (token.t === "code") add(token.s, BIT.code);
-    else if ("row" in token) {
+    else if (token.t === "_") {
+      if (token.mark) under ^= token.s === "_" ? BIT.italic : BIT.bold;
+      else add(token.s);
+    } else if ("row" in token) {
       const { t, row, open, close, left } = token;
       const on = marks & SIGN[t];
       if (row && (row.text || left > 3) && !(on && close)) {
@@ -262,12 +295,22 @@ export function fromMarkdown(md: string, outside?: Outside): Run[] {
 
 // An equals sign is escaped only before another: two together are what marks a highlight. A "<" only where it would
 // start one of the tags.
-const escaped = (text: string) => text.replace(/[\\*~`[\]]|<(?=\/?u>|\/?(?:color|bg)[ >])|=(?==)/g, "\\$&");
+const escaped = (text: string, outside?: boolean) => {
+  const words = text.replace(/[\\*~`[\]]|<(?=\/?u>|\/?(?:color|bg)[ >])|=(?==)/g, "\\$&");
+  return outside ? words.replace(/(?<![a-z\d])_|_(?![a-z\d])/gi, "\\_") : words;
+};
 
-/** Runs as a block's inline Markdown. Bold and italic end at a word, so the space at either end of one is outside it. */
-export function toMarkdown(runs: Run[]): string {
+/** A block's words as Markdown for outside, where "_" marks words too: one that would do so there gets a backslash. */
+export function toOutside(md: string): string {
+  if (!md.includes("_")) return md;
+  const runs = fromMarkdown(md);
+  return JSON.stringify(fromMarkdown(md, {})) === JSON.stringify(runs) ? md : toMarkdown(runs, true);
+}
+
+/** Runs as a block's inline Markdown, or as Markdown for `outside`. Bold and italic end at a word, so the space at either end of one is outside it. */
+export function toMarkdown(runs: Run[], outside?: boolean): string {
   // Most rows are plain words, and all rows of a page are read at every key.
-  if (runs.length === 1 && !runs[0]!.marks && !runs[0]!.href && !runs[0]!.color && !runs[0]!.bg) return escaped(runs[0]!.text);
+  if (runs.length === 1 && !runs[0]!.marks && !runs[0]!.href && !runs[0]!.color && !runs[0]!.bg) return escaped(runs[0]!.text, outside);
   // Each run as its words, and the space at either end of them by itself.
   const pieces = runs.flatMap((run) => (run.text.match(/^\s+|\S(?:.*\S)?|\s+$/gs) ?? []).map((text) => ({ ...run, text })));
   for (const bit of [BIT.bold, BIT.italic]) {
@@ -308,7 +351,7 @@ export function toMarkdown(runs: Run[]): string {
   };
   for (const { text, marks: now, href: to, color: c, bg: b } of tidy(pieces)) {
     turn(now & ~BIT.code, to, c, b);
-    words = now & BIT.code ? `\`${text.replace(/[\\`]/g, "\\$&")}\`` : escaped(text);
+    words = now & BIT.code ? `\`${text.replace(/[\\`]/g, "\\$&")}\`` : escaped(text, outside);
   }
   turn(0, undefined);
   return out;

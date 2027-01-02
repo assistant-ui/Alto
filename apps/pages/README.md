@@ -30,6 +30,12 @@ block's words are inline Markdown (`shared/doc.ts` says how).
   Import and multiline plain-text paste remove the escape and keep each
   nonblank line as a separate paragraph. A link or a mark over several
   lines is written on each of them, so each paragraph keeps it.
+- **Markdown bold and italics.** Import and multiline plain-text paste read
+  `_italic_` and `__bold__` too, by CommonMark's rule: in `snake_case`, a web
+  address or a path like `src/__tests__/a.ts` the underscores stay, as do four
+  or more in a row. On the page itself, also in what agents write there, an
+  underscore is always a letter. When you copy or download Markdown, Pages
+  writes `\_` for one that would mark words elsewhere.
 - **Markdown dividers.** Import and multiline plain-text paste read `- - -`,
   `* * *` and `_ _ _` as dividers, with or without spaces or tabs between
   the marks. When you copy or download Markdown, Pages writes a paragraph
