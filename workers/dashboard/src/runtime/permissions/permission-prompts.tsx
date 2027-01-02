@@ -284,7 +284,7 @@ function AgentAttachDialog({ prompt }: { prompt: AgentAttachPrompt }) {
     );
   };
   const none = !prompt.sessions.length;
-  const reader = prompt.sessions.find((s) => s.id === picked)?.reader;
+  const { reader, again } = prompt.sessions.find((s) => s.id === picked) ?? {};
   return (
     <Dialog
       busy={held}
@@ -299,7 +299,8 @@ function AgentAttachDialog({ prompt }: { prompt: AgentAttachPrompt }) {
           ? "You have no live agent sessions. Start one in Settings, under Agents, then try again."
           : `${prompt.appName}’s file opens in the session you pick, and its agent hears ${prompt.appName} too. ${prompt.appName} sees only that session, never your other ones.`}
       </p>
-      {reader && (
+      {again && <p className={noticeLine}>{prompt.appName} started this agent: once its file is open there, it can read the whole conversation again, also what was said since, and stop the agent.</p>}
+      {reader && !again && (
         <p className={noticeLine}>
           The app of <QuotedName max={80}>{reader}</QuotedName> can read this agent’s conversation, also what it reads in {prompt.appName}’s file.
         </p>

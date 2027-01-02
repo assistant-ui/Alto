@@ -33,7 +33,7 @@
 // in this app's store (workers/cloud/agents/sessions/open-file.ts fileToOpen).
 import { movedFromOf, type InstalledApp } from "../../apps/records/model";
 import { authorLine } from "../../apps/catalog/publisher";
-import { loadAccount } from "../../account/session";
+import { type Account, isUnread, loadAccount, signOutUnderWay } from "../../account/session";
 import { CloudError } from "../../platform/cloud/request";
 import { attachInSession, attachPicked, endSession, listHosts, listSessions, onSessionsChanged, readerOf, readHosts, SessionError, startOnHost, type AgentbaseHostView, type SessionBrief, type HostSessionView } from "./session-client";
 import { findLiveWorkerLiveFile } from "../../files/livefile/records";
@@ -102,7 +102,7 @@ export const answerAgentStartPrompt = prompts.answer;
 export interface AgentAttachPrompt extends Asker {
   id: number;
   /** The person's live sessions, as they see them (never shown to the app), newest first. */
-  sessions: (AppAgentSession & { /** The name of the file whose app reads its conversation (readerOf). */ reader?: string })[];
+  sessions: (AppAgentSession & { /** The name of the file whose app reads its conversation (readerOf). */ reader?: string; /** This app may read it again once its file is open there: it started it so. */ again?: boolean })[];
   /** The one the app named, picked first. */
   picked?: string;
   /** Opens the file in the session picked; throws what went wrong, which the picker shows. */
@@ -237,7 +237,10 @@ async function attach(app: InstalledApp, file: AgentsFile, id: string | undefine
   await gate.seen();
   gate.count();
   const [{ sessions }, hosts] = await Promise.all([listSessions(), listHosts()]);
-  const all = sessions.map((s) => ({ ...seen(s, hosts, file), reader: readerOf(s)?.name }));
+  const all = sessions.map((s) => {
+    const shown = seen(s, hosts, file);
+    return { ...shown, reader: readerOf(s)?.name, again: shown.startedHere && !!s.startedBy?.conversation };
+  });
   // The session the app names may have closed the file since: by the id any of its DIDs knew it by.
   const known = id === undefined ? [] : await Promise.all(sessions.map(async (s) => ((await idsOf(app, s.id)).includes(id) ? s.id : undefined)));
   const picked = known.find((s) => s !== undefined);
@@ -300,6 +303,14 @@ export interface AgentsWatch {
   unwatch(): void;
 }
 
+/** Who is signed in, for a page opened by `of` (when known). "try-again" while that can't be read: it is no sign-out. */
+export function personIn(account: Account, of?: string): string {
+  if (account.status === "loading" || isUnread(account)) throw new CloudError("try-again", "Alto can't read your sign-in right now. Try again in a moment.");
+  if (account.status !== "signed-in" || signOutUnderWay()) throw new CloudError("signed-out", "Sign in to Alto first.");
+  if (of !== undefined && of !== account.user.id) throw new CloudError("other-user", "This file was opened under another account.");
+  return account.user.id;
+}
+
 /** Why a call to Alto's agent sessions failed, as the app's CloudError. */
 const asCloudError = (e: unknown) => (e instanceof SessionError ? new CloudError(e.code, e.message) : e);
 
@@ -312,15 +323,13 @@ export async function agentsCall(app: InstalledApp, file: AgentsFile, msg: Recor
         frame.conversations.get(msg.watch)?.();
         return {};
       }
-      const account = await loadAccount();
-      if (account.status !== "signed-in") throw new CloudError("signed-out", "Sign in to Alto first.");
-      if (file.of && file.of !== account.user.id) throw new CloudError("other-user", "This file was opened under another account.");
+      const user = personIn(await loadAccount(), file.of);
       const session = await sessionCalled(app, file, typeof msg.session === "string" ? msg.session : "");
       if (!session || session.view.ended !== undefined) throw new CloudError("no-session", "No live session with this file open.");
       if (!session.seen.conversation) throw new CloudError("forbidden", "This file doesn't have access to the conversation.");
       const { conversationCall } = await import("./agent-conversation");
       if (frame.signal.aborted) return {};
-      return await conversationCall({ app: app.bundleId, lw: file.lw, user: account.user.id, id: session.view.id }, msg, frame);
+      return await conversationCall({ app: app.bundleId, lw: file.lw, user, id: session.view.id }, msg, frame);
     }
     if (msg.type === "alto:agents-list") {
       // Apps take one that isn't in it for ended, and let go of it: never said while one that may be the file's is unknown.

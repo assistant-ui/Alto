@@ -3,9 +3,9 @@
 // agent-start.ts found the session among those the file started. The cloud looks at the file, the person's access to it
 // and the session again on every read, and before the command is signed (routes.ts /trace).
 import type { AgentMessage } from "../../../../../packages/sdk/src/page/agents";
-import type { AgentsWatch } from "./agent-start";
+import { personIn, type AgentsWatch } from "./agent-start";
 import type { Step } from "@assistant-ui/trajectory";
-import { accountNow, signOutUnderWay } from "../../account/session";
+import { accountNow } from "../../account/session";
 import { CloudError } from "../../platform/cloud/request";
 import { grantsOf } from "../../runtime/permissions/permissions";
 import { CallError, command } from "../assistant/host-calls";
@@ -40,8 +40,7 @@ export async function conversationCall({ app, lw, user, id }: { app: string; lw:
   const read = async (after: number) => {
     const page = await readTrace(id, after, { app, lw, as: user });
     const { agents } = await grantsOf(app);
-    const now = accountNow();
-    if (now.status !== "signed-in" || now.user.id !== user || signOutUnderWay()) throw new CloudError("signed-out", "Sign in to Alto again.");
+    personIn(accountNow(), user);
     if (frame.signal.aborted || agents !== "granted") throw new CloudError("denied", "This app isn't allowed to use your agent sessions.");
     return page;
   };
