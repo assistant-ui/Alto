@@ -175,6 +175,7 @@ export function ChannelList({ categories, inCategory, open, unread, mentions, is
           </span>
           {c.name}
           {c.forum && <small>forum</small>}
+          {unread(c) && <span className="sr-only">, unread</span>}
         </span>
       </SidebarItem>
     </div>

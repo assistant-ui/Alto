@@ -143,6 +143,7 @@ export function Bar({ channel, pins, pinned, threads, unreadThread, onThread, in
                     <button key={t.id} type="button" data-unread={unreadThread(t) || undefined} onClick={() => (close(), onThread(t.id))}>
                       <span>
                         <b>{t.title}</b>
+                        {unreadThread(t) && <span className="sr-only">, new replies</span>}
                       </span>
                       <span>{`${replies(t.count)} · ${ago(t.last?.at ?? t.at)}`}</span>
                     </button>

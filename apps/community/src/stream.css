@@ -475,6 +475,7 @@
   margin: 4px 8px 8px;
 }
 .pinned > button {
+  position: relative;
   display: grid;
   gap: 2px;
   padding: 6px 8px;

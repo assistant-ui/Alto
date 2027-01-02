@@ -118,6 +118,7 @@ export function MessageRow({ m, run, apart, name, image, me, canWrite, canReply,
         {thread && (
           <LearnMore className="thread-link" data-unread={threadUnread || undefined} onClick={onThread}>
             {thread.last && thread.count ? `${replies(thread.count)}, last ${ago(thread.last.at)}` : thread.title}
+            {threadUnread && <span className="sr-only">, new replies</span>}
           </LearnMore>
         )}
         {children}

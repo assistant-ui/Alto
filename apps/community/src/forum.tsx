@@ -71,6 +71,7 @@ export function ForumView({ channel, posts, open, read, marks, me, unread, nameO
                     <span className="post-title">
                       {t.locked && <Icon name={SquareLock01Icon} size={14} />}
                       <span>{t.title}</span>
+                      {(unread(t) || isNew(t)) && <span className="sr-only">, unread</span>}
                     </span>
                     <TagList thread={t} tags={channel.tags} />
                     <span className="post-about">{`${nameOf(t.by)} · ${replies(t.count)} · ${ago(at(t))}`}</span>
