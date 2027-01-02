@@ -536,14 +536,16 @@ function phonesAndAmounts(text: string) {
 
 // A fraction on each side makes the comma a separator in “1/2,3/4”. In “1/2,000” it can still group digits.
 const listFraction = String.raw`(?:\d+[/\u2044]\d+|\d*[${fractions}])`;
+const commaGroups = String.raw`\d{1,3}(?:,\d{3})+`;
 // A decimal point on each side rules out “1.234,56” and “1,234.56”. Don't take part of a dotted version or address.
-const listDecimal = String.raw`(?:\d{1,3}(?:,\d{3})+|\d*)\.\d+`;
+const listDecimal = String.raw`(?:${commaGroups}|\d*)\.\d+`;
+const listPriceDigits = String.raw`(?:${priceDigits}|${commaGroups}(?=\.))`;
 const listComma = new RegExp(
   String.raw`(?<=(?<!\d[.:/]?)(?:${listDate}|${timeRange})),` +
     String.raw`|,(?=(?:${listDate}|${listTime})(?![.:/]?\d))` +
     String.raw`|(?<=(?<!${wordChar}|\d[.:/\u2044])${listDecimal}),(?=${listDecimal}(?![.:/\u2044]?\d))` +
     // In “€1 234,56,2 500 €” the first price already has cents and the second has its own currency.
-    String.raw`|(?<=${currencyPrefix}${priceDigits}[.,]\d{1,2}),(?=${priceDigits}${priceEnd})` +
+    String.raw`|(?<=${currencyPrefix}${listPriceDigits}[.,]\d{1,2}),(?=${listPriceDigits}${priceEnd})` +
     String.raw`|(?<=(?<!\d[.:/\u2044]?)${listFraction}),(?=${listFraction}(?![.:/\u2044]?\d)|${mixedDigits})`,
   "u",
 );
