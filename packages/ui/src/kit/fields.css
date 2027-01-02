@@ -11,8 +11,9 @@
   background: var(--surface);
   box-shadow: inset 0 0 0 1px var(--line-2);
 }
+/* Over its own ground: in dark --hover is a veil, and by itself the same gray as a field. */
 button.field:is(:hover, :focus-visible, [data-open]) {
-  background: var(--hover);
+  background: linear-gradient(var(--hover), var(--hover)) var(--surface);
 }
 .field > input,
 .field-slot > input {

@@ -123,6 +123,9 @@
   background: var(--surface);
   color: var(--ink);
 }
+.is-cover > .panel-actions > .ib:is(:hover, :focus-visible, [data-open]) {
+  box-shadow: inset 0 0 0 100vmax var(--press);
+}
 /* Another one is selected: it fades in where the last one was. */
 .panel-cover,
 .is-cover > .panel-title,
