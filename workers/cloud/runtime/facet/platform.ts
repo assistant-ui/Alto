@@ -1,5 +1,10 @@
 /** Maximum time an unanswered call or work given to ctx.waitUntil keeps an app in memory. */
 export const WORK_MS = 30 * 60_000;
+/**
+ * On a CLI's WebSocket dial, from the supervisor: its sign-in's tag in this file (AppRunner #loginTag). Read and taken off
+ * here, before the app gets the request.
+ */
+export const LOGIN_HEADER = "x-alto-login";
 
 export const PLATFORM = String.raw`
 /**
@@ -193,6 +198,7 @@ const ROOM_MS = 8_000;
 const UNUSED_MS = 10 * 60_000;
 /** The same while work given to ctx.waitUntil isn't done, or an answer may still be on its way: counted from the last use, so an app can't keep itself in memory by giving more. */
 const WORK_MS = ${WORK_MS};
+const LOGIN_HEADER = "${LOGIN_HEADER}";
 /** An answer that is sent for as long as its reader takes: only the end of its stream says when, and nobody here sees that. */
 const mayLast = (answer) => {
   if (!(answer instanceof Response) || !answer.body) return false;
@@ -248,7 +254,8 @@ function wrap(Base, name) {
       };
       state.sql = () => this.#sql();
       // Hibernatable WebSockets carry their person, in tags only the platform writes (an app's own appos.* tags are
-      // dropped), so __altoCloseUser and __altoCloseGrant find them and their events run as that person (#socket).
+      // dropped), so __altoCloseUser, __altoCloseGrant and __altoCloseLogin find them and their events run as that person
+      // (#socket).
       // workerd keeps them with the socket through hibernation: the platform's record of who opened it. A socket is
       // accepted only inside a call the platform made (a request, an RPC: not the constructor or what it started), and
       // only once its tags read back as written.
@@ -260,6 +267,7 @@ function wrap(Base, name) {
         if (draftFull()) throw new ERROR("alto: this draft has too many pages open.");
         const user = own(store, "user");
         const grant = own(store, "grant");
+        const login = own(store, "login");
         const all = [];
         if (IS_ARRAY(tags)) {
           for (let i = 0; i < tags.length; i++) {
@@ -281,6 +289,7 @@ function wrap(Base, name) {
           push(all, CALLER_TAG + JSON_STRINGIFY(who));
         }
         if (typeof grant === "string" && grant) push(all, "appos.grant:" + grant);
+        if (typeof login === "string" && login) push(all, "appos.login:" + login);
         if (handlers) push(all, HANDLED_TAG);
         const r = call("accept", ctx, "acceptWebSocket", [ws, all]);
         // The tags as workerd keeps them: a socket with a person and no tag of them would outlive their access.
@@ -500,6 +509,11 @@ function wrap(Base, name) {
       if (this.#unattached()) return UNATTACHED_ANSWER;
       return typeof grant === "string" && matches(GRANT_RE, grant) ? this.#close("grant", grant, "access revoked") : 0;
     }
+    /** A CLI signed out: the WebSockets it opened close (4403). Its person's others stay. */
+    __altoCloseLogin(login) {
+      if (this.#unattached()) return UNATTACHED_ANSWER;
+      return typeof login === "string" && login ? this.#close("login", login, "signed out") : 0;
+    }
     /**
      * Closes (4401) each WebSocket whose token has run out. Answers [when the next one's does, or null; when the next
      * hibernatable one's does, 0 when none with an end is open, null when some of either kind
@@ -717,7 +731,7 @@ function wrap(Base, name) {
         lateSocket();
       }
     }
-    /** What the platform tagged a hibernatable WebSocket with at accept: its person (CALLER_TAG) and their agent's grant. */
+    /** What a hibernatable WebSocket was tagged with at accept: its person (CALLER_TAG), and their agent's grant or CLI's sign-in. */
     #who(ws) {
       let tags = [];
       try {
@@ -725,14 +739,16 @@ function wrap(Base, name) {
       } catch {}
       let who;
       let grant;
+      let login;
       for (let i = 0; i < tags.length; i++) {
         if (starts(tags[i], CALLER_TAG)) {
           try {
             who = JSON_PARSE(after(tags[i], CALLER_TAG));
           } catch {}
         } else if (starts(tags[i], "appos.grant:")) grant = after(tags[i], "appos.grant:");
+        else if (starts(tags[i], "appos.login:")) login = after(tags[i], "appos.login:");
       }
-      return { who, grant };
+      return { who, grant, login };
     }
     #socket(name, ws, args) {
       // Closed here already (#close): what its other side still sends isn't heard (as inContext in alto-prims.js).
@@ -755,7 +771,7 @@ function wrap(Base, name) {
         args = name === "webSocketMessage" ? [args[1]] : name === "webSocketClose" ? [args[1], args[2]] : [1006, ""];
       }
       if (typeof fn !== "function") return undefined;
-      const { who, grant } = this.#who(ws);
+      const { who, grant, login } = this.#who(ws);
       // Its token has run out, and the supervisor's look that closes it hasn't come yet.
       const ends = own(who, "until");
       if (name === "webSocketMessage" && typeof ends === "number" && ends <= DATE_NOW()) return expire(ws);
@@ -767,6 +783,7 @@ function wrap(Base, name) {
               ...viaOf(who.via),
               ...agentOf(who.agent),
               ...(grant && matches(GRANT_RE, grant) ? { grant } : {}),
+              ...(login ? { login } : {}),
             }
           : { user: undefined, roles: [], socket: true };
       return this.#whenAttached(() => {
@@ -871,11 +888,15 @@ function wrap(Base, name) {
         const clean = new Request(request, { headers });
         return run({ user: undefined, roles: [], webhook: true }, () => app.onWebhook(clean));
       }
-      const stamp = stampOf(hs);
-      // The connections ticket is taken off the request handed to the app (env.alto.connections sends it).
-      if (header(request, "x-alto-ticket") !== null) {
+      let stamp = stampOf(hs);
+      // The platform's own handles are taken off the request handed to the app: the connections ticket (env.alto.connections
+      // sends it), and a CLI's sign-in, which only its WebSockets' tags need.
+      const login = header(request, LOGIN_HEADER);
+      if (stamp && login) stamp = { ...stamp, login };
+      if (login !== null || header(request, "x-alto-ticket") !== null) {
         const headers = new Headers(request.headers);
         headers.delete("x-alto-ticket");
+        headers.delete(LOGIN_HEADER);
         request = new Request(request, { headers });
       }
       // The file's MCP server (alto.mcp): the platform's /mcp reaches onMcp(request), never

@@ -314,9 +314,9 @@ function makeAlto(state) {
     caller() {
       const c = current();
       if (!c || !c.user) return c;
-      // The grant and the connections ticket are the platform's own handles, not the app's to know; the page's origin
-      // is env.alto.origins's.
-      const { grant: _g, ticket: _t, origin: _o, ...rest } = c;
+      // The grant, a CLI's sign-in and the connections ticket are the platform's own handles, which an app has no use for;
+      // the page's origin is env.alto.origins's.
+      const { grant: _g, login: _l, ticket: _t, origin: _o, ...rest } = c;
       return Object.freeze({ ...rest, role: c.roles?.[0] });
     },
     /**

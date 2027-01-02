@@ -25,7 +25,7 @@ import { CLOUD_BACKEND, COMPATIBILITY_DATE, COMPATIBILITY_FLAGS, FACET_ATTACHER,
 import { NotReached, SCHEDULE_LIMITS, Schedules } from "../schedules/schedules";
 import { GUEST, GUEST_COST, GUEST_NO_MS, GUEST_SLICE_MS, askAgainAt, isGuest, nextDay } from "../../files/guests/guest-id";
 import { refusedNoticeKey, storageNoticeKey } from "../../files/storage/storage-warning";
-import { WORK_MS } from "../facet/platform";
+import { LOGIN_HEADER, WORK_MS } from "../facet/platform";
 import { overlap } from "../overlap";
 import { hookDigest } from "../hook-queue";
 import { HOOK_KEY } from "../../names";
@@ -913,12 +913,15 @@ export class AppRunner extends DurableObject<Env> {
     // A CLI's or an agent's token: the app may tell it from the person's page.
     if (via) headers.set("x-alto-via", via);
     else headers.delete("x-alto-via");
-    // An agent's grant: its WebSockets are tagged with it, so revoking it closes them (__altoCloseGrant). Apps read an
-    // agent from it (env.alto.caller().grant), so a person's own CLI never has one.
+    // An agent's grant: its WebSockets are tagged with it, so revoking it closes them (__altoCloseGrant). An app may read
+    // this header and take its caller for an agent, so a person's own CLI never has one.
     if (agent) headers.set("x-alto-grant", agent.id);
     else headers.delete("x-alto-grant");
-    // What the streams this opens are listed under (#track): that grant, or a CLI's sign-in.
-    const under = agent?.id ?? (call.login && (await loginTag(call.login)));
+    // A CLI's sign-in, on its WebSocket dials alone: the facet tags the socket with it, so signing out closes it
+    // (__altoCloseLogin), and takes the header off before the app gets the request.
+    const login = agent || !call.login ? undefined : await this.#loginTag(call.login);
+    if (login && request.headers.get("upgrade") !== null) headers.set(LOGIN_HEADER, login);
+    else headers.delete(LOGIN_HEADER);
     // The app's own call from its page (Call.direct): AppEntry let it in only from the origin its token was handed to,
     // so env.alto.origins admits that page for this request, as it does the shell's.
     const page = call.direct ? request.headers.get("origin") : null;
@@ -1000,7 +1003,7 @@ export class AppRunner extends DurableObject<Env> {
     // An agent's event stream ends when its token does. All it has open ends when the grant is revoked (#agentGone) or
     // the person's access changes (#closeConnections), and a CLI's when it signs out (platformLoginEnded).
     if (isGuest(user) && isLongLived(res)) this.#guestUsed(meta, false);
-    const out = this.#track(under ? [user, `grant:${under}`] : [user], res, access, agent && call.agent ? call.agent.exp * 1000 : undefined);
+    const out = this.#track(agent ? [user, `grant:${agent.id}`] : login ? [user, `login:${login}`] : [user], res, access, agent && call.agent ? call.agent.exp * 1000 : undefined);
     return call.login && isLongLived(out) ? this.#loginOpened(out, user, call.login, res.status === 101 ? exp : undefined) : out;
   }
 
@@ -1024,13 +1027,21 @@ export class AppRunner extends DurableObject<Env> {
   }
 
   /**
+   * What a CLI's device login is called in this file (its streams' list, LOGIN_HEADER, its sockets' tag). The app can read
+   * its sockets' tags, so it is another in each file: no two apps learn from it that somebody is the same.
+   */
+  async #loginTag(login: string): Promise<string> {
+    return (await sha256B64(`${login} ${this.ctx.id}`)).slice(0, 16);
+  }
+
+  /**
    * A CLI signed out (DbatStore endLogin): its event streams here end, and with `sockets` its WebSockets (4403). Without,
    * the app isn't asked, as that would start one that sleeps. Throws when the app couldn't be asked, so it is told again.
    */
   async platformLoginEnded(login: string, sockets: boolean): Promise<void> {
-    const tag = await loginTag(login);
-    for (const cut of [...(this.#streams.get(`grant:${tag}`) ?? [])]) cut();
-    if (sockets && this.#deliverable()) await this.#withFacet((facet) => facet.__altoCloseGrant(tag));
+    const tag = await this.#loginTag(login);
+    for (const cut of [...(this.#streams.get(`login:${tag}`) ?? [])]) cut();
+    if (sockets && this.#deliverable()) await this.#withFacet((facet) => facet.__altoCloseLogin(tag));
   }
 
   #streamIn(request: Request, limit: number): Promise<ReturnType<typeof cappedStream> | null | "over"> {
@@ -5855,9 +5866,6 @@ export interface TurnEndedEvent extends SessionEndedEvent {
 export type SessionEvent = { kind: "turn" | "ended"; user?: string; tries?: number; after?: number; since?: number; turn?: string; status?: string } & SessionEndedEvent;
 /** The same one, told again: a session ends once, and a turn has its own id. */
 const sameEvent = (a: SessionEvent, b: SessionEvent) => a.kind === b.kind && a.session === b.session && a.turn === b.turn;
-
-/** What a CLI's device login is called where an agent's grant is (x-alto-grant): as long as one, and no name of accounts'. */
-const loginTag = async (login: string) => (await sha256B64(login)).slice(0, 16);
 
 /** What `work` answers, or a refusal once `ms` passed. */
 function within<T>(ms: number, work: Promise<T>): Promise<T> {
