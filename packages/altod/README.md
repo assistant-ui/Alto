@@ -26,7 +26,8 @@ altod start                    # http://localhost:8787
 
 **Alto's pages need altod 0.0.11 or later from its next releases on.** They reach a file over a WebSocket alone, which
 earlier versions refuse. Files on an older altod then stay as they are, but don't open until you update it: run
-`npm install -g @alto-os/altod` and start altod again. From 0.0.12 on, a file with a large state also opens on a slow line.
+`npm install -g @alto-os/altod` and start altod again. A file with a large state opens on a slow line from 0.0.12 on, in
+an app whose pages use `statewire` 0.39.4 or later. With an older one, its pages can give up after 30 seconds.
 
 **From an Alto checkout**, use pnpm 11 (`npm install -g pnpm@11`). Run these commands from the checkout root.
 
