@@ -633,6 +633,8 @@ async function startAltod(options: StartOptions, startup: AsyncDisposableStack) 
     }
     return upgradeResponse({
       protocol,
+      // A file's whole state is one message, mostly JSON, and the line to somebody's own computer may be slow.
+      compress: true,
       handler(ws) {
         const socket: PageSocket = {
           send: (data) => ws.send(data),
