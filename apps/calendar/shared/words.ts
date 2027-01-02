@@ -8,15 +8,21 @@ export type SavedNotes = string & { readonly [kind]: "saved" };
 /** The same notes as words for a person (wordsOf): no formatting, so there is no way back from them. Only ever shown. */
 export type ShownNotes = string & { readonly [kind]: "shown" };
 
+const ATTRIBUTE = /\s+([\w:-]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'<>]+)))?/g;
 /** The tags read as HTML. Anything else in angle brackets, such as <name@example.com>, is text. */
-const TAG = /<(\/?)(a|b|big|blockquote|body|br|center|code|del|div|em|font|h[1-6]|hr|html|html-blob|i|img|ins|li|ol|p|pre|s|small|span|strike|strong|sub|sup|table|tbody|td|tfoot|th|thead|tr|u|ul)((?:\s+[\w:-]+(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'<>]+))?)*)\s*\/?>/gi;
-const HREF = /\shref\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"']+))/i;
+const TAG = new RegExp(String.raw`<(/?)(a|b|big|blockquote|body|br|center|code|del|div|em|font|h[1-6]|hr|html|html-blob|i|img|ins|li|ol|p|pre|s|small|span|strike|strong|sub|sup|table|tbody|td|tfoot|th|thead|tr|u|ul)((?:${ATTRIBUTE.source})*)\s*/?>`, "gi");
 /** Those that start on a line of their own, and what follows them does too. */
 const LINES = /^(blockquote|center|div|h[1-6]|hr|li|ol|p|pre|table|tr|ul)$/;
 /** Those that end a list item, one with no words too. */
 const LIST = /^(li|ol|ul)$/;
 /** An address as a link's words may give it. */
 const bare = (link: string) => link.trim().replace(/^(https?:\/\/|mailto:|tel:)|\/$/gi, "");
+
+function hrefOf(attributes: string) {
+  for (const [, name, double, single, unquoted] of attributes.matchAll(ATTRIBUTE)) {
+    if (name!.toLowerCase() === "href") return named(double ?? single ?? unquoted ?? "").trim();
+  }
+}
 
 export function wordsOf(description: SavedNotes): ShownNotes {
   let out = "";
@@ -48,8 +54,8 @@ export function wordsOf(description: SavedNotes): ShownNotes {
     } else if ((name === "td" || name === "th") && end) out += " ";
     else if (name === "a") {
       if (link && bare(out.slice(link.from)) !== bare(link.href)) out += out.slice(link.from).trim() ? ` (${link.href})` : link.href;
-      const href = HREF.exec(attributes!);
-      link = end || !href ? undefined : { href: named(href[1] ?? href[2] ?? href[3]!), from: out.length };
+      const href = !end && hrefOf(attributes!);
+      link = href ? { href, from: out.length } : undefined;
     }
   }
   add(description.slice(at));
