@@ -199,6 +199,7 @@ and phone numbers (`+44 20 7946‐0958`).
 It keeps a timestamp such as `2026‑12‑20T14:35:20Z`
 or `2026-12-20T14:35:20.123+05:30` as one item, exactly as written. A currency symbol before
 or after the amount keeps groups of three digits together, as in `€1 234,56` or `1 234,56 €`.
+A price keeps its currency symbol (`€`, `$`, `£`, `₹`) and leaves out currency codes such as `EUR` and `USD`.
 Thin spaces stay as written, including next to the currency symbol, as in `€ 1 234,56` or `2 500 €`.
 In `€1 234,56,2 500 €`, only the second comma separates the two prices.
 In `800‐1 500 €` and `1 200‑1 500 €`, both amounts and the currency symbol form one item.

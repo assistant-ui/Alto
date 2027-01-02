@@ -415,6 +415,7 @@ const centsAndDash = String.raw`(?:[.,]\d{1,2})?${rangeSeparator}`;
 const longerStart = String.raw`(?:\d{2}${centsAndDash}(?!\d{2})|\d{3}${centsAndDash}(?!\d{3})|\d{4,}${centsAndDash})`;
 const range = String.raw`${numberStart}(?:${groups}(?:[.,]\d+)?${rangeSeparator}(?:${groups}|\.?\d+)|${longerStart}${groups})`;
 const priceEnd = String.raw`(?:[.,]\d+)?${numberSuffix}${currencySuffix}`;
+const priceAfterComma = new RegExp(String.raw`^,\d+${priceEnd}`, "u");
 // In “€100 200€” the last group has its own currency. In “€1 200 € 3 400” the next symbol starts a price.
 const prefixed = String.raw`${currencyPrefix}(?:${range}|${grouped}(?!${priceEnd}(?!${space}\d))|${firstDigits})${numberEnd}`;
 // A sign doesn't follow a word, nor a hyphen a Japanese, Chinese or Korean letter, which it can join to a number (“コロナ-19”). A plus is none either after another plus or a bracket (“C++11”), or where it adds (notAdding).
@@ -497,6 +498,8 @@ function phonesAndAmounts(text: string) {
       const before = value.slice(0, last.index);
       const digits = before.replace(/\D/g, "").length;
       const fits = digits > 6 && wholePhone.test(before);
+      // In “+34 612 345 678,42 €” the phone still needs its final triplet before the price.
+      if (fits && digits < 10 && endsInThrees.test(value) && priceAfterComma.test(text.slice(at + value.length))) break;
       // Its last group is an amount: “+1 234 567 €” is one as a whole, “030 123 4567 €” stays a phone number.
       if (amountAhead.test(text.slice(at + last.index))) value = fits ? before : value[0] === "+" ? "" : value;
       else if (fits) {
@@ -506,8 +509,7 @@ function phonesAndAmounts(text: string) {
         if (/^[.:]\d/.test(after) || dayAhead) value = before;
         else if (/^,\d/.test(after) && /^(?:0|[1-9]\d{0,2})$/.test(last[0].replace(/\D/g, ""))) {
           // Keep the first two pairs together (“+380 44 123 45 67,42”). After ten digits ending in pairs,
-          // a space can start an amount (“… 56 78 12,50”). In “+34 612 345 678,42” the phone still needs
-          // its last three digits, unless a currency or percent sign makes the amount clear (“678,5 €”).
+          // a space can start an amount (“… 56 78 12,50”).
           const decimalComma = endsInPairs.test(value)
             ? digits >= 10 && endsInPairs.test(before) && startsWithSpace.test(last[0])
             : digits >= 10 || !endsInThrees.test(value) || amountAhead.test(after.slice(1));
