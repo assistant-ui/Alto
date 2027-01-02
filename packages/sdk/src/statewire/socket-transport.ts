@@ -1,6 +1,6 @@
-// cloudTransport over a WebSocket alone: Statewire's own StatewireWebsocket, with Alto's way to open a socket. For the apps in
-// SOCKETS_ONLY (apps/static-app.vite.ts); once that has them all, this is cloudTransport, and cloud-transport.ts and
-// statewire-socket.ts go.
+// cloudTransport over a WebSocket alone: Statewire's own StatewireWebsocket, with Alto's way to open a socket. Our own apps all
+// have it (SOCKETS_ONLY, apps/static-app.vite.ts). The SDK on npm still has the one that also goes over HTTP
+// (cloud-transport.ts, statewire-socket.ts); alto-socket.ts takes the dial's first frame from the latter, too.
 import { type Statewire, StatewireWebsocket } from "statewire";
 import { type LiveWorker } from "../page/live-workers.ts";
 import { fromShell } from "../page/shell-ask.ts";

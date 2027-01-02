@@ -11,7 +11,7 @@ const here = (path: string) => fileURLToPath(new URL(path, import.meta.url));
 export default defineConfig({
   logLevel: "warn",
   publicDir: false,
-  // For our own apps alone, one by one (apps/static-app.vite.ts SOCKETS_ONLY).
+  // For our own apps alone (apps/static-app.vite.ts SOCKETS_ONLY).
   define: { __ALTO_SOCKETS_ONLY__: "false" },
   build: {
     outDir: here("./dist"),
