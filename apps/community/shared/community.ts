@@ -187,8 +187,11 @@ export const plain = (text: string) => {
   return bare.replace(/`+/g, "").replace(/\s+/g, " ").trim();
 };
 
-/** Strip Markdown before truncating so closing marks beyond the limit still count. */
-export const quoteText = (text: string) => [...plain(text)].slice(0, QUOTE_CHARS).join("").trimEnd();
+/** Bound Markdown work per reply while allowing closing marks past the visible quote. */
+export const quoteText = (text: string) => {
+  const start = [...text].slice(0, 512).join("");
+  return [...plain(start)].slice(0, QUOTE_CHARS).join("").trimEnd();
+};
 
 /** A plain-text message on one line, for a reply and the pinned list: its words, or that it is only files. */
 export const quoted = (q: Pick<Quote, "text" | "files" | "deleted">) => (q.deleted ? "Message deleted" : q.text || (q.files === 1 ? "1 file" : q.files ? `${q.files} files` : ""));
