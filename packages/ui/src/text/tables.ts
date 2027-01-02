@@ -161,8 +161,9 @@ function laid(was: Table, mine: Table, now: Table): { table: Table; apart: Table
 /**
  * How much two lines say the same, by their numbers in `a` and `b`. What no other line says tells most: all of the line, a
  * cell with words, the first a little more (a name, a heading), or half as much a number. Over 1, it is that line wherever
- * it stands. What others say too tells little, and an empty cell less. -1 for two that are two different ones. Each cell is
- * looked up once, as every line is compared with every other.
+ * it stands. What others say too (a yes, a date, an empty cell) only decides between lines that are alike otherwise: under
+ * 0.1 together, however many cells there are. -1 for two that are two different ones. Each cell is looked up once, as
+ * every line is compared with every other.
  */
 function alikeIn(a: string[][], b: string[][]): (i: number, j: number) => number {
   const known = new Map([["", 0]]);
@@ -179,12 +180,12 @@ function alikeIn(a: string[][], b: string[][]): (i: number, j: number) => number
   return (i, j) => {
     const [x, y] = [an[i]!, bn[j]!];
     for (const n of y) left[n]!++;
-    let [words, empty, near] = [0, 0, false];
+    let [words, shared, empty, near] = [0, 0, 0, false];
     for (const [c, n] of x.entries()) {
       if (left[n]! <= 0) continue;
       left[n]!--;
       if (!n) empty++;
-      else if (many[0][n]! > 1 || many[1][n]! > 1) words += 0.15;
+      else if (many[0][n]! > 1 || many[1][n]! > 1) shared++;
       else words += c === a[i]!.length ? c + 1 : c === names[i] ? 1.1 : /\p{L}/u.test(a[i]![c]!) ? 1 : 0.5;
     }
     for (const n of y) left[n] = 0;
@@ -196,8 +197,9 @@ function alikeIn(a: string[][], b: string[][]): (i: number, j: number) => number
       const [short, long] = one.length < other.length ? [one, other] : [other, one];
       near = long.startsWith(short) || long.endsWith(short);
     }
-    if (!words && !near && a[i]!.some(Boolean) && b[j]!.some(Boolean)) return -1;
-    return words + (near ? 0.1 : 0) + empty / 100;
+    if (!words && !shared && !near && a[i]!.some(Boolean) && b[j]!.some(Boolean)) return -1;
+    const tie = shared * 0.15 + (near ? 0.1 : 0) + empty / 100;
+    return words + tie / (1 + tie) / 10;
   };
 }
 /** Which line of `before` each of `after` is, by what they say: -1 for one that is new. */

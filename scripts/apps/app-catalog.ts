@@ -26,7 +26,8 @@ export const didFolders = (publicDir: string) => readdirSync(join(publicDir, "ap
 /**
  * Throws when public/apps/catalog.json disagrees with what it lists: an app in apps/ under another DID or feed than its
  * manifest's, an app this dashboard is the DID host of (on either host) without its DID document beside the catalog or at another feed,
- * an app of ours missing from own-apps.json (or one there that is gone),
+ * an app of ours missing from own-apps.json (or one there that is gone), one with a DID document here and no icon.svg, neither
+ * beside it nor in apps/<app>/public,
  * a guide (apps/examples/gallery/docs) named for an app the catalog doesn't list yet,
  * an app under a category Explore doesn't have, a listed app hosted elsewhere that isn't store-only (STORE_ONLY_DIRS), or a store-only folder the catalog doesn't list.
  */
