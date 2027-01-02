@@ -115,6 +115,8 @@ const changeRules = (blueprint: string, to: (list: Rule[], there: Rule[]) => Rul
 /** The field's constraint kept as it is now, in place of the one it was. */
 const keepRule = (blueprint: string, was: Rule | undefined, rule: Rule | undefined) =>
   changeRules(blueprint, (list) => [...list.filter((r) => r.key !== was?.key && r.key !== rule?.key), ...(rule && (rule.sent || (rule.text.trim() && rule.text !== rule.was)) ? [rule] : [])]);
+/** Those being written, not sent: what a field may offer. */
+const drafts = (blueprint: string) => rules(blueprint).filter((r) => !r.sent);
 /** The constraint shown as it was kept: until it's typed in here, it may be another window's. */
 let offered: Rule | undefined;
 /** `rule` with what you typed. One that went out, or may be another window's, goes on as a new one. */
@@ -125,11 +127,18 @@ const onWay = new Set<string>();
 /** How long one may be on its way from another window: after that the window may be gone, and nobody knows what became of it. */
 const ON_WAY_MS = 60_000;
 export const sending = (rule: Rule) => void onWay.add(rule.key);
-/** What became of one that went out: saved, or why not (`failed`). One cancelled meanwhile stays away. */
-export function sent(blueprint: string, { key }: Rule, failed?: string) {
+/**
+ * What became of one that went out: saved, or why not (`failed`). One cancelled meanwhile stays away. Where another window
+ * went on writing under its key, that is a draft of its own, and stays as it is. Answers the one that wasn't saved, for its field.
+ */
+export function sent(blueprint: string, rule: Rule, failed?: string): Rule | undefined {
+  const { key } = rule;
   onWay.delete(key);
-  changeRules(blueprint, (list) => list.flatMap((r) => (r.key !== key ? [r] : failed === undefined ? [] : [{ ...r, failed }])));
+  const taken = rules(blueprint).some((r) => r.key === key && r.sent !== rule.sent);
+  const now = failed === undefined ? undefined : { ...rule, failed, ...(taken && { key: crypto.randomUUID() }) };
+  changeRules(blueprint, (list) => list.flatMap((r) => (r.key !== key ? [r] : [...(r.sent === rule.sent ? [] : [r]), ...(now ? [now] : [])])));
   redraw();
+  return now;
 }
 /** What it asked for is there: it was saved, whatever became of the answer. */
 const landed = ({ constraints }: BlueprintShown["page"], r: Rule) => {
@@ -185,7 +194,7 @@ export function withKept(s: Shown): Shown {
   if (rules(page.id).some((r) => landed(page, r))) changeRules(page.id, (list) => list.filter((r) => onWay.has(r.key) || !landed(page, r)));
   if (s.asking || s.rule) return s;
   if (!s.front) {
-    offered = isOwner() && !s.page.removed ? rules(page.id).find((r) => !r.sent) : undefined;
+    offered = isOwner() && !s.page.removed ? drafts(page.id)[0] : undefined;
     return offered ? { ...s, rule: offered } : s;
   }
   if (s.front.look) return s;
@@ -220,7 +229,7 @@ const holding = (s: Shown) => s.name === "problem" || (s.name === "blueprint" &&
 export function refresh() {
   behind = true;
   // Added or cancelled in the window that wrote it: it isn't offered here any more.
-  if (shown?.name === "blueprint" && shown.rule && shown.rule === offered && !shown.busy && !rules(shown.page.id).some((r) => r.key === offered!.key)) return setShown({ ...shown, rule: undefined });
+  if (shown?.name === "blueprint" && shown.rule && shown.rule === offered && !shown.busy && !drafts(shown.page.id).some((r) => r.key === offered!.key)) return setShown({ ...shown, rule: undefined });
   void catchUp();
 }
 async function catchUp() {

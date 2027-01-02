@@ -287,7 +287,7 @@ export class Proposals {
     const text = remove ? "" : ruleOf(o.text);
     if (existing && text === existing.text) refuse(400, "no-change", "That is the constraint as it is.");
     const attempt = o.owner && target === undefined && typeof o.attempt === "string" && o.attempt ? o.attempt.slice(0, 64) : undefined;
-    const added = attempt && this.#store.attempted(blueprint, attempt);
+    const added = attempt && this.#store.attempted(blueprint, attempt, text);
     if (added) return { constraint: added };
     if (target === undefined && this.#store.constraints(blueprint).length >= MAX_CONSTRAINTS) refuse(507, "full", `A blueprint has at most ${MAX_CONSTRAINTS} constraints.`);
     if (o.owner) {

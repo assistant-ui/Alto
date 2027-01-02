@@ -328,9 +328,9 @@ export class Store {
     return version;
   }
 
-  /** The constraint an attempt to add one made, if it is still there. */
-  attempted(blueprint: string, attempt: string): Constraint | undefined {
-    const [r] = this.#sql(`SELECT * FROM constraints WHERE blueprint = ? AND attempt = ?`, blueprint, attempt);
+  /** The constraint an attempt to add these words made, if it is still there with them: other words are a constraint of their own. */
+  attempted(blueprint: string, attempt: string, text: string): Constraint | undefined {
+    const [r] = this.#sql(`SELECT * FROM constraints WHERE blueprint = ? AND attempt = ? AND text = ?`, blueprint, attempt, text);
     return r && constraintOf(r);
   }
 
