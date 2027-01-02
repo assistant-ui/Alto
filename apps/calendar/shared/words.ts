@@ -25,11 +25,17 @@ function attribute(attributes: string, key: string) {
   return "";
 }
 
+function listNumber(attributes: string, key: "start" | "value") {
+  const value = attribute(attributes, key);
+  const n = Number(value);
+  return /^[+-]?\d+$/.test(value) && Number.isSafeInteger(n) ? n : undefined;
+}
+
 export function wordsOf(description: SavedNotes): ShownNotes {
   let out = "";
   let at = 0;
   let link: { href: string; from: number } | undefined;
-  /** The lists it is in: the number of an ordered one's last item, and undefined for another. */
+  /** The lists it is in: the number of an ordered one's next item, and undefined for another. */
   const lists: (number | undefined)[] = [];
   /** How long `out` was at a list item's marker: until more is said, the item's words come on its line. */
   let marker: number | undefined;
@@ -46,11 +52,15 @@ export function wordsOf(description: SavedNotes): ShownNotes {
     else if (LINES.test(name) && out && !out.endsWith("\n") && (out.length !== marker || (end && LIST.test(name)))) out += "\n";
     if (name === "ol" || name === "ul") {
       if (end) lists.pop();
-      else lists.push(name === "ol" ? 0 : undefined);
+      else lists.push(name === "ol" ? (listNumber(attributes!, "start") ?? 1) : undefined);
     } else if (name === "li" && !end) {
-      const n = lists.at(-1);
-      if (n !== undefined) lists[lists.length - 1] = n + 1;
-      out += n === undefined ? "- " : `${n + 1}. `;
+      const next = lists.at(-1);
+      if (next === undefined) out += "- ";
+      else {
+        const n = listNumber(attributes!, "value") ?? next;
+        lists[lists.length - 1] = n + 1;
+        out += `${n}. `;
+      }
       marker = out.length;
     } else if ((name === "td" || name === "th") && end) out += " ";
     else if (name === "img" && !end) out += attribute(attributes!, "alt");
