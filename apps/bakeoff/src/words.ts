@@ -36,17 +36,22 @@ export function baseOfText(text: string): RunBase | undefined {
   return { url: address.replace(/\/+$/, "") };
 }
 
+function treeLink(url: string, ref: string, path?: string): string {
+  const folder = path ? `/${path.split("/").map(encodeURIComponent).join("/")}` : "";
+  return `${url.replace(/\.git$/, "")}/tree/${ref}${folder}`;
+}
+
 /** A base as the Start from box writes it (baseOfText reads it back; a ref or folder outside GitHub it leaves out). */
 export function baseText(base: RunBase): string {
   if ("run" in base) return `run ${base.run}`;
   const github = /^https:\/\/github\.com\/[^/]+\/[^/]+?(?:\.git)?$/.test(base.url);
-  return github && (base.ref || base.path) ? `${base.url.replace(/\.git$/, "")}/tree/${base.ref ?? "HEAD"}${base.path ? `/${base.path}` : ""}` : base.url;
+  return github && (base.ref || base.path) ? treeLink(base.url, base.ref ?? "HEAD", base.path) : base.url;
 }
 
 /** Where a repository base can be seen: on GitHub, its folder at the commit fetched; elsewhere, its address. */
 export function baseLink(base: Extract<RunBase, { url: string }>): string {
   const at = base.commit ?? base.ref;
-  return /^https:\/\/github\.com\//.test(base.url) && at ? `${base.url.replace(/\.git$/, "")}/tree/${at}${base.path ? `/${base.path}` : ""}` : base.url;
+  return /^https:\/\/github\.com\//.test(base.url) && at ? treeLink(base.url, at, base.path) : base.url;
 }
 
 /** A repository base in short: its host and path, its ref, its folder. */
