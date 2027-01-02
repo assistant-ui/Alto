@@ -22,6 +22,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useSyncExternalStore } fro
 import { createRoot } from "react-dom/client";
 import { titleOf } from "../shared/title";
 import {
+  editorFocus,
   editorRef,
   getText,
   getView,
@@ -141,6 +142,7 @@ function Markdown() {
           (editing ? (
             <textarea
               ref={editorRef}
+              {...editorFocus}
               onCompositionStart={() => setComposing(true)}
               onCompositionEnd={() => setComposing(false)}
               className="editor"

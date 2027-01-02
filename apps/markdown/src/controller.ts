@@ -9,6 +9,7 @@ import { newFile } from "alto-ui/new-file";
 import { onPageAway, onSaveKey, onSignedIn, settled } from "alto-ui/on-page-away";
 import { BOX, ownUndo } from "alto-ui/own-undo";
 import { kept } from "alto-ui/rebase";
+import { textareaFocus } from "alto-ui/textarea-focus";
 import { currentFile } from "../../shared/open-file";
 import { titleOf } from "../shared/title";
 import { createHostDoc, lineEnds } from "./host-doc";
@@ -55,6 +56,8 @@ let writable = true;
 let moveAgain: (() => void) | undefined;
 /** The text box, while editing. */
 let editor: HTMLTextAreaElement | null = null;
+const placeInEditor = textareaFocus(() => editor);
+export const editorFocus = { ...placeInEditor.handlers, onKeyDown: placeInEditor.restore };
 let ready: Promise<void> = Promise.resolve();
 
 /** True when Alto didn't say which file this is: the page opens none (and writes none) until it asks again. */
@@ -97,6 +100,7 @@ function showInEditor(el: HTMLTextAreaElement) {
   behind = undefined;
   const was = (boxed = el.value);
   if (was === text) return;
+  placeInEditor.restore();
   const { selectionStart, selectionEnd } = el;
   const range: [number, number] | undefined =
     waited && selectionStart === selectionEnd ? [waited.move(selectionStart), waited.move(selectionStart)] : kept(was, text, selectionStart, selectionEnd);
@@ -106,6 +110,7 @@ function showInEditor(el: HTMLTextAreaElement) {
   undo?.heard();
   el.setSelectionRange(...(range ?? [selectionStart, selectionStart]));
   el.scrollTop = scrollTop;
+  placeInEditor.track();
   // The selected text changed under it: typing goes nowhere until the person picks again.
   if (!range && document.activeElement === el) el.blur();
   if (!range) say("Someone else changed the text you had selected. Select it again.", 6000);
@@ -215,6 +220,7 @@ function hearLast() {
 }
 
 export function typed(value: string) {
+  placeInEditor.track();
   boxed = value;
   if (behind) behind = typedWaiting({ ...behind, text }, value);
   text = behind?.text ?? value;
@@ -413,4 +419,6 @@ export const editorRef = (el: HTMLTextAreaElement | null) => {
   boxed = el.value;
   undo = ownUndo(el, { ...BOX, again: () => editor });
   el.focus();
+  placeInEditor.top = el.scrollTop;
+  placeInEditor.track();
 };

@@ -5,7 +5,8 @@ import { behind as sendBehind, onPageAway } from "alto-ui/on-page-away";
 import { atCaret, BOX, ownUndo } from "alto-ui/own-undo";
 import { kept, stretch } from "alto-ui/rebase";
 import { SentSaves } from "alto-ui/saves";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type FocusEvent, type UIEvent } from "react";
+import { textareaFocus } from "alto-ui/textarea-focus";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type FocusEvent } from "react";
 import { flushSync } from "react-dom";
 import { StatewireSendError } from "statewire";
 import type { Commands, State } from "../backend/src/host";
@@ -49,13 +50,7 @@ export function useDeckEditor({
   const [caret, setCaret] = useState(0);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const editor = useRef<HTMLTextAreaElement>(null);
-  const selection = useRef<[number, number]>([0, 0]);
-  /** An edit while away moved the saved selection and left the browser's at the end. */
-  const moved = useRef(false);
-  const pointer = useRef(false);
-  const restoring = useRef<number>(undefined);
-  /** Where the text box was scrolled to, before what the browser does as it gets the focus. */
-  const top = useRef(0);
+  const [place] = useState(() => textareaFocus(() => editor.current, { onCaret: setCaret, revealOnTab: true }));
   /** Someone else changed the selected text: until the person picks a place, the focus isn't put in the text box again. */
   const unpicked = useRef(false);
   /**
@@ -249,7 +244,7 @@ export function useDeckEditor({
     else if (value !== b.box) edit((behind.current = typedWaiting(b, value)).text);
     clearTimeout(timer.current);
     timer.current = setTimeout(save, SAVE_MS);
-    track();
+    place.track();
   }
 
   /** The change that waited for a composition to end, in the text box. */
@@ -265,19 +260,6 @@ export function useDeckEditor({
     // Not for a later change, where this one left the text as it was.
     moveCaret.current = undefined;
   };
-
-  function cancelRestore() {
-    if (restoring.current !== undefined) cancelAnimationFrame(restoring.current);
-    restoring.current = undefined;
-  }
-
-  function track() {
-    cancelRestore();
-    const t = editor.current;
-    if (!t) return;
-    selection.current = [t.selectionStart, t.selectionEnd];
-    setCaret(t.selectionStart);
-  }
 
   // Keep the deck without the last step of the composition, even if a save put that step in it.
   useLayoutEffect(() => {
@@ -305,7 +287,7 @@ export function useDeckEditor({
     const move = moveCaret.current;
     moveCaret.current = undefined;
     const t = editor.current;
-    const [start, end] = selection.current;
+    const [start, end] = place.range;
     if (was === boxText && !move) return;
     const range: [number, number] | undefined =
       move && start === end ? [move(start), move(end)] : kept(was, boxText, start, end);
@@ -336,27 +318,27 @@ export function useDeckEditor({
     // Not in the text box (the deck shows, or the focus is elsewhere): the remembered selection moves with its text,
     // for Edit to put back.
     if (!t || document.activeElement !== t) {
-      selection.current = [from, to];
+      place.range = [from, to];
       setCaret(from);
-      moved.current = true;
+      place.moved = true;
       return;
     }
     if (!move && !lostRange && t.selectionStart === start && t.selectionEnd === end) return;
     t.setSelectionRange(from, to);
     if (lostRange) t.blur();
     // The slide shown follows the caret.
-    track();
+    place.track();
   }, [boxText]);
 
   // The text box shows again: give the browser the selection before focus so it scrolls to the caret.
   useLayoutEffect(() => {
     const t = editor.current;
     if (!editing || !t) return;
-    moved.current = false;
-    t.setSelectionRange(...selection.current);
+    place.moved = false;
+    t.setSelectionRange(...place.range);
     if (!unpicked.current) t.focus();
-    top.current = t.scrollTop;
-    track();
+    place.top = t.scrollTop;
+    place.track();
   }, [editing]);
 
   function onFocus(e: FocusEvent<HTMLTextAreaElement>) {
@@ -365,27 +347,7 @@ export function useDeckEditor({
     if (!t) return;
     // The text box drawn after Done or Present has the steps of the one before it.
     undo.current = ownUndo(t, { ...BOX, again: () => editor.current });
-    const changed = moved.current;
-    moved.current = false;
-    const clicked = pointer.current;
-    pointer.current = false;
-    // A click picks its own place. Returning from another window can send focus without a previous control.
-    if (clicked || (!changed && !e.relatedTarget)) return;
-    const range = selection.current;
-    const before = top.current;
-    if (changed) t.setSelectionRange(...range);
-    // WebKit can put the caret at the start after focus. Leave any other new selection alone.
-    restoring.current = requestAnimationFrame(() => {
-      restoring.current = undefined;
-      if (editor.current !== t || document.activeElement !== t) return;
-      if (t.selectionEnd === 0) t.setSelectionRange(...range);
-      track();
-      if (t.selectionStart !== range[0] || t.selectionEnd !== range[1]) return;
-      t.scrollTop = before;
-      atCaret(t, t.selectionEnd, ({ offsetTop: y, offsetHeight: h }) => {
-        if (y < t.scrollTop || y + h > t.scrollTop + t.clientHeight) t.scrollTop = y - t.clientHeight / 2;
-      });
-    });
+    place.handlers.onFocus(e);
   }
 
   useEffect(() => onPageAway(flush, leave));
@@ -461,7 +423,7 @@ export function useDeckEditor({
   /** For when the text box shows again: the caret at this slide. */
   const pickSlide = (at: number) => {
     const offset = parts[at]?.from ?? 0;
-    selection.current = [offset, offset];
+    place.range = [offset, offset];
     unpicked.current = false;
   };
 
@@ -476,20 +438,8 @@ export function useDeckEditor({
     refusal,
     editor,
     onInput,
+    ...place.handlers,
     onFocus,
-    // A selection made just before blur may have no select event while the box still has focus.
-    onBlur: () => {
-      if (restoring.current === undefined || editor.current?.selectionEnd) track();
-      else cancelRestore();
-    },
-    onPointerDown: () => {
-      cancelRestore();
-      pointer.current = document.activeElement !== editor.current;
-    },
-    onPointerCancel: () => void (pointer.current = false),
-    onScroll: (e: UIEvent<HTMLTextAreaElement>) => void (top.current = e.currentTarget.scrollTop),
-    // Ignore the browser's selection while focus is elsewhere or it is still placing its caret.
-    onSelect: () => restoring.current === undefined && document.activeElement === editor.current && track(),
     onCompositionStart: () => (composing.current = true),
     onCompositionEnd: () => {
       composing.current = false;
