@@ -25,7 +25,7 @@ Run the build. Show me how to test it and what files changed.
 Leave installation, signing and publishing to me.
 ```
 
-If the agent can’t open links, give it the [local development guide](../06-developer-tools/02-local-development.md) as text. [The documentation index for agents](https://alto-os.com/llms.txt) lists the rest.
+If the agent can’t open links, give it the [local development guide](../06-developer-tools/02-local-development.md) as text. [The documentation index for agents](https://alto-os.com/llms.txt) lists the rest. An agent that takes MCP servers can search the docs itself. Add `https://alto-os.com/mcp` to it. It needs no sign-in.
 
 ## Try what it built
 

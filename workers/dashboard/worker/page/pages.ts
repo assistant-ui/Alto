@@ -146,6 +146,8 @@ export async function arrived(request: Request, env: Env, ctx: Ctx): Promise<Res
 /** What a page says of itself in its head, for a search engine and for the preview of a link: its own in place of the shell's. */
 const SAYS = /<meta (?:name="description"|property="og:(?:title|description|image|image:alt)")[^>]*>/g;
 const saysWhat = (tag: string) => /(?:name|property)="[^"]*"/.exec(tag)![0];
+/** What a page of the docs says besides, which the shell's has none of. */
+const ADDS = /<meta property="og:url"[^>]*>|<script type="application\/ld\+json">[^<]*<\/script>/g;
 /**
  * The shell's page at a text of ours (the docs, the privacy policy, the terms), with the text in it too, as the landing
  * page's own has it: whoever reads the page without running its scripts, as a search engine or a
@@ -168,6 +170,7 @@ async function withWords(shell: Response, request: Request, env: Env, at: string
     .replace(/<meta name="alto-doc-style" content="(\/assets\/[^"]+\.css)">/g, docs ? '<link rel="stylesheet" crossorigin href="$1">' : "")
     .replace("<title>Alto</title>", () => title ?? "<title>Alto</title>")
     .replace(SAYS, (tag) => says.get(saysWhat(tag)) ?? tag)
+    .replace("</head>", () => (theirs.match(ADDS) ?? []).join("") + "</head>")
     .replace('<div id="root"></div>', () => page);
   const headers = new Headers(shell.headers);
   // Not the shell's own page any more: no cache takes one for the other.
