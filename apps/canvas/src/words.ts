@@ -208,6 +208,7 @@ export function useBoardWords({
       if (Math.abs(h - item.h) < 1 || h > MAX_SIDE || begun?.() === false) return [];
       return h > item.h || (item.kind === "text" && history.wasTouched(item.id)) ? [{ id: item.id, h }] : [];
     });
+    for (const { id, h } of change) history.fitted(real.get(id)!, h);
     if (change.length) send.change(change, undefined, observed({ change }, real).seen).catch(() => {});
   });
   const onFit = useEvent((item: Item, need: () => number) => {
