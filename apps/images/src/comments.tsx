@@ -56,7 +56,7 @@ export function Pins({ picture, threads, onOpen, matrix, size, names, me, talk }
             className="talk-pop"
             onOpenChange={(open) => onOpen(thread.id, open)}
             trigger={
-              <button type="button" className="pin" aria-label={`${commentAuthor(first)}: ${first.text}${answers ? `, ${answers} ${answers === 1 ? "reply" : "replies"}` : ""}`} data-resolved={thread.resolved || undefined}>
+              <button type="button" className="pin" aria-label={`${commentAuthor(first)}: ${first.text}${answers ? `, ${answers} ${answers === 1 ? "reply" : "replies"}` : ""}${thread.resolved ? ", resolved" : ""}`} data-resolved={thread.resolved || undefined}>
                 <CommentFace by={first.by} agent={first.agent} />
               </button>
             }

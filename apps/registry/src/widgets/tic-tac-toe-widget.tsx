@@ -67,7 +67,7 @@ export default function TicTacToeWidget({ name = "Pip", onMove = async (cells) =
           <button
             key={i}
             type="button"
-            aria-label={`Row ${Math.floor(i / 3) + 1}, column ${(i % 3) + 1}: ${mark ?? "empty"}`}
+            aria-label={`Row ${Math.floor(i / 3) + 1}, column ${(i % 3) + 1}: ${mark ?? "empty"}${line?.includes(i) ? ", winning line" : ""}`}
             disabled={!!mark || !!winner || theirs}
             data-mark={mark}
             data-won={line?.includes(i) || undefined}

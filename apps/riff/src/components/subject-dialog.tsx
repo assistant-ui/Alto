@@ -69,6 +69,7 @@ export function SubjectDialog({
                           <li key={point.key}>
                             <button
                               type="button"
+                              aria-current={point.current || undefined}
                               onClick={() => onJump(point)}
                               className="-mx-1.5 grid w-[calc(100%+0.75rem)] grid-cols-[2.75rem_1fr] gap-x-2 rounded-md px-1.5 py-0.5 text-left text-sm leading-relaxed hover:bg-muted"
                               title="Show this in the transcript"

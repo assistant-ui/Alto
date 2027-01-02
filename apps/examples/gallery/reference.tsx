@@ -118,6 +118,7 @@ export function ReferenceAgenda({ section }: { section?: string }) {
             <a
               href={`#/${REFERENCE_SLUG}/${chapter.id}`}
               className="agenda-chapter"
+              aria-current={chapterActive ? "location" : undefined}
               data-active={chapterActive || undefined}
               onClick={(e) => jump(e, chapter.id)}
             >
@@ -130,6 +131,7 @@ export function ReferenceAgenda({ section }: { section?: string }) {
                     <a
                       href={`#/${REFERENCE_SLUG}/${item.id}`}
                       className="agenda-item"
+                      aria-current={active === item.id ? "location" : undefined}
                       data-active={active === item.id || undefined}
                       onClick={(e) => jump(e, item.id)}
                     >

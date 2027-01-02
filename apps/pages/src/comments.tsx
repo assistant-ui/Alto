@@ -261,7 +261,7 @@ export function Threads({ comments, who, canEdit, finding, onOpen }: { comments:
             <CommentFace by={by} agent={first.agent} />
             <span className="comments-body">
               <span className="comment-head">
-                <span className="comment-name">{commentAuthor(shownOf(first, by))}</span>
+                <span className="comment-name">{commentAuthor(shownOf(first, by))}{first.resolved && <span className="sr-only">, resolved</span>}</span>
                 <CommentTime at={first.at} edited={!!first.edited} />
               </span>
               {first.quote && <span className="comments-quote">{first.quote}</span>}

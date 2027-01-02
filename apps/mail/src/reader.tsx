@@ -30,12 +30,13 @@ const LABEL_NAMES: Record<string, string> = { IMPORTANT: "Important", STARRED: "
 
 /** One message in the list, or in a thread where the subject is already above it. */
 export function Row({ m, open, onOpen, inThread }: { m: MailSummary; open: boolean; onOpen: (row: HTMLElement) => void; inThread?: boolean }) {
+  const unread = !inThread && m.unread;
   // In a thread only that one is a draft is said: unsaid, it reads as sent.
   const labels = (m.labels ?? []).filter((l) => !inThread || l === "DRAFT").map((l) => LABEL_NAMES[l]).filter(Boolean);
   return (
-    <button type="button" className="mail-row" aria-current={open} data-unread={!inThread && m.unread ? "" : undefined} onClick={(e) => onOpen(e.currentTarget)}>
+    <button type="button" className="mail-row" aria-current={open} data-unread={unread ? "" : undefined} onClick={(e) => onOpen(e.currentTarget)}>
       <span className="mail-sender">
-        <span>{nameOf(m.from)}</span>
+        <span>{nameOf(m.from)}{unread && <span className="sr-only">, unread</span>}</span>
         <span className="mail-meta">{shortDate(m.date)}</span>
       </span>
       {!inThread && <span>{m.subject || "(No subject)"}</span>}

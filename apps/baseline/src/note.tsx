@@ -111,6 +111,7 @@ export function NoteCard({ note, by, flagged, canEdit, onChange, onPicture, onLo
       )}
       <textarea
         aria-label="Note"
+        aria-description={flagged ? "Changed by the assistant" : undefined}
         placeholder={canEdit ? "Say something about it" : undefined}
         readOnly={!canEdit}
         {...draft}

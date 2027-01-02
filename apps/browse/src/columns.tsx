@@ -11,7 +11,7 @@ import { Grouped } from "./grouped";
 const ColumnRow = memo(function ColumnRow({ column, open, ...given }: Given & { column?: string; open?: boolean }) {
   const { entry, where } = given;
   return (
-    <div className="column-row" data-open={open || undefined} {...optionOf(given, { column })}>
+    <div className="column-row" data-open={open || undefined} aria-current={open || undefined} {...optionOf(given, { column })}>
       <Glyph entry={entry} size={20} />
       <span>
         <Name entry={entry} />

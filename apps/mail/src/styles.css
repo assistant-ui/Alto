@@ -54,6 +54,7 @@
 
 /* The same row in the list and the thread. */
 .mail-row {
+  position: relative;
   display: block;
   width: 100%;
   padding: 10px;

@@ -123,7 +123,7 @@ const Row = memo(function Row({ id, name, label, icon, depth, foldable, closed, 
     <button type="button" className="design-row" draggable={canEdit && !held && !locked}
       onDragStart={(e) => { on.current.drag(id); e.dataTransfer.setData("text/plain", name); e.dataTransfer.effectAllowed = "move"; }}
       onDragEnd={() => on.current.drag()}
-      aria-pressed={chosen} onClick={(e) => on.current.pick(id, e.shiftKey || e.metaKey || e.ctrlKey)}>
+      aria-label={hidden ? `${label}, hidden` : undefined} aria-pressed={chosen} onClick={(e) => on.current.pick(id, e.shiftKey || e.metaKey || e.ctrlKey)}>
       <Icon name={icon} /><span>{label}</span>
     </button>
     {canEdit && <div className="design-row-tools" data-active={locked || hidden || undefined}>

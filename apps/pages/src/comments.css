@@ -172,6 +172,7 @@
   list-style: none;
 }
 .comments-row {
+  position: relative;
   display: flex;
   align-items: flex-start;
   gap: 10px;

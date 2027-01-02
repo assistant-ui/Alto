@@ -75,11 +75,14 @@ export function Quiz() {
         <div key={at} className="little-quiz">
           <h4>{one.ask}</h4>
           <div>
-            {one.options.map((option, i) => (
-              <button key={option} type="button" data-is={picked === undefined ? undefined : i === one.right ? "right" : i === picked ? "wrong" : "other"} onClick={() => pick(i)}>
-                {option}
-              </button>
-            ))}
+            {one.options.map((option, i) => {
+              const result = picked === undefined ? undefined : i === one.right ? "right" : i === picked ? "wrong" : "other";
+              return (
+                <button key={option} type="button" data-is={result} aria-label={result === "right" || result === "wrong" ? `${option}, ${result}` : undefined} onClick={() => pick(i)}>
+                  {option}
+                </button>
+              );
+            })}
           </div>
           <small>{at + 1} of {QUIZ.length}</small>
         </div>

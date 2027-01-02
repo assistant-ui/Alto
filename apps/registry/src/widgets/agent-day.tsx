@@ -129,7 +129,7 @@ export default function AgentDay() {
               aria-valuemin={0}
               aria-valuemax={LAST}
               aria-valuenow={dinner}
-              aria-valuetext={clock(dinner)}
+              aria-valuetext={clash ? `${clock(dinner)}, at the same time as the ferry` : clock(dinner)}
               style={{ "--color": "#cf5a1c", "--from": dinner, "--long": 1.25 } as CSSProperties}
               data-held={held || undefined}
               data-clash={clash}

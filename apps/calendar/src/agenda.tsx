@@ -4,7 +4,7 @@ import { showMarks } from "alto-ui/hidden-marks";
 import { Badge, cx, Icon, Tip } from "alto-ui/kit";
 import type { CalendarEvent } from "../backend/src/index";
 import { agendaDays, daySpan, dayStart, endMs, eventKey, joinLink, startMs, type DayKey } from "./calendar";
-import { dayLabel, Dot, hoursOn, otherZone, titleOf } from "./parts";
+import { dayLabel, Dot, hoursOn, otherZone, rsvpLabel, titleOf } from "./parts";
 
 export function Agenda({
   days,
@@ -72,6 +72,8 @@ export function Agenda({
                       <div className="cal-summary">
                         <div className="cal-title">
                           <span>{titleOf(e)}</span>
+                          {e.response === "declined" && <span className="sr-only">, {rsvpLabel(e.response)}</span>}
+                          {past && day === today && <span className="sr-only">, past</span>}
                           {live && <Badge tone="danger">Now</Badge>}
                         </div>
                         {(e.location || joinLink(e) || other) && (

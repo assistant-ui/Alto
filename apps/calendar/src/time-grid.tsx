@@ -11,7 +11,9 @@ import { useMinute } from "alto-ui/use-minute";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type PointerEvent as ReactPointerEvent } from "react";
 import type { CalendarEvent } from "../backend/src/index";
 import { addDays, allDayLanes, daySegments, dayStart, dragSpan, endMs, eventKey, joinLink, layoutDay, moved, startMs, wallMinutes, type DayKey, type Lane, type Placed, type Point, type Span } from "./calendar";
-import { clock, clockRange, dayLabel, hourLabel, hueStyle, titleOf } from "./parts";
+import { clock, clockRange, dayLabel, hourLabel, hueStyle, rsvpLabel, titleOf } from "./parts";
+
+const blockLabel = (e: CalendarEvent) => e.response && e.response !== "accepted" ? `${titleOf(e)}, ${rsvpLabel(e.response)}` : titleOf(e);
 
 const HOUR_PX = 48;
 const GRID_PX = HOUR_PX * 24;
@@ -249,7 +251,7 @@ function Block({ p, zone, hue, selected, onOpen, onDrag, dragging }: { p: Placed
     <button
       type="button"
       data-event={e.id}
-      aria-label={`${titleOf(e)}, ${range}`}
+      aria-label={`${blockLabel(e)}, ${range}`}
       onClick={(ev) => onOpen(e, ev.currentTarget)}
       onPointerDown={onDrag && ((ev) => onDrag(ev, e, "move"))}
       aria-pressed={selected}
@@ -329,6 +331,7 @@ function AllDayRow({
             <button
               key={eventKey(l.event)}
               data-event={l.event.id}
+              aria-label={blockLabel(l.event)}
               onClick={(ev) => onSelect(l.event, ev.currentTarget)}
               aria-pressed={selected === eventKey(l.event)}
               data-response={l.event.response}

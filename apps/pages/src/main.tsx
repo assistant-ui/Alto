@@ -2217,6 +2217,7 @@ function Sheet({ file, state, moved, canEdit, offline, owned, people, away, memb
             className="title"
             data-flagged={flagged?.title || undefined}
             aria-label="Title"
+            aria-description={flagged?.title ? "Changed by the assistant" : undefined}
             placeholder="Untitled"
             spellCheck={prefs.spell}
             rows={1}

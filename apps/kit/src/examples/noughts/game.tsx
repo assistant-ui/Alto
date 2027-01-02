@@ -18,7 +18,7 @@ export function Game() {
           <button
             key={i}
             type="button"
-            aria-label={`Square ${i + 1}, ${cell ?? "empty"}`}
+            aria-label={`Square ${i + 1}, ${cell ?? "empty"}${line?.includes(i) ? ", winning line" : ""}`}
             disabled={!!cell || !!line}
             data-mark={cell}
             data-won={line?.includes(i) || undefined}
