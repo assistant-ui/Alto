@@ -463,9 +463,13 @@ function fault(where: "read" | "calculate", e: unknown): string {
 const CELL_REF = /^(\$?)([A-Za-z]{1,3})(\$?)(\d{1,7})/;
 const COL_REF = /^(\$?)([A-Za-z]{1,3})(?![A-Za-z0-9_(.$])/;
 const ROW_RANGE = /^(\$?)(\d{1,7})\s*:\s*(\$?)(\d{1,7})(?![A-Za-z0-9_(.$])/;
-/** What a formula may have while it is typed: a row whose range has no second end yet (2: or $2), and the start of a reference, such as the second end of a range (B2:, B2:$, B2:B$). */
-const OPEN_ROW = /^(\$?)(\d{1,7})(?=\s*:\s*\$?\s*(?:[),]|$))|^(\$)(\d{1,7})(?=\s*(?:[),]|$))/;
-const OPEN_REF = /^(?::\s*)?(?:\$[A-Za-z]{0,3}\$?|[A-Za-z]{1,3}\$)?(?=\s*(?:[),]|$))/;
+/**
+ * What a formula may have while it is typed, wherever a whole reference may stand: a row whose range has no second end yet
+ * (2: or $2), and the start of a reference, such as the second end of a range (B2:, B2:$, B2:B$). Every formula in the sheet
+ * is read by these as rows move, and two runs of spaces that touch would take time by the square.
+ */
+const OPEN_ROW = /^(\$?)(\d{1,7})(?=\s*:\s*(?:\$\s*)?(?:[-),+*/^&=<>%]|$))|^(\$)(\d{1,7})(?=\s*(?:[-),+*/^&=<>%]|$))/;
+const OPEN_REF = /^(?::(?:\s*(?:\$[A-Za-z]{0,3}\$?|[A-Za-z]{1,3}\$))?|\$[A-Za-z]{0,3}\$?|[A-Za-z]{1,3}\$)(?=\s*(?:[-),+*/^&=<>%]|$))/;
 const OPS = ["<=", ">=", "<>", "+", "-", "*", "/", "^", "&", "=", "<", ">", "%", "(", ")", ","];
 
 function end(m: RegExpExecArray, withRow: boolean): End {
