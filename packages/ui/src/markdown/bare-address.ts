@@ -1,9 +1,10 @@
 // Where a bare address (https://…, www.…) ends. GitHub reads one to the next space, but Japanese and Chinese write none after
-// it, and Korean writes its particle right after a bracket.
+// it, and Korean writes its particle right after a bracket. Arabic and Urdu put a space after their marks, so theirs end one
+// only where it ends: a path can hold one in its middle.
 
-const MARKS = /[、。，．：；！？（）［］｛｝「」『』【】〈〉《》〔〕]|[()](?=([\p{Script=Hangul}\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}])?)/gu;
+const MARKS = /[、。，．：；！？（）［］｛｝「」『』【】〈〉《》〔〕]|(?<![،؛؟۔])[،؛؟۔]+$|[()](?=([\p{Script=Hangul}\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}])?)/gu;
 
-/** How much of `address`, read to the next space, is one: up to a wide mark, or to a `)` it doesn't open that one of their letters follows. */
+/** How much of `address`, read to the next space, is one: up to a wide mark, an Arabic one at its end, or to a `)` it doesn't open that one of their letters follows. */
 export function addressEnd(address: string): number {
   let open = 0;
   for (const { 0: mark, 1: letter, index } of address.matchAll(MARKS)) {
