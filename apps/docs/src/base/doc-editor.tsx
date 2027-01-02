@@ -171,7 +171,7 @@ const DocRow = memo(function DocRow({ block, index, last, only, number, readOnly
     />
   ) : null;
   return (
-    <div key={block.id} className={cx('os-doc-editor-row', `is-${block.type}`, block.checked && 'is-checked', only && 'is-only')}>
+    <div key={block.id} dir={text ? 'auto' : undefined} className={cx('os-doc-editor-row', `is-${block.type}`, block.checked && 'is-checked', only && 'is-only')}>
       {readOnly ? null : (
         <DocBlockHandle
           blockType={block.type}

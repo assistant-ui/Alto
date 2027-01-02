@@ -21,3 +21,20 @@ body { margin: 0; background: var(--os-surface); }
 .os-doc-table { outline: none; }
 .docs-outline { width: 240px; padding: var(--os-space-12); }
 .docs-problem { margin: 0; padding: var(--os-space-48) var(--os-space-24); color: var(--os-ink-muted); text-align: center; }
+
+.os-doc-outline-row { text-align: start; }
+
+/* A row whose words are written right to left starts on the right, and so does an empty one right under it. What marks the
+   row goes with the words; its handle stays at the page's left edge, and menus read in English. */
+.os-doc-editor-row:dir(rtl) + .os-doc-editor-row:has(> .os-doc-editor-text[data-empty]) { direction: rtl; }
+.os-doc-editor-row:is(:dir(rtl), :dir(rtl) + :has(> .os-doc-editor-text[data-empty])) {
+  &.is-quote > .os-doc-editor-text {
+    padding-inline: var(--os-space-16) 0;
+    border-inline-end: 0;
+    border-inline-start: 2px solid var(--os-line-strong);
+  }
+  &.is-numbered > .os-doc-editor-marker { padding-inline: 0 var(--os-space-4); text-align: end; }
+  > .os-doc-editor-check { margin-inline: 0 var(--os-space-12); }
+  > .os-doc-handle { direction: ltr; }
+  > .os-doc-editor-slash { right: 0; left: auto; direction: ltr; }
+}

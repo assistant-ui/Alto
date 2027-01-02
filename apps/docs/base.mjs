@@ -104,6 +104,9 @@ const ALTO = {
     ["item.label.toLowerCase().includes(search) || (item.keywords ?? '').includes(search)", "nameMatch(`${item.label} ${item.keywords ?? ''}`, search) !== undefined"],
   ],
   "DropdownMenu.tsx": [["/** appOS's Menu,", "/** Alto's Menu,"]],
+  "DocOutline.tsx": [
+    ["            style={{ paddingInlineStart:", '            dir="auto"\n            style={{ paddingInlineStart:'],
+  ],
   "DocEditor.tsx": [
     ["onChange?: (blocks: DocBlock[]) => void;", "onChange?: (blocks: DocBlock[], moving?: string) => void;"],
     ["[next[index], next[to]] = [next[to], next[index]];\n    setBlocks(next);", "[next[index], next[to]] = [next[to], next[index]];\n    if (value && onChange) onChange(next, blocks[index].id);\n    else setBlocks(next);"],
@@ -225,6 +228,8 @@ ${`${ROW}                    {menu}\n${ROW_END}`.replace(/^ {14}/gm, "")}});
     // A block that Undo or Redo brings back is another element: its name lets its typing's Undo go on there.
     ["      as={TAGS[block.type as keyof typeof TAGS]}\n", "      as={TAGS[block.type as keyof typeof TAGS]}\n      name={block.id}\n"],
     ["<DocTable value={block.rows ?? []}", "<DocTable id={block.id} value={block.rows ?? []} ids={block.ids}"],
+    // A block's own words decide which side it starts on. Not the title's, nor a table's.
+    ["<div key={block.id} className={cx('os-doc-editor-row',", "<div key={block.id} dir={text ? 'auto' : undefined} className={cx('os-doc-editor-row',"],
     // On paper there is only what is in <main>.
     ['<article className="os-doc-page-column"', '<main className="os-doc-page-column"'],
     ["</article>", "</main>"],

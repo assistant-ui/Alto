@@ -75,6 +75,7 @@ export function DocOutline({ headings, current, onSelect, variant = 'list', labe
             key={heading.id}
             {...shared}
             className={cx('os-doc-outline-row', heading.level > top && 'is-sub')}
+            dir="auto"
             style={{ paddingInlineStart: 8 + (heading.level - top) * 12 }}
           >
             <span className="os-doc-outline-dot" aria-hidden />
