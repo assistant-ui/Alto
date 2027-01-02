@@ -601,9 +601,11 @@ function boxMatch(before: Cell, after: Cell) {
   // Replacing all the text between two tags can leave the same markup on several unrelated boxes.
   if (!named && before.html[change.from - 1] === ">" && before.html[change.to] === "<") return;
   const shared = change.from + before.html.length - change.to;
-  // Keep insertions and deletions. For replacements, require at least as much unchanged HTML as changed.
+  // Keep insertions and deletions. For replacements, require at least as much unchanged HTML as changed, or three times as
+  // much under another name: two small boxes are mostly the same tags.
   const insertedOrDeleted = change.from === change.to || change.from === change.toB;
-  if (named || (shared > 0 && (insertedOrDeleted || shared * 2 >= Math.max(before.html.length, after.html.length)))) return { named, shared };
+  const least = !named && before.name && after.name ? 0.75 : 0.5;
+  if (named || (shared > 0 && (insertedOrDeleted || shared >= least * Math.max(before.html.length, after.html.length)))) return { named, shared };
 }
 
 /** Only where a grid came without ids do its words tell which box is which. Keep exact matches even across
