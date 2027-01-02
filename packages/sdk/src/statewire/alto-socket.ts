@@ -28,8 +28,29 @@ const PING_MS = 10_000;
 const ACCESS_CHANGED = 4403;
 const SUBPROTOCOL = "statewire.v1";
 
-/** The last dial of this page carried its frame and didn't open: the next goes without. */
-let longFailed = false;
+/** A dial of this page that carried its frame didn't open: how long that frame was in it. The next goes without. 0: none failed. */
+let longFailed = 0;
+/**
+ * A plain dial, `plain`, opened where the one with its frame hadn't. Was it the frame's length, or only a host that was slow or
+ * a line that was down? One more dial says: as long as that one, with nothing in it that reads as a frame. It opens: the next
+ * attach carries its frame again. It doesn't, and the plain one is still open: no frame with a dial for a day.
+ */
+async function tryLength(path: string, plain: WebSocket) {
+  const length = longFailed;
+  longFailed = 0;
+  const ws = await backend.connect(`${path}/sw/ws?client=${crypto.randomUUID()}`, [SUBPROTOCOL, FIRST + "A".repeat(length)]).catch(() => undefined);
+  if (!ws) return;
+  let opened = false;
+  const timer = setTimeout(() => ws.close(), OPEN_MS);
+  ws.onopen = () => {
+    opened = true;
+    ws.close();
+  };
+  ws.onclose = () => {
+    clearTimeout(timer);
+    if (!opened && plain.readyState === 1) firstOff(true);
+  };
+}
 
 /** Why a host ended a connection, in Statewire's words and Alto's `code`. */
 export interface Fin {
@@ -116,11 +137,10 @@ export function altoSocket(liveWorker: LiveWorker, hears: Hears): typeof WebSock
       }
       if (this.readyState === 3) return ws.close();
       this.#socket = ws;
-      const timer = setTimeout(() => this.#failed(ws, !!early), OPEN_MS);
+      const timer = setTimeout(() => this.#failed(ws, early), OPEN_MS);
       ws.onopen = () => {
         clearTimeout(timer);
-        if (longFailed && !early && firstWithDial.on) firstOff(true);
-        longFailed = false;
+        if (longFailed && !early) void tryLength(liveWorker.path, ws);
         hears.opened(true);
         for (const data of this.#unanswered ?? []) ws.send(data);
       };
@@ -131,15 +151,15 @@ export function altoSocket(liveWorker: LiveWorker, hears: Hears): typeof WebSock
         // Its answer alone says the person's role now, which the shell reads there (alto.onAccess).
         if (e.code === ACCESS_CHANGED) liveWorker.info().catch(() => {});
         if (e.code === DRAFT_DISPLACED.close) this.#hear(JSON.stringify({ fin: { reason: "gone", code: DRAFT_DISPLACED.code } }));
-        else if (this.readyState !== 3 && ws.protocol === "" && e.code === 1006 && this.#unanswered) this.#failed(ws, !!early);
+        else if (this.readyState !== 3 && ws.protocol === "" && e.code === 1006 && this.#unanswered) this.#failed(ws, early);
         else this.#over();
       };
     }
 
     /** It didn't open. It may have been the long header, or no socket opens here at all. */
-    #failed(ws: WebSocket, long: boolean) {
+    #failed(ws: WebSocket, long: string | undefined) {
       if (this.readyState === 3) return ws.close();
-      longFailed = long;
+      longFailed = long?.length ?? 0;
       hears.opened(false);
       this.#over();
     }
