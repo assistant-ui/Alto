@@ -8,7 +8,7 @@
 //   /<id>/…     a session on this machine by its id: Claude Code's, Antigravity's conversation or Codex's thread
 //               (findSession looks for it, only in those agents' own folders). Started on the first request and stopped once
 //               no page has had it open for IDLE_MS. At most MAX_ON_DEMAND at once (a big log's trace holds about 1.5x
-//               its size).
+//               its size): one more takes the place of the one no page has had open for longest.
 //
 // Under each, a trace host's own routes (traceHandler): the viewer at `/`, the Statewire attach over HTTP (`stream`,
 // `frames`: the viewer uses the HTTP transport so a proxy passes plain requests), `blobs/<digest>`, `assets/…`. Its
@@ -52,7 +52,7 @@ interface Running {
   session: string;
   served: TraceHandler;
   stopTail: () => void;
-  /** Pages attached now (open `stream` answers), and when the last request came. */
+  /** Pages attached now (open `stream` answers) and requests being answered, and when the last one came or went. */
   open: number;
   usedAt: number;
 }
@@ -160,15 +160,28 @@ export async function serveTraces(o: ServeOptions): Promise<{ url: string; close
     if (!r) {
       const found = key in o.warm ? undefined : findSession(o.stores, key);
       if (!found) return new Response(key in o.warm ? "Not started yet" : "No such session", { status: key in o.warm ? 503 : 404 });
-      if ([...running.keys()].filter((k) => !(k in o.warm)).length >= MAX_ON_DEMAND) return new Response("Too many sessions open", { status: 503, headers: { "retry-after": "60" } });
+      const onDemand = [...running].filter(([k]) => !(k in o.warm));
+      if (onDemand.length >= MAX_ON_DEMAND) {
+        const [oldest] = onDemand.filter(([, { open }]) => open === 0).sort(([, a], [, b]) => a.usedAt - b.usedAt);
+        if (!oldest) return new Response("Too many sessions open", { status: 503, headers: { "retry-after": "60" } });
+        running.delete(oldest[0]);
+        void stop(oldest[1]).catch(() => {});
+        say(`trajectory-tail: stopped session ${oldest[0]} (its place goes to another)`);
+      }
       running.set(key, (r = start(found)));
       say(`trajectory-tail: started ${found.kind.agent} session ${key}`);
     }
     r.usedAt = Date.now();
-    const body = request.method === "GET" || request.method === "HEAD" ? undefined : await request.arrayBuffer();
-    url.pathname = sub;
-    const inner = new Request(url, { method: request.method, headers: request.headers, body, signal: request.signal });
-    return counted(r, await r.served.handler(inner));
+    // Counted as open until it's answered: a stopped trace answers "gone", and a page that hears that doesn't come back.
+    r.open++;
+    try {
+      const body = request.method === "GET" || request.method === "HEAD" ? undefined : await request.arrayBuffer();
+      url.pathname = sub;
+      const inner = new Request(url, { method: request.method, headers: request.headers, body, signal: request.signal });
+      return counted(r, await r.served.handler(inner));
+    } finally {
+      r.open--;
+    }
   };
 
   const listening = await listenLocal(o.port, handle);
