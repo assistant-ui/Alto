@@ -2,9 +2,9 @@
 // and how a command changes it. Plain, so the page takes it without the host's code, and the host, the page's own
 // guess at a command it hasn't heard back about, and a board kept in this browser all change a board the same way.
 
-import { markOf } from "alto-ui/as-seen";
+import { byRule, markOf, ruleMark } from "alto-ui/as-seen";
 import { lay, layAgain } from "alto-ui/lay";
-import { R, lineBox, moveBox, type ById } from "./geometry";
+import { R, lineBox, type ById } from "./geometry";
 
 /** The inks: a line, a pen, words. `ink` is the page's own, dark on a light board and light on a dark one. */
 export const COLORS = ["ink", "gray", "red", "orange", "yellow", "green", "teal", "blue", "purple", "pink"] as const;
@@ -299,24 +299,29 @@ function conflicts(now: unknown, seen: unknown, next?: unknown): boolean {
 
 export type Seen = Record<string, unknown>;
 export type Observations = Record<string, Seen>;
-const position = ["x", "y", "w", "h"] as const;
-const box = [...position, "rot"] as const;
+const box = ["x", "y", "w", "h", "rot"] as const;
 const geometry = [...box, "points", "from", "to"];
 
 /** The page fits word heights and joined lines' boxes. A joined line still keeps any free end. */
-const fittedFields = (item: Seen): string[] => (item.kind === "note" || item.kind === "text" ? ["h"] : item.kind === "line" && (item.from || item.to) ? [...position] : []);
+const fittedFields = (item: Seen): string[] => (item.kind === "note" || item.kind === "text" ? ["h"] : item.kind === "line" && (item.from || item.to) ? ["x", "y", "w", "h"] : []);
+
+/** The rule of a page's marks: what `freeEnds` and `itemMark` make of an item. Another number with each change of it. */
+const RULE = 4;
 
 /** Compare the ends together, including when two people let go of the same joined end. */
 function freeEnds(item: Seen) {
   if (item.kind !== "line") return;
   const { from, to, x, y, w, h } = item as LineItem;
-  return JSON.stringify([from || [x, y], to || [R(x + w), R(y + h)]]);
+  return ruleMark(RULE, [from || [x, y], to || [R(x + w), R(y + h)]]);
 }
+
+/** The free ends a page saw, where its marks are of this rule. */
+const freeSeen = ({ free }: Seen) => (byRule(RULE, free) ? free : undefined);
 
 /** Whether this field, and the others of its place and size that the page changed with it, still have the values it saw. */
 export function unchanged(now: Seen, seen: Seen, key: string): boolean {
   const changed = (field: string) => conflicts(now[field], seen[field]);
-  return geometry.includes(key) ? !geometry.some(changed) && !conflicts(freeEnds(now), seen.free) : !changed(key);
+  return geometry.includes(key) ? !geometry.some(changed) && !conflicts(freeEnds(now), freeSeen(seen)) : !changed(key);
 }
 
 /** What a change depends on: the fields it makes another. Words have their own base for merging, and the height of a note or a text, which its words change too, goes with its width. */
@@ -338,16 +343,17 @@ export function seenFields(now: Seen, patch: Seen): Seen {
 }
 
 /** A remove checks every field except those the page fits itself. */
-export const itemMark = (item: Item, but = fittedFields(item), free = true) => {
+export const itemMark = (item: Item) => {
+  const but = fittedFields(item);
   const values = fieldsOf(item.kind).filter((key) => !but.includes(key)).map((key) => (item as Seen)[key]);
-  if (free && but.length && item.kind === "line" && !(item.from && item.to)) values.push(freeEnds(item));
-  return markOf([item.kind, ...values]);
+  if (but.length && item.kind === "line" && !(item.from && item.to)) values.push(freeEnds(item));
+  return ruleMark(RULE, [item.kind, ...values]);
 };
 
+/** `marks`: "" for an item that wasn't there. One of another build's rule says nothing, and only the words are looked at. */
 function stays(item: Item, saw?: Record<string, string>, marks?: Record<string, string>) {
-  return ("text" in item && typeof saw?.[item.id] === "string" && item.text !== saw[item.id]) ||
-    // A page opened on January 1, 2027 marks the fitted fields too, or not a line's free end. The two further looks can go on January 3, when hardly one is still open.
-    (typeof marks?.[item.id] === "string" && [itemMark(item), itemMark(item, []), itemMark(item, fittedFields(item), false)].every((mark) => conflicts(mark, marks[item.id])));
+  const mark = marks?.[item.id];
+  return ("text" in item && typeof saw?.[item.id] === "string" && item.text !== saw[item.id]) || mark === "" || (byRule(RULE, mark) && mark !== itemMark(item));
 }
 
 /** What the board can still take of a checked settings patch. */
@@ -400,7 +406,7 @@ export function changeItems(state: State, patches: Patch[], was: Record<string, 
     const saw = seen?.[item.id];
     if (saw) {
       const changed = (key: string) => conflicts(to[key], saw[key], keys.has(key) ? from[key] ?? null : undefined);
-      const moved = geometry.some(changed) || conflicts(freeEnds(item), saw.free, freeEnds(next));
+      const moved = geometry.some(changed) || conflicts(freeEnds(item), freeSeen(saw), freeEnds(next));
       const refit = keys.has("text") ? fittedFields(item) : [];
       let skipped = false;
       for (const key of keys) {
@@ -420,11 +426,6 @@ export function changeItems(state: State, patches: Patch[], was: Record<string, 
     if (saw && keys.size === 1 && keys.has("id")) {
       made.delete(item);
       continue;
-    }
-    // Agents and older pages can name just part of a line's box.
-    if (item.kind === "line" && position.some((key) => keys.has(key))) {
-      Object.assign(item, moveBox(next));
-      for (const key of position) keys.delete(key);
     }
     for (const key of keys) {
       if (key === "id" || key === "kind") continue;
@@ -448,12 +449,10 @@ export function settle<T extends { change?: Patch[]; remove?: string[]; saw?: Re
   }));
   const after = new Map(byId);
   const moved = new Set<string>();
-  const partial = new Set<string>();
   for (const patch of op.change ?? []) {
     const item = after.get(patch.id);
     if (!item) continue;
     after.set(patch.id, { ...item, ...patch } as Item);
-    if (item.kind === "line" && position.some((key) => key in patch) && !position.every((key) => key in patch)) partial.add(item.id);
     // Leave a stationary item's lines as stored, which need not be where they are drawn.
     if (box.some((key) => key in patch && patch[key] !== item[key])) moved.add(patch.id);
   }
@@ -464,7 +463,6 @@ export function settle<T extends { change?: Patch[]; remove?: string[]; saw?: Re
     const lost = { ...(line.from && removed.has(line.from) ? { from: null } : {}), ...(line.to && removed.has(line.to) ? { to: null } : {}) };
     if (Object.keys(lost).length) more.push({ id: line.id, ...lineBox(item, byId), ...lost });
     else if ((line.from && moved.has(line.from)) || (line.to && moved.has(line.to))) more.push({ id: line.id, ...lineBox(line, after) });
-    else if (partial.has(line.id)) more.push({ id: line.id, ...moveBox(line) });
   }
   return more.length ? { ...op, change: [...(op.change ?? []), ...more] } : op;
 }

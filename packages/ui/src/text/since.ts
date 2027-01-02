@@ -14,6 +14,8 @@ export interface Things<S> {
   state: (things: Thing[]) => S;
   /** The ids of the things a command changes. None: it goes as it is. */
   touches: (sent: Sent) => string[];
+  /** Fields compared and sent together, even when only one of them changed. */
+  together?: (thing: Thing) => readonly string[] | undefined;
   /** Whether a step matches the file for this field (including any fields that move with it), or for a whole removal. */
   matches?: (step: Thing, theirs: Thing, field?: string) => boolean;
   /** The field with a thing's words. */
@@ -66,12 +68,17 @@ export function since<S>(of: Things<S>, sent: readonly Sent[], before: ReadonlyM
     } else {
       const patch: Thing = { id };
       let beside = false;
+      const together = of.together?.(mine);
       for (const field of new Set([...Object.keys(mine), ...Object.keys(first ?? {})])) {
-        if (same(mine[field], theirs[field]) || all.every((step) => same(step?.[field], mine[field]))) continue;
-        if (all.some((step) => step && (of.matches?.(step, theirs, field) ?? same(step[field], theirs[field])))) patch[field] = mine[field];
-        else if (field === of.words && wrote) beside = layAgain(String(first?.[field] ?? ""), String(mine[field]), String(theirs[field] ?? "")) !== theirs[field];
+        const keys = together?.includes(field) ? together : [field];
+        if (field !== keys[0]) continue;
+        const equal = (a: Thing | undefined, b: Thing) => keys.every((key) => same(a?.[key], b[key]));
+        if (equal(mine, theirs) || all.every((step) => equal(step, mine))) continue;
+        if (all.some((step) => step && (of.matches?.(step, theirs, field) ?? equal(step, theirs)))) {
+          for (const key of keys) patch[key] = mine[key];
+        } else if (field === of.words && wrote) beside = layAgain(String(first?.[field] ?? ""), String(mine[field]), String(theirs[field] ?? "")) !== theirs[field];
         // One put up here that the file has already: how it is there is somebody's who came after.
-        else lost ||= !!first && !same(mine[field], first[field]);
+        else lost ||= !!first && !equal(first, mine);
       }
       if (beside) add.push(of.beside(mine));
       if (Object.keys(patch).length > 1) change.push(patch);

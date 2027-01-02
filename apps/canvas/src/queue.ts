@@ -4,9 +4,8 @@ import { PARTS, type Sent } from "alto-ui/begun";
 import { MOVING } from "alto-ui/move-in";
 import type { Thing } from "alto-ui/since";
 import type { Statewire } from "statewire";
-import { addItems, changeItems, changeSettings, itemMark, seenFields, unchanged, DEFAULTS, itemOf, removeItems, settingsOf, type Item, type Observations, type Patch, type State } from "../shared/board";
+import { addItems, changeItems, changeSettings, itemMark, seenFields, unchanged, DEFAULTS, itemOf, removeItems, settingsOf, type Item, type Patch, type State } from "../shared/board";
 import type { Commands } from "../backend/src/host";
-import { moveBox, type Box } from "../shared/geometry";
 import { newId, observed } from "./ops";
 
 /**
@@ -70,6 +69,7 @@ export const QUEUE = {
   state: (things: Thing[]): State => ({ items: things.filter(({ id }) => id !== SETTINGS) as unknown as Item[], settings: { ...DEFAULTS, ...things.find(({ id }) => id === SETTINGS), id: undefined } as unknown as State["settings"] }),
   touches: ({ method, params: [first] }: Sent): string[] => (method === "settings" ? [SETTINGS] : method === "image" ? [] : (first as (string | { id: string })[]).map((one) => (typeof one === "string" ? one : one.id))),
   // A draft held against the file after a disconnect keeps the same dependencies as a live command.
+  together: (item: Thing) => item.kind === "line" ? ["x", "y", "w", "h"] : undefined,
   matches: (step: Thing, theirs: Thing, field?: string) => {
     if (field === undefined) return itemMark(step as Item) === itemMark(theirs as Item);
     if (field === "text") return step.text === theirs.text;
@@ -86,42 +86,49 @@ export const QUEUE = {
     const words = (ids: string[]) => Object.fromEntries(ids.flatMap((id) => (typeof now.get(id)?.text === "string" ? [[id, now.get(id)!.text]] : [])));
     const patches = change.map((thing) => Object.fromEntries(Object.entries(thing).map(([key, value]) => [key, value ?? null])) as Patch);
     const settings = patches.find(({ id }) => id === SETTINGS);
-    const rest = patches.filter(({ id }) => id !== SETTINGS);
-    // Keep the dependency on the removal when the queue is remade, even if the removal itself was refused.
-    const detaching = new Set(sent.flatMap(({ method, params }) => method === "change" && params[3] ? (params[0] as Patch[]).map(({ id }) => id) : []));
-    const items = now as ReadonlyMap<string, Item>;
-    // A reconnect compares fields separately. A refit can already have the new x but a different w.
-    const boxes = new Map<string, Box>();
-    const matched = new Set<string>();
+    const rest = new Map(patches.filter(({ id }) => id !== SETTINGS).map((patch) => [patch.id, patch]));
+    // Only an end let go by a remove depends on that remove. The other end may have moved by hand.
+    const dependent = { from: new Set<string>(), to: new Set<string>() };
     for (const { method, params } of sent) {
       if (method !== "change") continue;
-      for (const { id, x, y, w, h } of params[0] as Patch[]) {
-        const item = items.get(id);
-        if (item?.kind !== "line" || typeof x !== "number" || typeof y !== "number" || typeof w !== "number" || typeof h !== "number") continue;
-        boxes.set(id, { x, y, w, h });
-        const saw = (params[2] as Observations | undefined)?.[id];
-        if (saw?.free && unchanged(item, saw, "x")) matched.add(id);
+      for (const patch of params[0] as Patch[]) {
+        for (const end of ["from", "to"] as const) {
+          if (end in patch) dependent[end][params[3] && patch[end] === null ? "add" : "delete"](patch.id);
+        }
       }
     }
-    const byId = new Map(rest.map((patch) => [patch.id, patch]));
-    for (const [id, box] of boxes) {
-      const item = items.get(id)!;
-      const patch = byId.get(id);
-      if (patch && Object.keys(box).some((key) => key in patch)) Object.assign(patch, moveBox(box));
-      else if (matched.has(id) && seenFields(item, box).free !== seenFields({ ...item, ...box }, box).free) rest.push({ id, ...moveBox(box) });
+    const items = now as ReadonlyMap<string, Item>;
+    const gone = new Set(remove);
+    const after = new Map<string, Item>();
+    const detach: Patch[] = [];
+    for (const id of new Set([...dependent.from, ...dependent.to])) {
+      const item = items.get(id);
+      if (item?.kind !== "line" || gone.has(id)) continue;
+      const patch = rest.get(id);
+      const lost: Patch = { id };
+      for (const end of ["from", "to"] as const) {
+        // A newer move can keep the box while the note still goes away.
+        if (dependent[end].has(id) && (patch?.[end] === null || (item[end] && gone.has(item[end])))) {
+          lost[end] = null;
+          if (patch) delete patch[end];
+        }
+      }
+      if ("from" in lost || "to" in lost) {
+        detach.push(lost);
+        after.set(id, { ...item, ...patch } as Item);
+      }
     }
-    const changes = (detach: boolean) => {
-      const change = rest.filter(({ id }) => detaching.has(id) === detach);
+    const changes = (change: Patch[], detaching: boolean) => {
       const was = words(change.flatMap(({ id, text }) => (text === undefined ? [] : [id])));
-      return change.length ? [{ method: "change", params: [change, was, observed({ change }, items).seen, detach] }] : [];
+      return change.length ? [{ method: "change", params: [change, was, observed({ change }, detaching ? after : items).seen, detaching] }] : [];
     };
     const { saw, marks } = observed({ remove }, items);
     return [
       ...(add.length ? [{ method: "add", params: [add] }] : []),
-      ...changes(false),
+      ...changes([...rest.values()].filter((patch) => Object.keys(patch).length > 1), false),
       ...(settings ? [{ method: "settings", params: [Object.fromEntries(Object.entries(settings).filter(([key]) => key !== "id")), seenFields(now.get(SETTINGS) ?? DEFAULTS, settings)] }] : []),
       ...(remove.length ? [{ method: "remove", params: [remove, saw, marks] }] : []),
-      ...changes(true),
+      ...changes(detach, true),
     ];
   },
   past: ({ method, params }: Sent, before: Sent[]) => {

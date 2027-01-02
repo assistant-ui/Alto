@@ -73,6 +73,14 @@ export function markOf(what: unknown): string {
 }
 
 /**
+ * A mark made on a page and compared in the file, which may be another build: it says by which `rule` it was made. Give a
+ * rule another number whenever what goes into its marks changes. One that isn't `byRule` tells nothing: the file takes the
+ * command as one from a page that sends no mark, or every change of a page opened before the release would be refused.
+ */
+export const ruleMark = (rule: number, what: unknown): string => `${rule}.${markOf(what)}`;
+export const byRule = (rule: number, mark: unknown): mark is string => typeof mark === "string" && mark.startsWith(`${rule}.`);
+
+/**
  * Whether an agent's change of a thing may go: nothing can be lost there (no `text`, nor `more` than that), or `rev` is the
  * one it has, so it was read as it is. Or its words are there already: its own call, sent again after its answer was lost.
  * `kept`: those words as the app would keep them, not as they were sent (it may trim them).
