@@ -78,7 +78,7 @@ export type Block = {
   ids?: TableIds;
   /** A grid's boxes in reading order. Like table ids, these stay out of what an agent reads. */
   boxIds?: string[];
-  /** Ids inferred by position alone on the last edit, in case a concurrent edit arrives later. */
+  /** Each inferred match to changed content keeps its id and a mark of the guess. Older guesses have only the id. */
   guessedBoxIds?: string[];
   /** A ticked to-do. */
   checked?: true;
@@ -615,7 +615,14 @@ function boxMatch(before: Cell, after: Cell) {
 function boxesWithIds(b: Block, was?: Block, beside?: Block): Block {
   if (b.kind !== "grid") return b;
   const cells = boxesIn(b);
-  if (validBoxes(cells.length, b.boxIds)) return b;
+  // A page can send the same boxes without the file's guesses. A stale edit has its own history.
+  if (beside && same(was, beside)) was = beside;
+  const identified = (boxIds: string[], guesses?: Map<string, string>) => {
+    const guessedBoxIds = boxIds.flatMap((id) => guesses?.get(id) ?? (was && guessOf(was, id)) ?? []);
+    return { ...b, boxIds, ...(guessedBoxIds.length && { guessedBoxIds }) };
+  };
+  const sent = validBoxes(cells.length, b.boxIds);
+  if (sent) return beside && was?.guessedBoxIds ? identified(sent) : b;
   const lines = (cells: Cell[]): [string, string][] => cells.map(({ name, html }) => [name, html]);
   const after = lines(cells);
   if (was?.kind !== "grid") return { ...b, boxIds: saidIds(after).rows };
@@ -661,11 +668,23 @@ function boxesWithIds(b: Block, was?: Block, beside?: Block): Block {
     if (gap.length === end - start && gap.length === limit - first) places.splice(start, gap.length, ...gap);
     start = end + 1;
   }
-  const guessedBoxIds = places.flatMap((i, j) => i !== undefined && paired[j] === undefined ? [ids[i]!] : []);
+  // Keep the running box's id, but distinguish successive guesses even if the HTML repeats.
+  const guesses = new Map<string, string>();
+  for (const [j, i] of places.entries()) {
+    if (i === undefined || a[i] === z[from + j]) continue;
+    const id = ids[i]!;
+    guesses.set(id, id + ":" + markOf([guessOf(was, id), a[i], z[from + j]]));
+  }
   const added = after.slice(from, toB).filter((_, j) => places[j] === undefined);
   const fresh = saidIds(added, new Set([...ids, ...(beside?.boxIds ?? [])])).rows;
   const middle = places.map((i) => (i === undefined ? fresh.shift()! : ids[i]!));
-  return { ...b, boxIds: [...ids.slice(0, from), ...middle, ...ids.slice(to)], ...(guessedBoxIds.length && { guessedBoxIds }) };
+  return identified([...ids.slice(0, from), ...middle, ...ids.slice(to)], guesses);
+}
+
+function guessOf(b: Block, id: string): string | undefined {
+  if (!Array.isArray(b.guessedBoxIds)) return;
+  return b.guessedBoxIds.find((g) => g === id ||
+    (typeof g === "string" && g.startsWith(id + ":") && /^[a-z0-9]{1,11}$/.test(g.slice(id.length + 1))));
 }
 
 /** A file supplies missing ids in memory. The next edit of that block keeps them. */
@@ -845,7 +864,8 @@ export function readEdit(input: unknown, page: Page): Edit {
   const named = new Set([...put.map((b) => b.id), ...remove]);
   const from = (Array.isArray(e.from) ? (e.from as (Block | null)[]) : []).filter((b): b is Block => !!b && named.has(b.id) && KINDS.includes(b.kind) && typeof b.text === "string" && b.text.length <= MAX.text);
   const given = withIdsIn(put, from.map(keptBlock), page.blocks, rowsIn);
-  const was = new Map(given.from.map((b) => [b.id, boxesWithIds(b, page.blocks[b.id])]));
+  // A base that is the block as it stands knows its guesses too: the page's editor keeps the ids alone.
+  const was = new Map(given.from.map((b) => [b.id, boxesWithIds(b, page.blocks[b.id], same(b, page.blocks[b.id]) ? page.blocks[b.id] : undefined)]));
   if (put.length) edit.put = given.put.map((b) => boxesWithIds(b, was.get(b.id) ?? page.blocks[b.id], page.blocks[b.id]));
   if (from.length) edit.from = [...was.values()];
   const over = overfills(page, edit, BLOCKS, (b) => b.text.length, MAX.chars);
@@ -1044,7 +1064,7 @@ function bothBoxes(from: Block, mine: Block, now: Block): Block | undefined {
     const cells = new Map(ids.map((id, i) => [id, flat[i]!]));
     let i = 0;
     const rows = boxes.map((row) => row.map(() => ids[i++]!));
-    return { cells, rows, guessed: identified.guessedBoxIds, layout: JSON.stringify(rows) };
+    return { cells, rows, guess: (id: string) => guessOf(identified, id), layout: JSON.stringify(rows) };
   };
   const was = grid(from);
   const [my, their] = [grid(mine, from), grid(now, from)];
@@ -1076,7 +1096,11 @@ function bothBoxes(from: Block, mine: Block, now: Block): Block | undefined {
     touch ||= m.from <= t.to;
     return b.slice(0, t.toB) + a.slice(t.to);
   };
+  const guessedBoxIds: string[] = [];
   const cells = rows.map((row) => row.map((id) => {
+    const [previous, m, t] = [was.guess(id), my.guess(id), their.guess(id)];
+    const guess = m && m !== previous ? m : t ?? m;
+    if (guess) guessedBoxIds.push(guess);
     const [had, a, b] = [was.cells.get(id), my.cells.get(id), their.cells.get(id)];
     if (!a || !b) return (a ?? b)!;
     if (!had) {
@@ -1084,14 +1108,14 @@ function bothBoxes(from: Block, mine: Block, now: Block): Block | undefined {
       return a;
     }
     if (a.name === b.name && a.html === b.html) return a;
-    // Position alone cannot tell a rewrite from a replacement. Keep both versions if someone else edited it.
-    if ((a.name !== had.name || a.html !== had.html) && (b.name !== had.name || b.html !== had.html)) {
-      touch ||= !!my.guessed?.includes(id) || !!their.guessed?.includes(id);
-    }
+    // A guess newer than the common base may be a replacement, even with similar HTML. Where one side still has the box as it was in the base, the other's change is of that very box.
+    const changed = (cell: Cell) => cell.name !== had.name || cell.html !== had.html;
+    touch ||= (m !== previous || t !== previous) && changed(a) && changed(b);
     return { name: laid(had.name, a.name, b.name), html: laid(had.html, a.html, b.html) };
   }));
   if (touch || cells.flat().some((cell) => cell.name.length > GRID.name)) return undefined;
-  return block({ ...mine, text: gridText(cells), boxIds });
+  const merged = block({ ...mine, text: gridText(cells), boxIds });
+  return guessedBoxIds.length ? { ...merged, guessedBoxIds } : merged;
 }
 
 /** `mine` and `now`, each changed from `from`, as one block's words with both changes. Undefined where both changed the same ones. */
