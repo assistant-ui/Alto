@@ -83,6 +83,7 @@ import {
 } from "lexical";
 import { withoutBom } from "../../shared/bom";
 import { apply, block, BLOCKS, boxGuesses, CODES, diff, emptyPage, filesFrom, lineBreaks, LISTS, lookOf, MAX, newBoxId, numbered, readEdit, same, sameLook, SOLIDS, startOf, tableApart, tableText, tagsAfter, withIds, type Block, type Edit, type Kind, type Look, type Page, type PageLook } from "../shared/doc";
+import { caretBox, placeAt } from "./words";
 import { firstNumbers, fromText, isMarkdownPaste, MEDIA_LINE, toHtml, toPlain, toText, type Loose } from "./clip";
 import { BIT, colorOf, dateOf, fromMarkdown, inAlto, isTag, length, linkAt, linkOf, newLinkOf, pageOf, plain, slice, tidy, toMarkdown, type Color, type Mark, type Run } from "../shared/inline";
 
@@ -1455,18 +1456,24 @@ export class Editor {
       const [left, top, right, bottom] = [Math.min(...boxes.map((b) => b.left)), Math.min(...boxes.map((b) => b.top)), Math.max(...boxes.map((b) => b.right)), Math.max(...boxes.map((b) => b.bottom))];
       return boxes.length ? new DOMRect(left, top, right - left, bottom - top) : undefined;
     }
-    // First: with nothing selected, asking the browser for the selection has it lay the page out.
-    if (!this.#at) return undefined;
-    const s = getSelection();
-    if (!s?.rangeCount || !this.#root.contains(s.focusNode)) return undefined;
-    const range = s.getRangeAt(0);
-    const box = range.getBoundingClientRect();
-    if (box.width || box.height) return box;
-    // A caret has no box in an empty line: the line's own, then.
-    const [first] = range.getClientRects();
-    const el = this.el(this.#at.focus.id);
-    const line = el?.getBoundingClientRect();
-    return first ?? (line && new DOMRect(line.left + parseFloat(getComputedStyle(el!).paddingLeft), line.top, 0, Math.min(line.height, 28)));
+    // A field takes the browser selection, and replacing rows can collapse it to the start of the page.
+    // Measure the words the control holds in the new rows without putting the keyboard back in them.
+    const sel = this.#holds ?? this.#at;
+    if (!sel) return undefined;
+    if (!this.#holds) {
+      const s = getSelection();
+      if (!s?.rangeCount || !this.#root.contains(s.focusNode)) return undefined;
+    }
+    const { from, to, collapsed } = this.#range(sel);
+    const start = this.el(from.id);
+    if (!start) return undefined;
+    if (collapsed) return caretBox(start, from.at);
+    const end = this.el(to.id);
+    if (!end) return undefined;
+    const range = document.createRange();
+    range.setStart(...placeAt(start, from.at));
+    range.setEnd(...placeAt(end, to.at));
+    return range.collapsed ? undefined : range.getBoundingClientRect();
   }
 
   /** What the selection is made of, for the controls. */

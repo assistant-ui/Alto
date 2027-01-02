@@ -132,6 +132,7 @@ import { useNamed } from "./named";
 import { Find } from "./find";
 import { FlagMarks } from "./flagged";
 import { keepCopy, type Copy } from "./kept-copy";
+import { useAnchor, usePlaced } from "./placed";
 import { usePrefs } from "./prefs";
 import { Settings } from "./settings";
 import { asShown, lists, useHeldOrder } from "./page-list";
@@ -1151,20 +1152,17 @@ function Drawn({ editor, root, blocks, at, canEdit, made, ran, onRun, onAnnotate
     const boxes = over.map(({ row }) => row.getBoundingClientRect());
     over.forEach(({ el }, i) => Object.assign(el.style, { top: `${boxes[i]!.top - base.top}px`, left: `${boxes[i]!.left - base.left}px` }));
   };
-  useLayoutEffect(place);
+  usePlaced(root, place);
   // What sizes itself: a table by its rows, an equation by what it draws.
   const tables = blocks.flatMap((b) => (b.kind === "table" || b.kind === "grid" || b.kind === "example" || b.kind === "media" || b.kind === "math" ? b.id : [])).join(" ");
   useEffect(() => {
     if (!root.current) return;
-    const rows = new MutationObserver(place);
-    rows.observe(root.current, { childList: true, subtree: true, characterData: true });
     const size = new ResizeObserver(place);
-    size.observe(root.current);
     for (const el of layer.current!.querySelectorAll(':scope > :is([data-kind="table"], [data-kind="grid"], [data-kind="example"], [data-kind="media"], [data-kind="math"])')) size.observe(el);
     // On paper a wide table wraps, and is higher.
     const paper = matchMedia("print");
     paper.addEventListener("change", place);
-    return () => (rows.disconnect(), size.disconnect(), paper.removeEventListener("change", place));
+    return () => (size.disconnect(), paper.removeEventListener("change", place));
   }, [editor, tables]);
   return (
     <div ref={layer} className="drawn">
@@ -1348,14 +1346,13 @@ function Sheet({ file, state, moved, canEdit, offline, owned, people, away, memb
   const [busy, setBusy] = useState(false);
   /** The button is down in the page: the marks wait until the selection is made. */
   const [dragging, setDragging] = useState(false);
-  /** The block under the pointer, and where its grip goes. */
-  const [grip, setGrip] = useState<{ id: string; top: number; left: number }>();
+  /** The block under the pointer. */
+  const [grip, setGrip] = useState<string>();
   const [gripOpen, setGripOpen] = useState(false);
   /** Where the mouse last went down: a drag of the text that ends beside it is a click there too. */
   const pressed = useRef<EventTarget>(null);
   /** A block being dragged by its grip: where it would land. */
   const [drop, setDrop] = useState<{ id: string; after: string | null; top: number; left: number; width: number }>();
-  const lastBox = useRef<DOMRect>(undefined);
   const name = useAppName();
   // A shell that draws the app's mark itself (an app open by itself has its menu under it, at the top left) has the icon on the
   // screen already: the app's own button stays away, and its panel opens from the page's menu.
@@ -1736,11 +1733,6 @@ function Sheet({ file, state, moved, canEdit, offline, owned, people, away, memb
   });
   useLayoutEffect(() => (editor && !coding ? keepScroll(file, root.current!.closest(".page")!) : undefined), [!editor, coding]);
   useEffect(() => setRow(0), [slash?.query, tags.tab]);
-  // A grip that went with its menu open (its block was dragged, or deleted) takes the menu with it, unheard: no menu
-  // is open then, or the next block's grip would never come.
-  useEffect(() => {
-    if (!grip) setGripOpen(false);
-  }, [grip]);
   useEffect(() => {
     const up = () => setDragging(false);
     addEventListener("pointerup", up);
@@ -1792,9 +1784,6 @@ function Sheet({ file, state, moved, canEdit, offline, owned, people, away, memb
   );
 
   const chosen = editor?.chosen();
-  const live = editor?.rect();
-  if (live) lastBox.current = live;
-  const box = live ?? (busy ? lastBox.current : undefined);
   // Blocks picked whole have the pill too, once the band that picks them is drawn; a block's own menu is its grip's.
   const whole = !!chosen?.whole;
   // Where this person is in the page goes to the file as it changes, for the others' pages to draw (peers.tsx).
@@ -1812,8 +1801,23 @@ function Sheet({ file, state, moved, canEdit, offline, owned, people, away, memb
   const turned = whole ? picked.filter((b) => !SOLIDS.includes(b.kind)).map((b) => b.id) : chosen?.ids;
   const worded = !whole || picked.some((b) => !CODES.includes(b.kind) && !SOLIDS.includes(b.kind));
   // While a comment is being written about the words, they are the comment's: its card stands where their bar did.
-  const marking = canEdit && !!chosen && !chosen.collapsed && !!box && !slash && !dragging && !about && (whole ? !gripOpen && !band.rect : !(chosen.kind && (CODES.includes(chosen.kind) || SOLIDS.includes(chosen.kind))));
-  const linked = canEdit && !!chosen?.collapsed && !!chosen.href && !isTag(chosen.href) && !!live && !offering;
+  const marks = canEdit && !!chosen && !chosen.collapsed && !slash && !dragging && !about && (whole ? !gripOpen && !band.rect : !(chosen.kind && (CODES.includes(chosen.kind) || SOLIDS.includes(chosen.kind))));
+  const link = canEdit && !!chosen?.collapsed && !!chosen.href && !isTag(chosen.href) && !offering;
+  const [box, placeWords] = useAnchor(marks || link || slash ? () => editor?.rect() : undefined);
+  const marking = marks && !!box;
+  const linked = link && !!box;
+  const [gripBox, placeGrip] = useAnchor(grip ? () => gripAt(grip) : undefined, () => setGrip(undefined));
+  const dateAnchor = () => held.current?.dateAnchor();
+  const [dayBox, placeDay] = useAnchor(dating ? () => dateAnchor()?.getBoundingClientRect() : undefined, () => setDating(undefined));
+  const place = () => {
+    placeWords();
+    placeGrip();
+    placeDay();
+    // Losing a trigger unmounts its popup without an onOpenChange.
+    if (gripOpen && !grip) setGripOpen(false);
+    if (busy && !marking) setBusy(false);
+  };
+  usePlaced(root, place);
   const kind = KINDS.find((k) => k.kind === chosen?.kind);
 
   /** Over what is selected, or under it where a finger's own menu is over it; within the window either way. */
@@ -1825,6 +1829,16 @@ function Sheet({ file, state, moved, canEdit, offline, owned, people, away, memb
   const sized = (el: HTMLElement | null) => void el?.style.setProperty("--w", `${el.offsetWidth}px`);
   const under = (b: DOMRect, height: number, width = 240): CSSProperties => ({ left: Math.max(8, Math.min(b.left, innerWidth - width - 8)), ...(innerHeight - b.bottom > height + 16 ? { top: b.bottom + 6 } : { bottom: innerHeight - b.top + 6 }) });
 
+  function gripAt(id: string) {
+    const el = editor?.el(id);
+    if (!el) return;
+    const style = getComputedStyle(el);
+    // Cards have no line of their own. An equation's grip is beside its middle, or its first lines for a tall one.
+    const drawn = { sandbox: 6, table: 6, example: 6, math: Math.min(parseFloat(style.getPropertyValue("--drawn")) || 48, 96) / 2 - 14 }[el.dataset.kind as string];
+    const top = el.getBoundingClientRect().top + (drawn ?? parseFloat(style.paddingTop) + (parseFloat(style.lineHeight) - 28) / 2);
+    return new DOMRect(root.current!.getBoundingClientRect().left - 30, top);
+  }
+
   /** The block level with the pointer gets the grip, beside its first line. */
   function hover(e: ReactPointerEvent) {
     if (!canEdit || coding || e.pointerType === "touch" || narrow.matches || gripOpen || drop || e.buttons) return;
@@ -1833,13 +1847,7 @@ function Sheet({ file, state, moved, canEdit, offline, owned, people, away, memb
     const hit = document.elementFromPoint(page.left + 4, e.clientY);
     const over = hit?.closest<HTMLElement>("[data-for]");
     const el = over ? editor?.el(over.dataset.for!) : hit?.closest<HTMLElement>(".blk");
-    if (!el?.dataset.id) return setGrip(undefined);
-    const style = getComputedStyle(el);
-    // A sandbox and a table have no line of their own: their grip is at the top of their card. An
-    // equation's is beside its middle, or the middle of its first lines where it is a tall one.
-    const drawn = { sandbox: 6, table: 6, example: 6, math: Math.min(over?.offsetHeight ?? 48, 96) / 2 - 14 }[el.dataset.kind as string];
-    const top = el.getBoundingClientRect().top + (drawn ?? parseFloat(style.paddingTop) + (parseFloat(style.lineHeight) - 28) / 2);
-    if (grip?.id !== el.dataset.id || grip.top !== top) setGrip({ id: el.dataset.id, top, left: page.left - 30 });
+    setGrip(el?.dataset.id);
   }
 
   /** The drag that goes on: what it listens to goes with it, or with the page. */
@@ -1906,7 +1914,7 @@ function Sheet({ file, state, moved, canEdit, offline, owned, people, away, memb
     root.current!.closest(".page")!.addEventListener("scroll", scrolled, { signal });
   }
 
-  const gripped = grip && blocks.find((b) => b.id === grip.id);
+  const gripped = grip ? blocks.find((b) => b.id === grip) : undefined;
   /** What the page is called where a file of it is saved. */
   const named = state.title || "Untitled";
   /** The page as Markdown. A skill's is a SKILL.md: its name, and what it does and when to use it, over its writing. */
@@ -2065,8 +2073,7 @@ function Sheet({ file, state, moved, canEdit, offline, owned, people, away, memb
         onPointerMove={hover}
         onPointerLeave={(e) => !gripOpen && !drop && !(e.relatedTarget instanceof Element && e.relatedTarget.closest(".grip")) && setGrip(undefined)}
         onScroll={() => {
-          // What floats is placed from the selection, which moved with the page; with nothing floating, nothing is drawn again.
-          if (marking || linked || slash) redraw();
+          place();
           if (!gripOpen && !drop) setGrip(undefined);
           read();
         }}
@@ -2524,13 +2531,13 @@ function Sheet({ file, state, moved, canEdit, offline, owned, people, away, memb
         </div>
       </header>
 
-      <Float show={!!slash && offering && !!live}>
+      <Float show={!!slash && offering && !!box}>
         {() => {
-          if (slash!.sign === "@") return <TagMenu tags={tags} at={at} onAt={setRow} onPick={choose} style={under(live!, 400, 360)} />;
+          if (slash!.sign === "@") return <TagMenu tags={tags} at={at} onAt={setRow} onPick={choose} style={under(box!, 400, 360)} />;
           // After Base's DocSlashMenu: a section under its name, a hairline between two, and beside each row what it is.
           const height = Math.min(8 + found.length * 32 + sections.length * 28 + (sections.length - 1) * 9, 352);
           return (
-            <div className="menu floats slash" style={under(live!, height, 320)} onMouseDown={(e) => e.preventDefault()}>
+            <div className="menu floats slash" style={under(box!, height, 320)} onMouseDown={(e) => e.preventDefault()}>
               <ScrollFade role="listbox" aria-label="Insert a block">
                 <SignRows rows={found} at={at} onAt={setRow} onPick={choose} named lined />
               </ScrollFade>
@@ -2620,11 +2627,11 @@ function Sheet({ file, state, moved, canEdit, offline, owned, people, away, memb
         />
       )}
 
-      <CalendarPop at={dating ? { day: dating, anchor: () => held.current?.dateAnchor() } : undefined} onChange={(day) => held.current?.redate(day, sayDay(day))} onClose={() => setDating(undefined)} refocus={() => root.current} />
+      <CalendarPop at={dating && dayBox ? { day: dating, anchor: dateAnchor } : undefined} onChange={(day) => held.current?.redate(day, sayDay(day))} onClose={() => setDating(undefined)} refocus={() => root.current} />
 
       <Float show={linked && !marking}>
         {() => (
-        <div ref={sized} className="pill floats linked" style={over(live!, 32, true)}>
+        <div ref={sized} className="pill floats linked" style={over(box!, 32, true)}>
           <Tip label="Open link">
             <button type="button" className="tb" onMouseDown={(e) => e.preventDefault()} onClick={() => openLink(chosen!.href!)}>
               {/* A link to a page is said by that page's name, as it is now. */}
@@ -2638,29 +2645,29 @@ function Sheet({ file, state, moved, canEdit, offline, owned, people, away, memb
       </Float>
 
       {/* It stays while its block is dragged: the drag is the pointer's hold on it. */}
-      <Float show={!!grip && !!gripped}>
+      <Float show={!!gripBox && !!gripped}>
         {() => (
-        <div className="grip" data-away={gripOpen || undefined} style={{ top: grip!.top, left: grip!.left }} onPointerLeave={(e) => !gripOpen && !(e.relatedTarget instanceof Element && e.relatedTarget.closest(".page")) && setGrip(undefined)}>
+        <div className="grip" data-away={gripOpen || undefined} style={{ top: gripBox!.top, left: gripBox!.left }} onPointerLeave={(e) => !gripOpen && !(e.relatedTarget instanceof Element && e.relatedTarget.closest(".page")) && setGrip(undefined)}>
           <Menu
             label="Block"
             width={200}
             onOpenChange={(open) => {
               setGripOpen(open);
               // The block its menu is about is picked, as the band picks one: it shows which, and the keys are about it.
-              if (open) held.current?.choose([grip!.id]);
+              if (open) held.current?.choose([grip!]);
             }}
-            trigger={<IconButton icon={DragDropVerticalIcon} label="Drag to move, press for more" side="left" onPointerDown={(e) => drag(e, grip!.id)} />}>
+            trigger={<IconButton icon={DragDropVerticalIcon} label="Drag to move, press for more" side="left" onPointerDown={(e) => drag(e, grip!)} />}>
             {!SOLIDS.includes(gripped!.kind) && (
               <>
                 <Sub icon={TextFontIcon} label="Turn into" width={188}>
-                  <Turns checked={gripped!.kind} onTurn={(to) => editor!.turn(to, [grip!.id])} />
+                  <Turns checked={gripped!.kind} onTurn={(to) => editor!.turn(to, [grip!])} />
                 </Sub>
                 {/* A callout's ground and the color of its words: the plain one, or one of the colors, each shown as it is. Its icon is picked on the icon itself. */}
                 {gripped!.kind === "callout" &&
                   (["color", "ink"] as const).map((which) => (
                     <Sub key={which} icon={which === "color" ? PaintBoardIcon : TextColorIcon} label={which === "color" ? "Background" : "Text color"} width={172}>
                       {[undefined, ...COLORS].map((name) => (
-                        <Item key={name ?? "none"} media={<span className={`swatch callout-swatch is-${which}`} style={name && ({ "--c": `var(--${which === "color" ? "bg" : "tx"}-${name})` } as CSSProperties)} />} checked={gripped![which] === name} onSelect={() => editor!.look([grip!.id], { [which]: name })}>
+                        <Item key={name ?? "none"} media={<span className={`swatch callout-swatch is-${which}`} style={name && ({ "--c": `var(--${which === "color" ? "bg" : "tx"}-${name})` } as CSSProperties)} />} checked={gripped![which] === name} onSelect={() => editor!.look([grip!], { [which]: name })}>
                           {name ? name[0]!.toUpperCase() + name.slice(1) : "Default"}
                         </Item>
                       ))}
@@ -2669,10 +2676,10 @@ function Sheet({ file, state, moved, canEdit, offline, owned, people, away, memb
                 <Line />
               </>
             )}
-            <Item icon={Copy01Icon} onSelect={() => editor!.duplicate([grip!.id])}>
+            <Item icon={Copy01Icon} onSelect={() => editor!.duplicate([grip!])}>
               Duplicate
             </Item>
-            <Item icon={Delete02Icon} danger onSelect={() => (editor!.remove([grip!.id]), setGrip(undefined))}>
+            <Item icon={Delete02Icon} danger onSelect={() => (editor!.remove([grip!]), setGrip(undefined))}>
               Delete
             </Item>
           </Menu>
