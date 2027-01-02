@@ -202,14 +202,15 @@ function linkEnd(text: string, start: number) {
   if (text[i] === ")") return i;
   if (!/\s/.test(text[i])) return -1;
   while (/\s/.test(text[i])) i++;
-  const quote = text[i];
-  if (quote === '"' || quote === "'") {
+  // A title stands in quotes or parentheses.
+  const close = { '"': '"', "'": "'", "(": ")" }[text[i]];
+  if (close) {
     i++;
-    while (i < text.length && text[i] !== quote) {
+    while (i < text.length && text[i] !== close) {
       if (text[i] === "\\") i++;
       i++;
     }
-    if (text[i++] !== quote) return -1;
+    if (text[i++] !== close) return -1;
     while (/\s/.test(text[i])) i++;
   }
   return text[i] === ")" ? i : -1;
@@ -268,12 +269,15 @@ function unmark(text: string, open: RegExp) {
   return out + text.slice(from);
 }
 
+const CODE = /(?<=^|\n) {0,3}(`{3,}|~{3,})[^`\n]*(?:\n([^]*?))??(?:\n {0,3}\1[`~]*[ \t]*(?=\r?\n|$)|$)|(?<!`)(`+)(?!`)((?:[^\n]|\n(?![ \t]*\r?\n))+?)(?<!`)\3(?!`)|\\([!-/:-@[-`{-~])|`+/g;
+
 /** A message's words without their Markdown, on one line. A character that marks nothing there stays: user_id, C#, 2 * 3. */
 export const plain = (text: string) => {
-  // Set aside code and escaped punctuation before reading links and marks. Code ends with its paragraph; a lone backtick still drops out.
+  // Set aside code and escaped punctuation before reading links and marks. A fenced block goes to its closing fence, blank
+  // lines and all; inline code to as many backticks as opened it, in its paragraph. A lone backtick still drops out.
   const literals: string[] = [];
-  const source = text.replace(/`((?:[^`\n]|\n(?![ \t]*\r?\n))+)`|\\([!-/:-@[-`{-~])|`/g, (_, code, escaped) => {
-    const n = literals.push(code ?? escaped ?? "");
+  const source = text.replace(CODE, (_, fence, block, run, code, escaped) => {
+    const n = literals.push(fence ? ` ${block ?? ""} ` : run ? code : escaped ?? "");
     return `\`${n}\``;
   });
   const words = labels(source).replace(/^ {0,3}(?:#{1,6} |> ?|[*] )+/gm, "");
