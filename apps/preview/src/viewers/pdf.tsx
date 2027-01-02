@@ -165,14 +165,19 @@ export default function Pdf({ reader, name, onReady, onFail, say }: ViewerProps)
   const copyAll = async () => {
     if (copying.current) return;
     copying.current = true;
+    let none = false;
     const done = say({ text: `Copying all of ${name}`, busy: true });
     try {
       // The clipboard is asked for with the press: Safari lets nobody write to it later.
-      const text = shown.current!.viewer.getAllText().then((all) => new Blob([all ?? ""], { type: "text/plain" }));
+      const text = shown.current!.viewer.getAllText().then((all) => {
+        // A scan, say. Refused, the clipboard keeps what it has.
+        if ((none = !all?.trim())) throw new Error("no words");
+        return new Blob([all!], { type: "text/plain" });
+      });
       await navigator.clipboard.write([new ClipboardItem({ "text/plain": text })]);
       say({ text: "Copied", good: true });
     } catch {
-      say({ text: `Couldn't copy all of ${name}`, problem: true });
+      say({ text: none ? "This PDF has no words to copy" : `Couldn't copy all of ${name}`, problem: true });
     } finally {
       done();
       copying.current = false;
