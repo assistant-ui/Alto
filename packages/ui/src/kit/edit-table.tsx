@@ -70,7 +70,11 @@ export function EditTable({ label, rows, ids: given, focus, onChange, onUndo, on
     if (!held.current) return;
     const to = cellIn(was.ids, ids, held.current);
     // Taken out itself: the cell in its place is another one, and nothing is typed into that unasked.
-    if (!to && mine) return void cell({ r: Math.min(held.current.r, rows.length - 1), c: Math.min(held.current.c, wide - 1) })?.focus({ preventScroll: true });
+    if (!to && mine) {
+      // The first cell of a row that was the last goes back to the one before it, where the Tab that made the row was.
+      const back = held.current.r >= rows.length && !held.current.c;
+      return void cell({ r: Math.min(held.current.r, rows.length - 1), c: back ? wide - 1 : Math.min(held.current.c, wide - 1) })?.focus({ preventScroll: true });
+    }
     if (!to) {
       gap.current = cellGap(was.ids, ids, held.current);
       held.current = undefined;
@@ -150,7 +154,7 @@ export function EditTable({ label, rows, ids: given, focus, onChange, onUndo, on
   };
   /** A change of the table's shape. */
   const act = (make: (rows: string[][]) => string[][], to: At) => change(acted(table, make), to);
-  const addRow = (r: number) => rows.length < TABLE.rows && act((rows) => [...rows.slice(0, r), Array.from({ length: wide }, () => ""), ...rows.slice(r)], { r, c: at?.c ?? 0 });
+  const addRow = (r: number, c = at?.c ?? 0) => rows.length < TABLE.rows && act((rows) => [...rows.slice(0, r), Array.from({ length: wide }, () => ""), ...rows.slice(r)], { r, c });
   const addColumn = (c: number) => wide < TABLE.columns && act((rows) => rows.map((row) => [...row.slice(0, c), "", ...row.slice(c)]), { r: at?.r ?? 0, c });
   const moveRow = (r: number, to: number) => act((rows) => moved(rows, r, to), { r: to, c: at?.c ?? 0 });
   const moveColumn = (c: number, to: number) => act((rows) => rows.map((row) => moved(row, c, to)), { r: at?.r ?? 0, c: to });
@@ -180,7 +184,7 @@ export function EditTable({ label, rows, ids: given, focus, onChange, onUndo, on
     if (e.key === "Tab" && !e.altKey && !e.metaKey && !e.ctrlKey) {
       const i = r * wide + c + (e.shiftKey ? -1 : 1);
       if (i < 0) return;
-      if (i >= rows.length * wide) return onChange && (e.preventDefault(), void addRow(rows.length));
+      if (i >= rows.length * wide) return onChange && (e.preventDefault(), void addRow(rows.length, 0));
       go({ r: Math.floor(i / wide), c: i % wide });
     } else if (e.key === "ArrowUp" || e.key === "ArrowDown") {
       if (e.shiftKey || e.altKey || e.metaKey || e.ctrlKey || field.selectionStart !== field.selectionEnd) return;
