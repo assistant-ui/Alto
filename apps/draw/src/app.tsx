@@ -324,8 +324,8 @@ function Board({ board, kept }: { board: LiveWorker; kept?: Picked["kept"] }) {
       }
       return;
     }
-    // A pen or a finger, or the mouse's main button: a right or middle click draws nothing.
-    if (!state || !writer || e.button !== 0) return;
+    // After a pinch, no new touch is primary until every finger has lifted.
+    if (!state || !writer || !e.isPrimary || e.button !== 0) return;
     canvas.current!.setPointerCapture(e.pointerId);
     drawing.current = { pointer: e.pointerId, touch: e.pointerType === "touch", at: e.timeStamp, stroke: { id: crypto.randomUUID().slice(0, 18), color, size, points: point(e) } };
     paint();
