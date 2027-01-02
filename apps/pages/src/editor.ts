@@ -15,6 +15,7 @@
 // blocks by.
 import { TABLE } from "alto-ui/file-rules";
 import { isName } from "alto-ui/kit/sign-menu";
+import { mayStart } from "alto-ui/name-start";
 import { $createCodeNode, $isCodeNode, CodeNode } from "@lexical/code";
 import { $createHorizontalRuleNode, $isHorizontalRuleNode, HorizontalRuleNode } from "@lexical/extension";
 import { $createLinkNode, $isLinkNode, $toggleLink, LinkNode } from "@lexical/link";
@@ -1950,7 +1951,7 @@ export class Editor {
 
   // The "/" menu, and the "@" one
 
-  /** Keeps `slash` in step: it starts as a "/" or an "@" is typed after a space or at a line's start, and lasts while the caret is after it. */
+  /** Keeps `slash` in step: it starts as a "/" is typed after a space or at a line's start, or an "@" where a name may start, and lasts while the caret is after it. */
   #slashed(prev: Block[]) {
     const at = this.#at && samePos(this.#at.anchor, this.#at.focus) ? this.#at.focus : undefined;
     const b = at && this.#block(at.id);
@@ -1963,9 +1964,10 @@ export class Editor {
       // With nothing to show for it, it is still that one: "ㅎ" is on its way to "회의". Another sign takes over.
       if (!this.slash || this.#opts.offered()) return;
     }
-    if (at && text && (at.at < 2 || /\s/.test(text[at.at - 2]!))) {
+    if (at && text) {
       const sign = text[at.at - 1];
       if (sign !== "/" && sign !== "@") return;
+      if (sign === "@" ? !mayStart(text.slice(0, at.at - 1)) : at.at > 1 && !/\s/.test(text[at.at - 2]!)) return;
       // Typed just now: the block is one character longer than it was.
       const was = prev.find((one) => one.id === at.id);
       if (was !== b && plain(runsOf(was ?? START)).length === text.length - 1) this.slash = { sign, id: at.id, from: at.at - 1, query: "" };
