@@ -302,8 +302,8 @@ export type Observations = Record<string, Seen>;
 const box = ["x", "y", "w", "h", "rot"] as const;
 const geometry = [...box, "points", "from", "to"];
 
-/** Fields the page fits to the words after a change. */
-const fittedFields = (kind: unknown): string[] => kind === "note" || kind === "text" ? ["h"] : [];
+/** Fields the page sets by itself, which are no change of a person's: the height of a note or a text goes by its words, and where a line is by what it is joined to. */
+const fittedFields = (item: Seen): string[] => (item.kind === "note" || item.kind === "text" ? ["h"] : item.kind === "line" && (item.from || item.to) ? ["x", "y", "w", "h"] : []);
 
 /** Whether this field, and the others of its place and size that the page changed with it, still have the values it saw. */
 export function unchanged(now: Seen, seen: Seen, key: string): boolean {
@@ -318,13 +318,13 @@ export function seenFields(now: Seen, patch: Seen): Seen {
   keys.delete("text");
   if (geometry.some((key) => keys.has(key))) {
     if (now.kind === "line") keys.add("from").add("to");
-    if (keys.has("w")) for (const key of fittedFields(now.kind)) keys.delete(key);
+    if (keys.has("w") || now.kind === "line") for (const key of fittedFields(now)) keys.delete(key);
   }
   return Object.fromEntries([...keys].map((key) => [key, valueOf(now[key])]));
 }
 
 /** A remove checks every field except those the page fits itself. */
-export const itemMark = (item: Item, but = fittedFields(item.kind)) => markOf([item.kind, ...fieldsOf(item.kind).filter((key) => !but.includes(key)).map((key) => (item as Seen)[key])]);
+export const itemMark = (item: Item, but = fittedFields(item)) => markOf([item.kind, ...fieldsOf(item.kind).filter((key) => !but.includes(key)).map((key) => (item as Seen)[key])]);
 
 function stays(item: Item, saw?: Record<string, string>, marks?: Record<string, string>) {
   return ("text" in item && typeof saw?.[item.id] === "string" && item.text !== saw[item.id]) ||
@@ -383,7 +383,7 @@ export function changeItems(state: State, patches: Patch[], was: Record<string, 
     if (saw) {
       const changed = (key: string) => conflicts(to[key], saw[key], keys.has(key) ? from[key] ?? null : undefined);
       const moved = geometry.some(changed);
-      const refit = keys.has("text") ? fittedFields(item.kind) : [];
+      const refit = keys.has("text") ? fittedFields(item) : [];
       let skipped = false;
       for (const key of keys) {
         if (key === "id" || key === "text") continue;
