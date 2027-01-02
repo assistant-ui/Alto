@@ -8,7 +8,7 @@ import { Confirm, pastedFiles, Toasts, useNarrow, type Connection, type Toast } 
 import { onRestart } from "alto-ui/restart";
 import { useTemplateAsked } from "alto-ui/templates";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent } from "react";
-import { MAX_CHARS, MAX_IMAGES, MAX_ITEMS, settle, shownIn, type Item, type Kind, type LiveBox, type Presence, type Settings, type Shape, type State } from "../shared/board";
+import { MAX_CHARS, MAX_IMAGES, MAX_ITEMS, seenFields, settle, shownIn, type Item, type Kind, type LiveBox, type Presence, type Settings, type Shape, type State } from "../shared/board";
 import type { Commands } from "../backend/src/host";
 import { R, align, boundsOf, distribute, touches, union, type ById, type Edge, type Pt } from "../shared/geometry";
 import { GenerateDialog, useAiBoard } from "./ai-board";
@@ -16,7 +16,7 @@ import { useBoardGestures } from "./gestures";
 import { useBoardHistory } from "./history";
 import type { OnLong, Pictures } from "./items";
 import { count, pieces, tooLong } from "./long-text";
-import { copied, copies, COPIED, type Copied, newId, restack, sawIn } from "./ops";
+import { copied, copies, COPIED, type Copied, newId, restack, observed } from "./ops";
 import type { Other } from "./overlay";
 import { NO_PICTURE, pictureOf } from "./pictures";
 import { useBoardPresence } from "./presence";
@@ -56,8 +56,9 @@ const elsewhere = (target: EventTarget | null) => target instanceof Element && !
 const NOBODY: readonly Other[] = [];
 const NONE: Toast[] = [];
 
-export function Board({ state, send, canEdit, connection, pictures, keepPicture, pictureMax, begun, guest, movingOut, here, peers = NOBODY, onPresence, onShare, note, kept = NONE, onCloseNote }: {
+export function Board({ state, getState, send, canEdit, connection, pictures, keepPicture, pictureMax, begun, guest, movingOut, here, peers = NOBODY, onPresence, onShare, note, kept = NONE, onCloseNote }: {
   state: State;
+  getState?: () => State | undefined;
   send: Send;
   canEdit: boolean;
   connection: Connection;
@@ -114,7 +115,12 @@ export function Board({ state, send, canEdit, connection, pictures, keepPicture,
   const flash = (text: string) => setToasts([{ id: Date.now(), text, problem: true }]);
   const real = useMemo(() => new Map(items.map((item) => [item.id, item])), [items]);
 
-  const history = useBoardHistory({ real, send, flash, clearGesture: () => gestures.clear() });
+  // Two commands can go before the next render. Include everything the first already drew optimistically.
+  const current = () => {
+    const latest = getState?.()?.items;
+    return latest && latest !== items ? new Map(latest.map((item) => [item.id, item])) : real;
+  };
+  const history = useBoardHistory({ real, current, send, flash, clearGesture: () => gestures.clear() });
   const { run } = history;
   const change = act(run);
   const top = () => items.at(-1)?.z ?? 0;
@@ -515,7 +521,9 @@ export function Board({ state, send, canEdit, connection, pictures, keepPicture,
           onSet={(fields) => {
             // What this person's tools had of their own gives way to what the board is now told.
             setOwn((o) => Object.fromEntries(Object.entries(o).filter(([key]) => !(key in fields))));
-            send.settings(fields).catch((e: unknown) => flash(errorText(e)));
+            send.settings(fields, seenFields(getState?.()?.settings ?? settings, fields)).then((answer) => {
+              if ((answer as { kept?: string[] } | undefined)?.kept?.length) flash("Someone has changed that setting since, so it stays.");
+            }, (e: unknown) => flash(errorText(e)));
           }}
           count={items.length}
           onClear={() => ((cleared.current = false), setClearing(true))}
@@ -532,7 +540,7 @@ export function Board({ state, send, canEdit, connection, pictures, keepPicture,
         refocus={() => (cleared.current ? root.current : null)}
         onAction={(there) => {
           cleared.current = true;
-          run({ remove: there.map((i) => i.id), saw: sawIn(there) });
+          run(observed({ remove: there.map((i) => i.id) }, new Map(there.map((i) => [i.id, i]))));
           setSel([]);
         }}
       >

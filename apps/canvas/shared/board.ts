@@ -2,6 +2,7 @@
 // and how a command changes it. Plain, so the page takes it without the host's code, and the host, the page's own
 // guess at a command it hasn't heard back about, and a board kept in this browser all change a board the same way.
 
+import { markOf } from "alto-ui/as-seen";
 import { lay, layAgain } from "alto-ui/lay";
 import { lineBox, type ById } from "./geometry";
 
@@ -286,22 +287,79 @@ export function addItems(state: State, items: Item[]): Item[] {
   return added;
 }
 
+/** Missing optional fields travel as null. A stroke's points travel only in the change itself. */
+const valueOf = (value: unknown) => Array.isArray(value) ? markOf(value) : value ?? null;
+
+/** An omitted observation is an older command. A change already there can go through again. */
+function conflicts(now: unknown, seen: unknown, next?: unknown): boolean {
+  if (seen === undefined) return false;
+  const value = valueOf(now);
+  return value !== seen && (next === undefined || value !== valueOf(next));
+}
+
+export type Seen = Record<string, unknown>;
+export type Observations = Record<string, Seen>;
+const box = ["x", "y", "w", "h", "rot"] as const;
+const geometry = [...box, "points", "from", "to"];
+
+/** Whether this field, and the others of its place and size that the page changed with it, still have the values it saw. */
+export function unchanged(now: Seen, seen: Seen, key: string): boolean {
+  const changed = (field: string) => conflicts(now[field], seen[field]);
+  return geometry.includes(key) ? !geometry.some(changed) : !changed(key);
+}
+
+/** What a change depends on: the fields it makes another. Words have their own base for merging, and the height of a note or a text, which its words change too, goes with its width. */
+export function seenFields(now: Seen, patch: Seen): Seen {
+  const keys = new Set(Object.keys(patch));
+  keys.delete("id");
+  keys.delete("text");
+  if (geometry.some((key) => keys.has(key))) {
+    if (now.kind === "line") keys.add("from").add("to");
+    if ((now.kind === "note" || now.kind === "text") && keys.has("w")) keys.delete("h");
+  }
+  return Object.fromEntries([...keys].map((key) => [key, valueOf(now[key])]));
+}
+
+/** All the fields a remove takes away, in the same order on the page and in the file. */
+export const itemMark = (item: Item) => markOf([item.kind, ...fieldsOf(item.kind).map((key) => (item as Seen)[key])]);
+
+function stays(item: Item, saw?: Record<string, string>, marks?: Record<string, string>) {
+  return ("text" in item && typeof saw?.[item.id] === "string" && item.text !== saw[item.id]) ||
+    (typeof marks?.[item.id] === "string" && conflicts(itemMark(item), marks[item.id]));
+}
+
+/** What the board can still take of a checked settings patch. */
+export function changeSettings(settings: Settings, patch: Partial<Settings>, seen?: Seen): string[] {
+  const kept: string[] = [];
+  const now: Seen = settings;
+  for (const [key, value] of Object.entries(patch)) {
+    if (conflicts(now[key], seen?.[key], value)) kept.push(key);
+    else now[key] = value;
+  }
+  return kept;
+}
+
 /**
  * Makes each patch in the item it names, in place and only in the fields it names, so a stroke that moves keeps its
  * points as they are. One for an item that is gone changes nothing. `was`: the words of an item, by its id, that its new
  * ones were changed from: what somebody else wrote since stays (alto-ui/lay), and where there is no room for both nothing
  * of that item changes. `again`: these changes may be on the board already (a board in one browser, alto-ui/shared-kept).
- * Answers the items changed, and in `below` those whose new words were the first of their writer and went below somebody
- * else's (lay); or what is wrong with the first patch that can't be made, and then none is.
+ * `seen`: what the page changed each field from. `detaching`: let go only of items the preceding remove took away.
+ * Answers the items changed, in `kept` those with fields left alone, and in `below` those whose writer's first words
+ * went below somebody else's (lay). A bad patch answers what is wrong, and none is made.
  */
-export function changeItems(state: State, patches: Patch[], was: Record<string, string> = {}, again = false): { items: Item[]; below: string[] } | string {
+export function changeItems(state: State, patches: Patch[], was: Record<string, string> = {}, again = false, seen?: Observations, detaching = false): { items: Item[]; below: string[]; kept: string[] } | string {
   const below: string[] = [];
+  const kept: string[] = [];
   const byId = new Map(state.items.map((item) => [item.id, item]));
   const made = new Map<Item, { next: Item; keys: Set<string> }>();
   const worded = new Set<Item>();
   for (const patch of patches) {
     const item = byId.get(patch?.id);
-    if (!item) continue;
+    if (!item) {
+      if (patch && seen?.[patch.id]) kept.push(patch.id);
+      continue;
+    }
     const before = made.get(item);
     // A page sends an item twice only to move it (settle). Its words are compared letter by letter each time.
     if ("text" in patch && worded.size === worded.add(item).size) return "Change an item's words once in a change.";
@@ -316,6 +374,27 @@ export function changeItems(state: State, patches: Patch[], was: Record<string, 
   for (const [item, { next, keys }] of made) {
     const to = item as Record<string, unknown>;
     const from = next as Record<string, unknown>;
+    // Compare once, against the final box: settle can name a line twice.
+    const saw = seen?.[item.id];
+    if (saw) {
+      const changed = (key: string) => conflicts(to[key], saw[key], keys.has(key) ? from[key] ?? null : undefined);
+      const moved = geometry.some(changed);
+      const count = keys.size;
+      for (const key of keys) {
+        if (key === "id" || key === "text") continue;
+        if (geometry.includes(key) ? moved : changed(key)) keys.delete(key);
+      }
+      if (keys.size < count) kept.push(item.id);
+    }
+    if (detaching && item.kind === "line") {
+      // Of what is gone it lets go wherever it is by now, and of what stayed it doesn't.
+      for (const end of ["from", "to"] as const) if (!from[end] && item[end]) keys[byId.has(item[end]) ? "delete" : "add"](end);
+      if (!keys.has("from") && !keys.has("to")) for (const key of geometry) keys.delete(key);
+    }
+    if (saw && keys.size === 1 && keys.has("id")) {
+      made.delete(item);
+      continue;
+    }
     for (const key of keys) {
       if (key === "id" || key === "kind") continue;
       if (Object.hasOwn(from, key)) to[key] = from[key];
@@ -323,25 +402,27 @@ export function changeItems(state: State, patches: Patch[], was: Record<string, 
     }
   }
   pile(state);
-  return { items: [...made.keys()], below };
+  return { items: [...made.keys()], below, kept };
 }
 
 /**
  * `op` with the lines it leaves behind kept true: a line joined to something that moves keeps where its ends came to,
  * and one joined to something removed lets go of it and stays where it was.
  */
-export function settle<T extends { change?: Patch[]; remove?: string[]; saw?: Record<string, string> }>(op: T, items: readonly Item[], byId: ById): T & { change?: Patch[] } {
-  // One somebody has written in since `saw` stays, with the lines joined to it.
-  const removed = new Set(op.remove?.filter((id) => op.saw?.[id] === undefined || op.saw[id] === (byId.get(id) as { text?: string } | undefined)?.text));
+export function settle<T extends { change?: Patch[]; remove?: string[]; saw?: Record<string, string>; marks?: Record<string, string> }>(op: T, items: readonly Item[], byId: ById): T & { change?: Patch[] } {
+  // One somebody changed since stays, with the lines joined to it.
+  const removed = new Set(op.remove?.filter((id) => {
+    const item = byId.get(id);
+    return item ? !stays(item, op.saw, op.marks) : op.saw?.[id] === undefined;
+  }));
   const after = new Map(byId);
   const moved = new Set<string>();
-  const geometry = ["x", "y", "w", "h", "rot"] as const;
   for (const patch of op.change ?? []) {
     const item = after.get(patch.id);
     if (!item) continue;
     after.set(patch.id, { ...item, ...patch } as Item);
     // Leave a stationary item's lines as stored, which need not be where they are drawn.
-    if (geometry.some((key) => key in patch && patch[key] !== item[key])) moved.add(patch.id);
+    if (box.some((key) => key in patch && patch[key] !== item[key])) moved.add(patch.id);
   }
   const more: Patch[] = [];
   for (const item of items) {
@@ -354,14 +435,10 @@ export function settle<T extends { change?: Patch[]; remove?: string[]; saw?: Re
   return more.length ? { ...op, change: [...(op.change ?? []), ...more] } : op;
 }
 
-/**
- * Takes the items named off the board. `saw`: the words each had for whoever takes it off, by its id: one somebody else has
- * written in since stays (a remove can arrive long after it was made). Answers the ids that went.
- */
-export function removeItems(state: State, ids: string[], saw: Record<string, string> = {}): string[] {
-  const stays = (item: Item | undefined) => !!item && "text" in item && typeof saw?.[item.id] === "string" && item.text !== saw[item.id];
-  const there = new Map(state.items.map((i) => [i.id, i]));
-  const gone = new Set(ids.filter((id) => !stays(there.get(id))));
+/** Takes away unchanged items. Older pages name only the words they saw. Answers the ids that went. */
+export function removeItems(state: State, ids: string[], saw: Record<string, string> = {}, marks?: Record<string, string>): string[] {
+  const gone = new Set(ids);
+  for (const item of state.items) if (gone.has(item.id) && stays(item, saw, marks)) gone.delete(item.id);
   const removed = state.items.filter((i) => gone.has(i.id)).map((i) => i.id);
   if (removed.length) put(state.items, state.items.filter((i) => !gone.has(i.id)));
   return removed;

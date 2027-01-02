@@ -14,6 +14,8 @@ export interface Things<S> {
   state: (things: Thing[]) => S;
   /** The ids of the things a command changes. None: it goes as it is. */
   touches: (sent: Sent) => string[];
+  /** Whether a step matches the file for this field (including any fields that move with it), or for a whole removal. */
+  matches?: (step: Thing, theirs: Thing, field?: string) => boolean;
   /** The field with a thing's words. */
   words: string;
   /** The same thing again, near the first, under an id of its own. */
@@ -21,8 +23,9 @@ export interface Things<S> {
   /**
    * The commands that do this: things put up, fields changed (undefined: taken away), things removed. Those that name the words
    * they were made from name what is in `now`: a command can arrive long after this, and the file holds it against them.
+   * `sent` gives the original commands when one depends on another.
    */
-  make: (add: Thing[], change: Thing[], remove: string[], now: ReadonlyMap<string, Thing>) => Sent[];
+  make: (add: Thing[], change: Thing[], remove: string[], now: ReadonlyMap<string, Thing>, sent?: readonly Sent[]) => Sent[];
 }
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
@@ -53,7 +56,7 @@ export function since<S>(of: Things<S>, sent: readonly Sent[], before: ReadonlyM
     const wrote = !!mine && !!mine[of.words] && !same(mine[of.words], first?.[of.words]);
     if (!mine) {
       if (!theirs) continue;
-      if (all.some((step) => step && same(step, { ...step, ...theirs }))) remove.push(id);
+      if (all.some((step) => step && (of.matches?.(step, theirs) ?? same(step, { ...step, ...theirs })))) remove.push(id);
       else lost = true;
     } else if (!theirs) {
       // Never there, or somebody removed it: what was written here isn't lost with it.
@@ -65,7 +68,7 @@ export function since<S>(of: Things<S>, sent: readonly Sent[], before: ReadonlyM
       let beside = false;
       for (const field of new Set([...Object.keys(mine), ...Object.keys(first ?? {})])) {
         if (same(mine[field], theirs[field]) || all.every((step) => same(step?.[field], mine[field]))) continue;
-        if (all.some((step) => step && same(step[field], theirs[field]))) patch[field] = mine[field];
+        if (all.some((step) => step && (of.matches?.(step, theirs, field) ?? same(step[field], theirs[field])))) patch[field] = mine[field];
         else if (field === of.words && wrote) beside = layAgain(String(first?.[field] ?? ""), String(mine[field]), String(theirs[field] ?? "")) !== theirs[field];
         // One put up here that the file has already: how it is there is somebody's who came after.
         else lost ||= !!first && !same(mine[field], first[field]);
@@ -74,5 +77,5 @@ export function since<S>(of: Things<S>, sent: readonly Sent[], before: ReadonlyM
       if (Object.keys(patch).length > 1) change.push(patch);
     }
   }
-  return { sent: [...asIs, ...of.make(add, change, remove, now)], lost };
+  return { sent: [...asIs, ...of.make(add, change, remove, now, sent)], lost };
 }

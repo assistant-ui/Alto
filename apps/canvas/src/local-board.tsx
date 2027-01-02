@@ -6,7 +6,7 @@ import { movingOut, type MoveIn, type MoveWords } from "alto-ui/move-in";
 import { sameItems, useKept, useUnkeptNote } from "alto-ui/shared-kept";
 import { useCallback, useRef, useState } from "react";
 import type { Statewire } from "statewire";
-import { DEFAULTS, itemOf, settingsOf, type Item, type Settings, type State } from "../shared/board";
+import { DEFAULTS, itemOf, seenFields, settingsOf, type Item, type Settings, type State } from "../shared/board";
 import type { Commands } from "../backend/src/host";
 import { Board, HERE, type Send } from "./board";
 import { LINK_IMAGE_CHARS } from "./link";
@@ -74,7 +74,7 @@ export function moveOf(key: string, to: string, board: () => State, send: MoveSe
     },
     async addOwn(settings) {
       const patch = unset(settings as Settings, board().settings);
-      if (Object.keys(patch).length) await send("settings", patch);
+      if (Object.keys(patch).length) await send("settings", patch, seenFields(DEFAULTS, patch));
     },
     drop: () => dropKept(key),
   };
@@ -171,9 +171,9 @@ export function LocalBoard({ storage, first }: { storage: string; first?: () => 
         for (const id of shown) if (localStorage.getItem(pictureKey(storage, id)) === null && memory.current.has(id)) put(id, memory.current.get(id)!, shown);
         command("add", items);
       },
-      change: async (changes, was) => command("change", changes, was),
-      remove: async (ids, saw) => command("remove", ids, saw),
-      settings: async (patch) => command("settings", patch),
+      change: async (...args) => command("change", ...args),
+      remove: async (...args) => command("remove", ...args),
+      settings: async (...args) => command("settings", ...args),
       // One this browser has no room for isn't put on the board (addPictures).
       image: async (id, data) => put(id, data, []),
     };

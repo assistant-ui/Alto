@@ -104,9 +104,9 @@ export function LinkBoard({ live, opening }: { live: LiveText; opening: ReactNod
     const command = (method: string, ...params: unknown[]) => run({ method, params } as unknown as Statewire.Command<Commands>);
     return {
       add: async (items) => command("add", items),
-      change: async (changes, was) => command("change", changes, was),
-      remove: async (ids, saw) => command("remove", ids, saw),
-      settings: async (patch) => command("settings", patch),
+      change: async (...args) => command("change", ...args),
+      remove: async (...args) => command("remove", ...args),
+      settings: async (...args) => command("settings", ...args),
       // Kept here until its item is added: the text holds the pictures its items show.
       image: async (id, data) => put({ ...now.current, images: { ...now.current.images, [id]: data } }),
     };

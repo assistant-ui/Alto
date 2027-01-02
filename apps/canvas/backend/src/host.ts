@@ -21,7 +21,7 @@ import { useEffect, useState } from "react";
 import { useMcpEvent, useMcpServer } from "statewire/mcp";
 
 import type { Pt } from "../../shared/geometry";
-import { addItems, changeItems, FAR, itemOf, MAX_BOARD_POINTS, MAX_IMAGE_CHARS, MAX_IMAGES, MAX_ITEMS, MAX_PRESENT, pointsOf, removeItems, settingsOf, shownIn, type Color, type Item, type LiveBox, type AgentNames, type Patch, type Peer, type Presence, type Settings, type State } from "../../shared/board";
+import { addItems, changeItems, changeSettings, type Observations, type Seen, FAR, itemOf, MAX_BOARD_POINTS, MAX_IMAGE_CHARS, MAX_IMAGES, MAX_ITEMS, MAX_PRESENT, pointsOf, removeItems, settingsOf, shownIn, type Color, type Item, type LiveBox, type AgentNames, type Patch, type Peer, type Presence, type Settings, type State } from "../../shared/board";
 import { brief, canvasMcpTools, ITEM, MCP_INSTRUCTIONS, tipOf } from "./mcp";
 import type { Store } from "./store";
 import type { Atomic } from "../../../shared/statewire-app";
@@ -30,9 +30,9 @@ import { wholeCommands } from "../../../shared/whole-commands";
 export type Commands = {
   add(items: Item[]): { ids: string[] };
   /** `below`: the items with the first words of whoever wrote them, and somebody else's above them by now (alto-ui/shared-draft). */
-  change(changes: Patch[], was?: Record<string, string>): { ids: string[]; below?: string[] };
-  remove(ids: string[], saw?: Record<string, string>): { ids: string[]; kept?: string[] };
-  settings(patch: Partial<Settings>): Settings;
+  change(changes: Patch[], was?: Record<string, string>, seen?: Observations, detaching?: boolean): { ids: string[]; below?: string[]; kept?: string[] };
+  remove(ids: string[], saw?: Record<string, string>, marks?: Record<string, string>): { ids: string[]; kept?: string[] };
+  settings(patch: Partial<Settings>, seen?: Seen): Settings & { kept?: string[] };
   /** Keeps a picture's data, a data: URL, under the name the page gave it. */
   image(id: string, data: string): { id: string };
 };
@@ -208,31 +208,31 @@ const CanvasHost = resource((file: CanvasFile) => {
       ask();
       return { ids: fresh.map((i) => i.id) };
     },
-    change(changes: Patch[], was?: Record<string, string>) {
+    change(changes: Patch[], was?: Record<string, string>, seen?: Observations, detaching?: boolean) {
       writing(this, "change it");
-      const made = changeItems(state, listOf<Patch>(changes, "the changes"), was);
+      const made = changeItems(state, listOf<Patch>(changes, "the changes"), was, false, seen, detaching);
       if (typeof made === "string") throw new StatewireReject(made, { code: "bad-item" });
-      const { items, below } = made;
+      const { items, below, kept } = made;
       for (const item of items) file.board.put(item);
       ask();
-      return { ids: items.map((i) => i.id), ...(below.length && { below }) };
+      return { ids: items.map((i) => i.id), ...(below.length && { below }), ...(kept.length && { kept }) };
     },
-    remove(ids: string[], saw?: Record<string, string>) {
+    remove(ids: string[], saw?: Record<string, string>, marks?: Record<string, string>) {
       writing(this, "remove from it");
       // One already gone answers as removed: a retry after a lost answer isn't an error.
-      for (const id of removeItems(state, listOf<string>(ids, "the ids"), saw)) file.board.remove(id);
+      for (const id of removeItems(state, listOf<string>(ids, "the ids"), saw, marks)) file.board.remove(id);
       ask();
       const kept = ids.filter((id) => state.items.some((i) => i.id === id));
       return { ids, ...(kept.length && { kept }) };
     },
-    settings(patch: Partial<Settings>) {
+    settings(patch: Partial<Settings>, seen?: Seen) {
       const next = settingsOf(patch);
       if (typeof next === "string") throw new StatewireReject(next, { code: "bad-setting" });
       if (!Object.keys(next).length) return { ...state.settings };
       writing(this, "change its settings");
-      Object.assign(state.settings, next);
+      const kept = changeSettings(state.settings, next, seen);
       file.board.setSettings(state.settings);
-      return { ...state.settings };
+      return { ...state.settings, ...(kept.length && { kept }) };
     },
     image(id: string, data: string) {
       writing(this, "put pictures on it");

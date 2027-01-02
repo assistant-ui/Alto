@@ -4,9 +4,9 @@ import { PARTS, type Sent } from "alto-ui/begun";
 import { MOVING } from "alto-ui/move-in";
 import type { Thing } from "alto-ui/since";
 import type { Statewire } from "statewire";
-import { addItems, changeItems, DEFAULTS, itemOf, removeItems, settingsOf, type Item, type Patch, type State } from "../shared/board";
+import { addItems, changeItems, changeSettings, itemMark, seenFields, unchanged, DEFAULTS, itemOf, removeItems, settingsOf, type Item, type Patch, type State } from "../shared/board";
 import type { Commands } from "../backend/src/host";
-import { newId } from "./ops";
+import { newId, observed } from "./ops";
 
 /**
  * What a command makes of a board, as its host would: this page's changes the file hasn't answered yet, laid
@@ -21,14 +21,14 @@ export function fold(draft: State, command: Statewire.Command<Commands>, sent?: 
       addItems(draft, command.params[0].flatMap((raw) => (typeof itemOf(raw) === "string" ? [] : [itemOf(raw) as Item])));
       return;
     case "change":
-      changeItems(draft, command.params[0], command.params[1], again);
+      changeItems(draft, command.params[0], command.params[1], again, command.params[2], command.params[3]);
       return;
     case "remove":
-      removeItems(draft, command.params[0], command.params[1]);
+      removeItems(draft, ...command.params);
       return;
     case "settings": {
       const next = settingsOf(command.params[0]);
-      if (typeof next !== "string") Object.assign(draft.settings, next);
+      if (typeof next !== "string") changeSettings(draft.settings, next, command.params[1]);
       return;
     }
     // Pictures live outside state; the host stores their bytes separately.
@@ -46,10 +46,17 @@ const inChunks = <T,>(all: readonly T[]) => Array.from({ length: Math.ceil(all.l
 const SETTINGS = "settings";
 export const QUEUE = {
   apply: (draft: State, sent: Sent) => fold(draft, sent as unknown as Statewire.Command<Commands>, undefined, true),
-  parts: ({ method, params: [first, ...rest] }: Sent): Sent[] => (Array.isArray(first) && first.length > PARTS ? inChunks(first).map((some) => ({ method, params: [some, ...rest] })) : [{ method, params: [first, ...rest] }]),
+  parts: ({ method, params: [first, ...rest] }: Sent): Sent[] => {
+    if (!Array.isArray(first) || first.length <= PARTS) return [{ method, params: [first, ...rest] }];
+    return inChunks(first).map((some) => {
+      const ids = new Set(some.map((item) => typeof item === "string" ? item : item.id));
+      const part = rest.map((all) => all && typeof all === "object" ? Object.fromEntries(Object.entries(all).filter(([id]) => ids.has(id))) : all);
+      return { method, params: [some, ...part] };
+    });
+  },
   fewer: (sent: Sent[]): Sent[] => {
-    // Not words: what they were changed from goes with each.
-    const plain = ({ method, params }: Sent) => method === "change" && params[1] === undefined && (params[0] as Patch[]).every((patch) => patch.text === undefined);
+    // Only older changes without a base can be combined this way.
+    const plain = ({ method, params }: Sent) => method === "change" && params[1] === undefined && !params[2] && (params[0] as Patch[]).every((patch) => patch.text === undefined);
     const end = sent.findIndex((one) => !plain(one));
     const run = end < 0 ? sent : sent.slice(0, end);
     const by = new Map<string, Patch>();
@@ -58,25 +65,41 @@ export const QUEUE = {
     return made.length < run.length ? [...made, ...sent.slice(run.length)] : sent;
   },
   // The board's settings are one thing more. A thing's place in the pile is the file's to say.
-  things: ({ items, settings }: State): Thing[] => [...(items as unknown as Thing[]), { id: SETTINGS, ...settings }],
+  things: ({ items, settings }: State): Thing[] => [...(items as unknown as Thing[]), { ...settings, id: SETTINGS }],
   state: (things: Thing[]): State => ({ items: things.filter(({ id }) => id !== SETTINGS) as unknown as Item[], settings: { ...DEFAULTS, ...things.find(({ id }) => id === SETTINGS), id: undefined } as unknown as State["settings"] }),
   touches: ({ method, params: [first] }: Sent): string[] => (method === "settings" ? [SETTINGS] : method === "image" ? [] : (first as (string | { id: string })[]).map((one) => (typeof one === "string" ? one : one.id))),
+  // A draft held against the file after a disconnect keeps the same dependencies as a live command.
+  matches: (step: Thing, theirs: Thing, field?: string) => {
+    if (field === undefined) return itemMark(step as Item) === itemMark(theirs as Item);
+    if (field === "text") return step.text === theirs.text;
+    return unchanged(theirs, seenFields(step, { [field]: step[field] }), field);
+  },
   words: "text",
   beside: (thing: Thing): Thing => ({ ...thing, id: newId(), x: (thing.x as number) + 24, y: (thing.y as number) + 24 }),
   undone: ({ method, params: [first, words] }: Sent, answer: unknown) => {
     const { ids = [], kept = [] } = (answer ?? {}) as { ids?: string[]; kept?: string[] };
-    return method === "remove" ? kept.length > 0 : method === "change" && !!words && (first as Patch[]).some(({ id, text }) => text !== undefined && !ids.includes(id));
+    return kept.length > 0 || (method === "change" && !!words && (first as Patch[]).some(({ id, text }) => text !== undefined && !ids.includes(id)));
   },
-  make: (add: Thing[], change: Thing[], remove: string[], now: ReadonlyMap<string, Thing>): Sent[] => {
+  make: (add: Thing[], change: Thing[], remove: string[], now: ReadonlyMap<string, Thing>, sent: readonly Sent[] = []): Sent[] => {
     const words = (ids: string[]) => Object.fromEntries(ids.flatMap((id) => (typeof now.get(id)?.text === "string" ? [[id, now.get(id)!.text]] : [])));
     const patches = change.map((thing) => Object.fromEntries(Object.entries(thing).map(([key, value]) => [key, value ?? null])) as Patch);
     const settings = patches.find(({ id }) => id === SETTINGS);
     const rest = patches.filter(({ id }) => id !== SETTINGS);
+    // Keep the dependency on the removal when the queue is remade, even if the removal itself was refused.
+    const detaching = new Set(sent.flatMap(({ method, params }) => method === "change" && params[3] ? (params[0] as Patch[]).map(({ id }) => id) : []));
+    const items = now as ReadonlyMap<string, Item>;
+    const changes = (detach: boolean) => {
+      const change = rest.filter(({ id }) => detaching.has(id) === detach);
+      const was = words(change.flatMap(({ id, text }) => (text === undefined ? [] : [id])));
+      return change.length ? [{ method: "change", params: [change, was, observed({ change }, items).seen, detach] }] : [];
+    };
+    const { saw, marks } = observed({ remove }, items);
     return [
       ...(add.length ? [{ method: "add", params: [add] }] : []),
-      ...(rest.length ? [{ method: "change", params: [rest, words(rest.flatMap(({ id, text }) => (text === undefined ? [] : [id])))] }] : []),
-      ...(settings ? [{ method: "settings", params: [Object.fromEntries(Object.entries(settings).filter(([key]) => key !== "id"))] }] : []),
-      ...(remove.length ? [{ method: "remove", params: [remove, words(remove)] }] : []),
+      ...changes(false),
+      ...(settings ? [{ method: "settings", params: [Object.fromEntries(Object.entries(settings).filter(([key]) => key !== "id")), seenFields(now.get(SETTINGS) ?? DEFAULTS, settings)] }] : []),
+      ...(remove.length ? [{ method: "remove", params: [remove, saw, marks] }] : []),
+      ...changes(true),
     ];
   },
   past: ({ method, params }: Sent, before: Sent[]) => {

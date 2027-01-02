@@ -4,7 +4,7 @@ import { commitFirst, composing } from "alto-ui/keys";
 import { errorText } from "alto-ui/error-text";
 import { Dialog, Notice, type Toast } from "alto-ui/kit";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
-import type { Item } from "../shared/board";
+import { itemMark, type Item } from "../shared/board";
 import { boundsOf, touches, union, type Box, type ById, type Pt } from "../shared/geometry";
 import type { BoardHistory, Step } from "./history";
 import type { View } from "./viewport";
@@ -107,6 +107,7 @@ export function useAiBoard({
     }
     now.step.undo.remove!.push(item.id);
     Object.assign((now.step.undo.saw ??= {}), sawIn([item]));
+    (now.step.undo.marks ??= {})[item.id] = itemMark(item);
     now.step.redo.add!.push(item);
     history.touch(item.id);
     history.add([item]).catch((e: unknown) => {

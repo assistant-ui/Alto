@@ -5,7 +5,7 @@ import { useRef, useState } from "react";
 import { settle, type Item } from "../shared/board";
 import type { ById } from "../shared/geometry";
 import type { Send } from "./board";
-import { batches, changesNothing, inverse, removals, sawIn, unlessChanged, type Op } from "./ops";
+import { batches, changesNothing, inverse, leftAlone, observed, removals, unlessChanged, type Op } from "./ops";
 
 /** One step of undo: what was done, and what takes it back. */
 export type Step = { undo: Op; redo: Op };
@@ -15,11 +15,13 @@ export type Changed = (ids: string[] | undefined, below: string[] | undefined) =
 
 export function useBoardHistory({
   real,
+  current = () => real,
   send,
   flash,
   clearGesture,
 }: {
   real: ById;
+  current?: () => ById;
   send: Send;
   flash: (text: string) => void;
   clearGesture: () => void;
@@ -54,41 +56,43 @@ export function useBoardHistory({
     for (const { id } of op.add ?? []) adding.current.add(id);
     // A step's commands all go at once, in order: one held for an answer would land after an Undo or Redo pressed meanwhile.
     const added = batches(op.add ?? []).map((batch) => add(batch).catch((e: unknown) => refused.push(e)));
-    const changed = op.change?.length ? (send.change(op.change, op.was) as Promise<{ ids?: string[]; below?: string[] } | undefined>) : undefined;
+    // Detach lines after the remove, so an item the file kept stays joined.
     const removed = (op.remove?.length ? removals(op.remove, op.saw) : []).map((ids) => {
-      const saw = op.saw && Object.fromEntries(ids.flatMap((id) => (op.saw![id] === undefined ? [] : [[id, op.saw![id]!]])));
-      return send.remove(ids, saw) as Promise<{ kept?: string[] } | undefined>;
+      const part = (all?: Record<string, string>) => all && Object.fromEntries(ids.flatMap((id) => (typeof all[id] === "string" ? [[id, all[id]]] : [])));
+      return send.remove(ids, part(op.saw), part(op.marks)) as Promise<{ kept?: string[] } | undefined>;
     });
+    const changed = op.change?.length ? (send.change(op.change, op.was, op.seen, !!removed.length) as Promise<{ ids?: string[]; below?: string[]; kept?: string[] } | undefined>) : undefined;
     const [made, answers] = await Promise.all([changed, Promise.all(removed)]);
     if (changed) onChanged?.(made?.ids, made?.below);
-    const kept = answers.flatMap((answer) => answer?.kept ?? []);
-    if (kept.length) flash(kept.length > 1 ? "Someone has written in some of those since, so they stay." : "Someone has written in that since, so it stays.");
+    const kept = leftAlone([...(made?.kept ?? []), ...answers.flatMap((answer) => answer?.kept ?? [])], op);
+    if (kept.length) flash(kept.length > 1 ? "Someone has changed some of those since, so they stay." : "Someone has changed that since, so it stays.");
     await Promise.all(added);
     if (refused.length) throw refused[0];
   };
 
   /** Does `op`, as one step of undo unless `record` is off, back to the items as they are in `before`. `onChanged`: the items the file says it changed. `say`: gets the error it ended with, in place of the notice. Answers whether the board took it. */
-  async function run(op: Op, record = true, before: ById = real, onChanged?: Changed, say?: (e: unknown) => void): Promise<boolean> {
+  async function run(op: Op, record = true, before?: ById, onChanged?: Changed, say?: (e: unknown) => void): Promise<boolean> {
     if (!op.add?.length && !op.change?.length && !op.remove?.length) return true;
+    const now = current();
+    before ??= now;
     // Someone can delete part of the selection during a drag. Keep changes to items still on their way to the board.
     if (record && op.change) {
       const change = op.change.filter(
         ({ id }) =>
-          real.has(id) || adding.current.has(id) || op.add?.some((item) => item.id === id),
+          now.has(id) || adding.current.has(id) || op.add?.some((item) => item.id === id),
       );
       op = { ...op, change };
     }
-    if (op.remove?.length) op = settle(op, [...real.values()], real);
+    if (op.remove?.length) op = settle(op, [...now.values()], now);
     // Let go where it was, or the same color picked again: nothing to send, and no step that would end Redo.
-    if (record && changesNothing(op, real)) {
+    if (record && changesNothing(op, now)) {
       clearGesture();
       return true;
     }
-    const seen = (by: ById) => (op.remove?.length && !op.saw ? { ...op, saw: sawIn(op.remove.flatMap((id) => by.get(id) ?? [])) } : op);
-    // Done again it takes away what its undo brought back: the items as they were in `before`.
-    if (record) push({ undo: inverse(op, before), redo: seen(before) });
-    // What a remove takes away is what its person sees now, unless it says what they saw.
-    return carryOut(seen(real), onChanged, say);
+    // A text being erased can have unsaved words. Redo takes away what Undo brings back.
+    const redo = observed(op, before);
+    if (record) push({ undo: inverse(op, before), redo });
+    return carryOut(op.remove && before !== now ? observed(op, now) : redo, onChanged, say);
   }
 
   /** What an undo does too, as it is: it doesn't settle, as what it takes away can come back, and a line somebody joined to it is then joined again. */
@@ -114,7 +118,8 @@ export function useBoardHistory({
     if (!step) return undefined;
     onStep?.(step);
     setTick((n) => n + 1);
-    const [op, left] = back ? unlessChanged(step.undo, step.redo, real, adding.current) : unlessChanged(step.redo, step.undo, real, adding.current);
+    const now = current();
+    const [op, left] = back ? unlessChanged(step.undo, step.redo, now, adding.current) : unlessChanged(step.redo, step.undo, now, adding.current);
     if (op.add?.length || op.change?.length || op.remove?.length) {
       // Only what is done now is there to take back.
       (back ? undone : steps).current.push(Object.assign(step, back ? { undo: op, redo: left } : { undo: left, redo: op }));

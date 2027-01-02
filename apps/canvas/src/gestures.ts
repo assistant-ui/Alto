@@ -7,7 +7,7 @@ import { MAX_POINTS, settle, type Item, type LineItem, type Patch, type PenItem,
 import { R, around, boundsOf, clamp, endsOf, holds, middle, snap, touches, turn, union, type Box, type ById, type Guide, type Pt } from "../shared/geometry";
 import type { Tool } from "./board";
 import { boardAt, K_MAX, K_MIN, type View } from "./viewport";
-import { newId, type Op } from "./ops";
+import { newId, observed, type Op } from "./ops";
 import { useEvent } from "./use-event";
 import { hasWords } from "./words";
 
@@ -25,7 +25,7 @@ type Gesture =
   | { kind: "band"; start: Pt; kept: string[]; end?: Pt }
   | { kind: "draw"; id: string; points: Pt[]; z: number }
   | { kind: "make"; id: string; start: Pt; from?: string; z: number }
-  | { kind: "erase"; ids: Set<string>; at: Pt };
+  | { kind: "erase"; ids: Map<string, Item>; at: Pt };
 
 /** Where the pointer took hold relative to the edges it moves, even when the handle sits outside the box. */
 const handleOffset = (p: Pt, box: Box, handle: string): Pt => ({
@@ -143,7 +143,7 @@ export function useBoardGestures({
   setView: (next: View | ((v: View) => View)) => void;
   editing: string | undefined;
   setEditing: (id: string | undefined) => void;
-  run: (op: Op) => Promise<boolean>;
+  run: (op: Op, record?: boolean, before?: ById) => Promise<boolean>;
   full: (adding?: number) => boolean;
 }) {
   /** The gesture in hand, over the board's state: changes to items, an item being drawn, strokes under the eraser. */
@@ -173,7 +173,7 @@ export function useBoardGestures({
   const boxes = (of: readonly Item[], shown: ById) => of.map((item) => boundsOf(item, shown));
   const toBoard = (e: ReactPointerEvent<HTMLDivElement>) => boardAt(e.clientX, e.clientY, e.currentTarget.getBoundingClientRect(), view);
 
-  const gesture = useRef<Gesture>(undefined);
+  const gesture = useRef<Gesture & { before: ById }>(undefined);
   const pointers = useRef(new Map<number, Pt>());
   const lastDown = useRef({ at: 0, x: 0, y: 0 });
   const pending = useRef<number>(undefined);
@@ -213,7 +213,7 @@ export function useBoardGestures({
     setBusy(false);
   }
   const begin = (g: Gesture) => {
-    gesture.current = g;
+    gesture.current = Object.assign(g, { before: real });
     // A press on an item is a move only once it moves: until then what is over the selection stays.
     setBusy(g.kind !== "pan" && g.kind !== "band" && g.kind !== "move");
   };
@@ -333,7 +333,7 @@ export function useBoardGestures({
     }
     setSel([]);
     if (tool === "eraser") {
-      const g = { kind: "erase" as const, ids: new Set<string>(), at: p };
+      const g = { kind: "erase" as const, ids: new Map<string, Item>(), at: p };
       begin(g);
       return erase(g, p);
     }
@@ -360,11 +360,11 @@ export function useBoardGestures({
       for (let i = 0; i <= steps && !g.ids.has(item.id); i++) {
         // In the stroke's own frame, where it is upright.
         const q = turn({ x: at.x + ((p.x - at.x) * i) / steps, y: at.y + ((p.y - at.y) * i) / steps }, middle(item), -item.rot);
-        if (near(item, { ...q, w: 0, h: 0 }) && path?.isPointInStroke({ x: q.x - item.x, y: q.y - item.y })) g.ids.add(item.id);
+        if (near(item, { ...q, w: 0, h: 0 }) && path?.isPointInStroke({ x: q.x - item.x, y: q.y - item.y })) g.ids.set(item.id, item);
       }
     }
     g.at = p;
-    setFaint(new Set(g.ids));
+    setFaint(new Set(g.ids.keys()));
   }
 
   function move(e: ReactPointerEvent<HTMLDivElement>) {
@@ -529,8 +529,12 @@ export function useBoardGestures({
     }
     if (e.type === "pointercancel") return drop();
     if (g.kind === "band" && g.end) return pickBand(g, around([g.start, toBoard(e)]));
+    // A move is relative to the board at the press, even if another move arrived while the pointer was down.
+    const commit = () => {
+      if (preview) void run(settle({ change: [...preview.values()] }, [...g.before.values()], g.before), true, g.before);
+    };
     if (g.kind === "move") {
-      if (g.moved && preview) void run(settle({ change: [...preview.values()] }, items, real));
+      if (g.moved && preview) commit();
       else if (g.only) setSel(g.only);
       return;
     }
@@ -541,7 +545,7 @@ export function useBoardGestures({
         // A joined end follows the item wherever on it the pointer lands.
         if (joining && joining === (g.which === "a" ? line.from : line.to)) return drop();
       }
-      if (preview) void run(settle({ change: [...preview.values()] }, items, real));
+      commit();
       return;
     }
     if (g.kind === "draw") {
@@ -551,7 +555,7 @@ export function useBoardGestures({
       return;
     }
     if (g.kind === "erase") {
-      void run({ remove: [...g.ids] });
+      void run(observed({ remove: [...g.ids.keys()] }, g.ids));
       return;
     }
     if (g.kind === "make") {

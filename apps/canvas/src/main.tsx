@@ -22,14 +22,14 @@ import { useMoveIn } from "alto-ui/move-in";
 import { MoveQuestion } from "alto-ui/move-question";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { DEFAULTS, type AgentNames, type Item, type Patch, type Presence, type State } from "../shared/board";
+import { DEFAULTS, seenFields, type AgentNames, type Observations, type Item, type Patch, type Presence, type State } from "../shared/board";
 import type { Commands } from "../backend/src/host";
 import type { Statewire } from "statewire";
 import { Board, HERE, type Send } from "./board";
 import { LinkBoard } from "./link-board";
 import { useGiveMissing } from "./missing";
 import { dropKept, kept, LocalBoard, MOVE_WORDS, moveOf, unset } from "./local-board";
-import { batches, newId } from "./ops";
+import { batches, leftAlone, newId } from "./ops";
 import { fold, QUEUE } from "./queue";
 import { templateItems } from "./templates";
 import { isWelcome, welcome, WELCOME_FILE } from "./welcome";
@@ -193,6 +193,7 @@ function LiveBoard(board: LiveBoardFile) {
     <>
       <Board
         state={state}
+        getState={getState}
         send={send.current}
         canEdit={canEdit}
         connection={connection}
@@ -212,9 +213,14 @@ function LiveBoard(board: LiveBoardFile) {
   );
 }
 
-/** The words that aren't on the board, by item, after a kept command (useKeepUnsent): all of one refused, else those of the items a change couldn't be made in, which its answer leaves out. */
-const wordsLost = ({ method, params }: Statewire.CommandUpdate<Commands>, answer: unknown) =>
-  Object.fromEntries((method === "change" || (method === "add" && !answer) ? (params[0] as Patch[]) : []).flatMap(({ id, text }) => (typeof text === "string" && !(answer as { ids: string[] } | undefined)?.ids.includes(id) ? [[id, text]] : [])));
+/** Give back unsaved words to copy. A skipped field or removal needs only the notice. */
+const wordsLost = ({ method, params }: Statewire.CommandUpdate<Commands>, answer: unknown): Record<string, string> | true => {
+  const { ids = [], kept } = (answer ?? {}) as { ids?: string[]; kept?: string[] };
+  const changes = method === "change" || (method === "add" && !answer) ? params[0] as Patch[] : [];
+  const words = Object.fromEntries(changes.flatMap(({ id, text }) => typeof text === "string" && text.trim() && !ids.includes(id) ? [[id, text]] : []));
+  const left = kept && leftAlone(kept, method === "change" ? { change: params[0] as Patch[], seen: params[2] as Observations } : {});
+  return left?.length && !Object.keys(words).length ? true : words;
+};
 
 /** The commands that make a board: its pictures, its items and its settings. An item that is there already is left as it is. */
 function wholeOf({ items, settings }: State, images: Record<string, string>): Sent[] {
@@ -222,7 +228,7 @@ function wholeOf({ items, settings }: State, images: Record<string, string>): Se
   return [
     ...items.flatMap((item) => (item.kind === "image" && images[item.image] ? [{ method: "image", params: [item.image, images[item.image]] }] : [])),
     ...(items.length ? batches(items).map((batch) => ({ method: "add", params: [batch] })) : []),
-    ...(Object.keys(own).length ? [{ method: "settings", params: [own] }] : []),
+    ...(Object.keys(own).length ? [{ method: "settings", params: [own, seenFields(DEFAULTS, own)] }] : []),
   ];
 }
 /** `commands`, the first of which puts what the board started with into its file before it. */

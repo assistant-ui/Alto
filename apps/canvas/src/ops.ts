@@ -1,11 +1,45 @@
 // What a person does to a board, as the commands it becomes: one step of undo is an Op and the Op that takes it back.
 // Here too is what keeps a step whole: lines that stay true to what they are joined to, copies with names of their
 // own, and places in the pile.
-import { itemOf, type Item, type LineItem, type Patch } from "../shared/board";
+import { itemMark, itemOf, seenFields, unchanged, type Observations, type Item, type LineItem, type Patch } from "../shared/board";
 import { R, lineBox, type ById } from "../shared/geometry";
 
-/** Items to add, then changes to make, then ids to remove. `was`: the words each new text in `change` was changed from, by the item's id, so what somebody else wrote since stays. */
-export type Op = { add?: Item[]; change?: Patch[]; was?: Record<string, string>; remove?: string[]; /** The words each item in `remove` had, by its id: one somebody else has written in since stays. */ saw?: Record<string, string> };
+/** A step and what it was made against. `was` and `saw` carry words for merging and for older hosts. */
+export type Op = {
+  add?: Item[];
+  change?: Patch[];
+  was?: Record<string, string>;
+  seen?: Observations;
+  remove?: string[];
+  saw?: Record<string, string>;
+  marks?: Record<string, string>;
+};
+
+/** What this step saw, kept with it so Undo and Redo never adopt somebody else's later changes as their own. */
+export function observed(op: Op, byId: ById): Op {
+  const out = { ...op };
+  if (op.change && !op.seen) {
+    const seen: Observations = Object.create(null);
+    for (const patch of op.change) {
+      const item = byId.get(patch.id);
+      if (item) seen[patch.id] = { ...seen[patch.id], ...seenFields(item, patch) };
+    }
+    out.seen = seen;
+  }
+  if (op.remove && !op.marks) {
+    const items = op.remove.flatMap((id) => byId.get(id) ?? []);
+    out.saw ??= sawIn(items);
+    out.marks = Object.fromEntries(items.map((item) => [item.id, itemMark(item)]));
+    for (const id of op.remove) if (!byId.has(id)) out.marks[id] = "";
+  }
+  return out;
+}
+
+/** Of the items the file left alone (`kept`), those a person is told of: not a line that only follows what it is joined to. */
+export function leftAlone(kept: string[], { change = [], remove = [], seen }: Pick<Op, "change" | "remove" | "seen">): string[] {
+  const done = new Set([...change.map(({ id }) => id), ...remove]);
+  return [...new Set(kept)].filter((id) => ![seen?.[id]?.from, seen?.[id]?.to].some((end) => typeof end === "string" && done.has(end)));
+}
 
 export const newId = () => crypto.randomUUID().replaceAll("-", "").slice(0, 16);
 
@@ -23,7 +57,12 @@ export const changesNothing = (op: Op, byId: ById) =>
 
 /** The Op that takes `op` back, on the board as it is before it. */
 export function inverse(op: Op, byId: ById): Op {
-  return {
+  const after = new Map(op.add?.map((item) => [item.id, item]));
+  for (const patch of op.change ?? []) {
+    const item = after.get(patch.id) ?? byId.get(patch.id);
+    if (item) after.set(item.id, { ...item, ...patch } as Item);
+  }
+  return observed({
     add: op.remove?.flatMap((id) => byId.get(id) ?? []),
     change: op.change?.flatMap((patch) => {
       const item = byId.get(patch.id) as Record<string, unknown> | undefined;
@@ -31,14 +70,12 @@ export function inverse(op: Op, byId: ById): Op {
     }),
     ...(op.was && { was: Object.fromEntries((op.change ?? []).flatMap((patch) => (typeof patch.text === "string" ? [[patch.id, patch.text]] : []))) }),
     remove: op.add?.map((item) => item.id),
-    ...(op.add && { saw: sawIn(op.add) }),
-  };
+  }, after);
 }
 
 /**
  * `op`, an undo or a redo, without what somebody else has changed since: each field that isn't as the step left it (`left`)
- * stays. With it, `left` without those fields, for the way back. Words keep both (`was`). The height of a note or a text, which
- * its words also change by themselves, goes with its width. A line's box is one, apart from what its ends are joined to. Where all that is left
+ * stays. With it, `left` without those fields, for the way back. Words keep both (`was`). A box and the ends of a line move together. Where all that is left
  * was so before the step too, as the corner a resize held still, there is nothing to do. An item to remove that somebody
  * deleted is gone already, unless it is still on its way there (`adding`).
  */
@@ -58,10 +95,8 @@ export function unlessChanged(op: Op, left: Op, byId: ById, adding: ReadonlySet<
         return [];
       }
       if (!item || !was) return [patch];
-      const differs = (key: string) => key in was && (item[key] ?? null) !== (was[key] ?? null);
-      const box = ["x", "y", "w", "h"];
-      const theirs = (key: string) => (item.kind === "line" && box.includes(key) ? box.some(differs) : key !== "text" && differs(key === "h" && (item.kind === "note" || item.kind === "text") ? "w" : key));
-      const kept = Object.entries(patch).filter(([key]) => key !== "id" && !theirs(key));
+      const seen = op.seen?.[patch.id] ?? seenFields(was, was);
+      const kept = Object.entries(patch).filter(([key]) => key !== "id" && (key === "text" || unchanged(item, seen, key)));
       theirsToo ||= kept.length < Object.keys(patch).length - 1;
       return kept.length ? [{ id: patch.id, ...Object.fromEntries(kept) }] : [];
     }),

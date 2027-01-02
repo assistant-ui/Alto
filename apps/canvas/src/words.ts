@@ -12,7 +12,7 @@ import type { Send } from "./board";
 import type { Drawing } from "./draw";
 import type { BoardHistory, Changed, Step } from "./history";
 import { resumeAt, type OnText, type Wordy } from "./items";
-import { newId } from "./ops";
+import { newId, observed } from "./ops";
 import { useEvent } from "./use-event";
 
 export const hasWords = (item: Item): item is Wordy => item.kind === "shape" || item.kind === "note" || item.kind === "text";
@@ -163,8 +163,8 @@ export function useBoardWords({
     if (recorded) {
       // Only what the typing changed: a size or words someone else gave it since stay, undone or done again.
       const put = (to: { text: string; h: number }, from: string) => ({ change: [{ id, ...(text !== now.text ? { text: to.text } : {}), ...(h !== now.h ? { h: to.h } : {}) }], was: { [id]: from } });
-      now.step!.undo = put(now, text);
-      now.step!.redo = put({ text, h }, now.text);
+      now.step!.undo = observed(put(now, text), new Map([[id, { ...item, text, h }]]));
+      now.step!.redo = observed(put({ text, h }, now.text), new Map([[id, { ...item, h: now.h }]]));
       // All of it is someone else's by now: nothing to undo.
       if (text === now.text && h === now.h) history.dropStep(now.step!);
     }
@@ -203,7 +203,7 @@ export function useBoardWords({
       if (Math.abs(h - item.h) < 1 || h > MAX_SIDE || begun?.() === false) return [];
       return h > item.h || (item.kind === "text" && history.wasTouched(item.id)) ? [{ id: item.id, h }] : [];
     });
-    if (change.length) send.change(change).catch(() => {});
+    if (change.length) send.change(change, undefined, observed({ change }, real).seen).catch(() => {});
   });
   const onFit = useEvent((item: Item, need: () => number) => {
     if (fits.current.push([item, need]) === 1) queueMicrotask(fitAll);

@@ -27,10 +27,10 @@ export const joinTyping: Join = ([first], [then]) => {
  * Not for Images or Sheets: there a late change takes the place of what somebody else wrote meanwhile, in a mark or a cell.
  *
  * `lost`: the words of such a command that aren't in the file, each by the thing they are for: refused, or with `answer`,
- * the file's, not done for that thing. Undefined for one that changes nothing. A later one of the same thing from the same tab takes the place of the one before.
+ * the file's, not done for that thing. True for one left undone with no words to copy. Undefined for one that changes nothing. A later one of the same thing from the same tab takes the place of the one before.
  * `keeps` is for useStatewire, and the page shows `toasts` (the kit's Toasts).
  */
-export function useKeepUnsent<C extends Statewire.Commands>(worker: LiveWorker, lost: (command: Statewire.CommandUpdate<C>, answer: Awaited<ReturnType<C[keyof C]>> | undefined) => Record<string, string | undefined> | undefined, join?: Join) {
+export function useKeepUnsent<C extends Statewire.Commands>(worker: LiveWorker, lost: (command: Statewire.CommandUpdate<C>, answer: Awaited<ReturnType<C[keyof C]>> | undefined) => Record<string, string | undefined> | true | undefined, join?: Join) {
   const [notes] = useState(() => new Map<string, number>());
   const { toasts, say, close } = useWordNotes();
   function answered(command: Statewire.CommandUpdate<C>, place = "") {
@@ -38,7 +38,7 @@ export function useKeepUnsent<C extends Statewire.Commands>(worker: LiveWorker, 
     if (status !== "settled" || localMeta !== KEPT_COMMAND || (failure && failure.fate !== "rejected")) return;
     const not = lost(command, failure ? undefined : ((result ?? {}) as Awaited<ReturnType<C[keyof C]>>));
     if (!not) return;
-    const words = Object.entries(not).filter(([, text]) => text?.trim());
+    const words = not === true ? [["", ""]] : Object.entries(not).filter(([, text]) => text?.trim());
     // Refused with no words in it, it is said all the same, once for all of those.
     for (const [thing, text] of words.length || !failure ? words : [["", ""]]) {
       const key = thing ? JSON.stringify([place, thing]) : "";
