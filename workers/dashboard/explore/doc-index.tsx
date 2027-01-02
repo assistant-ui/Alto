@@ -35,7 +35,7 @@ export function Group({ name, items, current }: { name: string; items: Doc[]; cu
 
 export function SearchButton({ onClick }: { onClick?: () => void }) {
   return (
-    <button className="ex-find-docs" type="button" onClick={onClick} disabled={!onClick} aria-haspopup="dialog" aria-keyshortcuts="/">
+    <button className="ex-find-docs" type="button" onClick={onClick} disabled={!onClick} aria-label="Search docs" aria-haspopup="dialog" aria-keyshortcuts="/">
       <Icon name="search-01" size={17} />
       <span>Search docs</span>
       <Kbd>/</Kbd>

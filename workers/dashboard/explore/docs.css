@@ -1054,6 +1054,13 @@
   }
 }
 @container docs (max-width: 350px) {
+  .ex-chapters .ex-find-docs {
+    width: 40px;
+    justify-content: center;
+  }
+  .ex-chapters .ex-find-docs > span {
+    display: none;
+  }
   .ex-starts a > .hs-icon {
     display: none;
   }
