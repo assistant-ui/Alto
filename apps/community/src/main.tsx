@@ -207,7 +207,10 @@ function CommunityPage({ worker, state, send, outbox, documents, me, canEdit, co
   const nameOf = (id: string) => (state.members.find((m) => m.id === id) ?? state.agents.find((a) => a.id === id))?.name ?? "Someone";
   const sessions = useAgents(state, me, send);
   const agents = state.agents.filter((a) => a.endedAt === undefined);
-  const working = agents.filter((a) => sessions.get(a.id)?.state === "working");
+  const working = agents.filter((a) => {
+    const session = sessions.get(a.id);
+    return session?.state === "working" && !session.why;
+  });
   const addAgent = isAdmin && agents.length < LIMITS.agents ? (channel: string) => setEditing({ what: "agent", channel }) : undefined;
   const canPost = !!channel && canPostIn(channel.id);
   const cannotPost = canEdit && channel && !canPost ? `Only the owner and admins post in #${channel.name}.` : undefined;

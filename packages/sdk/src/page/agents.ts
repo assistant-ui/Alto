@@ -18,8 +18,6 @@ export interface AgentSession {
    * agent ("starting" in its first minute).
    */
   state: "starting" | "working" | "idle" | "offline" | "ended" | "error";
-  /** Experimental. The agent waits for the person on its host. */
-  waits?: true;
   /** This app started it, from this file: the only kind it may end. */
   startedHere: boolean;
   /** Highly experimental: it may change or go without notice. This file may read its conversation and, if the host supports it, stop its turn. The app started it here and the person agreed. */
@@ -28,8 +26,8 @@ export interface AgentSession {
   writes?: true;
   /**
    * Experimental: it may change or go without notice. Why its agent doesn't answer now, where its host says: "limit",
-   * its usage limit is used up until `until`; "asks", its start waits for the person's yes on its host; "stopped", it was
-   * stopped there. None: nothing is known to hold it.
+   * its usage limit is used up until `until`; "asks", it waits for the person on its host, for a yes to its start or to
+   * what it wants to do, a sign-in or an answer there; "stopped", it was stopped there. None: nothing is known to hold it.
    */
   why?: "limit" | "asks" | "stopped";
   /** Experimental. With "limit": when the limit ends, ISO 8601. */
@@ -97,7 +95,7 @@ function heardAgents(sessions: AgentSession[]) {
   const now = new Map(sessions.map((s) => [s.id, s]));
   const changed = [
     ...sessions.filter((s) => JSON.stringify(watchedAgents.get(s.id)) !== JSON.stringify(s)),
-    ...[...watchedAgents.values()].filter((s) => !now.has(s.id)).map(({ waits: _, ...s }) => ({ ...s, state: "ended" as const })),
+    ...[...watchedAgents.values()].filter((s) => !now.has(s.id)).map(({ why: _, until: _until, ...s }) => ({ ...s, state: "ended" as const })),
   ];
   watchedAgents = now;
   for (const s of changed) for (const fn of [...agentWatchers]) fn(s);

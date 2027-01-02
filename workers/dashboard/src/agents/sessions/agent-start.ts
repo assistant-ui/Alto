@@ -62,18 +62,16 @@ export interface AppAgentSession {
   why?: "limit" | "asks" | "stopped";
   /** Experimental. With "limit": when its agent's usage limit ends, ISO 8601. */
   until?: string;
-  /** Its agent waits for the person on its host. */
-  waits?: true;
   /** Only in Alto's own menus. Removed by asApp. */
   problem?: string;
 }
 
 /** Why a session's agent doesn't answer, as its host said last; nothing while the host is away, where that is only a guess. */
-const whyOf = (h: AgentbaseHostView, hs: HostSessionView): Pick<AppAgentSession, "why" | "until" | "waits" | "problem"> => {
+const whyOf = (h: AgentbaseHostView, hs: HostSessionView): Pick<AppAgentSession, "why" | "until" | "problem"> => {
   if (!h.online || hs.state === "ended") return {};
   if (hs.waits === true) return { why: "asks" };
   const problem = agentProblem(h.name, hs);
-  if (problem) return { problem, ...(hs.waits && { waits: true as const }) };
+  if (problem) return { problem, ...(hs.waits && { why: "asks" as const }) };
   if (hs.waitsUntil !== undefined && hs.waitsUntil > Date.now()) return { why: "limit", until: new Date(hs.waitsUntil).toISOString() };
   return hs.state === "stopped" ? { why: "stopped" } : {};
 };
@@ -147,7 +145,7 @@ export const keepPick = (pick: { host: string; folder?: string }) => {
 /** A host session's state as the app hears it. While its computer is away, what it said last is only a guess: offline. A start that failed there stays so. */
 const stateOf = (h: AgentbaseHostView, hs: HostSessionView): AppAgentSession["state"] => {
   const state = STATE[hs.state];
-  return h.online || state === "ended" || state === "error" ? state : "offline";
+  return h.online || state === "ended" || (state === "error" && !hs.waits) ? state : "offline";
 };
 
 /** How long a session no host lists yet counts as starting. */

@@ -18,6 +18,9 @@ Versions below 0.0.1 (0.0.50 and down) were published as `@assistant-ui/appos`, 
   `alto.agents.send(id, text)`, for sessions with `writes` in `alto.agents.list()`, up to 8,000 characters and 10 messages a
   minute, stops among them. The agent is told that the app wrote it, not the person. It rejects with `unsupported` where
   the host's program can't tell the agent that yet. An `unstable_AgentMessage` of the app's has the `role` `app`.
+- `alto.agents`: `why` is `"asks"` whenever a session's agent waits for the person on its host, and not only for a yes to its
+  start: also at a permission, a sign-in or another question there. Its `state` can be `"error"` meanwhile, and `send` and
+  `interrupt` reject with `try-again` and a message that says what it waits for. An agent that ended has no `why`.
 - A file with a large state opens on a slow connection: the page waits as long as the state needs at 200 kbit/s, up to 8
   minutes, where it gave up before. A file in Alto Cloud needs `statewire` 0.39.4 in its backend, one on your own computer altod
   0.0.12. Your page needs nothing but this version.

@@ -9,6 +9,14 @@ export const rankOf = (m?: Member): Rank => (m?.role === "owner" ? "owner" : m?.
 
 export const RANK_WORDS: Record<Rank, string> = { owner: "Owner", admin: "Admin", member: "Member", guest: "Guest" };
 
+/** Why one of your agents doesn't answer now, in the words of Alto's own pages. */
+const troubleOf = ({ state, why, host }: AgentSession): string | undefined => {
+  if (why === "asks") return `Waits for you on ${host}`;
+  if (why === "stopped") return `Stopped on ${host}`;
+  if (state === "error") return `Had a problem on ${host}`;
+  if (state === "offline") return "Its host is offline";
+};
+
 /**
  * The right panel: who is in the community, as Owner, Admins, Members, Agents and Guests, a dot on those who have it open
  * now, and the agents that left. The owner makes and unmakes admins and removes anyone; an admin removes members and
@@ -35,7 +43,7 @@ export function MemberList({ members, agents, sessions, channels, nameOf, onEdit
         <span className="member-name">
           {a.name}
           <small>{`${mine ? "Your" : `${nameOf(a.by)}'s`} agent`}</small>
-          {on && <small>{session?.state === "error" ? "Stopped on its host" : session?.state === "offline" ? "Its host is offline" : hearsWords(a, channels)}</small>}
+          {on && <small>{(session && troubleOf(session)) ?? hearsWords(a, channels)}</small>}
         </span>
         {on && (rank === "owner" || (mine && rank !== "guest")) && (
           <Menu label={a.name} align="end" trigger={<IconButton icon={MoreHorizontalIcon} label="More" size={16} />}>
