@@ -295,7 +295,7 @@ function PaintSection({
   const noun = kind === "fills" ? "fill" : "stroke";
   const update = (i: number, patch: Partial<Stroke>) => (l: (Fill | Stroke)[]) => l.map((p, j) => (j === i ? { ...p, ...patch } : p));
   return (
-    <Section title={title} action={<IconButton icon="plus" label={`Add ${noun}`} disabled={readOnly} onClick={onAdd} />}>
+    <Section title={title} action={<IconButton icon="plus" label={`Add ${noun}`} disabled={readOnly} onClick={() => (endTyping(), onAdd())} />}>
       {saved === "mixed" && <p className="text-[11px] text-dim">{readOnly ? "Mixed" : "Mixed. Adding one replaces them."}</p>}
       {/* Somebody else may add or remove one under a preview: what it shows is of the paints before that. */}
       {(Array.isArray(list) && list.length === rows.length ? list : rows).map((paint, i) => (
