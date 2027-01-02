@@ -5,6 +5,12 @@ Versions up to 0.0.10 were published as `@alto-os/host`. Those below 0.0.1 (0.0.
 `/__appos/` paths. Their entries below use Alto's names for the same things. 0.0.1 still had `<AppOSApp>`
 (`AppOSAppProps`) and the `appos:` messages, `x-appos-*` headers and `/__appos/` paths; 0.0.2 renamed them.
 
+## 0.0.26
+
+- `readErrorReports` no longer gives `sidebar`, which 0.0.25 added: only Alto's own reports have it, and no site gets those.
+- It marks the commit that a host takes its host kit from: kit 104. `durableSql` checks each statement on its own, also when
+  turning a value into text runs SQL of its own.
+
 ## 0.0.25
 
 - `readErrorReports` keeps `sidebar` in a report of Alto's own sidebar: the section that failed, one of a fixed list of words.
