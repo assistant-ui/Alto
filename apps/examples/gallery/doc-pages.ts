@@ -18,7 +18,7 @@ import { tourName, tourViews } from "./tour-data.ts";
 export interface DocAssets {
   diagram: (name: string) => string | undefined;
   icon: (name: string) => string | undefined;
-  screen: (name: string) => { src: string; width?: number; height?: number } | undefined;
+  screen: (name: string) => { src: string; width: number; height: number } | undefined;
 }
 
 /** A page of one section, as HTML: `file` is its path under the section's folder. */
@@ -89,7 +89,6 @@ export function render(source: string, slugs: ReadonlyMap<string, string>, file:
         if (!name) return false;
         const screen = assets.screen(name);
         if (!screen) throw new Error(`docs: ${file} has no screenshot ${name}`);
-        const size = screen.width && screen.height ? ` width="${screen.width}" height="${screen.height}"` : "";
         const tour = tourName(name);
         let guide = "";
         if (tour) {
@@ -102,7 +101,7 @@ export function render(source: string, slugs: ReadonlyMap<string, string>, file:
             guide += ` data-${view}="${escape(desktop.src)}" data-${view}-phone="${escape(phone.src)}"`;
           }
         }
-        return `<img class="doc-screen" src="${escape(screen.src)}" alt="${escape(text)}"${size}${guide} loading="lazy" decoding="async">`;
+        return `<img class="doc-screen" src="${escape(screen.src)}" alt="${escape(text)}" width="${screen.width}" height="${screen.height}"${guide} loading="lazy" decoding="async">`;
       },
       code({ text, lang }) {
         const m = /^dock(?:\s+(.*))?$/.exec(lang?.trim() ?? "");
