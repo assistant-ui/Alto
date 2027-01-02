@@ -9,7 +9,7 @@ import { newFile } from "alto-ui/new-file";
 import { onPageAway, onSaveKey, onSignedIn, settled } from "alto-ui/on-page-away";
 import { BOX, ownUndo } from "alto-ui/own-undo";
 import { kept } from "alto-ui/rebase";
-import { textareaFocus } from "alto-ui/textarea-focus";
+import { keepView, textareaFocus } from "alto-ui/textarea-focus";
 import { currentFile } from "../../shared/open-file";
 import { titleOf } from "../shared/title";
 import { createHostDoc, lineEnds } from "./host-doc";
@@ -101,15 +101,16 @@ function showInEditor(el: HTMLTextAreaElement) {
   const was = (boxed = el.value);
   if (was === text) return;
   placeInEditor.restore();
-  const { selectionStart, selectionEnd } = el;
+  const { selectionStart, selectionEnd, selectionDirection, scrollTop } = el;
   const range: [number, number] | undefined =
     waited && selectionStart === selectionEnd ? [waited.move(selectionStart), waited.move(selectionStart)] : kept(was, text, selectionStart, selectionEnd);
-  const { scrollTop } = el;
+  const [from, to] = range ?? [selectionStart, selectionStart];
   el.value = text;
   boxed = el.value;
   undo?.heard();
-  el.setSelectionRange(...(range ?? [selectionStart, selectionStart]));
-  el.scrollTop = scrollTop;
+  el.setSelectionRange(from, to, selectionDirection);
+  const back = selectionDirection === "backward";
+  keepView(el, was, scrollTop, back ? selectionStart : selectionEnd, range?.[back ? 0 : 1]);
   placeInEditor.track();
   // The selected text changed under it: typing goes nowhere until the person picks again.
   if (!range && document.activeElement === el) el.blur();

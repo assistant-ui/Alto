@@ -22,6 +22,10 @@ What couldn't be saved stays in this browser until the file has it: the next pag
 opens the document, or another tab as this one closes, puts it in over what the file
 says by then. Lines that somebody else changed meanwhile stay, the typing right below.
 
+In Edit, the line you're typing on stays in place when someone adds or removes
+text above it, even if they also change text below it. If you've scrolled away
+from the caret, the first line in view stays in place.
+
 Long lines of code and wide tables scroll sideways on screen and wrap on paper.
 
 Install: `https://appos.assistant-ui.workers.dev/?install=/apps/markdown/markdown.wbn`.
