@@ -1,8 +1,9 @@
 // Two people's changes to one text, in one text (a dump, a sticky, a note on a board): what each of them wrote stays.
 // What becomes of the words both changed is decided here alone (lay). And how a field shows it while somebody types in it.
+import { once } from "./find-again";
 import { type Hunk, hunksOf, lineHunks } from "./line-hunks";
 import { oneLine } from "./one-line";
-import { holds, kept, rebase, stretch, wordsOf } from "./rebase";
+import { byLines, holds, kept, rebase, stretch, wordsOf } from "./rebase";
 
 /**
  * `mine`, changed from `base`, over the file as it is now (`theirs`): both changes (alto-ui/rebase). Where both changed
@@ -160,7 +161,19 @@ export function heardWaiting(b: Waiting | undefined, box: string, was: string, t
 
 function waitsFor(b: Waiting | undefined, box: string, was: string, text: string, base: string, theirs: string): Waiting {
   const all = { box, text: was, move: (i: number) => i, head: 0, tail: 0 };
-  if (!b) return { ...all, over: base, theirs };
+  if (!b) {
+    // The first change may already move a saved step of the composition. Keep typing on that line.
+    if (box !== base && base.trim()) {
+      const [start, end] = changedLines(base, box);
+      const tail = box.length - end;
+      const line = box.slice(start, end);
+      const old = base.slice(start, base.length - tail);
+      const inLine = line.trim() && !line.includes("\n") && !old.includes("\n");
+      if (inLine && standsAt(line, base) < 0 && standsAt(old, theirs) < 0 && once(`\n${theirs}\n`, `\n${line}\n`) >= 0)
+        return { ...all, over: line, theirs, head: start, tail };
+    }
+    return { ...all, over: base, theirs };
+  }
   // Theirs may have a step of the syllable by now, saved from here: it is taken out again, or the next one would come beside it.
   const without = rebase(base, b.theirs, theirs);
   if (!without.lost) {
@@ -294,11 +307,8 @@ export const below = (own: string, text: string) => (!text.trim() || has(own, te
  */
 export function carried(was: string, now: string, at: number, end = false): number {
   const changed = lineHunks(`${was}\n`, `${now}\n`);
-  const h = changed.find((h) => h.from <= at && at < h.to);
-  if (!h) {
-    const above = changed.findLast((h) => (end ? h.from < at : h.from <= at));
-    return at + (above ? above.toB - above.to : 0);
-  }
+  const h = byLines(was, now, at, changed, end);
+  if (typeof h === "number") return h;
   const to = placed(was, now, at);
   const start = lines(was, at, at)[0];
   const [old, anew] = [was.slice(h.from, h.to - 1).split("\n"), now.slice(h.fromB, Math.max(h.fromB, h.toB - 1)).split("\n")];

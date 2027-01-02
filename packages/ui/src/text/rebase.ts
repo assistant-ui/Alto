@@ -24,7 +24,7 @@ export function stretch(a: ArrayLike<string>, b: ArrayLike<string>) {
  */
 export function kept(was: string, now: string, start: number, end: number): [number, number] | undefined {
   const inLine = sameLine(was, now, start, end) ?? (start === end && end < was.length ? byLines(was, now, start) : undefined);
-  if (inLine !== undefined) return [inLine, inLine + end - start];
+  if (typeof inLine === "number") return [inLine, inLine + end - start];
   const changed = stretch(was, now);
   // Text put in right at a selection's start (or after a start it shares: "- Limes" before a selected "- Beans") goes
   // before it, not into it; a caret stays before such text.
@@ -65,24 +65,34 @@ function sameLine(was: string, now: string, from: number, to: number): number | 
   return at >= 0 && once(`\n${was}\n`, line) >= 0 ? at + from - start : undefined;
 }
 
+// Up to the last line that changed: of lines alike, those after it are the same ones.
+function changedLines(was: string, now: string) {
+  const end = `${was}\n`.indexOf("\n", stretch(was, now).to) + 1;
+  return lineHunks(`${was}\n`.slice(0, end), `${now}\n`.slice(0, end + now.length - was.length));
+}
+
 /**
  * Where a caret in `was` is in `now` by whole lines: in its line, or where that was taken out, at the start of the line there now.
  * By letters "- beta\n" taken out before "- gamma" is "beta\n- " as well, and the caret would go in among that line's words.
- * Undefined where its line changed, or may stand in another place.
+ * Returns the hunk where the caller needs to place it by letters. At a selection's end, inserted lines stay outside.
  */
-function byLines(was: string, now: string, at: number): number | undefined {
-  // Up to the last line that changed: of lines alike, those after it are the same ones.
-  const end = `${was}\n`.indexOf("\n", stretch(was, now).to) + 1;
-  const hunks = lineHunks(`${was}\n`.slice(0, end), `${now}\n`.slice(0, end + now.length - was.length));
-  const h = hunks.findLast((h) => h.from <= at);
+export function byLines(was: string, now: string, at: number, hunks = changedLines(was, now), selectionEnd = false) {
+  const h = hunks.findLast((h) => h.from <= at && (!selectionEnd || h.from < at || h.to > at));
   if (!h) return at;
   const by = h.toB - h.to;
   if (at >= h.to) return at + by;
-  if (h.fromB < h.toB) return undefined;
+  if (h.fromB < h.toB || selectionEnd) return h;
   // Which of two lines alike was taken out can't be told: not the caret's.
   const line = `\n${was}`.lastIndexOf("\n", at);
   if (`\n${was}\n`.slice(line, h.to + 1) === `\n${now}\n`.slice(line + by, h.toB + 1)) return at + by;
-  return hunks.every((h) => h.from < h.to) ? Math.min(h.toB, now.length) : undefined;
+  const moved = sameLine(was, now, at, at);
+  if (moved !== undefined) return moved;
+  // A line added elsewhere may be this one, moved and edited. Only follow a match into the added lines.
+  if (hunks.some((part) => part.from === part.to)) {
+    const found = findAgain(was, now, at, at);
+    if (found !== undefined && hunks.some((part) => part.from === part.to && part.fromB <= found && found < part.toB)) return found;
+  }
+  return Math.min(h.toB, now.length);
 }
 
 /** `typed`'s change of `base` (`d`), where it is within one line, put in that line of `now` (sameLine), at `at`. */
