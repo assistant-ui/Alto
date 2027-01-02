@@ -456,7 +456,7 @@ const samePos = (a: Pos, b: Pos) => a.id === b.id && a.at === b.at;
 
 /** Blocks picked whole, as a copy or a cut carries them beside their Markdown and HTML, which can't say all of what a block is. */
 const COPIED = "application/x-alto-pages";
-/** Beside it, the id of what this device noted of the files copied (PageFiles.note). Not which they are: any site can write a clipboard. */
+/** Beside it, the id of what this device noted of the files copied (noteFiles in media.tsx). Not which they are: any site can write a clipboard. */
 const COPIED_FILES = "application/x-alto-pages-files";
 /** The blocks such a copy holds. None in any other, and in one the file wouldn't keep. */
 function copied(data: DataTransfer): Loose[] | undefined {
@@ -2111,10 +2111,7 @@ export class Editor {
     if (this.picks.length) return this.#pickedKey(e) ? take() : undefined;
     const mod = e.metaKey || e.ctrlKey;
     const key = shortcutKey(e);
-    const digit = mod && e.altKey ? /^Digit([0-3])$/.exec(e.code)?.[1] : undefined;
-    // AltGr, which types @, # and }, is Ctrl and Alt on Windows: what it types is the text's. A press that answers with the
-    // key's own digit, or with what French AZERTY has there, is the shortcut (Firefox calls any Ctrl+Alt AltGraph, and a Mac's ⌥ too).
-    if (digit && (e.metaKey || !e.getModifierState("AltGraph") || e.key === digit || e.key === "à&é\""[Number(digit)])) return take(() => this.turn((["text", "h1", "h2", "h3"] as const)[Number(digit)]!));
+    if (mod && e.altKey && /^Digit[0-3]$/.test(e.code)) return take(() => this.turn((["text", "h1", "h2", "h3"] as const)[Number(e.code.slice(5))]!));
     // What a press turns on and off goes once for a key that is held.
     const once = (act: () => unknown) => take(e.repeat ? undefined : act);
     if (mod && e.shiftKey && /^Digit[789]$/.test(e.code)) return once(() => this.turn(({ 7: "number", 8: "bullet", 9: "todo" } as const)[e.code.slice(5) as "7"]!, undefined, true));
