@@ -51,7 +51,11 @@ export function optionOf({ entry, lead, on, over, drags, now }: Given, { column,
   /** Whether a press opens it at once: a tap, on a touch screen. */
   const taps = touch && !tapPicks && (entry.kind !== "trashed" || opensInTrash(entry));
   /** Whether a press takes it in among the selected, or lets it go: with Shift or ⌘, and not in the gallery, which shows one. */
-  const turns = (e: MouseEvent) => chooses(e) && now.current.b.view !== "gallery" && now.current.b.entries.includes(entry);
+  const turns = (e: MouseEvent) => {
+    const { view, place, query } = now.current.b;
+    // A folder preview can contain the very same entry as Library or Search.
+    return chooses(e) && view !== "gallery" && (column === undefined || (!query && place.at === "folder" && column === place.folder));
+  };
   const pick = () => {
     const { b } = now.current;
     if (b.selected === entry.id) return;

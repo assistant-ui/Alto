@@ -97,8 +97,24 @@ export const samePlace = (a: Place, b: Place) => a.at === b.at && (a.at !== "fol
 
 /** A folder's id in the selection, or its host's, for the top. */
 export const folderId = (host: string, id: string) => (id ? `folder:${host}:${id}` : `location:${host}`);
-const locationEntries = (index: FileIndex) => index.hosts.map((h): Entry => ({ id: folderId(h.id, ""), kind: "location", name: h.label, folder: { id: "", host: h.id, name: h.label, parent: "" } }));
-const folderEntry = (folder: IndexedFolder): Entry => ({ id: folderId(folder.host, folder.id), kind: "folder", name: folder.name, folder });
+
+// An entry holds only its own record. Paths, counts and pins come from the current index.
+function entryFor<T extends object>(make: (item: T) => Entry) {
+  const entries = new WeakMap<T, Entry>();
+  return (item: T): Entry => {
+    let entry = entries.get(item);
+    if (!entry) entries.set(item, (entry = make(item)));
+    return entry;
+  };
+}
+
+const locationEntry = entryFor<Host>((h) => ({ id: folderId(h.id, ""), kind: "location", name: h.label, folder: { id: "", host: h.id, name: h.label, parent: "" } }));
+const locationEntries = (index: FileIndex) => index.hosts.map(locationEntry);
+const folderEntry = entryFor<IndexedFolder>((folder) => ({ id: folderId(folder.host, folder.id), kind: "folder", name: folder.name, folder }));
+export const fileEntry = entryFor<IndexedFile>((file) => ({ id: `file:${file.key}`, kind: "file", name: file.title, file }));
+const appEntry = entryFor<ListedApp>((app) => ({ id: app.key, kind: "app", name: app.name, app }));
+const draftEntry = entryFor<ListedDraft>((draft) => ({ id: draft.key, kind: "draft", name: draft.name, draft }));
+const trashEntry = entryFor<TrashedFile>((file) => ({ id: `trash:${file.key}`, kind: "trashed", name: file.title, file }));
 const hostsThat = (index: FileIndex, state: "loading" | "unreachable") => index.hosts.filter((h) => stateOf(index, h.id) === state);
 
 /** Whether who is in the shared files is still being asked (the shell's `peopleComing`, in no SDK type yet): the files are all here. */
@@ -196,6 +212,22 @@ export const unlistedOf = (made: Made, index: FileIndex): Made => ({
   copies: made.copies.filter((c) => !index.files.some((f) => isCopy(f, c))),
 });
 
+/** The shell sends fresh copies. Compare the whole record, including fields newer than the SDK. */
+function unchanged<T extends object>(next: T[], was: T[] | undefined, key: (item: T) => string): T[] {
+  if (!was) return next;
+  const old = new Map(was.map((item) => [key(item), item]));
+  return next.map((item) => {
+    const before = old.get(key(item));
+    return before && (before === item || JSON.stringify(before) === JSON.stringify(item)) ? before : item;
+  });
+}
+
+/** Trash arrives separately, with any listing error on the array itself. */
+export function joiningTrash(next: TrashedFile[], was: TrashedFile[] | "failed" | undefined): TrashedFile[] {
+  if (!Array.isArray(was)) return next;
+  return Object.assign(unchanged(next, was, (file) => file.key), { sessionsUnread: trashUnread(next) });
+}
+
 /**
  * `next`, which knows what of it came late: a file or folder whose own host, or app's store, wasn't in what the person looks at
  * (`was`). Those go after what is there already, whatever the order (inOrder), so nothing on the page moves, and stay there
@@ -203,6 +235,16 @@ export const unlistedOf = (made: Made, index: FileIndex): Made => ({
  */
 export function joining(next: FileIndex, was: FileIndex | undefined, made: Made): FileIndex {
   if (!was) return next;
+  const apps = appsOf(next);
+  const drafts = draftsOf(next);
+  next = {
+    ...next,
+    hosts: unchanged(next.hosts, was.hosts, (h) => h.id),
+    folders: unchanged(next.folders, was.folders, (d) => folderId(d.host, d.id)),
+    files: unchanged(next.files, was.files, (f) => f.key),
+    ...(apps && { apps: unchanged(apps, appsOf(was), (app) => app.key) }),
+    ...(drafts && { drafts: unchanged(drafts, draftsOf(was), (draft) => draft.key) }),
+  };
   const seen = new Set([...was.folders.map((d) => folderId(d.host, d.id)), ...was.files.map((f) => `file:${f.key}`)]);
   const late = [
     ...next.folders.filter((d) => lacked(was, d.host)).map((d) => folderId(d.host, d.id)),
@@ -223,11 +265,9 @@ export function settled(index: FileIndex | undefined): FileIndex | undefined {
 /** Whether a host keeps a folder's color and icon (the shell's `looks`, in no SDK type yet): an older shell drops them. */
 export const keepsLooks = (index: FileIndex, host: string) => (index.hosts.find((h) => h.id === host) as { looks?: true } | undefined)?.looks === true;
 
-export const fileEntry = (file: IndexedFile): Entry => ({ id: `file:${file.key}`, kind: "file", name: file.title, file });
-const appEntry = (app: ListedApp): Entry => ({ id: app.key, kind: "app", name: app.name, app });
 /** The apps here. */
 const appEntries = (index: FileIndex) => (appsOf(index) ?? []).map(appEntry);
-const draftEntries = (index: FileIndex) => (draftsOf(index) ?? []).map((draft): Entry => ({ id: draft.key, kind: "draft", name: draft.name, draft }));
+const draftEntries = (index: FileIndex) => (draftsOf(index) ?? []).map(draftEntry);
 const counts = new WeakMap<FileIndex, Map<string, number>>();
 function count(index: FileIndex, key: string) {
   let sizes = counts.get(index);
@@ -256,7 +296,7 @@ export const folderEntries = (index: FileIndex, host: string, folder: string): E
 
 /** What a place holds, in no order (inOrder). Library is every location, folder, app, draft and file, wherever each is. */
 export const entriesIn = (index: FileIndex, trash: TrashedFile[], place: Place): Entry[] =>
-  place.at === "folder" ? folderEntries(index, place.host, place.folder) : place.at === "trash" ? trash.map((file) => ({ id: `trash:${file.key}`, kind: "trashed", name: file.title, file })) : [...locationEntries(index), ...index.folders.map(folderEntry), ...appEntries(index), ...draftEntries(index), ...index.files.map(fileEntry)];
+  place.at === "folder" ? folderEntries(index, place.host, place.folder) : place.at === "trash" ? trash.map(trashEntry) : [...locationEntries(index), ...index.folders.map(folderEntry), ...appEntries(index), ...draftEntries(index), ...index.files.map(fileEntry)];
 
 /** Whether apps are listed there, so a table has a column for what is said of them. */
 export const listsApps = (place: Place, query: string) => place.at !== "trash" && (!!query || place.at === "library");

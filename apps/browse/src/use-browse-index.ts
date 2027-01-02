@@ -7,7 +7,7 @@ import { cancelled } from "alto-ui/named";
 import { askFor, canSay, onSaid, readTools, saidOf, toolCount, type Told } from "alto-ui/app-info/says";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { type Filter } from "./facets";
-import { isComing, joining, keepingWhile, listsApps, othersComing, peopleComing, says, saysTools, settled, unlistedOf, type Entry, type Made, type Place } from "./files";
+import { isComing, joining, joiningTrash, keepingWhile, listsApps, othersComing, peopleComing, says, saysTools, settled, unlistedOf, type Entry, type Made, type Place } from "./files";
 import type { TableColumns, View } from "./browse-context";
 
 const NO_TRASH: TrashedFile[] = [];
@@ -48,7 +48,10 @@ export function useBrowseIndex(say: Say) {
   /** One that can't be read again stays as it was. */
   const readTrash = useCallback(() => {
     const n = ++trashReads.current;
-    void alto.files.trash().then((files) => void (n === trashReads.current && setBinned(files)), () => void (n === trashReads.current && setBinned((was) => was ?? "failed")));
+    void alto.files.trash().then(
+      (files) => void (n === trashReads.current && setBinned((was) => joiningTrash(files, was))),
+      () => void (n === trashReads.current && setBinned((was) => was ?? "failed")),
+    );
   }, []);
   const load = useCallback(async () => {
     readTrash();
