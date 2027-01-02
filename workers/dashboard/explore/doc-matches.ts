@@ -26,8 +26,8 @@ function textOf(node: Element) {
   return node.textContent.trim();
 }
 
-/** Reading from a template keeps screenshots and other resources inert. */
-function makeIndex(articles: Record<string, string>) {
+/** Reading from a template keeps screenshots and other resources inert. Stops before each article it has the text of. */
+function* makeIndex(articles: Record<string, string>) {
   const template = document.createElement("template");
   const passages: Passage[] = [];
   const vocabulary = new Set<string>();
@@ -49,16 +49,17 @@ function makeIndex(articles: Record<string, string>) {
       for (const heading of doc.headings) section(heading.id);
       continue;
     }
+    yield;
     template.innerHTML = articles[doc.slug];
     const words = new Set<string>();
     for (const node of template.content.children) {
-      for (const word of normalize(node.textContent).split(" ")) words.add(word);
+      const text = textOf(node), plain = normalize(text);
+      for (const word of plain.split(" ")) words.add(word);
       if (node.matches("h2, h3")) {
         part = section(node.id);
       } else {
-        const text = textOf(node);
         part.text += "\n" + text;
-        part.body += " " + normalize(text);
+        part.body += " " + plain;
       }
       // A "text" block is a prompt or a printout, in sentences.
       for (const code of node.querySelectorAll("code")) if (!code.closest("[data-language=text]")) part.code += "\n" + code.textContent.toLowerCase();
@@ -74,12 +75,20 @@ async function loadIndex() {
   const chapters = await readChapters();
   const articles = {};
   for (const chapter of chapters) if (chapter.status === "fulfilled") Object.assign(articles, chapter.value);
-  return { ...makeIndex(articles), partial: chapters.some((chapter) => chapter.status === "rejected") };
+  const steps = makeIndex(articles);
+  let step = steps.next();
+  // In pieces: reading it all takes a slow phone most of a second, in which no letter typed would show.
+  for (let since = performance.now(); !step.done; step = steps.next()) {
+    if (performance.now() - since < 30) continue;
+    await new Promise((resolve) => setTimeout(resolve));
+    since = performance.now();
+  }
+  return { ...step.value, partial: chapters.some((chapter) => chapter.status === "rejected") };
 }
 
 type Index = Awaited<ReturnType<typeof loadIndex>>;
 let pending: Promise<Index> | undefined;
-let headings: ReturnType<typeof makeIndex> | undefined;
+let headings: Omit<Index, "partial"> | undefined;
 export const openSearch = () =>
   (pending ??= loadIndex().then((index) => {
     if (index.partial) pending = undefined;
@@ -135,7 +144,7 @@ function rootOf(word: string) {
 }
 
 /** `strict`: every word counts as typed. `asking`: a question, whose words also match in another form. */
-function wordsIn(phrase: string, { vocabulary, articlesPerWord }: ReturnType<typeof makeIndex>, strict: boolean, asking = !strict && new Set(phrase.split(" ")).size >= 5) {
+function wordsIn(phrase: string, { vocabulary, articlesPerWord }: Omit<Index, "partial">, strict: boolean, asking = !strict && new Set(phrase.split(" ")).size >= 5) {
   const all = [...new Set(phrase.split(" "))];
   const telling = all.filter((word) => !filler.has(word) && (!asking || !questionWords.has(word)));
   const words = (telling.length ? telling : all).map((word) => {
@@ -384,8 +393,8 @@ export function results(query: string, index?: Index): Match[] {
   const raw = withoutArguments(asIs);
   const phrase = phraseFor(raw);
   if (!phrase) return frequent.flatMap((slug) => docs.filter((p) => p.slug === slug).map((doc) => ({ doc })));
-  // Titles, headings and synonyms are searchable while full text is still on the way.
-  const available = index ?? (headings ??= makeIndex({}));
+  // Titles, headings and synonyms are searchable while full text is still on the way. With no text there is no stop.
+  const available = index ?? (headings ??= makeIndex({}).next().value!);
   const requireAll = pathLike.test(raw);
   // Unless a page or a heading is called just that.
   const asksRemoval = removalOf(asIs);
