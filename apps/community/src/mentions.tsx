@@ -89,16 +89,41 @@ export function useMentionPicker(box: RefObject<HTMLTextAreaElement | null>, tex
 
 type Node = { type: string; tagName?: string; value?: string; properties?: Record<string, unknown>; children?: Node[] };
 
+/** Where each mentioned name stands in `text`, from its "@" to its end, however its accents are typed (shared/mentions.ts). */
+function marksIn(text: string, any: RegExp): [number, number][] {
+  const whole = text.normalize("NFC");
+  const found = [...whole.matchAll(any)].map((m): [number, number] => [m.index, m.index + m[0].length]);
+  if (whole === text || !found.length) return found;
+  // Found in the one spelling, drawn as written: how far each of its characters reaches there.
+  const at = [0];
+  let to = 0;
+  for (const { segment } of new Intl.Segmenter().segment(text)) {
+    const from = at.length - 1;
+    const long = segment.normalize("NFC").length;
+    to += segment.length;
+    for (let i = 1; i <= long; i++) at[from + i] = to;
+  }
+  return found.map(([from, end]) => [at[from]!, at[end]!]);
+}
+
 /** Markdown's step (rehype) that puts each mentioned name of a message in a span of its own, outside code. */
 export function markMentions(mentions: Mention[]) {
   const names = [...new Set(mentions.map((m) => `@${m.as.normalize("NFC")}`))].sort((a, b) => b.length - a.length);
-  const any = new RegExp(`${MENTION_START}(${names.map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})${NAME_END}`, "u");
+  const any = new RegExp(`${MENTION_START}(?:${names.map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})${NAME_END}`, "gu");
   const walk = (node: Node) => {
     if (node.tagName === "code") return;
     node.children = node.children?.flatMap((child): Node[] => {
       if (child.type !== "text") return (walk(child), [child]);
-      // Split by a group, every second part is a name.
-      return child.value!.normalize("NFC").split(any).flatMap((value, i): Node[] => (!value ? [] : i % 2 ? [{ type: "element", tagName: "span", properties: { className: ["mention"] }, children: [{ type: "text", value }] }] : [{ type: "text", value }]));
+      const text = child.value!;
+      const parts: Node[] = [];
+      let at = 0;
+      for (const [from, end] of marksIn(text, any)) {
+        if (from > at) parts.push({ type: "text", value: text.slice(at, from) });
+        parts.push({ type: "element", tagName: "span", properties: { className: ["mention"] }, children: [{ type: "text", value: text.slice(from, end) }] });
+        at = end;
+      }
+      if (at < text.length) parts.push({ type: "text", value: text.slice(at) });
+      return parts;
     });
   };
   return () => walk;
