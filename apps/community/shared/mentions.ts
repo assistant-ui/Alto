@@ -15,10 +15,11 @@ export const MENTION_START = "(?<![\\p{L}\\p{N}_@]|(?::/|[\\p{L}\\p{N}]\\.[a-z]{
 const STARTS = new RegExp(`${MENTION_START}@`, "gu");
 
 /**
- * Where a name ends, for a regular expression with the flag u: no letter, digit or "_" follows, but the Korean "님" and the
- * Japanese "さん", written right after a name ("@민지님께서"), may.
+ * Where a name ends, for a regular expression with the flag u: no letter, digit or "_" follows, nor a mark that is part
+ * of one ("@अमिता" isn't "@अमित"; the selector after an emoji is none). The Korean "님" and the Japanese "さん", written
+ * right after a name ("@민지님께서"), may.
  */
-export const NAME_END = "(?!(?!님|さん)[\\p{L}\\p{N}_])";
+export const NAME_END = "(?!(?!님|さん|\\p{Variation_Selector})[\\p{L}\\p{M}\\p{N}_])";
 const ENDS = new RegExp(NAME_END, "uy");
 
 /** `names`: who may be mentioned here, EVERYONE among them where the writer may. Two people with one name are both mentioned. */
