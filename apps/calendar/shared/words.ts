@@ -18,10 +18,11 @@ const LIST = /^(li|ol|ul)$/;
 /** An address as a link's words may give it. */
 const bare = (link: string) => link.trim().replace(/^(https?:\/\/|mailto:|tel:)|\/$/gi, "");
 
-function hrefOf(attributes: string) {
+function attribute(attributes: string, key: string) {
   for (const [, name, double, single, unquoted] of attributes.matchAll(ATTRIBUTE)) {
-    if (name!.toLowerCase() === "href") return named(double ?? single ?? unquoted ?? "").trim();
+    if (name!.toLowerCase() === key) return named(double ?? single ?? unquoted ?? "").trim();
   }
+  return "";
 }
 
 export function wordsOf(description: SavedNotes): ShownNotes {
@@ -52,9 +53,10 @@ export function wordsOf(description: SavedNotes): ShownNotes {
       out += n === undefined ? "- " : `${n + 1}. `;
       marker = out.length;
     } else if ((name === "td" || name === "th") && end) out += " ";
+    else if (name === "img" && !end) out += attribute(attributes!, "alt");
     else if (name === "a") {
       if (link && bare(out.slice(link.from)) !== bare(link.href)) out += out.slice(link.from).trim() ? ` (${link.href})` : link.href;
-      const href = !end && hrefOf(attributes!);
+      const href = !end && attribute(attributes!, "href");
       link = href ? { href, from: out.length } : undefined;
     }
   }
