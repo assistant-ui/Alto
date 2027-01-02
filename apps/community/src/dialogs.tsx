@@ -31,7 +31,9 @@ function ChannelDialog({ editing, categories, send, once, save, base, onClose, o
   const [topic, setTopic] = useState(c?.topic ?? "");
   const [adminsOnly, setAdminsOnly] = useState(c?.adminsOnly ?? false);
   const [slow, setSlow] = useState(String(c?.slow ?? 0));
-  const [category, setCategory] = useState<string>(editing.category ?? "");
+  const [picked, setCategory] = useState<string>(editing.category ?? "");
+  // One deleted since it was picked gives way to the one the dialog opened with, while that is there, and else to none.
+  const category = [picked, editing.category].find((id) => id === "" || categories.some((x) => x.id === id)) ?? "";
   const [forum, setForum] = useState(c?.forum ?? false);
   const [tags, setTags] = useState(c?.tags.join(", ") ?? "");
   const dialog = useRef(crypto.randomUUID()).current;
@@ -47,7 +49,8 @@ function ChannelDialog({ editing, categories, send, once, save, base, onClose, o
         const changes = Object.fromEntries(Object.entries(all).filter(([part, value]) => String(value) !== String(c[part as keyof Channel])));
         if (kept !== c.name) changes.name = name;
         if (Object.keys(changes).length) await send.channelEdit(c.id, changes, saw(base.v));
-        if ((c.category ?? "") !== category) await send.channelMove(c.id, category || null, Number.MAX_SAFE_INTEGER, saw(base.v));
+        const from = c.category ?? "";
+        if (picked !== from && category !== from) await send.channelMove(c.id, category || null, Number.MAX_SAFE_INTEGER, saw(base.v));
       })(),
     );
   return (
