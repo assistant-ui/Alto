@@ -2,10 +2,11 @@
 // it, and Korean writes its particle right after a bracket. Arabic and Urdu marks, closing quotes and ellipses can occur
 // inside a path, so only a trailing run of them ends an address.
 
-const MARKS = /[、。，．：；！？（）［］｛｝「」『』【】〈〉《》〔〕]|(?<![،؛؟۔»”…])[،؛؟۔»”…]+$|[()](?=([\p{Script=Hangul}\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}])?)/gu;
+const MARKS = /[、。，．：；！？（）［］｛｝「」『』【】〈〉《》〔〕]|[()](?=([\p{Script=Hangul}\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}])?)/gu;
+const TRAILING = new Set("،؛؟۔»”…");
 
-/** Length before a wide mark, trailing punctuation or an unmatched `)` followed by a CJK letter. */
-export function addressEnd(address: string): number {
+/** Up to where `address` may go on: a wide mark, or a `)` it doesn't open that one of their letters follows. */
+function firstEnd(address: string): number {
   let open = 0;
   for (const { 0: mark, 1: letter, index } of address.matchAll(MARKS)) {
     if (mark === "(") open++;
@@ -14,6 +15,13 @@ export function addressEnd(address: string): number {
     else if (letter) return index;
   }
   return address.length;
+}
+
+/** How much of `address`, read to the next space, is one: up to its first end, without the marks and quotes right before it. */
+export function addressEnd(address: string): number {
+  let end = firstEnd(address);
+  while (end && TRAILING.has(address[end - 1]!)) end--;
+  return end;
 }
 
 type Node = { type: string; value?: string; children?: Node[]; position?: { start: { offset?: number }; end: { offset?: number } } };
