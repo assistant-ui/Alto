@@ -57,8 +57,8 @@
 //   as in pack()), `dist/app.wbn` by default.
 // - The bundling runs on esbuild-wasm, a dependency of @alto-os/sdk:
 //   esbuild's WebAssembly build, which has no install script to approve.
-import { build, transform } from "esbuild-wasm";
-import type { Loader, Plugin } from "esbuild-wasm";
+import { build, formatMessages, transform } from "esbuild-wasm";
+import type { BuildFailure, Loader, Message, Plugin } from "esbuild-wasm";
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, extname, join, relative, resolve, sep } from "node:path";
@@ -624,6 +624,9 @@ async function writeApp(
         .join("; ");
     const needsNode = (module: string) => NEEDS_NODE.test(module);
     const untried = (module: string) => !needsNode(module);
+    const print = async (kind: "warning" | "error", messages: Message[] = []) => {
+      for (const text of await formatMessages(messages, { kind, color: process.stderr.isTTY && !process.env.NO_COLOR })) process.stderr.write(text);
+    };
     const built = await build({
       // Match resolve() below. esbuild defaults to the working directory it was imported in.
       absWorkingDir: process.cwd(),
@@ -646,13 +649,17 @@ async function writeApp(
         ),
       },
       plugins: [nextShims(uses, projectDir), generative(projectDir)],
-      logLevel: "warning",
+      // Printed here: esbuild-wasm's process ends as it prints to a file (`next build > build.log`), and the build with it.
+      logLevel: "silent",
       metafile: true,
-    }).catch((error: Error) => {
-      // esbuild has printed why. A next/* module of Next's own is a likely cause: it may need Node, as next/og does.
+    }).catch(async (error: BuildFailure) => {
+      await print("warning", error.warnings);
+      await print("error", error.errors);
+      // That said why. A next/* module of Next's own is a likely cause: it may need Node, as next/og does.
       if (others(untried)) error.message += `\n\nAlto: ${others(untried)}. That is Next's own code, which Alto doesn't replace for route handlers and doesn't know to work in them. If an error above is in it, take that import out of the route handlers' code.`;
       throw error;
     });
+    await print("warning", built.warnings);
     /** The routes whose handler's code reaches `file`, by the build's own record of what imports what. */
     const inputs = new Map(Object.entries(built.metafile.inputs).map(([path, input]) => [resolve(path), input.imports.map((i) => resolve(i.path))]));
     const reaching = (file: string) =>
