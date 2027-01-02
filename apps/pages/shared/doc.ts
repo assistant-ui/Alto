@@ -597,15 +597,22 @@ function boxesIn(b: Block): Cell[] {
 /** How much HTML survives a single edit. A name can identify even a complete rewrite. */
 function boxMatch(before: Cell, after: Cell) {
   const named = !!after.name && after.name === before.name;
+  const renamed = !named && !!before.name && !!after.name;
   const change = stretch(before.html, after.html);
-  // Replacing all the text between two tags can leave the same markup on several unrelated boxes.
-  if (!named && before.html[change.from - 1] === ">" && before.html[change.to] === "<") return;
   const shared = change.from + before.html.length - change.to;
-  // Keep insertions and deletions. For replacements, require at least as much unchanged HTML as changed, or three times as
-  // much under another name: two small boxes are mostly the same tags.
+  if (named || before.html === after.html) return { named, shared };
+  // Replacing all the text between two tags can leave the same markup on several unrelated boxes.
+  if (before.html[change.from - 1] === ">" && before.html[change.to] === "<") return;
+  // Keep insertions and deletions. For replacements, require at least as much unchanged HTML as changed, and the same of the
+  // words: small boxes are mostly the same tags. Under another name only the words tell, and three quarters of them stay.
   const insertedOrDeleted = change.from === change.to || change.from === change.toB;
-  const least = !named && before.name && after.name ? 0.75 : 0.5;
-  if (named || (shared > 0 && (insertedOrDeleted || shared >= least * Math.max(before.html.length, after.html.length)))) return { named, shared };
+  const [words, now] = [before, after].map(({ html }) => html.replace(/<[^>]*>/g, "")) as [string, string];
+  if (!renamed && insertedOrDeleted ? shared > 0 : kept(before.html, after.html) >= 0.5 && (words || now ? kept(words, now) >= (renamed ? 0.75 : 0.5) : !renamed)) return { named, shared };
+}
+/** The part of the longer of two texts that is in both around a single edit. */
+function kept(a: string, b: string): number {
+  const { from, to } = stretch(a, b);
+  return (from + a.length - to) / Math.max(a.length, b.length);
 }
 
 /** Only where a grid came without ids do its words tell which box is which. Keep exact matches even across
