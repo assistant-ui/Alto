@@ -7,7 +7,7 @@ import { UserGroupIcon } from "@hugeicons/core-free-icons";
 import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type RefObject } from "react";
 import type { Mention } from "../shared/community";
 import { AgentFace } from "./agents";
-import { EVERYONE, MENTION_START, NAME_END } from "../shared/mentions";
+import { EVERYONE, MENTION_START, NAME_END, nameKey } from "../shared/mentions";
 
 /** Someone a message can mention: a person, or an agent. */
 export type Mentionable = { id: string; name: string; image?: string; agent?: boolean };
@@ -25,7 +25,7 @@ export function useMentionPicker(box: RefObject<HTMLTextAreaElement | null>, tex
   const [at, setAt] = useState(0);
   /** The "@" whose list was closed, or whose name was picked. */
   const [closed, setClosed] = useState<number>();
-  const typed = TYPED.exec(text.slice(0, caret))?.[1]?.toLowerCase();
+  const typed = TYPED.exec(text.slice(0, caret))?.[1];
   const from = caret - (typed?.length ?? 0) - 1;
   const matches =
     typed === undefined || closed === from
@@ -33,7 +33,7 @@ export function useMentionPicker(box: RefObject<HTMLTextAreaElement | null>, tex
       : // A word of the name starts with what was typed, case and accents not counting (0 or 1 of nameMatch).
         findByName(people, unspaced(typed), (p) => unspaced(p.name)).filter((p) => nameMatch(unspaced(p.name), unspaced(typed))! < 2);
   // A name typed whole needs no picking.
-  const list = matches.length === 1 && matches[0]!.name.toLowerCase() === typed ? [] : matches.slice(0, SHOWN);
+  const list = matches.length === 1 && nameKey(matches[0]!.name) === nameKey(typed!) ? [] : matches.slice(0, SHOWN);
   const on = Math.min(at, list.length - 1);
   // Its "@" gone, or the message sent, the next one there has its list again.
   useEffect(() => {
@@ -91,14 +91,14 @@ type Node = { type: string; tagName?: string; value?: string; properties?: Recor
 
 /** Markdown's step (rehype) that puts each mentioned name of a message in a span of its own, outside code. */
 export function markMentions(mentions: Mention[]) {
-  const names = [...new Set(mentions.map((m) => `@${m.as}`))].sort((a, b) => b.length - a.length);
+  const names = [...new Set(mentions.map((m) => `@${m.as.normalize("NFC")}`))].sort((a, b) => b.length - a.length);
   const any = new RegExp(`${MENTION_START}(${names.map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})${NAME_END}`, "u");
   const walk = (node: Node) => {
     if (node.tagName === "code") return;
     node.children = node.children?.flatMap((child): Node[] => {
       if (child.type !== "text") return (walk(child), [child]);
       // Split by a group, every second part is a name.
-      return child.value!.split(any).flatMap((value, i): Node[] => (!value ? [] : i % 2 ? [{ type: "element", tagName: "span", properties: { className: ["mention"] }, children: [{ type: "text", value }] }] : [{ type: "text", value }]));
+      return child.value!.normalize("NFC").split(any).flatMap((value, i): Node[] => (!value ? [] : i % 2 ? [{ type: "element", tagName: "span", properties: { className: ["mention"] }, children: [{ type: "text", value }] }] : [{ type: "text", value }]));
     });
   };
   return () => walk;

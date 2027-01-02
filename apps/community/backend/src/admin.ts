@@ -1,7 +1,7 @@
 import type { StatewireHost } from "statewire/host";
 import { AGENT_ID, AGENT_RULES, agentName, LIMITS, type Agent, type Saw } from "../../shared/community";
 import { PARTS_CHARS, type CopyPart } from "../../shared/copy-format";
-import { EVERYONE_NAME } from "../../shared/mentions";
+import { EVERYONE_NAME, nameKey } from "../../shared/mentions";
 import { BadCopy, Import } from "./copy";
 import type { Commands, CommunityDeps } from "./host";
 import { checkId, reject, text } from "./validate";
@@ -118,7 +118,7 @@ export function adminCommands({
       if (live().length >= LIMITS.agents) reject(`A community has at most ${LIMITS.agents} agents. Remove one first.`, "full");
       const name = agentName(text(agent?.name, LIMITS.agentName, "An agent's name", true)) || reject("An agent's name needs some words.", "empty");
       const taken = [EVERYONE_NAME, ...state.members.filter((m) => m.role).map((m) => m.name ?? m.id), ...live().map((a) => a.name)];
-      if (taken.some((n) => n.toLowerCase() === name.toLowerCase())) reject(`Someone here is called ${name} already. Give the agent another name.`, "taken");
+      if (taken.some((n) => nameKey(n) === nameKey(name))) reject(`Someone here is called ${name} already. Give the agent another name.`, "taken");
       const a: Agent = { id, name, provider: agentName(String(agent?.provider ?? "")).slice(0, 80), by, channels: channelsFor(agent?.channels), mode: modeFor(agent?.mode), at: Date.now() };
       file.store.addAgent(a, session);
       state.agents.push(a);

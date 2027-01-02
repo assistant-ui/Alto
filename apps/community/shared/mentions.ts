@@ -22,19 +22,23 @@ const STARTS = new RegExp(`${MENTION_START}@`, "gu");
 export const NAME_END = "(?!(?!님|さん|\\p{Variation_Selector})[\\p{L}\\p{M}\\p{N}_])";
 const ENDS = new RegExp(NAME_END, "uy");
 
+/** `name` as it is compared with another: in any case, and é, one character or two, in one spelling. */
+export const nameKey = (name: string) => name.normalize("NFC").toLowerCase();
+
 /** `names`: who may be mentioned here, EVERYONE among them where the writer may. Two people with one name are both mentioned. */
 export function mentionsIn(text: string, names: { id: string; name: string }[]): Mention[] {
-  const words = text.replace(/```[\s\S]*?(?:```|$)|`[^`\n]*`/g, (code) => " ".repeat(code.length));
-  const longest = [...names].sort((a, b) => b.name.length - a.name.length);
+  const words = text.normalize("NFC").replace(/```[\s\S]*?(?:```|$)|`[^`\n]*`/g, (code) => " ".repeat(code.length));
+  const keys = names.map(({ id, name }) => ({ id, key: nameKey(name), length: name.normalize("NFC").length }));
+  const longest = [...keys].sort((a, b) => b.length - a.length);
   const found = new Map<string, Mention>();
   for (const { index } of words.matchAll(STARTS)) {
-    const reads = (name: string) => {
-      const as = words.slice(index + 1, index + 1 + name.length);
-      ENDS.lastIndex = index + 1 + name.length;
-      return as.toLowerCase() === name.toLowerCase() && ENDS.test(words) ? as : undefined;
+    const reads = ({ key, length }: (typeof keys)[number]) => {
+      const as = words.slice(index + 1, index + 1 + length);
+      ENDS.lastIndex = index + 1 + length;
+      return nameKey(as) === key && ENDS.test(words) ? as : undefined;
     };
-    const as = longest.map((n) => reads(n.name)).find(Boolean);
-    if (as) for (const n of names) if (n.name.toLowerCase() === as.toLowerCase()) found.set(n.id, { id: n.id, as });
+    const as = longest.map(reads).find(Boolean);
+    if (as) for (const n of keys) if (n.key === nameKey(as)) found.set(n.id, { id: n.id, as });
   }
   return [...found.values()];
 }
