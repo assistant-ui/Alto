@@ -208,7 +208,7 @@ or `2026-12-20T14:35:20.123+05:30` as one item, exactly as written. A currency s
 or after the amount keeps groups of three digits together, as in `€1 234,56` or `1 234,56 €`.
 A price keeps its currency symbol (`€`, `$`, `£`, `₹`) and leaves out currency codes such as `EUR` and `USD`.
 Thin spaces stay as written, including next to the currency symbol, as in `€ 1 234,56` or `2 500 €`.
-In `€1 234,56,2 500 €`, only the second comma separates the two prices.
+In `€1 234,56,2 500 €`, `€1 234,56,500 €` and `€1234,56,2 500 €`, only the second comma separates the two prices.
 In `800‐1 500 €` and `1 200‑1 500 €`, both amounts and the currency symbol form one item.
 In `99–1 200 €` and `€1000–1 200`, the `1` has fewer digits than the first price, so `1 200` stays together.
 Only digits before the decimal point or comma count, so `99,50–1 200 €` and `€99.50–1 200` also stay whole.
