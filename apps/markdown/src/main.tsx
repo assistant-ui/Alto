@@ -1,6 +1,6 @@
 // Markdown on Alto: each file is one document, kept in its LiveWorker on the person's host, or on this
-// device while signed out. View renders it; Edit is a plain text box that saves as you type. The first H1 names the file on
-// Home and in Recent. New makes another file; Import and drop fill an empty
+// device while signed out. View renders it; Edit is a plain text box that saves as you type. The first nonempty H1 names
+// the file on Home and in Recent. New makes another file; Import and drop fill an empty
 // document, or open the text as a new one. Share opens Alto's Share sheet, which takes an account. A document shared
 // before it did is on a link of its own: whoever has it edits the document live, and Copy link copies it again.
 // A viewer of a file on a host only reads it: no Edit, no Import.

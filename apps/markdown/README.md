@@ -4,7 +4,7 @@
 document `workers/dashboard/public/apps/markdown/did.json`) is a Markdown viewer and editor:
 each file is one document, kept in its LiveWorker (`backend/index.ts`,
 alto.actors.Doc) on the person's host. The page and the LiveWorker name the file
-from the plain text of the first H1 near the start of the document. Signed out, a new file
+from the plain text of the first nonempty H1 near the start of the document. Signed out, a new file
 lives on this device, in the app origin's IndexedDB under the live file id;
 that storage is only a cache (Safari wipes it at every quit), so Alto
 moves the file to the person's host the next time it opens signed in, and

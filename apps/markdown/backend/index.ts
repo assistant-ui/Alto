@@ -1,5 +1,5 @@
 // Markdown's LiveWorker (alto.actors.Doc): one document, its text in the file's own storage, with a revision that goes
-// up on every write. Its title is the first H1, as the page names the file.
+// up on every write. Its title is the first nonempty H1, as the page names the file.
 //
 //   The page: read() through liveWorker.call, and PUT /text?rev=<revision> with the text as the body; it
 //     reads the text whole and writes it whole, over the revision it read: a write over an older one isn't kept, and
@@ -93,7 +93,7 @@ export class Doc extends DurableObject<Env> {
     return Response.json(this.write(text, rev, url.searchParams.get("page") ?? undefined, Number(url.searchParams.get("n") ?? NaN)));
   }
 
-  /** The file's name: its first H1, as the page names it. */
+  /** The file's name: its first nonempty H1, as the page names it. */
   title(): string | undefined {
     return titleOf(this.ctx.storage.kv.get<string>("text") ?? "");
   }

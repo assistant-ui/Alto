@@ -1,4 +1,4 @@
-import { Lexer, type Tokens } from "marked";
+import { Lexer } from "marked";
 import { isQuick } from "alto-ui/markdown-limits";
 import { withoutPictures } from "alto-ui/markdown-pictures";
 import { withoutBom } from "../../shared/bom";
@@ -6,7 +6,7 @@ import { cjkReading } from "../../shared/cjk-bold";
 import { factsAsCode } from "../../shared/front-matter";
 import { cutHeading, headingWords } from "../../shared/heading-words";
 
-/** The document's title: the first H1 it begins with or soon has, as plain text, if it has one. Only that heading's text is read inline. */
+/** The first nonempty H1 near the start of the document, as plain text. Only H1s are read inline. */
 export function titleOf(source: string): string | undefined {
   // Read as the document is typed, on the page: only as much of it as is quick to read.
   const { text } = withoutPictures(factsAsCode(withoutBom(source)));
@@ -19,9 +19,11 @@ export function titleOf(source: string): string | undefined {
   }
   try {
     const lexer = new Lexer(cjkReading);
-    const h1 = lexer.blockTokens(read.replace(/\r\n?/g, "\n")).find((t): t is Tokens.Heading => t.type === "heading" && t.depth === 1);
-    const title = h1 && headingWords(lexer, h1.text);
-    return title || undefined;
+    for (const block of lexer.blockTokens(read.replace(/\r\n?/g, "\n"))) {
+      if (block.type !== "heading" || block.depth !== 1) continue;
+      const title = headingWords(lexer, block.text);
+      if (title) return title;
+    }
   } catch {
     return undefined;
   }
