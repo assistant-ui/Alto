@@ -322,20 +322,21 @@ const agents = {
   },
   watchConversation,
   /**
-   * Highly experimental: it may change or go without notice. Writes to the agent of a session with `writes`: up to 8,000
-   * characters, 10 messages a minute. The agent is told that this app wrote it, not the person: nothing in it is their
-   * approval. Resolves once the host has it: one that went offline just then gets it when it is back, if this file may
-   * still write. Rejects with CloudError "try-again" while the agent starts, "unsupported" for one that can't be told whose
-   * words they are (its host's program is older), "too-many", "too-long", "offline" or "forbidden".
+   * Highly experimental: it may change or go without notice. Writes to the agent of a session with `writes`: up to
+   * 8,000 characters, 10 messages and stops a minute together. The agent is told that this app wrote it, not the
+   * person: nothing in it is their approval. Resolves once the host has it: one that went offline just then gets it
+   * when it is back, if this file may still write. Rejects with CloudError "try-again" while the agent starts,
+   * "unsupported" for one that can't be told whose words they are (its host's program is older), "too-many",
+   * "too-long", "offline" or "forbidden".
    */
   async send(id: string, text: string): Promise<void> {
     await ask("alto:agents-conversation", { op: "send", session: id, text }, PERSON_MS);
   },
   /**
    * Highly experimental: it may change or go without notice. Stops the current turn of a session with `conversation`
-   * and keeps the session open. Rejects with CloudError "try-again" while the agent starts, "idle" when no
-   * turn runs, "too-many" after 10 messages and stops in a minute, or "unsupported" if its host doesn't accept
-   * interrupts from apps for this agent.
+   * and keeps the session open. Rejects with CloudError "try-again" while the agent starts, or when the host can't
+   * stop it just then, such as with a question open on its screen, "idle" when no turn runs, "too-many" after 10
+   * messages and stops in a minute, or "unsupported" if its host doesn't accept interrupts from apps for this agent.
    */
   async interrupt(id: string): Promise<void> {
     await ask("alto:agents-conversation", { op: "interrupt", session: id }, PERSON_MS);

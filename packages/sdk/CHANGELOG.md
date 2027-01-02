@@ -12,8 +12,8 @@ Versions below 0.0.1 (0.0.50 and down) were published as `@assistant-ui/appos`, 
   their turns: `alto.agents.watchConversation(id, fn, onError)` and `alto.agents.interrupt(id)`, for sessions with
   `conversation` in `alto.agents.list()`. Only the app and file that started the session can, and only for the person who
   started it. Messages are `unstable_AgentMessage`. Sessions started before this have no `conversation`.
-  `interrupt` rejects with `try-again` while the agent starts, `idle` when no turn runs, and `unsupported` where the
-  host’s program doesn’t take it from apps yet.
+  `interrupt` rejects with `try-again` while the agent starts or when the host can’t stop it just then, `idle` when no
+  turn runs, and `unsupported` where the host’s program doesn’t take it from apps yet.
 - Highly experimental: it may change or go at any time. An app can write to the agent it started:
   `alto.agents.send(id, text)`, for sessions with `writes` in `alto.agents.list()`, up to 8,000 characters and 10 messages a
   minute, stops among them. The agent is told that the app wrote it, not the person. It rejects with `unsupported` where
