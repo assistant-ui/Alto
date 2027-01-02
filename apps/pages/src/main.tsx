@@ -80,7 +80,7 @@ import { useAppName } from "alto-ui/app-name";
 import { listRow } from "alto-ui/in-time";
 import { AltoEyes, useAltoReady, useEarlierChats } from "alto-ui/alto-eyes";
 import "alto-ui/caret-in-sight";
-import { useSharedDraft } from "alto-ui/shared-draft";
+import { useSharedDraft, type KeepsUnsaved } from "alto-ui/shared-draft";
 import { onRestart } from "alto-ui/restart";
 import { Flag } from "alto-ui/flag";
 import { commitFirst, composing, shortcutKey } from "alto-ui/keys";
@@ -89,7 +89,7 @@ import { carriedOut, errorText } from "alto-ui/error-text";
 import { textOf } from "alto-ui/file-text";
 import { findByName, nameMatch } from "alto-ui/find";
 import { shownInside } from "alto-ui/here";
-import { Avatar, commenting, Confirm, Dialog, Fold, Icon, IconButton, Item, keep, kept, keys, LikeButton, Line, Menu, Notice, Panel, pastedFiles, Pop, SidebarItem, SidebarSection, Skeleton, SkeletonReveal, Sub, Switch, Tags, Tip, Toasts, useBack, useNarrow, Waiting, type AnyIcon, type Toast } from "alto-ui/kit";
+import { Avatar, commenting, Confirm, Dialog, Fold, Icon, IconButton, Item, keep, kept, keys, LikeButton, Line, Menu, Notice, Panel, pastedFiles, Pop, SidebarItem, SidebarSection, Skeleton, SkeletonReveal, Sub, Switch, Tags, Tip, Toasts, TooLong, useBack, useNarrow, Waiting, type AnyIcon, type Toast } from "alto-ui/kit";
 import { Bg } from "alto-ui/kit/bg";
 import "alto-ui/kit/mark-space";
 import { BgChoice } from "alto-ui/kit/bg-choice";
@@ -515,10 +515,11 @@ const WHEN = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle
  * What says a page is a skill, under its title: the mark, the name agents call it by, and what it does and when to use
  * it, which is written here.
  */
-function Skill({ name, about, canEdit, onChange }: { name: string; about: string; canEdit: boolean; onChange: (skill: string | null, from?: string) => Promise<boolean> }) {
+function Skill({ name, about, canEdit, unsaved, onChange }: { name: string; about: string; canEdit: boolean; unsaved?: KeepsUnsaved; onChange: (skill: string | null, from?: string) => Promise<boolean> }) {
   const taken = useRef(false);
   // The field saves as it goes, too: made an ordinary page, only words that somebody else took away before the file had them make it a skill again.
-  const { value, ...field } = useSharedDraft(about, async (skill, from) => taken.current || skill === from || onChange(skill, from), { line: true });
+  // Words over the limit aren't sent: they wait in the field, and on the next page, until they fit.
+  const { value, ...field } = useSharedDraft(about, async (skill, from) => skill.length <= MAX.skill && (taken.current || skill === from || onChange(skill, from)), { line: true, unsaved });
   return (
     <div className="skill" role="group" aria-label="Skill">
       <p>
@@ -533,13 +534,13 @@ function Skill({ name, about, canEdit, onChange }: { name: string; about: string
           aria-label="What it does and when to use it"
           placeholder="What does it do, and when should an agent use it?"
           rows={1}
-          maxLength={MAX.skill}
           readOnly={!canEdit}
           value={value}
           {...field}
           onKeyDown={(e) => !composing(e) && e.key === "Enter" && !commitFirst(e) && e.preventDefault()}
         />
       )}
+      {canEdit && <TooLong length={value.trim().length} most={MAX.skill} to="save it" />}
       {canEdit && <IconButton icon={Cancel01Icon} label="Make it an ordinary page" className="details-hide" onClick={() => ((taken.current = true), void onChange(null))} />}
     </div>
   );
@@ -1586,6 +1587,9 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
   there.current = state.files;
   /** What was typed in them that the page refuses. */
   const words = useUnsaved("pages", file);
+  /** What was typed about its skill that the file doesn't have. Apart from the files', where a path could be any name. */
+  const skills = useUnsaved("pages.skill", file);
+  const keepsSkill = useMemo(() => (canEdit ? skills.of("skill") : undefined), [canEdit, skills]);
   /** Saves what was typed in one of its files, over `from`. */
   const retype = async (path: string, text: string, from: string) => {
     if (taken.has(path) && !(path in there.current)) return true;
@@ -2236,7 +2240,7 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
               else editor?.focus();
             }}
           />
-          <Fold open={state.skill !== null}>{state.skill !== null && <Skill name={skillName(state.title)} about={state.skill} canEdit={canEdit} onChange={async (skill, from) => (skill === null ? (editor?.edit({ skill }, state, "person"), true) : (await send({ skill, pageFrom: { skill: from } })).ok)} />}</Fold>
+          <Fold open={state.skill !== null}>{state.skill !== null && <Skill name={skillName(state.title)} about={state.skill} canEdit={canEdit} unsaved={keepsSkill} onChange={async (skill, from) => (skill === null ? (editor?.edit({ skill }, state, "person"), true) : (await send({ skill, pageFrom: { skill: from } })).ok)} />}</Fold>
           {/* The page's details, where it shows them: who made it and when on one quiet line, and under it its tags, which are given here. */}
           <Fold open={state.details}>
             {state.details && (
