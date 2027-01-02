@@ -14,3 +14,9 @@
   --shimmer-spread: 48px;
   --shimmer-angle: 0deg;
 }
+
+/* Nobody sees it in a closed fold, and the page would go on drawing for it. */
+.fold[inert] .shimmer-text,
+.fold[inert] .shimmer-text::before {
+  animation-play-state: paused;
+}
