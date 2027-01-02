@@ -1066,11 +1066,15 @@ export class Editor {
 
   /** The selection as the screen has it now. */
   #now(): Sel | undefined {
-    return this.#editor.read(() => {
-      const s = $createRangeSelectionFromDom(getSelection(), this.#editor);
-      const [anchor, focus] = s ? [this.#pos(s.anchor), this.#pos(s.focus)] : [];
-      return anchor && focus ? { anchor, focus } : this.#at;
-    });
+    // The state that is drawn. editor.read would end an update this is asked in, a key's Undo, before it has drawn anything.
+    return this.#editor.getEditorState().read(
+      () => {
+        const s = $createRangeSelectionFromDom(getSelection(), this.#editor);
+        const [anchor, focus] = s ? [this.#pos(s.anchor), this.#pos(s.focus)] : [];
+        return anchor && focus ? { anchor, focus } : this.#at;
+      },
+      { editor: this.#editor },
+    );
   }
 
   /** What is selected while the keyboard is in the words, as the screen has it: the browser tells of a new selection only a moment after it is made. Or what a control holds (hold). */
@@ -1436,8 +1440,10 @@ export class Editor {
       const [left, top, right, bottom] = [Math.min(...boxes.map((b) => b.left)), Math.min(...boxes.map((b) => b.top)), Math.max(...boxes.map((b) => b.right)), Math.max(...boxes.map((b) => b.bottom))];
       return boxes.length ? new DOMRect(left, top, right - left, bottom - top) : undefined;
     }
+    // First: with nothing selected, asking the browser for the selection has it lay the page out.
+    if (!this.#at) return undefined;
     const s = getSelection();
-    if (!s?.rangeCount || !this.#at || !this.#root.contains(s.focusNode)) return undefined;
+    if (!s?.rangeCount || !this.#root.contains(s.focusNode)) return undefined;
     const range = s.getRangeAt(0);
     const box = range.getBoundingClientRect();
     if (box.width || box.height) return box;
