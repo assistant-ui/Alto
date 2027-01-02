@@ -68,8 +68,8 @@
 //                                           started with `conversation`, and only while the person may open the file
 //   POST   /agents/<id>/end                 also stops its agent on its host
 // A session on a host starts with agents opening files off. Starting one, every change to one (ending it, messages,
-// files, grants) and removing a host take the person's browser session: a CLI's device login (/cli/agents), which any
-// agent on any of their machines can use, only reads them.
+// files) and removing a host take the person's browser session: a CLI's device login (/cli/agents), which any agent on
+// any of their machines can use, only reads them, and connects to one whose place is free (/grant: the session decides).
 import type { CloudExports } from "../../platform/rpc";
 import { randomId } from "../../b64";
 import { fail, json } from "../../answers";
