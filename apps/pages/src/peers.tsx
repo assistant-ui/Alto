@@ -52,6 +52,15 @@ function rangeIn(el: (block: string) => HTMLElement | null | undefined, { at, to
   return range;
 }
 
+/** WebKit has no box for a caret after the last letter of words written right to left: it stands at that letter's left. */
+function endOf({ startContainer: node, startOffset: at }: Range): { top: number; left: number; height: number } | undefined {
+  if (!(node instanceof Text) || !at || node.data[at - 1] === "\n" || getComputedStyle(node.parentElement!).direction !== "rtl") return undefined;
+  const letter = document.createRange();
+  letter.setStart(node, at - 1);
+  letter.setEnd(node, at);
+  return [...letter.getClientRects()].at(-1);
+}
+
 /** A caret on the page, from the layer's own corner, and how high its line is. `whole`: a block picked whole, as a box instead. */
 type Spot = { top: number; left: number; high: number; whole?: { width: number } };
 /** The names the page's styles know each color's selection by (the CSS Custom Highlight API). */
@@ -91,7 +100,7 @@ export function Peers({ root, el, cursors }: { root: { current: HTMLElement | nu
       // An empty line has no box of its own for a caret: it stands at the start of the block's first line.
       const line = parseFloat(getComputedStyle(upto).lineHeight) || 24;
       const rest = upto.getBoundingClientRect();
-      const box = caret.getClientRects()[0] ?? { top: rest.top + parseFloat(getComputedStyle(upto).paddingTop), left: rest.left + parseFloat(getComputedStyle(upto).paddingLeft), height: line };
+      const box = caret.getClientRects()[0] ?? endOf(caret) ?? { top: rest.top + parseFloat(getComputedStyle(upto).paddingTop), left: rest.left + parseFloat(getComputedStyle(upto).paddingLeft), height: line };
       next[c.id] = [{ top: Math.round(box.top - base.top), left: Math.round(box.left - base.left), high: Math.round(box.height || line) }];
       if (w.at[0] === w.to[0] && w.at[1] === w.to[1]) continue;
       marks[Math.max(0, PEER_COLORS.indexOf(c.color))]!.push(picked);
