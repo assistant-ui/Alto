@@ -45,6 +45,15 @@ const MOST_HELD = 256 * 1024 * 1024;
 const MOST_OF_APP = 64 * 1024 * 1024;
 /** The sockets of one file. */
 const MOST_SOCKETS = 100;
+/**
+ * Others may wait for what a socket holds, and its pings say only that the page is there. So a socket ends (1013, and its
+ * page goes to the end of the line) where no piece came from the file, or none was taken by the page, for this long. At
+ * 200 kbit/s, the slowest line that Statewire's page waits for, 1.5 MB go by meanwhile: more than lies between the two in
+ * buffers, which give room in jumps. And one event has EVENT_MS in all, as the page waits no longer for one. A socket without
+ * sendPart has that alone, as a message sent whole shows nothing of how far it has come.
+ */
+const STALLED_MS = 60_000;
+const EVENT_MS = 8 * 60_000;
 /** How long a socket that was closed may take to be gone. */
 const GONE_MS = 5_000;
 /**
@@ -304,8 +313,21 @@ export function bridgeSocket(socket: PageSocket, dial: Request, token: string | 
   let said = false;
   const parts = tries();
   let work = Promise.resolve();
+  /** When the event began that is asked for, read or sent now; its timer, set anew with each piece. */
+  let began: number | undefined;
+  let stalled: ReturnType<typeof setTimeout> | undefined;
+  const moves = (most = STALLED_MS) => {
+    clearTimeout(stalled);
+    began ??= Date.now();
+    stalled = setTimeout(() => close(1013, "try again"), Math.min(most, began + EVENT_MS - Date.now()));
+  };
+  const rests = () => {
+    clearTimeout(stalled);
+    began = undefined;
+  };
   const stop = () => {
     clearTimeout(timer);
+    rests();
     gone.abort();
     // Read on no more, so it holds none of the event that hadn't ended.
     mine.stop();
@@ -344,8 +366,18 @@ export function bridgeSocket(socket: PageSocket, dial: Request, token: string | 
     return inParts(sub, JSON.stringify(frame), parts, (to, body) => go(to, { method: "POST", body }));
   };
   const drain = async (ahead: number) => {
-    while (socket.bufferedAmount > ahead && !gone.signal.aborted) await new Promise((go) => setTimeout(go, 10));
+    let left = socket.bufferedAmount;
+    let taken = Date.now();
+    while (socket.bufferedAmount > ahead && !gone.signal.aborted) {
+      await new Promise((go) => setTimeout(go, 10));
+      if (left - socket.bufferedAmount >= PIECE) {
+        left = socket.bufferedAmount;
+        taken = Date.now();
+        if (began !== undefined) moves();
+      } else if (Date.now() - taken > (socket.sendPart ? STALLED_MS : EVENT_MS)) close(1013, "try again");
+    }
     gone.signal.throwIfAborted();
+    if (began !== undefined) moves();
   };
   const packet = async (size: number | undefined, sizes: boolean) => {
     if (size === undefined) return say("{}");
@@ -358,6 +390,7 @@ export function bridgeSocket(socket: PageSocket, dial: Request, token: string | 
       }
     } else {
       // The shell's in-page socket takes strings only.
+      moves(EVENT_MS);
       const decoder = new TextDecoder();
       say(mine.parts.map(({ bytes }) => decoder.decode(bytes, { stream: true })).join("") + decoder.decode());
     }
@@ -366,7 +399,10 @@ export function bridgeSocket(socket: PageSocket, dial: Request, token: string | 
     const reader = body.getReader();
     const left = () => void reader.cancel().catch(() => {});
     gone.signal.addEventListener("abort", left, { once: true });
-    const take = events(mine.keep);
+    const take = events((bytes) => {
+      moves();
+      return mine.keep(bytes);
+    });
     /** Bytes of the event that hasn't ended. */
     let begun = 0;
     for (;;) {
@@ -378,8 +414,12 @@ export function bridgeSocket(socket: PageSocket, dial: Request, token: string | 
         // Only an event larger than a piece takes a turn: small changes never wait for other pages' large states.
         begun += value.length - from;
         const turn = begun > PIECE ? mine.turn() : undefined;
-        if (turn) await turn;
-        gone.signal.throwIfAborted();
+        if (turn) {
+          rests();
+          await turn;
+          gone.signal.throwIfAborted();
+          moves();
+        }
         const event = take(value, from);
         if (!event) break;
         begun = 0;
@@ -399,6 +439,7 @@ export function bridgeSocket(socket: PageSocket, dial: Request, token: string | 
         await drain(socket.sendPart && mine.parts.length > 1 ? 0 : AHEAD);
         mine.set("unsent", socket.bufferedAmount);
         mine.release();
+        rests();
       }
     }
   };
@@ -406,6 +447,8 @@ export function bridgeSocket(socket: PageSocket, dial: Request, token: string | 
     const sizes = own[PACKET_SIZE] === "1";
     if (mine.large()) await mine.turn();
     gone.signal.throwIfAborted();
+    // Until its first event has gone out: the page's pings are answered meanwhile, so it doesn't give up by itself.
+    moves();
     const res = await ask("/sw/stream", frame);
     if (!res.ok || !res.body) return refuse(res);
     lease = res.headers.get("statewire-lease") ?? "";
@@ -480,7 +523,7 @@ export function bridgeSocket(socket: PageSocket, dial: Request, token: string | 
       const size = (data as string).length;
       if ((waiting += size) > WAITING) return close(1009, "too much at once");
       // As the host holds it: two bytes a letter at most.
-      if (!mine.set("frames", waiting * 2)) return close(1009, "too much at once");
+      if (!mine.set("frames", waiting * 2)) return close(1013, "try again");
       // One after another, as the page sent them.
       work = work
         .then(async () => {
