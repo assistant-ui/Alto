@@ -1,11 +1,11 @@
 import type { AgentSession } from "@alto-os/sdk";
 import { errorText, refusedAs } from "alto-ui/error-text";
-import { ChoiceField, Confirm, Switch, TooLong } from "alto-ui/kit";
+import { ChoiceField, Confirm, LimitedField, Switch } from "alto-ui/kit";
 import type { useOnce } from "alto-ui/once";
 import { useRef, useState } from "react";
 import { channelName, LIMITS, SLOW, suggestedTitle, type Agent, type Category, type Channel, type Member, type Message, type Removed, type State, type Thread } from "../shared/community";
 import { AgentDialog } from "./agents";
-import { FormDialog } from "./form";
+import { DialogTextField, FormDialog } from "./form";
 import { PostDialog, ThreadDialog } from "./forum";
 import type { Send } from "./main";
 import type { Mentionable } from "./mentions";
@@ -62,13 +62,7 @@ function ChannelDialog({ editing, categories, send, once, save, base, onClose, o
         </span>
         {name && kept !== name && <small className="quiet">{kept ? `It will be #${kept}.` : "Use letters or digits."}</small>}
       </label>
-      <label className="panel-named">
-        <span>Topic</span>
-        <span className="field">
-          <input autoComplete="off" placeholder="What it's for" value={topic} onChange={(e) => setTopic(e.target.value)} />
-        </span>
-        <TooLong length={long} most={LIMITS.topic} to={c ? "save it" : "create it"} />
-      </label>
+      <DialogTextField label="Topic" placeholder="What it's for" most={LIMITS.topic} length={long} to={c ? "save it" : "create it"} value={topic} onChange={(e) => setTopic(e.target.value)} />
       {!c && <ChoiceField label="Kind" value={forum ? "forum" : "text"} options={[{ value: "text", label: "Messages" }, { value: "forum", label: "Forum: posts with titles" }]} onChange={(kind) => setForum(kind === "forum")} />}
       {forum && (
         <label className="panel-named">
@@ -129,10 +123,11 @@ function CommunityDialog({ name: seenName, about: seenAbout, removed, onBack, se
       </label>
       <label className="panel-named">
         <span>About</span>
-        <span className="field">
-          <textarea rows={3} placeholder="What this community is for" value={about} onChange={(e) => setAbout(e.target.value)} />
-        </span>
-        <TooLong length={[...about].length} most={LIMITS.about} to="save it" />
+        <LimitedField length={[...about].length} most={LIMITS.about} to="save it">
+          <span className="field">
+            <textarea rows={3} placeholder="What this community is for" value={about} onChange={(e) => setAbout(e.target.value)} />
+          </span>
+        </LimitedField>
       </label>
       {Object.keys(removed).length > 0 && (
         <section className="panel-named" aria-label="Removed">

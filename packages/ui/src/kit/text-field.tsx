@@ -2,7 +2,7 @@
 // when what is in it can't be taken.
 import { CancelCircleIcon } from "@hugeicons/core-free-icons";
 import { useEffect, useRef, useState, type ComponentProps, type CSSProperties, type ReactNode, type Ref } from "react";
-import { useInField, useName } from "./field";
+import { LimitedField, useInField, useName } from "./field";
 import { Tip } from "./tip";
 import { Icon, type AnyIcon } from "./icons";
 import { keep } from "./keep";
@@ -67,9 +67,10 @@ export function LineField({ ref, label, icon, before, after, value, clear, still
  * A field for one line. `clear`: a button that empties it while it has words. `error`: why what is in it can't be taken,
  * which shakes it and stands under it; `tries` goes up with each try, so the same error shakes again. The rest is its
  * input's own, so what `useDraft` answers can be spread on it. Its `onChange` hears a clear as words that are empty.
+ * `most` replaces `maxLength` with a warning. `length` defaults to trimmed Unicode code points. `to` names the action that waits.
  * `before`, `after`: words that stay around what is typed, as "https://". In a `Field` it needs no `label`.
  */
-export function TextField({ label, icon, before, after, value, clear, error, tries, onChange, ...input }: {
+export function TextField({ label, icon, before, after, value, clear, error, tries, most, length, to, onChange, ...input }: {
   label?: string;
   icon?: AnyIcon;
   before?: string;
@@ -78,15 +79,21 @@ export function TextField({ label, icon, before, after, value, clear, error, tri
   clear?: boolean;
   error?: string;
   tries?: number;
+  most?: number;
+  length?: number;
+  to?: string;
   onChange: (e: { target: { value: string } }) => void;
 } & Omit<ComponentProps<"input">, "value" | "onChange" | "aria-label">) {
   const name = useName(label);
-  const props = useInField({ ...input, "aria-label": name, "aria-invalid": error ? true : undefined });
+  const count = length ?? (most === undefined ? 0 : [...value.trim()].length);
+  const props = useInField({ ...input, maxLength: most === undefined ? input.maxLength : undefined, "aria-label": name, "aria-invalid": error || (most !== undefined && count > most) ? true : undefined });
   return (
-    <ErrorShake error={error} tries={tries}>
-      <LineField label={name} icon={icon} before={before} after={after} value={value} clear={clear} still={props.disabled || props.readOnly} onEmpty={() => onChange({ target: { value: "" } })}>
-        <input {...props} value={value} onChange={onChange} />
-      </LineField>
-    </ErrorShake>
+    <LimitedField length={count} most={most} to={to}>
+      <ErrorShake error={error} tries={tries}>
+        <LineField label={name} icon={icon} before={before} after={after} value={value} clear={clear} still={props.disabled || props.readOnly} onEmpty={() => onChange({ target: { value: "" } })}>
+          <input {...props} value={value} onChange={onChange} />
+        </LineField>
+      </ErrorShake>
+    </LimitedField>
   );
 }

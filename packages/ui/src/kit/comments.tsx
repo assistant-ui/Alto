@@ -8,7 +8,7 @@ import { REACTIONS } from "../files/file-rules";
 import { commitFirst, composing, escapes } from "../input/keys";
 import { Avatar } from "./avatar";
 import { Confirm } from "./dialog";
-import { TooLong } from "./field";
+import { LimitedField } from "./field";
 import { useGiveBack } from "./give-back";
 import { IconButton } from "./icon-button";
 import { Item, Menu, Pop } from "./menu";
@@ -44,7 +44,7 @@ export const CommentTime = ({ at, edited }: Pick<ThreadComment, "at" | "edited">
   );
 };
 
-/** Enter sends it, Shift Enter starts a line, Escape gives up, and it grows with its lines. `was`: the words it starts with. `most`: how many characters a comment has at most: one with more waits (TooLong). `readOnly`: for a person who may not send now, whose words stay. `focus`: it starts with the keyboard, and gives it back as it goes. `refocus`: to what, where what had it is gone (useGiveBack). `keep`: a name its words are kept under until they are sent, cleared or given up, for when it is drawn again on this page. */
+/** Enter sends it, Shift Enter starts a line, Escape gives up, and it grows with its lines. `was`: the words it starts with. `most`: how many characters a comment has at most: one with more waits (LimitedField). `readOnly`: for a person who may not send now, whose words stay. `focus`: it starts with the keyboard, and gives it back as it goes. `refocus`: to what, where what had it is gone (useGiveBack). `keep`: a name its words are kept under until they are sent, cleared or given up, for when it is drawn again on this page. */
 export function CommentField({ label, was: initial = "", focus, most, readOnly, refocus, keep, onSend, onCancel }: { label: string; was?: string; focus?: boolean; most?: number; readOnly?: boolean; refocus?: () => HTMLElement | null; keep?: string; onSend: (text: string, from: string) => void; onCancel?: () => void }) {
   const draft = keep ? kept.get(keep) : undefined;
   const [was] = useState(draft?.from ?? initial);
@@ -77,25 +77,26 @@ export function CommentField({ label, was: initial = "", focus, most, readOnly, 
   };
   return (
     <form ref={form} className={TALK_FIELD} {...{ [UNSENT]: text.trim() && text.trim() !== was ? "" : undefined }} onSubmit={send}>
-      <textarea
-        ref={field}
-        rows={1}
-        aria-label={label}
-        placeholder={label}
-        aria-invalid={long || undefined}
-        value={text}
-        readOnly={readOnly}
-        onChange={(e) => setText(e.target.value)}
-        onKeyDown={(e) => {
-          if (composing(e)) return;
-          if (e.key === "Enter" && !e.shiftKey) commitFirst(e) || (e.preventDefault(), send());
-          else if (escapes(e) && cancel) (e.stopPropagation(), cancel());
-        }}
-      />
-      {/* A touch screen has no Escape, and this field no longer sends. A reply's words would hold every restart (commenting). */}
-      {readOnly && (cancel || text.trim()) && <IconButton icon={Cancel01Icon} label="Cancel" onClick={cancel ?? (() => setText(""))} />}
-      <IconButton type="submit" icon={ArrowUp02Icon} label="Send" className="send" disabled={!length || long || readOnly} />
-      <TooLong length={length} most={most} />
+      <LimitedField length={length} most={most}>
+        <textarea
+          ref={field}
+          rows={1}
+          aria-label={label}
+          placeholder={label}
+          aria-invalid={long || undefined}
+          value={text}
+          readOnly={readOnly}
+          onChange={(e) => setText(e.target.value)}
+          onKeyDown={(e) => {
+            if (composing(e)) return;
+            if (e.key === "Enter" && !e.shiftKey) commitFirst(e) || (e.preventDefault(), send());
+            else if (escapes(e) && cancel) (e.stopPropagation(), cancel());
+          }}
+        />
+        {/* A touch screen has no Escape, and this field no longer sends. A reply's words would hold every restart (commenting). */}
+        {readOnly && (cancel || text.trim()) && <IconButton icon={Cancel01Icon} label="Cancel" onClick={cancel ?? (() => setText(""))} />}
+        <IconButton type="submit" icon={ArrowUp02Icon} label="Send" className="send" disabled={!length || long || readOnly} />
+      </LimitedField>
     </form>
   );
 }

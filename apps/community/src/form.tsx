@@ -1,5 +1,5 @@
-import { Dialog } from "alto-ui/kit";
-import { createContext, useContext, useRef, useState, type ReactNode } from "react";
+import { Dialog, TextField } from "alto-ui/kit";
+import { createContext, useContext, useId, useRef, useState, type ComponentProps, type ReactNode } from "react";
 
 /** Whether the page is disconnected, and only its notice's Try again goes on. */
 export const Stopped = createContext(false);
@@ -66,6 +66,17 @@ export function FormDialog({ title, about, action, ready, width, onClose, onSubm
         {children}
       </form>
     </Dialog>
+  );
+}
+
+/** A single line with the dialog's label above it. */
+export function DialogTextField({ label, ...props }: Omit<ComponentProps<typeof TextField>, "id"> & { label: string }) {
+  const id = useId();
+  return (
+    <div className="panel-named">
+      <span><label htmlFor={id}>{label}</label></span>
+      <TextField id={id} label={label} autoComplete="off" {...props} />
+    </div>
   );
 }
 

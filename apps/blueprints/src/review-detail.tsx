@@ -211,20 +211,21 @@ export function ReviewScreen({ data }: { data: ReviewData }) {
           if (text.trim().length <= MAX_ANSWER_NOTE) void answer(h, agree, said, text.trim(), { agree: base.agree, note: base.note });
         }}
       >
-        <Input
-          autoFocus
-          aria-label={label}
-          placeholder={label}
-          enterKeyHint="done"
-          value={text}
-          className="h-control-lg"
-          onChange={(e) => {
-            keepNote(id, at, { text: e.target.value });
-            setNotes({ noting, typed: { ...typed, [at]: e.target.value } });
-          }}
-          onKeyDown={(e) => escapes(e) && skip()}
-        />
-        <TooLong text={text} most={MAX_ANSWER_NOTE} />
+        <TooLong text={text} most={MAX_ANSWER_NOTE}>
+          <Input
+            autoFocus
+            aria-label={label}
+            placeholder={label}
+            enterKeyHint="done"
+            value={text}
+            className="h-control-lg"
+            onChange={(e) => {
+              keepNote(id, at, { text: e.target.value });
+              setNotes({ noting, typed: { ...typed, [at]: e.target.value } });
+            }}
+            onKeyDown={(e) => escapes(e) && skip()}
+          />
+        </TooLong>
         <div className={ACTIONS}>
           <Button type="submit" disabled={!!sending || text.trim().length > MAX_ANSWER_NOTE}>
             Save note
@@ -404,8 +405,9 @@ export function ReviewScreen({ data }: { data: ReviewData }) {
               if (missText.trim().length <= MAX_ANSWER_NOTE) void addMiss();
             }}
           >
-            <Input aria-label="A hunch you had that it missed" placeholder="A hunch you had that it missed" enterKeyHint="done" {...missField} className="h-control-lg" />
-            <TooLong text={missText} most={MAX_ANSWER_NOTE} />
+            <TooLong text={missText} most={MAX_ANSWER_NOTE}>
+              <Input aria-label="A hunch you had that it missed" placeholder="A hunch you had that it missed" enterKeyHint="done" {...missField} className="h-control-lg" />
+            </TooLong>
             <div className="flex gap-2">
               <Select aria-label="Its principle" value={picked} onChange={(e) => typeMiss({ ...miss, principle: e.target.value })} className="h-control-lg flex-1">
                 <option value="">No principle</option>

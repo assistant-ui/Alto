@@ -113,23 +113,24 @@ function AskForm({ p, field, busy }: { p: Proposal; field: Asking; busy?: boolea
         else void reject(p, field.text.trim());
       }}
     >
-      <Textarea
-        autoFocus
-        aria-label={label}
-        placeholder={label}
-        rows={3}
-        className="max-h-[40dvh]"
-        value={field.text}
-        readOnly={busy}
-        onChange={(e) => patch({ asking: { ...field, text: e.target.value } })}
-        onKeyDown={(e) => {
-          // Enter and Esc while an input method composes are its own.
-          if (composing(e)) return;
-          if (escapes(e)) patch({ asking: undefined });
-          if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && !commitFirst(e)) e.currentTarget.form?.requestSubmit();
-        }}
-      />
-      <TooLong text={field.text} most={MAX_NOTE} to="send it" />
+      <TooLong text={field.text} most={MAX_NOTE} to="send it">
+        <Textarea
+          autoFocus
+          aria-label={label}
+          placeholder={label}
+          rows={3}
+          className="max-h-[40dvh]"
+          value={field.text}
+          readOnly={busy}
+          onChange={(e) => patch({ asking: { ...field, text: e.target.value } })}
+          onKeyDown={(e) => {
+            // Enter and Esc while an input method composes are its own.
+            if (composing(e)) return;
+            if (escapes(e)) patch({ asking: undefined });
+            if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && !commitFirst(e)) e.currentTarget.form?.requestSubmit();
+          }}
+        />
+      </TooLong>
       <div className="flex flex-wrap gap-2">
         <Button type="submit" size="lg" disabled={!ready} className="max-sm:flex-1">
           {busy ? (field.kind === "comment" ? "Sending back" : "Rejecting") : field.kind === "comment" ? "Send back" : "Reject"}

@@ -1,12 +1,12 @@
 // A forum channel: its posts as rows in a card, the most recently active or the newest first, narrowed by tag; and the
 // dialogs that make a post, or name a thread and tag a post. A post opens beside the channel, as every thread does.
 import { Clock01Icon, FlashIcon, SquareLock01Icon } from "@hugeicons/core-free-icons";
-import { Icon, Segments, TooLong } from "alto-ui/kit";
+import { Icon, LimitedField, Segments } from "alto-ui/kit";
 import { ago } from "alto-ui/ago";
 import { useMinute } from "alto-ui/use-minute";
 import { useEffect, useRef, useState } from "react";
 import { LIMITS, sameWords, type Channel, type PostWords, type Thread } from "../shared/community";
-import { FormDialog, TagPicker } from "./form";
+import { DialogTextField, FormDialog, TagPicker } from "./form";
 import { dropPost, isUnsent, postOf, wordsOf, writePost, type Post } from "./unsent";
 import { useMentionPicker, type Mentionable } from "./mentions";
 
@@ -106,6 +106,16 @@ export function TagList({ thread, tags }: { thread: Thread; tags: string[] }) {
   );
 }
 
+function useTitle(was: string, to: string) {
+  const [title, setTitle] = useState(was);
+  const length = [...title.trim()].length;
+  return {
+    title,
+    ready: length > 0 && length <= LIMITS.title,
+    field: <DialogTextField label="Title" autoFocus most={LIMITS.title} length={length} to={to} value={title} onChange={(e) => setTitle(e.target.value)} />,
+  };
+}
+
 /** Makes a post in a forum. One that fails keeps what was written, and goes under the same id when tried again. */
 export function PostDialog({ channel, threads, mentionable, onPost, onLost, onClose }: { channel: Channel; threads: Thread[]; mentionable: Mentionable[]; /** `sent`: what it said when it was sent before. "again": the post under its id is somebody else's doing now, so it can only go as another. */ onPost: (post: Post, sent: PostWords[]) => Promise<"posted" | "again" | "failed">; /** It failed, or nobody knows, once the person had closed the dialog: its words. */ onLost: (text: string) => void; onClose: () => void }) {
   // Empty when the list has the post, as it was kept.
@@ -113,7 +123,7 @@ export function PostDialog({ channel, threads, mentionable, onPost, onLost, onCl
     const post = postOf(channel.id);
     return post && isUnsent(post, (id) => threads.some((t) => t.id === id)) ? post : undefined;
   });
-  const [title, setTitle] = useState(was?.title ?? "");
+  const { title, ready, field } = useTitle(was?.title ?? "", "post it");
   const [tags, setTags] = useState(was?.tags ?? []);
   const [text, setText] = useState(was?.text ?? "");
   const box = useRef<HTMLTextAreaElement>(null);
@@ -152,13 +162,8 @@ export function PostDialog({ channel, threads, mentionable, onPost, onLost, onCl
     return went === "posted" && sameWords(said(draft.current), now);
   };
   return (
-    <FormDialog title={`New post in #${channel.name}`} action="Post" width={520} ready={!!title.trim() && !!text.trim() && length <= LIMITS.chars} onClose={close} onSubmit={post} editableWhileSaving>
-      <label className="panel-named">
-        <span>Title</span>
-        <span className="field">
-          <input autoComplete="off" autoFocus maxLength={LIMITS.title} value={title} onChange={(e) => setTitle(e.target.value)} />
-        </span>
-      </label>
+    <FormDialog title={`New post in #${channel.name}`} action="Post" width={520} ready={ready && !!text.trim() && length <= LIMITS.chars} onClose={close} onSubmit={post} editableWhileSaving>
+      {field}
       {channel.tags.length > 0 && (
         <div className="panel-named">
           <span>Tags</span>
@@ -167,10 +172,11 @@ export function PostDialog({ channel, threads, mentionable, onPost, onLost, onCl
       )}
       <label className="panel-named">
         <span>Message</span>
-        <span className="field">
-          <textarea ref={box} rows={6} value={text} onChange={(e) => setText(e.target.value)} onKeyDown={mention.onKey} {...mention.props} />
-        </span>
-        <TooLong length={length} most={LIMITS.chars} to="post it" />
+        <LimitedField length={length} most={LIMITS.chars} to="post it">
+          <span className="field">
+            <textarea ref={box} rows={6} value={text} onChange={(e) => setText(e.target.value)} onKeyDown={mention.onKey} {...mention.props} />
+          </span>
+        </LimitedField>
       </label>
       {mention.list}
     </FormDialog>
@@ -179,16 +185,11 @@ export function PostDialog({ channel, threads, mentionable, onPost, onLost, onCl
 
 /** A thread's title, and a post's tags. */
 export function ThreadDialog({ name, was, wasTags, tags, action, onSave, onClose }: { name: string; was: string; wasTags?: string[]; tags?: string[]; action: string; onSave: (title: string, tags: string[]) => Promise<boolean>; onClose: () => void }) {
-  const [title, setTitle] = useState(was);
+  const { title, ready, field } = useTitle(was, `${action.toLowerCase()} it`);
   const [picked, setPicked] = useState(wasTags ?? []);
   return (
-    <FormDialog title={name} action={action} ready={!!title.trim()} onClose={onClose} onSubmit={() => onSave(title, picked.filter((t) => tags?.includes(t)))}>
-      <label className="panel-named">
-        <span>Title</span>
-        <span className="field">
-          <input autoComplete="off" autoFocus maxLength={LIMITS.title} value={title} onChange={(e) => setTitle(e.target.value)} />
-        </span>
-      </label>
+    <FormDialog title={name} action={action} ready={ready} onClose={onClose} onSubmit={() => onSave(title, picked.filter((t) => tags?.includes(t)))}>
+      {field}
       {!!tags?.length && (
         <div className="panel-named">
           <span>Tags</span>

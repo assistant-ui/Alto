@@ -2,7 +2,7 @@
 import { Cancel01Icon, Delete02Icon, DragDropVerticalIcon, Image01Icon, Upload01Icon, UserIcon } from "@hugeicons/core-free-icons";
 import { ago } from "alto-ui/ago";
 import { pictureOf } from "alto-ui/attach";
-import { Avatar, Icon, IconButton, pastedFiles, Pop, Tip, TooLong } from "alto-ui/kit";
+import { Avatar, Icon, IconButton, LimitedField, pastedFiles, Pop, Tip } from "alto-ui/kit";
 import { BgChoice } from "alto-ui/kit/bg-choice";
 import { BACKGROUNDS, bgColors, bgGradient } from "alto-ui/kit/bg-colors";
 import { AltoLogo } from "alto-ui/kit/logos";
@@ -109,13 +109,14 @@ export function NoteCard({ note, by, flagged, canEdit, onChange, onPicture, onLo
           {canEdit && <IconButton icon={Cancel01Icon} label="Take the picture off" onClick={() => onPicture(null)} />}
         </div>
       )}
-      <textarea
-        aria-label="Note"
-        placeholder={canEdit ? "Say something about it" : undefined}
-        readOnly={!canEdit}
-        {...draft}
-      />
-      <TooLong length={[...draft.value.trim()].length} most={MAX_CHARS} to="save it" />
+      <LimitedField length={[...draft.value.trim()].length} most={MAX_CHARS} to="save it">
+        <textarea
+          aria-label="Note"
+          placeholder={canEdit ? "Say something about it" : undefined}
+          readOnly={!canEdit}
+          {...draft}
+        />
+      </LimitedField>
       <footer>
         {by && <Face by={by} />}
         <time dateTime={new Date(note.at).toISOString()}>{ago(note.at)}</time>
