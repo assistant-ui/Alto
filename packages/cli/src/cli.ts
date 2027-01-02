@@ -5,7 +5,7 @@ import { basename, dirname, join, resolve } from "node:path";
 import { plainName, savedName, sentAs } from "./file-name.ts";
 import { BOOLEANS, Usage, asksHelp, flag, has, parseArgs, refuseUnknownFlags, usageIn, type Args } from "./args.ts";
 import { textFromStdin } from "./stdin-text.ts";
-import { SignedOut, auth, bearer, forgetTokens, hostIssuer, hostOf, isLoopback, loginCommand, signIn, signIns, signInAt, signOut, userName } from "./auth.ts";
+import { SignedOut, appNamed, auth, bearer, forgetTokens, hostOf, isLoopback, loginCommand, oneForAll, signIn, signIns, signInAt, signOut, userName } from "./auth.ts";
 import { letGo, sessionHosts } from "./agent-session.ts";
 import { endHostSignIn, hostSignIns } from "./host.ts";
 import { NONE, anyAttached, attached, boardFor, boardLine, boardsFor, fullKey, sameBoardUrl, sameHost, type Attached } from "./boards.ts";
@@ -420,6 +420,20 @@ function hostsFor(args: Args): string[] {
   if (wanted && !entries.length) throw new Usage(`No attached inbox that signs in has the prefix ${wanted}.`);
   // With neither, every sign-in kept here too: an attached file's host or an app's on a personal host (alto attach).
   return [...new Set([...entries.map(([, entry]) => signInAt(entry.url)), ...(wanted ? [] : signIns())])];
+}
+
+/**
+ * Everything kept here that a sign-out of the host `on` ends, or of every host without one: the hosts of agent sessions, the
+ * hosts of host actions, and each app's sign-in (`signInAt`). Whatever this CLI keeps for a host goes in here. The Alto
+ * site's two addresses are one host.
+ */
+function keptHere(on?: string): { sessions: string[]; actions: string[]; apps: string[] } {
+  const here = (at: string) => on === undefined || sameHost(at, on);
+  return {
+    sessions: sessionHosts().filter((at, i, all) => here(at) && all.findIndex((other) => sameHost(other, at)) === i),
+    actions: hostSignIns().filter(here),
+    apps: signIns().filter(here),
+  };
 }
 
 const AFTER_ATTACH = `Next: start Claude Code. With the alto plugin (alto setup puts it in Claude Code), every session
@@ -1300,7 +1314,12 @@ async function run(command: string, args: Args, io: Out, argv: string[]): Promis
       return 0;
     }
     case "logout": {
-      const hosts = hostsFor(args);
+      const named = hostsFor(args);
+      // A URL or --board names its whole host, or on a personal host the one app it is for, whose sign-in alone ends then.
+      const on = args._[0] || has(args, "board") ? hostOf(named[0]!) : undefined;
+      const oneApp = on !== undefined && !oneForAll(on) && (!args._[0] || appNamed(args._[0]) !== undefined);
+      const kept = oneApp ? { sessions: [], actions: [], apps: [] } : keptHere(on);
+      const apps = [...new Set([...named, ...kept.apps])];
       let out = true;
       // Each on its own: what goes wrong with one is said, and never keeps the next from ending.
       const end = async (host: string, work: () => Promise<boolean>) => {
@@ -1309,26 +1328,18 @@ async function run(command: string, args: Args, io: Out, argv: string[]): Promis
           return false;
         })) && out;
       };
-      const endOthers = async (host: string) => {
-        await end(host, () => letGo(host, io));
-        if (hostSignIns().includes(host)) await end(host, () => endHostSignIn(host, io));
-      };
-      for (const host of hosts) {
-        // Of a personal host: its sign-ins for agent sessions and host actions too. --board, or its URL for one app (signInAt), names that one's alone.
-        if (host === hostOf(host) && (!has(args, "board") || hostIssuer(host) !== host)) await endOthers(host);
+      // The agent sessions first: letGo reads their names with the sign-in.
+      for (const host of kept.sessions) await end(host, () => letGo(host, io));
+      for (const host of kept.actions) await end(host, () => endHostSignIn(host, io));
+      for (const host of apps)
         await end(host, async () => {
           const open = await signOut(host);
-          io.out(`Signed out of ${host}.`);
+          io.out(`Signed out of ${oneApp && host === on ? `Inbox on ${host}` : host}.`);
           if (open) io.err(open);
           return !open;
         });
-      }
-      // Without a URL, everything kept here ends, where no app's sign-in is kept too.
-      const all = !args._[0] && !has(args, "board");
-      const left = all ? [...new Set([...sessionHosts(), ...hostSignIns()])].filter((at) => !hosts.some((host) => host === hostOf(host) && sameHost(host, at))) : [];
-      for (const host of left) await endOthers(host);
-      if (all) forgetTokens();
-      if (!hosts.length && !left.length) io.out("No sign-in is kept here.");
+      if (!on) forgetTokens();
+      if (!apps.length && !kept.sessions.length && !kept.actions.length) io.out("No sign-in is kept here.");
       return out ? 0 : 1;
     }
     case "whoami": {

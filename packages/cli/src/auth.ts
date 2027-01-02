@@ -66,18 +66,24 @@ export const hostOf = (url: string) => new URL(url).origin;
 /** Inbox's app in Alto. */
 export const BOARD_APP = "did:web:assistant-ui.com:apps:board";
 
-/** The app a URL names: an actor's CLI URL's (`…/api/cloud/cli/app/<DID>/…`) or a page's (`/a/<DID>/…`); else Inbox. */
-function appIn(url: string): string {
+/** The app a URL names: an actor's CLI URL's (`…/api/cloud/cli/app/<DID>/…`) or a page's (`/a/<DID>/…`). Any other names none. */
+export function appNamed(url: string): string | undefined {
   const path = new URL(url).pathname;
   const named = /\/api\/cloud\/cli\/app\/([^/]+)/.exec(path) ?? /^\/a\/([^/]+)\//.exec(path);
   try {
     const did = named ? decodeURIComponent(named[1]!) : "";
     if (did.startsWith("did:")) return did;
   } catch {
-    // Not a DID: Inbox's.
+    // Not a DID.
   }
-  return BOARD_APP;
+  return undefined;
 }
+
+/** The app a URL is for: the one it names, else Inbox. */
+const appIn = (url: string): string => appNamed(url) ?? BOARD_APP;
+
+/** Whether one sign-in serves every app on a URL's host: it names another provider. A personal host has one for each app. */
+export const oneForAll = (url: string): boolean => (hostIssuer(hostOf(url)) ?? hostOf(url)) !== hostOf(url);
 
 /** Where a device access token becomes an app token: the CLI door beside the inbox's URL, else at the host's root. */
 export function tokenRoute(url: string): string {
@@ -361,7 +367,7 @@ export async function signIn(url: string, say: (line: string) => void): Promise<
  */
 export function signInAt(url: string): string {
   const host = hostOf(url);
-  return (hostIssuer(host) ?? host) !== host || appIn(url) === BOARD_APP ? host : appAt(host, appIn(url));
+  return oneForAll(url) || appIn(url) === BOARD_APP ? host : appAt(host, appIn(url));
 }
 
 /** An app's CLI URL on a host, with no file: what a sign-in for that app alone is named by. */

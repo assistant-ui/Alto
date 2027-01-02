@@ -15,7 +15,7 @@ Use `alto dev --help` for the [app and release commands](02-release-commands.md)
 | --- | --- |
 | `alto login https://alto-os.com` | Start a sign-in for cloud files. Use a file’s URL for a different host. |
 | `alto whoami [url]` | Check which account you’re using. Without a URL it covers saved app sign-ins. |
-| `alto logout [url]` | End a sign-in, and disconnect this computer’s agent from your agent sessions there. Without a URL this ends every sign-in kept on this computer. |
+| `alto logout [url]` | End every sign-in kept on this computer for the URL’s host, including those for host actions and agent sessions, and disconnect this computer’s agent from your agent sessions there. On a [personal host](#personal-hosts), the URL of one app’s file ends only that app’s sign-in. Without a URL this covers every host. |
 | `alto hosts` | List separate [personal host sign-ins](#personal-hosts) for managing apps and files. |
 
 Check the host, account and requested access before approving. A CLI sign-in can cover multiple files. For a client that only needs one document, consider the [file’s own MCP endpoint](#/connect-an-agent).
