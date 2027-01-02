@@ -209,15 +209,16 @@ function tokens(md: string, outside?: Outside): Token[] {
       let end = i + 1;
       while (md[end] === ch) end++;
       const marks = i >= addressEnd && end - i < 4;
-      // A slash separates single underscores in "_he_/_she_". Double ones in "__tests__/__mocks__/a.ts" stay plain.
+      // A slash separates single underscores in "_he_/_she_". In "__tests__/__mocks__" the first pair closes without making the folder bold.
       const slash = end === i + 1 && md[end] === "/" && md[end + 1] === "_" && md[end + 2] !== "_";
+      const folder = end === i + 2 && md[end] === "/";
       const opens = marks && !space(md[end]) && (i === afterSlash || !wordy(md[i - 1]));
-      const closes = marks && !space(md[i - 1]) && (slash || !wordy(md[end]));
+      const closes = marks && !space(md[i - 1]) && (slash || folder || !wordy(md[end]));
       for (const s of end - i === 3 ? ["__", "_"] : [md.slice(i, end)]) {
         const from = closes ? open.findLastIndex((o) => o.s === s) : -1;
-        const token: Under = { t: "_", s, mark: from >= 0 };
-        if (token.mark) {
-          open.splice(from, 1)[0]!.mark = true;
+        const token: Under = { t: "_", s, mark: from >= 0 && !folder };
+        if (from >= 0) {
+          open.splice(from, 1)[0]!.mark = token.mark;
           if (slash) afterSlash = end + 1;
         } else if (opens) open.push(token);
         out.push(token);
