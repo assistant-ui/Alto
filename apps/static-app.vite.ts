@@ -45,7 +45,7 @@ const withoutPage = (apply?: "serve"): Plugin => ({
  * also go over HTTP. Here are only apps whose state is small: a host sends a file's whole state as one message, and a socket that
  * brings none for 30 s is given up, so a large file on a slow line would never open. With parts from Statewire the others follow.
  */
-const SOCKETS_ONLY = ["artifacts", "blueprints", "harvest", "markdown", "preview", "slides", "stickies", "tictactoe"];
+const SOCKETS_ONLY = ["artifacts", "blueprints", "harvest", "markdown", "preview", "tictactoe"];
 
 /** Our own apps say for each screen what it calls while viewing or locked: [] for nothing. */
 type OurScreen = ViteScreen & { calls: readonly string[] };
