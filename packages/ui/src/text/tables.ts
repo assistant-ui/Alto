@@ -155,35 +155,45 @@ function laid(was: Table, mine: Table, now: Table): { table: Table; apart: Table
 }
 
 /**
- * How much two lines say the same, by their numbers in `a` and `b`: their cells with words, and a little for empty ones. -1
- * for two that are two different ones. Each cell is looked up once, as every line is compared with every other.
+ * How much two lines say the same, by their numbers in `a` and `b`. What no other line says tells most: all of the line, a
+ * cell with words, the first a little more (a name, a heading), or half as much a number. Over 1, it is that line wherever
+ * it stands. What others say too tells little, and an empty cell less. -1 for two that are two different ones. Each cell is
+ * looked up once, as every line is compared with every other.
  */
 function alikeIn(a: string[][], b: string[][]): (i: number, j: number) => number {
   const known = new Map([["", 0]]);
-  const numbered = (lines: string[][]) => lines.map((line) => line.map((cell) => known.get(cell) ?? (known.set(cell, known.size), known.size - 1)));
-  const [an, bn] = [numbered(a), numbered(b)];
+  const many = [[0], [0]] as [number[], number[]];
+  const numbered = (lines: string[][], many: number[]) =>
+    lines.map((line) => {
+      const says = [...line, JSON.stringify(line)].map((cell) => known.get(cell) ?? (known.set(cell, known.size), known.size - 1));
+      for (const n of new Set(says)) many[n] = (many[n] ?? 0) + 1;
+      return says;
+    });
+  const [an, bn] = [numbered(a, many[0]), numbered(b, many[1])];
+  const names = a.map((line) => line.findIndex((cell) => /\p{L}/u.test(cell)));
   const left = new Int32Array(known.size);
   return (i, j) => {
     const [x, y] = [an[i]!, bn[j]!];
     for (const n of y) left[n]!++;
     let [words, empty, near] = [0, 0, false];
-    for (const n of x) {
+    for (const [c, n] of x.entries()) {
       if (left[n]! <= 0) continue;
       left[n]!--;
-      if (n) words++;
-      else empty++;
+      if (!n) empty++;
+      else if (many[0][n]! > 1 || many[1][n]! > 1) words += 0.15;
+      else words += c === a[i]!.length ? c + 1 : c === names[i] ? 1.1 : /\p{L}/u.test(a[i]![c]!) ? 1 : 0.5;
     }
     for (const n of y) left[n] = 0;
     // One cell of it may be written in right now: it starts or ends as it did.
-    for (let c = 0; c < x.length && !near; c++) {
-      if (!x[c] || !y[c]) continue;
+    for (let c = 0; c < a[i]!.length && !near; c++) {
+      if (!a[i]![c] || !b[j]![c]) continue;
       const [one, other] = [a[i]![c]!, b[j]![c]!];
       if (one.length === other.length) continue;
       const [short, long] = one.length < other.length ? [one, other] : [other, one];
       near = long.startsWith(short) || long.endsWith(short);
     }
-    if (!words && !near && x.some(Boolean) && y.some(Boolean)) return -1;
-    return words + (near ? 0.5 : 0) + empty / 100;
+    if (!words && !near && a[i]!.some(Boolean) && b[j]!.some(Boolean)) return -1;
+    return words + (near ? 0.1 : 0) + empty / 100;
   };
 }
 /** Which line of `before` each of `after` is, by what they say: -1 for one that is new. */
@@ -197,23 +207,26 @@ function pairs(before: string[][], after: string[][]): number[] {
   const placed = (inner: (j: number) => number) => b.map((_, j) => (j < from ? j : j >= from + n ? j - b.length + a.length : inner(j - from)));
   // One that was written in, in its place.
   if (m === 1 && n === 1) return placed(() => from);
-  const alike = alikeIn(before.slice(from, from + m), after.slice(from, from + n));
-  const worth = Array.from({ length: m }, (_, i) => Array.from({ length: n }, (_, j) => (a[from + i] === b[from + j] ? before[from + i]!.length + 1 : alike(i, j))));
-  // Put in and taken out, in any places: the best way to pair them in their order.
+  const alike = alikeIn(before, after);
+  const worth = Array.from({ length: m }, (_, i) => Array.from({ length: n }, (_, j) => alike(from + i, from + j)));
+  const [went, way] = [new Array<number>(m).fill(-1), new Array<number>(n).fill(-1)];
+  // First those that can be told wherever they went, as in a table that was sorted or numbered anew.
+  const told = worth.flatMap((line, i) => line.flatMap((much, j) => (much > 1 ? { i, j, much } : [])));
+  for (const { i, j } of told.sort((one, other) => other.much - one.much)) if (went[i]! < 0 && way[j]! < 0) went[i] = way[j] = i;
+  // The others are where they were, between the same two, with some put in and taken out there: the best way to pair them in their order.
+  const between = (lines: number[]) => lines.map((_, i) => `${lines.slice(0, i).findLast((line) => line >= 0)} ${lines.slice(i).find((line) => line >= 0)}`);
+  const [there, here] = [between(went), between(way)];
+  for (const [i, line] of worth.entries()) for (const j of line.keys()) if (went[i]! >= 0 || way[j]! >= 0 || there[i] !== here[j]) line[j] = -1;
   const best = Array.from({ length: m + 1 }, () => new Float64Array(n + 1));
   for (let i = m - 1; i >= 0; i--) for (let j = n - 1; j >= 0; j--) best[i]![j] = Math.max(best[i + 1]![j]!, best[i]![j + 1]!, worth[i]![j]! < 0 ? 0 : worth[i]![j]! + best[i + 1]![j + 1]!);
-  const inOrder = new Array<number>(n).fill(-1);
   for (let i = 0, j = 0; i < m && j < n; ) {
-    if (worth[i]![j]! >= 0 && best[i]![j]! <= worth[i]![j]! + best[i + 1]![j + 1]! + 1e-9) inOrder[j++] = i++;
+    if (worth[i]![j]! >= 0 && best[i]![j]! <= worth[i]![j]! + best[i + 1]![j + 1]! + 1e-9) way[j++] = i++;
     else if (best[i + 1]![j]! >= best[i]![j + 1]!) i++;
     else j++;
   }
-  const ways = [inOrder];
-  // As many as before: all in their places, or one of them moved, and those between went up or down by one.
-  if (m === n) ways.splice(0, 1, inOrder.map((_, j) => j), inOrder, inOrder.map((_, j) => (j + 1) % n), inOrder.map((_, j) => (j + n - 1) % n));
-  const sum = (way: number[]) => way.reduce((all, i, j) => all + (i < 0 ? 0 : worth[i]![j]!), 0);
-  const way = ways.reduce((one, other) => (sum(other) > sum(one) + 1e-9 ? other : one));
-  return placed((j) => (way[j]! >= 0 && worth[way[j]!]![j]! >= 0 ? from + way[j]! : -1));
+  // Of several just alike, those left went somewhere else.
+  for (let j = 0; j < n; j++) if (way[j]! < 0) way[j] = a.slice(from, from + m).findIndex((line, i) => line === b[from + j] && !way.includes(i));
+  return placed((j) => (way[j]! < 0 ? -1 : from + way[j]!));
 }
 /**
  * Carry ids by content for table rows and columns that came without ids.
