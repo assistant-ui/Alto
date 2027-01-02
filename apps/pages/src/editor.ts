@@ -467,6 +467,11 @@ function copied(data: DataTransfer): Loose[] | undefined {
   }
 }
 
+/** Only infer moves when the change came without a list of the blocks it moved. */
+function changes(before: Block[], after: Block[], moving: { id: string }[] | undefined): Edit {
+  return diff(before, after, moving && new Set(moving.map((b) => b.id)));
+}
+
 /** The blocks with an edit made in them. */
 function edited(blocks: Block[], edit: Edit): Block[] {
   const page = { ...emptyPage(), blocks: Object.fromEntries(blocks.map((b) => [b.id, b])), order: blocks.map((b) => b.id) };
@@ -767,7 +772,7 @@ const had = (shown: Shown, edit: Edit): Shown => {
   const blocks = edited(shown.blocks, edit);
   return { blocks, sel: carrySel(shown, blocks) };
 };
-type Step = { /** The block it moved, as a drag does. */ move?: MoveStep; /** The blocks that moved with what else it did. */ moves?: MoveStep[]; before: Shown; after: Shown; words?: Edit["words"]; group?: string; at: number; /** The assistant made it, also once it is accepted: one object for each such step, which its copies keep. */ made?: object; /** The assistant's, and not accepted yet: the blocks it put or moved, and those it took out, each with the ones over it, the nearest first. */ flag?: { turn: string; put: string[]; gone: string[][] }; /** What it changed beside the blocks: the page's title, icon, tags and so on, as they were and as they became. */ page?: { before: Edit; after: Edit; /** Its files as the page's file had them, where `before` has what was typed in them last too. */ over?: Edit["filesFrom"] } };
+type Step = { moves: MoveStep[]; before: Shown; after: Shown; words?: Edit["words"]; group?: string; at: number; /** The assistant made it, also once it is accepted: one object for each such step, which its copies keep. */ made?: object; /** The assistant's, and not accepted yet: the blocks it put or moved, and those it took out, each with the ones over it, the nearest first. */ flag?: { turn: string; put: string[]; gone: string[][] }; /** What it changed beside the blocks: the page's title, icon, tags and so on, as they were and as they became. */ page?: { before: Edit; after: Edit; /** Its files as the page's file had them, where `before` has what was typed in them last too. */ over?: Edit["filesFrom"] } };
 
 /** A step without what it did to that which an edit after it changed too: that stays. */
 function unread(step: Step, { put = [], remove = [], place: _, from: __, filesFrom: ___, ...page }: Edit): Step {
@@ -1135,7 +1140,7 @@ export class Editor {
   /** Whether the file would keep the page with these blocks, and with `page` changed: asked before they are drawn. If not, it is said why. */
   #keeps(next: Block[], page: Edit = {}): boolean {
     try {
-      readEdit({ ...page, ...diff(this.#phantom ? [] : this.blocks, next) }, this.#opts.page());
+      readEdit({ ...page, ...changes(this.#phantom ? [] : this.blocks, next, this.#moving) }, this.#opts.page());
       return true;
     } catch (e) {
       this.#opts.onProblem(e);
@@ -1234,10 +1239,10 @@ export class Editor {
   }
 
   /** This person's change, from `prev` to what the blocks are now: remembered for Undo with what was selected before it and after, and handed on as an Edit. */
-  #mine(prev: Block[], sels: { was?: Sel; now?: Sel }, undoing: boolean, words?: Edit["words"], moving?: Placement[]) {
+  #mine(prev: Block[], sels: { was?: Sel; now?: Sel }, undoing: boolean, words: Edit["words"], moving: Placement[] | undefined) {
     const next = this.blocks;
-    // An adjacent swap can be made by dragging either block. Only the one in hand moved.
-    const edit = diff(this.#phantom ? [] : prev, next, moving && new Set(moving.map((p) => p.id)));
+    // An adjacent swap can be made by moving either block. Keep the one the drag or edit named.
+    const edit = changes(this.#phantom ? [] : prev, next, moving);
     // Each says which moves of the block the page knew of: its own list holds none.
     if (edit.place) edit.place = edit.place.map((p) => (p.move ? { ...p, ...(moving?.find(({ id }) => id === p.id) ?? this.#opts.moved(p.id)), after: p.after } : p));
     if (!Object.keys(edit).length) return;
@@ -1252,11 +1257,11 @@ export class Editor {
       const last = this.#undo.at(-1);
       const now = Date.now();
       // What somebody else wrote between two of its keys is before it too, or Undo would take their words as well.
-      const before = one && last?.group === one && now - last.at < 1000 ? (last.after.blocks === prev ? last.before : had(last.before, diff(last.after.blocks, prev))) : undefined;
+      const before = one && last?.group === one && now - last.at < 1000 ? (last.after.blocks === prev ? last.before : had(last.before, changes(last.after.blocks, prev, undefined))) : undefined;
       const after = { blocks: next, sel: sels.now };
       const ids = new Set(prev.map((b) => b.id));
       if (last && before?.blocks.every((b) => ids.has(b.id))) Object.assign(last, { before, after, at: now });
-      else this.#undo.push({ ...this.#movesIn(edit, !!moving), before: { blocks: prev, sel: sels.was }, after, words, group: one, at: now });
+      else this.#undo.push({ moves: this.#movesIn(edit), before: { blocks: prev, sel: sels.was }, after, words, group: one, at: now });
       if (this.#undo.length > 200) this.#undo.shift();
       this.#redo = [];
     }
@@ -1284,7 +1289,8 @@ export class Editor {
   }
 
   /** The blocks as the person just made them, whole blocks at a time: drawn, and through #updated handed on. */
-  #rebuild(next: Block[], sel?: Sel, tag?: string, words?: Edit["words"], moving?: Placement[]) {
+  #rebuild(next: Block[], sel?: Sel, options?: { tag?: string; words?: Edit["words"]; moving: Placement[] }) {
+    const { tag, words, moving } = options ?? {};
     if (!next.length) {
       next = [made(this.#opts.id(), "text", [])];
       sel = caret(next[0]!.id, 0);
@@ -1540,17 +1546,15 @@ export class Editor {
     this.#opts.onSelect();
   }
 
-  /** What a step keeps of the moves in its edit. `alone`: they are all it is. */
-  #movesIn({ place = [] }: Edit, alone: boolean): Pick<Step, "move" | "moves"> {
-    const moves = place.filter((p) => p.move).map((p) => this.#moves.step(p));
-    return alone ? { move: moves[0] } : moves.length ? { moves } : {};
+  #movesIn({ place = [] }: Edit): MoveStep[] {
+    return place.filter((p) => p.move).map((p) => this.#moves.step(p));
   }
 
   /** A step taken back, or made `again`: what it changes in the blocks as they are, and the blocks then. */
   #turned(step: Step, again: boolean) {
     const [from, to] = again ? [step.before, step.after] : [step.after, step.before];
     // The same blocks move back that moved: of two that changed places, a list alone can't tell which did.
-    const change = back(diff(from.blocks, to.blocks, step.moves && new Set(step.moves.map((m) => m.id))));
+    const change = back(changes(from.blocks, to.blocks, step.moves));
     const ids = new Set(from.blocks.map((b) => b.id));
     // A block somebody else deleted since stays deleted: that is their change, not this person's.
     const gone = new Set(change.from?.filter((b) => ids.has(b.id) && !carryCaret({ id: b.id, at: 0 }, b, this.blocks, BLOCKS)).map((b) => b.id));
@@ -1564,18 +1568,6 @@ export class Editor {
    * a row or column somebody wrote in, stay as they are, a line says so, and the step is without them from then on.
    */
   #turn(step: Step, again: boolean, now = this.#opts.page()): Page {
-    if (step.move) {
-      const { id } = step.move;
-      if (!this.#block(id)) return now;
-      const to = again ? step.after : step.before;
-      const gap = gapOf(to.blocks.map((b) => b.id), id, this.blocks.map((b) => b.id));
-      const place = this.#moves.back(step.move, this.#opts.moved(id), gap.after);
-      if (place) {
-        (again ? this.#undo : this.#redo).push(step);
-        this.#moveBlock(place, UNDOING);
-      }
-      return now;
-    }
     const { put, from } = this.#turned(step, again).change;
     const apart = (b: Block) => tableApart(from?.find((was) => was.id === b.id), b, this.#block(b.id)!);
     const isTwice = (b: Block) => !same(apart(b), b) || edited(this.blocks, { put: [b], from }).length > this.blocks.length;
@@ -1590,17 +1582,27 @@ export class Editor {
     if (step.made && !this.#undone.delete(step.made)) this.#undone.add(step.made);
     const turning = this.#turned(step, again);
     const { to, change } = turning;
-    // One that somebody else moved since stays there.
-    const moving = change.place?.flatMap((p) => {
-      const move = this.#block(p.id) && step.moves?.find((m) => m.id === p.id);
-      return (move && this.#moves.back(move, this.#opts.moved(p.id), p.after)) || [];
-    });
-    if (change.place && moving) change.place = change.place.filter((p) => !p.move || moving.some((m) => m.id === p.id));
-    if (!change.place?.length) delete change.place;
-    const next = moving ? edited(this.blocks, change) : turning.next;
+    const moving: Placement[] = [];
+    if (change.place && step.moves.length) {
+      const target = to.blocks.map((b) => b.id);
+      // Include blocks this step brings back as well as those still on the page.
+      const present = turning.next.map((b) => b.id);
+      change.place = change.place.flatMap((p) => {
+        if (!p.move) return [p];
+        const move = this.#block(p.id) && step.moves.find((m) => m.id === p.id);
+        if (!move) return [];
+        const { after } = gapOf(target, p.id, present);
+        const place = this.#moves.back(move, this.#opts.moved(p.id), after);
+        if (!place) return [];
+        moving.push(place);
+        return [{ ...p, after }];
+      });
+      if (!change.place.length) delete change.place;
+    }
+    const next = step.moves.length ? edited(this.blocks, change) : turning.next;
     if (Object.keys(change).length || step.page) (again ? this.#undo : this.#redo).push(step);
     const words = step.words;
-    if (Object.keys(change).length) this.#rebuild(next, carrySel(to, next) ?? this.#carried(next), UNDOING, words && !again ? { from: words.to, to: words.from } : words, moving);
+    if (Object.keys(change).length) this.#rebuild(next, carrySel(to, next) ?? this.#carried(next), { tag: UNDOING, words: words && !again ? { from: words.to, to: words.from } : words, moving });
     if (step.page) {
       const back = again ? turned(step.page.before, step.page.after, now) : turned(step.page.after, step.page.before, now, step.page.over);
       if (Object.keys(back).length) {
@@ -1687,20 +1689,11 @@ export class Editor {
 
   /** Moves a block to after another, or with null to the top. */
   move(id: string, after: string | null, seen: SawMove) {
-    this.#moveBlock({ id, after, ...seen, move: moveId() });
-  }
-
-  #moveBlock(place: Placement, tag?: string) {
-    const { id, after } = place;
     const b = this.#block(id);
     if (!b || id === after || !this.#editable) return;
     const rest = this.blocks.filter((one) => one !== b);
     rest.splice(after === null ? 0 : rest.findIndex((one) => one.id === after) + 1, 0, b);
-    if (!rest.some((one, i) => one !== this.blocks[i])) {
-      if (tag === UNDOING) this.#opts.onChange({ place: [place] });
-      return;
-    }
-    this.#rebuild(rest, undefined, tag, undefined, [place]);
+    if (rest.some((one, i) => one !== this.blocks[i])) this.#rebuild(rest, undefined, { moving: [{ id, after, ...seen, move: moveId() }] });
   }
 
   /** Deletes these blocks. The caret goes to the end of the one before them. */
@@ -1828,7 +1821,8 @@ export class Editor {
     const kept = picked.filter((id) => next.some((b) => b.id === id));
     const sel = drawn ? this.#stays(next) : undefined;
     this.#assistant = by !== "person";
-    this.#both(page, was, drawn ? () => this.#rebuild(next, sel, SKIP_SCROLL_INTO_VIEW_TAG) : undefined, over);
+    const moving = (place ?? []).filter((p) => held.includes(p.id)).map(({ id, after }) => ({ id, after, ...this.#opts.moved(id) }));
+    this.#both(page, was, drawn ? () => this.#rebuild(next, sel, { tag: SKIP_SCROLL_INTO_VIEW_TAG, moving }) : undefined, over);
     this.#assistant = false;
     if (kept.length) this.choose(kept);
     const step = this.#undo.at(-1);
@@ -1858,7 +1852,7 @@ export class Editor {
     const drew = this.#undo.at(-1);
     if (drew && drew !== last) drew.page = step;
     else {
-      this.#undo.push({ before: { blocks: this.blocks }, after: { blocks: this.blocks }, at: Date.now(), page: step });
+      this.#undo.push({ moves: [], before: { blocks: this.blocks }, after: { blocks: this.blocks }, at: Date.now(), page: step });
       this.#redo = [];
     }
     this.#opts.onChange(page.files ? { ...page, filesFrom: over ?? filesFrom(page.files, was.files) } : page, undefined, this.#assistant);

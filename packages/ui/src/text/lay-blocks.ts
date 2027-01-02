@@ -2,7 +2,7 @@
 // laid over the block as it is now. What each of them wrote stays. Where both changed the same words, both versions
 // stand, one below the other: what becomes of those is decided here alone (layBlocks' `beside`). The file and every page
 // on it run the same edits through this, so they come to the same document.
-import { beforeMove, moveCovered, moveId, sawLastMove, sawMove, type Moved, type SawMove } from "../storage/as-seen";
+import { beforeMove, moveCovered, moveId, sawLastMove, type Moved, type SawMove } from "../storage/as-seen";
 import { beganTwice, carried } from "./lay";
 import { hunksOf } from "./line-hunks";
 import { rebase, stretch } from "./rebase";

@@ -46,9 +46,10 @@
   inset: -2px -4px;
 }
 /* The flag: the person's face and name on their color, over the caret's top. It shows for a moment each time the caret
-   moves, then goes; under the pointer it stays. */
+   moves, then goes; while the pointer is on the caret it stays. It lies over the line above, whose presses go through it. */
 .peer-flag {
   position: absolute;
+  pointer-events: none;
   bottom: 100%;
   left: 0;
   display: flex;
