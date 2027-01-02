@@ -38,6 +38,10 @@ async function fromStore(app: MiniApp): Promise<AppSummary> {
 /** The file the address names can't be opened here: said in the app's place, with the address kept, so nothing else opens under it. No fault of Alto's, so nothing is filed. */
 export class NotOpened extends Error {
   readonly said = true;
+  /** `silent`: its host gave no answer, so it is asked again. */
+  constructor(message: string, readonly silent = false) {
+    super(message);
+  }
 }
 /** Why a host's file isn't opened, for the person. */
 function whyNot(there: Exclude<AtHost, { file: unknown }>): string {
@@ -48,7 +52,7 @@ function whyNot(there: Exclude<AtHost, { file: unknown }>): string {
     case "add-host":
       return `This file is on ${host}, and this device isn't signed in there. Add ${host} in Alto, then open this link again.`;
     case "unreachable":
-      return `Alto can't reach ${host} right now. The file may well be there.`;
+      return `Alto can't reach ${host} right now.`;
     case "refused":
       return `${host} no longer takes this device's sign-in. Sign in to it again in Alto.`;
     case "unavailable":
@@ -69,7 +73,7 @@ export async function findFile(app: MiniApp, at: { file?: string; page?: string 
   /** The file at `actor` as its host answers for it now: of this app, and for an app that is one file the person's own home file (homeIn). Else why it doesn't open. */
   const atHost = async (actor: string) => {
     const there = await fileAtHost(actor, again);
-    if (!("file" in there)) throw new NotOpened(whyNot(there));
+    if (!("file" in there)) throw new NotOpened(whyNot(there), there.no === "unreachable");
     if (miniOf(there.file.app.did) !== app) throw new NotOpened(`This link is to a file of another app, not of ${app.name}. Open it in Alto.`);
     if (!installed.extension && !homeIn([there.file])) throw notOwn();
     return there;

@@ -59,6 +59,8 @@ function frameIn(
   const onAccess = picture || opts.front ? (_: AccessProblem | null, unread: boolean) => unread && on.fail("Alto can't open this file here.") : undefined;
   const handlers: LaunchHandlers = {
     onError: on.fail,
+    onInterrupted: undefined,
+    onInfoWait: undefined,
     onAppLoaded: () => on.loaded(true),
     onHide: () => on.loaded(false),
     onRestart: on.restart,

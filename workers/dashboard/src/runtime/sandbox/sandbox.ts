@@ -144,10 +144,10 @@ export type LocationHandler = (path: string, step: { push: boolean; replaced: bo
 
 export interface LaunchHandlers {
   onError: (message: string, code?: string) => void;
-  /** The app's boot page never came, or got nothing of the app: a tab opens the file again. Without it that is an error. */
-  onInterrupted?: (message: string, code?: string) => void;
-  /** The app's first read of its file got no answer: `again` asks once more. Without it, it was answered, or nobody waits for it any more. */
-  onInfoWait?: (again?: () => void) => void;
+  /** The app's boot page never came, or got nothing of the app: who opens the file again. With `undefined` that is an error. */
+  onInterrupted: ((message: string, code?: string) => void) | undefined;
+  /** The app's first read of its file got no answer: `again` asks once more. Without it, it was answered, or nobody waits for it any more. With `undefined` the app hears that nothing answered. */
+  onInfoWait: ((again?: () => void) => void) | undefined;
   /** The app's own document has loaded; safe to show the frame. */
   onAppLoaded: (timing: OpenTiming) => void;
   onContent?: (content: FirstContent) => void;

@@ -93,6 +93,8 @@ export function DevPreview({ app, restart, at, onPath }: { app: DevApp; restart:
         run,
         {
           onError: setProblem,
+          onInterrupted: undefined,
+          onInfoWait: undefined,
           onAppLoaded: () => setLoaded(true),
           onHide: () => {},
           onLocation: (p) => {

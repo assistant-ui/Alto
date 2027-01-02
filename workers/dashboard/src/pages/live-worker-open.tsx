@@ -58,7 +58,7 @@ export function LiveWorkerOpen({ id, page }: { id: string; page?: string }) {
         if (at.no === "sign-in") return { kind: "sign-in" };
         if (at.no === "add-host") return { kind: "add-host", host: at.host };
         if (at.no === "unreachable") {
-          if (!dead) retry(`${hostInSentence(at.host)} didn't answer.`);
+          if (!dead) retry(`Alto can't reach ${hostInSentence(at.host)} right now.`);
           return;
         }
         if (at.no === "unavailable") return { kind: "error", message: "The Alto cloud is not available here." };

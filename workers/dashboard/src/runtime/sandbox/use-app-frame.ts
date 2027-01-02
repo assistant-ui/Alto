@@ -23,6 +23,8 @@ export function useAppFrame(app: InstalledApp | undefined, setup?: () => Setup, 
       const { onOpenFile, onLocation, ...options } = setup?.() ?? {};
       stop = launch(iframe, app, {
         onError: setProblem,
+        onInterrupted: undefined,
+        onInfoWait: undefined,
         onAppLoaded: () => setLoaded(true),
         onHide: () => setLoaded(false),
         onOpenFile,

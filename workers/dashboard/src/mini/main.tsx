@@ -33,6 +33,9 @@ import { appForHostFile } from "../apps/updates/other-builds";
 import { appForOpen, matchBackend } from "../apps/updates/open";
 import { startUpdateChecks } from "../apps/updates/schedule";
 import { getApp, onAppsChanged } from "../apps/records/store";
+import { missed, useRetry } from "../files/opening/use-retry";
+import { isStaleChunk } from "../platform/browser/chunk-retry";
+import { CHUNK_FAILED, CHUNK_GONE, chunkGone } from "../platform/browser/stale-chunks";
 import type { InstalledApp } from "../apps/records/model";
 import { whenQuiet } from "../apps/updates/build-moves";
 import { holds } from "../apps/updates/release-app-tabs";
@@ -132,22 +135,28 @@ function Mini({ first, whose, known }: { first?: Open; whose?: string; known?: P
   if (somebody && view && !("open" in view) && view.unread) setView(undefined);
   // No file known for them here: found, or made where the app makes its own. Its code comes only then.
   const looking = !view;
+  const { wait, done, notice } = useRetry(seeker ?? "");
   useEffect(() => {
-    if (!looking || !seeker) return;
+    if (!looking || !seeker) return done();
     let gone = false;
     clearOthers(seeker);
     void import("./find")
       .then((m) => m.findFile(app, readAddress(app, location), turn > 0))
       .then((found) => !gone && setView(found ? { open: found } : { none: true, ...(!somebody && { unread: true }) }))
-      .catch((e: unknown) => {
+      .catch(async (e: unknown) => {
+        // Alto's own code for it didn't come: the line too, unless the site answers for the file.
+        const part = isStaleChunk(e) ? { missing: await chunkGone(e) } : undefined;
         if (gone) return;
+        const again = () => setTurn((n) => n + 1);
+        if (part && part.missing === undefined) return wait(again, "Part of Alto didn't load.");
+        if (missed(e) || (e as { silent?: boolean }).silent) return wait(again, (e as Error).message);
         // What find.ts says itself of a link (NotOpened) is no fault to file.
         if (!(e as { said?: true }).said) fileShellError("open-failed", reportMessage(e));
-        setView({ problem: e instanceof Error ? e.message : String(e), ...(!somebody && { unread: true }) });
+        setView({ problem: part ? (part.missing ? CHUNK_GONE : CHUNK_FAILED) : e instanceof Error ? e.message : String(e), ...(!somebody && { unread: true }) });
       });
     return () => void (gone = true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [looking, seeker, turn]);
+  }, [looking, seeker, turn, wait, done]);
   useEffect(() => {
     const other = (e: Event) => setView({ open: { id: (e as CustomEvent<string>).detail } });
     window.addEventListener(OPEN_HERE, other);
@@ -178,6 +187,8 @@ function Mini({ first, whose, known }: { first?: Open; whose?: string; known?: P
           <Says title={`${app.name} can't open`} text={view.problem} act="Try again" onAct={() => (setTurn((n) => n + 1), setView(undefined))} other="Open Alto" onOther={openAlto} />
         ) : view && "none" in view ? (
           <Says title={app.name} text="Open one of your files, or start a new one." act="New" onAct={() => void import("./find").then((m) => m.newFile(app)).then((id) => id && setView({ open: { id } })).catch(failed)} other="Your files" onOther={() => wantMenu(true)} />
+        ) : !view && notice ? (
+          <Waits {...notice} />
         ) : undefined}
       </main>
       <DbatBroker />
@@ -226,6 +237,11 @@ function Says({ title, text, act, onAct, other, onOther }: { title: string; text
   );
 }
 
+/** What is said while an opening that got no answer is tried again (useRetry). */
+const Waits = ({ failed, text, retry }: { failed: boolean; text: string; retry: () => void }) => (
+  <Says title={failed ? `${app.name} can't open yet` : app.name} text={text} act="Try again" onAct={retry} {...(failed && { other: "Open Alto", onOther: openAlto })} />
+);
+
 /** Alto's menus, questions and dialogs, from the first time one is wanted. */
 function Chrome({ open }: { open?: string }) {
   const { any } = useSyncExternalStore(onChromeWanted, chromeWanted);
@@ -254,8 +270,13 @@ function Frame({ open, account, owner, known, onTitle, onGone, onOther }: { open
   const [access, setAccess] = useState<{ problem: AccessProblem; unread: boolean; start: () => Promise<void> } | null>(null);
   /** Each launch: another build, the app's own restart, Try again. */
   const [turn, setTurn] = useState(0);
+  /** Its frame is gone as the line was: nothing of that launch shows, or ends the wait for the next. */
+  const [cut, setCut] = useState(false);
+  const { wait, done, notice } = useRetry(open.id);
+  const frame = useRef<HTMLIFrameElement>(null);
   const page = useRef(open.page);
   useEffect(() => {
+    if (cut) return;
     let over = false;
     let stop = () => {};
     setShown(false);
@@ -275,6 +296,8 @@ function Frame({ open, account, owner, known, onTitle, onGone, onOther }: { open
       if (!over) stop = run(ready, liveFile, withFileNetwork(frameAllowFor(ready.permissions, grants, ready.apis), network));
     })().catch((e: unknown) => {
       if (over) return;
+      if (missed(e)) return wait(() => setTurn((n) => n + 1), e.message);
+      done();
       fileShellError("open-failed", reportMessage(e));
       setError(e instanceof Error ? e.message : String(e));
     });
@@ -287,6 +310,8 @@ function Frame({ open, account, owner, known, onTitle, onGone, onOther }: { open
       // No key and no press reaches it under its cover.
       iframe.inert = true;
       slot.current!.append(iframe);
+      frame.current = iframe;
+      let readingInfo = false;
       const again = () => !over && setTurn((n) => n + 1);
       let quiet: (() => void) | undefined;
       let match: ReturnType<typeof setTimeout> | undefined;
@@ -295,10 +320,31 @@ function Frame({ open, account, owner, known, onTitle, onGone, onOther }: { open
         iframe,
         ready,
         {
-          onError: (message) => setError(message),
+          onError: (message) => {
+            if (over) return;
+            done();
+            setError(message);
+          },
+          onInterrupted: (message) => {
+            if (over) return;
+            // Nothing more is heard of this launch, though its frame goes a moment later.
+            over = true;
+            readingInfo = false;
+            setShown(false);
+            setCut(true);
+            wait(() => (setCut(false), setTurn((n) => n + 1)), message);
+          },
+          onInfoWait: (again) => {
+            if (over) return;
+            readingInfo = !!again;
+            if (again) wait(again, "The file didn't answer.");
+            else done(false);
+          },
+          onContent: () => !readingInfo && done(),
           onAppLoaded: () =>
             void Promise.resolve(known ?? true).then((theirs) => {
               if (!theirs || over) return;
+              if (!readingInfo) done(false);
               iframe.inert = false;
               performance.mark("alto:mini-shown");
               appShown();
@@ -349,7 +395,9 @@ function Frame({ open, account, owner, known, onTitle, onGone, onOther }: { open
         released();
         renamed();
         void leaveFrame(iframe);
+        frame.current = null;
         end();
+        if (readingInfo) done(false);
       };
     }
     return () => {
@@ -357,7 +405,18 @@ function Frame({ open, account, owner, known, onTitle, onGone, onOther }: { open
       stop();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open.id, turn]);
+  }, [open.id, turn, cut]);
+  // No key and no press reaches it under what is said over it.
+  const waits = !!notice;
+  useEffect(() => {
+    const iframe = frame.current;
+    if (!iframe || !shown) return;
+    if (waits) iframe.inert = true;
+    else if (iframe.inert) {
+      iframe.inert = false;
+      focusFrame(iframe);
+    }
+  }, [waits, shown]);
   const asks = access?.problem === "signed-out" || access?.problem === "sign-in-required" || access?.problem === "needs-account";
   return (
     <>
@@ -369,6 +428,8 @@ function Frame({ open, account, owner, known, onTitle, onGone, onOther }: { open
         <Says title={app.name} text="Open it to go on." act="Open" onAct={() => void access.start()} />
       ) : access && (access.unread || !shown || asks) && account.status !== "loading" ? (
         <Says title={app.name} text={ACCESS[access.problem]} act={asks ? "Sign in" : "Try again"} onAct={asks ? signInHere : () => void loadAccount(true).then(() => setTurn((n) => n + 1))} />
+      ) : notice ? (
+        <Waits {...notice} />
       ) : null}
     </>
   );
