@@ -22,6 +22,8 @@ export const sawIn = (node: SceneNode): string => ("content" in node ? markOf(no
 
 /** Parsing a node can reorder its keys, including those of fills and path points. */
 function ordered(value: unknown): unknown {
+  // Undo works places and angles out again, which can miss by a fraction nobody sees.
+  if (typeof value === "number") return Math.round(value * 1e6) / 1e6;
   if (Array.isArray(value)) return value.map(ordered);
   if (!value || typeof value !== "object") return value;
   const fields = value as Record<string, unknown>;
@@ -30,7 +32,7 @@ function ordered(value: unknown): unknown {
 
 /** Groups take their size from their children. A visible child in auto layout takes its position from its frame. */
 function compared(node: SceneNode, parent?: SceneNode): Props {
-  const fields: Props = { ...node, rotation: normalizeAngle(node.rotation) };
+  const fields: Props = { ...node, rotation: normalizeAngle(ordered(node.rotation) as number) };
   if (node.type === "group") {
     delete fields.width;
     delete fields.height;
