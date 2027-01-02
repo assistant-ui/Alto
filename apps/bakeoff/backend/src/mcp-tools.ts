@@ -17,13 +17,14 @@ const BASE = {
   },
   additionalProperties: false,
 } as const;
-const SETUP_RAN = { type: "array", items: { type: "object", properties: { command: { type: "string" }, exit: { type: "integer" }, ms: { type: "integer" } } } } as const;
 
 /** What a runner, or another file through one, sends may say more than this app knows: it can be the newer of the two. */
 const SENT = { additionalProperties: true } as const;
 
+const SETUP_RAN = { type: "array", items: { type: "object", ...SENT, properties: { command: { type: "string" }, exit: { type: "integer" }, ms: { type: "integer" } } } } as const;
 export const RUN = {
   type: "object",
+  ...SENT,
   properties: {
     id: { type: "integer" },
     prompt: { type: "string" },
@@ -39,8 +40,8 @@ export const RUN = {
     files: { type: "integer" },
     lines: { type: "integer" },
     from: { type: "integer" },
-    app: { type: "object", properties: { name: { type: "string" }, did: { type: "string" }, size: { type: "integer" } } },
-    craft: { type: "object", properties: { target: { type: "string" }, mode: { type: "string", enum: Object.keys(MODES) } } },
+    app: { type: "object", ...SENT, properties: { name: { type: "string" }, did: { type: "string" }, size: { type: "integer" } } },
+    craft: { type: "object", ...SENT, properties: { target: { type: "string" }, mode: { type: "string", enum: Object.keys(MODES) } } },
     on: { type: "string", enum: Object.keys(PLACES) },
     base: { ...BASE, ...SENT, properties: { ...BASE.properties, commit: { type: "string" }, ran: SETUP_RAN } },
     test: { type: "string", enum: Object.keys(TEST_NAMES) },
@@ -62,7 +63,7 @@ export const bakeoffMcpTools = ({ state, file, runOf, commands }: BakeoffMcpDeps
   ({
   list: tool({
     description: "Every run, newest first, without output or files; and agents, the agents the file's runners run.",
-    parameters: { type: "object", properties: {} },
+    parameters: { type: "object", properties: {}, ...SENT },
     annotations: { readOnlyHint: true },
     execute: () => ({ runs: state.runs, agents: state.agents }),
   }),
@@ -76,6 +77,7 @@ export const bakeoffMcpTools = ({ state, file, runOf, commands }: BakeoffMcpDeps
         path: { type: "string", description: "One file of the repository, from its root." },
       },
       required: ["id"],
+      ...SENT,
     },
     annotations: { readOnlyHint: true },
     execute: ({ id, include = PARTS.filter((p) => p !== "trace"), path }) => {
@@ -175,6 +177,7 @@ export const bakeoffMcpTools = ({ state, file, runOf, commands }: BakeoffMcpDeps
           type: "array",
           items: {
             type: "object",
+            ...SENT,
             properties: { id: { type: "string" }, kind: { type: "string", enum: ["question", "approval"] }, title: { type: "string" }, detail: { type: "string" }, choices: { type: "array", items: { type: "string" } }, text: { type: "boolean" } },
             required: ["id", "kind", "title", "choices", "text"],
           },
@@ -184,6 +187,7 @@ export const bakeoffMcpTools = ({ state, file, runOf, commands }: BakeoffMcpDeps
           type: "array",
           items: {
             type: "object",
+            ...SENT,
             properties: {
               round: { type: "integer" },
               check: { type: "string" },
@@ -191,7 +195,7 @@ export const bakeoffMcpTools = ({ state, file, runOf, commands }: BakeoffMcpDeps
               similarity: { type: "number" },
               note: { type: "string" },
               images: { type: "array", items: { type: "string" } },
-              claims: { type: "array", items: { type: "object", properties: { title: { type: "string" }, passed: { type: "boolean" }, detail: { type: "string" } }, required: ["title", "passed"] } },
+              claims: { type: "array", items: { type: "object", ...SENT, properties: { title: { type: "string" }, passed: { type: "boolean" }, detail: { type: "string" } }, required: ["title", "passed"] } },
             },
             required: ["round", "check", "passed", "note", "images", "claims"],
           },
@@ -220,7 +224,7 @@ export const bakeoffMcpTools = ({ state, file, runOf, commands }: BakeoffMcpDeps
         id: { type: "integer" },
         part: { type: "integer" },
         data: { type: "string" },
-        app: { type: "object", properties: { name: { type: "string" }, did: { type: "string" } }, required: ["name", "did"] },
+        app: { type: "object", ...SENT, properties: { name: { type: "string" }, did: { type: "string" } }, required: ["name", "did"] },
       },
       required: ["id", "part", "data"],
       ...SENT,
@@ -237,6 +241,7 @@ export const bakeoffMcpTools = ({ state, file, runOf, commands }: BakeoffMcpDeps
           type: "array",
           items: {
             type: "object",
+            ...SENT,
             properties: {
               kind: { type: "string", enum: [...KINDS] },
               text: { type: "string", description: "What the agent said; a tool's name, a space and its main argument; what a tool answered; or a note." },
@@ -267,6 +272,7 @@ export const bakeoffMcpTools = ({ state, file, runOf, commands }: BakeoffMcpDeps
           type: "array",
           items: {
             type: "object",
+            ...SENT,
             properties: { path: { type: "string" }, size: { type: "integer" }, lines: { type: "integer" }, text: { type: "string" }, skipped: { type: "string", enum: ["binary", "too-large"] }, oid: { type: "string", description: "Its git blob id." }, mode: { type: "string", enum: ["100755", "120000"], description: "An executable's or a link's git mode." } },
             required: ["path", "size", "lines"],
           },
@@ -284,7 +290,7 @@ export const bakeoffMcpTools = ({ state, file, runOf, commands }: BakeoffMcpDeps
       type: "object",
       properties: {
         id: { type: "integer" },
-        parts: { type: "array", items: { type: "object", properties: { path: { type: "string" }, at: { type: "integer" }, text: { type: "string" } }, required: ["path", "at", "text"] } },
+        parts: { type: "array", items: { type: "object", ...SENT, properties: { path: { type: "string" }, at: { type: "integer" }, text: { type: "string" } }, required: ["path", "at", "text"] } },
       },
       required: ["id", "parts"],
       ...SENT,
@@ -298,7 +304,7 @@ export const bakeoffMcpTools = ({ state, file, runOf, commands }: BakeoffMcpDeps
       properties: {
         id: { type: "integer" },
         status: { type: "string", enum: ["done", "failed"] },
-        commits: { type: "array", items: { type: "object", properties: { sha: { type: "string" }, subject: { type: "string" }, by: { type: "string", enum: ["agent", "runner"] } }, required: ["sha", "subject", "by"] } },
+        commits: { type: "array", items: { type: "object", ...SENT, properties: { sha: { type: "string" }, subject: { type: "string" }, by: { type: "string", enum: ["agent", "runner"] } }, required: ["sha", "subject", "by"] } },
         error: { type: "string" },
         ticket: { type: "string", description: "New for each finish, the same when it is sent again after a lost answer: the same end comes back." },
       },
@@ -314,11 +320,11 @@ export const bakeoffMcpTools = ({ state, file, runOf, commands }: BakeoffMcpDeps
       properties: {
         id: { type: "integer" },
         run: RUN,
-        commits: { type: "array", items: { type: "object", properties: { sha: { type: "string" }, subject: { type: "string" }, by: { type: "string", enum: ["agent", "runner"] } }, required: ["sha", "subject", "by"] } },
-        log: { type: "array", items: { type: "object", properties: { kind: { type: "string", enum: [...KINDS] }, text: { type: "string" }, at: { type: "integer" }, call: { type: "string" }, error: { type: "boolean" }, title: { type: "string" } }, required: ["kind", "text", "at"] } },
-        files: { type: "array", items: { type: "object", properties: { path: { type: "string" }, size: { type: "integer" }, lines: { type: "integer" }, text: { type: "string" }, skipped: { type: "string", enum: ["binary", "too-large"] }, oid: { type: "string", description: "Its git blob id." }, mode: { type: "string", enum: ["100755", "120000"], description: "An executable's or a link's git mode." } }, required: ["path", "size", "lines"] } },
-        trace: { type: "array", items: { type: "object", properties: { path: { type: "string" }, text: { type: "string" } }, required: ["path", "text"] } },
-        app: { type: "object", properties: { part: { type: "integer" }, data: { type: "string" } }, required: ["part", "data"] },
+        commits: { type: "array", items: { type: "object", ...SENT, properties: { sha: { type: "string" }, subject: { type: "string" }, by: { type: "string", enum: ["agent", "runner"] } }, required: ["sha", "subject", "by"] } },
+        log: { type: "array", items: { type: "object", ...SENT, properties: { kind: { type: "string", enum: [...KINDS] }, text: { type: "string" }, at: { type: "integer" }, call: { type: "string" }, error: { type: "boolean" }, title: { type: "string" } }, required: ["kind", "text", "at"] } },
+        files: { type: "array", items: { type: "object", ...SENT, properties: { path: { type: "string" }, size: { type: "integer" }, lines: { type: "integer" }, text: { type: "string" }, skipped: { type: "string", enum: ["binary", "too-large"] }, oid: { type: "string", description: "Its git blob id." }, mode: { type: "string", enum: ["100755", "120000"], description: "An executable's or a link's git mode." } }, required: ["path", "size", "lines"] } },
+        trace: { type: "array", items: { type: "object", ...SENT, properties: { path: { type: "string" }, text: { type: "string" } }, required: ["path", "text"] } },
+        app: { type: "object", ...SENT, properties: { part: { type: "integer" }, data: { type: "string" } }, required: ["part", "data"] },
         end: { type: "boolean" },
         ticket: { type: "string", description: "With log, trace or end: new for each call, the same when it is sent again after a lost answer, so nothing is added twice." },
       },
