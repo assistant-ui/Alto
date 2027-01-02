@@ -32,9 +32,10 @@
 //   const board = await alto.liveWorkers.open(id);
 //   const { state, commands } = useStatewire({ transport: cloudTransport(board) });
 //
-// The transport is StatewireHttp on the LiveWorker's /sw path, over a WebSocket where the file's host takes one and over
-// HTTP (SSE + POST frames) where it doesn't, decided by statewire-socket.ts: both behave the same to the page. Either
-// goes to the file's host with this app's token and this build's version (LiveWorker.fetch, backend.connect): the backend
+// In Alto's own apps the transport is StatewireWebsocket on the LiveWorker's /sw path, a WebSocket alone
+// (statewire/socket-transport.ts). In the SDK on npm it is StatewireHttp, over a WebSocket where the file's host takes one and
+// over HTTP (SSE + POST frames) where it doesn't, decided by statewire-socket.ts. All behave the same to the page, and all go
+// to the file's host with this app's token and this build's version (LiveWorker.fetch, backend.connect): the backend
 // has no URL, so nothing here goes through the page's fetch. Version negotiation between client and host is Statewire's
 // own (Statewire-Version and Statewire-Protocol headers), on top of the cloud's upgrade rules.
 //

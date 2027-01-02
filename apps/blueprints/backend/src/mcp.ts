@@ -1,5 +1,5 @@
 // Blueprints' Statewire host: its MCP server for agents, at the file's address + /mcp, and its state for the page, at
-// /sw (StatewireHttp's stream and frames), served as the baseline app serves its host (@alto-os/sdk/statewire's
+// /sw (over a WebSocket), served as the baseline app serves its host (@alto-os/sdk/statewire's
 // statewireFile, with Alto's checks on who calls):
 //
 //   claude mcp add --transport http blueprints https://appos.assistant-ui.workers.dev/<handle>/<folders>/<name>/mcp
