@@ -820,11 +820,14 @@ export interface EditorOptions {
   onTop(): void;
   /** A link was pressed to be opened. */
   onOpen(href: string): void;
-  /** A day in the words was pressed, by someone who can change it. */
+  /** A day in the words was pressed, by someone who can change it: `redate` changes that one. */
   onDate(el: HTMLElement, day: string): void;
   /** ⌘K: a link is asked for. */
   onLink(): void;
 }
+
+/** Where a drawn link goes: a link to a page says it in its rel (linked, above). */
+const hrefOf = (a: Element) => linkOf(a.getAttribute("rel") ?? "") ?? linkOf(a.getAttribute("href") ?? "");
 
 /**
  * An Undo's or a Redo's edit: a block it brings back may be there still, or again, as somebody else wrote in it. It says of
@@ -837,6 +840,8 @@ const back = ({ from = [], ...edit }: Edit): Edit => {
 
 export class Editor {
   blocks: Block[] = [START];
+  /** The day that was pressed, found again where its row was drawn anew since: the `n`th of its block's `of` links to that day. */
+  #dated: { id: string; href: string; n: number; of: number } | undefined;
   slash: Slash | undefined;
   /** The blocks picked whole, in the page's order: by a band dragged over them (main.tsx), or ⌘A while some are. */
   picks: string[] = [];
@@ -1882,14 +1887,23 @@ export class Editor {
     this.#rebuild(this.blocks.map((one) => (one === b ? withRuns(b, next) : one)), caret(b.id, s.from + words.length + 1));
   }
 
-  /** The day whose element is `el` becomes another one, in the look it has. */
-  redate(el: HTMLElement, day: string, words: string) {
-    if (!this.#editable) return;
+  /** A block's links to `href`, as they are drawn. */
+  #days(id: string, href: string): HTMLAnchorElement[] {
+    return [...(this.el(id)?.querySelectorAll("a") ?? [])].filter((a) => hrefOf(a) === href);
+  }
+
+  /** The day that was pressed becomes another one, in the look it has. */
+  redate(day: string, words: string) {
+    if (!this.#editable || !this.#dated) return;
+    const { id, href, n, of } = this.#dated;
+    const days = this.#days(id, href);
+    // Somebody else may have changed, moved or removed it since the calendar opened: none is picked by guess.
+    const el = days.length === of ? days[n] : undefined;
+    if (!el) return this.#opts.onProblem(new Error("The date wasn't changed, as its line changed meanwhile."));
     this.#editor.update(
       () => {
         const at = $getNearestNodeFromDOMNode(el);
         const link = $isLinkNode(at) ? at : at?.getParent();
-        // Somebody else may have changed it since the calendar opened.
         if (!$isLinkNode(link) || !dateOf(link.getURL())) return;
         const [first, ...rest] = link.getAllTextNodes();
         first?.setTextContent(words);
@@ -2432,10 +2446,19 @@ export class Editor {
     const link = (e.target as HTMLElement).closest("a");
     if (!link) return;
     e.preventDefault();
-    // A link to a page says where it goes in its rel (linked, above).
-    const href = linkOf(link.getAttribute("rel") ?? "") ?? linkOf(link.getAttribute("href") ?? "");
+    const href = hrefOf(link);
     const day = dateOf(href);
-    if (day) return void (this.#editable && this.#opts.onDate(link, day));
+    if (day) {
+      if (!this.#editable) return;
+      const id = this.#editor.read(() => {
+        const node = $getNearestNodeFromDOMNode(link);
+        const row = node && this.#row(node);
+        return row && this.#ids.get(row.getKey());
+      });
+      const days = this.#days(id!, href!);
+      this.#dated = { id: id!, href: href!, n: days.indexOf(link), of: days.length };
+      return this.#opts.onDate(link, day);
+    }
     if (href && (!this.#editable || e.metaKey || e.ctrlKey)) this.#opts.onOpen(href);
   }
 }
