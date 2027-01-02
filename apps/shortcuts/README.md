@@ -216,6 +216,8 @@ A price keeps its currency symbol (`€`, `$`, `£`, `₹`) and leaves out curre
 Thin spaces stay as written, including next to the currency symbol, as in `€ 1 234,56` or `2 500 €`.
 In `€1 234,56,2 500 €`, `€1 234,56,500 €` and `€1234,56,2 500 €`, only the second comma separates the two prices.
 Commas before the decimal point stay with the price. `$1,234,567.89,500 €` gives `$1,234,567.89` and `500 €`.
+The same goes for prices grouped with dots or apostrophes and for price ranges: `€1.234,56,2.000 €`
+gives `€1.234,56` and `2.000 €`, and `€10–12,50,300 €` gives `€10–12,50` and `300 €`.
 In `800‐1 500 €` and `1 200‑1 500 €`, both amounts and the currency symbol form one item.
 In `99–1 200 €` and `€1000–1 200`, the `1` has fewer digits than the first price, so `1 200` stays together.
 Only digits before the decimal point or comma count, so `99,50–1 200 €` and `€99.50–1 200` also stay whole.
