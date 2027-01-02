@@ -8,7 +8,7 @@ import { accountNow, loadAccount } from "../../account/session";
 import { isDevRun, type InstalledApp } from "../../apps/records/model";
 import { CLOUD, parseLiveWorkerId } from "../../../../../packages/protocol/src/live-workers";
 import { liveWorkerHosts } from "../../runtime/live-workers/hosts";
-import { GUEST_REPORTS, SHELL_APP, errorFiler, guestReport, urlAppReportId, type ErrorDest, type CountCode, type ErrorReport, type ShellCode, type SidebarPart } from "../../../../../packages/protocol/src/error-reports";
+import { GUEST_REPORTS, SHELL_APP, errorFiler, guestReport, urlAppReportId, type ErrorDest, type CountCode, type FiledReport, type ShellCode, type SidebarPart } from "../../../../../packages/protocol/src/error-reports";
 import { perfFiler, type PerfDest, type PerfReport } from "../../../../../packages/protocol/src/perf-reports";
 import { GUEST_TIMINGS, type Timing, type Timings } from "./timings";
 import { altoDesktop } from "../desktop/alto-desktop";
@@ -29,7 +29,7 @@ const hostOf = (id: string) => liveWorkerHosts().find((h) => h.id === id);
  * plain one otherwise: one that's closing gets it out. fetch is called with no await before it: to a host,
  * prepareErrorReports signed a proof for each batch held; to the cloud, the sign-in is the one already read.
  */
-async function send(dest: ErrorDest, reports: ErrorReport[]): Promise<void> {
+async function send(dest: ErrorDest, reports: FiledReport[]): Promise<void> {
   if (dest.host !== CLOUD) {
     await hostOf(dest.host)?.errorReports?.({ did: dest.app }, reports);
     return;

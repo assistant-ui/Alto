@@ -23,9 +23,12 @@ export interface ErrorReport {
   message: string;
   /** The page's path, with no query or fragment. */
   route?: string;
-  /** Only for the shell's part/sidebar. */
-  sidebar?: SidebarPart;
   count: number;
+}
+
+/** As Alto's own shell files it to the cloud and reads it there. No other host gets `sidebar`, the section of part/sidebar. */
+export interface FiledReport extends ErrorReport {
+  sidebar?: SidebarPart;
 }
 
 /** Where a report goes: "cloud" or a host's id, and the app (its DID, an app from a URL's urlAppReportId, or SHELL_APP). */
@@ -125,7 +128,7 @@ export function withoutAddresses(message: string): string {
  * A page's report as the shell files it: a plain object with a string `code` (lower-cased, anything outside
  * [a-z0-9/_-] made "-"), its `message`'s first line and `route`'s path, clipped. Other fields stay in the page's log.
  */
-function cleanReport(raw: unknown, app: string): Omit<ErrorReport, "count"> | undefined {
+function cleanReport(raw: unknown, app: string): Omit<FiledReport, "count"> | undefined {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
   const r = raw as Record<string, unknown>;
   if (typeof r.code !== "string") return undefined;
@@ -166,7 +169,7 @@ function sidebarIn(app: unknown, code: string, part: unknown): { sidebar?: Sideb
 }
 
 /** A report as a signed-out shell sends it: its code, count, the error's name and the sidebar's section, never its words or the page's path. */
-export const guestReport = ({ code, message, sidebar, count }: ErrorReport): ErrorReport =>
+export const guestReport = ({ code, message, sidebar, count }: FiledReport): FiledReport =>
   ({ code, message: nameIn(message), ...(sidebar && { sidebar }), count });
 
 /**
@@ -174,10 +177,13 @@ export const guestReport = ({ code, message, sidebar, count }: ErrorReport): Err
  * well-formed ones (a code of [a-z0-9/_-], a message and route within their lengths, the route a bare path, a whole
  * count ≥ 1).
  */
-export function readErrorReports(body: unknown): ErrorReport[] | undefined {
+export const readErrorReports = (body: unknown): ErrorReport[] | undefined => readFiled(body)?.map(({ sidebar: _, ...report }) => report);
+
+/** The same with what only the shell's own reports say. */
+function readFiled(body: unknown): FiledReport[] | undefined {
   const { app, reports: list } = (body ?? {}) as { app?: unknown; reports?: unknown };
   if (!Array.isArray(list) || list.length > MAX_REPORTS) return undefined;
-  return list.flatMap((r: Record<string, unknown> | null): ErrorReport[] => {
+  return list.flatMap((r: Record<string, unknown> | null): FiledReport[] => {
     if (!r || typeof r !== "object") return [];
     const { code, message, route, count } = r;
     if (typeof code !== "string" || !CODE_RE.test(code)) return [];
@@ -215,7 +221,7 @@ export function errorReportLines(raw: Uint8Array | undefined, guest = false): { 
   const result = reportBody(raw, guest);
   if ("refused" in result) return result;
   const { app, body, version: rawVersion } = result;
-  const reports = readErrorReports(body);
+  const reports = readFiled(body);
   if (!reports) return refuse("bad-request", `Send { app, reports }, at most ${MAX_REPORTS} reports.`);
   const version = reportVersion(rawVersion);
   // A guest's are anyone's to send: fixed words and a count only, no text and no path, so nothing of theirs
@@ -242,8 +248,8 @@ const MAX_KEPT = 500;
  * sent is held no more, so a later flush never sends it twice. `batches(host)` is how many requests flushNow would
  * send to `host` now, so each can be readied ahead.
  */
-export function errorFiler(send: (dest: ErrorDest, reports: ErrorReport[]) => Promise<unknown>) {
-  type Entry = { dest: ErrorDest; report: Omit<ErrorReport, "count">; pending: number; sent?: number };
+export function errorFiler(send: (dest: ErrorDest, reports: FiledReport[]) => Promise<unknown>) {
+  type Entry = { dest: ErrorDest; report: Omit<FiledReport, "count">; pending: number; sent?: number };
   const seen = new Map<string, Entry>();
   let timer: ReturnType<typeof setTimeout> | undefined;
   let due = Infinity;
