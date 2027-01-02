@@ -78,7 +78,7 @@ function refusal({ old, gone, left, lost, placed }: Wrong): string {
   if (gone.size) said.push(`Somebody has deleted ${nameFew([...gone])}: leave it out, or create it as a new one, without rev.`);
   if (lost.size) said.push(`There is no parent ${nameFew([...lost])}: choose one that is there, or create it.`);
   // read answers by id, so from the first of them on it comes to all.
-  if (again.length) said.push(`Read ${again.length > 1 ? "these" : "it"} again first: read({"from":"${again[0]}"})${again.length > 1 ? `, and on to ${again.at(-1)}` : ""}. The same batch goes through with what it answers.`);
+  if (again.length) said.push(`Read ${again.length > 1 ? "these" : "it"} again first: read({"from":"${again[0]}"})${again.length > 1 ? `, and on to ${again.at(-1)}` : ""}. ${left.size || gone.size || lost.size ? "Then send the batch again with these changes." : "The same batch goes through with what it answers."}`);
   return `Nothing was done. ${said.join(" ")}`;
 }
 
