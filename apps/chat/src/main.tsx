@@ -27,7 +27,7 @@ import { editOf, moved, placed, type Edit } from "alto-ui/kit/tag-field";
 import { useCanWrite } from "alto-ui/live";
 import { saveName } from "alto-ui/save-name";
 import { useFoot } from "alto-ui/use-foot";
-import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
+import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { useStatewire, type Statewire, type StatewireClient } from "statewire";
 import { leaves, look, mine, mineIs } from "./mine";
@@ -1530,7 +1530,7 @@ function Thread({ chat, held, original, running, made, onProblem, onLink, at, pa
       <SkeletonReveal loading={!held} skeleton={<ThreadWait />}>
         {held && <div role="log" aria-label="Messages"><ol className="chat-messages">
           {held.failed && <li><Notice tone="problem" title="This conversation can't be read" action={{ label: "Try again", run: onReload }}>{held.failed}</Notice></li>}
-          {messages.map((m) => (m.from === "person" ? <Asked key={m.id} message={m} original={original?.has.has(m.id) ? original : undefined} onLink={onLink} /> : running && m.id === last?.id && m.going ? null : <Answered key={m.id} parts={m.parts} whole={original?.has.has(m.id) && !m.again ? () => original.of(m.id) : undefined} model={m.model} onAgain={canEdit && finished && m.id === finished.id && !finished.stop ? onRetry : undefined}>{m.id === changed && <App made={made!} rev={held.rev} onProblem={onProblem!} />}</Answered>))}
+          {messages.map((m) => (m.from === "person" ? <Asked key={m.id} message={m} original={original?.has.has(m.id) ? original : undefined} onLink={m.files && onLink} /> : running && m.id === last?.id && m.going ? null : <Answered key={m.id} parts={m.parts} whole={original?.has.has(m.id) && !m.again ? () => original.of(m.id) : undefined} model={m.model} onAgain={canEdit && finished && m.id === finished.id && !finished.stop ? onRetry : undefined}>{m.id === changed && <App made={made!} rev={held.rev} onProblem={onProblem!} />}</Answered>))}
           {running && <Writing now={running.now} />}
           {going && !quiet && <li><ShimmerText>{going === DEVICE ? "Answering in another window" : "Answering on another device"}</ShimmerText></li>}
           {/* A notice is read out by itself, once. */}
@@ -1552,7 +1552,7 @@ interface Original {
   onProblem: (e: unknown) => void;
 }
 
-function Asked({ message, original, onLink }: { message: Extract<Message, { from: "person" }>; original?: Original; onLink?: (link: Linked) => void }) {
+const Asked = memo(function Asked({ message, original, onLink }: { message: Extract<Message, { from: "person" }>; original?: Original; onLink?: (link: Linked) => void }) {
   /** What was attached, as it was: a picture in its full size in a page of its own, anything else saved: an SVG in a page of its own could run a script as Chat. */
   const open = (i: number) => {
     const page = window.open("", "_blank");
@@ -1575,7 +1575,7 @@ function Asked({ message, original, onLink }: { message: Extract<Message, { from
       {message.text && <p>{words.map((w, i) => (typeof w === "string" ? w : <LinkTag key={i} {...w} onLink={onLink} />))}</p>}
     </li>
   );
-}
+});
 
 function LinkTag({ onLink, ...named }: Named & { onLink?: (link: Linked) => void }) {
   const { icon, color } = tagOf(named);
@@ -1701,7 +1701,7 @@ function stepOf(m: OldMessage, at: number): Step {
   return { type: "step", name: call.toolName, input: call.args as Record<string, unknown>, ...(call.isError ? { error: String(call.result) } : { output: call.result }) };
 }
 
-function Answered({ parts, whole, doing, model, live, onAgain, children }: { /** What it made, after its words. */ children?: ReactNode; parts: Part[]; /** The answer as it was, for one that moved here with something cut. */ whole?: () => Promise<OldMessage>; doing?: string; model?: string; live?: boolean; onAgain?: () => void }) {
+const Answered = memo(function Answered({ parts, whole, doing, model, live, onAgain, children }: { /** What it made, after its words. */ children?: ReactNode; parts: Part[]; /** The answer as it was, for one that moved here with something cut. */ whole?: () => Promise<OldMessage>; doing?: string; model?: string; live?: boolean; onAgain?: () => void }) {
   // Steps in a row are one trace.
   const groups: Part[][] = [];
   for (const p of parts) {
@@ -1730,7 +1730,7 @@ function Answered({ parts, whole, doing, model, live, onAgain, children }: { /**
       {!live && <Under parts={parts} onAgain={onAgain} />}
     </li>
   );
-}
+});
 
 /** Words still being written, each line a block: a browser lays out only the last one as more come, however long the answer is, and what is selected in the others stays so. */
 const Growing = ({ text }: { text: string }) => <p>{text.split(/(?<=\n)/).map((line, i) => <span key={i}>{line}</span>)}</p>;
