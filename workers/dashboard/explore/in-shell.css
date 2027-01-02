@@ -71,3 +71,16 @@
     padding-left: 288px;
   }
 }
+
+/* Printed alone (tailwind.css), it has no header or sidebar to leave room for. */
+@media print {
+  .explore-page {
+    --header-h: 0px;
+    --safe-bottom: 0px;
+  }
+  #root > .ex-opening {
+    height: auto;
+    overflow: visible !important;
+    padding: 0;
+  }
+}

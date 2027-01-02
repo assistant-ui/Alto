@@ -418,16 +418,16 @@ body {
   color: var(--fg);
 }
 
-/* On paper, an app's tab whose page is higher than its frame (--page-height, sandbox.ts) is that frame alone, that high. Any other prints as on the screen. */
+/* On paper, an app's tab whose page is higher than its frame (--page-height, sandbox.ts) is that frame alone, that high, and a guide or another of Explore's pages is all of that page alone. Any other prints as on the screen. */
 @media print {
   /* contents, not a block without a margin: <main>'s margin moves over 0.3s, and what is printed next would be beside the paper. */
   /* .sign-out-cover comes first (sign-out.ts cover): under it nothing of a page prints, however strong the rule here is. */
-  :where(html:not(:has(.sign-out-cover)), html:not(:has(.sign-out-cover)) *):has(:is(.app-pane.active:not(.side) .app-frame[style*="--page-height"])) {
+  :where(html:not(:has(.sign-out-cover)), html:not(:has(.sign-out-cover)) *):has(:is(.app-pane.active:not(.side) .app-frame[style*="--page-height"], :where(#root, .main) > .explore-page)) {
     display: contents !important;
     height: auto !important;
     overflow: visible !important;
     /* Hide .app-embeds with the shell. Its positions belong to the screen. The page keeps each slot. */
-    > :not(&, .app-frame) {
+    > :not(&, .app-frame, .explore-page) {
       display: none !important;
     }
     /* relative: without it WebKit leaves the frame empty on some prints. */

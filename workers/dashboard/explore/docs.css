@@ -1066,3 +1066,19 @@
     scroll-behavior: auto;
   }
 }
+/* On paper, the guide without what leads around the docs, and its code to the end of each line. */
+@media print {
+  .hs-navbar, .hs-footer, .ex-reading, .ex-chapters, .ex-guide-side, .ex-doc .ex-outline-small, .ex-doc .ex-download, .ex-tools-small, .ex-next, .ex-doc .hs-codeblock-bar button {
+    display: none !important;
+  }
+  .ex-reader {
+    display: block;
+    padding: 0;
+  }
+  .ex-doc pre {
+    white-space: pre-wrap;
+  }
+  .ex-doc :is(h1, h2, h3) {
+    break-after: avoid;
+  }
+}
