@@ -4,12 +4,11 @@
 // newest step, unless you scrolled up.
 import type { Action, TrajectoryDocument, Step } from "@assistant-ui/trajectory";
 import { converters, traceFiles } from "@assistant-ui/trajectory/convert";
-import { TrajectoryTreeTranscript } from "@assistant-ui/trajectory/react/tree";
-import { highlight, toTree, type CallNode, type Part, type SubagentNode, type TrajectoryNode } from "@assistant-ui/trajectory/tree";
+import { TrajectoryTranscript } from "@assistant-ui/trajectory/react";
 import { Boundary } from "alto-ui/boundary";
 import { errorText } from "alto-ui/error-text";
 import { fromTable } from "alto-ui/from-table";
-import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import { AGENTS, TRACE_CONVERTER, type Entry, type Run, type TraceChunk } from "../shared/runs";
 
 /** The trace as a trajectory, or why it can't be read. */
@@ -99,39 +98,6 @@ function logDocument(run: Run, log: Entry[]): TrajectoryDocument {
   };
 }
 
-/** What a run's steps say and call, in order, its subagents' too. */
-const partsOf = (run: TrajectoryNode | SubagentNode): (Part | CallNode)[] => run.children.flatMap((c) => (c.type === "step" ? c.children : partsOf(c)));
-const withParts = <T extends TrajectoryNode | SubagentNode>(run: T, of: (part: Part | CallNode) => Part | CallNode): T => ({
-  ...run,
-  children: run.children.map((c) => (c.type === "step" ? { ...c, children: c.children.map(of) } : withParts(c, of))),
-});
-
-/**
- * The transcript of a document that grows as its run goes: a part that is as it was in the last document keeps its node
- * and its colors, so only what is new is colored and drawn, not the whole run at every step.
- */
-const Transcript = memo(function Transcript({ document }: { document: TrajectoryDocument }) {
-  const plain = useMemo(() => toTree(document), [document]);
-  const keys = useMemo(() => new Map(plain && partsOf(plain).map((part) => [part, JSON.stringify(part)])), [plain]);
-  /** The parts colored so far, by what they hold (keys). */
-  const [colored, setColored] = useState<ReadonlyMap<string, Part | CallNode>>(() => new Map());
-  useEffect(() => {
-    const held = new Set(keys.values());
-    const fresh = [...new Map([...keys].map(([part, key]) => [key, part]))].filter(([key]) => !colored.has(key));
-    if (!fresh.length) return;
-    let live = true;
-    highlight(structuredClone(fresh.map(([, part]) => part))).then(
-      (parts) => live && setColored((was) => new Map([...[...was].filter(([key]) => held.has(key)), ...fresh.map(([key], i) => [key, parts[i]!] as const)])),
-      () => {}, // It stays plain.
-    );
-    return () => {
-      live = false;
-    };
-  }, [keys]);
-  const tree = useMemo(() => plain && withParts(plain, (part) => colored.get(keys.get(part)!) ?? part), [plain, keys, colored]);
-  return <TrajectoryTreeTranscript tree={tree} />;
-});
-
 export function Output({ run, log, trace }: { run: Run; log: Entry[]; trace: TraceChunk[] }) {
   const live = run.status === "running";
   const parsed = useMemo(() => (trace.length ? traceDocument(run.agent, trace) : undefined), [run.agent, trace]);
@@ -159,7 +125,7 @@ export function Output({ run, log, trace }: { run: Run; log: Entry[]; trace: Tra
   return (
     <article aria-label="Output" className="flex min-w-0 flex-col pb-5">
       {parsed?.problem && <p className="pt-5 text-center text-meta text-destructive">{`The trace couldn't be read: ${parsed.problem}`}</p>}
-      {document ? <Boundary of={document}><Transcript document={document} /></Boundary> : <p className="py-10 text-center text-muted-foreground">{live ? "The agent is starting." : run.status === "queued" ? "The run waits for a runner." : "No output."}</p>}
+      {document ? <Boundary of={document}><TrajectoryTranscript document={document} /></Boundary> : <p className="py-10 text-center text-muted-foreground">{live ? "The agent is starting." : run.status === "queued" ? "The run waits for a runner." : "No output."}</p>}
       <div ref={end} />
     </article>
   );
