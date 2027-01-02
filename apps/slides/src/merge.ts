@@ -118,7 +118,9 @@ export const swallowed = (was: string[], now: string[]) =>
       !was.includes(slide) &&
       was.some((text) => {
         const above = text && !now.includes(text) ? slide.slice(0, Math.max(0, slide.indexOf(text))) : "";
-        return above.trimEnd().endsWith("\n---") && leftOpen(above);
+        if (!above.trimEnd().endsWith("\n---") || !leftOpen(above)) return false;
+        // If the block closes within the old slide's text, that fence was there before the typing.
+        return leftOpen(slide) || !leftOpen(above + text);
       }),
   );
 
