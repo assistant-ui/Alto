@@ -1137,7 +1137,9 @@ function Drawn({ editor, root, blocks, at, canEdit, made, ran, onRun, onAnnotate
     // Behind a sandbox page's Code tab nothing has a size: the blocks keep the ones they had.
     if (!base?.width) return;
     const widths = over.map(({ row }) => row.offsetWidth);
-    over.forEach(({ el }, i) => (el.style.width = `${widths[i]}px`));
+    // A callout's icon is on the side its words start on.
+    const ways = over.map(({ el, row }) => (el.dataset.kind === "callout" ? getComputedStyle(row).direction : ""));
+    over.forEach(({ el }, i) => ((el.style.width = `${widths[i]}px`), ways[i] && (el.dir = ways[i]!)));
     // A table is as high as its rows make it, at the width its block has: the block takes that height, as a sandbox's takes its card's. An equation
     // tells its block how high it is, and the block keeps that room over its LaTeX (styles.css).
     const heights = over.map(({ el }) => `${el.offsetHeight}px`);

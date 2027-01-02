@@ -2525,8 +2525,10 @@ export class Editor {
       this.choose([b.id]);
     } else if (b.kind === "todo" && this.#editable) {
       const box = el.getBoundingClientRect();
-      const start = box.left + parseFloat(getComputedStyle(el).paddingLeft);
-      if (e.clientX >= start || e.clientX < start - 28) return;
+      const { direction, paddingInlineStart } = getComputedStyle(el);
+      // How far from the side its words start on: the box is in the 28px before them.
+      const at = (direction === "rtl" ? box.right - e.clientX : e.clientX - box.left) - parseFloat(paddingInlineStart);
+      if (at >= 0 || at < -28) return;
       e.preventDefault();
       // The box is a little smaller while the button is down (the styles), as a checkbox is.
       el.dataset.pressing = "";

@@ -1245,14 +1245,14 @@ button.page-icon:is(:hover, :focus-visible, [data-open]) {
   --in: 96px;
 }
 .blk:is([data-kind="bullet"], [data-kind="number"], [data-kind="todo"]) {
-  padding-left: calc(28px + var(--in, 0px));
+  padding-inline-start: calc(28px + var(--in, 0px));
 }
 .blk:is([data-kind="bullet"], [data-kind="number"])::before {
   position: absolute;
-  left: var(--in, 0px);
+  inset-inline-start: var(--in, 0px);
   width: 22px;
   color: var(--ink-2);
-  text-align: right;
+  text-align: end;
   font-variant-numeric: tabular-nums;
   user-select: none;
   -webkit-user-select: none;
@@ -1264,8 +1264,7 @@ button.page-icon:is(:hover, :focus-visible, [data-open]) {
 .blk[data-kind="number"]::before {
   content: attr(data-n) ".";
   /* A long one grows away from the words. */
-  right: calc(100% - var(--in, 0px) - 22px);
-  left: auto;
+  inset-inline: auto calc(100% - var(--in, 0px) - 22px);
   width: max-content;
 }
 /* A to-do's box is Base's checkbox, drawn on the row itself (its words are the editor's, so it can hold no button):
@@ -1275,7 +1274,7 @@ button.page-icon:is(:hover, :focus-visible, [data-open]) {
   content: "";
   position: absolute;
   top: calc(var(--doc-gap, 3px) + (1lh - 16px) / 2);
-  left: calc(var(--in, 0px) + 4px);
+  inset-inline-start: calc(var(--in, 0px) + 4px);
   width: 16px;
   height: 16px;
   border-radius: 5px;
@@ -1305,7 +1304,7 @@ button.page-icon:is(:hover, :focus-visible, [data-open]) {
   position: absolute;
   top: calc(var(--doc-gap, 3px) + (1lh - 12px) / 2);
   bottom: auto;
-  left: calc(var(--in, 0px) + 6px);
+  inset-inline-start: calc(var(--in, 0px) + 6px);
   width: 12px;
   height: 12px;
   max-width: none;
@@ -1341,7 +1340,8 @@ button.page-icon:is(:hover, :focus-visible, [data-open]) {
 .blk[data-kind="callout"],
 .doc > .blk[data-kind="callout"]:first-child {
   margin: 6px 0;
-  padding: 12px 16px 12px 46px;
+  padding-block: 12px;
+  padding-inline: 46px 16px;
   border-radius: 16px;
   background: var(--callout, var(--track));
 }
@@ -1430,7 +1430,7 @@ button.page-icon:is(:hover, :focus-visible, [data-open]) {
   content: "";
   position: absolute;
   top: calc(12px + (1lh - 18px) / 2);
-  left: 16px;
+  inset-inline-start: 16px;
   width: 18px;
   height: 18px;
   background: var(--callout-mark, var(--ink-3));
@@ -1456,7 +1456,7 @@ button.page-icon:is(:hover, :focus-visible, [data-open]) {
 .callout-icon {
   position: absolute;
   top: calc(12px + (1lh - 26px) / 2);
-  left: 12px;
+  inset-inline-start: 12px;
   display: grid;
   place-items: center;
   width: 26px;
