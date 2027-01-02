@@ -20,6 +20,7 @@ import { copied, copies, COPIED, type Copied, newId, restack, observed } from ".
 import type { Other } from "./overlay";
 import { NO_PICTURE, pictureOf } from "./pictures";
 import { useBoardPresence } from "./presence";
+import { STILLED } from "./pictures";
 import { SettingsPanel } from "./settings";
 import { held, Stage } from "./stage";
 import { StyleBar } from "./style-bar";
@@ -282,7 +283,9 @@ export function Board({ state, getState, send, canEdit, connection, pictures, ke
       if (fresh.length && shown.size + fresh.length > MAX_IMAGES) throw new Error(`A board keeps at most ${MAX_IMAGES} pictures. Remove some first.`);
       for (const [image, name] of fresh) {
         const data = images[image]!;
-        await keepPicture(name, pictureMax && data.length > pictureMax ? (await pictureOf(await (await fetch(data)).blob(), pictureMax)).data : data);
+        const smaller = pictureMax && data.length > pictureMax ? await pictureOf(await (await fetch(data)).blob(), pictureMax) : undefined;
+        if (smaller?.stilled) flash(STILLED);
+        await keepPicture(name, smaller?.data ?? data);
       }
     } catch (e) {
       addWords(text, { x: at.x - 120, y: at.y }, undefined, (ids) => pickLate(was, ids));
@@ -330,6 +333,7 @@ export function Board({ state, getState, send, canEdit, connection, pictures, ke
     for (const file of files) {
       try {
         const picture = await pictureOf(file, pictureMax);
+        if (picture.stilled) flash(STILLED);
         const id = newId();
         await keepPicture(id, picture.data);
         const k = Math.min(1, 480 / picture.w, 480 / picture.h);

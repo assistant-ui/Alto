@@ -3,7 +3,8 @@
 // it is shown at.
 import { MAX_IMAGE_CHARS } from "../shared/board";
 
-type Picture = { data: string; w: number; h: number };
+/** `stilled`: it moved, and had to be drawn again, which keeps one frame. */
+type Picture = { data: string; w: number; h: number; stilled?: boolean };
 
 export const NO_PICTURE = "That file isn't a picture a board can show.";
 /** The kinds a board keeps as they are, when small enough. Anything else the browser can show is drawn again as one of them. */
@@ -18,6 +19,33 @@ const read = (file: Blob) =>
     reader.onerror = () => reject(new Error("That file couldn't be read."));
     reader.readAsDataURL(file);
   });
+
+export const STILLED = "An animation too large for this board is on it as a still picture.";
+
+/** Whether a GIF, WebP or PNG has more than one frame. */
+function moves(bytes: Uint8Array): boolean {
+  const word = (at: number) => String.fromCharCode(...bytes.subarray(at, at + 4));
+  if (word(8) === "WEBP") return word(12) === "VP8X" && !!(bytes[20]! & 2);
+  if (word(1) === "PNG\r") {
+    const v = new DataView(bytes.buffer);
+    for (let at = 8; at + 8 <= bytes.length && word(at + 4) !== "IDAT"; at += 12 + v.getUint32(at)) if (word(at + 4) === "acTL") return true;
+    return false;
+  }
+  if (word(0) !== "GIF8") return false;
+  /** The room a table of colors takes, by the byte that says so. */
+  const colors = (says: number) => (says & 128 ? 3 << ((says & 7) + 1) : 0);
+  let frames = 0;
+  for (let at = 13 + colors(bytes[10]!); at < bytes.length; at++) {
+    if (bytes[at] === 0x2c) {
+      if (++frames > 1) return true;
+      at += 11 + colors(bytes[at + 9]!);
+    } else if (bytes[at] === 0x21) at += 2;
+    else return false;
+    // Its data, in parts that each say their length; 0 ends them.
+    while (bytes[at]) at += bytes[at]! + 1;
+  }
+  return false;
+}
 
 /** The picture in `file`, as data the board takes, at most `max` characters: as it is when it fits, else drawn smaller until it does. */
 export async function pictureOf(file: Blob, max = MAX_IMAGE_CHARS): Promise<Picture> {
@@ -50,7 +78,7 @@ export async function pictureOf(file: Blob, max = MAX_IMAGE_CHARS): Promise<Pict
           pen.fillRect(0, 0, canvas.width, canvas.height);
         }
         const data = canvas.toDataURL(type, 0.86);
-        if (data.startsWith(`data:${type}`) && data.length <= max) return { data, w, h };
+        if (data.startsWith(`data:${type}`) && data.length <= max) return { data, w, h, stilled: moves(new Uint8Array(await file.arrayBuffer())) };
       }
     }
     throw new Error("That picture is too large for a board.");
