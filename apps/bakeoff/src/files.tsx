@@ -30,6 +30,9 @@ function diffed(c: Compared): [before: string, after: string] | undefined {
   return before === undefined || after === undefined ? undefined : [before, after];
 }
 
+const loading = (file?: File) => file && !file.skipped && file.text === undefined;
+const pending = (c: Compared) => c.change === "comparing" || loading(c.file) || (c.change === "changed" && loading(c.before));
+
 /** A file's change as alto-ui/diff-counts' open rule sees it. */
 const counted = (c: Compared): Counted => {
   const text = c.file.text ?? c.before?.text;
@@ -38,7 +41,7 @@ const counted = (c: Compared): Counted => {
 };
 
 /** Why a file starts closed, shown on its box: it is unchanged, or alto-ui/diff-counts' reason. A box closed only by the cap has none. */
-const reason = (c: Compared) => (c.change === "same" ? "unchanged" : collapsedBecause(counted(c)));
+const reason = (c: Compared) => pending(c) ? undefined : (c.change === "same" ? "unchanged" : collapsedBecause(counted(c)));
 
 /** A file's lines added and removed, in green and red; a binary file has none, and says it's binary. */
 function Counts({ c, className }: { c: Compared; className?: string }) {
@@ -50,7 +53,7 @@ function Counts({ c, className }: { c: Compared; className?: string }) {
 }
 
 /** The run's files as a tree beside each file's change, PR style: added whole, changed and removed as their diff. */
-export function Files({ run, runs, detail, base, fallback, baseRun, baseFiles, onBase }: { run: Run; runs: Run[]; detail: Detail; base: Base; fallback: Base; baseRun?: Run; baseFiles?: File[]; onBase: (base: Base) => void }) {
+export function Files({ run, runs, detail, base, fallback, baseRun, baseFiles, onBase }: { run: Run; runs: Run[]; detail: Pick<Detail, "files" | "commits">; base: Base; fallback: Base; baseRun?: Run; baseFiles?: File[]; onBase: (base: Base) => void }) {
   /** The files opened or closed by hand; the rest are as openAtFirst says. */
   const [toggled, setToggled] = useState<Map<string, boolean>>(() => new Map());
   // Nothing to compare until the run has files: against a base, none would read as all of the base's removed. A done
@@ -65,7 +68,7 @@ export function Files({ run, runs, detail, base, fallback, baseRun, baseFiles, o
   const started = useRef<{ base: Base; open: ReadonlyMap<string, boolean> }>(undefined);
   const opened = useMemo(() => {
     const was = started.current?.base === base ? started.current.open : new Map<string, boolean>();
-    const changed = ordered.filter((c) => c.change !== "same");
+    const changed = ordered.filter((c) => c.change !== "same" && !pending(c));
     const first = openAtFirst([...changed.filter((c) => was.get(c.path)), ...changed.filter((c) => !was.has(c.path))].map(counted));
     const open = new Map([...was, ...changed.map((c) => [c.path, was.get(c.path) ?? first.has(c.path)] as const)]);
     started.current = { base, open };
@@ -136,7 +139,7 @@ export function Files({ run, runs, detail, base, fallback, baseRun, baseFiles, o
   );
 }
 
-const CHANGE_WORDS: Record<Change, string> = { added: "added", changed: "changed", removed: "removed", same: "unchanged" };
+const CHANGE_WORDS: Record<Change, string> = { added: "added", changed: "changed", removed: "removed", same: "unchanged", comparing: "comparing" };
 
 /**
  * What the files are compared with, and the pick of another base: the run's own starting point by default (why, in a
@@ -189,12 +192,9 @@ function BaseBar({ run, runs, base, fallback, baseRun, compared, onBase }: { run
         {why && <span>{why}</span>}
         {t && (
           <span className="flex flex-wrap items-center gap-x-2">
-            {(["added", "changed", "removed", "same"] as const).map((k) => t[k] > 0 && <span key={k}>{`${t[k].toLocaleString("en")} ${CHANGE_WORDS[k]}`}</span>)}
-            {t.uncounted > 0 ? (
-              <span>{"not every file's lines could be counted"}</span>
-            ) : (
-              <LineCounts add={t.add > 0 ? t.add : undefined} del={t.del > 0 ? t.del : undefined} />
-            )}
+            {(["added", "changed", "removed", "same", "comparing"] as const).map((k) => t[k] > 0 && <span key={k}>{`${t[k].toLocaleString("en")} ${CHANGE_WORDS[k]}`}</span>)}
+            <LineCounts add={t.add > 0 ? t.add : undefined} del={t.del > 0 ? t.del : undefined} />
+            {t.uncounted > 0 && <span>{compared?.some(pending) ? "still counting lines" : "not every file's lines could be counted"}</span>}
           </span>
         )}
       </div>
@@ -272,7 +272,7 @@ function Tree({ tree, onPick }: { tree: Folder; onPick: (file: Compared) => void
 }
 
 /** A file's icon's color by its change. */
-const MARK: Record<Change, string> = { added: "text-emerald-600 dark:text-emerald-400", changed: "text-amber-600 dark:text-amber-400", removed: "text-red-600 dark:text-red-400", same: "text-muted-foreground" };
+const MARK: Record<Change, string> = { added: "text-emerald-600 dark:text-emerald-400", changed: "text-amber-600 dark:text-amber-400", removed: "text-red-600 dark:text-red-400", same: "text-muted-foreground", comparing: "text-muted-foreground" };
 
 /** Past this, a file shows plain: highlighting it would hold up the page. */
 const HIGHLIGHT_MAX = 200_000;
@@ -289,7 +289,7 @@ function FileBox({ c, open, onToggle }: { c: Compared; open: boolean; onToggle: 
         <Counts c={c} className="font-mono text-meta" />
         <span className="hidden shrink-0 text-meta text-muted-foreground sm:inline">{formatSize(c.file.size)}</span>
       </button>
-      {open && (c.change === "added" || c.change === "same" ? <FileBody file={c.file} /> : <FileDiff c={c} />)}
+      {open && (pending(c) ? <p className="px-4 py-3 text-meta text-muted-foreground">Loading file contents…</p> : c.change === "added" || c.change === "same" ? <FileBody file={c.file} /> : <FileDiff c={c} />)}
     </section>
   );
 }
@@ -305,9 +305,17 @@ function FileDiff({ c }: { c: Compared }) {
   useEffect(() => {
     if (before === undefined || after === undefined) return;
     // Drawn in that task too (flushSync), not with every other box's diff made before React's next render.
-    const task = setTimeout(() => flushSync(() => setMade({ diff: lineDiff(before, after) })));
+    const task = setTimeout(() => {
+      // A diff draws after the page update. Keep the file under the reader in place here too.
+      const box = document.getElementById(anchor(c.path));
+      const above = box && box.getBoundingClientRect().bottom <= 0;
+      const height = box?.offsetHeight ?? 0;
+      const y = scrollY;
+      flushSync(() => setMade({ diff: lineDiff(before, after) }));
+      if (above && box && y === scrollY) scrollBy(0, box.offsetHeight - height);
+    });
     return () => clearTimeout(task);
-  }, [before, after]);
+  }, [before, after, c.path]);
   const [whole, setWhole] = useState(false);
   if (c.omitted) return <Omitted c={c} />;
   if (before === undefined || after === undefined) return <Unshown c={c} />;
@@ -352,7 +360,9 @@ function FileBody({ file }: { file: File }) {
   useEffect(() => {
     let live = true;
     setHtml(undefined);
-    if (file.text !== undefined && file.text.length <= HIGHLIGHT_MAX) void highlight(file.text, file.path).then((h) => live && setHtml(h), () => {});
+    if (file.text !== undefined && file.text.length <= HIGHLIGHT_MAX) void highlight(file.text, file.path).then((h) => {
+      if (live && getSelection()?.isCollapsed !== false) setHtml(h);
+    }, () => {});
     return () => {
       live = false;
     };

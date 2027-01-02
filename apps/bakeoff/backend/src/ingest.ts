@@ -82,9 +82,9 @@ export const createIngest = (file: BakeoffFile) => {
 
   /**
    * Parts of run `id`'s trace files: each at the character its file holds (appended), at 0 (the file starts over), or
-   * one this file has already (a resend after a lost answer: skipped). Answers the pieces added and the paths started over.
+   * one this file has already (a resend after a lost answer: skipped).
    */
-  const putTrace = (id: number, parts: unknown): { added: TraceChunk[]; replaced: string[] } => {
+  const putTrace = (id: number, parts: unknown): void => {
     const chunks = cleanChunks(parts);
     const held = new Map<string, number>();
     const added: TraceChunk[] = [];
@@ -111,7 +111,6 @@ export const createIngest = (file: BakeoffFile) => {
       added.push(c);
     }
     file.runs.addTrace(id, added, replaced);
-    return { added, replaced };
   };
 
   /**

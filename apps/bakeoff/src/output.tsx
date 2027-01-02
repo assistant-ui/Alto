@@ -9,6 +9,7 @@ import { Boundary } from "alto-ui/boundary";
 import { errorText } from "alto-ui/error-text";
 import { fromTable } from "alto-ui/from-table";
 import { useEffect, useLayoutEffect, useMemo, useRef } from "react";
+import { plural } from "./words";
 import { AGENTS, TRACE_CONVERTER, type Entry, type Run, type TraceChunk } from "../shared/runs";
 
 /** The trace as a trajectory, or why it can't be read. */
@@ -98,10 +99,25 @@ function logDocument(run: Run, log: Entry[]): TrajectoryDocument {
   };
 }
 
-export function Output({ run, log, trace }: { run: Run; log: Entry[]; trace: TraceChunk[] }) {
+export function Output({ run, log, trace, remaining, entries, onNeedLog }: { onNeedLog: (needed: boolean) => void; run: Run; log: Entry[]; trace: TraceChunk[]; remaining: number; entries: number }) {
   const live = run.status === "running";
-  const parsed = useMemo(() => (trace.length ? traceDocument(run.agent, trace) : undefined), [run.agent, trace]);
-  const document = useMemo(() => parsed?.document ?? (log.length ? logDocument(run, log) : undefined), [parsed, run, log]);
+  // Log pieces and unrelated updates must not reparse megabytes of unchanged trace.
+  const last = useRef<{ agent: Run["agent"]; trace: TraceChunk[]; result: ReturnType<typeof traceDocument> }>(undefined);
+  const parsed = useMemo(() => {
+    if (!trace.length) return;
+    const was = last.current;
+    if (was?.agent === run.agent && was.trace.length === trace.length && trace.every((t, i) => t.path === was.trace[i]!.path && t.text === was.trace[i]!.text)) return was.result;
+    const result = traceDocument(run.agent, trace);
+    last.current = { agent: run.agent, trace, result };
+    return result;
+  }, [run.agent, trace]);
+  useEffect(() => onNeedLog(!remaining && !!parsed?.problem), [onNeedLog, remaining, parsed]);
+  const document = useMemo(() => parsed?.document ?? (!remaining && log.length ? logDocument(run, log) : undefined), [parsed, run, log, remaining]);
+  // A live run that was whole once only grows: its next step comes by itself, with no word of loading.
+  const caughtUp = useRef(false);
+  const loading = remaining > 0 || (!parsed?.document && entries > 0);
+  if (!loading) caughtUp.current = true;
+  const partial = loading && !(live && caughtUp.current);
 
   // Follow the newest step while the run runs, until the person scrolls up; back at the bottom, follow again.
   const follow = useRef(true);
@@ -112,20 +128,28 @@ export function Output({ run, log, trace }: { run: Run; log: Entry[]; trace: Tra
     const onScroll = () => {
       const bottom = innerHeight + scrollY >= globalThis.document.documentElement.scrollHeight - 48;
       if (bottom) follow.current = true;
-      else if (scrollY < last - 1) follow.current = false;
+      else if (partial || scrollY < last - 1) follow.current = false;
       last = scrollY;
     };
     addEventListener("scroll", onScroll, { passive: true });
     return () => removeEventListener("scroll", onScroll);
-  }, [live]);
+  }, [live, partial]);
   useLayoutEffect(() => {
-    if (live && follow.current) end.current?.scrollIntoView({ block: "nearest" });
-  }, [document, live]);
+    if (live && !partial && follow.current && getSelection()?.isCollapsed !== false) end.current?.scrollIntoView({ block: "nearest" });
+  }, [document, live, partial]);
 
   return (
     <article aria-label="Output" className="flex min-w-0 flex-col pb-5">
-      {parsed?.problem && <p className="pt-5 text-center text-meta text-destructive">{`The trace couldn't be read: ${parsed.problem}`}</p>}
-      {document ? <Boundary of={document}><TrajectoryTranscript document={document} /></Boundary> : <p className="py-10 text-center text-muted-foreground">{live ? "The agent is starting." : run.status === "queued" ? "The run waits for a runner." : "No output."}</p>}
+      {partial && (
+        <p role="status" className="sticky top-[var(--bar-h)] z-[1] bg-background py-2 text-meta text-muted-foreground tabular-nums">
+          {remaining ? `Loading ${plural(remaining, "more character")} of the trace.` : `Loading ${entries.toLocaleString("en")} more log ${entries === 1 ? "entry" : "entries"}.`} Search and copy cover only what’s shown.
+        </p>
+      )}
+      {remaining > 0 && trace.length > 0 && !document && (
+        <pre className="whitespace-pre-wrap text-meta [overflow-wrap:anywhere]">{trace[0]!.text.slice(0, 4_000)}</pre>
+      )}
+      {!remaining && parsed?.problem && <p className="pt-5 text-center text-meta text-destructive">{`The trace couldn't be read: ${parsed.problem}`}</p>}
+      {document ? <Boundary of={document}><TrajectoryTranscript document={document} /></Boundary> : partial ? null : <p className="py-10 text-center text-muted-foreground">{live ? "The agent is starting." : run.status === "queued" ? "The run waits for a runner." : "No output."}</p>}
       <div ref={end} />
     </article>
   );

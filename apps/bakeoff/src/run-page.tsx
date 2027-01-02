@@ -8,9 +8,9 @@ import { ErrorLine } from "alto-ui/kit/error-line";
 import { formatSize } from "alto-ui/files";
 import { useMinute } from "alto-ui/use-minute";
 import { AppWindow, Bot, CircleStop, Clock, Cloud, Cpu, FileCode, FlaskConical, FolderGit2, Gamepad2, Gauge, Globe, Hammer, Laptop, LoaderCircle, MessageSquare, Play as PlayIcon, Server, SquareTerminal, Trash2 } from "lucide-react";
-import { lazy, Suspense, useEffect, useState, useSyncExternalStore } from "react";
+import { Component, lazy, type ReactNode, Suspense, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { MODES, PLACES, type Place as RunsOn } from "../shared/craft";
-import { AGENTS, DETAIL_PROTOCOL, TEST_NAMES, type Detail, type Run, type RunBase } from "../shared/runs";
+import { AGENTS, DETAIL_PROTOCOL, TEST_NAMES, type RunIndex, type Run, type RunBase } from "../shared/runs";
 import { defaultBase, type Base } from "./compare";
 import { MODE_ICONS, NewRun } from "./composer";
 import { CraftPanel } from "./craft";
@@ -125,20 +125,25 @@ function Facts({ run }: { run: Run }) {
   );
 }
 
-/**
- * Run `id`'s document, once the page asked for it: its output, files and commits, as the runner reports them. `beside`: the
- * other run on the page, which stays whatever else was opened since.
- */
-function useDetail(client: Client, id: number | undefined, beside: number | undefined): Detail | undefined {
-  const { documents, connection } = client;
+/** Follow the index again on reconnect. A read can outlive the attach that asked for it. */
+function useDetail({ commands, connection, documents }: Client, id: number | undefined, beside?: number) {
   const live = connection.status === "connected";
+  const [failed, setFailed] = useState(false);
+  const [attempt, retry] = useState(0);
   useEffect(() => {
-    if (live && id !== undefined) void client.commands.open(id, beside === undefined ? [] : [beside]).catch(() => {});
-  }, [client.commands, id, beside, live]);
-  return useSyncExternalStore(
+    if (!live || id === undefined) return;
+    let current = true;
+    setFailed(false);
+    void commands.open(id, beside === undefined ? [] : [beside], "pieces").catch(() => {
+      if (current) setFailed(true);
+    });
+    return () => { current = false; };
+  }, [commands, id, beside, live, attempt]);
+  const index = useSyncExternalStore(
     (listen) => documents?.subscribe(listen) ?? (() => {}),
-    () => (id === undefined ? undefined : (documents?.get(DETAIL_PROTOCOL, [String(id)]) as Detail | undefined)),
+    () => (id === undefined ? undefined : (documents?.get(DETAIL_PROTOCOL, [String(id)]) as RunIndex | undefined)),
   );
+  return { index, failed, retry: () => retry(attempt + 1) };
 }
 
 // --- Play: a finished run's output as an Alto app. A convert run (from: the run) has an agent make it one, and the
@@ -303,17 +308,76 @@ function Related({ run, runs }: { run: Run; runs: Run[] }) {
   );
 }
 
+/** Let the network keep going during a selection, but leave the selected nodes alone until it clears.
+ * Keep the same line in view when an earlier file opens above it, including in Safari without scroll anchoring. */
+class Reading extends Component<{ children: ReactNode }> {
+  private paused = false;
+  private resume = () => {
+    if (this.paused && getSelection()?.isCollapsed !== false) {
+      this.paused = false;
+      this.forceUpdate();
+    }
+  };
+  componentDidMount() {
+    document.addEventListener("selectionchange", this.resume);
+  }
+  componentWillUnmount() {
+    document.removeEventListener("selectionchange", this.resume);
+  }
+  shouldComponentUpdate() {
+    this.paused = getSelection()?.isCollapsed === false;
+    return !this.paused;
+  }
+  getSnapshotBeforeUpdate() {
+    const node = scrollY > 0 && document.elementFromPoint(innerWidth * 0.6, Math.min(120, innerHeight / 2));
+    return node ? { node, top: node.getBoundingClientRect().top, y: scrollY } : null;
+  }
+  componentDidUpdate(_: unknown, __: unknown, anchor: ReturnType<Reading["getSnapshotBeforeUpdate"]>) {
+    if (anchor?.node.isConnected && scrollY === anchor.y) {
+      const delta = anchor.node.getBoundingClientRect().top - anchor.top;
+      if (delta) scrollBy(0, delta);
+    }
+  }
+  render() {
+    return this.props.children;
+  }
+}
+
 export function RunPage({ client, worker, run, runs, output, picked, again, canEdit, problem }: { client: Client; worker: LiveWorker; run: Run; runs: Run[]; output: boolean; picked?: Base; again: boolean; canEdit: boolean; problem?: string }) {
   // The base asked for in the URL, if it's one there is; else the run's default.
   const asked = picked === "empty" || runs.some((r) => r.id === picked && r.id !== run.id) ? picked : undefined;
-  const fallback = defaultBase(run, runs);
+  const current = useDetail(client, run.id, typeof asked === "number" ? asked : undefined);
+  const index = current.index;
+  const fallback = defaultBase(run, runs, index?.samePrompt ?? []);
   const base = asked ?? fallback;
   const baseRun = base === "empty" ? undefined : runs.find((r) => r.id === base);
-  const detail = useDetail(client, run.id, baseRun?.id);
-  // The base's files, read only while the files show.
-  const baseDetail = useDetail(client, output ? undefined : baseRun?.id, run.id);
+  const other = useDetail(client, output ? undefined : baseRun?.id, run.id);
+  const { pieces } = client;
+  const revision = useSyncExternalStore(pieces.subscribe, pieces.snapshot);
+  const [needLog, setNeedLog] = useState(false);
+  const files = useMemo(() => index && !output ? pieces.files(run.id, index) : undefined, [pieces, revision, run.id, index, output]);
+  const before = useMemo(() => other.index && baseRun ? pieces.files(baseRun.id, other.index) : undefined, [pieces, revision, baseRun, other.index]);
+  const transcript = useMemo(() => index && output ? pieces.output(run.id, index) : undefined, [pieces, revision, run.id, index, output]);
+  const fileRequest = pieces.last === run.id ? before?.request ?? files?.request : files?.request ?? before?.request;
+  // A readable trace is the transcript. The log can be another 40 MB, so read it only as a fallback.
+  const outputRequest = transcript?.request?.part === "log" && transcript.trace.length && !needLog ? undefined : transcript?.request;
+  const request = output ? outputRequest : fileRequest;
+  const live = client.connection.status === "connected";
+  useEffect(() => {
+    pieces.keep(baseRun && !output ? [baseRun.id, run.id] : [run.id]);
+    if (index) pieces.prune(run.id, index);
+    if (baseRun && other.index) pieces.prune(baseRun.id, other.index);
+  }, [pieces, run.id, baseRun, output, index, other.index]);
+  useEffect(() => {
+    if (!request || !live) return;
+    void pieces.load(request, (id, part, from) => client.commands.read(id, part, from));
+  }, [request, live, pieces, client.commands]);
+  const left = (files?.remaining ?? 0) + (before?.remaining ?? 0);
+  const waiting = !index || (!output && baseRun && !other.index);
+  const failed = current.failed || (!output && baseRun && other.failed) || (request && pieces.failed(request));
+  const full = useMemo(() => index ? { ...run, prompt: index.prompt } : run, [run, index?.prompt]);
   const tabs = [
-    { label: "Files", icon: FileCode, on: false, count: detail?.files.length },
+    { label: "Files", icon: FileCode, on: false, count: index?.files.length },
     { label: "Output", icon: MessageSquare, on: true, count: undefined },
   ];
   return (
@@ -321,7 +385,7 @@ export function RunPage({ client, worker, run, runs, output, picked, again, canE
       <section aria-label="Prompt" className={cn(PANEL, "mt-4 flex flex-col gap-3")}>
         {run.from === undefined ? (
           <>
-            <p className="text-message whitespace-pre-wrap [overflow-wrap:anywhere]">{run.prompt}</p>
+            <p className="text-message whitespace-pre-wrap [overflow-wrap:anywhere]">{full.prompt}</p>
             {run.base && <BaseLine base={run.base} />}
             {run.craft?.target && (
               <a href={run.craft.target} target="_blank" rel="noopener noreferrer" className="flex w-fit max-w-full items-center gap-1.5 text-meta text-muted-foreground underline decoration-foreground/20 underline-offset-2 hover:text-foreground hover:decoration-foreground/60">
@@ -336,7 +400,7 @@ export function RunPage({ client, worker, run, runs, output, picked, again, canE
               {`Make run ${run.from}'s output an Alto app`}
               <span className="ml-2 text-meta text-muted-foreground group-open:hidden">What the agent was told</span>
             </summary>
-            <p className="mt-2 text-meta whitespace-pre-wrap text-muted-foreground [overflow-wrap:anywhere]">{run.prompt}</p>
+            <p className="mt-2 text-meta whitespace-pre-wrap text-muted-foreground [overflow-wrap:anywhere]">{full.prompt}</p>
           </details>
         )}
         <Facts run={run} />
@@ -348,8 +412,8 @@ export function RunPage({ client, worker, run, runs, output, picked, again, canE
           </ErrorLine>
         )}
       </section>
-      {again && <NewRun client={client} from={run} />}
-      {run.craft && <CraftPanel run={run} progress={detail?.craft} loading={!detail} worker={worker} answer={canEdit ? (card, answer) => client.once(`answer:${run.id}:${card}`, (id, n) => client.commands.answer(run.id, card, answer, id, n), { lastWins: true }) : undefined} />}
+      {again && index && <NewRun client={client} from={full} />}
+      {run.craft && <CraftPanel run={run} progress={index?.craft} loading={!index} worker={worker} answer={canEdit ? (card, answer) => client.once(`answer:${run.id}:${card}`, (id, n) => client.commands.answer(run.id, card, answer, id, n), { lastWins: true }) : undefined} />}
       <nav aria-label="Show" className={cn(SEGMENTS, "mt-5 w-fit")}>
         {tabs.map(({ label, icon: Icon, on, count }) => (
           <button key={label} type="button" aria-pressed={output === on} className={cn(SEGMENT, "inline-flex items-center gap-1.5", output === on && SEGMENT_ON)} onClick={() => go({ run: run.id, output: on, base: asked })}>
@@ -359,22 +423,36 @@ export function RunPage({ client, worker, run, runs, output, picked, again, canE
           </button>
         ))}
       </nav>
-      {!detail ? null : output ? (
-        <Suspense>
-          <Output run={run} log={detail.log} trace={detail.trace} />
-        </Suspense>
-      ) : (
-        <Files
-          run={run}
-          runs={runs}
-          detail={detail}
-          base={base}
-          fallback={fallback}
-          baseRun={baseRun}
-          baseFiles={base === "empty" ? EMPTY : baseDetail?.files}
-          onBase={(b) => go({ run: run.id, ...(b !== fallback && { base: b }) })}
-        />
-      )}
+      <div role="status" className="mt-2 min-h-5 text-meta text-muted-foreground tabular-nums">
+        {failed ? (
+          <ErrorLine>
+            Part of this run didn’t load.{" "}
+            <button className="underline" onClick={() => {
+              if (current.failed) current.retry();
+              if (other.failed) other.retry();
+              pieces.retry();
+            }}>Try again</button>
+          </ErrorLine>
+        ) : waiting ? "Loading run details…" : left ? `Loading contents of ${left.toLocaleString("en")} more ${left === 1 ? "file" : "files"}…` : null}
+      </div>
+      <Reading key={output ? "output" : base}>
+        {!index ? null : transcript ? (
+          <Suspense>
+            <Output run={full} {...transcript} onNeedLog={setNeedLog} />
+          </Suspense>
+        ) : files && (
+          <Files
+            run={full}
+            runs={runs}
+            detail={{ ...index, files: files.files }}
+            base={base}
+            fallback={fallback}
+            baseRun={baseRun && { ...baseRun, prompt: other.index?.prompt ?? full.prompt }}
+            baseFiles={base === "empty" ? EMPTY : before?.files}
+            onBase={(b) => go({ run: run.id, ...(b !== fallback && { base: b }) })}
+          />
+        )}
+      </Reading>
     </>
   );
 }

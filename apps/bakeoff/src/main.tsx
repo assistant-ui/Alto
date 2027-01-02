@@ -1,6 +1,6 @@
 // Bakeoff's page: a prompt and an agent to run it (composer.tsx), the runs, and each run's page (run-page.tsx), where
 // you read what the agent built. The state and commands are the file's Statewire host's (backend/src/host.ts), over
-// cloudTransport: the runs are its state, and a run's output, files, commits and trace are its keyed document, which
+// cloudTransport: the runs are its state, and each run's index is its keyed document, which
 // open(id) asks for. A runner on a machine of the owner's (runner/runner.ts) takes each queued run. Drawn with
 // alto-ui; code in color with alto-ui/highlight; a run's output is drawn with @assistant-ui/trajectory's transcript:
 // its agent's trace, read as a trajectory, or for a run without one (a craft run, or one from before build 10), its
@@ -27,6 +27,7 @@ import manifest from "../manifest.json";
 import type { Commands, State } from "../backend/src/host";
 import { TEST_NAMES, type Run } from "../shared/runs";
 import { dropDraft, hasDraft, initDrafts, NewRun, useTurn } from "./composer";
+import { Pieces } from "./pieces";
 import { usePlace, type Client } from "./place";
 import { Manage, Play, RunPage, Status } from "./run-page";
 import { hostOf, makerOf, plural, titleOf } from "./words";
@@ -80,7 +81,8 @@ function Gone({ client, id, canEdit }: { client: Client; id: number; canEdit: bo
 function Bakeoff({ worker }: { worker: LiveWorker }) {
   const [transport] = useState(() => cloudTransport<State, Commands>(worker));
   const statewire = useStatewire<State | undefined, Commands>({ transport });
-  const client = { ...statewire, once: useOnce(statewire.outbox, { keepId: true }) };
+  const [pieces] = useState(() => new Pieces());
+  const client = { ...statewire, pieces, once: useOnce(statewire.outbox, { keepId: true }) };
   const place = usePlace();
   const canEdit = useCanWrite(worker);
   const [again, setAgain] = useState(false);

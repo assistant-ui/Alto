@@ -3,8 +3,9 @@
 //
 //   State      { runs: Run[], agents: Agent[] }      newest first: each run's row (store.ts); the agents the runners
 //                                                    heard from lately run (each says its own at every claim)
-//   Documents  ["<run id>"] (keyed, protocol "default")   a run's Detail: its output, files, commits and trace. The page asks
+//   Documents  ["<run id>"] (keyed, protocol "default")   a run's prompt, commits, progress and index. The page asks
 //              for one with open(id); it follows that run's changes from then on, until it has opened KEPT others.
+//   Command    read(id, part, from)                 one piece of output, file texts or trace
 //   Tools      list {}                               anyone on the file: the runs
 //              get { id, include?, path? }           anyone: one run with the parts include names (log, files, commits,
 //                                                    trace, craft; all but trace if none), path: files holds only it
@@ -68,7 +69,7 @@ import type { Once } from "alto-ui/once-host";
 import { useEffect, useState } from "react";
 import { useMcpEvent, useMcpServer } from "statewire/mcp";
 import { CRAFT_LIMITS, IMAGE_NAME, OFFERED, PLACES, imageKey, imageType, isPlace, merge, type Answer, type Mode, type Place, type Report } from "../../shared/craft";
-import { AGENTS, DETAIL_PROTOCOL, EFFORTS, KINDS_OF_RUN, LIMITS, MODELS, TESTS, TEST_NAMES, defaultModel, isAgent, isEffort, isModel, isTest, type Agent, type Commit, type Detail, type Entry, type File, type Kind, type Run, type RunBase, type SetupRan, type Test, type TraceChunk, type TracePart } from "../../shared/runs";
+import { AGENTS, DETAIL_PROTOCOL, EFFORTS, FILE_BATCH, KEPT, KINDS_OF_RUN, LIMITS, MODELS, TESTS, TEST_NAMES, defaultModel, isAgent, isEffort, isModel, isTest, type Agent, type Commit, type RunIndex, type ReadFrom, type ReadPart, type Page, type Entry, type File, type Kind, type Run, type RunBase, type SetupRan, type Test, type TraceChunk, type TracePart } from "../../shared/runs";
 import { COMMIT, DID_KEY, createIngest, reject, text, whole } from "./ingest";
 import { MCP_INSTRUCTIONS, RUN, bakeoffMcpTools } from "./mcp-tools";
 import { appKey, convertPrompt, type Store } from "./store";
@@ -80,8 +81,8 @@ export type State = { runs: Run[]; agents: Agent[] };
 export type Commands = {
   /** `once`, here, in craft and in answer: the page's id for this run or card, the same when it is sent again (alto-ui/once). */
   start(prompt: string | undefined, agent?: Agent, model?: string, effort?: string, base?: RunBase | null, test?: Test | null, once?: string): { id: number };
-  /** `beside`: the other runs the page shows now, which stay. A page from before it omits it, and keeps every run it opened. */
-  open(id: number, beside?: number[]): Record<string, never>;
+  open(id: number, beside: number[], format: "pieces"): Record<string, never>;
+  read(id: number, part: ReadPart, from: ReadFrom): Page;
   play(id: number): { id: number };
   cancel(id: number): Run;
   remove(id: number): Record<string, never>;
@@ -128,13 +129,13 @@ export interface BakeoffFile {
 const writer = (ctx: StatewireHost.Ctx, what: string) => canWrite(ctx) || reject(`Only the file's owner and editors ${what}.`, "forbidden");
 const owner = (ctx: StatewireHost.Ctx, what: string) => (ctx.caller.claims as AltoClaims).roles.includes("owner") || reject(`Only the file's owner ${what}.`, "forbidden");
 
-/** The runs a page keeps: going back and forth between a few sends none of them again. */
-const KEPT = 4;
+const reader = (ctx: StatewireHost.Ctx) => (ctx.caller.claims as AltoClaims | undefined)?.roles?.length || reject("Only people on this file can see its runs.", "forbidden");
+const overview = (run: Run): Run => ({ ...run, prompt: [...run.prompt].slice(0, 300).join("") });
 
 const BakeoffHost = resource((file: BakeoffFile) => {
-  const [state, ctl] = useStatewireState<State>(() => ({ runs: file.runs.all(), agents: file.runs.agents() }));
-  /** The runs whose Detail is mounted (someone opened them), kept in step with the file as the runner reports. */
-  const [mounted] = useState(() => new Map<number, Detail>());
+  const [state, ctl] = useStatewireState<State>(() => ({ runs: file.runs.all().map(overview), agents: file.runs.agents() }));
+  /** The runs whose index is mounted (someone opened them), kept in step with the file as the runner reports. */
+  const [mounted] = useState(() => new Map<number, RunIndex>());
   /** The runs each page follows, the latest it opened or shows first. */
   const [follows] = useState(() => new Map<StatewireHost.Attach, number[]>());
   const queued = useMcpEvent({ description: "A new run, queued for a runner.", payload: RUN });
@@ -165,8 +166,8 @@ const BakeoffHost = resource((file: BakeoffFile) => {
   };
   const show = (run: Run) => {
     const i = state.runs.findIndex((r) => r.id === run.id);
-    if (i >= 0) state.runs.splice(i, 1, run);
-    else state.runs.unshift(run);
+    if (i >= 0) state.runs.splice(i, 1, overview(run));
+    else state.runs.unshift(overview(run));
   };
   /** Queues the run `add` makes: once for an id the page sends again (`asked`: what it asked for), as each run costs money. */
   const queue = (ctx: StatewireHost.Ctx, once: string | undefined, asked: unknown, add: () => Run): { id: number } => {
@@ -178,12 +179,12 @@ const BakeoffHost = resource((file: BakeoffFile) => {
     };
     return file.once.do(once, asked, make, ({ id }) => reject(`Your last try started after all, as run ${id}, before you changed it. Press Run again to start this one too.`, "already"));
   };
-  const remount = (id: number, detail: Detail) => {
+  const remount = (id: number, detail: RunIndex) => {
     mounted.set(id, detail);
     getStateHost(state)!.mount(DETAIL_PROTOCOL, detail, { key: [String(id)] });
   };
 
-  /** Lets go of the runs no page follows: a Detail can take tens of MB, and all of them share the LiveWorker's 128. */
+  /** Lets go of the runs no page follows. */
   const sweep = () => {
     const followed = new Set([...follows.values()].flat());
     for (const id of mounted.keys()) if (!followed.has(id) && mounted.delete(id)) getStateHost(state)!.unmount(DETAIL_PROTOCOL, [String(id)]);
@@ -210,14 +211,27 @@ const BakeoffHost = resource((file: BakeoffFile) => {
       const asked = { prompt, agent, model: model ?? defaultModel(agent), effort: effort ?? EFFORTS[agent].default, base: from, test: test ?? undefined };
       return queue(this, once, asked, () => file.runs.add(asked.prompt, agent, asked.model, asked.effort, author(this), undefined, from, asked.test));
     },
-    open(id: number, beside?: number[]) {
+    read(id: number, part: ReadPart, from: ReadFrom) {
+      reader(this);
+      runOf(id);
+      const at = whole(from?.at, "The offset");
+      if (part === "log") return file.runs.readLog(id, at);
+      if (part === "trace") return file.runs.readTrace(id, text(from.path, LIMITS.path, "A trace path"), at);
+      if (part === "files" && Array.isArray(from.paths) && from.paths.length <= FILE_BATCH)
+        return file.runs.readFiles(id, from.paths.map((p) => text(p, LIMITS.path, "A file path")), at);
+      return reject("Ask for output, file texts or a trace file.", "bad-part");
+    },
+    open(id: number, beside: number[], format: "pieces") {
+      reader(this);
+      // An older page can reach a newer backend. It would treat the index as the whole transcript.
+      if (format !== "pieces") reject("Reopen Bakeoff to read runs with this version.", "old-page");
       const run = runOf(id);
       const had = follows.get(this.attach) ?? [];
-      const mine = [...new Set([run.id, ...had.filter((other) => beside?.includes(other)), ...had])];
-      for (const other of beside ? mine.splice(KEPT) : []) this.attach.exclude(DETAIL_PROTOCOL, [String(other)]);
+      const mine = [...new Set([run.id, ...had.filter((other) => beside.includes(other)), ...had])];
+      for (const other of mine.splice(KEPT)) this.attach.exclude(DETAIL_PROTOCOL, [String(other)]);
       follows.set(this.attach, mine);
       sweep();
-      if (!mounted.has(run.id)) remount(run.id, file.runs.detail(run.id));
+      if (!mounted.has(run.id)) remount(run.id, file.runs.index(run));
       this.attach.include(DETAIL_PROTOCOL, [String(run.id)]);
       return {};
     },
@@ -251,7 +265,7 @@ const BakeoffHost = resource((file: BakeoffFile) => {
       const now = run.status === "queued" || run.stopping;
       const done = now ? file.runs.finish(run.id, "failed", [], run.status === "queued" ? "Cancelled." : "Stopped.") : file.runs.stop(run.id);
       show(done);
-      if (now && mounted.has(run.id)) remount(run.id, file.runs.detail(run.id));
+      if (now && mounted.has(run.id)) remount(run.id, file.runs.index(run));
       return done;
     },
     async remove(id: number) {
@@ -312,7 +326,7 @@ const BakeoffHost = resource((file: BakeoffFile) => {
       if (JSON.stringify(asked.answer) === JSON.stringify(clean)) return {};
       const cards = progress!.cards.map((c, i) => (i === at ? { ...waiting, answer: clean, once, ...(sent && { taken: asked.answer }) } : c));
       file.runs.setProgress(run.id, { ...progress!, cards });
-      if (mounted.has(run.id)) remount(run.id, file.runs.detail(run.id));
+      if (mounted.has(run.id)) remount(run.id, file.runs.index(run));
       return {};
     },
     progress(id: number, report: Report, delivered?: unknown) {
@@ -323,7 +337,7 @@ const BakeoffHost = resource((file: BakeoffFile) => {
       const { progress, answers } = merge(before, cleanReport(report), delivered === undefined ? undefined : new Set(delivered as string[]));
       if (JSON.stringify(progress) !== JSON.stringify(before)) {
         file.runs.setProgress(run.id, progress);
-        if (mounted.has(run.id)) remount(run.id, file.runs.detail(run.id));
+        if (mounted.has(run.id)) remount(run.id, file.runs.index(run));
       }
       return { answers, ...(run.stopping && { stop: true as const }) };
     },
@@ -351,7 +365,7 @@ const BakeoffHost = resource((file: BakeoffFile) => {
       // Before a run goes here: later, it would be taken for one that came with the duplicate.
       for (const r of file.duplicated()) {
         show(r);
-        if (mounted.has(r.id)) remount(r.id, file.runs.detail(r.id));
+        if (mounted.has(r.id)) remount(r.id, file.runs.index(r));
       }
       const { run, abandoned } = file.runs.claim(runner, this.caller.auth!, agents, kinds, on, ticket);
       const now = file.runs.agents();
@@ -364,7 +378,7 @@ const BakeoffHost = resource((file: BakeoffFile) => {
       let run = claimed(this, id);
       // Sent again after a lost answer: it added its entries already, so it answers as it did, before they are counted.
       const stop = run.stopping && { stop: true as const };
-      if (ticket !== undefined && file.runs.logged(run.id, text(ticket, 100, "A log call's ticket"))) return { entries: mounted.get(run.id)?.log.length ?? file.runs.entries(run.id), ...stop };
+      if (ticket !== undefined && file.runs.logged(run.id, text(ticket, 100, "A log call's ticket"))) return { entries: mounted.get(run.id)?.log ?? file.runs.entries(run.id), ...stop };
       const clean = cleanEntries(run.id, entries);
       if (model !== undefined && text(model, 100, "A model").trim() && model !== run.model) show((run = file.runs.setModel(run.id, model)));
       if (commit !== undefined) {
@@ -378,20 +392,22 @@ const BakeoffHost = resource((file: BakeoffFile) => {
       }
       const added = file.runs.log(run.id, clean, ticket);
       const detail = mounted.get(run.id);
-      if (detail) remount(run.id, { ...detail, log: [...detail.log, ...added] });
-      return { entries: detail ? detail.log.length + added.length : file.runs.entries(run.id), ...stop };
+      const count = detail ? detail.log + added.length : file.runs.entries(run.id);
+      if (detail && added.length) remount(run.id, { ...detail, log: count });
+      return { entries: count, ...stop };
     },
     addFiles(id: number, files: File[], removed: string[] = []) {
       const run = claimed(this, id);
       const count = putFiles(run.id, files, removed);
-      if (mounted.has(run.id)) remount(run.id, file.runs.detail(run.id));
+      const detail = mounted.get(run.id);
+      if (detail) remount(run.id, { ...detail, files: file.runs.fileIndex(run.id) });
       return { files: count };
     },
     addTrace(id: number, parts: TracePart[]) {
       const run = claimed(this, id);
-      const { added, replaced } = putTrace(run.id, parts);
+      putTrace(run.id, parts);
       const detail = mounted.get(run.id);
-      if (detail) remount(run.id, replaced.length ? file.runs.detail(run.id) : { ...detail, trace: [...detail.trace, ...added] });
+      if (detail) remount(run.id, { ...detail, trace: file.runs.traceIndex(run.id) });
       return { chars: file.runs.traceChars(run.id) };
     },
     async addApp(id: number, part: number, data: string, app?: { name: string; did: string }) {
@@ -418,7 +434,7 @@ const BakeoffHost = resource((file: BakeoffFile) => {
           running(run);
           const done = file.runs.finish(run.id, status, clean, error);
           show(done);
-          if (mounted.has(run.id)) remount(run.id, file.runs.detail(run.id));
+          if (mounted.has(run.id)) remount(run.id, file.runs.index(run));
           return true;
         },
         () => reject("That ticket was another finish's.", "bad-ticket"),
@@ -468,11 +484,14 @@ const BakeoffHost = resource((file: BakeoffFile) => {
         await putApp(run.id, piece.app?.part, piece.app?.data);
       }
       if (piece.end === true) once("end", () => show((run = file.runs.endCopy(run.id))));
-      if (mounted.has(run.id)) remount(run.id, file.runs.detail(run.id));
+      if (mounted.has(run.id)) remount(run.id, file.runs.index(run));
       return { run };
     },
   }, () => {
-    for (const id of [...mounted.keys()]) if (file.runs.get(id)) remount(id, file.runs.detail(id));
+    for (const id of mounted.keys()) {
+      const run = file.runs.get(id);
+      if (run) remount(id, file.runs.index(run));
+    }
   }));
 
   const mcp = useMcpServer({

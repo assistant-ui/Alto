@@ -57,7 +57,7 @@ interface BakeoffMcpDeps {
   state: State;
   file: BakeoffFile;
   runOf: (id: unknown) => Run;
-  commands: McpCommands<Commands, Exclude<keyof Commands, "open">>;
+  commands: McpCommands<Commands, Exclude<keyof Commands, "open" | "read">>;
 }
 
 export const bakeoffMcpTools = ({ state, file, runOf, commands }: BakeoffMcpDeps) =>
@@ -66,7 +66,7 @@ export const bakeoffMcpTools = ({ state, file, runOf, commands }: BakeoffMcpDeps
     description: "Every run, newest first, without output or files; and agents, the agents the file's runners run.",
     parameters: { type: "object", properties: {} },
     annotations: { readOnlyHint: true },
-    execute: () => ({ runs: state.runs, agents: state.agents }),
+    execute: () => ({ runs: file.runs.all(), agents: state.agents }),
   }),
   get: tool({
     description: "One run, with the parts include names: log (the agent's output), files (the repository's files at its end), commits, craft (a craft run's progress and cards) and trace (the agent's own session files, in pieces: a file's text is its pieces in order; often megabytes). Without include, all but trace. path answers files with only that file.",

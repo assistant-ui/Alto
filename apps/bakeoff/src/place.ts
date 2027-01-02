@@ -4,11 +4,12 @@
 import type { useStatewire } from "statewire";
 import type { useOnce } from "alto-ui/once";
 import { goTo, openPage, usePlace as usePlaceAt } from "../../shared/place";
+import type { Pieces } from "./pieces";
 import type { Commands, State } from "../backend/src/host";
 import { baseOfQuery, type Base } from "./compare";
 
 /** `once`: starts a run once, however often it is tried (alto-ui/once). */
-export type Client = ReturnType<typeof useStatewire<State | undefined, Commands>> & { once: ReturnType<typeof useOnce> };
+export type Client = ReturnType<typeof useStatewire<State | undefined, Commands>> & { pieces: Pieces; once: ReturnType<typeof useOnce> };
 
 type Place = { run?: number; output?: boolean; base?: Base };
 export const placeOf = (path: string, search: string): Place => {

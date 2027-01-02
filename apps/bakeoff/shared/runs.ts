@@ -189,8 +189,26 @@ export const TRACE_RECORD = "bakeoff/";
 /** The converter (@assistant-ui/trajectory's converters) that reads each agent's trace. */
 export const TRACE_CONVERTER: Record<Agent, string> = { "claude-code": "claude-code", antigravity: "antigravity-cli" };
 
-/** The protocol a run's Detail document is keyed under: Statewire's default, the one the page attaches with. */
+/** The protocol a run's index document is keyed under: Statewire's default, the one the page attaches with. */
 export const DETAIL_PROTOCOL = "default";
+
+/** The page follows metadata alone. The first sequence number of each trace file changes on restart. */
+export interface RunIndex extends Pick<Detail, "commits" | "craft"> {
+  prompt: string;
+  samePrompt: number[];
+  log: number;
+  files: (Omit<File, "text"> & { revision?: number })[];
+  trace: { path: string; length: number; start: number }[];
+}
+
+export const KEPT = 4;
+export const FILE_BATCH = 100;
+export type ReadFrom = { at: number; path?: string; paths?: string[] };
+export type ReadPart = "log" | "files" | "trace";
+export type Page =
+  | { part: "log"; entries: Entry[]; next: number }
+  | { part: "trace"; start: number; text: string; next: number }
+  | { part: "files"; files: { path: string; version: string | number; text: string }[]; /** Within the last file, zero when complete. */ next: number };
 
 /** What a run's page shows beside its row: the output, the files, the commits and the trace; and a craft run's progress. */
 export interface Detail {

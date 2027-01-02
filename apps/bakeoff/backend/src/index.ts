@@ -2,7 +2,7 @@
 // repository, with what it built. Its data lives in the LiveWorker's own SQLite (store.ts), and one Statewire host per
 // file (host.ts) serves both doors:
 //
-//   Through Alto, signed in (the page): /sw/stream and /sw/frames, the file's state over Statewire, and its commands
+//   Through Alto, signed in (the page): /sw/ws, the file's state over Statewire, and its commands
 //   Through Alto, signed in, for agents and runners: the file's address + /mcp, the host's MCP server, which the
 //     manifest declares (alto.mcp) and the platform hands to onMcp(). A runner reaches it with the Alto CLI's
 //     sign-in (runner/runner.ts).

@@ -25,11 +25,12 @@ export type Base = number | "empty";
 const baseKey = (run: Run) => (!run.base ? "" : "run" in run.base ? `run ${run.base.run}` : JSON.stringify([run.base.url, run.base.path ?? "", run.base.commit ?? run.base.ref ?? ""]));
 
 /** The base a run is compared with when none is picked, as the top of this file says. */
-export function defaultBase(run: Run, runs: readonly Run[]): Base {
+export function defaultBase(run: Run, runs: readonly Run[], samePrompt: readonly number[]): Base {
   const seed = seedOf(run);
   if (seed !== undefined && runs.some((r) => r.id === seed)) return seed;
   const sameJob = (r: Run) => !r.craft === !run.craft && r.craft?.target === run.craft?.target && baseKey(r) === baseKey(run);
-  const last = runs.filter((r) => r.id < run.id && r.from === undefined && sameJob(r) && r.status === "done" && r.prompt === run.prompt).sort((a, b) => b.id - a.id)[0];
+  const matching = new Set(samePrompt);
+  const last = runs.filter((r) => r.id < run.id && r.from === undefined && sameJob(r) && r.status === "done" && matching.has(r.id)).sort((a, b) => b.id - a.id)[0];
   return last ? last.id : "empty";
 }
 
@@ -39,7 +40,7 @@ export function baseOfQuery(search: string): Base | undefined {
   return v === "empty" ? "empty" : v && /^\d+$/.test(v) ? Number(v) : undefined;
 }
 
-export type Change = "added" | "changed" | "removed" | "same";
+export type Change = "added" | "changed" | "removed" | "same" | "comparing";
 
 /**
  * A file of the run or of its base, and how it changed. The rows of its line diff aren't here: a page makes them only for
@@ -83,6 +84,9 @@ export function compare(files: readonly File[], base: readonly File[], seeded = 
       if (file.text === was.text && file.mode === was.mode) return { path: file.path, change: "same", file, before: was, add: 0, del: 0 };
       return { path: file.path, change: "changed", file, before: was, ...lines(was.text, file.text) };
     }
+    // Older runs have no blob ids. Equal sizes alone cannot tell whether a text changed.
+    if ((!file.oid || !was.oid) && !file.skipped && !was.skipped && file.mode === was.mode && file.size === was.size && file.lines === was.lines)
+      return { path: file.path, change: "comparing", file, before: was };
     // A file kept without its text (binary, too large) on either side: the same when both have one blob id, else
     // changed if anything known of it did (files sent before blob ids were kept have none). With a binary side it's
     // binary, which has no lines. A text one too large to keep has them, but which changed isn't known: not every one did.
@@ -92,7 +96,7 @@ export function compare(files: readonly File[], base: readonly File[], seeded = 
     return { path: file.path, change: "changed", file, before: was };
   });
   for (const was of before.values()) {
-    out.push({ path: was.path, change: "removed", file: was, before: was, add: 0, del: was.lines, ...(seeded && was.text === undefined ? { omitted: "seed" as const } : cut ? { omitted: "cut" as const } : {}) });
+    out.push({ path: was.path, change: "removed", file: was, before: was, add: 0, del: was.lines, ...(seeded && was.skipped ? { omitted: "seed" as const } : cut ? { omitted: "cut" as const } : {}) });
   }
   return out.sort((a, b) => a.path.localeCompare(b.path));
 }
@@ -102,7 +106,7 @@ export function compare(files: readonly File[], base: readonly File[], seeded = 
  * run may still have (omitted) isn't one it removed: it counts nowhere here, and its card says why.
  */
 export function totals(compared: readonly Compared[]): Record<Change, number> & { add: number; del: number; uncounted: number } {
-  const t = { added: 0, changed: 0, removed: 0, same: 0, add: 0, del: 0, uncounted: 0 };
+  const t = { added: 0, changed: 0, removed: 0, same: 0, comparing: 0, add: 0, del: 0, uncounted: 0 };
   for (const c of compared) {
     if (c.omitted) continue;
     t[c.change]++;

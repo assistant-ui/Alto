@@ -19,7 +19,7 @@
 // runs (a runner of the owner's, or Alto's in the cloud) and its progress: Craft Anything's steps, questions and
 // checks.
 import type { Craft, Place, Progress } from "../../shared/craft.ts";
-import { AGENTS, type Agent, type Status, type Kind, type RunBase, type Test, type App, type Run, type Entry, type File, type Commit, type TraceChunk, TRACE_RECORD, type Detail, PARTS, type Part } from "../../shared/runs";
+import { AGENTS, type Agent, type Status, type Kind, type RunBase, type Test, type App, type Run, type Entry, type File, type Commit, type TraceChunk, TRACE_RECORD, type Detail, type RunIndex, type Page, PARTS, type Part } from "../../shared/runs";
 
 /** How long a runner's word on the agents it runs holds: past it, a runner not heard from is taken as gone. */
 const RUNNER_TTL_MS = 24 * 60 * 60_000;
@@ -42,6 +42,42 @@ Make it an Alto app that someone can install and use, with nothing else to set u
 Don't sign or publish it: when you end, Bakeoff takes the build, signs it with a key made for this run alone and keeps it with the run, where it can be played. The npm registry is reachable; Alto isn't. Commit your work.`;
 
 type Sql = (query: string, ...bindings: unknown[]) => Record<string, unknown>[];
+
+const entryOf = (e: Record<string, unknown>): Entry => ({
+  kind: String(e.kind) as Entry["kind"],
+  text: String(e.text),
+  at: Number(e.at),
+  ...(e.call != null && { call: String(e.call) }),
+  ...(e.error ? { error: true as const } : {}),
+  ...(e.title != null && { title: String(e.title) }),
+});
+
+const fileOf = (f: Record<string, unknown>): File => ({
+  path: String(f.path),
+  size: Number(f.size),
+  lines: Number(f.lines),
+  ...(f.text != null && { text: String(f.text) }),
+  ...(f.skipped != null && { skipped: String(f.skipped) as File["skipped"] }),
+  ...(f.blob_oid != null && { oid: String(f.blob_oid) }),
+  ...(f.mode != null && { mode: String(f.mode) as File["mode"] }),
+});
+
+/** Leave room for the command envelope. Quotes, controls and non-ASCII can cost several bytes each. */
+const CHARS = 700_000;
+const BYTES = 900_000;
+const encoder = new TextEncoder();
+const bytes = (value: unknown) => encoder.encode(JSON.stringify(value)).length;
+function prefix(text: string, room: number, limit = CHARS): string {
+  let end = Math.min(text.length, limit);
+  while (end) {
+    if (end < text.length && /[\uD800-\uDBFF]/.test(text[end - 1]!)) end--;
+    const piece = text.slice(0, end);
+    const size = bytes(piece);
+    if (size <= room) return piece;
+    end = Math.floor(end * room / size);
+  }
+  return "";
+}
 
 const runOf = (r: Record<string, unknown>): Run => ({
   id: Number(r.id),
@@ -278,8 +314,85 @@ export class Store {
     return r?.claimant == null ? undefined : String(r.claimant);
   }
 
+  index(run: Run): RunIndex {
+    const { id, prompt } = run;
+    return {
+      prompt,
+      samePrompt: this.#sql(`SELECT id FROM runs WHERE prompt = ? AND id < ?`, prompt, id).map((r) => Number(r.id)),
+      log: this.entries(id),
+      files: this.fileIndex(id),
+      trace: this.traceIndex(id),
+      ...this.detail(id, ["commits", "craft"]),
+    };
+  }
+
+  fileIndex(id: number): RunIndex["files"] {
+    return this.#sql(`SELECT path, size, lines, skipped, blob_oid, mode, rowid AS revision FROM files WHERE run = ? ORDER BY path`, id).map((r) => ({
+      ...fileOf(r),
+      ...(r.blob_oid == null && { revision: Number(r.revision) }),
+    }));
+  }
+
+  traceIndex(id: number): RunIndex["trace"] {
+    return this.#sql(`SELECT path, sum(size) AS n, min(seq) AS first FROM trace WHERE run = ? GROUP BY path ORDER BY first`, id)
+      .map((r) => ({ path: String(r.path), length: Number(r.n), start: Number(r.first) }));
+  }
+
+  readLog(id: number, at: number): Page {
+    const entries: Entry[] = [];
+    let left = CHARS;
+    let room = BYTES;
+    for (const row of this.#sql(`SELECT kind, text, at, call, error, title FROM log WHERE run = ? AND seq >= ? ORDER BY seq LIMIT 80`, id, at)) {
+      const entry = entryOf(row);
+      room -= bytes(entry) + 1;
+      left -= entry.text.length + (entry.call?.length ?? 0) + (entry.title?.length ?? 0);
+      if (room < 0 || left < 0) break;
+      entries.push(entry);
+    }
+    return { part: "log", entries, next: at + entries.length };
+  }
+
+  readFiles(id: number, paths: string[], at: number): Page {
+    const files: Extract<Page, { part: "files" }>["files"] = [];
+    let room = BYTES;
+    let left = CHARS;
+    for (const path of paths) {
+      const [row] = this.#sql(`SELECT text, coalesce(blob_oid, rowid) AS version FROM files WHERE run = ? AND path = ?`, id, path);
+      if (row?.text == null) break;
+      const version = row.version as string | number;
+      const rest = String(row.text).slice(at);
+      const text = prefix(rest, room - bytes({ path, version }) - 16, left);
+      if (!text && rest) break;
+      const file = { path, version, text };
+      files.push(file);
+      if (text.length < rest.length) return { part: "files", files, next: at + text.length };
+      room -= bytes(file) + 1;
+      left -= text.length;
+      at = 0;
+      if (room < 10_000 || !left) break;
+    }
+    return { part: "files", files, next: 0 };
+  }
+
+  readTrace(id: number, path: string, at: number): Page {
+    // Find the overlapping rows by their UTF-16 lengths. SQLite substr counts code points instead.
+    const rows = this.#sql(
+      `WITH offsets AS (
+         SELECT seq, size, sum(size) OVER (ORDER BY seq) AS end, min(seq) OVER () AS first
+         FROM trace WHERE run = ? AND path = ?
+       )
+       SELECT t.text, o.first, o.end - o.size AS pos FROM offsets o JOIN trace t ON t.run = ? AND t.seq = o.seq
+       WHERE o.size > 0 AND o.end > ? AND o.end - o.size < ? ORDER BY o.seq`,
+      id, path, id, at, at + CHARS,
+    );
+    const skip = at - Number(rows[0]?.pos ?? 0);
+    const text = prefix(rows.map((r) => String(r.text)).join("").slice(skip), BYTES);
+    return { part: "trace", start: Number(rows[0]?.first ?? -1), text, next: at + text.length };
+  }
+
   /** The run's Detail, or only the parts asked for (get's include, so a big trace isn't read for nothing); `path` keeps one file. */
   detail(id: number): Detail;
+  detail(id: number, parts: ["commits", "craft"]): Pick<Detail, "commits" | "craft">;
   detail(id: number, parts: readonly Part[], path?: string): Partial<Detail>;
   detail(id: number, parts: readonly Part[] = PARTS, path?: string): Partial<Detail> {
     const has = (part: Part) => parts.includes(part);
@@ -287,25 +400,10 @@ export class Store {
     const progress = has("craft") ? this.progress(id) : undefined;
     return {
       ...(has("log") && {
-        log: this.#sql(`SELECT kind, text, at, call, error, title FROM log WHERE run = ? ORDER BY seq`, id).map((e) => ({
-          kind: String(e.kind) as Entry["kind"],
-          text: String(e.text),
-          at: Number(e.at),
-          ...(e.call != null && { call: String(e.call) }),
-          ...(e.error ? { error: true as const } : {}),
-          ...(e.title != null && { title: String(e.title) }),
-        })),
+        log: this.#sql(`SELECT kind, text, at, call, error, title FROM log WHERE run = ? ORDER BY seq`, id).map(entryOf),
       }),
       ...(has("files") && {
-        files: this.#sql(`SELECT path, size, lines, text, skipped, blob_oid, mode FROM files WHERE run = ? AND (? IS NULL OR path = ?) ORDER BY path`, id, path ?? null, path ?? null).map((f) => ({
-          path: String(f.path),
-          size: Number(f.size),
-          lines: Number(f.lines),
-          ...(f.text != null && { text: String(f.text) }),
-          ...(f.skipped != null && { skipped: String(f.skipped) as File["skipped"] }),
-          ...(f.blob_oid != null && { oid: String(f.blob_oid) }),
-          ...(f.mode != null && { mode: String(f.mode) as File["mode"] }),
-        })),
+        files: this.#sql(`SELECT path, size, lines, text, skipped, blob_oid, mode FROM files WHERE run = ? AND (? IS NULL OR path = ?) ORDER BY path`, id, path ?? null, path ?? null).map(fileOf),
       }),
       ...(has("commits") && { commits: r ? (JSON.parse(String(r.commits)) as Commit[]) : [] }),
       ...(has("trace") && { trace: this.trace(id) }),
@@ -339,8 +437,9 @@ export class Store {
 
   /** Appends pieces to the run's trace; `replace` paths lose what they held first. */
   addTrace(id: number, chunks: readonly TraceChunk[], replace: readonly string[] = []): void {
-    if (replace.length) this.#sql(`DELETE FROM trace WHERE run = ? AND path IN (SELECT value FROM json_each(?))`, id, JSON.stringify(replace));
+    // Allocate before deleting even the last row. A restart always has a fresh first seq, across host restarts too.
     let seq = Number(this.#sql(`SELECT coalesce(max(seq) + 1, 0) AS n FROM trace WHERE run = ?`, id)[0]!.n);
+    if (replace.length) this.#sql(`DELETE FROM trace WHERE run = ? AND path IN (SELECT value FROM json_each(?))`, id, JSON.stringify(replace));
     for (const c of chunks) this.#sql(`INSERT INTO trace (run, seq, path, text, size) VALUES (?, ?, ?, ?, ?)`, id, seq++, c.path, c.text, c.text.length);
   }
 

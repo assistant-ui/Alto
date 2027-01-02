@@ -13,8 +13,10 @@ start, that is the whole diff; lockfiles, generated files and long files start c
 repository or another run, its commits, and its output, drawn with `@assistant-ui/trajectory`'s transcript: the agent's
 own trace read as a trajectory, or for a run without one, its log made into one.
 
-- **The file** (`backend/`): the runs live in its SQLite; the page's state is every run's row, and a run's output,
-  files, commits and trace are a keyed Statewire document the page asks for when it opens the run (`open(id)`). Runners
+- **The file** (`backend/`): the runs live in its SQLite; the page's state holds each run's row with the first 300
+  characters of its prompt. `open` follows a keyed Statewire document with the full prompt, commits, craft progress,
+  file metadata, trace paths and lengths, and log count. The page asks for file texts, trace text and log entries
+  over the socket with `read(id, part, from)`, one piece at a time. It resumes from what it has after reconnecting. Runners
   and agents use its MCP tools (`bakeoffMcpTools` lists them): `list`, `get`, `start`, `craft`, `play`, `answer`,
   `cancel` and `remove`, and a runner's `claim`, `log`, `add_files`, `add_trace`, `add_app`, `progress`, `add_image` and `finish`,
   and the owner's `copy`. Only the person whose claim took a run reports on it. Each person has at most 10 runs queued
