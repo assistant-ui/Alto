@@ -17,12 +17,13 @@ export function stretch(a: ArrayLike<string>, b: ArrayLike<string>) {
 }
 
 /**
- * Where a selection in `was` is in `now`, which someone else changed: in its line, wherever that stands now; else outside what changed, with the text around it;
+ * Where a selection in `was` is in `now`, which someone else changed: in its line, wherever that stands now; a caret by whole lines
+ * (byLines), but at the text's end it stays before what is added there; else outside what changed, with the text around it;
  * inside, found again by the text it had and around it (findAgain). Not found once, a caret closes up where the change
  * ends, and a selection is undefined: put anywhere, typing over it would replace the wrong text or none.
  */
 export function kept(was: string, now: string, start: number, end: number): [number, number] | undefined {
-  const inLine = sameLine(was, now, start, end);
+  const inLine = sameLine(was, now, start, end) ?? (start === end && end < was.length ? byLines(was, now, start) : undefined);
   if (inLine !== undefined) return [inLine, inLine + end - start];
   const changed = stretch(was, now);
   // Text put in right at a selection's start (or after a start it shares: "- Limes" before a selected "- Beans") goes
@@ -62,6 +63,26 @@ function sameLine(was: string, now: string, from: number, to: number): number | 
   if (!line.trim() || to > start + line.length - 2) return undefined;
   const at = once(`\n${now}\n`, line);
   return at >= 0 && once(`\n${was}\n`, line) >= 0 ? at + from - start : undefined;
+}
+
+/**
+ * Where a caret in `was` is in `now` by whole lines: in its line, or where that was taken out, at the start of the line there now.
+ * By letters "- beta\n" taken out before "- gamma" is "beta\n- " as well, and the caret would go in among that line's words.
+ * Undefined where its line changed, or may stand in another place.
+ */
+function byLines(was: string, now: string, at: number): number | undefined {
+  // Up to the last line that changed: of lines alike, those after it are the same ones.
+  const end = `${was}\n`.indexOf("\n", stretch(was, now).to) + 1;
+  const hunks = lineHunks(`${was}\n`.slice(0, end), `${now}\n`.slice(0, end + now.length - was.length));
+  const h = hunks.findLast((h) => h.from <= at);
+  if (!h) return at;
+  const by = h.toB - h.to;
+  if (at >= h.to) return at + by;
+  if (h.fromB < h.toB) return undefined;
+  // Which of two lines alike was taken out can't be told: not the caret's.
+  const line = `\n${was}`.lastIndexOf("\n", at);
+  if (`\n${was}\n`.slice(line, h.to + 1) === `\n${now}\n`.slice(line + by, h.toB + 1)) return at + by;
+  return hunks.every((h) => h.from < h.to) ? Math.min(h.toB, now.length) : undefined;
 }
 
 /** `typed`'s change of `base` (`d`), where it is within one line, put in that line of `now` (sameLine), at `at`. */
