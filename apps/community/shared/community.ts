@@ -193,10 +193,10 @@ function linkEnd(text: string, start: number) {
   return -1;
 }
 
-/** Read up to the next ] once, even for a run of opening brackets. */
+/** Skip code both outside and inside a label. Read up to the next ] once, even for a run of opening brackets. */
 function labels(text: string) {
   let out = "", from = 0;
-  const link = /!?\[([^\]]*)(\]\()?/g;
+  const link = /`[^`]+`|!?\[((?:`[^`]+`|[^\]])*)(\]\()?/g;
   for (let m; (m = link.exec(text)); ) {
     if (!m[2]) continue;
     const end = linkEnd(text, link.lastIndex);
