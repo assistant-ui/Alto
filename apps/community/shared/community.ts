@@ -193,10 +193,10 @@ function linkEnd(text: string, start: number) {
   return -1;
 }
 
-/** Skip code both outside and inside a label. Read up to the next ] once, even for a run of opening brackets. */
+/** Read up to the next ] once, even for a run of opening brackets. */
 function labels(text: string) {
   let out = "", from = 0;
-  const link = /`[^`]+`|!?\[((?:`[^`]+`|[^\]])*)(\]\()?/g;
+  const link = /!?\[([^\]]*)(\]\()?/g;
   for (let m; (m = link.exec(text)); ) {
     if (!m[2]) continue;
     const end = linkEnd(text, link.lastIndex);
@@ -207,11 +207,11 @@ function labels(text: string) {
   return out + text.slice(from);
 }
 
-/** Strong and struck through, then italic. Each pass skips openings inside code. */
+/** Strong and struck through, then italic. */
 const MARKS = [
-  /`[^`]+`|(?:\*\*|~~)(?=[^\s*~])/g,
-  /`[^`]+`|\*(?=[^\s*])/g,
-  /`[^`]+`|(?<![\p{L}\p{N}_])__?(?=\S)/gu,
+  /(?:\*\*|~~)(?=[^\s*~])/g,
+  /\*(?=[^\s*])/g,
+  /(?<![\p{L}\p{N}_])__?(?=\S)/gu,
 ];
 const ENDS: Record<string, RegExp> = {
   "**": /(?<=\S)\*\*/g,
@@ -227,7 +227,6 @@ function unmark(text: string, open: RegExp) {
   const missing = new Set<string>();
   open.lastIndex = 0;
   for (let m; (m = open.exec(text)); ) {
-    if (m[0][0] === "`") continue;
     // A double underscore can also open single emphasis.
     for (let mark = m[0]; mark; mark = mark === "__" ? "_" : "") {
       if (missing.has(mark)) continue;
@@ -249,9 +248,15 @@ function unmark(text: string, open: RegExp) {
 
 /** A message's words without their Markdown, on one line. A character that marks nothing there stays: user_id, C#, 2 * 3. */
 export const plain = (text: string) => {
-  const words = labels(text).replace(/^ {0,3}(?:#{1,6} |> ?|[*] )+/gm, "");
+  // Set aside code and escaped punctuation before reading links and marks. A lone backtick still drops out.
+  const literals: string[] = [];
+  const source = text.replace(/`([^`]+)`|\\([!-/:-@[-`{-~])|`/g, (_, code, escaped) => {
+    const n = literals.push(code ?? escaped ?? "");
+    return `\`${n}\``;
+  });
+  const words = labels(source).replace(/^ {0,3}(?:#{1,6} |> ?|[*] )+/gm, "");
   const bare = MARKS.reduce(unmark, words);
-  return bare.replace(/`+/g, "").replace(/\s+/g, " ").trim();
+  return bare.replace(/`(\d+)`/g, (_, n) => literals[n - 1]).replace(/\s+/g, " ").trim();
 };
 
 /** Strip Markdown before cutting the quote so even a closing mark at the end counts. */
