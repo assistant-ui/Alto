@@ -98,9 +98,9 @@ export function groupOps(given: Doc, ids: readonly string[]): { ops: Op[]; group
 }
 
 /**
- * Moves each group's children to the group's place and removes the group. Each group is worked out on the document as
- * the groups before it left it, so neighbour groups get distinct keys and a group inside another ends up where the
- * outer one's children go.
+ * Moves each group's children to the group's place and removes the group. What the group did to them they keep: hidden,
+ * locked, its opacity. Each group is worked out on the document as the groups before it left it, so neighbour groups get
+ * distinct keys and a group inside another ends up where the outer one's children go.
  */
 export function ungroupOps(doc: Doc, ids: readonly string[]): { ops: Op[]; childIds: string[] } {
   const ops: Op[] = [];
@@ -118,7 +118,14 @@ export function ungroupOps(doc: Doc, ids: readonly string[]): { ops: Op[]; child
     const step: Op[] = children.map((child, i) => ({
       type: "set",
       id: child.id,
-      props: { parentId: group.parentId, index: keys[i] as string, ...placementIn(current, child, group.parentId) },
+      props: {
+        parentId: group.parentId,
+        index: keys[i] as string,
+        ...placementIn(current, child, group.parentId),
+        ...(!group.visible && { visible: false }),
+        ...(group.locked && { locked: true }),
+        ...(group.opacity < 1 && { opacity: child.opacity * group.opacity }),
+      },
     }));
     step.push(deleteOf(group));
     current = apply(current, step).doc;
