@@ -44,7 +44,8 @@
       "alto",
       "backend",
       "default",
-      "explain"
+      "explain",
+      "unstable_AgentMessage"
     ],
     "./next": [
       "AltoNextOptions",

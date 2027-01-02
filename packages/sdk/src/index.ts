@@ -45,7 +45,7 @@ import { current, upgradeListeners, ready, type UpdateCheck } from "./page/versi
 import { liveText, shareFile } from "./page/live-text.ts";
 import { type Capability, type PermissionState, hostsLine, assistantLine, capError, transcribe } from "./page/capabilities.ts";
 import { type Connection, connectionFetch, githubFetch, githubPermission } from "./page/connections.ts";
-import { type AgentSession, opened, pageFile, agentWatchers, watchedAgents, startWatchingAgents, stopWatchingAgents, type DraftLog } from "./page/agents.ts";
+import { type AgentSession, watchConversation, opened, pageFile, agentWatchers, watchedAgents, startWatchingAgents, stopWatchingAgents, type DraftLog } from "./page/agents.ts";
 import { directBackend, lastCall, tokenAhead, dbatToken, shellIsHome } from "./page/backend-direct.ts";
 import { backendPath, bodyBytes, ownAnswer, ownCall, signInFirst, portCall, tellSeen } from "./page/backend.ts";
 import { type LiveWorkerEntry, liveWorkerJson, LiveWorker, share, onAccess } from "./page/live-workers.ts";
@@ -70,7 +70,7 @@ export { type Selection, type EmbeddedSelection, type AssistantContext } from ".
 export { type LiveTextStatus, LiveText } from "./page/live-text.ts";
 export { type Capability, type PermissionState, type StreamPart, aiCall, type VoiceEvent } from "./page/capabilities.ts";
 export { type ConnectionInit, type Connection, type GithubPermission } from "./page/connections.ts";
-export { type AgentSession } from "./page/agents.ts";
+export { type AgentSession, type AgentMessage as unstable_AgentMessage } from "./page/agents.ts";
 export { explain } from "./page/sheets.ts";
 export { type LiveWorkerRole, type LiveWorkerEntry, type LiveWorkerInfo, type LiveWorkerProfile, LiveWorker, type AccessChange } from "./page/live-workers.ts";
 
@@ -288,7 +288,8 @@ const agents = {
    * its own choice when left out. The person may change or clear all three there, and a host whose app is from
    * before Dec 24, 2026 takes neither. Resolves to the session, or null when they
    * cancel. Rejects with CloudError "unsupported" for a provider no host runs yet (Claude Code and Codex today).
-   * The app's agent hears it through the file's own MCP events, and answers through its tools (alto.mcp).
+   * The app's agent hears it through the file's own MCP events, and answers through its tools (alto.mcp). This file can
+   * also read the conversation of a session with `conversation` and stop its turn (watchConversation, interrupt).
    */
   async start(opts: { name?: string; brief?: string; provider?: "claude" | "codex" | "antigravity"; model?: string; effort?: string } = {}): Promise<AgentSession | null> {
     return (await ask("alto:agents-start", { ...pageFile(), ...(opts.name !== undefined ? { name: opts.name } : {}), ...(opts.brief !== undefined ? { brief: opts.brief } : {}), ...(opts.provider !== undefined ? { provider: opts.provider } : {}), ...(opts.model !== undefined ? { model: opts.model } : {}), ...(opts.effort !== undefined ? { effort: opts.effort } : {}) }, PERSON_MS)).session;
@@ -318,6 +319,11 @@ const agents = {
    */
   async list(): Promise<AgentSession[]> {
     return (await ask("alto:agents-list", pageFile(), PERSON_MS)).sessions;
+  },
+  watchConversation,
+  /** Highly experimental: it may change or go without notice. Stops that agent's turn. The session stays open. */
+  async interrupt(id: string): Promise<void> {
+    await ask("alto:agents-conversation", { op: "interrupt", session: id }, PERSON_MS);
   },
   /**
    * Closes this file in that session, and the files the person opened there with it: its agent no longer reads or hears
@@ -849,7 +855,7 @@ export const alto = {
   github,
   /** For the person's assistant, for now: apps it makes for them (the "drafts" entry of alto.apis): create, read, write, open, logs. */
   drafts,
-  /** The person's agent sessions for this file (the "agents" entry of alto.apis): start, attach, list, detach, end, watch, show. */
+  /** The person's agent sessions for this file (the "agents" entry of alto.apis). */
   agents,
   /** @experimental These may change or go at any time, without notice. */
   experimental: {

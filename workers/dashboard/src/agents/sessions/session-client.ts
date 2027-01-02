@@ -3,7 +3,7 @@
 // to each. And their Agentbase hosts (workers/cloud/agents/sessions/agentbase.ts): machines that run an agent for a session, whose
 // log comes back here (readTrace).
 import type { BesideFile, ToolAccess } from "../../../../cloud/agents/sessions/protocol";
-import type { SessionPair } from "../../../../cloud/agents/sessions/session-core";
+import type { SessionPair, SessionStarter } from "../../../../cloud/agents/sessions/session-core";
 import { brokeOff, readRefusal } from "../../platform/cloud/refusal";
 import { CLOUD, SIGN_IN_ENDED, parseLiveWorkerId } from "../../../../../packages/protocol/src/live-workers";
 import { limited, type Asked } from "../../platform/cloud/answer-limit";
@@ -96,7 +96,7 @@ export interface AgentSessionView {
   /** How many calls the session's log keeps. */
   logCount: number;
   /** The file an app started it from (alto.agents.start, src/agents/sessions/agent-start.ts): its app and LiveWorker. */
-  startedBy?: { app: string; lw: string };
+  startedBy?: SessionStarter;
   /** The session on another server that goes with this one, as this one says: it counts when that one says the same (session-pair.ts). */
   pair?: SessionPair;
   /** When the person pinned it to the top bar (agents/sessions/pinned-agents.tsx, in this order); absent: not pinned. */
@@ -111,6 +111,9 @@ export interface AgentSessionView {
 
 /** Why a session ended, in words, when nobody ended it. */
 export const endedWhy = (why: EndedWhy | undefined) => (why === "restarted" ? "the host restarted" : undefined);
+
+/** The file whose app may read the session's conversation, while it is open there. */
+export const readerOf = ({ startedBy: by, files, ended }: Pick<AgentSessionView, "startedBy" | "files" | "ended">): SessionFile | undefined => (by?.conversation && ended === undefined ? files.find((f) => !f.kind && f.app === by.app && f.lw === by.lw) : undefined);
 
 /** One relayed call, in the session's log. */
 export interface SessionCall {
@@ -422,7 +425,7 @@ export const WHERE_TO_ADD = "In Alto's app on that host, open Agents from Settin
  * One whose list says that this browser's starts are `confirmed` has the person confirm it here, unless it is to ask
  * there (`asksThere`). `known`: the host as the page has it, since Safari asks for Face ID only right after the press.
  */
-export async function startOnHost({ host, name, open, known, asksThere, provider = "claude", ...asked }: { host: string; name?: string; open?: { app: string; lw: string; name?: string; role: "editor" }; known?: AgentbaseHostView; asksThere?: boolean } & Partial<HostStart>): Promise<AgentSessionView> {
+export async function startOnHost({ host, name, open, known, asksThere, provider = "claude", ...asked }: { host: string; name?: string; open?: SessionStarter & { name?: string; role: "editor" }; known?: AgentbaseHostView; asksThere?: boolean } & Partial<HostStart>): Promise<AgentSessionView> {
   const start = startAsSent({ provider, ...asked });
   const h = known ?? (await listHosts()).find((x) => x.id === host);
   let signed = {};
@@ -493,8 +496,12 @@ export const yesLetsWrite = (hello: AgentbaseHostView["hello"], id: string): boo
 /** The session no longer hears that event of an open file (<alias>.<event>). */
 export const unsubscribe = async (where: Where, id: string, event: string, as?: string) =>
   (await call<{ session: AgentSessionView }>(where, `/${id}/subscriptions/${encodeURIComponent(event)}`, { as, method: "DELETE" })).session;
-/** The session's agent log after `after` (a row's seq); `more` when there is more to read now. */
-export const readTrace = (id: string, after: number) => call<{ rows: TraceRow[]; more: boolean }>(undefined, `/${id}/trace?after=${after}`, { asked: "log" });
+/**
+ * The session's agent log after `after` (a row's seq); `more` when there is more to read now. `file`: as the file that
+ * started the session may read it, opened by the person `as`: the cloud refuses any other.
+ */
+export const readTrace = (id: string, after: number, file?: { app: string; lw: string; as: string }) =>
+  call<{ rows: TraceRow[]; more: boolean }>(undefined, `/${id}/trace?${new URLSearchParams({ after: String(after), ...file })}`, { asked: "log" });
 
 /** An alias from a file's name, as the cloud makes one (workers/cloud/agents/sessions/protocol.ts aliasFrom). */
 export function aliasFrom(name: string): string {

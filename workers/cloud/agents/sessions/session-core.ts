@@ -245,6 +245,13 @@ export interface SessionPair {
   as?: string;
 }
 
+/** The file that started the session. Only starts confirmed with conversation access include it. */
+export interface SessionStarter {
+  app: string;
+  lw: string;
+  conversation?: true;
+}
+
 interface Meta {
   id: string;
   owner: string;
@@ -272,7 +279,7 @@ interface Meta {
    * The file an app started the session from (alto.agents.start: POST /agents with `open`): its app, as the session
    * opened it, and LiveWorker. Only that app's page, on that file, may end it (alto.agents.end).
    */
-  startedBy?: { app: string; lw: string };
+  startedBy?: SessionStarter;
   /**
    * The session on another of the person's servers that goes with this one. Neither server does anything with it: the
    * person's Alto alone sets it, shows both as one list, and closes and ends on both. It counts there only while both
@@ -477,7 +484,7 @@ export class SessionCore {
    * A new session: its owner, name and URL. Once. `agentsOpen` false: agents open no files until the person turns it on.
    * `startedBy`: the file an app started it from.
    */
-  create(input: { id: string; owner: string; name: string; origin: string; url: string; agentsOpen?: boolean; startedBy?: { app: string; lw: string } }): boolean {
+  create(input: { id: string; owner: string; name: string; origin: string; url: string; agentsOpen?: boolean; startedBy?: SessionStarter }): boolean {
     if (this.#meta()) return false;
     this.#tables();
     this.#kv.put("meta", { id: input.id, owner: input.owner, name: input.name, at: Date.now(), url: input.url, origin: input.origin, agentsOpen: input.agentsOpen !== false && !!this.#place.files, ...(input.startedBy ? { startedBy: input.startedBy } : {}) } satisfies Meta);

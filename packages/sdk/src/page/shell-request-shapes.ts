@@ -72,6 +72,13 @@ export type ShellRequestShapes = ForEveryName<{
   "alto:dbat-connect": { data: Target; reply: { connected: boolean; offline?: true } };
   "alto:agents-start": { data: PageFile & { name?: string; brief?: string; provider?: string; model?: string; effort?: string }; reply: { session: AgentSession | null } };
   "alto:agents-can-start": { data: PageFile; reply: { can?: boolean } };
+  "alto:agents-conversation": {
+    ops: {
+      watch: { data: { session: string; watch: string }; reply: Record<string, never> };
+      unwatch: { data: { watch: string }; reply: Record<string, never> };
+      interrupt: { data: { session: string }; reply: Record<string, never> };
+    };
+  };
   "alto:agents-list": { data: PageFile; reply: { sessions: AgentSession[] } };
   "alto:agents-end": { data: PageFile & { session: string }; reply: Record<string, never> };
   "alto:agents-attach": { data: PageFile & { session?: string }; reply: { session: AgentSession | null } };

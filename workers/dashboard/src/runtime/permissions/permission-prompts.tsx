@@ -149,7 +149,7 @@ function AgentStartDialog({ prompt }: { prompt: AgentStartPrompt }) {
       description={<p>{prompt.publisher}</p>}
     >
       <p className={noticeLine}>
-        {PROVIDER_NAMES[provider] ?? provider} starts on the host you pick, in a session named <QuotedName max={80}>{prompt.name}</QuotedName> with {prompt.appName}’s file open. {prompt.appName} sees only that session and when the agent ends a turn, never your files or what the agent does on that host.
+        {PROVIDER_NAMES[provider] ?? provider} starts on the host you pick, in a session named <QuotedName max={80}>{prompt.name}</QuotedName> with {prompt.appName}’s file open. From then on {prompt.appName} can read the whole conversation, tool results included, and stop the agent, without asking you again. The agent can read files and run commands on that host, and what it finds can show up there.
       </p>
       {prompt.brief && (
         <>
@@ -284,6 +284,7 @@ function AgentAttachDialog({ prompt }: { prompt: AgentAttachPrompt }) {
     );
   };
   const none = !prompt.sessions.length;
+  const reader = prompt.sessions.find((s) => s.id === picked)?.reader;
   return (
     <Dialog
       busy={held}
@@ -298,6 +299,11 @@ function AgentAttachDialog({ prompt }: { prompt: AgentAttachPrompt }) {
           ? "You have no live agent sessions. Start one in Settings, under Agents, then try again."
           : `${prompt.appName}’s file opens in the session you pick, and its agent hears ${prompt.appName} too. ${prompt.appName} sees only that session, never your other ones.`}
       </p>
+      {reader && (
+        <p className={noticeLine}>
+          The app of <QuotedName max={80}>{reader}</QuotedName> can read this agent’s conversation, also what it reads in {prompt.appName}’s file.
+        </p>
+      )}
       <form
         className="agent-attach mt-4 flex flex-col gap-3 [&_label]:flex [&_label]:items-center [&_label]:gap-2"
         onSubmit={(e) => {

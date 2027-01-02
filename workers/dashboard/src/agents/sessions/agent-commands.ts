@@ -183,13 +183,15 @@ const passGaps = async (at: string, session: string, host: string) => {
 };
 
 /** Signs a command and sends it. It is kept first: one that couldn't be sent goes again with the next look. */
-export const sendCommand = async (session: string, host: string, own: Own): Promise<Sent> => {
+export const sendCommand = async (session: string, host: string, own: Own, beforeSign?: () => Promise<void>): Promise<Sent> => {
   // before it gets a number: the words stay with the person
   if (own.event === "message" && own.text.length > MESSAGE_MAX)
     throw new Error(`This message is too long: ${own.text.length.toLocaleString()} characters, and an agent takes ${MESSAGE_MAX.toLocaleString()} at most. Shorten it, or send it in parts.`);
   return locked(session, async (at) => {
     await passGaps(at, session, host);
     const chain = await read(at);
+    // A file may have lost access while this browser waited for another tab.
+    if (beforeSign) await beforeSign();
     const sent = await make(at, session, host, own, chain, chain.n + 1, chain.last);
     const now = await post(session, sent);
     if (now !== sent) await noted(at, [now]);

@@ -124,6 +124,7 @@ An app needs the appropriate declaration and access to the file. Use [`alto.agen
 | `alto:agents-start`, `alto:agents-list` | Request a new session or list sessions for the file |
 | `alto:agents-can-start` | Experimental: ask whether the person has a host for agents or may connect one, yes or no |
 | `alto:agents-attach`, `alto:agents-detach` | Add the file to a session or remove it |
+| `alto:agents-conversation`, `alto:agent-conversation` | Highly experimental. The starting file can watch or unwatch a conversation, receive snapshots or interrupt the turn. |
 | `alto:agents-show`, `alto:agents-end` | Show a session or ask to end it |
 | `alto:agents-watch`, `alto:agents`, `alto:agents-unwatch` | Subscribe, receive updated session lists and stop listening |
 | `alto:drafts-create`, `alto:drafts-read` | Make an app draft or read files of one the app can access |

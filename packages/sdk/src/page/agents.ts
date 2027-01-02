@@ -1,8 +1,8 @@
+import { CloudError } from "./cloud-error.ts";
 import { fromShell, PERSON_MS, ask } from "./shell-ask.ts";
 
 // Agent sessions for the file this frame runs (alto.agents, the "agents" entry of alto.apis): the person's sessions on
-// their hosts, as the shell answers for them. The app sees only sessions with its file open, never a host's
-// id, a folder, a token or what the agent did; Alto's own sheet picks the host, the agent and the folder.
+// their hosts, as the shell answers for them. Alto's own sheet picks the host, the agent and the folder.
 
 /** One of the person's agent sessions that has this frame's file open. */
 export interface AgentSession {
@@ -20,6 +20,8 @@ export interface AgentSession {
   state: "starting" | "working" | "idle" | "offline" | "ended" | "error";
   /** This app started it, from this file: the only kind it may end. */
   startedHere: boolean;
+  /** Highly experimental: it may change or go without notice. This file may read its conversation and stop its turn: the app started it here, and the person agreed. */
+  conversation?: true;
   /**
    * Experimental: it may change or go without notice. Why its agent doesn't answer now, where its host says: "limit",
    * its usage limit is used up until `until`; "asks", its start waits for the person's yes on its host; "stopped", it was
@@ -28,6 +30,49 @@ export interface AgentSession {
   why?: "limit" | "asks" | "stopped";
   /** Experimental. With "limit": when the limit ends, ISO 8601. */
   until?: string;
+}
+
+/** Highly experimental: it may change or go without notice. One message of a session's conversation, oldest first. */
+export interface AgentMessage {
+  role: "user" | "assistant";
+  text: string;
+  /** What the agent called, with the text of the answer. It can hold private data from the person's other files and their host. */
+  tools?: { name: string; arguments?: Record<string, unknown>; output?: string; failed?: true }[];
+}
+
+/**
+ * Highly experimental: it may change or go without notice. The conversation of a session with `conversation`: fn gets all
+ * of it, empty before the first message, and again each time it grows, while Alto is visible. Returns the unsubscribe.
+ * onError ends the watch: this file can't read it any more ("no-session": it ended, or the file is no longer open in it or
+ * is in Trash; "denied": the person took the permission back). A lost connection is no error: it goes on by itself.
+ * After a reload, find the session in list() and watch again.
+ */
+export function watchConversation(id: string, fn: (messages: AgentMessage[]) => void, onError: (error: CloudError) => void): () => void {
+  const watch = crypto.randomUUID();
+  let stopped = false;
+  const stop = () => {
+    stopped = true;
+    removeEventListener("message", hear);
+  };
+  const fail = (error: CloudError) => {
+    if (stopped) return;
+    stop();
+    onError(error);
+  };
+  const hear = (e: MessageEvent) => {
+    const d = e.data;
+    if (!fromShell(e) || d?.type !== "alto:agent-conversation" || d.watch !== watch) return;
+    if (d.error) fail(new CloudError(d.error, d.message));
+    else fn(d.messages);
+  };
+  addEventListener("message", hear);
+  const ready = ask("alto:agents-conversation", { op: "watch", session: id, watch }, PERSON_MS);
+  void ready.catch(fail);
+  return () => {
+    if (stopped) return;
+    stop();
+    void ready.then(() => ask("alto:agents-conversation", { op: "unwatch", watch })).catch(() => {});
+  };
 }
 
 /** The LiveWorkers this page opened (liveWorkers.open): alto.agents names the one, in a frame that runs no file. */

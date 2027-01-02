@@ -152,6 +152,7 @@ export { BUILD_CHANGED, SCREEN_ONLY, screenRefusal, screenRoute } from "../proto
 // Kit 94: a session hears only the events it is subscribed to; one from before is subscribed to all of its files'.
 // Kit 98: a caller that only reads, or uses no connection, is held to it (SessionCaller.only).
 // Kit 99: a file asked its events again, for an agent that lists or subscribes, is told that it is open already.
+// Kit 105: startedBy can record that the start sheet granted the file conversation access.
 export * from "../../workers/cloud/for-hosts/sessions";
 // Kit 95: a file's own tool calls, for a host agents call directly: how long one may run, and its answer kept alive.
 // Kit 97: textUpTo and toolCallOf. Look there before writing a helper in altod for what the cloud does too.
@@ -170,7 +171,7 @@ export const APP_SANDBOXES = ["https://{key}.apps.auiusercontent.com"] as const;
  * Bumped when the kit's API or wire changes; a host may check it. "Kit N:" in a comment is the version whose code brought
  * what it describes (git log -S on that code), not the one that first wrote it down.
  */
-export const KIT_VERSION = 104;
+export const KIT_VERSION = 105;
 
 /**
  * The cloud's deploy checks, plus one of a host's own: it refuses an app whose backend may reach any public host

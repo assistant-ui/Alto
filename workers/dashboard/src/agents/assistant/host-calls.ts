@@ -204,10 +204,11 @@ async function answered(session: string, host: string, sent: Sent, over: AbortSi
   }
 }
 
-/** Signs `what` for the agent of conversation `thread`, and waits until the computer has it. `went`: Alto has it, so the next may go. */
-async function command(host: string, thread: unknown, what: Extract<Own, { event: "message" | "interrupt" }>, over: AbortSignal, went: () => void): Promise<void> {
+/** The assistant names a thread. A starting file is bound to one session even if a thread is reused. */
+export async function command(host: string, target: { thread: unknown } | { session: string; beforeSign: () => Promise<void> }, what: Extract<Own, { event: "message" | "interrupt" }>, over: AbortSignal, went?: () => void): Promise<void> {
   const { kid, key } = await deviceCode();
-  const sessionOf = (h: AgentbaseHostView): HostSessionView | undefined => h.sessions.find((x) => typeof thread === "string" && x.conversation === thread && x.state !== "ended" && x.state !== "error");
+  const sessionOf = (h: AgentbaseHostView): HostSessionView | undefined => h.sessions.find((x) =>
+    ("session" in target ? x.id === target.session : typeof target.thread === "string" && x.conversation === target.thread) && x.state !== "ended" && x.state !== "error");
   const mayWrite = (h: AgentbaseHostView, s: HostSessionView) => !!h.hello?.devices?.includes(kid) || s.writer === key;
   // As this page knows it, with no request, where it can be; else as it is now, so that every no is of now.
   const fits = (h: AgentbaseHostView) => {
@@ -219,8 +220,8 @@ async function command(host: string, thread: unknown, what: Extract<Own, { event
   if (!s) throw new CallError("ended", "This conversation has ended.");
   if (!mayWrite(h, s)) throw NOT_PAIRED(h);
   if (over.aborted) throw NO_ACCESS();
-  const sent = await sendCommand(s.id, host, s.ofConversations ? { ...what, conversation: s.conversation } : what);
-  went();
+  const sent = await sendCommand(s.id, host, s.ofConversations ? { ...what, conversation: s.conversation } : what, "session" in target ? target.beforeSign : undefined);
+  went?.();
   const now = await answered(s.id, host, sent, over);
   if (now.answer?.state !== "refused") return;
   const { code, text } = now.answer.why;
@@ -250,8 +251,8 @@ export async function onHost(app: InstalledApp, host: string, call: Call, over: 
     if (call.do === "start") return await start(app, host, call.how ?? {}, over, may);
     if (call.do === "resume") return await resume(app, host, call, over, may);
     if (call.do === "hide") return await hide(host, call.thread, over), {};
-    if (call.do === "send") await command(host, call.thread, { event: "message", ...wordsOf(call.message) }, over, went);
-    else await command(host, call.thread, { event: "interrupt" }, over, went);
+    if (call.do === "send") await command(host, { thread: call.thread }, { event: "message", ...wordsOf(call.message) }, over, went);
+    else await command(host, { thread: call.thread }, { event: "interrupt" }, over, went);
     return {};
   } catch (e) {
     throw e instanceof SessionError ? new CallError(e.code === "device-not-trusted" ? "not-paired" : e.code, e.message) : e;

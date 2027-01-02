@@ -1,7 +1,8 @@
 // alto.agents, as the shell answers it for an app's frame (runtime/sandbox/messages/sdk-handler.ts cloudRequest, the "agents" entry of alto.apis):
 // the person's agent sessions that have the frame's file open, and new ones started from it. The app never sees a
-// host's id, a folder, a token or what the agent did: only each session's id, where it runs, how it is doing, and its name
-// if this file started it (any other is named by its agent and start day: asApp).
+// host's id, a folder or a token: only each session's id, where it runs, how it is doing, and its name if this file
+// started it (any other is named by its agent and start day: asApp).
+//   watchConversation, interrupt   the file that started the session alone, as allowed at start (agent-conversation.ts).
 //
 //   start   Alto's own sheet (PermissionPrompts' AgentStartDialog): the person picks the agent (the app's `provider`
 //           first, Claude Code when none), one of their online hosts, a folder there, and the model and effort (the app's
@@ -32,8 +33,9 @@
 // in this app's store (workers/cloud/agents/sessions/open-file.ts fileToOpen).
 import { movedFromOf, type InstalledApp } from "../../apps/records/model";
 import { authorLine } from "../../apps/catalog/publisher";
+import { loadAccount } from "../../account/session";
 import { CloudError } from "../../platform/cloud/request";
-import { attachInSession, attachPicked, endSession, listHosts, listSessions, onSessionsChanged, readHosts, SessionError, startOnHost, type AgentbaseHostView, type SessionBrief, type HostSessionView } from "./session-client";
+import { attachInSession, attachPicked, endSession, listHosts, listSessions, onSessionsChanged, readerOf, readHosts, SessionError, startOnHost, type AgentbaseHostView, type SessionBrief, type HostSessionView } from "./session-client";
 import { findLiveWorkerLiveFile } from "../../files/livefile/records";
 import { liveFileTitle } from "../../files/livefile/names";
 import { promptQueue } from "../../runtime/permissions/prompt-queue";
@@ -51,6 +53,7 @@ export interface AppAgentSession {
   provider: string;
   state: "starting" | "working" | "idle" | "offline" | "ended" | "error";
   startedHere: boolean;
+  conversation?: true;
   /** Experimental. Why its agent doesn't answer now, where its host says: one of these words, never the host's own text. */
   why?: "limit" | "asks" | "stopped";
   /** Experimental. With "limit": when its agent's usage limit ends, ISO 8601. */
@@ -99,7 +102,7 @@ export const answerAgentStartPrompt = prompts.answer;
 export interface AgentAttachPrompt extends Asker {
   id: number;
   /** The person's live sessions, as they see them (never shown to the app), newest first. */
-  sessions: AppAgentSession[];
+  sessions: (AppAgentSession & { /** The name of the file whose app reads its conversation (readerOf). */ reader?: string })[];
   /** The one the app named, picked first. */
   picked?: string;
   /** Opens the file in the session picked; throws what went wrong, which the picker shows. */
@@ -163,6 +166,8 @@ export function seen(s: SessionBrief, hosts: AgentbaseHostView[], file: AgentsFi
 export interface AgentsFile {
   lw: string;
   app?: string[];
+  /** The account the frame opened the file under, when known. */
+  of?: string;
 }
 
 /**
@@ -188,7 +193,7 @@ export const isFile = (f: SessionBrief["files"][number], file: AgentsFile) => !f
 async function asApp(view: SessionBrief, s: AppAgentSession, file: AgentsFile): Promise<AppAgentSession> {
   const f = view.files.find((x) => isFile(x, file));
   const name = s.startedHere ? s.name : sessionLabel(view.at, s.provider, Intl.DateTimeFormat().resolvedOptions().timeZone);
-  return { ...s, name, id: f?.own ? await sessionIdIn(f.app, view.id) : s.id };
+  return { ...s, name, id: f?.own ? await sessionIdIn(f.app, view.id) : s.id, ...(s.startedHere && view.startedBy?.conversation && { conversation: true as const }) };
 }
 
 /**
@@ -232,7 +237,7 @@ async function attach(app: InstalledApp, file: AgentsFile, id: string | undefine
   await gate.seen();
   gate.count();
   const [{ sessions }, hosts] = await Promise.all([listSessions(), listHosts()]);
-  const all = sessions.map((s) => seen(s, hosts, file));
+  const all = sessions.map((s) => ({ ...seen(s, hosts, file), reader: readerOf(s)?.name }));
   // The session the app names may have closed the file since: by the id any of its DIDs knew it by.
   const known = id === undefined ? [] : await Promise.all(sessions.map(async (s) => ((await idsOf(app, s.id)).includes(id) ? s.id : undefined)));
   const picked = known.find((s) => s !== undefined);
@@ -246,7 +251,7 @@ async function attach(app: InstalledApp, file: AgentsFile, id: string | undefine
 async function askToStart(app: InstalledApp, file: AgentsFile, name: string, brief: string | undefined, wants: Pick<AgentStartPrompt, "provider" | "model" | "effort">): Promise<AppAgentSession | null> {
   const start: AgentStartPrompt["start"] = async ({ host: known, folder, ...agent }) => {
     const host = known.id;
-    const made = await startOnHost({ host, known, ...agent, prompt: brief ?? "", name, ...(folder ? { folder } : {}), open: await asOpened(app, file) });
+    const made = await startOnHost({ host, known, ...agent, prompt: brief ?? "", name, ...(folder ? { folder } : {}), open: { ...(await asOpened(app, file)), conversation: true } });
     keepPick({ host, ...(folder ? { folder } : {}) });
     // Its host and state as the person's hosts say them now: just asked to start, it is starting.
     return asApp(made, seen(made, await listHosts().catch(() => []), file), file);
@@ -288,6 +293,9 @@ export function watchAgents(file: AgentsFile, first: AppAgentSession[], tell: (s
 
 /** What a frame's alto.agents.watch starts and stops (messages/watches.ts): it posts to that frame alone. */
 export interface AgentsWatch {
+  signal: AbortSignal;
+  conversations: Map<string, () => void>;
+  post(message: Record<string, unknown>): void;
   watch(file: AgentsFile, first: AppAgentSession[]): void;
   unwatch(): void;
 }
@@ -298,6 +306,22 @@ const asCloudError = (e: unknown) => (e instanceof SessionError ? new CloudError
 /** One alto.agents call from the frame of `app` on `file` (a LiveWorker in the Alto cloud), granted "agents". */
 export async function agentsCall(app: InstalledApp, file: AgentsFile, msg: Record<string, unknown>, frame: AgentsWatch | undefined, gate: SheetGate): Promise<Record<string, unknown>> {
   try {
+    if (msg.type === "alto:agents-conversation") {
+      if (!frame) throw new CloudError("unavailable", "This frame can't use agent conversations.");
+      if (msg.op === "unwatch" && typeof msg.watch === "string") {
+        frame.conversations.get(msg.watch)?.();
+        return {};
+      }
+      const account = await loadAccount();
+      if (account.status !== "signed-in") throw new CloudError("signed-out", "Sign in to Alto first.");
+      if (file.of && file.of !== account.user.id) throw new CloudError("other-user", "This file was opened under another account.");
+      const session = await sessionCalled(app, file, typeof msg.session === "string" ? msg.session : "");
+      if (!session || session.view.ended !== undefined) throw new CloudError("no-session", "No live session with this file open.");
+      if (!session.seen.conversation) throw new CloudError("forbidden", "This file doesn't have access to the conversation.");
+      const { conversationCall } = await import("./agent-conversation");
+      if (frame.signal.aborted) return {};
+      return await conversationCall({ app: app.bundleId, lw: file.lw, user: account.user.id, id: session.view.id }, msg, frame);
+    }
     if (msg.type === "alto:agents-list") {
       // Apps take one that isn't in it for ended, and let go of it: never said while one that may be the file's is unknown.
       const { sessions, unknown } = await sessionsWith(file);

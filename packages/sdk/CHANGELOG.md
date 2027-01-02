@@ -6,6 +6,13 @@ Versions below 0.0.1 (0.0.50 and down) were published as `@assistant-ui/appos`, 
 0.0.1 still had `appos()`, `withAppOS` (with `AppOSPluginOptions` and `AppOSNextOptions`) and the `appos:` messages,
 `x-appos-*` headers and `/__appos/` paths; 0.0.2 renamed them.
 
+## Unreleased
+
+- Highly experimental: it may change or go at any time. An app can read the agent sessions it starts, live, and stop
+  their turns: `alto.agents.watchConversation(id, fn, onError)` and `alto.agents.interrupt(id)`, for sessions with
+  `conversation` in `alto.agents.list()`. Only the app and file that started the session can, and only for the person who
+  started it. Messages are `unstable_AgentMessage`. Sessions started before this have no `conversation`.
+
 ## 0.0.22
 
 - A Vite build with `alto({ manifest: false })` stops when `index.html` links no web app manifest, as `withAlto`'s does.

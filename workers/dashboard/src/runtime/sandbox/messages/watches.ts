@@ -20,6 +20,9 @@ export function frameWatches(front: Front | undefined, embed: EmbedOf | undefine
   // The frame's alto.agents.watch: its sessions, posted to it alone as they change, until it stops watching or closes.
   let unwatchAgents: (() => void) | undefined;
   const agentsWatch: AgentsWatch = {
+    signal,
+    post,
+    conversations: new Map(),
     watch: (file, first) => {
       // The sessions were read first, and the frame may have closed meanwhile: nothing would stop it.
       if (signal.aborted) return;
@@ -143,6 +146,7 @@ export function frameWatches(front: Front | undefined, embed: EmbedOf | undefine
     installed,
     dispose() {
       agentsWatch.unwatch();
+      for (const stop of agentsWatch.conversations.values()) stop();
       offSelection?.();
       offFront?.();
       uses?.end();

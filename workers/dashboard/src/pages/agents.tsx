@@ -87,6 +87,7 @@ import {
   type SessionLogin,
   type Switches,
   type Where,
+  readerOf,
 } from "../agents/sessions/session-client";
 import { beginAgain, draftKey, dropCommand, nameRefused, refusalOf, refusedOpens, sayHello, isOver, lookAtCommands, sendCommand, type Sent } from "../agents/sessions/agent-commands";
 import { sawOf } from "../agents/sessions/agent-said";
@@ -97,7 +98,7 @@ import { pin } from "../agents/sessions/file-agents";
 import { iconTile, monogramTile, switchToggle, agentsError, agentsEmpty, homeLook, agentsHint, pageGrows } from "../components/looks";
 import { useCloudSignIn } from "../account/identity/host-accounts";
 import { ownCloudTree } from "../files/listing/own-cloud";
-import { Name } from "../components/file-name";
+import { Name, QuotedName } from "../components/file-name";
 import { quotedName } from "../../../../packages/protocol/src/shown-name";
 
 const agentsOpenLook = "agents-open flex flex-wrap gap-2 items-center mt-3 [&_:is(input,_select)]:min-w-0 [&_:is(input,_select)]:[flex:1_1_160px] [&_:is(input,_select)]:py-1.5 [&_:is(input,_select)]:px-2.5 [&_:is(input,_select)]:border [&_:is(input,_select)]:border-input-line [&_:is(input,_select)]:rounded-sm [&_:is(input,_select)]:bg-transparent [&_:is(input,_select)]:text-inherit [&_:is(input,_select)]:[font-family:inherit] [&_:is(input,_select)]:text-[length:inherit] [&_:is(input,_select)]:[font-weight:inherit] [&_:is(input,_select)]:[font-style:inherit] [&_:is(input,_select)]:leading-[inherit]";
@@ -980,6 +981,7 @@ function SessionPage({ id, where }: { id: string; where: Where }) {
   };
   if (!s) return <AgentsHead>{hostOut ? <SignedOutHost host={hostOut} /> : (error ?? readError) ? <p className={agentsError} role="alert">{error ?? readError}</p> : null}</AgentsHead>;
   const ended = s.ended !== undefined;
+  const reader = readerOf(s);
   const connected = s.agents.filter((a) => a.connected).length;
   /** Alto Cloud's sessions open files, and a host's that says so opens the host's own. */
   const opensFiles = !where || s.opensFiles === true;
@@ -1181,6 +1183,11 @@ function SessionPage({ id, where }: { id: string; where: Where }) {
           <p className={agentsStatus}>
             {!ended && <span className={connected ? `${agentsDot} on [&.agents-dot]:bg-[#22a06b]` : agentsDot} aria-hidden />}
             {status}
+          </p>
+        )}
+        {reader && (
+          <p className="mt-1 mb-0 text-muted-foreground text-[length:12px]">
+            The app of <QuotedName max={80}>{reader.name}</QuotedName> can read this conversation and stop the agent’s turns, until you close that file here.
           </p>
         )}
         {unstopped && (

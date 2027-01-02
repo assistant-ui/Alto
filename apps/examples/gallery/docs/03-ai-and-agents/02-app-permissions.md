@@ -23,7 +23,7 @@ You can also open **App info** from the app’s menu on Home. If Alto says a cho
 | Clipboard | Read what you’ve copied while using the app, starting the next time it opens. |
 | Local network | Try to reach devices on your network, such as a home server. |
 | Notifications | Send alerts to devices where you’ve enabled notifications. These may appear on a lock screen. |
-| Agent sessions | Ask to start a coding agent with the file open, see your sessions on that file and end ones the app started. |
+| Agent sessions | Ask to start a coding agent with the file open, see your sessions on that file and end ones the app started. Once you start one, the app can read that whole conversation and stop the agent, without asking you again. What the agent reads in your other files or on its host can show up there. |
 
 **Sharing a file with a person** and **giving an app permission** are separate decisions. Removing a person from a file doesn’t change the app’s permissions. If you connected an [external assistant to a file](06-connect-an-agent.md#revoke-access), revoke it in **Share**. Turning off a permission can’t recall information already sent. [What apps can see](../04-help/02-your-data.md).
 

@@ -1,75 +1,22 @@
-// A session's agent, live: its Claude Code or Codex log as its Agentbase host sent it (the cloud keeps the raw chunks,
-// workers/cloud/agents/sessions/agentbase.ts AgentTrace), folded here with @assistant-ui/trajectory's LogFold, a line at a time, and
-// drawn with its TrajectoryTreeTranscript (trajectory-ui, styled by the shell's Tailwind, src/tailwind.css). The transcript
+// A session's agent, live: its log as agent-trace.ts folds it, a line at a time, drawn with @assistant-ui/trajectory's
+// TrajectoryTreeTranscript (trajectory-ui, styled by the shell's Tailwind, src/tailwind.css). The transcript
 // tree is made here as trajectory-tail's host makes it, without its code colored: only the steps that changed are
 // made again, so the others keep their nodes. Loaded only on the page of a session that runs on a host (agents.tsx).
 import { useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
-import { claudeCodeFold, claudeCodeSessionDocument, codexFold, codexSessionDocument, type LogFold } from "@assistant-ui/trajectory/convert";
-import type { Step } from "@assistant-ui/trajectory";
+import { claudeCodeSessionDocument, codexSessionDocument } from "@assistant-ui/trajectory/convert";
 import { TrajectoryTreeTranscript } from "@assistant-ui/trajectory/react/tree";
-import { foldKeyOf, headerOf, stepToTree, totalsOf, treeContext, type StepNode, type TrajectoryNode } from "@assistant-ui/trajectory/tree";
+import { foldKeyOf, headerOf, stepToTree, totalsOf, treeContext, type TrajectoryNode } from "@assistant-ui/trajectory/tree";
 import { useFoot } from "alto-ui/use-foot";
 import { noteLines } from "./agent-said";
-import { readTrace, type TraceRow } from "./session-client";
+import { saidByPerson, watchTrace, type Log } from "./agent-trace";
+import { readTrace } from "./session-client";
 import { agentsError, agentsEmpty } from "../../components/looks";
 
-/** How often the page asks for what the host sent since, while it is shown. */
-const POLL_MS = 1500;
 /** About how many steps are drawn at once, the newest first: a long log shows its end while the earlier ones come above it. */
 const BATCH = 128;
 /** How long the page is left to the person between two batches. */
 const BATCH_MS = 30;
-
-type Log = { fold: LogFold; codex: boolean; session: string; lines: string[]; size: number; first: number; nodes: WeakMap<Step, { node: StepNode; folded: string }>; tree?: TrajectoryNode };
-const encoder = new TextEncoder();
-const isCodex = (path: string) => path.startsWith("sessions/") && path.includes("/rollout-");
-
-/** The folds of a session's logs, from its chunks in order. False from apply: a chunk past a gap, so read again from 0. */
-function traceFold() {
-  const logs = new Map<string, Log>();
-  const wholes = new Map<string, string>();
-  return {
-    apply(row: TraceRow): boolean {
-      if (row.whole) {
-        wholes.set(row.path, row.text);
-        for (const log of logs.values()) log.fold.toolResult(row.path, row.text);
-        return true;
-      }
-      let log = logs.get(row.path);
-      if (!log || row.offset === 0) {
-        // The session's id is at the end of the log's name: <project>/<session>.jsonl, or Codex's sessions/<day>/rollout-<time>-<session>.jsonl.
-        const session = row.path.slice(-".jsonl".length - 36, -".jsonl".length);
-        const codex = isCodex(row.path);
-        log = { fold: codex ? codexFold({ path: row.path, session }) : claudeCodeFold({ path: row.path, session, persisted: (name) => wholes.get(name) }), codex, session, lines: [], size: 0, first: row.seq, nodes: new WeakMap() };
-        logs.set(row.path, log);
-      }
-      if (row.offset !== log.size) return false;
-      log.size += encoder.encode(row.text).length;
-      // A chunk ends at a line's end (the tailer's), so every line in it is whole.
-      for (const line of row.text.split("\n").slice(0, -1)) {
-        log.lines.push(line);
-        log.fold.line(line, log.lines.length);
-        const replay = log.fold.replay;
-        if (replay) for (let j = 0; j < replay.upTo; j++) log.fold.replayLine(log.lines[j]!, j + 1);
-      }
-      return true;
-    },
-    /** The conversation's log the agent writes now: the one that started last. */
-    current: () => [...logs.values()].sort((a, b) => b.first - a.first)[0],
-  };
-}
-
-/** What this person signed for the agent, as their computer handed it over (harness-launcher's channel), is theirs, under their device's name there. */
-function saidByPerson(step: Step): Step {
-  for (const e of Object.values(step.extensions ?? {})) {
-    const c = (e as { channel?: { attributes?: Record<string, string>; body?: string } } | undefined)?.channel;
-    const { server, event, trust, signer } = c?.attributes ?? {};
-    if (c?.body && server === "person" && event === "message" && trust === "signed" && signer)
-      return { ...step, source: "user", content: [{ type: "text", text: c.body }], extensions: { ...step.extensions, "com.assistant-ui.message": { via: { label: signer, channel: "harness-launcher" } } } };
-  }
-  return step;
-}
 
 /** The log's transcript tree now, from its step `from` on: a step keeps its node until the fold changes it, or later steps say something else of its calls (a background task's end, a skill's instructions). */
 function treeOf(log: Log, from: number): TrajectoryNode | undefined {
@@ -112,10 +59,6 @@ export default function AgentTranscript({ id }: { id: string }) {
   const foot = useFoot(box, 40);
 
   useEffect(() => {
-    let dead = false;
-    let fold = traceFold();
-    let after = 0;
-    let timer: ReturnType<typeof setTimeout> | undefined;
     /** The log as last read, and how many of its steps are still to come above those drawn: undefined before any is. */
     let log: Log | undefined;
     let above: number | undefined;
@@ -131,44 +74,20 @@ export default function AgentTranscript({ id }: { id: string }) {
       clearTimeout(next);
       if (above) next = setTimeout(draw, BATCH_MS);
     };
-    const read = async () => {
-      timer = undefined;
-      try {
-        for (;;) {
-          const { rows, more } = await readTrace(id, after);
-          if (dead) return;
-          for (const row of rows) {
-            if (!fold.apply(row)) {
-              // Something was missed (the host started a file over meanwhile): the whole log again.
-              fold = traceFold();
-              after = 0;
-              break;
-            }
-            after = row.seq;
-          }
-          if (!more) break;
-        }
+    const stop = watchTrace(
+      (after) => readTrace(id, after),
+      (now) => {
         setError(undefined);
-        const now = fold.current();
         if (now?.session !== log?.session) above = undefined;
         log = now;
         noteLines(id, log?.lines ?? []);
         draw();
-      } catch (e) {
-        if (!dead) setError((e as Error).message);
-      }
-      if (!dead && document.visibilityState === "visible") timer = setTimeout(read, POLL_MS);
-    };
-    const onVisible = () => {
-      if (document.visibilityState === "visible" && timer === undefined) void read();
-    };
-    void read();
-    document.addEventListener("visibilitychange", onVisible);
+      },
+      (e) => setError((e as Error).message),
+    );
     return () => {
-      dead = true;
-      clearTimeout(timer);
+      stop();
       clearTimeout(next);
-      document.removeEventListener("visibilitychange", onVisible);
     };
   }, [id]);
 

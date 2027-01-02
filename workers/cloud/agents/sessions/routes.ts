@@ -55,14 +55,16 @@
 //   POST   /agents { host, provider?, folder?, prompt?, model?, effort?, name?, tz?, open?, id?, signature?, confirmation? }   a new session whose agent the
 //                                           host starts (online only). id: the session's, made by who asks, so that
 //                                           what they sign (signature, device-key.ts) or allow on the computer names it.
-//                                           open { app, lw, role? }: an app's start (alto.agents.start, through the
+//                                           open { app, lw, role?, conversation? }: an app's start (alto.agents.start, through the
 //                                           shell): that file opens in it first (role at most the person's), the
 //                                           session hears all its events, and is the file's (startedBy)
 //   POST   /agents { host, resume: { conversation, ended }, prompt, promptId?, model?, effort?, name?, id, signature, confirmation? }
 //                                           an agent goes on in a conversation that ended on the host, in the folder and as
 //                                           the agent of the session that ended in it. Always signed. `id` is that session,
 //                                           which comes back from Trash, or a new one where the host's hello has no `sameId`
-//   GET    /agents/<id>/trace?after=<seq>   { rows, more }: its agent's log, the chunks after `after`, to fold here
+//   GET    /agents/<id>/trace?after=<seq>   { rows, more }: its agent's log, the chunks after `after`, to fold here.
+//                                           With &app=&lw=, for the page of that file: only of a live session it has open and
+//                                           started with `conversation`, and only while the person may open the file
 //   POST   /agents/<id>/end                 also stops its agent on its host
 // A session on a host starts with agents opening files off. Starting one, every change to one (ending it, messages,
 // files, grants) and removing a host take the person's browser session: a CLI's device login (/cli/agents), which any
@@ -184,7 +186,7 @@ export async function agentsRoute(request: Request, path: string, user: string, 
       if (typeof placed === "string") return fail("bad-request", placed, 400);
       const opens = body?.open !== undefined;
       if ((placed || opens) && cli) return browserOnly();
-      const asked = (typeof body?.open === "object" && body.open ? body.open : {}) as FileAsk;
+      const asked = (typeof body?.open === "object" && body.open ? body.open : {}) as FileAsk & { conversation?: unknown };
       const open = opens ? await fileToOpen({ app: asked.app, lw: asked.lw, name: asked.name, role: asked.role }, user, origin, exports) : undefined;
       if (opens && !open) return fail("not-found", "Nothing there, or it isn't shared with you.", 404);
       const onHost = placed && exports.AgentbaseHost.getByName(placed.host);
@@ -204,7 +206,9 @@ export async function agentsRoute(request: Request, path: string, user: string, 
         const live = sessions.length + unread.length;
         if ((await ws.noteSession(id)) === false) return fail("too-many", `You have ${live} agent sessions open, as many as Alto keeps. End one you no longer need in Alto's Settings, under Agents, then start a new one.`, 409);
       }
-      const created = await session(id).create({ id, owner: user, name, origin, url: `${origin}${sessionPath(id)}`, ...(placed ? { agentsOpen: false } : {}), ...(open ? { startedBy: { app: open.app, lw: open.lw } } : {}) });
+      const conversation = placed && !goesOn && asked.conversation === true;
+      const startedBy = open && { app: open.app, lw: open.lw, ...(conversation && { conversation: true as const }) };
+      const created = await session(id).create({ id, owner: user, name, origin, url: `${origin}${sessionPath(id)}`, ...(placed ? { agentsOpen: false } : {}), ...(startedBy && { startedBy }) });
       // The page's id is a session already (the same start sent twice): that one stays as it is.
       if (!created) return fail("exists", "This start was sent already.", 409);
       /** It never started: nothing of it is anyone's to keep. What couldn't be deleted now is logged, and stays among theirs or is tried again. */
@@ -368,7 +372,15 @@ export async function agentsRoute(request: Request, path: string, user: string, 
     return json({ counted });
   }
   if (rest === "/trace" && request.method === "GET") {
-    const after = Number(new URL(request.url).searchParams.get("after") ?? 0);
+    const q = new URL(request.url).searchParams;
+    if (q.has("app") || q.has("lw")) {
+      const file = await fileToOpen({ app: q.get("app"), lw: q.get("lw") }, user, origin, exports);
+      const v = file && (await stub.view(user));
+      if (!file || !v || v.ended !== undefined || !v.files.some((f) => !f.kind && f.app === file.app && f.lw === file.lw)) return fail("no-session", "No live session with this file open.", 404);
+      const starter = v.startedBy;
+      if (!starter?.conversation || starter.app !== file.app || starter.lw !== file.lw) return fail("forbidden", "This file doesn't have access to the conversation.", 403);
+    }
+    const after = Number(q.get("after") ?? 0);
     const read = await exports.AgentTrace.getByName(id).read(user, Number.isSafeInteger(after) && after >= 0 ? after : 0);
     return read ? json(read) : fail("no-trace", "This session runs on no host.", 404);
   }

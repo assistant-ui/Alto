@@ -27,7 +27,7 @@ import type { Env } from "../../platform/config";
 import { HOST_ID, errorKind, twice } from "./agentbase";
 import { fileToOpen } from "./open-file";
 import { SESSION_APP, sessionIdIn, type EndedWhy } from "./protocol";
-import { SessionCore, UpstreamError, type OpenFile, type SessionCaller, type SessionPair, type SessionPlace, type SwitchesInput, type Turn } from "./session-core";
+import { SessionCore, UpstreamError, type OpenFile, type SessionCaller, type SessionPair, type SessionStarter, type SessionPlace, type SwitchesInput, type Turn } from "./session-core";
 
 export type { CallRow, OpenFile } from "./session-core";
 
@@ -109,7 +109,7 @@ export class AgentSession extends DurableObject<Env> {
 
   // --- The owner's calls (ShellEntry)
 
-  create(input: { id: string; owner: string; name: string; origin: string; url: string; agentsOpen?: boolean; startedBy?: { app: string; lw: string } }) {
+  create(input: { id: string; owner: string; name: string; origin: string; url: string; agentsOpen?: boolean; startedBy?: SessionStarter }) {
     return this.#core.create(input);
   }
   /** `stop`, of an ended one: its agent's computer couldn't be told to stop it: Alto is trying, or gave up. */

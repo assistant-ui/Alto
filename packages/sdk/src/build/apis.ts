@@ -34,7 +34,7 @@ const calls = {
     addToHome: true,
     folders: true,
   },
-  agents: { start: true, canStart: true, attach: true, list: true, detach: true, end: true, watch: true, show: true },
+  agents: { start: true, watchConversation: true, interrupt: true, canStart: true, attach: true, list: true, detach: true, end: true, watch: true, show: true },
   drafts: { create: true, read: true, write: true, open: true, logs: true },
 } satisfies { [K in "files" | "agents" | "drafts"]: Record<keyof Client[K], true> };
 
