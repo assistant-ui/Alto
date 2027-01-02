@@ -42,6 +42,9 @@ const read = (file: Blob) =>
 
 export const STILLED = "An animation too large for this board is on it as a still picture.";
 
+/** One notice of all that pictures brought along: those left out, and after them that an animation among the rest stands still. */
+export const brought = (left: readonly Left[], stilled: boolean): string => [...(left.length ? [leftOut(left)] : []), ...(stilled ? [STILLED] : [])].join(" ");
+
 /** Whether a GIF, WebP or PNG has more than one frame. */
 function moves(bytes: Uint8Array): boolean {
   const word = (at: number) => String.fromCharCode(...bytes.subarray(at, at + 4));

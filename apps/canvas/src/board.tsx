@@ -18,7 +18,7 @@ import type { OnLong, Pictures } from "./items";
 import { count, pieces, tooLong } from "./long-text";
 import { copied, copies, COPIED, type Copied, newId, restack, observed } from "./ops";
 import type { Other } from "./overlay";
-import { leftOut, NO_PICTURE, pictureOf, type Left } from "./pictures";
+import { brought, leftOut, NO_PICTURE, pictureOf, type Left } from "./pictures";
 import { useBoardPresence } from "./presence";
 import { STILLED } from "./pictures";
 import { SettingsPanel } from "./settings";
@@ -331,10 +331,12 @@ export function Board({ state, getState, send, canEdit, connection, pictures, ke
     if (full(files.length)) return;
     const was = acts.current;
     let n = 0;
+    // A notice takes the place of the one before it: each says all of it so far.
+    let stilled = false;
     for (const file of files) {
       try {
         const picture = await pictureOf(file, pictureMax);
-        if (picture.stilled) flash(STILLED);
+        if (picture.stilled && !stilled) flash(brought(left, (stilled = true)));
         const id = newId();
         await keepPicture(id, picture.data);
         const k = Math.min(1, 480 / picture.w, 480 / picture.h);
@@ -346,7 +348,7 @@ export function Board({ state, getState, send, canEdit, connection, pictures, ke
         pickLate(was, [item.id]);
       } catch (e) {
         left.push({ file, why: errorText(e) });
-        flash(leftOut(left));
+        flash(brought(left, stilled));
       }
     }
     if (acts.current === was) takeTool("select");
