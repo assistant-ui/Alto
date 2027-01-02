@@ -152,7 +152,7 @@ export function PostDialog({ channel, threads, mentionable, onPost, onLost, onCl
     return went === "posted" && sameWords(said(draft.current), now);
   };
   return (
-    <FormDialog title={`New post in #${channel.name}`} action="Post" width={520} ready={!!title.trim() && !!text.trim() && length <= LIMITS.chars} onClose={close} onSubmit={post}>
+    <FormDialog title={`New post in #${channel.name}`} action="Post" width={520} ready={!!title.trim() && !!text.trim() && length <= LIMITS.chars} onClose={close} onSubmit={post} editableWhileSaving>
       <label className="panel-named">
         <span>Title</span>
         <span className="field">

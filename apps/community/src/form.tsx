@@ -4,8 +4,20 @@ import { createContext, useContext, useRef, useState, type ReactNode } from "rea
 /** Whether the page is disconnected, and only its notice's Try again goes on. */
 export const Stopped = createContext(false);
 
+// Read-only keeps focus in the text field that submitted the form. Independent actions like restoring a member can still run.
+function hold(form: HTMLFormElement) {
+  const fields = form.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>("input:not([readonly]), textarea:not([readonly])");
+  const choices = form.querySelectorAll<HTMLElement>("button:not([inert], [data-independent]), select:not([inert])");
+  for (const field of fields) field.readOnly = true;
+  for (const choice of choices) choice.inert = true;
+  return () => {
+    for (const field of fields) field.readOnly = false;
+    for (const choice of choices) choice.inert = false;
+  };
+}
+
 /** A dialog's form: its fields, Cancel, and the main button, which waits for the file's answer. Disconnected meanwhile it steps aside, as it would cover Try again, and is there again if the file refuses. `other`: a second way to do it, beside that one. */
-export function FormDialog({ title, about, action, ready, width, onClose, onSubmit, other, children }: { title: string; about?: string; action: string; ready: boolean; width?: number; onClose: () => void; onSubmit: () => Promise<boolean>; other?: { action: string; onSubmit: () => Promise<boolean> }; children: ReactNode }) {
+export function FormDialog({ title, about, action, ready, width, onClose, onSubmit, other, editableWhileSaving, children }: { title: string; about?: string; action: string; ready: boolean; width?: number; onClose: () => void; onSubmit: () => Promise<boolean>; other?: { action: string; onSubmit: () => Promise<boolean> }; editableWhileSaving?: boolean; children: ReactNode }) {
   const [busy, setBusy] = useState(false);
   const stopped = useContext(Stopped);
   const id = useRef(`form-${crypto.randomUUID()}`).current;
@@ -40,6 +52,10 @@ export function FormDialog({ title, about, action, ready, width, onClose, onSubm
       }
     >
       <form
+        ref={(form) => {
+          // Live updates can add choices while the save is pending.
+          if (form && busy && !editableWhileSaving) return hold(form);
+        }}
         id={id}
         className="form"
         onSubmit={(e) => {
