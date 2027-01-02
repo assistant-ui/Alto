@@ -3,7 +3,7 @@
 // field, where the "@" is and what is typed after it (useAt).
 import type { Linkable } from "@alto-os/sdk";
 import { DashboardSquare01Icon, Message01Icon } from "@hugeicons/core-free-icons";
-import { Fragment, isValidElement, useEffect, useLayoutEffect, useReducer, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
+import { Fragment, isValidElement, useEffect, useId, useLayoutEffect, useReducer, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
 import { fileIcon } from "../files/file-icon";
 import { commitFirst, composing, escapes } from "../input/keys";
 import { Icon, type AnyIcon } from "./icons";
@@ -34,6 +34,21 @@ export function menuKey<T>(e: Pick<KeyboardEvent, "key" | "metaKey" | "ctrlKey" 
 
 /** A menu's rows, each section under its name (`named`), with a hairline between two (`lined`). `at`: the one the keys are on. */
 export function SignRows<T extends SignRow>({ rows, at, onAt, onPick, named, lined }: { rows: T[]; at: number; onAt: (row: number) => void; onPick: (row: T) => void; named?: boolean; lined?: boolean }) {
+  const id = useId();
+  // The field keeps the focus, so it is told which row the keys are on: without that a screen reader says nothing as they move.
+  useLayoutEffect(() => {
+    const field = document.activeElement as HTMLElement | null;
+    const row = document.getElementById(`${id}-${at}`);
+    if (!row || !field?.matches("textarea, input, [contenteditable]")) return;
+    const list = row.closest("[role=listbox]")!;
+    list.id ||= `${id}-list`;
+    field.setAttribute("aria-controls", list.id);
+    field.setAttribute("aria-activedescendant", row.id);
+    return () => {
+      field.removeAttribute("aria-controls");
+      field.removeAttribute("aria-activedescendant");
+    };
+  });
   return rows.map((k, i) => (
     <Fragment key={`${k.kind} ${k.href ?? k.label}`}>
       {named && k.group && k.group !== rows[i - 1]?.group && (
@@ -44,7 +59,7 @@ export function SignRows<T extends SignRow>({ rows, at, onAt, onPick, named, lin
           </div>
         </>
       )}
-      <div className="slash-item" role="option" aria-selected={i === at} ref={i === at ? (el) => el?.scrollIntoView({ block: "nearest" }) : undefined} onPointerMove={() => i !== at && onAt(i)} onClick={() => onPick(k)}>
+      <div className="slash-item" id={`${id}-${i}`} role="option" aria-selected={i === at} ref={i === at ? (el) => el?.scrollIntoView({ block: "nearest" }) : undefined} onPointerMove={() => i !== at && onAt(i)} onClick={() => onPick(k)}>
         {isValidElement(k.icon) ? <span className="slash-face">{k.icon}</span> : k.icon ? <Icon name={k.icon as AnyIcon} size={16} /> : null}
         <span>{k.label}</span>
         {k.about && <small>{k.about}</small>}
