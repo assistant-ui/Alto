@@ -1813,7 +1813,7 @@ function Sheet({ file, state, moved, canEdit, offline, owned, people, away, memb
   const linked = link && !!box;
   const [gripBox, placeGrip] = useAnchor(grip ? () => gripAt(grip) : undefined, () => setGrip(undefined));
   const dateAnchor = () => held.current?.dateAnchor();
-  const [dayBox, placeDay] = useAnchor(dating ? () => dateAnchor()?.getBoundingClientRect() : undefined, () => setDating(undefined));
+  const [, placeDay] = useAnchor(dating ? () => dateAnchor()?.getBoundingClientRect() : undefined);
   const place = () => {
     placeWords();
     placeGrip();
@@ -2632,7 +2632,8 @@ function Sheet({ file, state, moved, canEdit, offline, owned, people, away, memb
         />
       )}
 
-      <CalendarPop at={dating && dayBox ? { day: dating, anchor: dateAnchor } : undefined} onChange={(day) => held.current?.redate(day, sayDay(day))} onClose={() => setDating(undefined)} refocus={() => root.current} />
+      {/* It stays open where it was when its day is gone: somebody else may have changed it, and a pick then says why it did nothing (redate). */}
+      <CalendarPop at={dating ? { day: dating, anchor: dateAnchor } : undefined} onChange={(day) => held.current?.redate(day, sayDay(day))} onClose={() => setDating(undefined)} refocus={() => root.current} />
 
       <Float show={linked && !marking}>
         {() => (
