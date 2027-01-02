@@ -196,8 +196,6 @@ type First = { chat: string; got: ReturnType<typeof readChat> };
 function Chats({ state, loading, commands, outbox, connection, canEdit, worker, first }: { state: State; /** The list isn't here yet, so nothing is known to be missing from it. */ loading: boolean; commands: Send; outbox: StatewireClient.Outbox; connection: Parameters<typeof Waiting>[0]["connection"]; canEdit: boolean; worker: LiveWorker; first?: First }) {
   const [open, setOpen] = useState(() => named() ?? justMade());
   const [held, setHeld] = useState<Record<string, Held>>({});
-  /** There are words in the box. */
-  const [writing, setWriting] = useState(false);
   const [runs, setRuns] = useState<Record<string, Run>>({});
   /** Answers other pages here are writing. */
   const [others, setOthers] = useState<Record<string, Run>>({});
@@ -1071,8 +1069,8 @@ function Chats({ state, loading, commands, outbox, connection, canEdit, worker, 
   /** Before the page starts again for the microphone: an answer being written is cut by it, and a file in a box is only here until it is sent or taken out. */
   const midAnswer = () => Object.keys(now.current.runs).length > 0;
   const mayRestart = () => (holdsFiles() ? ("unsent" as const) : undefined);
-  const composer = canEdit && !reading && (
-    <Composer known={known} key={`${boxes} ${backs[fresh ? "new" : open!]} ${fresh ? "to-new" : `to-${open}`}`} chat={fresh ? "new" : open!} empty={fresh} onWriting={setWriting} running={running} waiting={!fresh && (!shown || (!head && shown.rev === 0))} model={model} gateway={gateway} onModel={pick} needsKey={needsKey} onBefore={beforehand} onSend={ask} onStop={() => running?.stop()} chats={state.chats} read={(chat) => readAll(worker, chat)} quote={selection !== left ? selection : null} onQuoted={(gone) => setLeft(gone ? selection : null)} about={fresh && front?.draft ? front.app.name : undefined} onProblem={problem} mayRestart={mayRestart} answering={midAnswer} places={hosts.length > 0 ? placesOf(hosts, refused) : undefined} onPlace={setPlace} onElsewhere={fresh ? undefined : startOn} host={fresh ? placed : undefined} onStarted={(thread) => (setPlace(undefined), placed && setWatched(placed.id, thread))} onTold={told} {...stars} />
+  const composer = (onWriting?: (writing: boolean) => void) => canEdit && !reading && (
+    <Composer known={known} key={`${boxes} ${backs[fresh ? "new" : open!]} ${fresh ? "to-new" : `to-${open}`}`} chat={fresh ? "new" : open!} empty={fresh} onWriting={onWriting} running={running} waiting={!fresh && (!shown || (!head && shown.rev === 0))} model={model} gateway={gateway} onModel={pick} needsKey={needsKey} onBefore={beforehand} onSend={ask} onStop={() => running?.stop()} chats={state.chats} read={(chat) => readAll(worker, chat)} quote={selection !== left ? selection : null} onQuoted={(gone) => setLeft(gone ? selection : null)} about={fresh && front?.draft ? front.app.name : undefined} onProblem={problem} mayRestart={mayRestart} answering={midAnswer} places={hosts.length > 0 ? placesOf(hosts, refused) : undefined} onPlace={setPlace} onElsewhere={fresh ? undefined : startOn} host={fresh ? placed : undefined} onStarted={(thread) => (setPlace(undefined), placed && setWatched(placed.id, thread))} onTold={told} {...stars} />
   );
   return (
     <>
@@ -1105,7 +1103,7 @@ function Chats({ state, loading, commands, outbox, connection, canEdit, worker, 
               />
             </>
           ) : fresh ? (
-            <Hello composer={composer} writing={writing} canEdit={canEdit} on={placed?.name} needsKey={needsKey} app={offer?.starters.length ? { name: offer.app, starters: offer.starters } : undefined} onPick={(idea) => (isIdea(mine.kept<string>("text:new")?.trim() || idea.ask) || offer?.starters.includes(mine.kept<string>("text:new")?.trim() ?? "") ? fill(idea) : setReplacing(idea))}>
+            <Hello composer={composer} canEdit={canEdit} on={placed?.name} needsKey={needsKey} app={offer?.starters.length ? { name: offer.app, starters: offer.starters } : undefined} onPick={(idea) => (isIdea(mine.kept<string>("text:new")?.trim() || idea.ask) || offer?.starters.includes(mine.kept<string>("text:new")?.trim() ?? "") ? fill(idea) : setReplacing(idea))}>
               {unsure && canEdit ? (
                 <Notice icon={Clock01Icon} title="This browser has earlier chats from before Alto kept accounts apart. Are they yours?">
                   <p>If they are, you can read them here and move them to your account. Nobody else can see them here afterwards.</p>
@@ -1150,7 +1148,7 @@ function Chats({ state, loading, commands, outbox, connection, canEdit, worker, 
             />
           )}
           {cant && <Waiting connection={connection} worker={worker} what="chat" />}
-          {!fresh && !watching && composer}
+          {!fresh && !watching && composer()}
         </section>
       </Panels>
       <Naming {...naming} onOpenChange={(open) => setNaming((now) => ({ ...now, open }))} onName={rename} />
@@ -1446,14 +1444,15 @@ function FarBar({ host, thread }: { host: Host; thread: string }) {
 }
 
 /** A new conversation: the assistant, which looks down at what is written, the box, and under it a few things to ask, or what it asks first (`children`). */
-function Hello({ composer, writing, canEdit, on, needsKey, app, onPick, children }: { /** No AI key is there yet, which the assistant answers with. */ needsKey?: boolean; /** The app in front, with what it says to ask first: its words. */ app?: { name: string; starters: string[] }; composer: ReactNode; writing: boolean; canEdit: boolean; /** The computer picked for it, whose agent it is for: the ideas are the assistant's in this browser. */ on?: string; onPick: (idea: Idea) => void; children?: ReactNode }) {
+function Hello({ composer, canEdit, on, needsKey, app, onPick, children }: { /** No AI key is there yet, which the assistant answers with. */ needsKey?: boolean; /** The app in front, with what it says to ask first: its words. */ app?: { name: string; starters: string[] }; /** The box, which says whether there are words in it. */ composer: (onWriting: (writing: boolean) => void) => ReactNode; canEdit: boolean; /** The computer picked for it, whose agent it is for: the ideas are the assistant's in this browser. */ on?: string; onPick: (idea: Idea) => void; children?: ReactNode }) {
+  const [writing, setWriting] = useState(false);
   const some = useMemo(() => someIdeas(4), []);
   const ideas = app ? app.starters.map((ask) => ({ label: ask, ask })) : some;
   return (
     <div className="chat-hello">
       <AgentDots size={52} looking={writing} />
       <h1>{on ? `What should an agent do on ${on}?` : "How can I help?"}</h1>
-      {composer}
+      {composer(setWriting)}
       {canEdit && !on && needsKey && (
         <div className="chat-key">
           <p>Alto's assistant answers with an AI key of your own. <button type="button" onClick={() => void alto.openExternal(KEYS_PAGE).catch(() => {})}>Where do I get one?</button></p>
@@ -1858,7 +1857,7 @@ function Composer({ known, chat, empty, onWriting, running, waiting, model, gate
   chat: string;
   empty: boolean;
   /** Whether there are words in it now. */
-  onWriting: (writing: boolean) => void;
+  onWriting?: (writing: boolean) => void;
   running?: Run;
   /** The conversation isn't read yet, or its first message isn't kept yet: if that comes back to the box, nothing was sent after it. */
   waiting: boolean;
@@ -1907,7 +1906,7 @@ function Composer({ known, chat, empty, onWriting, running, waiting, model, gate
     addEventListener("storage", changed);
     return () => removeEventListener("storage", changed);
   }, [chat, known]);
-  useEffect(() => onWriting(!!text), [!text]);
+  useEffect(() => onWriting?.(!!text), [!text]);
   const [files, setFiles] = useState<Attached[]>(() => attached.get(chat) ?? []);
   const change = (next: Attached[]) => (attached.set(chat, next), setFiles(next));
   const [sending, setSending] = useState(false);
