@@ -1,3 +1,4 @@
+import { normalizeMinus } from "./minus";
 import { isQuotedTsvField } from "./tsv-quote";
 
 /** What can part the cells of a CSV. */
@@ -8,11 +9,11 @@ const MARKS: Separator[] = [",", ";", "\t", "|"];
 const READ = 1000;
 /** An amount with no more than a decimal comma: € -5,00 and 1.200,50 € and 12. And the accounting zero: - €.
  * Require a nonempty currency prefix when present and end the number on a non-space to avoid backtracking over spaces. */
-const AMOUNT = /^[-−+(]?\s*(?:[^\d\s,;|"]{1,3}\s*(?:[-−]\s*)?)?(\d[\d.'’ \u00a0\u202f]*(,\d+)?|-)(?<!\s)\s*[^\d\s,;|"]{0,3}\)?$/;
+const AMOUNT = /^[-+(]?\s*(?:[^\d\s,;|"]{1,3}\s*(?:-\s*)?)?(\d[\d.'’ \u00a0\u202f]*(,\d+)?|-)(?<!\s)\s*[^\d\s,;|"]{0,3}\)?$/;
 
 function isAmount(text: string): boolean {
   if (text.startsWith("(") && text.endsWith(")")) text = text.slice(0, -1).trimEnd() + ")";
-  return AMOUNT.test(text);
+  return AMOUNT.test(normalizeMinus(text));
 }
 
 /** A row as `by` parts it: its text, its columns, and whether its quotes are around whole cells: none ends inside one, or begins after another mark. */

@@ -12,6 +12,8 @@
 // arguments), #ERROR! (a formula that can't be read, or that Sheets has a fault with) and #CALC! (more calculation than one run does: MAX_WORK). Each
 // comes with a sentence saying why.
 
+import { normalizeMinus } from "../../shared/minus";
+
 /** The sheet's size: rows 1 to 1000, columns A to Z. */
 export const MAX_ROWS = 1000;
 export const MAX_COLS = 26;
@@ -346,7 +348,7 @@ export function withPoint(text: string): string | undefined {
 }
 
 /** Trim spaces and normalize the minus sign and full-width characters (−１２％ as -12% and ￥（800） as ¥(800)). */
-export const narrow = (input: string) => input.trim().replaceAll("−", "-").replace(/[０-９．，％＋－＄￡￥￦（）]/g, (wide) => wide.normalize("NFKC"));
+export const narrow = (input: string) => normalizeMinus(input.trim()).replace(/[０-９．，％＋－＄￡￥￦（）]/g, (wide) => wide.normalize("NFKC"));
 
 /** The currency a number is typed with, or "". It starts with a space if it goes behind the number. */
 export function currencyOf(input: string): string {
