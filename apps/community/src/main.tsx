@@ -22,6 +22,7 @@ import { useEffect, useRef, useState } from "react";
 import { useStatewire, type StatewireClient } from "statewire";
 import { cut } from "../../../packages/protocol/src/cut";
 import { typedName } from "../../shared/typed-name";
+import { notKept, useKeepUnsent } from "../../shared/use-keep-unsent";
 import type { Commands } from "../backend/src/host";
 import { inOrder, LIMITS, NEW_NAME, siblings, type Message, type State, type Thread } from "../shared/community";
 import { useAgents } from "./agents";
@@ -37,7 +38,7 @@ import { optimistic, setOptimisticSelf } from "./optimistic";
 import { clock, drawn, now, saw, version } from "./saw";
 import { ChannelList, CommunityMenu } from "./sidebar";
 import { StreamView } from "./stream";
-import { openDrafts, unsent, type Answered } from "./unsent";
+import { openDrafts, unsent, wordsOf, type Answered } from "./unsent";
 import { useMentions } from "./use-mentions";
 import { useSend } from "./use-send";
 import { openById, openFound, type Opened } from "../../shared/open-file";
@@ -47,7 +48,8 @@ export type Send = { [K in keyof Commands]: (...args: Parameters<Commands[K]>) =
 
 function LiveCommunity({ worker }: { worker: LiveWorker }) {
   const [transport] = useState(() => cloudTransport<State, Commands>(worker));
-  const { state, commands, connection, documents, outbox, setContext } = useStatewire<State | undefined, Commands>({ transport, optimistic });
+  const kept = useKeepUnsent<Commands>(worker, ({ method, params }, answer) => (answer ? undefined : lostIn(method, params)));
+  const { state, commands, invoke, connection, documents, outbox, setContext } = useStatewire<State | undefined, Commands>({ transport, optimistic, ...kept.keeps });
   // Somebody is at this page, and reads what it shows; not where it is only shown inside another (a card in Library).
   useEffect(() => void (shownInside() || setContext("default", { here: true })), [setContext]);
   const canEdit = useCanWrite(worker);
@@ -73,7 +75,19 @@ function LiveCommunity({ worker }: { worker: LiveWorker }) {
   }, [connection.degraded, connection.status, worker]);
   if (gone) return <Out threads={state?.threads ?? []} />;
   if (!state) return <Waiting connection={connection} worker={worker} what="community" />;
-  return <CommunityPage worker={worker} state={state} send={commands as unknown as Send} outbox={outbox} documents={documents} me={me} canEdit={canEdit} connection={connection} live={live} />;
+  return <CommunityPage worker={worker} state={state} send={commands as unknown as Send} outbox={outbox} documents={documents} me={me} canEdit={canEdit} connection={connection} live={live} kept={kept} bringing={notKept<Commands>(invoke) as unknown as Send} />;
+}
+
+/** What a page before this one asked for that changes nothing for anybody: refused, nothing is lost. */
+const ASKS = ["me", "view", "seen", "history", "message", "pinned", "discard", "agentsGone"];
+/** The words of a change a page before this one made, and the file refused. */
+function lostIn(method: string, params: unknown[]): Record<string, string> | undefined {
+  if (ASKS.includes(method)) return undefined;
+  const p = params as never[];
+  if (method === "send") return { [p[1]]: p[2] };
+  if (method === "edit") return { [(p[0] as CommentEdit).id]: (p[0] as CommentEdit).text };
+  if (method === "postNew") return { [p[0]]: wordsOf({ title: p[2], tags: [], text: p[4] }) };
+  return {};
 }
 
 /** The channel a page opens on: the last one this browser showed (a view setting), else the welcome channel. */
@@ -89,7 +103,7 @@ const lastShown = () => {
 /** How long after a community was made it still takes its file's name: its first open. */
 const STARTS_MS = 60_000;
 
-function CommunityPage({ worker, state, send, outbox, documents, me, canEdit, connection, live }: { worker: LiveWorker; state: State; send: Send; outbox: StatewireClient.Outbox; documents?: Documents; me?: string; canEdit: boolean; connection: Connection; live: boolean }) {
+function CommunityPage({ worker, state, send, outbox, documents, me, canEdit, connection, live, kept, bringing }: { worker: LiveWorker; state: State; send: Send; outbox: StatewireClient.Outbox; documents?: Documents; me?: string; canEdit: boolean; connection: Connection; live: boolean; /** What came of the changes a page before this one made. */ kept: Pick<ReturnType<typeof useKeepUnsent>, "toasts" | "close">; /** For a copy's parts, which end with this page. */ bringing: Send }) {
   drawn(state);
   const [toasts, setToasts] = useState<Toast[]>([]);
   const [picked, setPicked] = useState(lastShown);
@@ -294,7 +308,7 @@ function CommunityPage({ worker, state, send, outbox, documents, me, canEdit, co
         toggles={{ right: false }}
         sizes={{ right: ["296px", "240px", "420px"] }}
         headers={{
-          left: <CommunityMenu name={state.community.name} isAdmin={isAdmin} canInvite={rank === "owner"} onInvite={invite} onDownload={() => busy("Preparing a copy", downloadCopy(worker, state.community.name))} canImport={rank === "owner" && state.isNew} onImport={(file) => busy("Bringing the copy in", importCopy(send, file))} onSettings={() => setEditing({ what: "community" })} onNewChannel={() => setEditing({ what: "channel", category: null })} onNewCategory={() => setEditing({ what: "category" })} />,
+          left: <CommunityMenu name={state.community.name} isAdmin={isAdmin} canInvite={rank === "owner"} onInvite={invite} onDownload={() => busy("Preparing a copy", downloadCopy(worker, state.community.name))} canImport={rank === "owner" && state.isNew} onImport={(file) => busy("Bringing the copy in", importCopy(bringing, file))} onSettings={() => setEditing({ what: "community" })} onNewChannel={() => setEditing({ what: "channel", category: null })} onNewCategory={() => setEditing({ what: "category" })} />,
           main: channel && <Bar key={channel.id} channel={channel} pins={state.pins.filter((p) => p.channel === channel.id).map((p) => p.message)} pinned={() => send.pinned(channel.id)} threads={channel.forum ? [] : threads} unreadThread={unreadThread} onThread={openThread} inThread={!!thread} covered={covered} onMembers={toMembers} nameOf={nameOf} onPinned={(id) => setGoTo({ id })} isAdmin={isAdmin} viewOnly={!canEdit} onEdit={() => setEditing({ what: "channel", channel, category: channel.category })} onAgent={addAgent && (() => addAgent(channel.id))} onDelete={channel.id === state.community.welcome ? undefined : () => setDeleting({ kind: "channel", channel })} onShare={invite} />,
           right: thread && channel ? (
             <ThreadHead
@@ -424,7 +438,7 @@ function CommunityPage({ worker, state, send, outbox, documents, me, canEdit, co
         onOpenChannel={(id) => base.current.of === editing && openChannel(id)}
         onOpenThread={(id) => base.current.of === editing && openThread(id)}
       />
-      <Toasts connection={connection} canEdit={canEdit} toasts={[...lost, ...toasts, ...mentionToasts]} onClose={(id) => (dismissLost(id), setToasts((all) => all.filter((t) => t.id !== id)), dismissMention(id))} />
+      <Toasts connection={connection} canEdit={canEdit} toasts={[...lost, ...kept.toasts, ...toasts, ...mentionToasts]} onClose={(id) => (dismissLost(id), kept.close(id), setToasts((all) => all.filter((t) => t.id !== id)), dismissMention(id))} />
     </Stopped>
   );
 }
