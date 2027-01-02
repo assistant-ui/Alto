@@ -11,6 +11,7 @@ import { flushSync } from "react-dom";
 import { extensionOf } from "alto-ui/file-kinds";
 import { encodingOf, wordsOf } from "alto-ui/file-text";
 import { keepScroll } from "alto-ui/places";
+import { LETTERS } from "../../../shared/amount";
 import { decimalSignOf, decimalSignsOf } from "../../../shared/decimal-sign";
 import { formatRows } from "../../../shared/format-rows";
 import { separatorOf } from "../../../shared/separator";
@@ -121,10 +122,22 @@ export function parse(text: string, by: string): string[][] {
   return rows;
 }
 
-/** A price too, with its sign before it (₩1,200) or 円, 元 or 원 after. */
-const numberOf = (cell: string) => (/^\s*[-+]?[$€£₩￦¥￥]?[\d,]*\.?\d+(e[-+]?\d+)?\s*[%円元원]?\s*$/i.test(cell) ? Number(cell.replace(/[$€£₩￦¥￥,%円元원\s]/g, "")) : undefined);
-/** The same where the comma is the decimal point, as in 1.234,56. */
-const commaNumberOf = (cell: string) => (/^\s*[-+]?[$€£]?(\d*|[1-9]\d{0,2}(\.\d{3})+)(,\d+)?(?<=\d)(e[-+]?\d+)?\s*%?\s*$/i.test(cell) ? Number(cell.replace(/[$€£.%\s]/g, "").replace(",", ".")) : undefined);
+/** A currency, by its sign (€, ₹, ₺) or the letters some have instead. */
+const CURRENCY = String.raw`(?:${LETTERS}|\p{Sc}|TL)`;
+const BEFORE = new RegExp(String.raw`^([-+]?)\s*${CURRENCY}\s*`, "iu");
+const BEHIND = new RegExp(String.raw`(?:${CURRENCY}|[円元원])$`, "iu");
+/** A price as its number: ₩1,200 and 1,200원 are 1,200, and -€5 and £-5 are -5. */
+const bare = (cell: string) => cell.trim().replace(BEFORE, "$1").replace(BEHIND, "");
+const numberOf = (cell: string) => {
+  const n = bare(cell);
+  return /^\s*[-+]?[\d,]*\.?\d+(e[-+]?\d+)?\s*%?\s*$/i.test(n) ? Number(n.replace(/[,%\s]/g, "")) : undefined;
+};
+/** The same where the comma is the decimal point, as in 1.234,56 and 1 234,56. Won, yen and yuan never have it: 1,200원 is 1,200. */
+const commaNumberOf = (cell: string) => {
+  if (/[₩￦¥￥円元원]/.test(cell)) return undefined;
+  const n = bare(cell);
+  return /^\s*[-+]?(\d*|[1-9]\d{0,2}([. \u00a0\u2009\u202f])\d{3}(\2\d{3})*)(,\d+)?(?<=\d)(e[-+]?\d+)?\s*%?\s*$/i.test(n) ? Number(n.replace(/[.%\s]/g, "").replace(",", ".")) : undefined;
+};
 /** In a column with both signs, 4,50 and 1.500 are words: neither sign is the one. */
 const eitherNumberOf = (cell: string) => {
   const comma = commaNumberOf(cell);
