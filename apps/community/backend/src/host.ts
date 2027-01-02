@@ -51,7 +51,7 @@
 // build (apps/static-app.vite.ts) and scripts/app-stub.mjs read as tap's react-shim.
 import { resource } from "@assistant-ui/tap";
 import { canWrite, statewireFile, type AltoClaims, type FileEvents, type Sql as FileSql } from "@alto-os/sdk/statewire";
-import { getStateHost, readFilter, useOnConnect, useStatewireCommands, useStatewireState, type StatewireHost } from "statewire/host";
+import { afterBroadcast, getStateHost, readFilter, useOnConnect, useStatewireCommands, useStatewireState, type StatewireHost } from "statewire/host";
 import { useEffect, useState } from "react";
 import { sessionOf, type Heard } from "../../../shared/mcp";
 import type { CommentEdit } from "alto-ui/lay";
@@ -248,7 +248,19 @@ const CommunityHost = resource((file: CommunityFile) => {
   const remount = (id: string) => {
     if (!mounted.has(id)) return;
     const { channel, thread } = streamOf(id);
-    getStateHost(state)!.mount(STREAM_PROTOCOL, file.store.stream(channel, thread, undefined, STREAM_SIZE), { key: [id] });
+    const host = getStateHost(state)!;
+    const document = () => [...host.documents().values()].find((d) => d.key?.[0] === id);
+    const mount = (stream: Stream) => host.mount(STREAM_PROTOCOL, stream, { key: [id] });
+    const was = document()?.value as Stream | undefined;
+    const now = file.store.stream(channel, thread, undefined, STREAM_SIZE);
+    const [first, start] = [was?.messages[0]?.n, now.messages[0]?.n];
+    if (!was || first === undefined || start === undefined || first === start || was.messages.at(-1)!.n < start) return mount(now);
+    // As a message comes the oldest goes, and as one is deleted an older one comes back. In one change that gives every
+    // message another place, and Statewire, which compares lists by place, sends them all to every page. So the start of
+    // the list stays as it is for now, and moves once the change went out.
+    mount({ ...now, more: was.more, messages: [...was.messages.filter((m) => m.n < start), ...now.messages.filter((m) => m.n >= first)] });
+    const mine = document();
+    afterBroadcast(() => mounted.has(id) && document() === mine && mount(now));
   };
   const unmount = (id: string) => {
     if (mounted.delete(id)) getStateHost(state)!.unmount(STREAM_PROTOCOL, [id]);
