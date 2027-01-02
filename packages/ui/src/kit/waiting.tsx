@@ -13,7 +13,8 @@ export function useWhyStopped(worker: Pick<LiveWorker, "info">, connection: { de
     setWhy(undefined);
     if (!stopped) return;
     let live = true;
-    const stream = connection.code ?? connection.message ?? connection.reason;
+    // Fixed words alone: a file's own backend may have written the code and the message.
+    const stream = [connection.code, connection.message, connection.reason].find((word) => word && /^(?:[a-z][a-z-]{1,39}|HTTP \d{3})$/.test(word));
     worker.info().then(
       () => alto.reportError("didnt-load", stream),
       (e: unknown) => {
