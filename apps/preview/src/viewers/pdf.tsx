@@ -51,7 +51,7 @@ function keepPlace(id: string, place: Place) {
 type Shown = { viewer: PDFViewer; bus: EventBus; links: PDFLinkService };
 type Found = { current: number; total: number };
 
-export default function Pdf({ reader, name, onReady, onFail }: ViewerProps) {
+export default function Pdf({ reader, name, onReady, onFail, say }: ViewerProps) {
   const scroller = useRef<HTMLDivElement>(null);
   const shown = useRef<Shown>(undefined);
   const [page, setPage] = useState(1);
@@ -158,8 +158,44 @@ export default function Pdf({ reader, name, onReady, onFail }: ViewerProps) {
   };
   const search = useRef<HTMLButtonElement>(null);
 
+  // Only the pages near the one in sight have their words on the page. A selection of all that scrolls (Select all, below),
+  // or one that holds PDF.js's own mark before the first page, is of the whole PDF: its words are read from the file, in
+  // place of PDF.js's copy, which says nothing when it fails.
+  const copying = useRef(false);
+  const copyAll = async () => {
+    if (copying.current) return;
+    copying.current = true;
+    const done = say({ text: `Copying all of ${name}`, busy: true });
+    try {
+      // The clipboard is asked for with the press: Safari lets nobody write to it later.
+      const text = shown.current!.viewer.getAllText().then((all) => new Blob([all ?? ""], { type: "text/plain" }));
+      await navigator.clipboard.write([new ClipboardItem({ "text/plain": text })]);
+      say({ text: "Copied", good: true });
+    } catch {
+      say({ text: `Couldn't copy all of ${name}`, problem: true });
+    } finally {
+      done();
+      copying.current = false;
+    }
+  };
+  const copied = useRef(copyAll);
+  copied.current = copyAll;
+  useEffect(() => {
+    const copy = (e: ClipboardEvent) => {
+      const [box, selection] = [scroller.current, getSelection()];
+      const mark = box?.querySelector("#hiddenCopyElement");
+      if (!box || !selection || !((selection.anchorNode === box && selection.focusNode === box) || (mark && selection.containsNode(mark)))) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      void copied.current();
+    };
+    window.addEventListener("copy", copy, true);
+    return () => window.removeEventListener("copy", copy, true);
+  }, []);
+
   useKeys((e) => {
     if ((e.metaKey || e.ctrlKey) && (e.shiftKey ? e.key : shortcutKey(e)) === "f") return search.current?.click(), true;
+    if (pages && (e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && shortcutKey(e) === "a") return getSelection()?.selectAllChildren(scroller.current!), true;
     if (e.metaKey || e.ctrlKey || e.altKey) return;
     if (e.key === "ArrowRight" || e.key === "ArrowLeft") return go(page + (e.key === "ArrowRight" ? 1 : -1)), true;
     if (e.key === "+" || e.key === "=" || e.key === "-") return zoom(zoomBy(scale, e.key === "-" ? -1 : 1)), true;

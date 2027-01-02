@@ -1,7 +1,7 @@
 // What every viewer is given and shares: the original to read, and whom to tell that it shows or can't.
 import { MinusSignIcon, PlusSignIcon } from "@hugeicons/core-free-icons";
 import { errorText } from "alto-ui/error-text";
-import { Icon, IconButton, Item, Menu, type AnyIcon } from "alto-ui/kit";
+import { Icon, IconButton, Item, Menu, type AnyIcon, type Toast } from "alto-ui/kit";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { Reader } from "alto-ui/original-parts";
 
@@ -18,6 +18,8 @@ export type ViewerProps = {
   onFail: (why: string, action?: "reload" | "none") => void;
   /** The share of it that is here, 0 to 1, for a viewer that needs all of it. */
   onProgress: (share: number) => void;
+  /** Shows a notice. Returns what takes it away. */
+  say: (toast: Omit<Toast, "id">) => () => void;
 };
 
 /** All of the original, for a viewer that can't start before that. `most`: the bytes it can show, and what to say of more, which isn't fetched. */

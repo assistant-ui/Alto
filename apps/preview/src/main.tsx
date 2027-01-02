@@ -183,6 +183,7 @@ function Preview({ worker }: { worker: LiveWorker }) {
           name={original.name}
           canReload={!sending && !outbox.entries.length}
           onDownload={download}
+          say={say}
         />
       ) : (
         !sending && <Empty canEdit={canEdit} onPick={() => picker.current?.click()} />
@@ -276,12 +277,14 @@ function Shown({
   name,
   canReload,
   onDownload,
+  say,
 }: {
   kind: Kind;
   reader: Reader;
   name: string;
   canReload: boolean;
   onDownload: () => void;
+  say: ViewerProps["say"];
 }) {
   const [ready, setReady] = useState(false);
   const [failure, setFailure] = useState<{ why: string; action?: "reload" | "none" }>();
@@ -330,6 +333,7 @@ function Shown({
             onReady={() => setReady(true)}
             onFail={(why, action) => setFailure({ why, action })}
             onProgress={setShare}
+            say={say}
           />
         </Suspense>
       </SkeletonReveal>
