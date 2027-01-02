@@ -1821,40 +1821,67 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
     if (grip?.id !== el.dataset.id || grip.top !== top) setGrip({ id: el.dataset.id, top, left: page.left - 30 });
   }
 
-  /** The grip dragged: the block follows as a line where it would land, and lands there when it is let go. A drag the browser takes away moves nothing. */
+  /** The drag that goes on: what it listens to goes with it, or with the page. */
+  const dragged = useRef<AbortController>(undefined);
+  useLayoutEffect(() => () => dragged.current?.abort(), []);
+
+  /** The grip dragged: the block follows as a line where it would land, and lands there when it is let go. A drag the browser takes away, or that Escape gives up, moves nothing. */
   function drag(e: ReactPointerEvent<HTMLElement>, id: string) {
     if (e.button) return;
     const from = e.clientY;
     const handle = e.currentTarget;
+    let y = from;
     let to: typeof drop;
-    const move = (m: PointerEvent) => {
-      if (!to && Math.abs(m.clientY - from) < 5) return;
+    let given = false;
+    const aim = () => {
       const page = root.current!.getBoundingClientRect();
       const all = held.current!.blocks;
       // It lands before the first block whose middle is under the pointer.
       const next = all.findIndex((b) => {
         const r = held.current!.el(b.id)!.getBoundingClientRect();
-        return m.clientY < r.top + r.height / 2;
+        return y < r.top + r.height / 2;
       });
       const before = next < 0 ? undefined : held.current!.el(all[next]!.id)!.getBoundingClientRect();
       to = { id, after: (next < 0 ? all.at(-1) : all[next - 1])?.id ?? null, top: before ? before.top - 1 : page.bottom + 1, left: page.left, width: page.width };
       setDrop(to);
     };
+    const move = (m: PointerEvent) => {
+      if (m.pointerId !== e.pointerId) return;
+      y = m.clientY;
+      if (!given && (to || Math.abs(y - from) >= 5)) aim();
+    };
+    // A wheel moves the page under a pointer that holds still.
+    const scrolled = () => void (to && !given && aim());
+    const key = (k: KeyboardEvent) => {
+      if (k.key !== "Escape" || !to || given) return;
+      k.preventDefault();
+      k.stopPropagation();
+      given = true;
+      setDrop(undefined);
+    };
     const end = (up: PointerEvent) => {
-      handle.removeEventListener("pointermove", move);
+      if (up.pointerId !== e.pointerId) return;
+      dragged.current!.abort();
       if (!to) return;
       if (up.type === "pointerup") {
         // The press that ends a drag isn't one on the grip's menu.
         handle.addEventListener("click", (c) => (c.preventDefault(), c.stopPropagation()), { capture: true, once: true });
-        held.current!.move(to.id, to.after);
+        if (!given) held.current!.move(to.id, to.after);
       }
       setDrop(undefined);
       setGrip(undefined);
     };
     handle.setPointerCapture(e.pointerId);
-    handle.addEventListener("pointermove", move);
-    handle.addEventListener("pointerup", end, { once: true });
-    handle.addEventListener("pointercancel", end, { once: true });
+    // A second finger on a grip gives up the first one's drag.
+    dragged.current?.abort();
+    setDrop(undefined);
+    const { signal } = (dragged.current = new AbortController());
+    // On the window: the grip is taken away where its block is deleted elsewhere.
+    addEventListener("pointermove", move, { signal });
+    addEventListener("pointerup", end, { signal });
+    addEventListener("pointercancel", end, { signal });
+    addEventListener("keydown", key, { signal, capture: true });
+    root.current!.closest(".page")!.addEventListener("scroll", scrolled, { signal });
   }
 
   const gripped = grip && blocks.find((b) => b.id === grip.id);
@@ -2017,7 +2044,7 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
         onScroll={() => {
           // What floats is placed from the selection, which moved with the page; with nothing floating, nothing is drawn again.
           if (marking || linked || slash) redraw();
-          if (!gripOpen) setGrip(undefined);
+          if (!gripOpen && !drop) setGrip(undefined);
           read();
         }}
         onPointerDown={(e) => {
