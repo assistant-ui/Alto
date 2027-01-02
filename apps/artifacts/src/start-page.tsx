@@ -244,7 +244,8 @@ export function Start() {
   const [making, setMaking] = useState<Making>();
   const shown = useRef(making);
   shown.current = making;
-  const [naming, setNaming] = useState<{ open: boolean; artifact?: Listed; name: string }>({ open: false, name: "" });
+  /** `filed`: the name the file took from this dialog, where the title may not have. */
+  const [naming, setNaming] = useState<{ open: boolean; artifact?: Listed; name: string; filed?: string }>({ open: false, name: "" });
   const sending = useRef(false);
 
   /** One at a time: a second press while Alto answers would send it twice. Then the list is read again. Whether it was done. */
@@ -284,15 +285,17 @@ export function Start() {
     });
   const rename = (e: FormEvent) => {
     e.preventDefault();
-    const { artifact, name } = naming;
+    const { artifact, name, filed } = naming;
     if (!artifact || !name.trim()) return;
     // The name it was shown with may be one the file can't have.
-    if (name.trim() === nameOf(artifact)) return setNaming((now) => ({ ...now, open: false }));
+    if (filed === undefined && name.trim() === nameOf(artifact)) return setNaming((now) => ({ ...now, open: false }));
     void once(async () => {
       const problem = titleProblem(name);
       if (problem) throw new Error(problem.message);
       // The file and its artifact have one name.
-      const named = await alto.files.rename(artifact.file.address, cleanTitle(name), { from: artifact.file.name });
+      const named = await alto.files.rename(artifact.file.address, cleanTitle(name), { from: filed ?? artifact.file.name });
+      // Tried again after the title's call failed, the file is called this already, and Alto refuses the old name.
+      setNaming((now) => (now.artifact === artifact ? { ...now, filed: named } : now));
       if (artifact.about) await artifact.worker?.call("rename", named);
       setNaming((now) => (now.artifact === artifact ? { ...now, open: false } : now));
     });
