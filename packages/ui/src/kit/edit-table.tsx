@@ -55,8 +55,10 @@ export function EditTable({ label, rows, ids: given, focus, onChange, onUndo, on
   const held = useRef<At | undefined>(undefined);
   /** Where that cell was, once it is gone, while the table itself has the keyboard. */
   const gap = useRef<CellGap | undefined>(undefined);
-  /** An Undo here is what changes the rows. */
-  const undone = useRef(false);
+  /** The cell Tab came from, by the id of the row it made. */
+  const tabFrom = useRef(new Map<string, { row: string; column: string }>());
+  /** An Undo or Redo here is what changes the rows. */
+  const undone = useRef<"undo" | "redo" | false>(false);
   /** The rows as last drawn, and their ids. */
   const drawn = useRef(table);
   useLayoutEffect(() => {
@@ -71,9 +73,16 @@ export function EditTable({ label, rows, ids: given, focus, onChange, onUndo, on
     const to = cellIn(was.ids, ids, held.current);
     // Taken out itself: the cell in its place is another one, and nothing is typed into that unasked.
     if (!to && mine) {
-      // The first cell of a row that was the last goes back to the one before it, where the Tab that made the row was.
-      const back = held.current.r >= rows.length && !held.current.c;
-      return void cell({ r: Math.min(held.current.r, rows.length - 1), c: back ? wide - 1 : Math.min(held.current.c, wide - 1) })?.focus({ preventScroll: true });
+      const row = was.ids.rows[held.current.r]!;
+      let back = mine === "undo" && !held.current.c && !ids.rows.includes(row) ? tabFrom.current.get(row) : undefined;
+      // One Undo may take out more than one such row.
+      while (back && !ids.rows.includes(back.row)) back = tabFrom.current.get(back.row);
+      if (back) {
+        const r = ids.rows.indexOf(back.row);
+        const c = ids.columns.indexOf(back.column);
+        if (r >= 0 && c >= 0) return void cell({ r, c })?.focus({ preventScroll: true });
+      }
+      return void cell({ r: Math.min(held.current.r, rows.length - 1), c: Math.min(held.current.c, wide - 1) })?.focus({ preventScroll: true });
     }
     if (!to) {
       gap.current = cellGap(was.ids, ids, held.current);
@@ -162,7 +171,7 @@ export function EditTable({ label, rows, ids: given, focus, onChange, onUndo, on
   const deleteColumn = (c: number) => act((rows) => rows.map((row) => row.filter((_, j) => j !== c)), { r: at?.r ?? 0, c: Math.min(c, wide - 2) });
 
   const undo = (again: boolean) => {
-    undone.current = true;
+    undone.current = again ? "redo" : "undo";
     if (!onUndo?.(again)) undone.current = false;
   };
 
@@ -184,7 +193,14 @@ export function EditTable({ label, rows, ids: given, focus, onChange, onUndo, on
     if (e.key === "Tab" && !e.altKey && !e.metaKey && !e.ctrlKey) {
       const i = r * wide + c + (e.shiftKey ? -1 : 1);
       if (i < 0) return;
-      if (i >= rows.length * wide) return onChange && (e.preventDefault(), void addRow(rows.length, 0));
+      if (i >= rows.length * wide) {
+        if (!onChange) return;
+        e.preventDefault();
+        addRow(rows.length, 0);
+        const row = last.current?.ids.rows[rows.length];
+        if (onUndo && row) tabFrom.current.set(row, { row: ids.rows[r]!, column: ids.columns[c]! });
+        return;
+      }
       go({ r: Math.floor(i / wide), c: i % wide });
     } else if (e.key === "ArrowUp" || e.key === "ArrowDown") {
       if (e.shiftKey || e.altKey || e.metaKey || e.ctrlKey || field.selectionStart !== field.selectionEnd) return;
