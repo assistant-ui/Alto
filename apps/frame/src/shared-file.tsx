@@ -120,9 +120,11 @@ export function SharedFile({ worker, id, kept }: { worker: LiveWorker; id: strin
   const viewportKey = `${id}:viewport`;
   const unsent = useKeepUnsent<Commands>(worker, ({ method, params }, answer) => {
     if (method !== "apply") return undefined;
-    const written = Object.entries(writtenIn(params[0]));
-    // Those of a layer that somebody deleted are not refused: the answer names it.
-    return Object.fromEntries(answer ? written.filter(([id]) => "gone" in answer && answer.gone?.includes(id)) : written);
+    const written = writtenIn(params[0]);
+    if (!answer) return written;
+    if (!("changed" in answer)) return undefined;
+    const lost = [...(answer.gone ?? []), ...(answer.unsaved ?? [])].filter((id) => written[id]?.trim());
+    return lost.length ? Object.fromEntries(lost.map((id) => [id, written[id]])) : !!answer.kept?.length || undefined;
   });
   const [transport] = useState(() => cloudTransport<State, Commands>(worker));
   const { state, getState, commands, invoke, outbox, connection, setContext } = useStatewire<State | undefined, Commands>({ transport, optimistic, ...unsent.keeps });
@@ -157,9 +159,13 @@ export function SharedFile({ worker, id, kept }: { worker: LiveWorker; id: strin
     const send = (ops: readonly Op[]) =>
       sending
         .add(commands.apply([...ops]))
-        .then(({ kept, gone = [] }) => {
-          if (kept?.length) made.set({ notice: kept.some((id) => getState()?.nodes[id]?.type === "text") ? "Someone has written in that since, so it stays." : "Someone has put something in that since, so it stays." });
-          return { gone };
+        .then(({ changed, kept, gone = [], unsaved = [] }) => {
+          if (kept?.length) made.set({ notice: "Someone changed or removed a layer since. Their changes stay." });
+          if (unsaved.length) {
+            const written = writtenIn(ops);
+            made.unsaved(Object.fromEntries(unsaved.map((id) => [id, written[id] ?? ""])));
+          }
+          return { gone, unsaved, skipped: changed === 0 && !!kept?.length };
         })
         .catch((error: unknown) => {
           console.error("[frame] the file refused a change:", error);
@@ -167,13 +173,17 @@ export function SharedFile({ worker, id, kept }: { worker: LiveWorker; id: strin
           made.refused(errorText(error));
           return undefined;
         });
-    const made = new Editor({ ...emptyDoc(), nodes: state.nodes, viewport: saved ?? emptyDoc().viewport }, send);
+    const made = new Editor({ ...emptyDoc(), nodes: state.nodes, viewport: saved ?? emptyDoc().viewport }, send, (text) =>
+      words.add(new Error("Your words couldn't be saved in this layer."), text),
+    );
     setEditor(made);
   }, [isReady, editor, state, saved, commands, getState]);
 
   useEffect(() => {
-    if (state) editor?.receive(state.nodes);
-  }, [editor, state]);
+    // A commit after this render is already in the optimistic state.
+    const latest = getState();
+    if (latest) editor?.receive(latest.nodes);
+  }, [editor, state, getState]);
 
   // Presence: the newest cursor and selection, and a beat every HEARTBEAT_MS so the others keep showing this person. A
   // beat with nothing changed since the last send says only that: this person's other window, where they last did

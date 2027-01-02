@@ -1,5 +1,5 @@
 import { lay } from "alto-ui/lay";
-import { apply, sawIn } from "../../shared/model/apply";
+import { apply, sawIn, subtreeMark } from "../../shared/model/apply";
 import { placementIn } from "./hierarchy-ops";
 import { IDENTITY, invert, localMatrix, multiply, parentMatrix, worldMatrix, type Matrix } from "../../shared/model/geometry";
 import { transact } from "../../shared/model/transact";
@@ -62,14 +62,17 @@ export function recordText(history: History, inverse: Inverse, id: string, befor
   const last = history.undo.at(-1);
   const [was, now] = [before.nodes[id], after.nodes[id]];
   if (!was || !("content" in was) || (now && !("content" in now)) || !last?.ops.some(writes(id))) return record(history, inverse);
-  const whole = joined(last.whole, inverse.whole, id, was, now);
-  return { undo: [...history.undo.slice(0, -1), { ops: joined(last.ops, inverse.ops, id, was, now), whole, left: around(after, whole) }], redo: [] };
+  const whole = joined(last.whole, inverse.whole, id, was, now, before, after);
+  return { undo: [...history.undo.slice(0, -1), { ops: joined(last.ops, inverse.ops, id, was, now, before, after), whole, left: around(after, whole) }], redo: [] };
 }
 
 /** The step `last` with what a later save of the same text layer adds to it. */
-function joined(last: UndoOp[], inverse: UndoOp[], id: string, was: TextNode, now: TextNode | undefined): UndoOp[] {
+function joined(last: UndoOp[], inverse: UndoOp[], id: string, was: TextNode, now: TextNode | undefined, before: Doc, after: Doc): UndoOp[] {
   /** What this save changed besides the words, as it was: the step's own is older, and stays. */
   const older = setsOf(inverse);
+  // Undo returns to the first values, but compares each one with the last save that changed it.
+  const seen = new Map<string, Record<string, string>>();
+  for (const op of inverse) if (op.type === "set") seen.set(op.id, { ...op.seen, ...seen.get(op.id) });
   const first = setsOf(last);
   /** Emptied, the layer is gone, and the groups it was the last thing in: undone, they come back as they were at the step's start, the groups first, and it with its first words. */
   const back = now
@@ -86,15 +89,15 @@ function joined(last: UndoOp[], inverse: UndoOp[], id: string, was: TextNode, no
       if (op.type !== "set" || !older.has(op.id)) return [op];
       const props = older.get(op.id);
       older.delete(op.id);
-      return [{ ...op, props: { ...props, ...op.props } }];
+      return [{ ...op, props: { ...props, ...op.props }, seen: { ...op.seen, ...seen.get(op.id) } }];
     }
     // Made in this edit, and gone with it: nothing to bring back.
-    if (op.type === "delete") return !now ? [] : [op.saw === sawIn(was) ? { ...op, saw: sawIn(now) } : op];
+    if (op.type === "delete") return !now ? [] : [op.seen === subtreeMark(was, before.nodes) ? { ...op, saw: sawIn(now), seen: subtreeMark(now, after.nodes) } : op];
     // Its place, where its frame gave it another, goes with its words: before them the layer isn't there yet.
     if (op.type !== "set" || op.was === undefined || typeof op.props.content !== "string") return op.type === "set" ? [] : [op];
     const props = { ...older.get(id), ...first.get(id), content: lay(op.was, was.content, op.props.content).text };
     if (!now) return own?.type === "create" ? [...back, { ...own, node: { ...own.node, ...props } as SceneNode }] : [op];
-    return [{ ...op, props, was: now.content }];
+    return [{ ...op, props, was: now.content, seen: { ...op.seen, ...seen.get(id) } }];
   });
   older.delete(id);
   const more = inverse.filter((op) => op.type === "set" && older.has(op.id));
@@ -223,7 +226,7 @@ function putBack(doc: Doc, op: Exclude<Op, { type: "delete" }>, { was, parent, g
   if (self && now && layersOf(node.id, self).some((m) => sameMatrix(m, IDENTITY))) world = multiply(world, multiply(invert(self.at), worldMatrix(doc, now)));
   const { x, y } = placementIn(doc, node, node.parentId, world);
   if (op.type === "create") return { ...op, node: { ...node, x, y } };
-  return { ...op, props: { ...op.props, ...(op.props.x !== undefined && { x }), ...(op.props.y !== undefined && { y }) } };
+  return { ...op, ...(op.at && now && { at: { x: now.x, y: now.y } }), props: { ...op.props, ...(op.props.x !== undefined && { x }), ...(op.props.y !== undefined && { y }) } };
 }
 
 /** `step` as it runs on `doc`: each op marked keepPlace with the x, y and rotation that keep its layer in place, and each `from` with where that is by now. */

@@ -1,4 +1,4 @@
-import { apply, sawIn } from "../../shared/model/apply";
+import { apply, sawIn, subtreeMark } from "../../shared/model/apply";
 import { IDENTITY, invert, matrixRotation, multiply, normalizeAngle, parentBounds, positionForCenter, transformPoint, unionRects, worldMatrix, type Matrix } from "../../shared/model/geometry";
 import { makeNode, nextName } from "../../shared/model/nodes";
 import { childrenOf, isAncestor, isContainer, keysAbove, keysAt, subtree, topLevelIds, untieOps } from "../../shared/model/tree";
@@ -35,15 +35,20 @@ function untied(doc: Doc, parentIds: Iterable<string | null>): { doc: Doc; ops: 
   return ops.length ? { doc: apply(doc, ops).doc, ops } : { doc, ops };
 }
 
-/** A person's delete of a layer, which names what they saw in it: what someone else wrote or put in it since stays. */
-const deleteOf = (node: SceneNode): Op => ({ type: "delete", id: node.id, saw: sawIn(node) });
+/** A person's delete of a layer, which names what they saw in it: a layer changed since stays. */
+const deleteOf = (doc: Doc, node: SceneNode, withChildren = false): Op => ({
+  type: "delete",
+  id: node.id,
+  saw: sawIn(node),
+  seen: subtreeMark(node, doc.nodes, withChildren),
+});
 
 /** Deletes the nodes and everything inside them (children before parents). */
 export function deleteOps(doc: Doc, ids: readonly string[]): Op[] {
   return topLevelIds(doc, ids).flatMap((id) =>
     subtree(doc, id)
       .reverse()
-      .map(deleteOf),
+      .map((node) => deleteOf(doc, node, node.type === "group" && childrenOf(doc, node.id).length > 0)),
   );
 }
 
@@ -127,7 +132,7 @@ export function ungroupOps(doc: Doc, ids: readonly string[]): { ops: Op[]; child
         ...(group.opacity < 1 && { opacity: child.opacity * group.opacity }),
       },
     }));
-    step.push(deleteOf(group));
+    step.push(deleteOf(current, group));
     current = apply(current, step).doc;
     ops.push(...step);
     childIds.push(...children.map((child) => child.id));

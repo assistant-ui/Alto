@@ -89,7 +89,7 @@ export interface EditorState {
 type Listener = () => void;
 
 /** Where an editor sends each batch that changed its document: to the file (sync.ts). */
-type Send = (ops: readonly Op[]) => void | Promise<{ gone: string[] } | undefined>;
+type Send = (ops: readonly Op[]) => void | Promise<{ gone: string[]; skipped?: boolean; unsaved?: string[] } | undefined>;
 
 /**
  * Editor state outside React. Every document change of its own goes through `commit` or a history step, and each
@@ -104,6 +104,7 @@ export class Editor {
   constructor(
     doc: Doc,
     private readonly send: Send,
+    readonly unsaved: (words: Record<string, string>) => void,
   ) {
     this.state = {
       doc,
@@ -149,6 +150,7 @@ export class Editor {
       this.set({ ...cleared, notice: VIEW_ONLY });
       return;
     }
+    ops = changesOnly(this.state.doc, ops);
     const result = transact(this.state.doc, ops);
     // A batch that would break the tree (a node under a parent that is gone) is refused, as the file's host refuses it.
     const broken = treeError(result.doc.nodes);
@@ -158,7 +160,7 @@ export class Editor {
     }
     // A layer let go where it was stacks and looks as before: no step for Undo, and nothing for the file. Only sets on
     // layers still here: any other batch can do something to the file although it does nothing to this copy.
-    if (result.ops.length === 0 || (ops.every((op) => op.type === "set" && this.state.doc.nodes[op.id]) && showsSame(this.state.doc, result.doc))) {
+    if (result.ops.length === 0 || (!result.kept.length && ops.every((op) => op.type === "set" && this.state.doc.nodes[op.id]) && showsSame(this.state.doc, result.doc))) {
       this.set({ ...cleared, selection: existing(this.state.doc, selection) });
       return;
     }
@@ -166,8 +168,31 @@ export class Editor {
     const before = this.state.doc;
     const inverse = keepingPlace(before, result.doc, result);
     const pen = this.state.pen?.points.length ? this.state.pen : null;
-    this.set({ ...cleared, pen, doc: result.doc, history: text ? recordText(this.state.history, inverse, text, before, result.doc) : record(this.state.history, inverse), selection: existing(result.doc, selection) });
-    return this.send(changesOnly(before, ops));
+    const previous = this.state.history;
+    const history = text ? recordText(previous, inverse, text, before, result.doc) : record(previous, inverse);
+    this.set({ ...cleared, pen, doc: result.doc, history, selection: existing(result.doc, selection) });
+    if (history === previous) return this.send(ops);
+    return this.sendStep(ops, history, "undo", text && wroteLast(previous, text) ? previous.undo.slice(-1) : []);
+  }
+
+  /** A skipped change has no inverse. In particular, undoing words that never went in could put old words back. */
+  private sendStep(ops: readonly Op[], after: History, side: keyof History, prior: History["undo"] = []): ReturnType<Send> {
+    const step = after[side].at(-1);
+    const sent = this.send(ops);
+    if (!sent || !step) return sent;
+    // A save joined to an earlier one replaces its step. Keep that earlier save undoable.
+    return sent.then((answer) => {
+      const { history } = this.state;
+      if (!answer || (!answer.skipped && !answer.unsaved?.length) || !history[side].includes(step)) return answer;
+      const undoable = (batch: typeof step.ops) => batch.map((op) => {
+        if (op.type !== "set" || op.was === undefined || !answer.unsaved?.includes(op.id)) return op;
+        const { content: _content, width: _width, height: _height, ...props } = op.props;
+        return { ...op, props, was: undefined };
+      });
+      const kept = answer.skipped ? prior : [{ ...step, ops: undoable(step.ops), whole: undoable(step.whole) }];
+      this.set({ history: { ...history, [side]: history[side].flatMap((entry) => entry === step ? kept : [entry]) } });
+      return answer;
+    });
   }
 
   /** A text written in several saves is left: its one step for Undo as it ended, or none where that is `asBegun`. */
@@ -244,8 +269,9 @@ export class Editor {
       pen: null,
       ...(textEdit && (gone(textEdit.node.parentId) || (!textEdit.isNew && !nodes[textEdit.node.id])) ? { textEdit: null } : {}),
     };
+    const previous = this.state.history;
     this.set({ doc: result.doc, history: result.history, preview: null, selection: existing(result.doc, this.state.selection), ...ends });
-    this.send(result.ops);
+    this.sendStep(result.ops, result.history, previous.undo.length > result.history.undo.length ? "redo" : "undo");
   }
 
   /**

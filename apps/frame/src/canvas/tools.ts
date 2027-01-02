@@ -95,6 +95,7 @@ export function saveTextEdit(editor: Editor, text: string) {
   const node = isNew ? textEdit.node : (doc.nodes[textEdit.node.id] as TextNode | undefined);
   if (!node) return;
   const both = isNew ? text : lay(textEdit.node.content, text, node.content).text;
+  if (both.length > MAX_TEXT) return editor.unsaved({ [node.id]: text });
   const size = measureWith(node, { content: both });
   textEdit.goes.text = both;
   if (isNew) void editor.commit([{ type: "create", node: { ...node, content: text, name: cut(text, NAME_CHARS), ...size } }], selection);
@@ -128,6 +129,7 @@ export function commitTextEdit(editor: Editor, content?: string) {
   const node = isNew ? newLayer(doc, { ...textEdit, node: sized(textEdit.node, text) }) : (current as TextNode);
   // What someone else wrote in it meanwhile is measured with it.
   const both = isNew ? text : lay(textEdit.node.content, text, node.content).text;
+  if (both.length > MAX_TEXT) return editor.unsaved({ [node.id]: text });
   const size = measureWith(node, { content: both });
   if (isNew) {
     if (text.trim()) editor.commit([{ type: "create", node: { ...node, name: cut(text, NAME_CHARS) } }], [node.id]);

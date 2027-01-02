@@ -7,6 +7,7 @@ import type { Doc, FrameNode, Op } from "./types";
 export const EPSILON = 1e-6;
 
 interface TransactResult {
+  kept: string[];
   doc: Doc;
   /**
    * Everything that was applied, derived layout ops included. A shared file sends only the batch it was given: its host
@@ -39,7 +40,7 @@ function layoutFrameOps(doc: Doc, frame: FrameNode): Op[] {
 
 /**
  * Keeps a group's box equal to its children's bounds without moving anything on
- * screen, or deletes the group when it has no children left.
+ * screen, or deletes the group when it loses its last child.
  */
 function fitGroupOps(doc: Doc, groupId: string): Op[] {
   const group = doc.nodes[groupId];
@@ -71,6 +72,7 @@ function fitGroupOps(doc: Doc, groupId: string): Op[] {
  * Resizing that group also places a layer in its parent.
  */
 function withoutLoneSizes(doc: Doc, ops: readonly Op[]): readonly Op[] {
+  if (!ops.some((op) => op.type === "set" && (op.props.width ?? op.props.height) !== undefined && doc.nodes[op.id]?.type === "group")) return ops;
   const placed = new Set<string | null | undefined>();
   const sizedGroups = new Set<string>();
   for (const op of changesOnly(doc, ops)) {
@@ -99,6 +101,7 @@ function withoutLoneSizes(doc: Doc, ops: readonly Op[]): readonly Op[] {
 export function transact(doc: Doc, ops: readonly Op[]): TransactResult {
   ops = withoutLoneSizes(doc, ops);
   let current = apply(doc, ops);
+  const { kept } = current;
   const all: Op[] = [...ops];
   let { inverse } = current;
   let whole = inverse;
@@ -114,7 +117,12 @@ export function transact(doc: Doc, ops: readonly Op[]): TransactResult {
   const groups = Object.values(current.doc.nodes)
     .filter((n) => n.type === "group")
     .sort((a, b) => depthOf(current.doc, b.id) - depthOf(current.doc, a.id));
-  for (const group of groups) run(fitGroupOps(current.doc, group.id), !sized.has(group.id));
+  for (const group of groups) {
+    const fit = fitGroupOps(current.doc, group.id);
+    // A guarded delete can leave a changed group empty. An unrelated edit later must leave it there too.
+    if (fit[0]?.type === "delete" && (kept.includes(group.id) || (doc.nodes[group.id] && !childrenOf(doc, group.id).length))) continue;
+    run(fit, !sized.has(group.id));
+  }
   for (const node of Object.values(current.doc.nodes)) if (node.type === "frame") run(layoutFrameOps(current.doc, node));
-  return { doc: current.doc, ops: all, inverse, whole };
+  return { doc: current.doc, ops: all, inverse, whole, kept };
 }

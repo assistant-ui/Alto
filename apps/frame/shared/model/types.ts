@@ -129,10 +129,13 @@ export type Op =
    */
   | { type: "create"; node: SceneNode; was?: string; keep?: true }
   /**
-   * `saw`: what its person saw in it (sawIn): a text someone else has written in since stays, and so does a frame or group
-   * with something in it that the batch doesn't delete. `was`: the words of a text that was emptied, and so goes: words
-   * someone else wrote in it since stay, alone.
+   * `seen` marks the whole layer. Older pages check its words (`saw`) or merge an edit that emptied it (from `was`).
+   * A frame or group stays if it still has children after the batch.
    */
-  | { type: "delete"; id: string; saw?: string; was?: string }
-  /** `was`: the words a text's new `content` was changed from, so what someone else wrote in it since stays (alto-ui/lay). */
-  | { type: "set"; id: string; props: NodeProps; was?: string };
+  | { type: "delete"; id: string; saw?: string; seen?: string; was?: string }
+  /**
+   * `at` is the local position before a move inside a group that may be fitted again.
+   * `seen` marks just the properties being changed, in pairs for position and size.
+   * `was`: the words a text's new `content` was changed from, so what someone else wrote in it since stays (alto-ui/lay).
+   */
+  | { type: "set"; id: string; props: NodeProps; at?: Vec; seen?: Record<string, string>; was?: string };

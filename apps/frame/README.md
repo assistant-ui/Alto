@@ -33,11 +33,16 @@ key like `a0`; later siblings draw on top), `name`, `x`, `y`, `width`, `height` 
 
 `parseOps` in `shared/model/serialize.ts` reads each one:
 
-- `{ "type": "create", "node": <a whole node> }` adds it, or replaces the node with that id.
+- `{ "type": "create", "node": <a whole node> }` adds it. An agent can replace an existing node with its revision.
 - `{ "type": "set", "id": "...", "props": { ... } }` changes some of a node's fields (not `id` or `type`).
 - `{ "type": "delete", "id": "..." }` removes one node. Delete its children in the same batch, or the batch is refused.
 
-`apply` sizes each text once per batch, at the last `set` that changes its `content` or `fontSize`. Giving a `width` or
+The page marks the properties it changes, or the whole layer for a delete. The file leaves newer changes alone
+and names those layers in `kept`. Auto layout controls child positions and groups fit their contents. Those
+adjustments do not count as edits. When two people type, a measured box can change as their words merge. A new layer keeps any existing layer with its id. Text edits merge with newer words.
+The page offers the unsaved words to copy if the combined text is too long.
+
+The agent’s `apply` sizes each text once per batch, at the last `set` that changes its `content` or `fontSize`. Giving a `width` or
 `height` in that same `set` turns off automatic sizing. An earlier `set` of `width`, `height` or `x` determines the
 starting box. A later `set` overrides only the properties it names. For example, setting `width` after adding two lines
 keeps the extra height.

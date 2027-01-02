@@ -39,8 +39,8 @@ export type State = {
   here: OpenIn[];
 };
 export type Commands = {
-  /** Answers how many nodes changed; which layers a delete left there, and which texts new words were for are gone (apply's `kept` and `gone`). */
-  apply(ops: Op[]): { changed: number; kept?: string[]; gone?: string[] };
+  /** Answers how many nodes changed, which layers kept newer changes and which words need recovering. */
+  apply(ops: Op[]): { changed: number; kept?: string[]; gone?: string[]; unsaved?: string[] };
   /**
    * Answers the caller's user id, so the page can tell its own entry from the others, and whether they may apply. With
    * `beat` (nothing changed since the page last sent) it only keeps the entry: the person's other window, where they
@@ -145,13 +145,13 @@ function sameNode(a: SceneNode | undefined, b: SceneNode | undefined): boolean {
  * Runs `ops` on `nodes` as the page's commit does and checks what it leaves: answers each node that changed, or null
  * for one that went, and what the batch found otherwise than its sender did, or throws the reject.
  */
-function checkedBatch(nodes: Readonly<Record<string, SceneNode>>, size: number, ops: unknown): { changed: Record<string, SceneNode | null>; kept: string[]; gone: string[] } {
+function checkedBatch(nodes: Readonly<Record<string, SceneNode>>, size: number, ops: unknown): { changed: Record<string, SceneNode | null>; kept: string[]; gone: string[]; unsaved: string[] } {
   const parsed = parseOps(ops);
   // The detail stays in the message: an agent's apply (the MCP tool) needs it to fix its ops.
   if (!parsed.ok) throw invalid(`It isn't a valid change (${parsed.error}).`);
   // The tree is checked before transact() too: its group fits and auto layout walk parents and children, which a
   // node put inside itself would never let end.
-  const { doc, kept, gone } = apply({ ...emptyDoc(), nodes }, parsed.value);
+  const { doc, kept, gone, unsaved } = apply({ ...emptyDoc(), nodes }, parsed.value);
   const raw = treeError(doc.nodes);
   if (raw) throw invalid(`It would break the layer tree (${raw}).`);
   const after = transact({ ...emptyDoc(), nodes }, parsed.value).doc.nodes;
@@ -175,7 +175,7 @@ function checkedBatch(nodes: Readonly<Record<string, SceneNode>>, size: number, 
   if (sizeAfter > MAX_SIZE && sizeAfter > size) throw new StatewireReject("This design is full. Delete some layers first.", { code: "full" });
   const broken = treeError(after);
   if (broken) throw invalid(`It would break the layer tree (${broken}).`);
-  return { changed, kept, gone };
+  return { changed, kept, gone, unsaved };
 }
 
 const isPoint = (v: unknown): v is Vec => typeof v === "object" && v !== null && Number.isFinite((v as Vec).x) && Number.isFinite((v as Vec).y);
@@ -205,7 +205,7 @@ const FrameHost = resource((file: FrameFile) => {
   const commands = useStatewireCommands(wholeCommands(file, ctl, {
     apply(ops: Op[]) {
       admit(canWrite(this), ops);
-      const { changed, kept, gone } = checkedBatch(nodes.all(), nodes.size, ops);
+      const { changed, kept, gone, unsaved } = checkedBatch(nodes.all(), nodes.size, ops);
       nodes.write(changed);
       if (Object.keys(changed).length > REPLACE_AT) state.nodes = { ...nodes.all() };
       else {
@@ -214,7 +214,7 @@ const FrameHost = resource((file: FrameFile) => {
           else delete state.nodes[id];
         }
       }
-      return { changed: Object.keys(changed).length, ...(kept.length && { kept }), ...(gone.length && { gone }) };
+      return { changed: Object.keys(changed).length, ...(kept.length && { kept }), ...(gone.length && { gone }), ...(unsaved.length && { unsaved }) };
     },
     presence(p: { cursor: Vec | null; selection: string[]; beat?: boolean }) {
       const user = this.caller.auth!;

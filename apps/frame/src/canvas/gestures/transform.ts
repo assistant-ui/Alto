@@ -129,7 +129,10 @@ export function endMove(editor: Editor, g: Extract<Gesture, { kind: "move" }>, e
   // In an auto layout frame its direct children are reordered by the drop; a group's child stays in its group.
   const leaving = g.ids.filter((id) => owningFrame(moved, id) !== g.drop || (isLayout && moved.nodes[id]?.parentId === g.drop));
   const position = isLayout && target ? layoutPosition(moved, target, toWorld(editor, screen), new Set(g.ids)) : undefined;
-  editor.commit([...changesOnly(g.startDoc, g.ops), ...(leaving.length ? reparentOps(moved, leaving, g.drop, position) : [])]);
+  // The placement in the new frame already includes the drag. Send it as one move from where the drag started.
+  const drop = leaving.length ? reparentOps(moved, leaving, g.drop, position) : [];
+  const placed = new Set(drop.flatMap((op) => op.type === "set" && op.props.parentId !== undefined ? [op.id] : []));
+  editor.commit(changesOnly(g.startDoc, [...g.ops.filter((op) => op.type !== "set" || !placed.has(op.id)), ...drop]));
 }
 
 export function updateResize(editor: Editor, g: Extract<Gesture, { kind: "resize" }>, e: PointerEvent, world: Vec) {
@@ -180,7 +183,6 @@ export function updateRotate(editor: Editor, g: Extract<Gesture, { kind: "rotate
 }
 
 export function endTransform(editor: Editor, g: Extract<Gesture, { kind: "resize" | "line-end" | "rotate" }>) {
-  // Only what the gesture changed from where it began: a prop it didn't (the height, for a width drag) may
-  // have been changed by someone else meanwhile, and sent as it was it would undo that.
+  // Compare with the start of the gesture, even if a newer state arrived during the drag.
   editor.commit(changesOnly(g.startDoc, g.ops));
 }
