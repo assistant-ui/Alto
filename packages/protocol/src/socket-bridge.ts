@@ -38,9 +38,9 @@ const MOST_HEADERS = 16 * 1024;
 /**
  * What all the sockets of this host hold at once, in bytes: events, frames that wait, and what pages haven't taken. One app's
  * page and its file write all of it, and every other app's files are on the same host. A page that finds no room waits its
- * turn; one that is being served is ended only where what others haven't taken fills the limit and an event more. At most one
- * event (MOST_EVENT) goes over each limit, where waiting frames and what pages haven't taken fill it alone, and beside it each
- * socket has one piece of an event that is no larger.
+ * turn. One that is being served is ended as it sends a frame, where waiting frames fill the limit, or all that is held fills
+ * it and an event more. At most one event (MOST_EVENT) goes over each limit, where waiting frames and what pages haven't taken
+ * fill it alone, and beside it each socket has one piece of an event that is no larger.
  */
 const MOST_HELD = 256 * 1024 * 1024;
 const MOST_OF_APP = 64 * 1024 * 1024;
