@@ -30,6 +30,8 @@ heading and each item into editable blocks. For example, this creates two to-dos
 
 Bullets (`-`) and numbered lists (`1.`, `2.`, …) work too.
 When checking for a list, Docs ignores one byte order mark (`U+FEFF`) at the start of the pasted text.
+You can indent the heading by up to three spaces. If you use a tab or more than three spaces
+before the opening `#` marks, Docs keeps the whole paste as plain text.
 Use one or more spaces or tabs after the `#` marks. Docs keeps the spacing within the heading.
 Docs drops closing `#` marks separated from the title by a space or tab, so `## C# ###` becomes `C#`.
 Docs allows one blank line after the heading and one at the end of the list. Either can contain spaces
