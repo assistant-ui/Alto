@@ -35,7 +35,7 @@ import { startUpdateChecks } from "../apps/updates/schedule";
 import { getApp, onAppsChanged } from "../apps/records/store";
 import { missed, useRetry } from "../files/opening/use-retry";
 import { isStaleChunk } from "../platform/browser/chunk-retry";
-import { CHUNK_FAILED, CHUNK_GONE, chunkGone } from "../platform/browser/stale-chunks";
+import { PartError, partError } from "../platform/browser/stale-chunks";
 import type { InstalledApp } from "../apps/records/model";
 import { whenQuiet } from "../apps/updates/build-moves";
 import { holds } from "../apps/updates/release-app-tabs";
@@ -56,8 +56,8 @@ interface Open {
   page?: string;
 }
 /** What is in the app's place: one of them, so a message never stays over a file that was opened since. */
-/** `unread`: found while Alto couldn't say who is signed in. Once it can, it is looked for again; an open file stays. */
-type View = { open: Open } | { problem: string; unread?: true } | { none: true; unread?: true };
+/** `part`: Alto's own code for it didn't load, which only a new page can mend. `unread`: found while Alto couldn't say who is signed in. Once it can, it is looked for again; an open file stays. */
+type View = { open: Open } | { problem: string; part?: true; unread?: true } | { none: true; unread?: true };
 
 /** Whether `was`, who was here last, is the one signed in now: what a frame started for them waits for. With nobody to ask (no network), it is them, as everywhere in Alto, unless another tab knows better by then. */
 const samePerson = (was: string): Promise<boolean> =>
@@ -145,14 +145,14 @@ function Mini({ first, whose, known }: { first?: Open; whose?: string; known?: P
       .then((found) => !gone && setView(found ? { open: found } : { none: true, ...(!somebody && { unread: true }) }))
       .catch(async (e: unknown) => {
         // Alto's own code for it didn't come: the line too, unless the site answers for the file.
-        const part = isStaleChunk(e) ? { missing: await chunkGone(e) } : undefined;
+        const part = e instanceof PartError ? e : await partError(e);
         if (gone) return;
         const again = () => setTurn((n) => n + 1);
-        if (part && part.missing === undefined) return wait(again, "Part of Alto didn't load.");
+        if (!part && isStaleChunk(e)) return wait(again, "Part of Alto didn't load.");
         if (missed(e) || (e as { silent?: boolean }).silent) return wait(again, (e as Error).message);
-        // What find.ts says itself of a link (NotOpened) is no fault to file.
-        if (!(e as { said?: true }).said) fileShellError("open-failed", reportMessage(e));
-        setView({ problem: part ? (part.missing ? CHUNK_GONE : CHUNK_FAILED) : e instanceof Error ? e.message : String(e), ...(!somebody && { unread: true }) });
+        // What find.ts says itself of a link (NotOpened) is no fault to file, and a part that didn't load is filed as one.
+        if (!part && !(e as { said?: true }).said) fileShellError("open-failed", reportMessage(e));
+        setView({ problem: part ? part.message : e instanceof Error ? e.message : String(e), ...(part && { part: true }), ...(!somebody && { unread: true }) });
       });
     return () => void (gone = true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -184,7 +184,7 @@ function Mini({ first, whose, known }: { first?: Open; whose?: string; known?: P
         ) : away && !seeker ? (
           <Says title={app.name} text={UNREAD_WORDS} act="Try again" onAct={() => void loadAccount(true)} />
         ) : view && "problem" in view ? (
-          <Says title={`${app.name} can't open`} text={view.problem} act="Try again" onAct={() => (setTurn((n) => n + 1), setView(undefined))} other="Open Alto" onOther={openAlto} />
+          <Says title={`${app.name} can't open`} text={view.problem} act={view.part ? "Reload" : "Try again"} onAct={view.part ? () => location.reload() : () => (setTurn((n) => n + 1), setView(undefined))} other="Open Alto" onOther={openAlto} />
         ) : view && "none" in view ? (
           <Says title={app.name} text="Open one of your files, or start a new one." act="New" onAct={() => void import("./find").then((m) => m.newFile(app)).then((id) => id && setView({ open: { id } })).catch(failed)} other="Your files" onOther={() => wantMenu(true)} />
         ) : !view && notice ? (
