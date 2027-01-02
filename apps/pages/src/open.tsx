@@ -1,5 +1,10 @@
 import "./styles.css";
 import { alto, CloudError, type LiveWorker } from "@alto-os/sdk";
+import { alertDialog } from "@ui-sdk/core/alert-dialog";
+import { dialog } from "@ui-sdk/core/dialog";
+import { menu } from "@ui-sdk/core/menu";
+import { popover } from "@ui-sdk/core/popover";
+import { tooltip } from "@ui-sdk/core/tooltip";
 import { errorText } from "alto-ui/error-text";
 import { SkeletonReveal } from "alto-ui/kit";
 import "alto-ui/kit/theme";
@@ -130,4 +135,7 @@ async function start(onFile: (id: string) => void): Promise<Opened> {
   }
 }
 
+// The first popup of each kind writes a rule of its own on the document, and the browser then styles and lays out all of it
+// again. Made and gone here, each writes its rule while that is only the skeleton, not as the page is read.
+for (const popup of [alertDialog, dialog, menu, popover, tooltip]) popup({ id: "", open: false }).destroy();
 createRoot(document.getElementById("root")!).render(<App />);
