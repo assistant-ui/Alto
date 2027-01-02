@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, statSync, writeFileSync, writeSync } from "node
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { plainName, savedName, sentAs } from "./file-name.ts";
-import { BOOLEANS, Usage, asksHelp, flag, has, parseArgs, refuseUnknownFlags, usageIn, type Args } from "./args.ts";
+import { BOOLEANS, Usage, asksHelp, flag, has, parseArgs, refuseEmptyFlags, refuseUnknownFlags, usageIn, type Args } from "./args.ts";
 import { textFromStdin } from "./stdin-text.ts";
 import { SignedOut, appNamed, auth, bearer, forgetTokens, hostOf, isLoopback, loginCommand, oneForAll, signIn, signIns, signInAt, signOut, userName } from "./auth.ts";
 import { letGo, sessionHosts } from "./agent-session.ts";
@@ -681,13 +681,6 @@ function sessionClient(io: Out): WorkspaceClient {
   return new WorkspaceClient(personalTriage() ?? noWorkspace(), io.err, identityOf());
 }
 
-/** `--session <id>`: the session a command is for (AUI-417); none given: the workspace's one open. */
-function sessionFlag(args: Args): string | undefined {
-  const v = args.flags.session;
-  if (v === true) throw new Usage(`--session takes a session's id (${cmd("session")} list shows them; a session.message event names its own).`);
-  return v;
-}
-
 /** The subcommands that take no words of their own. */
 const NO_WORDS = new Set(["show"]);
 
@@ -699,7 +692,8 @@ function bareSession(args: Args): Args {
   const words = SESSION_ID.test(args._[0] ?? "") ? ["show", ...args._] : args._;
   const [sub = "show", id, ...more] = words;
   if (!id || more.length || !SESSION_ID.test(id) || !NO_WORDS.has(sub)) return args;
-  const named = sessionFlag(args);
+  refuseEmptyFlags(args, ["session"]);
+  const named = flag(args, "session");
   if (named && named !== id) throw new Usage(`Two sessions named: ${id} and --session ${named}. Name one.`);
   return { ...args, _: [sub], flags: { ...args.flags, session: id } };
 }
@@ -830,7 +824,7 @@ async function sessionCommand(io: Out, given: Args): Promise<number> {
   const args = bareSession(given);
   const [sub = "show"] = args._;
   // The session it is for (AUI-417): --session (a show's or a rename's --id too), else the one open.
-  const named = sessionFlag(args);
+  const named = flag(args, "session");
   if (sub === "show") {
     const view = await sessionView(io, named ?? flag(args, "id"));
     const checks = await sessionChecks(view);
@@ -1304,8 +1298,8 @@ async function run(command: string, args: Args, io: Out, argv: string[]): Promis
       const hosts = hostsFor(args);
       if (!hosts.length) throw new Usage(`Name the inbox's URL: ${cmd("login")} <url>. Or attach the inbox, which signs you in: ${cmd("attach")} <url>`);
       for (const host of hosts) {
-        // Without a URL, a host already signed in is left as it is.
-        const user = args._[0] ? undefined : await (await auth(host)).whoami();
+        // With no host named, one already signed in is left as it is.
+        const user = args._[0] || has(args, "board") ? undefined : await (await auth(host)).whoami();
         if (user) io.out(`Already signed in to ${hostOf(host)} as ${userName(user)}. To sign in again: ${loginCommand(host)}`);
         else await login(io, host);
       }
@@ -1424,7 +1418,7 @@ async function run(command: string, args: Args, io: Out, argv: string[]): Promis
       if (args._[0] !== "get") throw new Usage(`Usage: ${cmd("attachment")} get <id> [--out <path>] [--force] | [--temp] [--board <PREFIX> | --board TRIAGE]`);
       if (has(args, "temp") && (has(args, "out") || has(args, "force"))) throw new Usage("--temp makes its own folder: leave out --out and --force.");
       const id = need(args._[1], `the file's id (${cmd("thread")} <KEY> lists a conversation's files, ${cmd("session")} its thread's)`);
-      const board = has(args, "board") ? need(flag(args, "board"), "a prefix or TRIAGE after --board") : undefined;
+      const board = flag(args, "board");
       const { prefix, entry, file } = await findAttachment(io.err, id, board, (prefix) => linkedInboxes(io, prefix));
       // A file of a signed message (AUI-465) is checked against the hash its device signed: other bytes are refused, never
       // written. One no checked message vouches for (on a machine that checks) is written and said to be unverified.
@@ -1649,8 +1643,7 @@ async function run(command: string, args: Args, io: Out, argv: string[]): Promis
       await serveChannel(VERSION);
       return 0;
     case "codex": {
-      const home = args.flags["codex-home"];
-      if (home === true) throw new Usage("--codex-home <dir>: the Codex home to run (its CODEX_HOME).");
+      const home = flag(args, "codex-home");
       const headless = has(args, "headless");
       try {
         return await stoppedBy(["SIGTERM", "SIGHUP", ...(headless ? (["SIGINT"] as const) : [])], (signal) => runCodexWake({ headless, ...(home && { codexHome: home }), extra: args._, out: io.out, err: io.err, signal }));

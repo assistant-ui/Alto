@@ -6,7 +6,7 @@
  *
  * The first command on a machine that ran the Board CLI copies its config folder (setup.ts migrateConfig).
  */
-import { Usage, flag, has, parseArgs } from "./args.ts";
+import { Usage, flag, parseArgs, refuseEmptyFlags } from "./args.ts";
 import { OWN } from "./edition.ts";
 import { SignedOut } from "./auth.ts";
 import { sameBoardUrl } from "./boards.ts";
@@ -180,17 +180,14 @@ export async function alto(given: string[], io: Out = std): Promise<number> {
       if (harness) {
         const parsed = parseArgs(rest, ["codex", "antigravity"]);
         const home = flag(parsed, "codex-home");
-        if (has(parsed, "codex-home") && !home) {
-          io.err("--codex-home takes the Codex home to set up (its CODEX_HOME).");
-          return 2;
-        }
         try {
+          refuseEmptyFlags(parsed, ["codex-home"]);
           for (const note of (await setupHarness(harness, { ...(home && { codexHome: home }) })).notes) io.out(note);
           return 0;
         } catch (error) {
-          if (!(error instanceof CodexError || error instanceof AntigravityError)) throw error;
+          if (!(error instanceof CodexError || error instanceof AntigravityError || error instanceof Usage)) throw error;
           io.err(`alto setup --${harness}: ${error.message}`);
-          return 1;
+          return error instanceof Usage ? 2 : 1;
         }
       }
       if (rest.length) {
@@ -266,8 +263,8 @@ async function attachFile(argv: string[], io: Out): Promise<number | undefined> 
   const parsed = parseArgs(argv);
   const url = parsed._[0];
   if (!url || !/^https?:\/\//.test(url)) return undefined;
+  refuseEmptyFlags(parsed, ["as"]);
   const named = flag(parsed, "as");
-  if (has(parsed, "as") && !named) throw new Usage("--as takes a name: alto attach <url> --as <name>.");
   // Signed out of the file's host (on a personal host, for its app): the Inbox module's sign-in (alto login <url>), then
   // once more.
   const signedIn = async <T>(at: string, work: () => Promise<T>): Promise<T> => {
