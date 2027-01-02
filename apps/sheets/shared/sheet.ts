@@ -463,13 +463,16 @@ function fault(where: "read" | "calculate", e: unknown): string {
 const CELL_REF = /^(\$?)([A-Za-z]{1,3})(\$?)(\d{1,7})/;
 const COL_REF = /^(\$?)([A-Za-z]{1,3})(?![A-Za-z0-9_(.$])/;
 const ROW_RANGE = /^(\$?)(\d{1,7})\s*:\s*(\$?)(\d{1,7})(?![A-Za-z0-9_(.$])/;
+/** What a formula may have while it is typed: a row whose range has no second end yet (2: or $2), and the start of a reference, such as the second end of a range (B2:, B2:$, B2:B$). */
+const OPEN_ROW = /^(\$?)(\d{1,7})(?=\s*:\s*\$?\s*(?:[),]|$))|^(\$)(\d{1,7})(?=\s*(?:[),]|$))/;
+const OPEN_REF = /^(?::\s*)?(?:\$[A-Za-z]{0,3}\$?|[A-Za-z]{1,3}\$)?(?=\s*(?:[),]|$))/;
 const OPS = ["<=", ">=", "<>", "+", "-", "*", "/", "^", "&", "=", "<", ">", "%", "(", ")", ","];
 
 function end(m: RegExpExecArray, withRow: boolean): End {
   return { c: colIndex(m[2]!), ac: m[1] === "$", ...(withRow ? { r: Number(m[4]) - 1, ar: m[3] === "$" } : { ar: false }) };
 }
 
-/** A formula's tokens, from after its =. Each knows where it is in the text (s to e), for shift() to rewrite it. `typing`: a text in quotes may still be open, and goes to the end, and a range may have no second end yet. Throws only ReadError. */
+/** A formula's tokens, from after its =. Each knows where it is in the text (s to e), for shift() to rewrite it. `typing`: a text in quotes may still be open, and goes to the end, and a reference may be half written (OPEN_ROW, OPEN_REF). Throws only ReadError. */
 function tokenize(src: string, typing = false): Token[] {
   try {
     return tokensOf(src, typing);
@@ -494,6 +497,12 @@ function tokensOf(src: string, typing: boolean): Token[] {
       const b = { r: Number(rows[4]) - 1, ar: rows[3] === "$", ac: false };
       out.push({ t: "ref", a, b, s: i, e: i + rows[0].length });
       i += rows[0].length;
+      continue;
+    }
+    const row = typing ? OPEN_ROW.exec(rest) : undefined;
+    if (row) {
+      out.push({ t: "ref", a: { r: Number(row[2] ?? row[4]) - 1, ar: !!(row[1] || row[3]), ac: false }, s: i, e: i + row[0].length });
+      i += row[0].length;
       continue;
     }
     const num = /^(\d+(?:\.\d*)?|\.\d+)([eE][+-]?\d+)?(\s*%)?/.exec(rest);
@@ -565,7 +574,7 @@ function tokensOf(src: string, typing: boolean): Token[] {
         continue;
       }
     }
-    const op = OPS.find((o) => rest.startsWith(o)) ?? (typing && /^:\s*([),]|$)/.test(rest) ? ch : undefined);
+    const op = OPS.find((o) => rest.startsWith(o)) ?? (typing ? OPEN_REF.exec(rest)?.[0] : undefined);
     if (!op) throw new ReadError(`${ch} can't go in a formula there.`);
     out.push({ t: "op", v: op, s: i, e: i + op.length });
     i += op.length;
