@@ -151,7 +151,7 @@ import { sawMove, type SawMove } from "alto-ui/as-seen";
 import { foreseeMoves } from "alto-ui/lay-blocks";
 import { applyWithComments } from "../shared/comments";
 import { AppPage } from "./app";
-import { Files, MediaBlock, noteFiles, PageFiles, sidesIn, TAKES } from "./media";
+import { Files, leftOut, MediaBlock, noteFiles, PageFiles, sidesIn, TAKES } from "./media";
 import { DocGrid } from "./grid";
 import { templateBlocks, TEMPLATES, type Template } from "./templates";
 import { drawnAs, paper, shapeKey, type Shape } from "./wait";
@@ -1960,7 +1960,11 @@ function Sheet({ file, state, moved, canEdit, offline, owned, people, away, memb
   /** Puts files on the page, at a line: in its place where it is empty, else under it. */
   async function put(picked: File[], line: string | undefined) {
     const taken = await Promise.allSettled(picked.map((f) => pageFiles.take(f)));
-    const media = taken.flatMap((t) => (t.status === "fulfilled" ? [mediaText(t.value)] : (problem(t.reason), [])));
+    const media = taken.flatMap((t) => (t.status === "fulfilled" ? [mediaText(t.value)] : []));
+    // One notice for all that stay out: the next would take this one's place.
+    const out = picked.flatMap((file, i) => (taken[i]!.status === "rejected" ? [{ file, reason: (taken[i] as PromiseRejectedResult).reason as unknown }] : []));
+    if (out.length === 1) problem(out[0]!.reason);
+    else if (out.length) say(leftOut(out.map((o) => o.file)));
     if (media.length) held.current?.insert("media", media, line);
   }
   // Files let go over the page, or pasted, go where they are. Left to the browser, one let go would open in the app's place.
