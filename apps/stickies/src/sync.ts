@@ -95,12 +95,16 @@ export function localSend(put: (make: (state: State) => State) => unknown, refus
     if (put((s) => ({ notes: next(s.notes) }))) refused();
   };
   const edit = (id: string, to: Partial<Paper> | undefined, saw?: Partial<Paper>, text?: string) => {
+    // Only a refusal reported to the caller sticks. Each replay checks its own board.
+    let first = true;
     let why: string | undefined;
     change((notes) => notes.flatMap((n) => {
       if (n.id !== id || why || (to && !changed(n, to))) return n;
-      why = changed(n, saw, text);
-      return why ? n : to ? { ...n, ...to } : [];
+      const conflict = changed(n, saw, text);
+      if (first) why = conflict;
+      return conflict ? n : to ? { ...n, ...to } : [];
     }));
+    first = false;
     if (why) throw new StatewireSendError({ fate: "rejected", cause: "server", code: "changed", message: why });
   };
   return {
