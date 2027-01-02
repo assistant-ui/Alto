@@ -29,7 +29,9 @@ export function addressEnd(address: string): number {
   return end;
 }
 
-type Node = { type: string; value?: string; children?: Node[]; position?: { start: { offset?: number }; end: { offset?: number } } };
+type Node = { type: string; value?: string; url?: string; children?: Node[]; position?: { start: { offset?: number }; end: { offset?: number } } };
+
+const wordsOf = (nodes: Node[]): string => nodes.map(({ value, children }) => value ?? wordsOf(children ?? [])).join("");
 
 /** A remark step that ends each bare address there, and reads what came after it again, for the addresses and marks in it. */
 export function bareAddresses(this: { parse: (text: string) => unknown }) {
@@ -43,7 +45,16 @@ export function bareAddresses(this: { parse: (text: string) => unknown }) {
     const text = (type === "link" && children?.length === 1 && children[0]!.type === "text" && children[0]!.value) || "";
     const end = addressEnd(text);
     // Its text is all there is of a bare one: `<…>` and `[…](…)` are longer. One that the reader finds late has no position.
-    if (end < text.length && (!at || at.end.offset! - at.start.offset! === text.length)) return [...read(text.slice(0, end)), ...read(text.slice(end)).flatMap(ended)];
+    if (end < text.length && (!at || at.end.offset! - at.start.offset! === text.length)) {
+      // Too short to be an address now, it reads as words. Else it is this link up to there: read again, x[a] would lose its last mark.
+      const head = read(text.slice(0, end));
+      const link: Node = { ...head[0]!, url: node.url!.slice(0, end - text.length), children: [{ type: "text", value: text.slice(0, end) }] };
+      const words = text.slice(end);
+      const rest = read(words);
+      // The marks of one without a position are read already: reading them again must take none.
+      const kept = at || wordsOf(rest) === words;
+      return [...(head[0]?.type === "link" ? [link] : head), ...(kept ? rest.flatMap(ended) : [{ type: "text", value: words }])];
+    }
     if (children) node.children = children.flatMap(ended);
     return [node];
   };
