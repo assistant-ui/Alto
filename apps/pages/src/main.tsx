@@ -1990,11 +1990,12 @@ function Sheet({ file, state, moved, canEdit, offline, owned, people, away, memb
       const held = pageFiles?.get(m.id);
       return pageFiles && isPicture(m) && !held?.url && !held?.coming && !held?.problem;
     });
-    if (!missing.length) return;
+    // A press while they are read prints as it is: one still uploading elsewhere can take minutes.
+    if (!missing.length || (gathering.current && !e?.repeat)) return;
     e?.preventDefault();
     if (gathering.current) return;
     gathering.current = true;
-    say("Getting the pictures ready to print.", false);
+    say(`Getting the pictures ready to print. Press ${MAC ? "⌘" : "Ctrl+"}P again to print without waiting.`, false);
     void pageFiles.pictures(missing).then((left) => {
       gathering.current = false;
       if (left.length) say(`${left.length === 1 ? "A picture" : `${left.length} pictures`} didn't load. The rest is ready to print.`);
