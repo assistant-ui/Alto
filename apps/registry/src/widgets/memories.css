@@ -23,6 +23,10 @@
   transform-origin: 50% 110%;
   transition: transform 700ms var(--spring);
 }
+/* Its white edge stays while the keyboard is on it: it moves instead of being shaded. */
+.memories button[aria-current]:focus-visible {
+  box-shadow: 0 0 0 3px light-dark(#ffffff, #3a3a3a), 0 10px 26px -6px #0000004d;
+}
 .memories button[aria-current]:is(:hover, :focus-visible) {
   transform: translateY(-5px) scale(1.02);
 }

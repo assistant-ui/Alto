@@ -211,3 +211,17 @@ button.pill[aria-disabled="true"] {
   width: 18px;
   height: 18px;
 }
+
+/* On a chosen control the keyboard adds a wash of its own ink over the chosen ground, even on a solid or a tint.
+   An inset shadow stays above backgrounds set by the pieces and apps that load after this sheet. A checkbox keeps its ring. */
+:focus-visible:where(:not(.checkbox)):is(
+  [aria-pressed="true"],
+  [aria-checked="true"],
+  [aria-checked="mixed"],
+  [aria-selected="true"],
+  [aria-current]:not([aria-current="false"], [aria-current=""]),
+  [data-pressed]:not([data-pressed="false"]),
+  .is-on
+) {
+  box-shadow: inset 0 0 0 100vmax color-mix(in srgb, currentColor 14%, transparent);
+}

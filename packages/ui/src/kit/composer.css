@@ -67,9 +67,6 @@
 .tray-btn:is(:hover, :focus-visible, [data-open], [aria-expanded="true"]) {
   background: var(--press);
 }
-.tray-btn.is-on:focus-visible {
-  background: color-mix(in srgb, var(--press), var(--ink) 8%);
-}
 @container (max-width: 440px) {
   .tray-btn:not(.is-on) {
     padding: 0 7px;

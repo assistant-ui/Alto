@@ -41,9 +41,6 @@
   background: var(--press);
   color: var(--ink);
 }
-.preview-list button[aria-current]:focus-visible {
-  background: color-mix(in srgb, var(--press), var(--ink) 8%);
-}
 .preview-list > .preview-card {
   position: absolute;
   top: calc(var(--row) / 2);

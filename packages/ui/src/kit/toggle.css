@@ -23,9 +23,6 @@
 .toggle[data-pressed]:not(.is-filling) {
   background: var(--press);
 }
-.toggle[data-pressed]:not(.is-filling):focus-visible {
-  background: color-mix(in srgb, var(--press), var(--ink) 8%);
-}
 .toggle:disabled {
   opacity: 0.5;
 }

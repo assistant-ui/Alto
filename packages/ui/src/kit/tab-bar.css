@@ -21,10 +21,6 @@
 .tab-row > button:not([aria-current]):is(:hover, :focus-visible) {
   background: var(--hover);
 }
-/* The keyboard on the current one, over the ground that slides there. */
-:is(.tab-row > button, .tab-bar-tabs button)[aria-current]:focus-visible {
-  background: color-mix(in srgb, var(--ink) 9%, transparent);
-}
 .tab-row > span {
   grid-area: 1 / 1;
   border-radius: 999px;

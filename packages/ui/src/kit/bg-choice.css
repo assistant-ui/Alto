@@ -1,5 +1,4 @@
-/* BgChoice, wallpapers to pick from. One has a 1px grey ring, close around it: a light one under the pointer or the
-   keyboard, a darker one on the one that is on. */
+/* BgChoice, wallpapers to pick from. The grey edge is darker on the chosen one until the keyboard shades it. */
 .bg-choice {
   display: grid;
   grid-template-columns: repeat(3, 84px);
@@ -16,7 +15,4 @@
 }
 .bg-choice > button[aria-pressed="true"] {
   box-shadow: 0 0 0 1px var(--ink-3);
-}
-.bg-choice > button[aria-pressed="true"]:focus-visible {
-  box-shadow: 0 0 0 2px var(--ink-3);
 }
