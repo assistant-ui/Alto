@@ -434,6 +434,11 @@ function phoneInRange(match: RegExpExecArray) {
   }
 }
 
+// Check the whole amount so the middle comma in “1,234–2,345–3,456” stays with its digits.
+const rangeNumber = String.raw`(?:\d*\.)?\d+`;
+const numericRange = `${rangeNumber}${rangeSeparator}${rangeNumber}`;
+const rangeList = new RegExp(String.raw`^[^\d,]*${numericRange}(?:,${numericRange})+[^\d,]*$`);
+
 // Phone numbers first, then amounts in what is left: an amount is never read out of half a phone number, nor into one.
 function phonesAndAmounts(text: string) {
   const found: [at: number, value: string][] = [];
@@ -496,7 +501,9 @@ function phonesAndAmounts(text: string) {
     splitAtComma();
   }
   collectAmounts(rest.length);
-  return found.sort((a, b) => a[0] - b[0]).map(([, value]) => value);
+  return found
+    .sort((a, b) => a[0] - b[0])
+    .flatMap(([, value]) => (rangeList.test(value) ? value.split(",") : value));
 }
 
 // A fraction on each side makes the comma a separator in “1/2,3/4”. In “1/2,000” it can still group digits.
