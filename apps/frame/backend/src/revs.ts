@@ -77,7 +77,7 @@ function refusal({ old, gone, left, lost, placed, locked }: Wrong): string {
   if (left.size) said.push(`Move or delete too what is in a layer you delete: ${nameFew([...left])}.`);
   if (gone.size) said.push(`Somebody has deleted ${nameFew([...gone])}: leave it out, or create it as a new one, without rev.`);
   if (lost.size) said.push(`There is no parent ${nameFew([...lost])}: choose one that is there, or create it.`);
-  if (locked.size) said.push(`${nameFew([...locked])} ${locked.size > 1 ? "are locked, to stay as they are" : "is locked, to stay as it is"}. If you mean to change or delete ${locked.size > 1 ? "them, set locked: false on each" : "it, set locked: false on it"} first, in the same op or an earlier one of the batch.`);
+  if (locked.size) said.push(`${nameFew([...locked])} ${locked.size > 1 ? "are locked, to stay as they are with all that is in them" : "is locked, to stay as it is with all that is in it"}. If you mean to change that, set locked: false on ${locked.size > 1 ? "each" : "it"} first, with the rev it has now, in the same op or an earlier one of the batch.`);
   // read answers by id, so from the first of them on it comes to all.
   if (again.length) said.push(`Read ${again.length > 1 ? "these" : "it"} again first: read({"from":"${again[0]}"})${again.length > 1 ? `, and on to ${again.at(-1)}` : ""}. ${left.size || gone.size || lost.size || locked.size ? "Then send the batch again with these changes." : "The same batch goes through with what it answers."}`);
   return `Nothing was done. ${said.join(" ")}`;
@@ -95,6 +95,12 @@ export function agentChanges(nodes: Nodes, ops: Named[]) {
   const checked = new Set<string>();
   const parents = new Set<string>();
   const wrong: Wrong = { old: new Set(), gone: new Set(), left: new Set(), lost: new Set(), placed: new Map(), locked: new Set() };
+  /** The locked layer a layer in `id` is in, if any: `id` itself or one around it. What the agent made in this batch is its own. */
+  const lockOver = (id: string | null | undefined, seen = new Set<string>()): string | undefined => {
+    const over = id && !seen.has(id) ? current[id] : undefined;
+    if (!over) return;
+    return over.locked && !made.has(over.id) ? over.id : lockOver(over.parentId, seen.add(over.id));
+  };
   const changes = ops.map((op): Op => {
     const id = op.type === "create" ? op.node.id : op.id;
     const before = nodes[id];
@@ -110,9 +116,6 @@ export function agentChanges(nodes: Nodes, ops: Named[]) {
       }
     }
 
-    // A locked layer stays as it is until its agent unlocks it. What is there already is its own op, sent again.
-    if (node?.locked && !made.has(id) && props?.locked !== false && (!props || Object.entries(props).some(([key, value]) => key !== "rev" && markOf(value) !== markOf(Reflect.get(node, key))))) wrong.locked.add(id);
-
     if (!before && op.rev !== undefined && op.type !== "delete") wrong.gone.add(id);
     if (op.type === "create" && !node) made.add(id);
     if (before && !made.has(id) && op.rev !== revOf(before)) {
@@ -123,6 +126,15 @@ export function agentChanges(nodes: Nodes, ops: Named[]) {
       if (merged && op.type === "set") op = { ...op, props: merged };
       else wrong.old.add(id);
     } else checked.add(id);
+
+    // A locked layer stays as it is, with all that is in it, until its agent unlocks it. Asked of what the op does now that it
+    // is merged. What is there already is its own op, sent again.
+    const does = op.type === "create" ? op.node : op.type === "set" ? op.props : undefined;
+    if (!node || !does || Object.entries(does).some(([key, value]) => key !== "rev" && markOf(value) !== markOf(Reflect.get(node, key)))) {
+      const own = node?.locked && !made.has(id) && does?.locked !== false ? id : undefined;
+      const lock = lockOver(node?.parentId) ?? lockOver(does?.parentId) ?? own;
+      if (lock) wrong.locked.add(lock);
+    }
 
     if (op.type === "delete") delete current[id];
     else if (op.type === "create") current[id] = op.node;
