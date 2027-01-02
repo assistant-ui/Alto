@@ -68,6 +68,9 @@
 [role="treeitem"][data-current] > .file-row {
   background: var(--kit-hover);
 }
+[role="treeitem"][data-current]:focus-visible > .file-row {
+  background: var(--kit-press);
+}
 .file-arrow {
   flex: none;
   width: 16px;

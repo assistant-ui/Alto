@@ -27,7 +27,7 @@ export default function Backgrounds() {
         {/* The wallpapers to try, each a small picture of itself, in a row that scrolls. */}
         <div style={{ display: "flex", gap: 4, maxWidth: "100%", padding: 2, overflowX: "auto", scrollbarWidth: "none" }}>
           {Object.keys(BACKGROUNDS).map((key) => (
-            <button key={key} type="button" aria-label={key} title={key} aria-pressed={key === name} onClick={() => setName(key)} style={{ flex: "none", padding: 2, border: 0, borderRadius: 10, background: key === name ? "var(--ink)" : "transparent" }}>
+            <button key={key} type="button" className="bg-try" aria-label={key} title={key} aria-pressed={key === name} onClick={() => setName(key)} style={{ flex: "none", padding: 2, border: 0, borderRadius: 10, background: key === name ? "var(--ink)" : "transparent" }}>
               <Bg name={key} dark={dark} swatch style={{ width: 40, height: 26, borderRadius: 8 }} />
             </button>
           ))}

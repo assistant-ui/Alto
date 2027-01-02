@@ -62,3 +62,6 @@
   background: var(--kit-tint);
   color: var(--kit-on-tint);
 }
+.look-icons > button[aria-checked="true"]:focus-visible {
+  background: var(--kit-tint-2);
+}

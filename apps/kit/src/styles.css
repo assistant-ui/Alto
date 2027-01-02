@@ -49,3 +49,6 @@
   font-size: 12px;
   line-height: 16px;
 }
+.bg-try:focus-visible {
+  box-shadow: 0 0 0 2px var(--ink-3);
+}

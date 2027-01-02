@@ -52,6 +52,9 @@ button.pill[aria-disabled="true"] {
 .ib:is(:hover, :focus-visible, [data-open]) {
   background: var(--kit-hover);
 }
+.ib[data-open]:focus-visible {
+  background: var(--kit-press);
+}
 .ib:active {
   background: var(--kit-press);
 }

@@ -17,3 +17,6 @@
 .bg-choice > button[aria-pressed="true"] {
   box-shadow: 0 0 0 1px var(--ink-3);
 }
+.bg-choice > button[aria-pressed="true"]:focus-visible {
+  box-shadow: 0 0 0 2px var(--ink-3);
+}
