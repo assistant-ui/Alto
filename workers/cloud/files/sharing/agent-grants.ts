@@ -34,6 +34,8 @@ export interface AgentGrant {
   code?: { hash: string; challenge: string; redirect: string; expiresAt: number; device?: true };
   /** The redeemed code's hash: presented again, it revokes the grant (RFC 6749 §4.1.2). */
   codeUsed?: string;
+  /** The one agent the person agreed to replace at redemption. */
+  replaces?: string;
   refresh?: { hash: string; expiresAt: number };
   /**
    * Every refresh token rotated out, until it would have expired anyway: one presented again revokes the grant
@@ -76,17 +78,17 @@ const BAD_CODE = { error: "invalid_grant", description: "This authorization code
 const BAD_REFRESH = { error: "invalid_grant", description: "This refresh token is not valid." } as const;
 
 export class AgentGrants {
-  constructor(private readonly kv: Kv) {}
+  constructor(private readonly kv: Kv, private readonly session = false) {}
 
   #all(): AgentGrant[] {
     return [...this.kv.list<AgentGrant>({ prefix: PREFIX })].map(([, g]) => asRead(g));
   }
-  /** Room for one more grant of `user`'s: every grant that no longer lives goes, and their least recently used over OAUTH.grantsPerUser. */
+  /** Room for one more grant of `user`'s: every grant that no longer lives goes, and their least recently used over OAUTH.grantsPerUser. Sessions cap only waiting codes, at five. */
   #makeRoom(user: string): AgentGrant[] {
     const all = this.#all();
     const evicted = all.filter((g) => !this.#live(g));
-    const mine = all.filter((g) => g.user === user && this.#live(g)).sort((a, b) => (a.used ?? a.at) - (b.used ?? b.at));
-    evicted.push(...mine.slice(0, Math.max(0, mine.length - OAUTH.grantsPerUser + 1)));
+    const mine = all.filter((g) => g.user === user && (!this.session || g.code) && this.#live(g)).sort((a, b) => (a.used ?? a.at) - (b.used ?? b.at));
+    evicted.push(...mine.slice(0, Math.max(0, mine.length - (this.session ? 5 : OAUTH.grantsPerUser) + 1)));
     for (const g of evicted) this.kv.delete(PREFIX + g.id);
     return evicted;
   }
@@ -116,7 +118,7 @@ export class AgentGrants {
 
   /**
    * A person consented: a new grant with a code for the client to redeem. Grants that can no longer live go, and a
-   * person keeps at most OAUTH.grantsPerUser here (their least recently used goes first). Answers the grants that
+   * file keeps at most OAUTH.grantsPerUser per person (their least recently used goes first). Answers the grants that
    * went (`evicted`), for the caller to end what they have open, as for a revoke.
    */
   async consent(
@@ -140,11 +142,11 @@ export class AgentGrants {
 
   /**
    * The token endpoint's authorization_code grant. `roleOf` answers a person's role here now (null: none), read with
-   * the grant. Answers the
-   * grant, the role its token carries, and a new refresh token; or a refusal, which for a code presented twice, or a
+   * the grant. A session checks its agent in beforeWrite, synchronously with redemption. Answers the grant,
+   * the role its token carries, and a new refresh token; or a refusal, which for a code presented twice, or a
    * person with no role left, also revokes the grant.
    */
-  async redeem(input: { grant: string; secret: string; client: string; redirect?: unknown; verifier?: unknown; device?: true; resource?: string; roleOf: (user: string) => Role | null }): Promise<{ grant: AgentGrant; role: Role; refresh: string } | Refusal> {
+  async redeem(input: { grant: string; secret: string; client: string; redirect?: unknown; verifier?: unknown; device?: true; resource?: string; roleOf: (user: string) => Role | null; beforeWrite?: (grant: AgentGrant) => Refusal | undefined }): Promise<{ grant: AgentGrant; role: Role; refresh: string } | Refusal> {
     const hash = await sha256B64(input.secret);
     const verifierHash = typeof input.verifier === "string" && /^[A-Za-z0-9._~-]{43,128}$/.test(input.verifier) ? await sha256B64(input.verifier) : undefined;
     const refresh = newSecret();
@@ -170,6 +172,8 @@ export class AgentGrants {
     if (role === null) return { error: "invalid_grant", description: "You no longer have access to this file.", revoked: this.#revoke(g.id) };
     const next: AgentGrant = { ...g, codeUsed: g.code.hash, used: Date.now(), refresh: { hash: refreshHash, expiresAt: Date.now() + OAUTH.refreshS * 1000 } };
     delete next.code;
+    const refused = input.beforeWrite?.(g);
+    if (refused) return refused;
     this.#put(next);
     return { grant: next, role: capRole(g.role, role), refresh };
   }

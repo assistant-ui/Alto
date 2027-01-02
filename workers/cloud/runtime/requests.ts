@@ -213,8 +213,8 @@ export function fromRefused(from: NonNullable<Call["from"]>, self: string, targe
 }
 
 /**
- * Whether `call` is an agent's: its grant on the file (agent), or an agent session's relay (session), whether one of
- * the session's agents made it or the session itself did, listing what the file offers for them.
+ * Whether `call` is an agent's: its grant on the file (agent), or an agent session's relay (session), whether its agent
+ * made it or the session itself did, listing what the file offers.
  */
 export function isAgentCall(call: Pick<Call, "agent" | "session" | "beside">): boolean {
   return !!call.agent || !!call.session || !!call.beside;

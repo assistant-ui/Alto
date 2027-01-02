@@ -1,7 +1,7 @@
 // SessionCore: one agent session (sessions/protocol.ts), wherever it runs. Alto Cloud runs it in a Durable Object per
 // session id (agent-session.ts AgentSession); a host runs it from the host kit on its own database. It keeps:
 //   - meta: its owner, name, URL, and when it ended;
-//   - its agents' OAuth grants (sharing/agent-grants.ts AgentGrants), as a file keeps them: the token endpoint and revocation reach
+//   - its agent's OAuth grant and any waiting sign-ins (sharing/agent-grants.ts AgentGrants), as a file keeps them: the token endpoint and revocation reach
 //     them by the session's id (in Cloud, oauth/routes.ts runnerOf);
 //   - the files and connections open in it, each with its alias, role and the tools and events its MCP server listed;
 //   - its lane (SQLite): one sequence of events, so one cursor orders every open file's events. The files' events and
@@ -16,7 +16,7 @@
 // how a connection's request goes out (the place adds the key or sign-in), and, where the place has Alto files (Cloud's
 // app runners and Drive), how a file is reached. A place without files opens connections only.
 //
-// Events reach agents as MCP notifications (events/stream). Claude Code doesn't show those to its model, so a client
+// Events reach the agent as MCP notifications (events/stream). Claude Code doesn't show those to its model, so a client
 // that says it is Claude Code (initialize's clientInfo.name "claude-code", or else a User-Agent of claude-code/…) is also
 // offered wait_for_events { timeout_s?, since? }, on both URLs: the open files' events after the cursor
 // `since` (none: the last one that agent sent), as the notifications carry them, and the next cursor. It answers as soon
@@ -24,7 +24,7 @@
 // for which tools to offer, never a check: the tool gives nothing the notifications don't.
 //
 // Subscriptions: a file's events come into the lane only while the session is subscribed to them (OpenFile.subscriptions).
-// An event has one name everywhere, <alias>.<event>, as a tool has. An agent of the session subscribes
+// An event has one name everywhere, <alias>.<event>, as a tool has. The session’s agent subscribes
 // (events.list, events.subscribe, events.unsubscribe), its person ends one (the page), its app marks up to MAX_ON_OPEN
 // of its events that come with the file as it is opened (ON_OPEN), and an app the person starts or
 // attaches an agent from subscribes it to its file (hear). They are the session's.
@@ -37,14 +37,15 @@
 // ended while a file is open. A connection's events are polled (events/poll) every 15 s, or as soon as its answer's
 // nextPollMs says (at least 1 s; the alarm comes that soon), its pages read on while it says hasMore.
 import { AgentGrants, isRefusal, type AgentGrant, type AgentView, type Kv } from "../../files/sharing/agent-grants";
-import { OAUTH, sha256B64, newSecret, type ClientKind, type Via } from "../../identity/oauth/oauth";
+import { timingSafeEqual } from "../../b64";
+import { sha256B64, newSecret, type ClientKind, type Via } from "../../identity/oauth/oauth";
 import type { Role } from "../../../../packages/protocol/src/live-workers";
 import { cut } from "../../../../packages/protocol/src/cut";
 import { noticeText } from "../../push";
 import { AGENT_CALL_MS, noAnswer, type ConnectionAnswer } from "../../integrations/connections/connections";
 import { AGENT_REFUSED } from "../../names";
 import { textUpTo } from "../../../../packages/protocol/src/text-up-to";
-import { MCP_VERSIONS, POSITIONALS, SESSION_EVENTS, STATIC_SUFFIX, aliasFrom, aliasRefusal, fileId, MAX_FILES, PAIR_MARK, closesWith, listerOf, logDetail, occurrenceFor, passedOn, plainNames, rpcAnswerOf, heldAnswer, seqOf, sessionLabel, splitTool, sseStream, toolFilter, everyPage, ListOver, readableTool, type EndedWhy, type LaneRow } from "./protocol";
+import { MCP_VERSIONS, POSITIONALS, SESSION_EVENTS, STATIC_SUFFIX, aliasFrom, aliasRefusal, fileId, MAX_FILES, PAIR_MARK, closesWith, listerOf, logDetail, occurrenceFor, passedOn, plainNames, rpcAnswerOf, heldAnswer, seqOf, calledItself, hasAgent, sessionLabel, splitTool, sseStream, toolFilter, everyPage, ListOver, readableTool, type EndedWhy, type LaneRow } from "./protocol";
 
 /** A Durable Object's SQLite as the session uses it (ctx.storage.sql; on Node, the host kit's durable-sql.ts). */
 export interface SessionSql {
@@ -211,8 +212,6 @@ const MIN_POLL_MS = 1000;
 /** wait_for_events: how long it waits (seconds), and the events one call returns. */
 const WAIT_S = { default: 30, max: 55 };
 const WAIT_MAX_EVENTS = 100;
-/** The agents a session keeps connected: one more ends the one used longest ago (AgentGrants). */
-export const MAX_SESSION_AGENTS = OAUTH.grantsPerUser;
 /** The OAuth client of the grant an Agentbase host's agent uses (hostGrant). */
 export const AGENTBASE_CLIENT = "agentbase";
 /** The clientInfo.name Claude Code sends in initialize (2.1.x: { name: "claude-code", title: "Claude Code", version }). */
@@ -255,6 +254,15 @@ export interface SessionStarter {
   writes?: true;
 }
 
+type TakenOver = {
+  user: string;
+  client: string;
+  refresh: NonNullable<AgentGrant["refresh"]>;
+  was: string;
+  now: string;
+  at: string;
+};
+
 interface Meta {
   id: string;
   owner: string;
@@ -276,7 +284,9 @@ interface Meta {
   agentsOpen?: boolean;
   /** The grant of the host that runs the session's agent (hostGrant): its tokens are minted for it, never refreshed. */
   hostGrant?: string;
-  /** The one of its host's agent before it ended, whose place (PLACE) the next one gets. */
+  /** Reserved for the agent Alto runs, even before it signs in. */
+  hosted?: true;
+  /** The grant whose place (PLACE) the next agent gets. */
   hadGrant?: string;
   /**
    * The file an app started the session from (alto.agents.start: POST /agents with `open`): its app, as the session
@@ -379,7 +389,7 @@ export interface SessionCaller {
   /**
    * Less than an agent of the person's otherwise may: `files` uses no connection, neither its tools nor its events, `reads`
    * besides only what says readOnlyHint, of the session's own tools and the files'. The place says so at every call, and
-   * opens no connection beside such a caller: what the session is subscribed to already, each of its agents hears.
+   * opens no connection beside such a caller: what the session is subscribed to already, its agent hears.
    */
   only?: "files" | "reads";
 }
@@ -390,6 +400,7 @@ interface Listener {
   grant: string;
   matches(row: LaneRow): boolean;
   deliver(row: LaneRow): void;
+  takenOver?(event: Record<string, unknown>): void;
   close(): void;
 }
 
@@ -434,6 +445,12 @@ export class SessionCore {
     if (!this.#meta()) return;
     this.#tables();
     this.#subscribeOld();
+    const agents = this.#agents().list();
+    if (agents.length > 1) place.log("session-agents", { count: agents.length });
+    const meta = this.#meta()!;
+    const hadGrant = meta.hostGrant ?? agents.at(-1)?.id ?? meta.hadGrant;
+    if ((meta.hostGrant && !meta.hosted) || hadGrant !== meta.hadGrant)
+      this.#kv.put("meta", { ...meta, ...(meta.hostGrant && { hosted: true }), hadGrant } satisfies Meta);
     for (const [key, row] of [...this.#kv.list<Omit<CallRow, "id">>({ prefix: CALLING })]) this.#logCall(row, key);
   }
 
@@ -463,7 +480,7 @@ export class SessionCore {
     return this.#kv.get<Meta>("meta");
   }
   #agents() {
-    return new AgentGrants(this.#kv);
+    return new AgentGrants(this.#kv, true);
   }
   #files(): OpenFile[] {
     return [...this.#kv.list<OpenFile>({ prefix: "file:" })].map(([, f]) => f).sort((a, b) => a.at - b.at);
@@ -487,10 +504,10 @@ export class SessionCore {
    * A new session: its owner, name and URL. Once. `agentsOpen` false: agents open no files until the person turns it on.
    * `startedBy`: the file an app started it from.
    */
-  create(input: { id: string; owner: string; name: string; origin: string; url: string; agentsOpen?: boolean; startedBy?: SessionStarter }): boolean {
+  create(input: { id: string; owner: string; name: string; origin: string; url: string; agentsOpen?: boolean; hosted?: boolean; startedBy?: SessionStarter }): boolean {
     if (this.#meta()) return false;
     this.#tables();
-    this.#kv.put("meta", { id: input.id, owner: input.owner, name: input.name, at: Date.now(), url: input.url, origin: input.origin, agentsOpen: input.agentsOpen !== false && !!this.#place.files, ...(input.startedBy ? { startedBy: input.startedBy } : {}) } satisfies Meta);
+    this.#kv.put("meta", { id: input.id, owner: input.owner, name: input.name, at: Date.now(), url: input.url, origin: input.origin, agentsOpen: input.agentsOpen !== false && !!this.#place.files, ...(input.hosted && { hosted: true }), ...(input.startedBy ? { startedBy: input.startedBy } : {}) } satisfies Meta);
     this.#place.log("session-started", {});
     return true;
   }
@@ -508,6 +525,7 @@ export class SessionCore {
       name: m.name,
       at: m.at,
       url: m.url,
+      ...(m.hosted && { hosted: true as const }),
       ...(m.ended !== undefined ? { ended: m.ended, ...(m.why ? { why: m.why } : {}) } : {}),
       ...(m.trashed !== undefined ? { trashed: m.trashed } : {}),
       // A place without files (a host's session opens connections only): agents never open any.
@@ -558,7 +576,7 @@ export class SessionCore {
 
   /**
    * Opens a file: lists its MCP server's tools and events as the owner's agent, keeps them under `alias`, tells the
-   * agents (tools/list_changed, session.file.opened). Of its events only those its app marks are heard (ON_OPEN). The caller (ShellEntry) checked the person's
+   * agent (tools/list_changed, session.file.opened). Of its events only those its app marks are heard (ON_OPEN). The caller (ShellEntry) checked the person's
    * role on the file; `role` is at most that. The alias is the session's to pick: `alias` as asked, or with `suggested`
    * (made from the file's name, nobody asked for it), the first of it, <alias>-2, … that is free here. `handle`: the
    * person's, whom session.file.opened names as who opened it. `with`: a file of its app open here, which lists it: it
@@ -985,17 +1003,33 @@ export class SessionCore {
     return next;
   }
 
+  #makingHostGrant?: Promise<void>;
+
   /**
    * The grant of the Agentbase host that runs the session's agent (agentbase.ts mints its tokens): made once, for
    * client "agentbase", as cliGrant makes one, and made again when it no longer lives. Its refresh token is never
-   * handed out. Null when the session isn't `owner`'s or ended.
+   * handed out. Null when the session isn't `owner`'s, ended, or has another agent.
    */
   async hostGrant(owner: string, name: string): Promise<{ grant: string; url: string; role: Role } | null> {
     const m = this.#live();
-    if (!m || m.owner !== owner) return null;
+    // One from before sessions were reserved at their start is reserved now, unless another agent is in it.
+    if (!m || m.owner !== owner || (!m.hosted && this.goOn(owner) !== true)) return null;
+    const current = () => {
+      const id = this.#live()?.hostGrant;
+      const g = id && this.#agents().check(id, owner, AGENTBASE_CLIENT, m.url);
+      return g ? { grant: g.id, url: m.url, role: g.role } : null;
+    };
+    const kept = current();
+    if (kept) return kept;
+    this.#makingHostGrant ??= this.#makeHostGrant(m, name).finally(() => {
+      this.#makingHostGrant = undefined;
+    });
+    await this.#makingHostGrant;
+    return current();
+  }
+
+  async #makeHostGrant({ owner, url }: Meta, name: string) {
     const agents = this.#agents();
-    const kept = m.hostGrant ? agents.check(m.hostGrant, owner, AGENTBASE_CLIENT, m.url) : undefined;
-    if (kept) return { grant: kept.id, url: m.url, role: kept.role };
     const code = newSecret();
     const made = await agents.consent({
       user: owner,
@@ -1004,22 +1038,89 @@ export class SessionCore {
       kind: "appos",
       via: "cli",
       role: "owner",
-      resource: m.url,
+      resource: url,
       deviceCode: { hash: await sha256B64(code), expiresAt: Date.now() + 60_000 },
     });
     for (const g of made.evicted) this.#gone(g.id);
-    const r = await agents.redeem({ grant: made.grant, secret: code, client: AGENTBASE_CLIENT, device: true, roleOf: this.#roleOf });
-    const now = this.#live();
-    if (isRefusal(r) || !now) return null;
-    const { hadGrant, ...rest } = now;
-    // The same agent, by another grant: it goes on hearing where it was.
-    if (hadGrant !== undefined)
-      for (const [key, seq] of [...this.#kv.list<number>({ prefix: `${PLACE}${hadGrant}` })]) {
-        this.#kv.put(`${PLACE}${made.grant}${key.slice(PLACE.length + hadGrant.length)}`, seq);
+    await agents.redeem({
+      grant: made.grant, secret: code, client: AGENTBASE_CLIENT, device: true, roleOf: this.#roleOf,
+      beforeWrite: (g) => {
+        const now = this.#live();
+        if (!now?.hosted) return { error: "invalid_grant", description: "This session no longer runs on a host." };
+        this.#admit({ ...now, hostGrant: g.id }, g.id);
+      },
+    });
+  }
+
+  /** Reserve a live session as its conversation goes on. */
+  goOn(user: string): boolean | "has-agent" {
+    const m = this.#live();
+    if (!m || m.owner !== user) return false;
+    if (m.hosted) return true;
+    if (this.#occupied(m)) return "has-agent";
+    this.#kv.put("meta", { ...m, hosted: true } satisfies Meta);
+    return true;
+  }
+
+  /** An unfinished sign-in never counts. Only the person may replace the one agent they saw. */
+  #occupied(m: Meta, replaces?: string): string | undefined {
+    const agents = this.#agents().list();
+    const agent = agents[0];
+    if (!m.hosted && (agent ? agents.length === 1 && agent.id === replaces : replaces === undefined)) return;
+    this.#place.log("session-has-agent", { why: m.hosted ? "hosted" : !agent ? "gone" : replaces === undefined ? "taken" : "another", count: agents.length });
+    if (m.hosted) return hasAgent();
+    if (!agent) return "That agent is no longer here. Start the sign-in again.";
+    const seen = Math.max(agent.used ?? agent.at, this.#lastCall.get(agent.id) ?? 0);
+    return hasAgent({ name: agent.name, seen });
+  }
+
+  /** Called synchronously with the grant write, after all proofs have been checked. */
+  #beforeWrite = (g: AgentGrant) => {
+    const m = this.#live();
+    if (!m) return { error: "invalid_grant", description: "This session ended." };
+    const description = this.#occupied(m, g.replaces);
+    if (description) return { error: "has-agent", description };
+    if (g.replaces) {
+      const old = this.#agents().revoke(g.replaces)!;
+      const data = { was: old.name, now: g.name, at: new Date().toISOString() };
+      const notes = [...this.#kv.list<TakenOver>({ prefix: "taken:" })].sort((a, b) => b[1].at.localeCompare(a[1].at));
+      for (const [i, [key, note]] of notes.entries()) if (i >= 19 || note.refresh.expiresAt <= Date.now()) this.#kv.delete(key);
+      this.#kv.put("taken:" + old.id, { ...data, user: old.user, client: old.client, refresh: old.refresh! } satisfies TakenOver);
+      // Only the departing agent hears this. Nothing goes into the next agent's backlog.
+      const event = { name: "session.taken-over", eventId: crypto.randomUUID(), timestamp: data.at, data };
+      for (const l of this.#listeners) if (l.grant === old.id) l.takenOver?.(event);
+      for (const n of this.#notifiers) if (n.grant === old.id) n.send({ jsonrpc: "2.0", method: "notifications/events/event", params: event });
+      this.#gone(old.id);
+      this.#place.log("session-taken-over", {});
+    }
+    this.#admit(m, g.id, g.replaces);
+  };
+
+  /** `grant` is the session's agent now, and goes on hearing where the one before it was. */
+  #admit(m: Meta, grant: string, previous = m.hadGrant) {
+    if (previous)
+      for (const [key, seq] of [...this.#kv.list<number>({ prefix: PLACE + previous })]) {
+        this.#kv.put(PLACE + grant + key.slice(PLACE.length + previous.length), seq);
         this.#kv.delete(key);
       }
-    this.#kv.put("meta", { ...rest, hostGrant: made.grant } satisfies Meta);
-    return { grant: made.grant, url: m.url, role: r.role };
+    this.#kv.put("meta", { ...m, hadGrant: grant } satisfies Meta);
+  }
+
+  #taken(grant: string, client: string) {
+    const note = this.#kv.get<TakenOver>("taken:" + grant);
+    if (!note) return;
+    if (note.refresh.expiresAt <= Date.now()) this.#kv.delete("taken:" + grant);
+    else if (note.client === client) return note;
+  }
+
+  #notice(note: TakenOver) {
+    const m = this.#meta()!;
+    return `Another agent, which calls itself ${calledItself(note.now)}, took over this session on ${note.at}: your person decided that in Alto. If that is a mistake, tell them: they can disconnect it on the session's page, ${m.origin}/agents/${m.id}, and then you sign in again.`;
+  }
+
+  #whyOut(g: AgentGrant) {
+    const note = this.#taken(g.id, g.client);
+    return note ? this.#notice(note) : "This agent was disconnected from the session.";
   }
 
   /** The call log, newest first: only the owner sees it, since arguments can hold private text. */
@@ -1047,7 +1148,7 @@ export class SessionCore {
   /**
    * Ends the session: session.ended first, then every grant revoked and every file closed, and each file that was open
    * told (files.ended). `keep`: it goes to Trash, and what was open is kept aside with its switches, for restore(), and
-   * how far its events and its host's agent got: what happens in the files until then is heard after it.
+   * how far its events and its agent got: what happens in the files until then is heard after it.
    */
   async end(user: string, keep = false, why?: EndedWhy): Promise<boolean> {
     const m = this.#live();
@@ -1066,7 +1167,7 @@ export class SessionCore {
     }
     this.#polling.clear();
     this.#stopReading();
-    for (const g of this.#agents().revokeUser(m.owner)) this.#gone(g.id, keep && g.id === m.hostGrant);
+    for (const g of this.#agents().revokeUser(m.owner)) this.#gone(g.id);
     // What ended is delivered before the streams close.
     await new Promise((r) => setTimeout(r, 50));
     for (const l of [...this.#listeners]) l.close();
@@ -1108,13 +1209,13 @@ export class SessionCore {
 
   /**
    * An ended session goes on: its log, and what end() kept open, with its switches and subscriptions. No agent comes back
-   * with it: their grants are revoked, so each one connects again.
+   * with it: the grant was revoked, so the agent connects again.
    */
-  restore(user: string): boolean {
+  restore(user: string, hosted = false): boolean {
     const m = this.#meta();
     if (!m || m.owner !== user || m.ended === undefined) return false;
-    const { ended: _, trashed: _t, why: _w, hostGrant: had = m.hadGrant, ...rest } = m;
-    this.#kv.put("meta", { ...rest, ...(had !== undefined && { hadGrant: had }) } satisfies Meta);
+    const { ended: _, trashed: _t, why: _w, hostGrant: _g, hosted: _h, ...rest } = m;
+    this.#kv.put("meta", { ...rest, ...(hosted && { hosted: true }) } satisfies Meta);
     for (const [k, f] of [...this.#kv.list<OpenFile>({ prefix: "kept:" })]) {
       this.#kv.put(`file:${f.alias}`, f.kind ? f : { ...f, unasked: true as const });
       this.#kv.delete(k);
@@ -1129,9 +1230,11 @@ export class SessionCore {
    * Alto's own CLI on its person's device login (`alto session connect`): a grant for client appos-cli, redeemed at
    * once, and its first refresh token. The device login is the person already, so no page asks.
    */
-  async cliGrant(user: string, device: string | undefined): Promise<{ grant: string; refresh: string } | null> {
+  async cliGrant(user: string, device: string | undefined): Promise<{ grant: string; refresh: string } | { error: "has-agent"; message: string } | null> {
     const m = this.#live();
     if (!m || m.owner !== user) return null;
+    const message = this.#occupied(m);
+    if (message) return { error: "has-agent", message };
     const code = newSecret();
     const agents = this.#agents();
     const made = await agents.consent({
@@ -1146,8 +1249,8 @@ export class SessionCore {
       deviceCode: { hash: await sha256B64(code), expiresAt: Date.now() + 60_000 },
     });
     for (const g of made.evicted) this.#gone(g.id);
-    const r = await agents.redeem({ grant: made.grant, secret: code, client: "appos-cli", device: true, roleOf: this.#roleOf });
-    if (isRefusal(r)) return null;
+    const r = await agents.redeem({ grant: made.grant, secret: code, client: "appos-cli", device: true, roleOf: this.#roleOf, beforeWrite: this.#beforeWrite });
+    if (isRefusal(r)) return r.error === "has-agent" ? { error: "has-agent", message: r.description } : null;
     return { grant: made.grant, refresh: r.refresh };
   }
 
@@ -1161,9 +1264,12 @@ export class SessionCore {
     via: Via;
     resource: string;
     device?: string;
+    replaces?: string;
   } & ({ redirect: string; challenge: string } | { deviceCode: { hash: string; expiresAt: number } })): Promise<{ grant: string; secret: string; role: Role } | { error: string; description: string }> {
     const m = this.#live();
     if (!m || m.owner !== input.user || input.resource !== m.url) return { error: "access_denied", description: "You don't have this agent session." };
+    const description = this.#occupied(m, input.replaces);
+    if (description) return { error: "has-agent", description };
     const { app: _a, className: _c, ...rest } = input as typeof input & { app?: string; className?: string };
     const { evicted, ...made } = await this.#agents().consent({ ...rest, role: "owner" });
     for (const g of evicted) this.#gone(g.id);
@@ -1199,21 +1305,30 @@ export class SessionCore {
     return true;
   }
   async #tokens(input: { grant: string; secret: string; client: string; redirect?: unknown; verifier?: unknown; device?: true; resource?: string }, op: "redeem" | "refresh", invalid: string) {
-    if (!this.#live()) return { error: "invalid_grant", description: invalid };
+    if (!this.#live() && (op !== "refresh" || !this.#taken(input.grant, input.client))) return { error: "invalid_grant", description: invalid };
     const agents = this.#agents();
     const args = { ...input, roleOf: this.#roleOf };
-    const r = op === "redeem" ? await agents.redeem(args) : await agents.refresh(args);
+    const r = op === "redeem" ? await agents.redeem({ ...args, beforeWrite: this.#beforeWrite }) : await agents.refresh(args);
     if (isRefusal(r)) {
       if (r.revoked) this.#gone(r.revoked.id);
+      const note = op === "refresh" && this.#taken(input.grant, input.client);
+      if (note && timingSafeEqual(note.refresh.hash, await sha256B64(input.secret)))
+        return { error: "invalid_grant", description: this.#notice(note) };
       return { error: r.error, description: r.description };
     }
     return { user: r.grant.user, role: r.role, via: r.grant.via, resource: r.grant.resource, refresh: r.refresh };
   }
 
-  /** A grant went: its streams close. `comesBack`: its agent's place is kept (hostGrant). */
-  #gone(grant: string, comesBack = false) {
+  /** A grant went: its streams close. Its place stays only for the next agent (hadGrant). */
+  #gone(grant: string) {
     this.#kv.delete(`client:${grant}`);
-    if (!comesBack) for (const [k] of [...this.#kv.list({ prefix: `${PLACE}${grant}` })]) this.#kv.delete(k);
+    const m = this.#live();
+    if (m && (!m.hadGrant || !this.#agents().get(m.hadGrant))) {
+      const remaining = this.#agents().list();
+      const hadGrant = remaining.length === 1 ? remaining[0]!.id : m.hadGrant ?? (this.#kv.get(PLACE + grant) !== undefined ? grant : undefined);
+      if (hadGrant !== m.hadGrant) this.#kv.put("meta", { ...m, hadGrant } satisfies Meta);
+    }
+    if (this.#meta()?.hadGrant !== grant) for (const [k] of [...this.#kv.list({ prefix: PLACE + grant })]) this.#kv.delete(k);
     for (const l of [...this.#listeners]) if (l.grant === grant) l.close();
     for (const n of [...this.#notifiers]) if (n.grant === grant) n.close();
     this.#lastCall.delete(grant);
@@ -1270,8 +1385,8 @@ export class SessionCore {
   /** The events whose `alto/next` was left out and logged since this began to run. */
   #nextRefused = new Set<string>();
   /**
-   * An event's `_meta`, without its `alto/next` unless that names a tool of the file that only reads, as the agents here
-   * may call it (visible): they are told to call it at each event. Left out, the log says why, once.
+   * An event's `_meta`, without its `alto/next` unless that names a tool of the file that only reads, as the agent here
+   * may call it (visible): it is told to call it at each event. Left out, the log says why, once.
    */
   #checkedNext(f: OpenFile, event: string, meta: Record<string, unknown>): Record<string, unknown> {
     const { "alto/next": next, ...rest } = meta;
@@ -1774,7 +1889,7 @@ export class SessionCore {
 
   /**
    * Every tool's name as this request's client takes it, by its own; undefined: as they are, which is every client but
-   * Antigravity. It is read from the request, not from the grant's last initialize: agents of one machine may share a grant.
+   * Antigravity. It is read from the request, not from the grant's last initialize: one grant can be used by different clients on a machine.
    */
   async #plainNames(cc: boolean, request: Request): Promise<Map<string, string> | undefined> {
     if (!request.headers.get("user-agent")?.startsWith(ANTIGRAVITY)) return undefined;
@@ -1789,11 +1904,39 @@ export class SessionCore {
 
   /** serve(), its answer whole, however long it takes: for a place that sends it on by heldAnswer itself (in Cloud, AppEntry, which outlives a restart of this object). */
   async reply(request: Request, caller: SessionCaller): Promise<Response> {
-    const m = this.#live();
+    let msg: Rpc = {};
+    let malformed = false;
+    if (request.method === "POST") {
+      try {
+        msg = (await request.json()) as Rpc;
+      } catch {
+        malformed = true;
+      }
+    }
+    const m = this.#meta();
     const refused = () => json({ error: "invalid_token" }, 401, { [AGENT_REFUSED]: "1" });
     if (!m || caller.user !== m.owner) return refused();
-    const g = this.#agents().check(caller.grant, caller.user, caller.client, m.url);
-    if (!g) return refused();
+    const g = m.ended === undefined && this.#agents().check(caller.grant, caller.user, caller.client, m.url);
+    if (!g) {
+      const note = this.#taken(caller.grant, caller.client);
+      if (!note || note.user !== caller.user) return refused();
+      const message = this.#notice(note);
+      // No stream: a client that got an answer here would ask for one again and again.
+      if (request.method !== "POST") return json({ error: "method" }, 405);
+      if (!malformed && msg && (msg.id === undefined || msg.id === null)) return new Response(null, { status: 202 });
+      if (msg?.method === "initialize") {
+        const asked = String(msg.params?.protocolVersion ?? "");
+        return json(rpcResult(msg.id, {
+          protocolVersion: MCP_VERSIONS.includes(asked) ? asked : MCP_VERSIONS[1],
+          capabilities: { tools: {} },
+          serverInfo: { name: "alto-session", version: "1.0.0" },
+          instructions: message,
+        }));
+      }
+      if (msg?.method === "tools/list") return json(rpcResult(msg.id, { tools: [] }));
+      if (msg?.method === "tools/call") return json(rpcResult(msg.id, textResult(message, true)));
+      return json(rpcError(msg?.id, -32000, message));
+    }
     this.#lastCall.set(g.id, Date.now());
     // As it first comes, before what waits for it is asked of the files.
     if (this.#kv.get(`${PLACE}${g.id}`) === undefined) this.#kv.put(`${PLACE}${g.id}`, this.#head());
@@ -1801,12 +1944,7 @@ export class SessionCore {
     if (request.method === "GET") return this.#notifications(g, caller);
     if (request.method === "DELETE") return new Response(null, { status: 204 });
     if (request.method !== "POST") return json({ error: "method" }, 405);
-    let msg: Rpc;
-    try {
-      msg = (await request.json()) as Rpc;
-    } catch {
-      return json(rpcError(null, -32700, "Parse error"), 400);
-    }
+    if (malformed) return json(rpcError(null, -32700, "Parse error"), 400);
     if (Array.isArray(msg)) return json(rpcError(null, -32600, "Send one message at a time."), 400);
     if (!msg || typeof msg.method !== "string") return json(rpcError(msg?.id, -32600, "Invalid request"), 400);
     // A notification gets no answer.
@@ -1831,6 +1969,7 @@ export class SessionCore {
   async #answer(msg: Rpc, g: AgentGrant, fixed: boolean, cc: boolean, request: Request, only: SessionCaller["only"]): Promise<unknown> {
     const p = msg.params ?? {};
     const plain = fixed ? undefined : await this.#plainNames(cc, request);
+    if (!this.connected(g.id)) throw new RpcError(-32000, this.#whyOut(g));
     switch (msg.method) {
       case "initialize": {
         const name = sessionLabel(this.#meta()!.at);
@@ -1904,7 +2043,7 @@ export class SessionCore {
   /** plain: the tools' names as the client takes them, when it takes others (#plainNames). */
   async #callTool(name: string, args: Record<string, unknown>, g: AgentGrant, cc: boolean, signal: AbortSignal, only: SessionCaller["only"], plain?: () => Promise<Map<string, string> | undefined>): Promise<unknown> {
     const own: { annotations?: { readOnlyHint?: boolean } } | undefined = this.#ownTools(cc).find((t) => t.name === name);
-    // Not events.subscribe: the session hears a file in the role it was opened with, and for all its agents.
+    // Not events.subscribe: the session hears a file in the role it was opened with, whoever its agent is.
     if (own && only === "reads" && own.annotations?.readOnlyHint !== true) return onlyReads(name);
     // Offered to Claude Code alone (#ownTools); anyone else is told there's no such tool, below.
     if (name === "wait_for_events" && cc) return textResult(await this.#wait(args, signal, g.id));
@@ -2012,7 +2151,7 @@ export class SessionCore {
     }
     this.#logCall({ ...row, ok: error === undefined, ms: Date.now() - started, detail: logDetail(args, error) }, key);
     // A call may take minutes: what it came to is no longer for an agent disconnected since.
-    return this.connected(g.id) ? result : textResult("This agent was disconnected from the session.", true);
+    return this.connected(g.id) ? result : textResult(this.#whyOut(g), true);
   }
 
   /**
@@ -2107,8 +2246,7 @@ export class SessionCore {
       .exec(`INSERT INTO calls (at, file, tool, by_name, by_grant, ok, ms, detail) VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`, row.at, row.file, row.tool, row.by.name, row.by.grant, row.ok ? 1 : 0, row.ms, row.detail)
       .one() as { id: number };
     this.#sql.exec(`DELETE FROM calls WHERE id <= ?`, id - LOG_KEPT);
-    // Without detail: the arguments can hold private text, and only the owner's log (log()) shows them. Every agent in
-    // the session hears this event.
+    // Without detail: the arguments can hold private text, and only the owner's log (log()) shows them. The agent hears this event.
     const { detail: _detail, ...seen } = row;
     this.#publish("session.called", { id, ...seen });
   }
@@ -2159,7 +2297,10 @@ export class SessionCore {
       const o = occurrence(r);
       if (o) send("notifications/events/event", { ...o, cursor: this.#cursor(r.seq) });
     };
-    const listener: Listener = { grant: g.id, matches: (r) => occurrence(r) !== undefined, deliver, close: end };
+    const listener: Listener = {
+      grant: g.id, matches: (r) => occurrence(r) !== undefined, deliver, close: end,
+      takenOver: (event) => send("notifications/events/event", { ...event, cursor: this.#cursor(this.#head()) }),
+    };
     const start = this.#start(p.cursor, g.id, name);
     send("notifications/events/active", { cursor: this.#cursor(start.from), truncated: start.truncated, heartbeatMs });
     for (const r of this.#after(start.from)) deliver(r);

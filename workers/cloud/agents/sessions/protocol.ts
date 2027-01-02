@@ -1,5 +1,5 @@
 // Agent sessions (AgentSession, agent-session.ts): the pure parts. A session is one MCP server a person owns, at
-// https://<shell origin>/agents/<id>/mcp. They connect any agent to it with Alto's OAuth (the session is the grant's
+// https://<shell origin>/agents/<id>/mcp. They connect one agent to it with Alto's OAuth (the session is the grant's
 // resource), and open their files in it: each open file's own MCP server (alto.mcp, its /mcp) is relayed, its tools as
 // <alias>.<tool> and its events into the session's one lane, so one cursor orders them all.
 
@@ -77,6 +77,16 @@ export const WORDS_ID = /^[A-Za-z0-9_-]{8,64}$/;
 /** The agents a host runs, by the names people call them. */
 export const PROVIDER_NAMES: Readonly<Record<string, string>> = { claude: "Claude Code", codex: "Codex" };
 export const isProvider = (name: unknown): name is string => typeof name === "string" && Object.hasOwn(PROVIDER_NAMES, name);
+
+/** An agent's name as another agent reads it: its own choice, so it stands in quotes and can't end them. */
+export const calledItself = (name: string) => `"${name.replace(/["“”]/g, "")}"`;
+
+/** Why a new sign-in can't connect. Without a named agent the session is reserved for Alto's. */
+export function hasAgent(agent?: { name: string; seen: number }): string {
+  return agent
+    ? `This session has its agent, which calls itself ${calledItself(agent.name)}, last seen ${new Date(agent.seen).toISOString()}. Make a session of your own (alto session new), or have your person disconnect that one in Alto.`
+    : "Alto runs this session's agent, so no other can connect. Make a session of your own (alto session new).";
+}
 
 /** A session by its agent and the day it started, or just "Session, Dec 15" without a known agent. */
 export const sessionLabel = (at: number, agent?: string, timeZone = "America/Los_Angeles") =>
@@ -250,10 +260,11 @@ export const SESSION_EVENTS: Record<string, string> = {
   "session.file.opened": "A file was opened in the session: { file: <alias>, id, name, app, role, aud, by }. id names the file, whatever its address (alto/source's id); aud is the file's stable MCP URL, which its signed events name. by is who opened it: { kind: \"person\", name?: <their handle> } or { kind: \"agent\", name }. Its tools are <alias>.<tool>. Of its events only those the session is subscribed to are heard (events.list).",
   "session.file.closed": "A file was closed: { file: <alias> }. Its tools are gone and none of its events follow.",
   "session.unsubscribed": "A subscription ended: { event: <alias>.<event>, by }. by is who ended it: { kind: \"person\" } or { kind: \"agent\", name }. None of those events follow.",
+  "session.taken-over": "Another agent took your place: { was, now, at }, the two names and when.",
   "session.ended": "The session ended: every grant on it is revoked and every file closed.",
   channel:
-    "All there is to hear on one stream, each under its own name: session.file.opened, session.unsubscribed and session.ended, and the open files' events the session is subscribed to (events.subscribe), now and later, as <alias>.<event> with the event's own data. _meta of those is the file event's own (a signature stays as signed) plus _meta[\"alto/source\"] = { file: <alias>, event, id, aud, cursor?, after?, tooLarge?, truncated? }. _meta[\"alto/next\"] = { tool, args? }, where the file's app gives it, is the file's own tool that reads what the event is about: call it as <alias>.<tool>. One that isn't marked as only reading (readOnlyHint) was left out. id names the file, whatever its address. cursor is the event's place in the file's own events, and after the cursor of the one before it (none on the first since the session was subscribed). An after that isn't the last cursor you got means you missed some: call events/poll with the event's name and cursor: the last of these you got; truncated: true says some are gone. tooLarge: true (also data's only field) means the event was over 256 KB and came without its data: read what changed with the file's tools. truncated: true (also data's only field) means that events of that kind are gone, which the file had no more when the session asked: read its state.",
-  // No arguments in it: every agent in the session hears it, and arguments can hold private text (the owner's log has them).
+    "All there is to hear on one stream, each under its own name: session.file.opened, session.unsubscribed, session.taken-over and session.ended, and the open files' events the session is subscribed to (events.subscribe), now and later, as <alias>.<event> with the event's own data. _meta of those is the file event's own (a signature stays as signed) plus _meta[\"alto/source\"] = { file: <alias>, event, id, aud, cursor?, after?, tooLarge?, truncated? }. _meta[\"alto/next\"] = { tool, args? }, where the file's app gives it, is the file's own tool that reads what the event is about: call it as <alias>.<tool>. One that isn't marked as only reading (readOnlyHint) was left out. id names the file, whatever its address. cursor is the event's place in the file's own events, and after the cursor of the one before it (none on the first since the session was subscribed). An after that isn't the last cursor you got means you missed some: call events/poll with the event's name and cursor: the last of these you got; truncated: true says some are gone. tooLarge: true (also data's only field) means the event was over 256 KB and came without its data: read what changed with the file's tools. truncated: true (also data's only field) means that events of that kind are gone, which the file had no more when the session asked: read its state.",
+  // No arguments in it: arguments can hold private text (the owner's log has them).
   "session.called": "A call the session relayed, to a file or a connection: { id, at, file: <alias>, tool, by: { name, grant }, ok, ms }. Its arguments are in the owner's log only.",
 };
 
@@ -282,7 +293,7 @@ export interface LaneRow {
 }
 
 /** What `channel` carries beside the files' events. */
-const CHANNEL = new Set(["session.file.opened", "session.unsubscribed", "session.ended"]);
+const CHANNEL = new Set(["session.file.opened", "session.unsubscribed", "session.taken-over", "session.ended"]);
 
 /**
  * A lane row as the subscription `name` sees it, or undefined when it doesn't: the session's events by their own name,

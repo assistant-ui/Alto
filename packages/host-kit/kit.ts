@@ -143,9 +143,10 @@ export { shellOnlyCall } from "../protocol/src/shell-calls";
 // Kit 87: what a screen's token (DbatClaims.screen) lets through, and on which build.
 export { BUILD_CHANGED, SCREEN_ONLY, screenRefusal, screenRoute } from "../protocol/src/screen-calls";
 
+// Kit 109: one agent per session, replaced only with the person's consent.
 // Agent sessions (kit 33): the session itself (workers/cloud/agents/sessions/session-core.ts SessionCore), as Alto Cloud runs it in a
 // Durable Object, over a SessionPlace a host gives it (its own database, alarm, log and connections' egress); its
-// agents' sign-ins (workers/cloud/files/sharing/agent-grants.ts AgentGrants); and the person's custom connections with their MCP sign-in
+// agent's sign-in (workers/cloud/files/sharing/agent-grants.ts AgentGrants); and the person's custom connections with their MCP sign-in
 // (workers/cloud/integrations/connections/custom.ts), over a CustomPlace (rows, seal, egress). A host's session opens connections
 // only unless its place has files. Kit 40: a connection's events/poll nextPollMs paces its polls (at least 1 s).
 // Kit 92: a tool call may take ten minutes, through a connection too, and serve() keeps its client waiting.
@@ -173,7 +174,7 @@ export const APP_SANDBOXES = ["https://{key}.apps.auiusercontent.com"] as const;
  * Bumped when the kit's API or wire changes; a host may check it. "Kit N:" in a comment is the version whose code brought
  * what it describes (git log -S on that code), not the one that first wrote it down.
  */
-export const KIT_VERSION = 108;
+export const KIT_VERSION = 109;
 
 /**
  * The cloud's deploy checks, plus one of a host's own: it refuses an app whose backend may reach any public host

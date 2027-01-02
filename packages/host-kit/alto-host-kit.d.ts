@@ -1125,8 +1125,6 @@ export declare function keptSignIns(host: SignInHost): KeptSignIns;
 // --- Agent sessions (workers/cloud/agents/sessions/session-core.ts, files/sharing/agent-grants.ts, integrations/connections/custom.ts). Kit 33.
 /** The `app` a session's OAuth codes, refresh tokens and access tokens name (never a DID). */
 export declare const SESSION_APP: "agent-session";
-/** Kit 78: the agents a session keeps connected; one more ends the one used longest ago. */
-export declare const MAX_SESSION_AGENTS: number;
 /** A session's id: "as_" and 16 random bytes. */
 export declare const SESSION_ID: RegExp;
 /** Kit 52: the alias a session gives a file or connection by its name when none is asked for. */
@@ -1166,6 +1164,8 @@ export interface AgentGrant {
   used?: number;
   code?: { hash: string; challenge: string; redirect: string; expiresAt: number; device?: true };
   codeUsed?: string;
+  /** The one agent the person agreed to replace at redemption. */
+  replaces?: string;
   refresh?: { hash: string; expiresAt: number };
   spent?: { hash: string; until: number }[];
 }
@@ -1173,13 +1173,15 @@ export type AgentView = Pick<AgentGrant, "id" | "user" | "client" | "name" | "ki
 type GrantRefusal = { error: string; description: string; revoked?: AgentGrant };
 /** Agents' grants over one Kv ("agent:<id>" rows): consent, redeem, refresh (rotating; a spent token revokes), check, revoke. */
 export declare class AgentGrants {
-  constructor(kv: Kv);
+  /** Kit 109: a session keeps five waiting codes and never makes room by ending an agent. */
+  constructor(kv: Kv, session?: boolean);
   list(): AgentView[];
   get(id: string): AgentGrant | undefined;
   consent(
     input: Omit<AgentGrant, "id" | "at" | "used" | "code" | "codeUsed" | "refresh" | "spent"> & ({ challenge: string; redirect: string } | { deviceCode: { hash: string; expiresAt: number } }),
   ): Promise<{ grant: string; secret: string; evicted: AgentGrant[] }>;
-  redeem(input: { grant: string; secret: string; client: string; redirect?: unknown; verifier?: unknown; device?: true; resource?: string; roleOf: (user: string) => Role | null }): Promise<{ grant: AgentGrant; role: Role; refresh: string } | GrantRefusal>;
+  /** Kit 109: beforeWrite may refuse the checked grant synchronously just before redemption. */
+  redeem(input: { grant: string; secret: string; client: string; redirect?: unknown; verifier?: unknown; device?: true; resource?: string; roleOf: (user: string) => Role | null; beforeWrite?: (grant: AgentGrant) => GrantRefusal | undefined }): Promise<{ grant: AgentGrant; role: Role; refresh: string } | GrantRefusal>;
   userOf(id: string, secret: string, client: string): Promise<string | undefined>;
   refresh(input: { grant: string; secret: string; client: string; resource?: string; roleOf: (user: string) => Role | null }): Promise<{ grant: AgentGrant; role: Role; refresh: string } | GrantRefusal>;
   check(id: string, user: string, client: string, resource: string): AgentGrant | undefined;
@@ -1290,7 +1292,7 @@ export interface SessionCaller {
   /**
    * Kit 98: less than an agent of the person's otherwise may: `files` uses no connection, neither its tools nor its events,
    * `reads` besides only what says readOnlyHint, of the session's own tools and the files'. The place says so at every call,
-   * and opens no connection beside such a caller: what the session is subscribed to already, each of its agents hears.
+   * and opens no connection beside such a caller: what the session is subscribed to already, its agent hears.
    */
   only?: "files" | "reads";
 }
@@ -1317,8 +1319,8 @@ export type SwitchesInput = { refresh?: unknown } & (
 /** One agent session, as Alto Cloud runs it: its methods are the Durable Object's, its MCP server is serve(). */
 export declare class SessionCore {
   constructor(place: SessionPlace);
-  /** agentsOpen false: agents open no files until the person turns it on. Absent, a place with files lets them. */
-  create(input: { id: string; owner: string; name: string; origin: string; url: string; agentsOpen?: boolean; startedBy?: { app: string; lw: string; conversation?: true; writes?: true } }): boolean;
+  /** Kit 109: hosted reserves the session for the agent Alto runs. agentsOpen false: agents open no files until the person turns it on. Absent, a place with files lets them. */
+  create(input: { id: string; owner: string; name: string; origin: string; url: string; agentsOpen?: boolean; hosted?: boolean; startedBy?: { app: string; lw: string; conversation?: true; writes?: true } }): boolean;
   view(user: string): {
     id: string;
     name: string;
@@ -1328,6 +1330,7 @@ export declare class SessionCore {
     why?: "restarted";
     trashed?: number;
     agentsOpen: boolean;
+    hosted?: true;
     /** Kit 68. The host supports choosing tools when opening a file or connection. */
     toolAccess?: true;
     startedBy?: { app: string; lw: string; conversation?: true; writes?: true };
@@ -1386,9 +1389,11 @@ export declare class SessionCore {
   log(user: string, before?: number, after?: number): CallRow[] | null;
   disconnect(user: string, grant: string): boolean;
   end(user: string, keep?: boolean, why?: "restarted"): Promise<boolean>;
-  cliGrant(user: string, device: string | undefined): Promise<{ grant: string; refresh: string } | null>;
+  /** Kit 109: one agent per session. Answer has-agent with HTTP 409 and its message. */
+  cliGrant(user: string, device: string | undefined): Promise<{ grant: string; refresh: string } | { error: "has-agent"; message: string } | null>;
+  /** Kit 109: replaces names the grant shown to the person, only with their explicit consent. It ends at redemption. */
   platformAgentConsent(
-    input: { user: string; client: string; name: string; kind: "cimd" | "dcr" | "appos"; via: "mcp" | "cli" | "git"; resource: string; device?: string } & ({ redirect: string; challenge: string } | { deviceCode: { hash: string; expiresAt: number } }),
+    input: { user: string; client: string; name: string; kind: "cimd" | "dcr" | "appos"; via: "mcp" | "cli" | "git"; resource: string; device?: string; replaces?: string } & ({ redirect: string; challenge: string } | { deviceCode: { hash: string; expiresAt: number } }),
   ): Promise<{ grant: string; secret: string; role: Role } | { error: string; description: string }>;
   platformAgentRedeem(input: { grant: string; secret: string; client: string; redirect?: unknown; verifier?: unknown; device?: true; resource?: string }): Promise<TokenAnswer>;
   platformAgentRefresh(input: { grant: string; secret: string; client: string; resource?: string }): Promise<TokenAnswer>;

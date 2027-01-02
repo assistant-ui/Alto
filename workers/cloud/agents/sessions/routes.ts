@@ -6,7 +6,7 @@
 //   POST   /agents { name?, tz? }           a new session: { session: view }
 //   GET    /agents/<id>                     { session: view }
 //   POST   /agents/<id>/end                 ends it (again: its agent is told to stop again): it goes to Trash, and is deleted for good after 30 days
-//   POST   /agents/<id>/restore             back from Trash: { session: view }; its agents connect again
+//   POST   /agents/<id>/restore             back from Trash: { session: view }; its agent connects again
 //   GET    /agents/<id>/conversation        { host, conversation, hides }: what its agent's conversation is called there, also a
 //                                           while after it ended; {} when there is none
 //   POST   /agents/hosts/<id>/hide { conversation, signature? } { there }   leaves one out of the person's chat app
@@ -78,7 +78,7 @@ import { log } from "../../platform/log";
 import { formatSecret } from "../../identity/oauth/oauth";
 import { DESKTOP_APP } from "../../../../packages/protocol/src/cloud-headers";
 import { cleanText } from "../../../../packages/protocol/src/shown-name";
-import { SESSION_APP, SESSION_ID, filesBeside, pairOf, sessionLabel, sessionPath, startAsSent, appsOn, tooOld, APP_MESSAGE_MAX, APP_COMMANDS_A_MINUTE } from "./protocol";
+import { SESSION_APP, SESSION_ID, filesBeside, hasAgent, pairOf, sessionLabel, sessionPath, startAsSent, appsOn, tooOld, APP_MESSAGE_MAX, APP_COMMANDS_A_MINUTE } from "./protocol";
 import { mayConverse, type FileOf } from "./converse";
 import { fileToOpen, type FileAsk } from "./open-file";
 import { askBeside } from "./agent-session";
@@ -212,7 +212,7 @@ export async function agentsRoute(request: Request, path: string, user: string, 
       }
       const isNew = placed && !goesOn;
       const startedBy = open && { app: open.app, lw: open.lw, ...(isNew && asked.conversation === true && { conversation: true as const }), ...(isNew && asked.writes === true && { writes: true as const }) };
-      const created = await session(id).create({ id, owner: user, name, origin, url: `${origin}${sessionPath(id)}`, ...(placed ? { agentsOpen: false } : {}), ...(startedBy && { startedBy }) });
+      const created = await session(id).create({ id, owner: user, name, origin, url: `${origin}${sessionPath(id)}`, ...(placed ? { agentsOpen: false, hosted: true } : {}), ...(startedBy && { startedBy }) });
       // The page's id is a session already (the same start sent twice): that one stays as it is.
       if (!created) return fail("exists", "This start was sent already.", 409);
       /** It never started: nothing of it is anyone's to keep. What couldn't be deleted now is logged, and stays among theirs or is tried again. */
@@ -249,6 +249,7 @@ export async function agentsRoute(request: Request, path: string, user: string, 
     // The session object may run the build before this for a few minutes after a deploy.
     const back = await session(id).goOn(user).catch(() => undefined);
     if (back === undefined) return fail(updating.error, updating.message, updating.status);
+    if (back === "has-agent") return fail(back, "Another agent is connected to this session. Disconnect it on the session's page, then try again.", 409);
     if (back === "full") return fail("too-many", "You have as many agent sessions open as Alto keeps. End one in Alto's Settings, under Agents, then try again.", 409);
     if (!back) return fail("no-conversation", NO_CONVERSATION, 409);
     const { session: _, provider, folder } = from;
@@ -285,8 +286,8 @@ export async function agentsRoute(request: Request, path: string, user: string, 
     if (v) await keepSession(exports, user, v);
     return json({ session: v });
   };
-  // A session on a host, from the CLI: read only.
-  if (cli && request.method !== "GET" && (await exports.AgentTrace.getByName(id).placement(user))) return browserOnly();
+  // A session on a host, from the CLI: read only, and the agent in it is the host's, signed in yet or not.
+  if (cli && request.method !== "GET" && (await exports.AgentTrace.getByName(id).placement(user))) return rest === "/grant" ? fail("has-agent", hasAgent(), 409) : browserOnly();
   if (rest === "" && request.method === "GET") {
     // `trace`: it has its agent's log here (/trace), though it may run on no host now.
     const [v, placed] = await Promise.all([stub.view(user), exports.AgentTrace.getByName(id).placement(user)]);
@@ -311,6 +312,8 @@ export async function agentsRoute(request: Request, path: string, user: string, 
     return purged ? json({ purged: true }) : fail("no-session", "No such session in Trash.", 404);
   }
   if (rest === "/restore" && request.method === "POST") {
+    // Else an agent could end the session, put it back without the agent in it and take its place.
+    if (cli) return fail("browser-only", "A session is put back in Alto, from Trash.", 403);
     const restored = await stub.restore(user);
     if (restored === "full") return fail("too-many", "You have as many agent sessions open as Alto keeps. End one in Alto's Settings, under Agents, then put this one back.", 409);
     return restored ? await changed() : fail("no-session", "No such session in Trash.", 404);
@@ -407,6 +410,7 @@ export async function agentsRoute(request: Request, path: string, user: string, 
     const body = (await jsonBody(request)) as { device?: unknown } | null;
     const made = await stub.cliGrant(user, cleanText(body?.device, 80));
     if (!made) return fail("no-session", "No such session, or it ended.", 404);
+    if ("error" in made) return fail(made.error, made.message, 409);
     log("session-cli-grant", {});
     return json({ refresh_token: formatSecret({ kind: "rt", app: SESSION_APP, id, grant: made.grant, secret: made.refresh }), url: `${origin}${sessionPath(id)}` });
   }
@@ -493,6 +497,7 @@ export async function agentsRoute(request: Request, path: string, user: string, 
   }
   if (file && request.method === "DELETE") return (await stub.closeFile(user, decodeURIComponent(file[1]!))) ? await changed() : fail("not-open", "No file is open under that alias.", 404);
   const agent = /^\/agents\/([^/]+)$/.exec(rest);
+  if (agent && cli) return fail("browser-only", "Disconnect an agent in Alto, on the session's page.", 403);
   if (agent && request.method === "DELETE") return (await stub.disconnect(user, agent[1]!)) ? await changed() : fail("no-agent", "No such agent.", 404);
   return fail("not-found", "No such call.", 404);
 }

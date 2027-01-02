@@ -297,6 +297,7 @@ async function authorizeRequest(body: Record<string, unknown> | null, person: { 
   const named = atIssuer(q.get("resource"), deps.origins);
   const session = await sessionFor(named, person.sub, deps);
   if (session === null) return back("invalid_target", "This agent session isn't yours, or it ended.");
+  if (session?.blocked) return pageError("has-agent", session.blocked, 409);
   const resource = session ? undefined : parseResource(named, origin);
   if (!session && !resource) return back("invalid_target", "Name the file as resource: its address on Alto (https://…/<handle>/<folders>/<name>), or a URL under it.");
   const found = session ?? (await fileFor(resource!, person.sub, exports));
@@ -309,6 +310,7 @@ async function authorizeRequest(body: Record<string, unknown> | null, person: { 
     cc: q.get("code_challenge")!,
     ...(state !== undefined ? { st: state } : {}),
     res: resUrl,
+    ...(session?.replaces && { replaces: session.replaces }),
     app: hit.app,
     lw: hit.id,
     via,
@@ -347,12 +349,24 @@ type Hit = { app: string; id: string; name: string; rest: string[] };
  * The agent session a resource names, when it does and it is the person's, live: as fileFor answers a file. Undefined
  * when the resource names no session; null when it names one that isn't theirs (or ended), the same for one that isn't there.
  */
-async function sessionFor(raw: unknown, user: string, deps: OAuthDeps): Promise<{ hit: Hit; role: Role; url: string; view: { name: string; app: string; path: string; agentsOpen: boolean } } | null | undefined> {
+async function sessionFor(raw: unknown, user: string, deps: OAuthDeps) {
   const id = sessionOfResource(raw, deps.origin);
   if (!id) return undefined;
   const v = await deps.exports.AgentSession.getByName(id).view(user).catch(() => null);
   if (!v || v.ended !== undefined) return null;
-  return { hit: { app: SESSION_APP, id, name: v.name, rest: [] }, role: "owner", url: v.url, view: { name: v.name, app: SESSION_APP, path: v.url, agentsOpen: v.agentsOpen === true } };
+  const agent = v.agents[0];
+  // Read by the person, on the consent page.
+  const blocked = v.hosted ? "Alto runs this session's agent, so no other can connect. Start a new session for this one in Alto's Settings, under Agents."
+    : v.agents.length > 1 ? "This session has several agents. Disconnect them on its page in Alto before you connect another." : undefined;
+  if (blocked) deps.log("session-has-agent", { why: v.hosted ? "hosted" : "several" });
+  return {
+    hit: { app: SESSION_APP, id, name: v.name, rest: [] }, role: "owner" as const, url: v.url,
+    blocked, replaces: agent?.id,
+    view: {
+      name: v.name, app: SESSION_APP, path: v.url, agentsOpen: v.agentsOpen === true,
+      ...(agent && { agent: { name: agent.name, device: agent.device, connected: agent.connected, seen: agent.used ?? agent.at } }),
+    },
+  };
 }
 
 /**
@@ -434,6 +448,7 @@ async function deviceRequest(body: Record<string, unknown> | null, person: { sub
   }
   const session = await sessionFor(waiting.ask.resource, person.sub, deps);
   if (session === null) return pageError("invalid_target", "This agent session isn't yours, or it ended.");
+  if (session?.blocked) return pageError("has-agent", session.blocked, 409);
   const resource = session ? undefined : parseResource(waiting.ask.resource, origin);
   const found = session ?? (resource && (await fileFor(resource, person.sub, exports)));
   if (!found || (!session && !resource)) return pageError("invalid_target", `Nothing at ${waiting.ask.resource} is shared with you.`);
@@ -445,6 +460,7 @@ async function deviceRequest(body: Record<string, unknown> | null, person: { sub
     client,
     {
       dev: waiting.id,
+      ...(session?.replaces && { replaces: session.replaces }),
       du: waiting.until,
       ...(waiting.ask.deviceName ? { dn: waiting.ask.deviceName } : {}),
       res: session ? session.url : resource!.url,
@@ -510,6 +526,7 @@ async function decide(body: Record<string, unknown> | null, user: string, deps: 
   }
   if (r.sub !== user) return pageError("forbidden", "This authorization request is someone else's.", 403);
   const str = (k: string) => (typeof r[k] === "string" ? (r[k] as string) : "");
+  if (body.allow && r.replaces && body.takeOver !== true) return pageError("has-agent", "To replace this agent, choose Take over.", 409);
   const state = typeof r.st === "string" ? r.st : undefined;
   if (typeof r.dev === "string") {
     // A device sign-in (deviceRequest): nobody is sent anywhere, Allow or Deny.
@@ -534,9 +551,11 @@ async function decide(body: Record<string, unknown> | null, user: string, deps: 
     kind: kindOf(str("ckind")),
     via: str("via") as Via,
     resource: str("res"),
+    ...(str("replaces") && { replaces: str("replaces") }),
     redirect: str("ru"),
     challenge: str("cc"),
   });
+  if ("error" in made && made.error === "has-agent") return pageError(made.error, made.description, 409);
   if ("error" in made) return ok({ redirect: redirectWith(str("ru"), { error: made.error, error_description: made.description, state }, origin) });
   await exports.Workspace.getByName(user).noteFileAgent({ app: str("app"), lw: str("lw"), grant: made.grant });
   const code = formatSecret({ kind: "ac", app: str("app"), id: str("lw"), grant: made.grant, secret: made.secret });
@@ -565,11 +584,12 @@ async function decideDevice(r: Record<string, unknown>, runner: NonNullable<Awai
     kind: kindOf(str("ckind")),
     via: str("via") as Via,
     resource: str("res"),
+    ...(str("replaces") && { replaces: str("replaces") }),
     ...(str("dn") ? { device: str("dn") } : {}),
     // deviceRequest signed du, the code's expiry, beside dev.
     deviceCode: { hash: str("dev"), expiresAt: r.du as number },
   });
-  if ("error" in made) return pageError(made.error, made.description, 403);
+  if ("error" in made) return pageError(made.error, made.description, made.error === "has-agent" ? 409 : 403);
   if (!(await devices.decideDevice(str("dev"), { app: str("app"), lw: str("lw"), grant: made.grant }))) {
     await runner.stub.platformAgentEnd({ app: str("app"), className: runner.className, user, grant: made.grant });
     return gone();
@@ -718,7 +738,7 @@ async function token(request: Request, deps: OAuthDeps): Promise<Response> {
   } else {
     return oauthError("unsupported_grant_type", "Alto takes authorization_code, refresh_token and the device grant.");
   }
-  if ("error" in answer) return oauthError(answer.error, answer.description, answer.error === "temporarily_unavailable" ? 503 : 400);
+  if ("error" in answer) return oauthError(answer.error, answer.description, answer.error === "has-agent" ? 409 : answer.error === "temporarily_unavailable" ? 503 : 400);
   const { signing } = await deps.keys();
   const { token: access } = await signPlatformJwt(
     signing,

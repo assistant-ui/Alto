@@ -7,7 +7,7 @@
  *   alto session open <id> <address> [--as <alias>] [--view]
  *                                                      opens one of your files in it (its address in Alto)
  *   alto session close <id> <alias>                   closes it
- *   alto session end <id>                             ends the session (every agent disconnected, every file closed);
+ *   alto session end <id>                             ends the session (its agent disconnected, every file closed);
  *                                                      in Alto it is in Trash for 30 days, where its person can put it back
  *   alto session connect <url|id>                     connects this machine's agent: a grant on the session for this
  *                                                      CLI, kept here (its refresh token rotates on every use)
@@ -180,12 +180,12 @@ async function accessToken(key: string, id: string): Promise<string> {
 /** The command that connects again, for a grant's key. */
 const connectHint = (key: string, id: string) => (key === id ? `alto session connect ${id}` : `alto session connect ${id} --host ${shellWord(key.slice(0, key.indexOf(" ")))}`);
 
-async function refresh(key: string, id: string): Promise<string> {
+async function refresh(key: string, id: string, force = false): Promise<string> {
   const all = grants();
   const g = all[key];
   if (!g) throw new Usage(`This machine isn't connected to ${id}. Run: ${connectHint(key, id)}`);
   const access = fresh(g);
-  if (access) return access;
+  if (!force && access) return access;
   const origin = new URL(g.url).origin;
   const res = await fetch(g.tokenEndpoint ?? `${origin}/oauth/token`, {
     method: "POST",
@@ -198,7 +198,9 @@ async function refresh(key: string, id: string): Promise<string> {
     if (out?.error === "invalid_grant") {
       delete all[key];
       writeJson(grantsFile(), all);
-      throw new Refused("disconnected", `${id} let this machine go (disconnected, ended, or signed out). Run: ${connectHint(key, id)}`, res.status);
+      const message = typeof out.error_description === "string" && out.error_description.includes(" took over this session on ")
+        ? out.error_description : `${id} let this machine go (disconnected, ended, or signed out). Run: ${connectHint(key, id)}`;
+      throw new Refused("disconnected", message, res.status);
     }
     const code = typeof out?.error === "string" ? out.error : `http-${res.status}`;
     const message = typeof out?.error_description === "string" ? out.error_description : `${origin} answered ${res.status}.`;
@@ -239,14 +241,15 @@ async function agentTool(at: { key: string; url: string }, name: string, args: R
 
 export const SESSION_HELP = `  alto session ls | new [name] | open <id> <address> [--as <alias>] [--view] | close <id> <alias> | end <id>
                                   Your Alto agent sessions (in Alto's Settings, under Agents): one MCP server you
-                                  connect any agent to, and the files you open in it for the agent.
+                                  connect one agent to, and the files you open in it for the agent.
   alto session events             What there is to hear of the files open in this machine's agent's session, and what
                                   it hears now.
   alto session subscribe|unsubscribe <alias>.<event>
                                   Hear an event, such as canvas.added, or no longer. With more than one session, its
                                   id comes first.
-  alto session connect <url|id>   Connect this machine's agent to a session; alto session headers <id> prints its
-                                  headers (harness-launcher's headersCommand).
+  alto session connect <url|id>   Connect this machine's agent or reuse its sign-in. If another agent is there,
+                                  disconnect it in Alto or make a new session. No takeover from the CLI.
+  alto session headers <id>       Print its headers (harness-launcher's headersCommand).
   alto session … --host <host>    The same on a personal host that runs agent sessions (like nomOS), after
                                   alto session login --host <host> (approved there in person). You open its
                                   connections and that host's files on its page in Alto.`;
@@ -312,13 +315,29 @@ export async function sessionCommand(argv: string[], io: Out): Promise<number> {
     }
     case "connect": {
       const id = idOf(pos[0]);
+      const key = grantKey(at, id);
+      // A cached access token can outlive a disconnect. Check the grant itself under the rotation lock.
+      const connected = await withGrants(async () => {
+        if (!grants()[key]) return false;
+        try {
+          await unstoppable(() => refresh(key, id, true));
+          return true;
+        } catch (e) {
+          if (e instanceof Refused && e.code === "disconnected") return false;
+          throw e;
+        }
+      });
+      if (connected) {
+        io.out(`This machine is already connected to ${id}.`);
+        return 0;
+      }
       const made = (await call(at, `/${id}/grant`, "POST", { device: `Alto CLI on ${hostname()}` })) as { refresh_token: string; url: string; token_endpoint?: string };
       // A personal host's token endpoint: only one on that host.
       const tokenEndpoint = at.personal && typeof made.token_endpoint === "string" && new URL(made.token_endpoint).origin === at.host ? made.token_endpoint : undefined;
       if (at.personal && !tokenEndpoint) throw new Refused("bad-grant", `${at.host} sent no token endpoint of its own with the grant.`);
       await withGrants(async () => {
         const all = grants();
-        all[grantKey(at, id)] = { url: made.url, refresh: made.refresh_token, ...(tokenEndpoint && { tokenEndpoint }) };
+        all[key] = { url: made.url, refresh: made.refresh_token, ...(tokenEndpoint && { tokenEndpoint }) };
         writeJson(grantsFile(), all);
       });
       io.out(`Connected this machine to ${made.url}.\nharness-launcher: "headersCommand": ${JSON.stringify(`alto session headers ${id}${at.personal ? ` --host ${shellWord(at.host)}` : ""}`)}`);

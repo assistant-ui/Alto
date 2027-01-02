@@ -23,7 +23,7 @@ interface Checked {
   /** A device sign-in: what the CLI says it is and where it runs. */
   device?: string;
   /** The file asked for. `under`: the path inside it the agent is limited to. */
-  file: { name: string; app: string; path: string; under?: string; agentsOpen?: boolean };
+  file: { name: string; app: string; path: string; under?: string; agentsOpen?: boolean; agent?: { name: string; device?: string; connected: boolean; seen: number } };
   /** An agent session's MCP server, not a file: `file` names the session. */
   session?: true;
   role: "owner" | "editor" | "viewer";
@@ -88,7 +88,7 @@ export function Authorize({ device = false }: { device?: boolean }) {
   async function answer(req: Checked, allow: boolean) {
     setState({ step: "sending" });
     try {
-      const { redirect, allowed } = await post<{ redirect?: string; allowed?: boolean }>("decide", { request: req.request, allow });
+      const { redirect, allowed } = await post<{ redirect?: string; allowed?: boolean }>("decide", { request: req.request, allow, ...(allow && req.file.agent && { takeOver: true }) });
       if (allowed) return setState({ step: "allowed" });
       // A client that registered itself isn't sent anywhere on Deny: its redirect URI is unverified.
       if (redirect) location.assign(redirect);
@@ -177,6 +177,7 @@ export function Authorize({ device = false }: { device?: boolean }) {
     const file = fileName(req.file.name) ?? "Untitled";
     // Any client may name itself Alto; only Alto's own (kind "appos") shows as it.
     const who = req.device || agent === "An agent" ? "An agent" : req.client.kind === "appos" ? agent : shownName(agent, req.client.url ?? "");
+    const current = req.file.agent;
     const me = req.user.handle ? `@${req.user.handle}` : (req.user.name ?? "you");
     body = (
       <>
@@ -193,6 +194,11 @@ export function Authorize({ device = false }: { device?: boolean }) {
             </>
           )}
         </p>
+        {current && (
+          <p className={consentNote}>
+            This will disconnect <strong>{current.name}</strong>{current.device && ` (${current.device})`}, {current.connected ? "connected now" : `last seen ${new Date(current.seen).toLocaleString()}`}.
+          </p>
+        )}
         <ul className={consentFacts}>
           <li>
             <span>As</span>
@@ -258,9 +264,9 @@ export function Authorize({ device = false }: { device?: boolean }) {
           <button type="button" className={consentSecondary} onClick={() => answer(req, false)}>
             Deny
           </button>
-          <AllowButton onClick={() => answer(req, true)} />
+          <AllowButton takeOver={!!current} onClick={() => answer(req, true)} />
         </div>
-        <p className={consentNote}>You can revoke it any time in the file's Share sheet or in Manage accounts.</p>
+        {!req.session && <p className={consentNote}>You can revoke it any time in the file's Share sheet or in Manage accounts.</p>}
       </>
     );
   }
@@ -269,11 +275,11 @@ export function Authorize({ device = false }: { device?: boolean }) {
 }
 
 /** Allow, live only a moment after the consent shows: a click or key meant for the page before can't answer it. */
-function AllowButton({ onClick }: { onClick: () => void }) {
+function AllowButton({ takeOver, onClick }: { takeOver: boolean; onClick: () => void }) {
   const armed = useArmed();
   return (
     <button type="button" disabled={!armed} onClick={onClick}>
-      Allow
+      {takeOver ? "Take over" : "Allow"}
     </button>
   );
 }

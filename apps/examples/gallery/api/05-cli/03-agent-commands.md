@@ -19,7 +19,7 @@ The CLI can start an installed coding agent or configure an integration for futu
 
 ## Agent sessions
 
-An Alto agent session gives an MCP client an address where it can reach the files you open. The session controls are also available in [Agents](https://alto-os.com/agents). A session in Inbox is a conversation and uses a different set of commands.
+An Alto agent session gives one MCP client an address where it can reach the files you open. The session controls are also available in [Agents](https://alto-os.com/agents). A session in Inbox is a conversation and uses a different set of commands.
 
 | Command after `alto session` | Effect |
 | --- | --- |
@@ -27,12 +27,12 @@ An Alto agent session gives an MCP client an address where it can reach the file
 | `new [name]` | Create a session and get its address |
 | `open <id> <address> [--as <alias>] [--view]` | Open a file by its Alto address. Use `--view` for a reviewer. |
 | `close <id> <alias>` | Remove the file from this session |
-| `connect <url-or-id>` | Connect this machine’s agent. The CLI keeps a grant for this session. |
+| `connect <url-or-id>` | Connect this machine’s agent. The CLI reuses a working sign-in. If another agent has this session, disconnect it in Alto or make a new session. |
 | `events [id]` | Show what there is to hear and what you hear now |
 | `subscribe [id] canvas.added` | Hear that event from now on |
 | `unsubscribe [id] canvas.added` | Stop hearing it |
 | `headers <id>` | Supply credentials to a local client. Never share the output. |
-| `end <id>` | Disconnect agents and close the files in this session |
+| `end <id>` | Disconnect the agent and close the files in this session |
 
 An event has one name everywhere: the file’s alias and the event, such as `canvas.added`. It works in three parts:
 

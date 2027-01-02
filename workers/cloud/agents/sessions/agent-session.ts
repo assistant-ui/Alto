@@ -109,7 +109,7 @@ export class AgentSession extends DurableObject<Env> {
 
   // --- The owner's calls (ShellEntry)
 
-  create(input: { id: string; owner: string; name: string; origin: string; url: string; agentsOpen?: boolean; startedBy?: SessionStarter }) {
+  create(input: { id: string; owner: string; name: string; origin: string; url: string; agentsOpen?: boolean; hosted?: boolean; startedBy?: SessionStarter }) {
     return this.#core.create(input);
   }
   /** `stop`, of an ended one: its agent's computer couldn't be told to stop it: Alto is trying, or gave up. */
@@ -241,12 +241,12 @@ export class AgentSession extends DurableObject<Env> {
       return this.#restore(user);
     });
   }
-  async #restore(user: string): Promise<boolean | "full"> {
+  async #restore(user: string, hosted = false): Promise<boolean | "full"> {
     const s = this.#core.ended()!;
     const kv = this.ctx.storage.kv;
     if (s.owner !== user || kv.get("purge")) return false;
     if (!(await this.ctx.exports.Workspace.getByName(user).restoreSession(s.id))) return "full";
-    const restored = this.#core.restore(user);
+    const restored = this.#core.restore(user, hosted);
     kv.delete("look");
     if (kv.get<Stop>("stop")?.next === undefined) kv.delete("stop");
     await this.#setAlarm();
@@ -256,10 +256,10 @@ export class AgentSession extends DurableObject<Env> {
    * Its agent goes on in it (POST /agents with `resume`), once its host has said that the one before is over: whether it came
    * out of Trash for that, or went on already.
    */
-  goOn(user: string): Promise<"restored" | "live" | "full" | false> {
+  goOn(user: string): Promise<"restored" | "live" | "full" | false | "has-agent"> {
     return this.#inTurn(async () => {
       const ended = !!this.#core.ended();
-      const back = ended ? await this.#restore(user) : !!this.#core.view(user);
+      const back = ended ? await this.#restore(user, true) : this.#core.goOn(user);
       if (back !== true) return back;
       // A stop still to be told is of the agent before: it would end this one.
       this.ctx.storage.kv.delete("stop");
@@ -335,7 +335,7 @@ export class AgentSession extends DurableObject<Env> {
   // --- OAuth, as a file's runner answers it (oauth/routes.ts runnerOf names this object for a session's grants)
 
   platformAgentConsent(
-    input: { user: string; client: string; name: string; kind: ClientKind; via: Via; resource: string; device?: string } & ({ redirect: string; challenge: string } | { deviceCode: { hash: string; expiresAt: number } }),
+    input: { user: string; client: string; name: string; kind: ClientKind; via: Via; resource: string; device?: string; replaces?: string } & ({ redirect: string; challenge: string } | { deviceCode: { hash: string; expiresAt: number } }),
   ) {
     return this.#core.platformAgentConsent(input);
   }

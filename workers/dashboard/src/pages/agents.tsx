@@ -1254,6 +1254,7 @@ function SessionPage({ id, where }: { id: string; where: Where }) {
       {!ended && !onHost && (
         <section className={agentsBlock} aria-labelledby="connect">
           <h2 id="connect">Connect</h2>
+          {s.agents.length === 1 && <p className={agentsHint}>To connect another agent, choose Take over when you sign in or disconnect this one first.</p>}
           <CopyLine label="MCP URL" text={s.url} />
           {where ? (
             <>
@@ -1269,7 +1270,8 @@ function SessionPage({ id, where }: { id: string; where: Where }) {
       {!traced && filesBlock}
       {!ended && !onHost && (
         <section className={agentsBlock} aria-labelledby="agents">
-          <h2 id="agents">Agents</h2>
+          <h2 id="agents">{s.agents.length > 1 ? "Agents" : "Agent"}</h2>
+          {s.agents.length > 1 && <p className={agentsHint}>New sessions have one agent. Disconnect those you don't need.</p>}
           {s.agents.length === 0 ? (
             <p className={agentsEmpty}>{where ? "None connected yet. Connect your agent's machine with the command above." : "None connected yet. Add the MCP URL to your agent."}</p>
           ) : (
@@ -1347,7 +1349,7 @@ function SessionLogins({ where, s, logins, act }: { where: string; s: AgentSessi
         )}
       </div>
       <p className={agentsEmpty}>
-        These sign-ins on {where} can connect agents to this session, open and close connections in it, and read its log.{s.opensFiles && " They use the files you open here, and can close one you set no limits on."}
+        These sign-ins on {where} can connect an agent to this session, open and close connections in it, and read its log.{s.opensFiles && " They use the files you open here, and can close one you set no limits on."}
       </p>
       {error && <p className={agentsError} role="alert">{error}</p>}
       {logins.length > 0 && (
@@ -1698,7 +1700,7 @@ function OpenFile({ where, logins, onOpen, onCancel, session, other, shut }: { w
           <p className="m-0 text-ui">{name} lists these files. The agent gets the ones you tick.</p>
           <BesideTicks read={beside} where={where} {...ticks} />
           {ticks.tooMany && <p className={agentsError}>A session holds {MAX_FILES} files and connections: untick some.</p>}
-          <p className={agentsHint}>Closing {name} closes what you open with it.{!where && session.agentsOpen && " Agents in this session stop opening files by themselves."}</p>
+          <p className={agentsHint}>Closing {name} closes what you open with it.{!where && session.agentsOpen && " The agent in this session stops opening files by itself."}</p>
         </div>
       )}
       {where && (
