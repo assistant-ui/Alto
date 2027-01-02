@@ -1,6 +1,6 @@
 // Chunked uploads past the 1 MB a single request through Alto carries: parts
-// buffered in the LiveWorker's SQLite, then turned into a blob or streamed into
-// storage as a git bundle.
+// buffered in the LiveWorker's SQLite, then turned into a blob, read as
+// a commit's JSON or streamed into storage as a git bundle.
 import { parseBundleHead } from "../shared/bundle";
 import { OBJECT_MAX, type Repo as GitRepo } from "../shared/git";
 import { BodyTooLarge, GIT_PUSH_MAX, readBody } from "./body";
@@ -15,8 +15,8 @@ const MB = 1024 * 1024;
 const UPLOAD_PART = MB;
 /**
  * What uploads may be, one or all kept at once: a bundle, as much as a push may bring (GIT_PUSH_MAX: its pack goes from
- * its parts into storage a part at a time, as a push's does, PackIntake); a file, what one object may be (OBJECT_MAX,
- * as a push takes), checked when it's to be committed, since a part doesn't say which it's of.
+ * its parts into storage a part at a time, as a push's does, PackIntake); a commit's JSON (CALL_MAX); a file, what one object
+ * may be (OBJECT_MAX, as a push takes). The limit for each kind applies at the end, since a part doesn't say which it's of.
  */
 const UPLOAD_MAX = GIT_PUSH_MAX;
 /** The most a bundle's header may be (its refs, before its pack). */
@@ -29,6 +29,8 @@ const BUNDLE_HEAD_MAX = 16 * MB;
  */
 const UPLOADS_OPEN = 4;
 const UPLOAD_TTL = 60 * 60 * 1000;
+
+export class MissingParts extends Error {}
 
 export class Uploads {
   constructor(
@@ -92,14 +94,9 @@ export class Uploads {
     }
     // Taken in at the gate for heavy work; refused its turn, the parts stay for the next try.
     return heavily(user, async () => {
-      const parts = this.#rows(`SELECT n FROM uploads WHERE id = ? ORDER BY n`, id).length;
-      // Parts 0 to the last, each there: one dropped (or never sent) would make another file than the one sent.
-      if (!parts || Number(this.#rows(`SELECT MAX(n) AS n FROM uploads WHERE id = ?`, id)[0]!.n) !== parts - 1) {
-        drop();
-        return error(400, "missing-parts", `This upload's parts aren't all here (an upload is kept an hour, and at most ${UPLOADS_OPEN} at once and ${UPLOAD_MAX / MB} MB in all, so another upload may have taken its room): send it again.`);
-      }
       const part = (n: number) => new Uint8Array(this.#rows(`SELECT data FROM uploads WHERE id = ? AND n = ?`, id, n)[0]!.data as ArrayBuffer);
       try {
+        const parts = this.#parts(id);
         if (step === "blob") {
           const whole = new Uint8Array(this.#uploaded(id));
           for (let n = 0, at = 0; n < parts; n++) {
@@ -142,12 +139,22 @@ export class Uploads {
   json(id: string, max: number): unknown {
     try {
       if (this.#uploaded(id) > max) throw new BodyTooLarge(max);
-      const parts = this.#rows(`SELECT n, data FROM uploads WHERE id = ? ORDER BY n`, id);
-      if (!parts.length || parts.some((p, i) => Number(p.n) !== i)) throw new Error("This upload's parts aren't all here: send it again.");
+      this.#parts(id);
+      const parts = this.#rows(`SELECT data FROM uploads WHERE id = ? ORDER BY n`, id);
       return JSON.parse(new TextDecoder().decode(concat(parts.map((p) => new Uint8Array(p.data as ArrayBuffer)))));
     } finally {
       this.#rows(`DELETE FROM uploads WHERE id = ?`, id);
     }
+  }
+
+  /** Parts are numbered from zero. A gap would change the file. */
+  #parts(id: string): number {
+    const row = this.#rows(`SELECT COUNT(*) AS count, MAX(n) AS last FROM uploads WHERE id = ?`, id)[0]!;
+    const count = Number(row.count);
+    if (!count || Number(row.last) !== count - 1) {
+      throw new MissingParts(`This upload's parts aren't all here (an upload is kept an hour, and at most ${UPLOADS_OPEN} at once and ${UPLOAD_MAX / MB} MB in all, so another upload may have taken its room): send it again.`);
+    }
+    return count;
   }
 
   /** The bytes of an upload's parts so far. */

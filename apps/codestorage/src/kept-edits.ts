@@ -31,8 +31,9 @@ const closed = new Set<string>();
 const isOpenIn = (open: ReadonlySet<string | undefined>) => (k: { by?: string }) => k.by !== undefined && open.has(pageLock(k.by));
 /** A draft whose branch disappeared opens on the default branch. An empty branch list says nothing yet. */
 const shownOn = (on: string) => (branchNames.length && !branchNames.includes(on) ? defaultBranch : on);
+export const editsOn = (on: string) => listOf(own.kept<KeptEdits>(editKey())).filter((k) => shownOn(k.branch) === on);
 /** The edits of `p` on `on`, the last typed in first. */
-const editsOf = (on: string, p: string) => listOf(own.kept<KeptEdits>(editKey())).filter((k) => k.path === p && shownOn(k.branch) === on);
+const editsOf = (on: string, p: string) => editsOn(on).filter((k) => k.path === p);
 /** The edit `k` in this page's editor from now on. One of a page that is still open stays that page's, too. */
 function take(k: KeptEdit, isOpen: boolean): KeptEdit {
   const mine = { ...k, by: THIS_PAGE };
@@ -125,8 +126,8 @@ export async function reopen(): Promise<boolean> {
   const at = path;
   const isOpen = isOpenIn(await openPages());
   if (path !== at) return false;
-  for (const left of listOf(own.kept<KeptEdits>(editKey()))) {
-    if (shownOn(left.branch) !== branch || (path && left.path !== path)) continue;
+  for (const left of editsOn(branch)) {
+    if (path && left.path !== path) continue;
     // Another page is at it.
     if (!isMine(left) && isOpen(left)) continue;
     const data = await bytesOf(left.path).catch(() => null);

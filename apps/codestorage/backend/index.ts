@@ -46,7 +46,7 @@ import { error, json } from "./reply";
 import { advertise, asksForPack, hasCommands, PushBody, receivePack, refuseFetch, refusePush, refuseService, uploadPack } from "./smart-http";
 import { FILES_MAX, SqlFs } from "./sqlfs";
 import { CANT_PUSH, Tokens, type Caller, type Members } from "./tokens";
-import { Uploads } from "./uploads";
+import { MissingParts, Uploads } from "./uploads";
 
 /** How near FILES_MAX a write first packs loose objects, and how many (about how many bytes) it packs at once. */
 const PACK_AT = 10_000;
@@ -154,6 +154,7 @@ export class Repo extends DurableObject<Env> {
         if (e instanceof RefClash) return error(409, "ref-clash", e.message);
         if (e instanceof StoreFull) return error(507, "full", e.message);
         if (e instanceof BodyTooLarge || e instanceof TooBigToRead) return error(413, "too-big", e.message);
+        if (e instanceof MissingParts) return error(400, "missing-parts", e.message);
         if (e instanceof ReadTooMuch) return error(413, "too-much", e.message);
         if (e instanceof NoTurn) return busy();
         if (e instanceof StillWalking) return Response.json({ error: "busy", message: e.message }, { status: 503, headers: { "cache-control": "no-store", "retry-after": "2" } });

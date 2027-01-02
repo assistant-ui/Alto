@@ -12,7 +12,7 @@ import { withEnds } from "alto-ui/line-hunks";
 import { named } from "alto-ui/named";
 import { plural } from "./ui";
 import { baseName, committed, going, head, isCommitted, oidAt, parentDir, show, showAt, treeAt } from "./committed";
-import { type Began, changeEdits, editKey, isOf, joinNew, type KeptEdits, listOf, reopen } from "./kept-edits";
+import { type Began, changeEdits, editKey, editsOn, isOf, joinNew, type KeptEdits, listOf, reopen } from "./kept-edits";
 import { openPath, showAgain, shut, unborn } from "./navigation";
 import { render } from "./render";
 import { id, local, repo, server } from "./repository";
@@ -351,7 +351,7 @@ export function askDiscard() {
   // As the question says it: what another window or device stages or types while it is open stays.
   const files = new Map(changes);
   const said = message;
-  const typed = listOf(own.kept<KeptEdits>(editKey())).filter((k) => k.branch === branch && files.has(k.path));
+  const typed = editsOn(branch).filter((k) => files.has(k.path));
   const discard = () => {
     edits++;
     changeEdits((all) => all.filter((k) => !typed.some((d) => isOf(d.branch, d.path)(k) && d.text === k.text)));
