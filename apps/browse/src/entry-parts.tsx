@@ -6,9 +6,10 @@ import { AppPicture, DOES, Picture, STATES, Verified, Words, connectsBy, mayIcon
 import { logoOf } from "alto-ui/app-info/logos";
 import { startsOn, toolCount, toolName, toolsKnown, eventsKnown, canSay, saidOf, isVerified, type AppConnection, type AppPermission, type ListedApp, type Told } from "alto-ui/app-info/says";
 import { eventIcon, toolIcon } from "alto-ui/app-info/tool-icons";
-import { AvatarGroup, cx, Icon, IconButton, LikeButton, Menu, Skeleton, SkeletonReveal, Tip, type Face } from "alto-ui/kit";
+import { AvatarGroup, cx, Icon, iconButton, LikeButton, Menu, Skeleton, SkeletonReveal, Tip, type Face } from "alto-ui/kit";
 import { drivePicture, folderPicture } from "alto-ui/folder";
-import { useDeferredValue, useMemo, useRef, type HTMLAttributes, type MouseEvent, type ReactNode, type RefObject } from "react";
+import { cloneElement, useDeferredValue, useLayoutEffect, useMemo, useRef, useState, type HTMLAttributes, type MouseEvent, type ReactElement, type ReactNode, type RefObject } from "react";
+import { flushSync } from "react-dom";
 import { nameParts, shownExtension } from "alto-ui/file-kinds";
 import { daysLeft, fileKind, formatSize, isDraft } from "alto-ui/files";
 import { authorIn, ROLES } from "./facets";
@@ -222,25 +223,56 @@ export const APART: HTMLAttributes<HTMLElement> = {
   onContextMenu: (e) => void (e.currentTarget.contains(e.target as Node) || e.stopPropagation()),
 };
 
+/** Hands on what a menu or a tip gives the button it is for. */
+function Hand({ to, ...given }: { to: (given: object) => void }) {
+  useLayoutEffect(() => to(given));
+  return null;
+}
+
+/**
+ * A button that gets its menu and its tip (`children`, around the trigger they are given) as it is first reached: with
+ * thousands of things in a view, most of what it took to draw was theirs. The button stays the same one, so what reached it,
+ * the pointer, the focus or a press, goes to them as well.
+ */
+function Reached({ button, children }: { button: ReactElement<HTMLAttributes<HTMLElement>>; children: (trigger: ReactElement) => ReactNode }) {
+  const [reached, setReached] = useState(false);
+  const [given, give] = useState<object>();
+  const reach = () => reached || flushSync(() => setReached(true));
+  const popups = useMemo(() => reached && children(<Hand to={give} />), [reached, children]);
+  return (
+    <>
+      {cloneElement(button, { onPointerOverCapture: reach, onFocusCapture: reach, onClickCapture: reach, ...given })}
+      {popups}
+    </>
+  );
+}
+
 /** What a right press on it has, at the end of its row, for who doesn't know of that press. */
 export function MoreButton({ entry, lead, of, now, option }: Given & { option: RefObject<HTMLElement | null> }) {
-  // Most of what a thing takes to draw is its buttons: with many selected at once, that shows first, and what each button is for now comes after.
+  // With many selected at once, that shows first, and what each button is for now comes after.
   const name = useDeferredValue(of);
   return useMemo(
     () => (
       <span {...APART}>
-        <Menu
-          label={name}
-          align="end"
-          width={220}
-          // A row that has the focus is selected (optionOf): one let go of here, by Deselect, doesn't get it back.
-          refocus={() => (option.current?.getAttribute("aria-selected") === "true" ? option.current : null)}
-          onOpenChange={(open) => void (open && !now.current.b.markedIds.has(entry.id) && now.current.b.select(entry.id))}
+        <Reached
           // The one in the tab order is the selected thing's, or the first one's: as the things' own.
-          trigger={<IconButton icon={MoreHorizontalIcon} label={`More for ${name}`} tabIndex={lead ? 0 : -1} />}
+          button={iconButton({ icon: MoreHorizontalIcon, label: `More for ${name}`, tabIndex: lead ? 0 : -1, "aria-haspopup": "menu", "aria-expanded": false })}
         >
-          <MenuItems />
-        </Menu>
+          {(trigger) => (
+            <Menu
+              label={name}
+              tip={`More for ${name}`}
+              align="end"
+              width={220}
+              // A row that has the focus is selected (optionOf): one let go of here, by Deselect, doesn't get it back.
+              refocus={() => (option.current?.getAttribute("aria-selected") === "true" ? option.current : null)}
+              onOpenChange={(open) => void (open && !now.current.b.markedIds.has(entry.id) && now.current.b.select(entry.id))}
+              trigger={trigger}
+            >
+              <MenuItems />
+            </Menu>
+          )}
+        </Reached>
       </span>
     ),
     [entry.id, name, lead],
@@ -263,9 +295,13 @@ export function PinToggle({ entry, on, pin, disc, tabIndex }: { entry: Entry; on
   now.current = pin;
   return useMemo(
     () => (
-      <Tip label={on ? "Unpin" : "Pin"} side="top">
-        <LikeButton icon={PinIcon} disc={disc} tabIndex={tabIndex} liked={on} label={`${on ? "Unpin" : "Pin"} ${entry.name}`} onChange={(next) => now.current(entry, next)} />
-      </Tip>
+      <Reached button={<LikeButton icon={PinIcon} disc={disc} tabIndex={tabIndex} liked={on} label={`${on ? "Unpin" : "Pin"} ${entry.name}`} onChange={(next) => now.current(entry, next)} />}>
+        {(trigger) => (
+          <Tip label={on ? "Unpin" : "Pin"} side="top">
+            {trigger}
+          </Tip>
+        )}
+      </Reached>
     ),
     [entry, on, disc, tabIndex],
   );

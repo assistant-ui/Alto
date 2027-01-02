@@ -88,7 +88,7 @@ export { keep } from "./keep";
 export { ToastCard, Toasts, type Connection, type Toast } from "./toasts";
 export { MAC, useMac, keys, keyParts, Tip } from "./tip";
 export { useBack, Menu, Item, Sub, Line, Pop } from "./menu";
-export { IconButton } from "./icon-button";
+export { IconButton, iconButton } from "./icon-button";
 export { Segments, Switch, Checkbox } from "./selection";
 export { selectAll, NumberField, ChoiceField } from "./fields";
 export { Panel, useNarrow } from "./panel";
