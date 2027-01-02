@@ -46,9 +46,29 @@ export function useMarquee(picked: string[], onPick: (ids: string[]) => void, bo
     let dragging = false;
     let x = x0;
     let y = y0;
+    // Where it started goes with the thing pressed beside, so a scroll under the drag widens the band and moves no start.
+    let beside: HTMLElement | undefined;
+    for (const box of latest.current.boxes()) {
+      const r = box.getBoundingClientRect();
+      // One that isn't drawn says nothing of where things went.
+      if (!r.height) continue;
+      beside = box;
+      if (r.bottom > y0) break;
+    }
+    const was = beside?.getBoundingClientRect();
+    let from = { x: x0, y: y0 };
     let frame: number | undefined;
     const pick = (show: boolean) => {
-      const at: Marquee = { left: Math.min(x0, x), top: Math.min(y0, y), width: Math.abs(x - x0), height: Math.abs(y - y0) };
+      // Drawn again meanwhile, it is found by its id. Gone, it leaves the start where it last was.
+      if (beside && !beside.isConnected) {
+        const { id } = beside.dataset;
+        beside = [...latest.current.boxes()].find((box) => box.dataset.id === id) ?? beside;
+      }
+      const now = beside?.getBoundingClientRect();
+      if (now?.height) {
+        from = { x: x0 + now.left - was!.left, y: y0 + now.top - was!.top };
+      }
+      const at: Marquee = { left: Math.min(from.x, x), top: Math.min(from.y, y), width: Math.abs(x - from.x), height: Math.abs(y - from.y) };
       const ids: string[] = [];
       for (const box of latest.current.boxes()) {
         const r = box.getBoundingClientRect();
