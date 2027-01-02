@@ -395,7 +395,7 @@ export function MediaBlock({ id, text, canEdit, place, onProblem }: { id: string
   return (
     <div ref={box} className="drawn-media" data-for={id} data-kind="media">
       {(kind === "image" || kind === "video") && media ? (
-        <figure className="media-frame" style={w ? { aspectRatio: `${w} / ${h}`, maxWidth: `min(100%, ${w}px, ${(70 * w) / h!}vh)` } : { height: 160 }}>
+        <figure className="media-frame" style={w ? { aspectRatio: `${w} / ${h}`, maxWidth: `min(100%, ${w}px, ${w / h!} * var(--tall))` } : { height: 160 }}>
           {held?.url ? (
             kind === "image" ? (
               <img src={held.url} alt={media.name} draggable={false} onLoad={(e) => setDrawn({ w: e.currentTarget.naturalWidth, h: e.currentTarget.naturalHeight })} onError={() => setPlain(true)} />

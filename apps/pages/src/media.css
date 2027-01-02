@@ -18,6 +18,7 @@
 }
 /* A picture or a video as large as it is, no wider than the column and no higher than most of the window. */
 .media-frame {
+  --tall: 70vh;
   position: relative;
   margin: 0;
   overflow: hidden;
@@ -31,6 +32,12 @@
 }
 .media-frame > video {
   cursor: pointer;
+}
+/* On paper the window is as high as the whole page, so it is no higher than most of a sheet. */
+@media print {
+  .media-frame {
+    --tall: 18cm;
+  }
 }
 .media-save {
   position: absolute;
