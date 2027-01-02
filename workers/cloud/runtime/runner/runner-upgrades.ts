@@ -80,6 +80,7 @@ export class RunnerUpgrades {
     const store = this.deps.store(call.app);
     if (!running) {
       const record: Deployed | null = await store.get(hash);
+      if (!this.deps.meta()) throw new FileGone();
       if (!record) {
         return fail("bundle-unknown", "Upload this bundle to the cloud first.", 409, { hash });
       }
@@ -101,17 +102,18 @@ export class RunnerUpgrades {
       // Another request may have upgraded the LiveWorker while this one waited: re-read before asking anyone.
       running = this.deps.running();
       if (!running) throw new FileGone();
-      const pending = this.pending();
+      let now = this.pending();
       if (!upgraded && hash !== running.bundleHash && releaseLess(releaseOf(running), client)) {
-        if (!pending || pending.hash !== hash) {
+        if (!now || now.hash !== hash) {
           const record: Deployed | null = await store.get(hash);
+          if (!this.deps.meta()) throw new FileGone();
           if (!record) {
             return fail("bundle-unknown", "Upload this bundle to the cloud first.", 409, { hash });
           }
           const reaches = addedHosts(running.network, storedDeployed(record).network);
-          this.deps.kv().put("pending", { hash, version, build, by: call.user, ...(reaches.length ? { reaches } : {}) } satisfies Pending);
+          now = { hash, version, build, by: call.user, ...(reaches.length ? { reaches } : {}) };
+          this.deps.kv().put("pending", now);
         }
-        const now = this.deps.kv().get<Pending>("pending")!;
         const runs = releaseLabel(releaseOf(running));
         const wants = releaseLabel(client);
         const reaching = now.reaches?.length ? `, which wants to reach ${hostsText(now.reaches)}` : "";
