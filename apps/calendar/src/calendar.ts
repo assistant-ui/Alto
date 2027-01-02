@@ -24,7 +24,8 @@ export const JOIN_EARLY_MS = 15 * 60_000;
 
 /** The event's own video link, or the first one in its location or notes without the punctuation that ends the sentence. */
 export function joinLink(e: Pick<CalendarEvent, "meeting" | "location" | "description">): string | undefined {
-  const video = (text = "") => VIDEO_LINK.exec(text)?.[0];
+  // A sentence may continue without a space. Keep /u separate from /i so the scheme and host match only ASCII.
+  const video = (text = "") => VIDEO_LINK.exec(text)?.[0].split(/(?!\p{ASCII})[\p{Ps}\p{Pe}\p{Terminal_Punctuation}]/u, 1)[0];
   const meeting = video(e.meeting);
   if (meeting) return meeting;
   const link = video(e.location) ?? video(e.description && wordsOf(e.description));
