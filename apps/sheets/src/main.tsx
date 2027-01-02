@@ -762,6 +762,15 @@ function Sheet({ worker }: { worker: LiveWorker }) {
     return !!key && key in trial.changes;
   }
 
+  /**
+   * The caret left a field: `save`s what is typed in it. Not where the whole page lost the keyboard, as with a look at another tab:
+   * the person types on in the same cell. Only after the event do browsers say which it is, and by then something else may have saved it.
+   */
+  function leftField(save: () => unknown) {
+    const edit = editingRef.current;
+    setTimeout(() => document.hasFocus() && editingRef.current === edit && save());
+  }
+
   /** Ends the edit, saving its text if it has something to write. */
   function commit() {
     const e = settled();
@@ -1616,7 +1625,7 @@ function Sheet({ worker }: { worker: LiveWorker }) {
             }}
             onCompositionStart={() => (barComposing.current = true)}
             onCompositionEnd={(e) => ((barComposing.current = false), composedIn(e.currentTarget.value))}
-            onBlur={() => editingRef.current?.from === "bar" && commit()}
+            onBlur={() => leftField(() => editingRef.current?.from === "bar" && commit())}
           />
         </div>
       </div>
@@ -1693,7 +1702,7 @@ function Sheet({ worker }: { worker: LiveWorker }) {
             onChange={(e) => onFieldText(e.target.value)}
             onCompositionStart={() => (composition.current = { opened: !editingRef.current && live()?.text === undefined })}
             onCompositionEnd={(e) => onCompositionEnd(e.currentTarget.value)}
-            onBlur={() => (live() ? hold({ do: "save" }) : editingRef.current?.from === "cell" && commit())}
+            onBlur={() => leftField(() => (live() ? hold({ do: "save" }) : editingRef.current?.from === "cell" && commit()))}
           />
         </div>
       </div>
