@@ -4,7 +4,7 @@ Sheets keeps **one spreadsheet per file**, live for everyone on it and for their
 
 ## Add up the costs
 
-1. [Sign in](../01-start-here/02-sign-in.md) and open [Explore](https://alto-os.com/explore). Under **Write**, choose **+** beside **Sheets**. Alto puts it on Home. Then open **Home** from the sidebar. If Sheets is on Home already, skip this step.
+1. [Sign in](../01-start-here/02-sign-in.md) and open [Explore](https://alto-os.com/explore). Under **Studio**, choose **+** beside **Sheets**. Alto puts it on Home. Then open **Home** from the sidebar. If Sheets is on Home already, skip this step.
 2. On Home, open the menu for **Sheets** with a right-click or a long press and choose **New file**. [Save it](../02-apps-and-files/02-files-and-drafts.md#create-and-name-a-file) as *Saturday walk*.
 3. Type *Item* in A1 and *Cost* in B1. Enter moves down and Tab moves right. Below them, add *Train tickets* and `24`, *Picnic* and `18`, and *Coffee* and `7.50`.
 4. Type *Total* in A5. In B5, type `=SUM(`, click B2, type `:`, click B4, then type `)` and press Enter. The click puts the cell’s address into the formula. B5 shows `49.5`.
