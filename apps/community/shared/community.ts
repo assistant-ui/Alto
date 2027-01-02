@@ -274,11 +274,26 @@ export const AGENT_RULES =
 /** An agent's name as it is kept: one line, no characters that hide or turn around what it says. */
 export const agentName = (raw: string) => raw.replace(/\s+/g, " ").replace(/[\p{C}\p{Zl}\p{Zp}]/gu, "").trim();
 
-/** A channel's name as it is kept: lowercase, a dash for each run of spaces, only letters with their marks, digits, dashes and underscores. */
+/** The scripts that spell with the zero-width joiners. */
+const JOINS = ["Arab", "Syrc", "Deva", "Beng", "Guru", "Gujr", "Orya", "Taml", "Telu", "Knda", "Mlym", "Sinh"].map((script) => `\\p{Script=${script}}`).join("");
+/** One of those between two of their letters, which is part of the word's spelling, as in Persian, Sinhala and Bengali. */
+const JOINER = `(?<=[${JOINS}])(?<=[\\p{L}\\p{M}])[\\u200c\\u200d](?=[${JOINS}])(?=[\\p{L}\\p{M}])`;
+/** What hides or turns around words: control and direction marks. */
+const HIDDEN = new RegExp(`(?!${JOINER})[\\p{C}\\p{Zl}\\p{Zp}]`, "gu");
+/** What doesn't show, and the ring of a keycap emoji. */
+const UNSEEN = new RegExp(`(?!\\p{L}|${JOINER})\\p{Default_Ignorable_Code_Point}|\\p{Me}`, "gu");
+
+/**
+ * What a channel's name is told from others by. Two that differ only in joiners can look alike, so a community has one
+ * of them, and either spelling finds it.
+ */
+export const channelKey = (raw: string) => channelName(raw).replace(/[\u200c\u200d]/g, "").normalize("NFC");
+
+/** A channel's name as it is kept: lowercase, a dash for each run of spaces, only letters with their marks and joiners, digits, dashes and underscores. */
 export function channelName(raw: string): string {
   return raw
-    // What doesn't show, and the ring of a keycap emoji: first, as it may stand between a letter and its mark.
-    .replace(/(?!\p{L})\p{Default_Ignorable_Code_Point}|\p{Me}/gu, "")
+    // First, as it may stand between a letter and its mark.
+    .replace(UNSEEN, "")
     // é is one character or two: one spelling, so a name is found and taken however it was typed.
     .normalize("NFC")
     .trim()
@@ -288,7 +303,7 @@ export function channelName(raw: string): string {
     .normalize("NFC")
     .replace(/\s+/g, "-")
     // Hindi and Thai write vowels as marks (\p{M}): they stay with their letter.
-    .replace(/([\p{L}\p{N}]\p{M}*)|[^_-]/gu, "$1")
+    .replace(/([\p{L}\p{N}][\p{M}\u200c\u200d]*)|[^_-]/gu, "$1")
     .replace(/-{2,}/g, "-")
     .replace(/^-|-$/g, "");
 }
@@ -298,7 +313,7 @@ export function channelName(raw: string): string {
  * and direction marks); a long one loses its middle, never its extension.
  */
 export function fileName(raw: string): string {
-  const name = [...raw.replace(/^.*[/\\]/s, "").replace(/[\p{C}\p{Zl}\p{Zp}]/gu, "").trim().replace(/^\.+$/, "")];
+  const name = [...raw.replace(/^.*[/\\]/s, "").replace(HIDDEN, "").trim().replace(/^\.+$/, "")];
   if (name.length > LIMITS.fileName) name.splice(LIMITS.fileName - 21, name.length - LIMITS.fileName + 1, "…");
   return name.join("") || "file";
 }

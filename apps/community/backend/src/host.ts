@@ -55,7 +55,7 @@ import { afterBroadcast, getStateHost, readFilter, useOnConnect, useStatewireCom
 import { useEffect, useState } from "react";
 import { sessionOf, type Heard } from "../../../shared/mcp";
 import type { CommentEdit } from "alto-ui/lay";
-import { channelName, siblings as inOrder, STREAM_PROTOCOL, STREAM_SIZE, type Agent, type Channel, type Message, type PostWords, type Rank, type Saw, type State, type Stream, type SystemLine, type Thread } from "../../shared/community";
+import { channelKey, siblings as inOrder, STREAM_PROTOCOL, STREAM_SIZE, type Agent, type Channel, type Message, type PostWords, type Rank, type Saw, type State, type Stream, type SystemLine, type Thread } from "../../shared/community";
 import type { CopyPart } from "../../shared/copy-format";
 import { adminCommands } from "./admin";
 import { channelCommands } from "./channels";
@@ -232,8 +232,8 @@ const CommunityHost = resource((file: CommunityFile) => {
 
   /** The channel `ref` names: its id, or its name with or without the #. */
   const channelOf = (ref: unknown): Channel => {
-    const name = typeof ref === "string" ? channelName(ref.replace(/^#/, "")) : "";
-    return state.channels.find((c) => c.id === ref) ?? state.channels.find((c) => channelName(c.name) === name) ?? reject("No such channel here. channels lists them.", "not-found");
+    const name = typeof ref === "string" ? channelKey(ref.replace(/^#/, "")) : "";
+    return state.channels.find((c) => c.id === ref) ?? state.channels.find((c) => channelKey(c.name) === name) ?? reject("No such channel here. channels lists them.", "not-found");
   };
   const threadOf = (id: unknown): Thread => state.threads.find((t) => t.id === id) ?? reject("No such thread or post here.", "not-found");
   /** The stream `ref` names: a thread by its id, else a channel (a thread's own has it as `channel`). */

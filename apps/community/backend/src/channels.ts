@@ -1,5 +1,5 @@
 import type { StatewireHost } from "statewire/host";
-import { channelName, inOrder, LIMITS, moveChannel, place, SLOW, type Category, type Channel, type Saw } from "../../shared/community";
+import { channelKey, channelName, inOrder, LIMITS, moveChannel, place, SLOW, type Category, type Channel, type Saw } from "../../shared/community";
 import type { ChannelSettings, Commands, CommunityDeps } from "./host";
 import { checkId, reject, tagsOf, text, wait } from "./validate";
 
@@ -25,7 +25,7 @@ export function channelCommands({
     const name = typeof raw === "string" ? channelName(raw) : "";
     if (!name) reject("A channel's name needs a letter or a digit.", "bad-name");
     if ([...name].length > LIMITS.name) reject(`A channel's name is at most ${LIMITS.name} characters.`, "bad-name");
-    if (state.channels.some((c) => channelName(c.name) === name && c.id !== self)) reject(`There is a #${name} already.`, "taken");
+    if (state.channels.some((c) => channelKey(c.name) === channelKey(name) && c.id !== self)) reject(`There is a #${name} already.`, "taken");
     return name;
   };
   /** Where `moved` goes in `list`: after the one it was put after, while that is there. */
