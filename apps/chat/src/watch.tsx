@@ -67,7 +67,8 @@ function Row({ message, drawing: { Drawn }, again }: { message: Message; drawing
   return (
     <li className="chat-answer">
       {message.role === "user" && <small>{`From ${[message.from?.name, message.from?.channel].filter(Boolean).join(", over ") || "somebody else"}`}</small>}
-      {message.role !== "user" && !again && <Who said="Answer" />}
+      {/* Not before a note of the harness's own. After one it is said again: the agent goes on. */}
+      {message.role === "assistant" && !again && <Who said="Answer" />}
       {message.children.length > 0 && <Drawn message={message} />}
       {message.status === "streaming" && !shows && <span role="status"><ShimmerText>Thinking</ShimmerText></span>}
       <More message={message} />
