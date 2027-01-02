@@ -505,18 +505,31 @@ export class ShellEntry extends WorkerEntrypoint<Env> {
   async #resolvePath(p: string, user: string, under = false): Promise<Response> {
     const none = () => fail("not-found", "Nothing at that address, or it isn't shared with you.", 404);
     const hits = await filesToOpenAt(this.ctx.exports, p, under);
-    // All at once: how long it takes doesn't say how many there were.
-    const found = await Promise.all(
-      hits.map(async (hit) => {
-        const store = appStore(this.ctx.exports, keptDid(hit.app));
-        const [role, latest]: [Role | null, Deployed | null] = await Promise.all([store.roleOf(hit.ref.name, hit.ref.key, user), store.latest()]);
-        return role ? { hit, role, latest } : undefined;
-      }),
+    // All apps at once, each asked the same number of times however many of its files had the address: how long it takes
+    // doesn't say how many there were. A single file's role is read by itself, as the person may have many in its app.
+    const byApp = new Map<string, typeof hits>();
+    for (const hit of hits) byApp.set(hit.app, [...(byApp.get(hit.app) ?? []), hit]);
+    const apps = new Map(
+      await Promise.all(
+        [...byApp.values()].map(async (files) => {
+          const [hit] = files as [(typeof hits)[number]];
+          const store = appStore(this.ctx.exports, keptDid(hit.app));
+          const [roles, latest]: [Map<string, Role | null>, Deployed | null] = await Promise.all([
+            files.length === 1
+              ? store.roleOf(hit.ref.name, hit.ref.key, user).then((role: Role | null) => new Map([[hit.id, role]]))
+              : store.liveWorkersOf(user).then((mine: { id: string; role: Role }[]) => new Map(mine.map((file) => [file.id, file.role]))),
+            store.latest(),
+          ]);
+          return [hit.app, { roles, latest }] as const;
+        }),
+      ),
     );
-    const at = found.find((f) => f !== undefined);
+    // Drive's order chooses the file.
+    const at = hits.find((hit) => apps.get(hit.app)!.roles.get(hit.id));
     if (!at) return none();
+    const { roles, latest } = apps.get(at.app)!;
     // Drive keeps the DID the file was made under; devices know its app by its newest (did-alias.ts).
-    return json({ app: await publicDid(this.ctx.exports, at.hit.app), id: at.hit.id, role: at.role, ...(at.latest ? { hash: at.latest.bundleHash } : {}), ...(at.hit.page && { page: at.hit.page }) });
+    return json({ app: await publicDid(this.ctx.exports, at.app), id: at.id, role: roles.get(at.id), ...(latest ? { hash: latest.bundleHash } : {}), ...(at.page && { page: at.page }) });
   }
 
   /**

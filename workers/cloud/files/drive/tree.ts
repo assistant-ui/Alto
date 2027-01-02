@@ -41,6 +41,9 @@ const DRIVE_LIMITS = {
  * each folder above it, had been where it was (`since`, one for each name of the path).
  *
  * A later move mustn't evict an earlier address, even a folder's: a file below it may still need that step.
+ * Each walk stops after `steps` paths, so a file behind further folder moves can be missed. An old address followed by
+ * more than `under` page segments is missed too. Across those paths we check the first `apps` distinct apps in lookup
+ * order: an older match in another app can be missed, but more files of the same app cost no more calls.
  * A name an app gives (alto.setTitle) changes as somebody types: what it leaves is remembered only where the file had stood
  * there for `byApp.stoodMs`, or for `byApp.sharedMs` if somebody else is on it (AppStore hasPeople) and may have the
  * address. Those (`auto`) are tried after names a person gave. The address of a file they handed over
@@ -48,7 +51,7 @@ const DRIVE_LIMITS = {
  * other file or folder of theirs comes to be there, or git and agents set up for that file would bring theirs what is meant
  * for it. One that was there before under its own name, "plan.md" beside "plan", keeps that.
  */
-const MOVED = { perPath: 10, steps: 200, under: 8, byApp: { stoodMs: 10 * 60_000, sharedMs: 60_000 } };
+const MOVED = { apps: 450, steps: 200, under: 8, byApp: { stoodMs: 10 * 60_000, sharedMs: 60_000 } };
 /** That a file left its address (`was_file`): `path` lowercased. */
 export type Departure = { path: string; since: string; at: number; app: string; id: string };
 
@@ -498,7 +501,7 @@ export class Tree {
     const last = names.at(-1) ?? "";
     const dot = last.lastIndexOf(".");
     const all = [names, ...(dot > 0 ? [[...names.slice(0, -1), last.slice(0, dot)]] : [])].flatMap((at) => [...this.#hadIt(at), ...this.#hadIt(at, true)]);
-    return all.filter((f, i) => all.findIndex((x) => x.app === f.app && x.id === f.id) === i).slice(0, MOVED.perPath);
+    return [...new Map(all.map((f) => [`${f.app} ${f.id}`, f])).values()];
   }
   #had(names: string[], id: string): boolean {
     return [false, true].some((auto) => this.#hadIt(names, auto).some((f) => f.id === id));
@@ -510,7 +513,7 @@ export class Tree {
     // `after`: the step that led to this path. `before`: when each of its names has to have been there by, to be what lay in
     // the folder of that step, or that folder itself, and nothing that came later (Infinity: no step led here).
     const walk = (names: string[], after: number, before: number[]) => {
-      if (out.size >= MOVED.perPath || steps-- <= 0) return;
+      if (steps-- <= 0) return;
       const there = (since: number[] | undefined, n = names.length) => (since ? since.length === n && since.every((s, i) => s < before[i]!) : before.every((b) => b === Infinity));
       const rows = (table: "was_file" | "was_folder", path: string[]) =>
         this.sql.exec(`SELECT * FROM ${table} WHERE path_key = ? AND at > ?`, path.join("/"), after).toArray().map((r) => ({ ...r, at: r.at as number, since: r.since ? (JSON.parse(r.since as string) as number[]) : undefined }) as { at: number; since?: number[]; app: string; id: string; became: string; auto?: number | null });
@@ -749,5 +752,14 @@ export async function filesToOpenAt(exports: CloudExports, address: string, unde
   // The starts longer than the one of the file there now, the longest first.
   const ends = Array.from({ length: Math.min(now?.rest.length ?? at.names.length, under ? 1 + MOVED.under : 1) }, (_, i) => at.names.length - i);
   const were: { app: string; id: string }[][] = await Promise.all(ends.map((end) => drive.movedFrom(at.names.slice(0, end))));
-  return [...were.flatMap((files, i) => files.flatMap((file) => opening(file, at.names.slice(ends[i])))), ...(now && (under || !now.rest.length) ? opening(now, now.rest) : [])];
+  const apps = new Set<string>();
+  const past = were.flatMap((files, i) => {
+    const rest = at.names.slice(ends[i]);
+    return files.flatMap((file) => {
+      if (apps.size >= MOVED.apps && !apps.has(file.app)) return [];
+      apps.add(file.app);
+      return opening(file, rest);
+    });
+  });
+  return [...past, ...(now && (under || !now.rest.length) ? opening(now, now.rest) : [])];
 }
