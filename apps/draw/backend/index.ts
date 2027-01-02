@@ -1,7 +1,7 @@
 // The Draw backend: one LiveWorker per board. Its finished strokes live in the LiveWorker's own SQLite (Strokes), and
 // one Statewire host per board, @alto-os/sdk/statewire's statewireFile, serves both doors:
 //
-//   Through Alto, signed in (the page): /sw/stream and /sw/frames, the board's state over Statewire, and its commands
+//   Through Alto, signed in (the page): /sw/ws, the board's state over Statewire, and its commands
 //   Through Alto, signed in, for agents: the board's address + /mcp, the host's MCP server, which the manifest declares
 //     (alto.mcp) and the platform hands to onMcp(). `alto attach <link>`, then `alto draw <tool>`, reaches the same.
 //

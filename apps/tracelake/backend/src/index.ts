@@ -10,7 +10,7 @@
 //                                                 403 not-yours when another member imports that machine; 410
 //                                                 dropped when its session was deleted (the CLI skips it)
 //   The page:
-//     /sw/stream, /sw/frames                      the sessions over Statewire (host.ts)
+//     /sw/ws                                      the sessions over Statewire (host.ts)
 //     GET  /api/session?machine&agent&session     a session's files, whether the caller may delete it, and whether
 //                                                 they read it redacted (a viewer): { files: Part[], deletable,
 //                                                 redacted }

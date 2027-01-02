@@ -10,7 +10,7 @@
 //     GET  /dashboard?source=<source>        a source's counts, what's open (most severe first), what came back, what's parked
 //     GET  /items/<id>                       one, its whole text and its history
 //     POST /items/<id> { state, note?, links?, until? }   triage (owner, editor)
-//     /sw/stream, /sw/frames                 the file's state ({ head }) over Statewire: it moves with every
+//     /sw/ws                                 the file's state ({ head }) over Statewire: it moves with every
 //                                            change, and the page reads again when it does
 //   Through Alto, signed in, for agents: the file's address + /mcp, its MCP
 //     server, which the manifest declares (alto.mcp) and the

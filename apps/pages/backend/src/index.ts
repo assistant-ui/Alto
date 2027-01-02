@@ -1,7 +1,7 @@
 // Pages' LiveWorker (alto.actors.Pages): one page of writing. Its data lives in the LiveWorker's own SQLite, and one
 // Statewire host per file (host.ts) serves both doors:
 //
-//   Through Alto, signed in (the browser): /sw/stream and /sw/frames, the file's state over Statewire, and its command;
+//   Through Alto, signed in (the browser): /sw/ws, the file's state over Statewire, and its command;
 //     and, by the page's liveWorker.call, `about` (what the app's list of pages shows of this one)
 //     GET and PUT /media/<id>, the bytes of the pictures, videos and files on the page (media.ts)
 //   Through Alto, signed in, for agents: the file's address + /mcp, the host's MCP server, which the manifest declares

@@ -1,7 +1,7 @@
 // Community's LiveWorker (alto.actors.Community): one community, a Discord-style place of channels and messages, in one
 // file. Its data lives in the LiveWorker's own SQLite, and one Statewire host per file (host.ts) serves both doors:
 //
-//   Through Alto, signed in (the page, never a CLI or an agent): /sw/stream and /sw/frames, the file's state over Statewire, and its commands
+//   Through Alto, signed in (the page, never a CLI or an agent): /sw/ws, the file's state over Statewire, and its commands
 //   Through Alto, signed in (the page only, too): /files/<id>, the files on messages (files.ts), and GET /copy, the
 //     whole community as one JSON document (copy.ts)
 //   Through Alto, for agents: the file's address + /mcp, the host's MCP server, which the manifest declares (alto.mcp)

@@ -1,6 +1,6 @@
 // Preview's LiveWorker (alto.actors.Preview): one original file and what it is. Its doors:
 //
-//   Through Alto, signed in (the page): /sw/stream and /sw/frames, the file's state over Statewire, and its commands;
+//   Through Alto, signed in (the page): /sw/ws, the file's state over Statewire, and its commands;
 //     GET and PUT /parts/<id>/<n>, the original's bytes, a part of at most 1 MB at a time (alto-ui/original-host)
 //   Through Alto, signed in (Library's Upload): liveWorker.call's begin and
 //     finish, with the parts between them, for a file no page of its own is open on

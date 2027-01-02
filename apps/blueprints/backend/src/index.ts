@@ -56,7 +56,7 @@
 //     GET  /changes?after=<seq>&limit=        { changes, head }: what happened, in order, for a host that tells its
 //                                             person (nomOS: blueprints.proposed, .decided, .reviewed and
 //                                             .review-answered on nom's stream)
-//     /sw/stream, /sw/frames                  the file's state for the page ({ head }): Statewire over HTTP
+//     /sw/ws                                  the file's state for the page ({ head }), over Statewire
 //   An agent names itself with `by`; without it, how it came ("an agent").
 //   Through Alto, for agents: the file's address + /mcp (the platform hands it to onMcp), which the manifest
 //   declares (alto.mcp).

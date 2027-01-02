@@ -139,7 +139,7 @@ function altoStatewireOptions(env: unknown): Pick<StatewireHost.ServeOptions, "a
 
 /**
  * The file's Statewire host as one fetch handler: its state for the page at /sw/ws (a WebSocket) and at /sw/stream
- * and /sw/frames (Statewire over HTTP: hosts without sockets, and pages built before them), and its MCP server
+ * and /sw/frames (Statewire over HTTP: a host that turns a page's socket into requests, and pages that go over HTTP), and its MCP server
  * (useMcpServer) at /mcp, which is onMcp's request; any other path is 404.
  * Who calls is the person the platform verified (altoStatewireOptions: `this.caller.auth` is their id, `this.caller.claims` AltoClaims), and a page's
  * attach comes only from env.alto.origins. Over HTTP, frames over 1 MB and up to 8 MB come in parts from those who

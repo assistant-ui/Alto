@@ -1,7 +1,7 @@
 // Artifacts' LiveWorker (alto.actors.Artifacts): a file is one artifact, something made for a person. Its data lives in
 // the LiveWorker's own SQLite, and one Statewire host per file (host.ts) serves both doors:
 //
-//   Through Alto, signed in (the page): /sw/stream and /sw/frames, the artifact over Statewire, and its commands; and,
+//   Through Alto, signed in (the page): /sw/ws, the artifact over Statewire, and its commands; and,
 //     by the page's liveWorker.call, `page` (its HTML), `about` (what the app's start page lists it by), `fill`
 //     (what the start page puts in a file it just made) and `rename` (the title, as the start page renamed the file). Alto asks `title` for the file's name.
 //   Through Alto, signed in, for agents: the file's address + /mcp, the host's MCP server, which the manifest declares
