@@ -3,7 +3,8 @@
  * its page said ahead of the print, and on paper long code and wide tables wrap, which scroll sideways on the screen. So
  * a copy of <main>, in what holds it, is laid out as wide as A4 with 1 cm margins, under the page's own styles as they
  * are on paper. It is in a shadow root, for one task: never drawn, and the page's own selectors, radio buttons and
- * anchors don't meet it.
+ * anchors don't meet it. Only 100vw is replaced with the paper width. The vh unit refers to the screen window here
+ * and to the whole frame in print, so override vh lengths that size the page in @media print.
  *
  * Runs inside the agent. Kept free of imports, as the agent is: it is stringified.
  */
