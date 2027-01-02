@@ -4,7 +4,7 @@ import { typedSegments } from "../../../../packages/protocol/src/address";
 import { cleanHandle } from "../../../../packages/protocol/src/handles";
 import { fileName } from "../../../../packages/protocol/src/shown-name";
 import { parseLiveWorkerId, type LiveWorkerRef } from "../../../../packages/protocol/src/live-workers";
-import { keptForm, nameKey, wholeCharacters } from "../../../../packages/protocol/src/file-names";
+import { baseName, cleanName as checkedName, freeName, nameKey } from "../../../../packages/protocol/src/file-names";
 // A person's file tree on this host: their folders, and the name and
 // folder of each file they own. The AppStore of each app stays the truth for which files exist, who holds a
 // role in them and what is in Trash; this only places and names them. One Drive per person (owner.ts).
@@ -28,7 +28,6 @@ export const ROOT = "";
 
 const DRIVE_LIMITS = {
   folders: 1000,
-  name: 120,
   /** Folders deep: what a file's address and the shell's folder paths read (shell-entry.ts, files/app-scope.ts). */
   depth: 64,
 };
@@ -96,16 +95,10 @@ export class DriveError extends Error {
 /** A name in a refusal's words, as Alto shows it. */
 const shown = (name: string) => fileName(name) ?? "Untitled";
 
-/** A name as a person may give it: one line, no "/", at most 120 characters, in the form names are kept in. Throws DriveError bad-name. */
 function cleanName(raw: unknown): string {
-  // No half of an emoji, as a title cut at its most can end in: see freeName.
-  const name = typeof raw === "string" ? keptForm(wholeCharacters(raw)).replace(/\s+/g, " ").trim() : "";
-  if (!name) throw new DriveError("Give it a name.", "bad-name");
-  if (name.length > DRIVE_LIMITS.name) throw new DriveError(`Names are at most ${DRIVE_LIMITS.name} characters.`, "bad-name");
-  // eslint-disable-next-line no-control-regex
-  if (/[/\\\u0000-\u001f\u007f]/.test(name)) throw new DriveError('Names can\'t have "/" or "\\" in them.', "bad-name");
-  if (name === "." || name === "..") throw new DriveError(`"${name}" isn't a name.`, "bad-name");
-  return name;
+  return checkedName(raw, (message) => {
+    throw new DriveError(message, "bad-name");
+  });
 }
 
 /** A look's name, or null for none. Which there are is alto-ui/folder's to say: one it doesn't know is drawn as none. */
@@ -115,14 +108,7 @@ function cleanLook(raw: unknown): string | null {
   return raw;
 }
 
-/** A name to start from that may not be clean (an app's name, a title): cleaned, or the fallback. */
-export function baseName(raw: unknown, fallback = "Untitled"): string {
-  try {
-    return cleanName(typeof raw === "string" ? keptForm(raw).replace(/[/\\]/g, "-").slice(0, DRIVE_LIMITS.name) : raw);
-  } catch {
-    return fallback;
-  }
-}
+export { baseName };
 
 /**
  * What a name is unique by in its folder, and read by in an address. A name kept before Dec 29, 2026 may be decomposed
@@ -137,18 +123,6 @@ const READ_BY = [(name: string) => name.toLowerCase(), key];
 
 /** A name without its ending, if it has one ("plan" of "plan.md"). The "(2)" of a next free name is none: "plan.md (2)" is a name of its own. */
 const bare = (name: string) => /^(.+)\.[^.\s]+$/.exec(name)?.[1];
-
-/** The first of "base", "base (2)", "base (3)", … that `taken` (names by `key`) doesn't hold. "Plan (2)" counts on from "Plan". */
-function freeName(base: string, taken: { has(name: string): boolean }): string {
-  if (!taken.has(key(base))) return base;
-  const stem = base.replace(/ \(\d+\)$/, "") || base;
-  for (let n = 2; ; n++) {
-    const suffix = ` (${n})`;
-    // Never half an emoji: SQLite would store it as U+FFFD, and two such names as one.
-    const name = wholeCharacters(stem.slice(0, DRIVE_LIMITS.name - suffix.length)).trimEnd() + suffix;
-    if (!taken.has(key(name))) return name;
-  }
-}
 
 const newId = () => randomId(9);
 

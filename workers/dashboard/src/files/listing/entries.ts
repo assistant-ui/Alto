@@ -85,7 +85,7 @@ export function homeFiles(
     const ref = parseLiveWorkerId(f.id);
     if (!ref || installed.has(f.app.did)) continue;
     const app = { id: "", key: f.app.did, bundleId: f.app.did, name: f.app.name ?? f.name, size: 0, addedAt: 0 } as AppSummary;
-    out.set(f.id, { key: f.id, app, ...titled(f.title, app), host: ref.host, liveWorker: f.id, role: f.role, ...(f.home ? { home: true as const } : {}), install: f.app, ...hostFacts(f), ...placed(f) });
+    out.set(f.id, { key: f.id, app, ...titled(f.title || f.initialTitle, app), host: ref.host, liveWorker: f.id, role: f.role, ...(f.home ? { home: true as const } : {}), install: f.app, ...hostFacts(f), ...placed(f) });
   }
   for (const g of liveFiles) {
     const app = byId.get(g.app);
@@ -110,7 +110,7 @@ export function homeFiles(
       out.set(e.id, {
         key: e.id,
         app,
-        ...titled(n?.title || had?.liveFile?.title, app),
+        ...titled(n?.title || had?.liveFile?.title || e.initialTitle, app),
         host: ref.host,
         liveWorker: e.id,
         role: e.role,

@@ -41,7 +41,7 @@ export interface BackendFrame {
   /** A link's first press must precede creating a file or using a server with network access. */
   started(making: boolean): Promise<void>;
   /** Creates the frame's own file on its first change, if it began in the page. */
-  begun?(): Promise<string | undefined>;
+  begun?(title?: string): Promise<string | undefined>;
 }
 
 export function serveBackend(port: MessagePort, frame: BackendFrame): () => void {

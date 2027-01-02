@@ -10,9 +10,11 @@ export interface GuestMake {
   /** The page's key, which the answer's app token is bound to. */
   jkt: string;
   once: string;
+  title?: string;
 }
 export interface GuestMade {
   id: string;
+  title?: string;
   guest: string;
   token: string;
   user: string;
@@ -23,7 +25,7 @@ export interface GuestMade {
 }
 
 /** GET /api/cloud/guest: null without a guest. */
-export type GuestDrafts = { guest: string; drafts: { app: string; id: string; opened: number }[] } | null;
+export type GuestDrafts = { guest: string; drafts: { app: string; id: string; title?: string; opened: number }[] } | null;
 
 /** GET /api/cloud/guest/room: whether a new visitor would get a draft now. It counts nothing, and a create may still be refused. */
 export interface GuestRoom {

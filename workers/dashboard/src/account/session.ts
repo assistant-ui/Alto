@@ -311,16 +311,16 @@ function forgetTokens() {
 }
 
 /**
- * A guest's draft of `did`, made at the first change to a file that was in its page alone: the file's id. The answer has the
+ * A guest's draft of `did`, made at the first change to a file that was in its page alone: its id and initial title. The answer has the
  * app's token too, so nothing more is asked before the page reaches the file. `once`: the same for the same file, so a
  * second ask finds the first's draft. Throws the cloud's refusal: guest-drafts, guest-limit, guest-off.
  */
-export async function makeGuestDraft(did: string, name: string, hash: string, once: string): Promise<string> {
+export async function makeGuestDraft(did: string, name: string, hash: string, once: string, title?: string): Promise<Pick<GuestMade, "id" | "title">> {
   const { jkt } = await keyOfTokens();
   const epoch = tokenEpoch;
   const res = await signedInFetch(
     "/api/cloud/guest/drafts",
-    { method: "POST", cache: "no-store", headers: { "content-type": "application/json" }, body: JSON.stringify({ app: did, class: name, hash, jkt, once } satisfies GuestMake) },
+    { method: "POST", cache: "no-store", headers: { "content-type": "application/json" }, body: JSON.stringify({ app: did, class: name, hash, jkt, once, title } satisfies GuestMake) },
     DRAFT_MS,
   ).catch(() => {
     throw new CloudError("unreachable", noAnswer());
@@ -329,14 +329,14 @@ export async function makeGuestDraft(did: string, name: string, hash: string, on
   const no = res.ok ? undefined : ((await res.clone().json().catch(() => null)) as { [K in keyof GuestRefusal]?: unknown } | null);
   if (typeof no?.error === "string" && no.error.startsWith("guest-")) throw new CloudError(no.error, String(no.message), { ...(typeof no.until === "number" && { until: no.until }) });
   // No lost answer: asked again under the same `once`, the cloud gives the same draft.
-  const { id, guest, token, exp, lifetime } = await cloudAnswer<GuestMade>(res, false).catch((e: unknown) => {
+  const { id, title: kept, guest, token, exp, lifetime } = await cloudAnswer<GuestMade>(res, false).catch((e: unknown) => {
     // Signed in meanwhile, in another tab.
     if (e instanceof CloudError && e.code === "signed-in") void loadAccount(true);
     throw e;
   });
   if (epoch === tokenEpoch) tokens.set(did, { token, exp, user: guest, ahead: lifetime ? (exp - lifetime) * 1000 - Date.now() : 0 });
   beGuest(guest);
-  return id;
+  return { id, title: kept };
 }
 const DRAFT_MS = 15_000;
 

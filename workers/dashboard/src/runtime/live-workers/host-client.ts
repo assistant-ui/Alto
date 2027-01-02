@@ -77,7 +77,7 @@
 //                                        before it ignores it, and such a call runs as the user.
 //
 //   GET  /actors                  this app's LiveWorkers there → { actors }
-//   POST /actors/<Class>          a new LiveWorker → 201 { id, name, role }
+//   POST /actors/<Class>[?name=…] a new LiveWorker → 201 { id, name, role }
 //   POST /actors/<Class>?home     the app's home file: 201 when new, 200 after
 //                                 (GET /actors marks it home: true)
 //   GET  /files                   (no x-alto-app) the user's LiveWorkers of every
@@ -533,10 +533,14 @@ export class LiveWorkerHostClient implements LiveWorkerHost {
     return ref && liveWorkerId({ host: this.id, ...ref });
   }
 
-  async create(app: HostedApp, name: string, { home = false, sending }: { home?: boolean | "if-free"; sending?: Sending } = {}): Promise<{ id: string }> {
-    let res = await this.#withBundle(app, "POST", `/actors/${name}${home ? "?home" : ""}`, undefined, sending);
+  async create(app: HostedApp, name: string, { home = false, title, sending }: { home?: boolean | "if-free"; title?: string; sending?: Sending } = {}): Promise<{ id: string }> {
+    const path = (first: boolean) => {
+      const query = [first && "home", title && `name=${encodeURIComponent(title)}`].filter(Boolean).join("&");
+      return `/actors/${name}${query ? `?${query}` : ""}`;
+    };
+    let res = await this.#withBundle(app, "POST", path(!!home), undefined, sending);
     // "if-free" (New): a 200 is the home file there already, not a new one; a plain new file then.
-    if (home === "if-free" && res.status === 200) res = await this.#withBundle(app, "POST", `/actors/${name}`, undefined, sending);
+    if (home === "if-free" && res.status === 200) res = await this.#withBundle(app, "POST", path(false), undefined, sending);
     if (!res.ok) throw await errorOf(res);
     const id = this.#whole(((await res.json()) as { id?: unknown }).id);
     if (!id) throw new HostError("bad-actor", "The host sent no usable live file id.");

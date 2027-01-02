@@ -28,13 +28,13 @@ const NO_DRAFTS_MS = 10 * 60_000;
 /** However near the time is that the cloud names, or this clock ahead of its. */
 const NO_DRAFTS_LEAST_MS = 5_000;
 const draftsHere = async () => (await allLiveFiles()).flatMap((g) => (g.guest ? [g.id] : [])).sort().join();
-export async function guestDraftOf(...ask: Parameters<typeof makeGuestDraft>): Promise<string> {
+export async function guestDraftOf(...ask: Parameters<typeof makeGuestDraft>): ReturnType<typeof makeGuestDraft> {
   const had = await draftsHere();
   if (noDrafts && Date.now() < noDrafts.until && !(noDrafts.why.code === "guest-drafts" && noDrafts.had !== had)) throw noDrafts.why;
   try {
-    const id = await makeGuestDraft(...ask);
+    const made = await makeGuestDraft(...ask);
     noDrafts = undefined;
-    return id;
+    return made;
   } catch (e) {
     if (e instanceof CloudError && e.code.startsWith("guest-")) noDrafts = { why: e, had, until: typeof e.details.until === "number" ? Math.max(e.details.until, Date.now() + NO_DRAFTS_LEAST_MS) : Date.now() + NO_DRAFTS_MS };
     throw e;
@@ -58,7 +58,7 @@ export async function readGuestDrafts(): Promise<void> {
   const there = account.guest ? await guestDrafts() : [];
   await keepGuestDrafts(new Set(there.map((d) => d.id)), getTabs());
   const { hidden = [] } = there.length ? await getHomeLayout() : {};
-  for (const { app: did, id } of there) {
+  for (const { app: did, id, title } of there) {
     let app: AppSummary | undefined = (await listApps()).find((a) => a.bundleId === did);
     // This browser forgot the app with its drafts, as Safari does what pages keep: its cookie stays. One the person removed is noted, and stays away.
     if (!app && !hidden.includes(starterKey(did))) {
@@ -68,6 +68,6 @@ export async function readGuestDrafts(): Promise<void> {
       // One that can't be had now is tried again as Alto next starts.
       app = await addForGuest(did).catch(() => undefined);
     }
-    if (app && !(await findLiveWorkerLiveFile(app.id, id))) await createLiveFile(app, { kind: "cloud", actor: id, from: "home", guest: true, who: null });
+    if (app && !(await findLiveWorkerLiveFile(app.id, id))) await createLiveFile(app, { kind: "cloud", actor: id, title, from: "home", guest: true, who: null });
   }
 }

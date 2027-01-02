@@ -15,3 +15,34 @@ export const wholeCharacters = (name: string): string => name.replace(/\p{Cs}/gu
 
 /** What a name is told from another by: case doesn't count, and neither does the form it is written in. Composed after lowercasing too: the lowercase of a composed name isn't always composed. */
 export const nameKey = (name: string): string => keptForm(keptForm(name).toLowerCase());
+
+const MAX_NAME = 120;
+
+/** A name as a person may give it: one line, no "/", at most 120 characters, in the form names are kept in. */
+export function cleanName(raw: unknown, bad: (message: string) => string): string {
+  // No half of an emoji, as a title cut at its most can end in: see freeName.
+  const name = typeof raw === "string" ? keptForm(wholeCharacters(raw)).replace(/\s+/g, " ").trim() : "";
+  if (!name) return bad("Give it a name.");
+  if (name.length > MAX_NAME) return bad(`Names are at most ${MAX_NAME} characters.`);
+  // eslint-disable-next-line no-control-regex
+  if (/[/\\\u0000-\u001f\u007f]/.test(name)) return bad('Names can\'t have "/" or "\\" in them.');
+  if (name === "." || name === "..") return bad(`"${name}" isn't a name.`);
+  return name;
+}
+
+/** A name to start from that may not be clean (an app's name, a title): cleaned, or the fallback. */
+export function baseName(raw: unknown, fallback = "Untitled"): string {
+  return cleanName(typeof raw === "string" ? keptForm(raw).replace(/[/\\]/g, "-").slice(0, MAX_NAME) : raw, () => fallback);
+}
+
+/** The first of "base", "base (2)", "base (3)", … that `taken` (names by `nameKey`) doesn't hold. "Plan (2)" counts on from "Plan". */
+export function freeName(base: string, taken: { has(name: string): boolean }): string {
+  if (!taken.has(nameKey(base))) return base;
+  const stem = base.replace(/ \(\d+\)$/, "") || base;
+  for (let n = 2; ; n++) {
+    const suffix = ` (${n})`;
+    // Never half an emoji: SQLite would store it as U+FFFD, and two such names as one.
+    const name = wholeCharacters(stem.slice(0, MAX_NAME - suffix.length)).trimEnd() + suffix;
+    if (!taken.has(nameKey(name))) return name;
+  }
+}

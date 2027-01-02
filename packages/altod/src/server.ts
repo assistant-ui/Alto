@@ -415,6 +415,7 @@ async function startAltod(options: StartOptions, startup: AsyncDisposableStack) 
   const entry = (f: FileRow) => ({
     id: f.id,
     name: f.className,
+    ...(f.initialTitle && { initialTitle: f.initialTitle }),
     role: "owner" as const,
     ...(f.home ? { home: true as const } : {}),
     updated: fileMinute(f.updated),
@@ -820,7 +821,7 @@ async function startAltod(options: StartOptions, startup: AsyncDisposableStack) 
         created: at,
         updated: at,
       };
-      store.addFile(file);
+      store.addFile(file, url.searchParams.get("name"));
       log(`created ${file.id} (${app})`);
       return json(entry(file), 201);
     }

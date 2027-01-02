@@ -69,7 +69,7 @@ A `LiveWorker` represents one backend instance. The data belongs to that instanc
 | Call | Result |
 | --- | --- |
 | `alto.liveWorkers.open(id)` | A connected `LiveWorker` with `id`, `path` and `roles`. Can reject with `not-member`. |
-| `alto.liveWorkers.create(className)` | A new worker on the person’s default host. Returns a `LiveWorkerEntry` plus `url` and `host`. |
+| `alto.liveWorkers.create(className, { title })` | A new worker on the person’s default host. The optional second argument is experimental. Alto cleans the suggested file name and numbers duplicates. The app can still change it with `alto.setTitle` until the person renames it. Older shells and hosts may ignore it. Returns a `LiveWorkerEntry` plus `url` and `host`. |
 | `alto.liveWorkers.list()` | `LiveWorkerEntry[]` across hosts. Each has `id`, `name`, `role` and sometimes `url`. |
 | `alto.liveWorkers.launched()` | The worker a share link opened, or `undefined`. |
 | `alto.liveWorkers.revoke(id, user)` | Owner only. Removes that user’s role or pending invite. Use the Share sheet to add someone. |

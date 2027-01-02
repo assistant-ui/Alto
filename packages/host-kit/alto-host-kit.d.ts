@@ -365,6 +365,8 @@ export interface LiveWorkerEntry {
   storage?: number;
   shared?: true;
   title?: string;
+  /** A starting name on a host where later renames stay on the device. */
+  initialTitle?: string;
   folder?: string;
   path?: string;
   draft?: true;
@@ -404,7 +406,7 @@ export interface LiveWorkerHost {
   readonly id: string;
   readonly alwaysOn?: boolean;
   readonly localNetwork?: boolean;
-  create(app: HostedApp, name: string, opts?: { home?: boolean | "if-free"; sending?: Sending }): Promise<{ id: string }>;
+  create(app: HostedApp, name: string, opts?: { home?: boolean | "if-free"; title?: string; sending?: Sending }): Promise<{ id: string }>;
   list(app: HostedApp, signal?: AbortSignal): Promise<LiveWorkerEntry[]>;
   files(signal?: AbortSignal): Promise<HostFile[]>;
   askAgain(): void;
@@ -439,7 +441,7 @@ export declare function createLiveWorker(
   app: HostedApp,
   name: string,
   cloud: CloudSide,
-  opts?: { home?: boolean | "if-free"; host?: string; headers?: Headers; signal?: AbortSignal; title?: string; folder?: string; draft?: boolean; exact?: boolean; named?: boolean; once?: string; sending?: Sending },
+  opts?: { home?: boolean | "if-free"; host?: string; headers?: Headers; signal?: AbortSignal; title?: string; appTitle?: string; folder?: string; draft?: boolean; exact?: boolean; named?: boolean; once?: string; sending?: Sending },
 ): Promise<Response>;
 
 // --- The shell's host client (workers/dashboard/src/runtime/live-workers/host-client.ts)
@@ -492,7 +494,7 @@ export declare class LiveWorkerHostClient implements LiveWorkerHost {
   localNetwork: boolean;
   constructor(config: { url: string; token: string; key: CryptoKeyPair }, deps?: { fetch?: typeof fetch });
   readonly origin: string;
-  create(app: HostedApp, name: string, opts?: { home?: boolean | "if-free"; sending?: Sending }): Promise<{ id: string }>;
+  create(app: HostedApp, name: string, opts?: { home?: boolean | "if-free"; title?: string; sending?: Sending }): Promise<{ id: string }>;
   list(app: HostedApp, signal?: AbortSignal): Promise<LiveWorkerEntry[]>;
   files(signal?: AbortSignal): Promise<HostFile[]>;
   askAgain(): void;

@@ -71,6 +71,8 @@ Look for **`dist/app.wbn`**. The plugin supplies a default [web app manifest](ht
 
 The counter forgets the draft on reload. For work someone needs to keep, [open or create a file](https://alto-os.com/docs/sdk#choose-how-to-open-a-file). For collaboration, give each file a [LiveWorker](https://alto-os.com/docs/live-files). Check the caller’s role there before writing. Browser storage can disappear or belong to another copy of the app.
 
+Use `await alto.liveWorkers.create("Board", { title: "Launch plan" })` to suggest a file name when creating a LiveWorker. The second argument is optional and experimental. Alto numbers duplicate names. Older shells and hosts may ignore the title.
+
 The app and all its bundled code are readable by anyone with the bundle. Keep secrets on the server. [Choose a backend](https://alto-os.com/docs/backends).
 
 ## Pick the import

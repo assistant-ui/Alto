@@ -4,6 +4,7 @@ import { closeSync, existsSync, fsyncSync, lstatSync, openSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
+import { baseName, freeName, nameKey } from "../../protocol/src/file-names.ts";
 import { altodCommand } from "./commands.ts";
 import {
   DBAT_TABLES,
@@ -26,6 +27,7 @@ export interface FileRow {
   id: string;
   did: string;
   className: string;
+  initialTitle?: string;
   /** The build the file runs (a bundle hash). */
   build: string;
   /** The build whose onUpgrade last ran, or the first build that ran: null until a box started. */
@@ -157,6 +159,7 @@ const MIGRATIONS: string[] = [
    UPDATE files SET instance = id WHERE (SELECT json_extract(v, '$.password') FROM meta WHERE k = 'owner') <> ''`,
   "ALTER TABLE files ADD COLUMN failed TEXT",
   "ALTER TABLE files ADD COLUMN held TEXT",
+  "ALTER TABLE files ADD COLUMN initial_title TEXT",
 ];
 
 function migrate(db: DatabaseSync) {
@@ -210,6 +213,7 @@ function initializeStore(db: DatabaseSync, onLog?: FileLog) {
     id: r.id as string,
     did: r.did as string,
     className: r.class as string,
+    ...(typeof r.initial_title === "string" && { initialTitle: r.initial_title }),
     build: r.build as string,
     ran: (r.ran as string | null) ?? null,
     ranMark: (r.ran_mark as string | null) ?? null,
@@ -378,17 +382,27 @@ function initializeStore(db: DatabaseSync, onLog?: FileLog) {
       const r = db.prepare("SELECT * FROM files WHERE did = ? AND home = 1").get(did);
       return r ? listedFile(r) : undefined;
     },
-    addFile(row: FileRow) {
-      db.prepare("INSERT INTO files (id, did, class, build, ran, home, created, updated) VALUES (?, ?, ?, ?, ?, ?, ?, ?)").run(
-        row.id,
-        row.did,
-        row.className,
-        row.build,
-        row.ran,
-        row.home ? 1 : 0,
-        row.created,
-        row.updated,
-      );
+    addFile(row: FileRow, title?: string | null) {
+      const base = baseName(title, "");
+      const insert = () => {
+        if (base) {
+          const taken = db.prepare("SELECT initial_title FROM files WHERE initial_title IS NOT NULL").all();
+          row.initialTitle = freeName(base, new Set(taken.map((r) => nameKey(r.initial_title as string))));
+        }
+        db.prepare("INSERT INTO files (id, did, class, build, ran, home, created, updated, initial_title) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)").run(
+          row.id,
+          row.did,
+          row.className,
+          row.build,
+          row.ran,
+          row.home ? 1 : 0,
+          row.created,
+          row.updated,
+          row.initialTitle ?? null,
+        );
+      };
+      if (base) transaction(db, insert, "BEGIN IMMEDIATE");
+      else insert();
     },
     /** Moves a file to another build. Leaves `updated` alone: a new build isn't a change to the file, and what its onUpgrade writes is seen as one (files.ts). */
     moveTo(id: string, build: Allowed) {

@@ -47,10 +47,10 @@ export async function noteHostApps(host: string, known: ReadonlyMap<string, bool
  * id, so its app finds what its frame kept for it and moves that in. `guest`: a draft made without an account. One that
  * began in its page is marked as one whose pages keep things here (LiveFile.drafted). Answers the file as it is now.
  */
-export async function moveLiveFileTo(id: string, actor: string, guest = false): Promise<LiveFile | undefined> {
+export async function moveLiveFileTo(id: string, actor: string, guest = false, title?: string): Promise<LiveFile | undefined> {
   const g = await getLiveFile(id);
   if (!g || g.kind !== "local" || g.live || g.actors) return g;
-  const moved = owned({ ...g, kind: "cloud", actor, unmade: undefined, once: undefined, folder: undefined, ...(guest ? { guest: true as const } : g.unmade && { drafted: true as const }) });
+  const moved = owned({ ...g, ...(title && !g.named && { title }), kind: "cloud", actor, unmade: undefined, once: undefined, folder: undefined, ...(guest ? { guest: true as const } : g.unmade && { drafted: true as const }) });
   await putLiveFile(moved);
   // Home finds it by its id here too (files/library.ts); Pinned by its key alone.
   movePin(id, actor);

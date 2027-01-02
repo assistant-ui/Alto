@@ -307,7 +307,7 @@ export class AppEntry extends WorkerEntrypoint<Env> {
       if (once !== null && !ONCE.test(once)) return fail("bad-request", "once is 16 to 128 letters, digits, - or _.", 400);
       const name = once === null ? randomId(16) : (await sha256B64(["once", claims.sub, app, target.className, once].join("\n"))).slice(0, 22);
       instance = { kind: "actor", className: target.className, name, call: "_create", path: "/" };
-      // Its Drive entry first, named after its app or what New was told (?name=), in ?folder= (the top when absent or
+      // Its Drive entry first, named by the app or New (?name=), in ?folder= (the top when absent or
       // gone), or marked as an unsaved draft (?draft): a Drive that fails then fails the create before any file exists,
       // so no file is ever left unnamed.
       const id = liveWorkerId({ host: "cloud", name: instance.className, key: instance.name });

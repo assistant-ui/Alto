@@ -10,7 +10,7 @@
 // they plug in with registerLiveWorkerHost.
 import type { LazyBundle } from "../../apps/install/cloud-bundles";
 import { noAnswer } from "../../platform/cloud/refusal";
-import { wholeCharacters } from "../../../../../packages/protocol/src/file-names.ts";
+import { baseName, wholeCharacters } from "../../../../../packages/protocol/src/file-names.ts";
 import { CLOUD, CLOUD_NAME, parseLiveWorkerId, type LiveWorkerRef, type Role } from "../../../../../packages/protocol/src/live-workers.ts";
 import type { ErrorReport } from "../../../../../packages/protocol/src/error-reports";
 
@@ -32,6 +32,8 @@ export interface LiveWorkerEntry {
   shared?: true;
   /** Its name on its host (the owner's Drive in the cloud). */
   title?: string;
+  /** A starting name on a host where later renames stay on the device. */
+  initialTitle?: string;
   /** The folder it is in there, by id; at the top when absent. */
   folder?: string;
   /** Its address on its host: /<owner's handle>/<folders>/<name>, URL-encoded. */
@@ -129,7 +131,7 @@ export interface LiveWorkerHost {
    * `home`: the user's home file of this app there, made the first time (POST /actors/<Class>?home). "if-free" (New):
    * a new file always, the home file only while there is none.
    */
-  create(app: HostedApp, name: string, opts?: { home?: boolean | "if-free"; sending?: Sending }): Promise<{ id: string }>;
+  create(app: HostedApp, name: string, opts?: { home?: boolean | "if-free"; title?: string; sending?: Sending }): Promise<{ id: string }>;
   /** The user's LiveWorkers of this app there. It and `files` fail when the host doesn't answer in time, or `signal` gives up on it. */
   list(app: HostedApp, signal?: AbortSignal): Promise<LiveWorkerEntry[]>;
   /** The user's LiveWorkers there of every app, each with its app (GET /files). */
@@ -276,7 +278,8 @@ export async function routeLiveWorker(app: HostedApp, req: LiveWorkerHostRequest
 
   const create = /^\/actors\/([A-Z][A-Za-z0-9_]{0,63})$/.exec(pathname);
   if (create && req.method === "POST") {
-    const res = await createLiveWorker(app, create[1], cloud, { headers: req.headers, signal: req.signal });
+    const appTitle = new URLSearchParams(req.path.slice(pathname.length)).get("name") ?? undefined;
+    const res = await createLiveWorker(app, create[1], cloud, { appTitle, headers: req.headers, signal: req.signal });
     // Nor which host it is that didn't answer.
     const { error } = res.ok ? {} : ((await res.clone().json().catch(() => null)) as { error?: unknown } | null) ?? {};
     return error === "no-host" || error === "no-answer" ? json({ error, message: NO_ANSWER }, res.status) : res;
@@ -320,21 +323,24 @@ export async function createLiveWorker(
     headers = new Headers(),
     signal,
     title,
+    appTitle,
     folder,
     draft = false,
     exact = false,
     named = false,
     once,
     sending,
-  }: { home?: boolean | "if-free"; host?: string; headers?: Headers; signal?: AbortSignal; title?: string; folder?: string; draft?: boolean; exact?: boolean; named?: boolean; once?: string; sending?: Sending } = {},
+  }: { home?: boolean | "if-free"; host?: string; headers?: Headers; signal?: AbortSignal; title?: string; appTitle?: string; folder?: string; draft?: boolean; exact?: boolean; named?: boolean; once?: string; sending?: Sending } = {},
 ): Promise<Response> {
+  // Only an app’s suggestion goes to hosts where the shell keeps personal names on the device.
+  const suggested = baseName(appTitle, "") || undefined;
   // `host`: one the user picked (the shell's New); else the default.
   const host = hosts.get(on ?? defaultHost);
   if (on && on !== CLOUD && !host) return json({ error: "no-host", message: `${on} isn't one of your hosts.` }, 503);
   if (host) {
     let id: string;
     try {
-      ({ id } = await host.create(app, name, { home, sending }));
+      ({ id } = await host.create(app, name, { home, title: suggested, sending }));
     } catch (e) {
       // A host's refusal ({ code, status }) or no answer at all.
       const { code, status } = e as { code?: unknown; status?: unknown };
@@ -345,12 +351,12 @@ export async function createLiveWorker(
     }
     return json({ id, name, role: "owner", host: host.id, ...(home === true && { home: true }), url: await cloud.link(id) }, 201);
   }
-  // ?name=: what the new file is called (the name the user gave in New, else the app's; then " (2)", …),
+  // ?name=: what the new file is called (the name from New or the app, else the app's own name; then " (2)", …),
   // ?folder=: where in their files (the cloud's Drive; the top when absent), and ?draft=1 for an unsaved draft.
   // ?exact=1: a person typed the name, so a taken one is refused ("name-taken"), not numbered. ?named=1: a person typed
   // it earlier, so a taken one is numbered. Either way no app renames it (alto.setTitle).
   // A title kept on this device before Dec 29, 2026 may end in half an emoji.
-  const label = wholeCharacters(title ?? app.name ?? "");
+  const label = wholeCharacters(suggested ?? title ?? app.name ?? "");
   const q = [home === "if-free" ? "home=if-free" : home ? "home" : "", draft && !home ? "draft=1" : "", label ? `name=${encodeURIComponent(label)}` : "", label && exact ? "exact=1" : "", label && named ? "named=1" : "", folder ? `folder=${encodeURIComponent(folder)}` : "", once ? `once=${once}` : ""].filter(Boolean).join("&");
   const res = await cloud.fetch(`/actors/${name}${q ? `?${q}` : ""}`, { method: "POST", headers, signal, sending });
   if (!res.ok) return res;

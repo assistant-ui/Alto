@@ -32,6 +32,7 @@ import { experimentalHosts } from "./experimental-hosts.ts";
 import { experimentalAssistant } from "./experimental-assistant.ts";
 import { experimentalSite } from "./page/experimental-site.ts";
 import { directSocket } from "./page/dbat.ts";
+import { baseName } from "../../protocol/src/file-names.ts";
 import { controlCall } from "../../protocol/src/shell-calls.ts";
 import { leaving } from "./page/leaving.ts";
 import { CloudError } from "./page/cloud-error.ts";
@@ -149,10 +150,12 @@ function launchLinkOnce(): { actor: string; key: string } | undefined {
 const liveWorkers = {
   /**
    * A new LiveWorker of class `name`, owned by the user, on their default host.
+   * Experimental `title` suggests an initial file name. Older shells ignore it.
    * `host` says where it went: "cloud" or the host's name.
    */
-  create(name: string) {
-    return liveWorkerJson<LiveWorkerEntry & { url: string; host: string }>(`/actors/${encodeURIComponent(name)}`, { method: "POST" });
+  create(name: string, { title }: { title?: string } = {}) {
+    const label = baseName(title, "");
+    return liveWorkerJson<LiveWorkerEntry & { url: string; host: string }>(`/actors/${encodeURIComponent(name)}${label ? `?name=${encodeURIComponent(label)}` : ""}`, { method: "POST" });
   },
   /**
    * A connection to a LiveWorker the user holds a role in. Rejects with "not-member" otherwise. A share link that

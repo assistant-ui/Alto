@@ -10,6 +10,8 @@ Versions below 0.0.1 (0.0.50 and down) were published as `@assistant-ui/appos`, 
 
 - A Vite build with `alto({ manifest: false })` stops when `index.html` links no web app manifest, as `withAlto`'s does.
   Before, one was made all the same. Link yours, or leave the option out.
+- Experimental `alto.liveWorkers.create(className, { title })` suggests the new file’s name. The second argument is
+  optional. The app can still use `alto.setTitle` until the person renames the file. Older shells and hosts may ignore it.
 
 ## 0.0.21
 
