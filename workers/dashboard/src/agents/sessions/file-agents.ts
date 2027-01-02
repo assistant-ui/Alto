@@ -194,9 +194,14 @@ export function useFileAgents(file: TabFile | null): FileAgents | null {
   };
 }
 
-/** The file open in session `id` (as editor at most), its agent hearing it too, as alto.agents.attach does. */
-export async function addToSession(file: TabFile, id: string): Promise<void> {
-  await attachPicked(id, { app: file.app.bundleId, lw: file.lw, name: file.name, role: "editor" });
+/** The file open in session `id` (as editor at most), its agent hearing it too, as alto.agents.attach does. `told`: as attachPicked takes it. */
+export async function addToSession(file: TabFile, id: string, told: string | undefined): Promise<void> {
+  const find = () => known.sessions.find((x) => x.id === id);
+  const s = find() ?? (await refresh(), find());
+  // Not known: nobody could say whether this file started it.
+  if (!s) throw new Error("It ended, or Alto can't read it right now.");
+  // Of this file, whichever file the caller saw the session for.
+  await attachPicked(seen(s, known.hosts, asFile(file)), { app: file.app.bundleId, lw: file.lw, name: file.name, role: "editor" }, told);
   await refresh();
 }
 

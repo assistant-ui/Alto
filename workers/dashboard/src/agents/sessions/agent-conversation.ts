@@ -1,6 +1,6 @@
 // The conversation of a session, for the file whose app started it (alto.agents.watchConversation and interrupt): read
 // from the cloud's copy of the agent's log, and its turn stopped by a command this person's browser signs, as Chat does.
-// agent-start.ts found the session among those the file started. The cloud looks at the file, the person's access to it
+// agent-start.ts finds the session among those the file started. The cloud looks at the file, the person's access to it
 // and the session again on every read, and before the command is signed (routes.ts /trace).
 import type { AgentMessage } from "../../../../../packages/sdk/src/page/agents";
 import { personIn, type AgentsWatch } from "./agent-start";
@@ -34,10 +34,13 @@ function messages(steps: readonly Step[]): AgentMessage[] {
   });
 }
 
-/** One call on session `id` from the page of `app` on file `lw`, opened by `user`. */
-export async function conversationCall({ app, lw, user, id }: { app: string; lw: string; user: string; id: string }, msg: Record<string, unknown>, frame: AgentsWatch): Promise<Record<string, unknown>> {
+/** One call from the page of `app` on file `lw`. `find`: the person, and the session it names, or why this file can't have it. */
+export async function conversationCall({ app, lw, find }: { app: string; lw: string; find: () => Promise<{ user: string; id: string }> }, msg: Record<string, unknown>, frame: AgentsWatch): Promise<Record<string, unknown>> {
+  /** Found by the watch's own read: what can't be read as it starts is tried again, as later. */
+  let of: Awaited<ReturnType<typeof find>> | undefined;
   /** The log after `after`, when all of this still holds once it is here. */
   const read = async (after: number) => {
+    const { user, id } = (of ??= await find());
     const page = await readTrace(id, after, { app, lw, as: user });
     const { agents } = await grantsOf(app);
     personIn(accountNow(), user);
@@ -68,6 +71,7 @@ export async function conversationCall({ app, lw, user, id }: { app: string; lw:
   }
   if (msg.op !== "interrupt") throw new CloudError("bad-request", "Unknown conversation operation.");
   try {
+    const { id } = (of = await find());
     const host = (await listHosts()).find((h) => h.sessions.some((s) => s.id === id));
     if (!host) throw new CloudError("offline", "Alto can't find this session's host.");
     // No log is that long: only whether the file may read it.

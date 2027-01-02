@@ -8,7 +8,7 @@ import { onAnyPrompt, refuse, shownPrompt, shownValue, type PromptKind, type Pro
 import { LimitNoticeBar } from "./spend-limit";
 import { useArmed } from "../../components/use-armed";
 import { errorLine, noticeLine } from "../../components/looks";
-import { answerAgentAttachPrompt, answerAgentStartPrompt, lastPick, type AgentAttachPrompt, type AgentStartPrompt } from "../../agents/sessions/agent-start";
+import { answerAgentAttachPrompt, answerAgentStartPrompt, lastPick, readsAgain, type AgentAttachPrompt, type AgentStartPrompt } from "../../agents/sessions/agent-start";
 import { KeyDialog } from "../../agents/assistant/ai-key-dialog";
 import { FileQuestionDialog } from "../../agents/assistant/file-question";
 import { StartSheetDialog } from "../../agents/assistant/start-sheet";
@@ -284,7 +284,9 @@ function AgentAttachDialog({ prompt }: { prompt: AgentAttachPrompt }) {
     );
   };
   const none = !prompt.sessions.length;
-  const { reader, again } = prompt.sessions.find((s) => s.id === picked) ?? {};
+  const session = prompt.sessions.find((s) => s.id === picked);
+  const reader = session?.reader;
+  const again = session && readsAgain(session, prompt.appName);
   return (
     <Dialog
       busy={held}
@@ -299,7 +301,7 @@ function AgentAttachDialog({ prompt }: { prompt: AgentAttachPrompt }) {
           ? "You have no live agent sessions. Start one in Settings, under Agents, then try again."
           : `${prompt.appName}’s file opens in the session you pick, and its agent hears ${prompt.appName} too. ${prompt.appName} sees only that session, never your other ones.`}
       </p>
-      {again && <p className={noticeLine}>{prompt.appName} started this agent: once its file is open there, it can read the whole conversation again, also what was said since, and stop the agent.</p>}
+      {again && <p className={noticeLine}>{prompt.appName} started this agent. Once its file is open there, {again}.</p>}
       {reader && !again && (
         <p className={noticeLine}>
           The app of <QuotedName max={80}>{reader}</QuotedName> can read this agent’s conversation, also what it reads in {prompt.appName}’s file.

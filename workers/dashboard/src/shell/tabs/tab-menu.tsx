@@ -7,7 +7,8 @@ import { addToSession, removeFromSession, startWithFile, type FileAgents, type T
 import { NotConfirmed } from "../../account/identity/device-key";
 import type { AppSummary } from "../../apps/records/model";
 import { addBrought, broughtFrom } from "../../apps/records/brought";
-import type { AppAgentSession } from "../../agents/sessions/agent-start";
+import { readsAgain, type AppAgentSession } from "../../agents/sessions/agent-start";
+import { shownName } from "../../../../../packages/protocol/src/shown-name";
 import { OPEN_AGENT_SESSION } from "../shell-actions";
 import { Name } from "../../components/file-name";
 
@@ -40,11 +41,14 @@ function AgentItems({ file, agents, name }: { file: TabFile; agents: FileAgents;
   return (
     <>
       <MenuSub label="Add agent" icon="robot-01">
-        {others.map((s) => (
-          <MenuItem key={s.id} media={<AgentDots />} description={where(s)} onClick={() => run(addToSession(file, s.id), `Couldn't add ${s.name}`)}>
-            <Name>{s.name}</Name>
-          </MenuItem>
-        ))}
+        {others.map((s) => {
+          const again = readsAgain(s, shownName(file.app.name, file.app.bundleId));
+          return (
+            <MenuItem key={s.id} media={<AgentDots />} description={[where(s), again].filter(Boolean).join(". ") || undefined} whole={!!again} onClick={() => run(addToSession(file, s.id, again), `Couldn't add ${s.name}`)}>
+              <Name>{s.name}</Name>
+            </MenuItem>
+          );
+        })}
         {others.length > 0 && hosts.length > 0 && <MenuSeparator />}
         {hosts.map((h) => (
           <MenuItem key={h.id} icon="computer" onClick={() => run(startOn(file, h, name), `Couldn't start a session on ${h.name}`)}>

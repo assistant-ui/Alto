@@ -1185,9 +1185,15 @@ function SessionPage({ id, where }: { id: string; where: Where }) {
             {status}
           </p>
         )}
-        {reader && (
+        {!ended && s.startedBy?.conversation && (
           <p className="mt-1 mb-0 text-muted-foreground text-[length:12px]">
-            The app of <QuotedName max={80}>{reader.name}</QuotedName> can read this conversation and stop the agent’s turns, until you close that file here.
+            {reader ? (
+              <>
+                The app of <QuotedName max={80}>{reader.name}</QuotedName> can read this conversation and stop the agent’s turns while that file is open here. Closed and added back, it can read all of it again.
+              </>
+            ) : (
+              "The app that started this agent can’t read this conversation while its file is closed here. Add the file back, and it can read all of it again."
+            )}
           </p>
         )}
         {unstopped && (

@@ -151,8 +151,10 @@ const Mark = ({ icon, media: picture }: RowProps) => (picture != null ? <span cl
 const End = ({ children, className }: { children: ReactNode; className?: string }) => <span className={cn("flex-none text-(color:--kit-ink-3)", className)}>{children}</span>;
 
 /** One disabled with nothing to do is a notice, there to be read: it shows whole. */
-export function MenuItem({ children, icon, media, description, end, shortcut, disabled, danger, checked, keepOpen, onClick }: RowProps & {
+export function MenuItem({ children, icon, media, description, whole, end, shortcut, disabled, danger, checked, keepOpen, onClick }: RowProps & {
   children: ReactNode;
+  /** Its words on as many lines as they take: what a person must have read before they press it. */
+  whole?: boolean;
   end?: ReactNode;
   /** In UI SDK's form ("mod+,"): shown in the platform's keys, not bound. */
   shortcut?: string;
@@ -175,7 +177,7 @@ export function MenuItem({ children, icon, media, description, end, shortcut, di
   const inside = (
     <>
       <Mark icon={icon} media={media} />
-      <Words description={description} whole={disabled && !onClick}>{children}</Words>
+      <Words description={description} whole={whole || (disabled && !onClick)}>{children}</Words>
       {end != null && end !== false ? <End>{end}</End> : shortcut && <End className="pointer-coarse:hidden">{formatShortcut(shortcut)}</End>}
     </>
   );

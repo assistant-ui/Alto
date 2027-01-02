@@ -21,7 +21,8 @@ import { CHAT_ENTRY } from "../../apps/catalog/public-apps";
 import { HistoryButton } from "./history-button";
 import { front as newFront, seesAltoPage, useGlance, type Assistant, type Glance } from "./assistant";
 import { useAccount } from "../../account/session";
-import type { AppAgentSession } from "../sessions/agent-start";
+import { readsAgain, type AppAgentSession } from "../sessions/agent-start";
+import { shownName } from "../../../../../packages/protocol/src/shown-name";
 import { addToSession, inCloud, useFileAgents, useTabFile, type TabFile } from "../sessions/file-agents";
 import { appManifest } from "../../apps/bundles/manifest";
 import { focusFrame, letGo, opening } from "../../runtime/sandbox/frame-focus";
@@ -98,7 +99,8 @@ function Sees({ glance: { context, selection }, inside }: { glance: Glance; insi
 
 /**
  * Lets the assistant's agent into the file in front: it opens in `sessions`, the person's agent sessions that have the
- * assistant's own file open, as the tab menu's Add agent does (one session at a press, several in a menu to pick from).
+ * assistant's own file open, each as it is for the file in front (useFileAgents), as the tab menu's Add agent does (one
+ * session at a press; a menu where there are several, or something to say of the one: readsAgain).
  * It waits a moment as another file comes in front (useArmed, and the caller's key): a press meant for the one before
  * never lets it into this one.
  */
@@ -107,19 +109,21 @@ function LetIn({ file, name, app, sessions }: { file: TabFile; name: string; app
   const trigger = useRef<HTMLButtonElement>(null);
   const [picking, setPicking] = useState(false);
   const [busy, setBusy] = useState(false);
+  const again = (s: AppAgentSession) => readsAgain(s, shownName(file.app.name, file.app.bundleId));
   const add = (s: AppAgentSession) => {
     setBusy(true);
-    void addToSession(file, s.id)
+    void addToSession(file, s.id, again(s))
       .catch((e: unknown) => window.alert(`Couldn't add ${s.name}: ${e instanceof Error ? e.message : String(e)}`))
       .finally(() => setBusy(false));
   };
-  const press = () => (sessions.length === 1 ? add(sessions[0]!) : setPicking(!picking));
+  const picks = sessions.length > 1 || sessions.some(again);
+  const press = () => (picks ? setPicking(!picking) : add(sessions[0]!));
   return (
     <>
       <Tooltip
         side="bottom"
         trigger={
-          <button ref={trigger} type="button" className={`${ghostButton} flex-none h-7! text-ink! aria-disabled:opacity-60`} aria-disabled={!armed || busy} aria-busy={busy || undefined} {...(sessions.length > 1 && { "aria-haspopup": "menu", "aria-expanded": picking })} onClick={() => armed && !busy && press()}>
+          <button ref={trigger} type="button" className={`${ghostButton} flex-none h-7! text-ink! aria-disabled:opacity-60`} aria-disabled={!armed || busy} aria-busy={busy || undefined} {...(picks && { "aria-haspopup": "menu", "aria-expanded": picking })} onClick={() => armed && !busy && press()}>
             Let in
           </button>
         }
@@ -127,9 +131,9 @@ function LetIn({ file, name, app, sessions }: { file: TabFile; name: string; app
         Let {app}'s agent use {name}
       </Tooltip>
       {picking && (
-        <Menu label={`Let into ${name}`} anchor={trigger.current} align="end" onClose={() => setPicking(false)}>
+        <Menu label={`Let into ${name}`} anchor={trigger.current} align="end" width={sessions.some(again) ? 300 : undefined} onClose={() => setPicking(false)}>
           {sessions.map((s) => (
-            <MenuItem key={s.id} media={<AgentDots />} description={s.provider && s.host ? `${s.provider} on ${s.host}` : undefined} onClick={() => add(s)}>
+            <MenuItem key={s.id} media={<AgentDots />} description={[s.provider && s.host && `${s.provider} on ${s.host}`, again(s)].filter(Boolean).join(". ") || undefined} whole={!!again(s)} onClick={() => add(s)}>
               <Name>{s.name}</Name>
             </MenuItem>
           ))}
@@ -183,7 +187,8 @@ export default function AssistantPanel({ assistant, glass, tab, slot, open, byPr
   const takesAgents = useMemo(() => !!shown && servesAgents(shown), [shown]);
   const file = open && takesAgents && inCloud(shown) && shown.lw !== home?.lw ? shown : null;
   const agents = useFileAgents(file ? home : null)?.attached ?? [];
-  const there = useFileAgents(agents.length ? file : null)?.attached ?? [];
+  const inFront = useFileAgents(agents.length ? file : null);
+  const there = inFront?.attached ?? [];
   const inside = agents.some((s) => there.some((t) => t.id === s.id));
   /** Closes the panel while it is open. */
   const close = useRef(() => {});
@@ -288,7 +293,7 @@ export default function AssistantPanel({ assistant, glass, tab, slot, open, byPr
       </div>
       <div className="assistant-line flex-none flex items-center gap-2 h-8 pl-3 pr-2 text-ui text-muted-foreground">
         <Sees glance={glance} inside={inside || !!context?.draft} />
-        {file && context && agents.length > 0 && !inside && <LetIn key={file.lw} file={file} name={context.file?.name ?? context.app.name} app={name} sessions={agents} />}
+        {file && context && agents.length > 0 && !inside && <LetIn key={file.lw} file={file} name={context.file?.name ?? context.app.name} app={name} sessions={inFront?.others.filter((s) => agents.some((a) => a.id === s.id)) ?? []} />}
         {draft && context && !context.draft && app?.apis?.includes("drafts") && <LetInDraft key={draft.id} id={draft.id} name={context.app.name} app={name} did={app.bundleId} />}
       </div>
       {/* The app's page: a box of its own, which clips all the frame shows, the pages of other apps it embeds too. */}

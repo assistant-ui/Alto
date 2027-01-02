@@ -113,7 +113,7 @@ export interface AgentSessionView {
 export const endedWhy = (why: EndedWhy | undefined) => (why === "restarted" ? "the host restarted" : undefined);
 
 /** The file whose app may read the session's conversation, while it is open there. */
-export const readerOf = ({ startedBy: by, files, ended }: Pick<AgentSessionView, "startedBy" | "files" | "ended">): SessionFile | undefined => (by?.conversation && ended === undefined ? files.find((f) => !f.kind && f.app === by.app && f.lw === by.lw) : undefined);
+export const readerOf = ({ startedBy: by, files, ended }: Pick<SessionBrief, "startedBy" | "files" | "ended">): SessionBrief["files"][number] | undefined => (by?.conversation && ended === undefined ? files.find((f) => !f.kind && f.app === by.app && f.lw === by.lw) : undefined);
 
 /** One relayed call, in the session's log. */
 export interface SessionCall {
@@ -384,8 +384,13 @@ export const tellClosed = (session: string, files: readonly string[]): void =>
     const on = files.length ? await signsOn(session) : undefined;
     if (on) for (const file of files) await sendCommand(on.id, on.host, { event: "close", file });
   });
-/** attachInSession after the person picked the session for this file (a sheet of Alto's), and its computer told so. */
-export async function attachPicked(id: string, file: { app: string; lw: string; name?: string; role: "editor" }): Promise<AgentSessionView> {
+/**
+ * attachInSession after the person picked the session for this file (a sheet or menu of Alto's), and its computer told so.
+ * `conversation`: the file started it, so its app reads the whole conversation again. `told`: what the place they pressed
+ * said of that (agent-start.ts readsAgain); without it, nothing opens.
+ */
+export async function attachPicked({ id, conversation }: { id: string; conversation?: true }, file: { app: string; lw: string; name?: string; role: "editor" }, told: string | undefined): Promise<AgentSessionView> {
+  if (conversation && !told) throw new Error("Open this file from the session's page in Agents.");
   const v = await attachInSession(id, file);
   tellOpened(id, { [file.lw]: file.name ?? "" });
   return v;

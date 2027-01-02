@@ -53,6 +53,7 @@ export interface AppAgentSession {
   provider: string;
   state: "starting" | "working" | "idle" | "offline" | "ended" | "error";
   startedHere: boolean;
+  /** Started from this file, whose app may read the conversation while the file is open in it: closing the file ends nothing for good. */
   conversation?: true;
   /** Experimental. Why its agent doesn't answer now, where its host says: one of these words, never the host's own text. */
   why?: "limit" | "asks" | "stopped";
@@ -102,7 +103,7 @@ export const answerAgentStartPrompt = prompts.answer;
 export interface AgentAttachPrompt extends Asker {
   id: number;
   /** The person's live sessions, as they see them (never shown to the app), newest first. */
-  sessions: (AppAgentSession & { /** The name of the file whose app reads its conversation (readerOf). */ reader?: string; /** This app may read it again once its file is open there: it started it so. */ again?: boolean })[];
+  sessions: (AppAgentSession & { /** The name of the file whose app reads its conversation (readerOf). */ reader?: string })[];
   /** The one the app named, picked first. */
   picked?: string;
   /** Opens the file in the session picked; throws what went wrong, which the picker shows. */
@@ -145,16 +146,21 @@ const STARTING_MS = 60_000;
 /** The state of a session none of the person's hosts lists: nothing is known of its agent, which a new one is about to say. Never "idle": that is an agent's own word. */
 const unlisted = (s: SessionBrief): AppAgentSession["state"] => (Date.now() - s.at < STARTING_MS ? "starting" : "offline");
 
+/** What the person is told where they open the file that started session `s` in it again; nothing of any other. attachPicked takes it. */
+export const readsAgain = (s: Pick<AppAgentSession, "conversation">, app: string): string | undefined => (s.conversation ? `${app} can read the whole conversation again, also what was said since, and stop the agent` : undefined);
+
 /** A session as the person sees it in Alto, with its agent's state from their hosts. */
 export function seen(s: SessionBrief, hosts: AgentbaseHostView[], file: AgentsFile): AppAgentSession {
   const on = hosts.flatMap((h) => h.sessions.map((hs) => ({ h, hs }))).find((p) => p.hs.id === s.id);
+  const startedHere = s.startedBy?.lw === file.lw && (!file.app || file.app.includes(s.startedBy.app));
   return {
     id: s.id,
     name: s.name,
     host: on?.h.name ?? "",
     provider: on ? (PROVIDER_NAMES[on.hs.provider] ?? on.hs.provider) : "",
     state: on ? stateOf(on.h, on.hs) : unlisted(s),
-    startedHere: s.startedBy?.lw === file.lw && (!file.app || file.app.includes(s.startedBy.app)),
+    startedHere,
+    ...(startedHere && s.startedBy?.conversation && { conversation: true as const }),
     ...(on && whyOf(on.h, on.hs)),
   };
 }
@@ -193,7 +199,7 @@ export const isFile = (f: SessionBrief["files"][number], file: AgentsFile) => !f
 async function asApp(view: SessionBrief, s: AppAgentSession, file: AgentsFile): Promise<AppAgentSession> {
   const f = view.files.find((x) => isFile(x, file));
   const name = s.startedHere ? s.name : sessionLabel(view.at, s.provider, Intl.DateTimeFormat().resolvedOptions().timeZone);
-  return { ...s, name, id: f?.own ? await sessionIdIn(f.app, view.id) : s.id, ...(s.startedHere && view.startedBy?.conversation && { conversation: true as const }) };
+  return { ...s, name, id: f?.own ? await sessionIdIn(f.app, view.id) : s.id };
 }
 
 /**
@@ -227,26 +233,24 @@ async function sessionCalled(app: InstalledApp, file: AgentsFile, id: string) {
  */
 async function attach(app: InstalledApp, file: AgentsFile, id: string | undefined, gate: SheetGate): Promise<AppAgentSession | null> {
   /** `picked`: the person chose it just now. A session Alto says has the file open is joined, and nothing is signed for it. */
-  const join = async (sid: string, picked = false) => {
-    const view = await (picked ? attachPicked : attachInSession)(sid, await asOpened(app, file));
+  const join = async (s: Pick<AppAgentSession, "id" | "conversation">, picked = false) => {
+    const opened = await asOpened(app, file);
+    const view = await (picked ? attachPicked(s, opened, readsAgain(s, shownName(app.name, app.bundleId))) : attachInSession(s.id, opened));
     return asApp(view, seen(view, await listHosts().catch(() => []), file), file);
   };
   const open = id !== undefined && (await sessionCalled(app, file, id));
-  if (open) return join(open.view.id);
+  if (open) return join({ id: open.view.id });
   // From here it asks the person, or says there is nothing to ask about.
   await gate.seen();
   gate.count();
   const [{ sessions }, hosts] = await Promise.all([listSessions(), listHosts()]);
-  const all = sessions.map((s) => {
-    const shown = seen(s, hosts, file);
-    return { ...shown, reader: readerOf(s)?.name, again: shown.startedHere && !!s.startedBy?.conversation };
-  });
+  const all = sessions.map((s) => ({ ...seen(s, hosts, file), reader: readerOf(s)?.name }));
   // The session the app names may have closed the file since: by the id any of its DIDs knew it by.
   const known = id === undefined ? [] : await Promise.all(sessions.map(async (s) => ((await idsOf(app, s.id)).includes(id) ? s.id : undefined)));
   const picked = known.find((s) => s !== undefined);
   // An id that isn't one of theirs answers as one they ended: the app learns nothing of other people's sessions.
   if (id !== undefined && !picked) throw new CloudError("no-session", "No such session, or it ended.");
-  const [session] = await attachPrompts.ask({ appName: shownName(app.name, app.bundleId), icon: app.icon, appKey: app.key, publisher: authorLine(app), sessions: all, ...(picked ? { picked } : {}), attach: (sid) => join(sid, true) });
+  const [session] = await attachPrompts.ask({ appName: shownName(app.name, app.bundleId), icon: app.icon, appKey: app.key, publisher: authorLine(app), sessions: all, ...(picked ? { picked } : {}), attach: (sid) => join(all.find((s) => s.id === sid) ?? { id: sid }, true) });
   return session;
 }
 
@@ -323,13 +327,16 @@ export async function agentsCall(app: InstalledApp, file: AgentsFile, msg: Recor
         frame.conversations.get(msg.watch)?.();
         return {};
       }
-      const user = personIn(await loadAccount(), file.of);
-      const session = await sessionCalled(app, file, typeof msg.session === "string" ? msg.session : "");
-      if (!session || session.view.ended !== undefined) throw new CloudError("no-session", "No live session with this file open.");
-      if (!session.seen.conversation) throw new CloudError("forbidden", "This file doesn't have access to the conversation.");
+      const find = async () => {
+        const user = personIn(await loadAccount(), file.of);
+        const session = await sessionCalled(app, file, typeof msg.session === "string" ? msg.session : "");
+        if (!session || session.view.ended !== undefined) throw new CloudError("no-session", "No live session with this file open.");
+        if (!session.seen.conversation) throw new CloudError("forbidden", "This file doesn't have access to the conversation.");
+        return { user, id: session.view.id };
+      };
       const { conversationCall } = await import("./agent-conversation");
       if (frame.signal.aborted) return {};
-      return await conversationCall({ app: app.bundleId, lw: file.lw, user, id: session.view.id }, msg, frame);
+      return await conversationCall({ app: app.bundleId, lw: file.lw, find }, msg, frame);
     }
     if (msg.type === "alto:agents-list") {
       // Apps take one that isn't in it for ended, and let go of it: never said while one that may be the file's is unknown.
