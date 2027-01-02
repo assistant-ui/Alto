@@ -197,8 +197,9 @@ block's words are inline Markdown (`shared/doc.ts` says how).
   Markdown links can have balanced parentheses in the address, as in
   `[About](https://example.org/wiki/Foo_(bar))`. Pages writes them as `%28` and
   `%29`, which every version of it reads.
-  Import and multiline plain-text paste leave out a title after the address, as
-  in `[About](https://example.org "About us")`.
+  For links and pictures, import and multiline plain-text paste ignore spaces
+  and tabs before the address and leave out a title after it, as in
+  `[About]( https://example.org "About us")` and `![A cat]( https://example.org/cat.png)`.
 - **"@"** opens a menu of who the page is shared with, a few days, and what
   the person can link to: their pages, and their files in other apps, their apps
   and their conversations in Chat, by name (`alto.files.links()`, which Alto asks

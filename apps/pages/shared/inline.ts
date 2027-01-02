@@ -145,6 +145,7 @@ function codeEnd(text: string, start: number): number {
 const TITLE = /\s+(?:(?:"(?:[^"\\]|\\[^])*"|'(?:[^'\\]|\\[^])*'|\((?:[^()\\]|\\[^])*\))\s*)?\)/y;
 /** Where the address of a link or a picture that starts at `start` leads and ends, where a page can hold it. */
 function addressAt(md: string, start: number, outside?: Outside): { href: string; end: number } | undefined {
+  while (outside && (md[start] === " " || md[start] === "\t")) start++;
   let end = linkEnd(md, start, !!outside);
   let afterTitle: number | undefined;
   if (end >= 0 && md[end] !== ")") {
@@ -241,7 +242,8 @@ function tokens(md: string, outside?: Outside): Token[] {
     } else if (outside && md.startsWith("![", i)) {
       PICTURE.lastIndex = i;
       const [all = ch, alt, scheme = ""] = PICTURE.exec(md) ?? [];
-      const to = /^https?:/i.test(scheme) ? addressAt(md, i + all.length - scheme.length, outside) : undefined;
+      const start = i + all.length - scheme.length;
+      const to = /^[ \t]*https?:/i.test(md.slice(start)) ? addressAt(md, start, outside) : undefined;
       if (to) out.push({ t: "picture", alt: plain(fromMarkdown(alt!, {})), href: to.href });
       // One beside the file the words came from stays as it is written, as a link to there does (linkOf).
       else text(scheme ? ch : all);
