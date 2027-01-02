@@ -63,7 +63,7 @@ export function CommunityMenu({ name, isAdmin, canInvite, onInvite, onDownload, 
  * The sidebar: the channels above every category, then a folding section for each category, in order. Unread ones are
  * in ink; the open one is gray. An admin's rows have a menu, and drag to another place.
  */
-export function ChannelList({ categories, inCategory, open, unread, mentions, isAdmin, me, rank, onOpen, onNew, onNewCategory, onEdit, onAgent, onDelete, onRenameCategory, onDeleteCategory, onMove, onMoveCategory, onInvite }: {
+export function ChannelList({ categories, inCategory, open, unread, mentions, isAdmin, me, rank, onOpen, onNew, onNewCategory, onEdit, onAgent, onDelete, welcome, onRenameCategory, onDeleteCategory, onMove, onMoveCategory, onInvite }: {
   categories: Category[];
   inCategory: (id: string | null) => Channel[];
   open?: string;
@@ -80,6 +80,8 @@ export function ChannelList({ categories, inCategory, open, unread, mentions, is
   /** Adds an agent to the channel of this id. */
   onAgent?: (channel: string) => void;
   onDelete: (c: Channel) => void;
+  /** The channel new members land in, which can't be deleted. */
+  welcome: string;
   onRenameCategory: (c: Category) => void;
   onDeleteCategory: (c: Category) => void;
   onMove: (c: Channel, category: string | null, index: number) => void;
@@ -154,10 +156,14 @@ export function ChannelList({ categories, inCategory, open, unread, mentions, is
                     ))}
                 </Sub>
               )}
-              <Line />
-              <Item icon={Delete02Icon} danger onSelect={() => onDelete(c)}>
-                Delete channel
-              </Item>
+              {c.id !== welcome && (
+                <>
+                  <Line />
+                  <Item icon={Delete02Icon} danger onSelect={() => onDelete(c)}>
+                    Delete channel
+                  </Item>
+                </>
+              )}
             </Menu>
           )
         }

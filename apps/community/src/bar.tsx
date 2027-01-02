@@ -87,7 +87,7 @@ export const ThreadStart = ({ thread, tags }: { thread: Thread; tags: string[] }
 );
 
 /** The main header: the open channel's name (an admin's menu) and its topic; its threads, pins, Members and Share across from them. */
-export function Bar({ channel, pins, pinned, threads, unreadThread, onThread, inThread, onMembers, nameOf, onPinned, isAdmin, viewOnly, onEdit, onAgent, onDelete, onShare }: { channel: Channel; pins: string[]; pinned: () => Promise<Message[]>; threads: Thread[]; unreadThread: (t: Thread) => boolean; onThread: (id: string) => void; inThread: boolean; onMembers: () => void; nameOf: (id: string) => string; onPinned: (id: string) => void; isAdmin: boolean; viewOnly: boolean; onEdit: () => void; onAgent?: () => void; onDelete: () => void; onShare: () => void }) {
+export function Bar({ channel, pins, pinned, threads, unreadThread, onThread, inThread, onMembers, nameOf, onPinned, isAdmin, viewOnly, onEdit, onAgent, onDelete, onShare }: { channel: Channel; pins: string[]; pinned: () => Promise<Message[]>; threads: Thread[]; unreadThread: (t: Thread) => boolean; onThread: (id: string) => void; inThread: boolean; onMembers: () => void; nameOf: (id: string) => string; onPinned: (id: string) => void; isAdmin: boolean; viewOnly: boolean; onEdit: () => void; onAgent?: () => void; onDelete?: () => void; onShare: () => void }) {
   useMinute();
   const { toggle, isOpen } = usePanels();
   const narrow = useNarrow();
@@ -112,9 +112,11 @@ export function Bar({ channel, pins, pinned, threads, unreadThread, onThread, in
                 Add an agent
               </Item>
             )}
-            <Item icon={Delete02Icon} danger onSelect={onDelete}>
-              Delete channel
-            </Item>
+            {onDelete && (
+              <Item icon={Delete02Icon} danger onSelect={onDelete}>
+                Delete channel
+              </Item>
+            )}
           </Menu>
         ) : (
           <p className="pill is-words channel-pill">{name}</p>

@@ -286,7 +286,7 @@ function CommunityPage({ worker, state, send, outbox, documents, me, canEdit, co
         sizes={{ right: ["296px", "240px", "420px"] }}
         headers={{
           left: <CommunityMenu name={state.community.name} isAdmin={isAdmin} canInvite={rank === "owner"} onInvite={invite} onDownload={() => busy("Preparing a copy", downloadCopy(worker, state.community.name))} canImport={rank === "owner" && state.isNew} onImport={(file) => busy("Bringing the copy in", importCopy(send, file))} onSettings={() => setEditing({ what: "community" })} onNewChannel={() => setEditing({ what: "channel", category: null })} onNewCategory={() => setEditing({ what: "category" })} />,
-          main: channel && <Bar key={channel.id} channel={channel} pins={state.pins.filter((p) => p.channel === channel.id).map((p) => p.message)} pinned={() => send.pinned(channel.id)} threads={channel.forum ? [] : threads} unreadThread={unreadThread} onThread={openThread} inThread={!!thread} onMembers={toMembers} nameOf={nameOf} onPinned={(id) => setGoTo({ id })} isAdmin={isAdmin} viewOnly={!canEdit} onEdit={() => setEditing({ what: "channel", channel, category: channel.category })} onAgent={addAgent && (() => addAgent(channel.id))} onDelete={() => setDeleting({ kind: "channel", channel })} onShare={invite} />,
+          main: channel && <Bar key={channel.id} channel={channel} pins={state.pins.filter((p) => p.channel === channel.id).map((p) => p.message)} pinned={() => send.pinned(channel.id)} threads={channel.forum ? [] : threads} unreadThread={unreadThread} onThread={openThread} inThread={!!thread} onMembers={toMembers} nameOf={nameOf} onPinned={(id) => setGoTo({ id })} isAdmin={isAdmin} viewOnly={!canEdit} onEdit={() => setEditing({ what: "channel", channel, category: channel.category })} onAgent={addAgent && (() => addAgent(channel.id))} onDelete={channel.id === state.community.welcome ? undefined : () => setDeleting({ kind: "channel", channel })} onShare={invite} />,
           right: thread && channel ? (
             <ThreadHead
               thread={thread}
@@ -319,6 +319,7 @@ function CommunityPage({ worker, state, send, outbox, documents, me, canEdit, co
             onEdit={(c) => setEditing({ what: "channel", channel: c, category: c.category })}
             onAgent={addAgent}
             onDelete={(c) => setDeleting({ kind: "channel", channel: c })}
+            welcome={state.community.welcome}
             onRenameCategory={(category) => setEditing({ what: "category", category })}
             onDeleteCategory={(category) => setDeleting({ kind: "category", category })}
             onMove={(c, category, index) => void run(send.channelMove(c.id, category, index, { ...saw(), ...after(inCategory(category), c, index) }))}
