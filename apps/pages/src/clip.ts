@@ -716,14 +716,14 @@ export function toHtml(blocks: Loose[]): string {
   return out;
 }
 
-/** The words Settings counts. */
-export const blockWords = (blocks: Loose[]) => plainBlocks(blocks, (rows) => rows.map((row) => row.join("\t")).join("\n"));
+/** The words Settings counts: what was written, without a list's dots, numbers and boxes, or a divider's line. */
+export const blockWords = (blocks: Loose[]) => plainBlocks(blocks, (rows) => rows.map((row) => row.join("\t")).join("\n"), false);
 
 /** A .txt download uses the same tab-separated format as the Sheets clipboard. */
 export const toPlain = (blocks: Loose[]) => plainBlocks(blocks, (rows) => formatRows(rows, "\t"));
 
 /** Blocks as plain text, a line each: no marks on the words, a list's rows with a dot, their number or a box, set in as they are. */
-function plainBlocks(blocks: Loose[], writeTable: (rows: string[][]) => string): string {
+function plainBlocks(blocks: Loose[], writeTable: (rows: string[][]) => string, marks = true): string {
   const rows = numbered(blocks);
   return blocks
     .map((b, i) => {
@@ -734,7 +734,7 @@ function plainBlocks(blocks: Loose[], writeTable: (rows: string[][]) => string):
       if (b.kind === "sandbox") return filesOf(b.text).map((f, _, all) => (all.length > 1 ? `${f.path}\n${f.text}` : f.text)).join("\n\n");
       if (b.kind === "grid") return gridIn(b.text).flat().map((c) => `${c.name}\n${c.html}`).join("\n\n");
       if (b.kind === "media") return mediaIn(b.text)?.name ?? "";
-      return b.kind === "divider" ? "\u2014\u2014\u2014" : "  ".repeat(depth) + mark + (CODES.includes(b.kind) || b.kind === "app" || b.kind === "example" ? b.text : plain(fromMarkdown(b.text)));
+      return b.kind === "divider" ? (marks ? "\u2014\u2014\u2014" : "") : (marks ? "  ".repeat(depth) + mark : "") + (CODES.includes(b.kind) || b.kind === "app" || b.kind === "example" ? b.text : plain(fromMarkdown(b.text)));
     })
     .join("\n");
 }
