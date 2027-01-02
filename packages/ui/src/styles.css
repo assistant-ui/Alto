@@ -128,7 +128,9 @@
   }
 }
 
-:root {
+/* `stays-light`: a part of a page that is light in both themes, such as what is written on a design's own ground. */
+:root,
+.stays-light {
   /* The violet of Alto's and nomOS's marks; used sparingly. */
   --brand: oklch(0.51 0.23 279);
   --background: oklch(1 0 0);

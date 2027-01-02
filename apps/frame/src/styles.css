@@ -52,16 +52,9 @@
 }
 
 @layer base {
-  /* What the page itself writes and draws on the canvas: the light theme's own values (alto-ui/styles.css), in both. */
+  /* What the page itself writes and draws on the canvas, with `stays-light` (alto-ui/styles.css) in both themes. */
   .on-canvas {
     color-scheme: light;
-    --foreground: oklch(0.145 0 0);
-    --muted-foreground: oklch(0.556 0 0);
-    --accent: oklch(0.97 0 0);
-    --accent-foreground: oklch(0.205 0 0);
-    --background: oklch(1 0 0);
-    --border: oklch(0.922 0 0);
-    --input: oklch(0.922 0 0);
     --fg: var(--foreground);
     --dim: var(--muted-foreground);
     color: var(--foreground);

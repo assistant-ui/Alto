@@ -114,7 +114,7 @@ export function Canvas({ children }: { children?: ReactNode }) {
       <Overlay />
       {children}
       <TextEditor />
-      {isEmpty && !readOnly && <p className="on-canvas pointer-events-none absolute inset-x-0 top-1/2 -translate-y-1/2 text-center text-[13px] text-dim"><span className="pointer-coarse:hidden">Press F to draw a frame</span><span className="hidden pointer-coarse:inline">Pick the frame tool, then drag</span></p>}
+      {isEmpty && !readOnly && <p className="on-canvas stays-light pointer-events-none absolute inset-x-0 top-1/2 -translate-y-1/2 text-center text-[13px] text-dim"><span className="pointer-coarse:hidden">Press F to draw a frame</span><span className="hidden pointer-coarse:inline">Pick the frame tool, then drag</span></p>}
     </div>
   );
 }
