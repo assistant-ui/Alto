@@ -84,6 +84,9 @@ const isBusy = async (chat: string, message: string) => !!(await navigator.locks
 
 /** An answer written on another device is taken for stopped once nothing came of it for this long. */
 const QUIET_MS = 4 * 60_000;
+/** How far the file's clock is ahead of this device's, as the last read told: a conversation's `at` is the file's. */
+let ahead = 0;
+const fileNow = () => Date.now() + ahead;
 /** A message is taken for left without an answer once this page has seen it for this long: another device may be about to start one. */
 const START_MS = 10_000;
 
@@ -182,7 +185,9 @@ async function readChat(worker: LiveWorker, chat: string): Promise<{ messages: M
   const messages: Message[] = [];
   let head: Head | undefined;
   for (let after: number | undefined = 0; after !== undefined; ) {
-    const got: { messages: Message[]; next?: number; head?: Head } = await worker.call("messages", chat, after);
+    const asked = Date.now();
+    const got: { messages: Message[]; next?: number; head?: Head; now?: number } = await worker.call("messages", chat, after);
+    if (got.now !== undefined) ahead = got.now - (asked + Date.now()) / 2;
     if (!after) head = got.head;
     messages.push(...got.messages);
     after = got.next;
@@ -673,7 +678,7 @@ function Chats({ state, loading, commands, outbox, connection, canEdit, worker, 
   async function ended(chat: string, seen: Answer): Promise<boolean> {
     const last = (await lastSeen(seen))?.at(-1);
     if (last?.from !== "assistant") return false;
-    const stop: Stop = last.going === DEVICE || Date.now() - (head?.at ?? 0) > QUIET_MS ? CLOSED : { code: "stopped", message: "Stopped." };
+    const stop: Stop = last.going === DEVICE || fileNow() - (head?.at ?? 0) > QUIET_MS ? CLOSED : { code: "stopped", message: "Stopped." };
     const closed = withoutWriter(last, stop);
     try {
       await save(chat, closed, { run: newId(), over: markOf(last) });
@@ -1142,7 +1147,7 @@ function Chats({ state, loading, commands, outbox, connection, canEdit, worker, 
               made={head?.made}
               onProblem={problem}
               onLink={(link) => (link.kind !== "chat" ? void alto.openExternal(link.to).catch(problem) : loading || state.chats.some((c) => c.id === link.to) ? go(link.to) : setToasts([{ id: Date.now(), text: "That conversation was deleted." }]))}
-              at={head?.at ?? Date.now()}
+              at={head?.at ?? fileNow()}
               canEdit={canEdit && !running}
               onRetry={() => void withKey(retry)}
               onGoOn={() => void withKey(goOn)}
@@ -1510,7 +1515,7 @@ function Thread({ chat, held, original, running, made, onProblem, onLink, at, pa
     let gone = false;
     const since = performance.now();
     const look = async () => {
-      const old = Date.now() - at > QUIET_MS;
+      const old = fileNow() - at > QUIET_MS;
       const over = going && going !== DEVICE ? old : !(await isBusy(chat, open)) && (!!going || old || performance.now() - since > START_MS);
       if (!gone) setQuietAt(over ? open : undefined);
     };

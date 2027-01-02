@@ -15,9 +15,9 @@ export class Chat extends DurableObject<Env> {
   #originals = new Originals(this.#sql, () => this.env.alto?.blobs);
   #host: ((request: Request) => Promise<Response>) | undefined;
 
-  /** A conversation's messages, oldest first, after `after`; `next`: where the rest goes on. `head`: as the list has it now, none where it isn't in it. */
-  messages(chat: unknown, after: unknown = 0): { messages: Message[]; next?: number; head?: Head } {
-    return { ...this.#store.messages(String(chat), Number(after) || 0), head: this.#store.heads(String(chat))[0] };
+  /** A conversation's messages, oldest first, after `after`; `next`: where the rest goes on. `head`: as the list has it now, none where it isn't in it. `now`: the file's clock, which `at` is told by. */
+  messages(chat: unknown, after: unknown = 0): { messages: Message[]; next?: number; head?: Head; now: number } {
+    return { ...this.#store.messages(String(chat), Number(after) || 0), head: this.#store.heads(String(chat))[0], now: Date.now() };
   }
 
   /** Every conversation by name, the last added to first, for Alto (its runtime/live-workers/files.ts chatNames). The file is one person's: only they read it. */
