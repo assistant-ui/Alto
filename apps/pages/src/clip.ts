@@ -12,7 +12,7 @@ import {
   type SandboxFile,
 } from "../../shared/sandbox/files";
 import { appPage, block, CODES, GRID, gridRows, gridText, inlineText, lineBreaks, linkEnd, LISTS, MAX, mediaOf, mediaText, numbered, sandboxFiles, sandboxText, SOLIDS, startOf, tableRows, tableText, type Block, type Cell, type Kind, type Media } from "../shared/doc";
-import { BIT, definitionIn, ESCAPED_NUMBER, fromMarkdown, isTag, linkOf, OPENING_NUMBER, plain, slice, toMarkdown, toOutside, type Color, type Outside, type Run } from "../shared/inline";
+import { BIT, definitionIn, ESCAPED_NUMBER, fromMarkdown, hasHtml, isTag, linkOf, OPENING_NUMBER, plain, slice, toMarkdown, toOutside, type Color, type Outside, type Run } from "../shared/inline";
 
 /** A block with no id yet. */
 export type Loose = Omit<Block, "id">;
@@ -230,9 +230,9 @@ const EQUATION = /^\s*\$\$((?:\\.|\\(?=\$\$\s*$)|(?!\$\$)[^\\\r\n\u2028\u2029])+
 const EQUATIONS = /^\s*\$\$.+\$\$\s*$/;
 const MATH_FENCE = /^\s*\$\$\s*$/;
 
-/** A heading has one Markdown line. A break tag in code or a link's address is already literal. */
+/** Headings and ordinary paragraphs each take one Markdown line. A break tag in code or a link's address is already literal. */
 function headingText(text: string, direction: "read" | "write"): string {
-  if (!BREAK_TAG.test(text) && !text.includes("\n") && !text.includes("\\#")) return text;
+  if (!text.includes("\\#") && (direction === "read" || (!BREAK_TAG.test(text) && !text.includes("\n")))) return text;
   const marks = new RegExp(/\\[\\`<\]#]|`(?:[^`\\]|\\[\s\S])*`|\]\(|\\?\n/.source + "|" + BREAK_TAG.source, "gi");
   let out = "";
   let start = 0;
@@ -244,7 +244,7 @@ function headingText(text: string, direction: "read" | "write"): string {
       continue;
     }
     out += text.slice(start, match.index);
-    if (part.startsWith("<")) out += direction === "write" ? "\\" + part : "\n";
+    if (part.startsWith("<") && direction === "write") out += "\\" + part;
     else if (part === "\\#") out += direction === "write" ? "\\\\#" : "#";
     else if (part.startsWith("`") && part.includes("\n")) {
       // Keep the breaks outside the code spans so the tags don't become code.
@@ -478,7 +478,7 @@ function read(text: string, inLines: boolean, sources: Map<string, string>): Loo
     else if (head) {
       // In an empty heading, the space after the opening hashes also precedes the closing ones.
       const title = line.replace(/([^ \t])[ \t]+#+[ \t]*$/, "$1").slice(head[0].length);
-      add(loose((["h1", "h2", "h3"] as const)[Math.min(head[1]!.length, 3) - 1]!, fromMarkdown(headingText(title, "read"), { numbers: "first", links })), i);
+      add(loose((["h1", "h2", "h3"] as const)[Math.min(head[1]!.length, 3) - 1]!, fromMarkdown(headingText(title, "read"), { heading: true, numbers: "first", links })), i);
     } else if (row) {
       const kind = row[4] ? "todo" : row[3] ? "number" : "bullet";
       const indent = spaces(leading);
@@ -583,7 +583,7 @@ function listIndents(blocks: Loose[], markers: string[]): string[] {
   });
 }
 
-/** A paragraph's lines are read back as a paragraph each (fromText), so a link or a mark over several ends and starts again on every one. */
+/** Beside other HTML, <br> is literal, and in what a plain copy puts into a chat or a terminal nobody wants to see one. Keep separate Markdown lines and repeat their marks and links. */
 function lineByLine(text: string): string {
   const runs = fromMarkdown(text);
   let at = 0;
@@ -591,7 +591,7 @@ function lineByLine(text: string): string {
 }
 
 /** Blocks as Markdown, with one blank line between blocks, two between grids and none between list items, but before a list inside or after them that starts at another number than 1. */
-export function toText(blocks: Loose[]): string {
+export function toText(blocks: Loose[], copied = false): string {
   // A list that starts at 1 is a "1. " a row, which Markdown counts on from.
   const rows = numbered(blocks);
   const markers = rows.map((row, i) => (row && row.from !== 1 ? `${Math.min(row.n, 999_999_999)}. ` : PREFIX[blocks[i]!.kind]));
@@ -617,8 +617,9 @@ export function toText(blocks: Loose[]): string {
       } else if (b.kind === "h1" || b.kind === "h2" || b.kind === "h3") {
         text = headingText(protectNumber(toOutside(text)), "write").replace(/(^|[ \t])(#+[ \t]*)$/, "$1\\$2");
       } else if (b.kind === "text") {
-        if (text.includes("\n")) text = lineByLine(text);
-        text = text.replace(/[^\r\n]+/g, (line) => paragraph(toOutside(line), "write"));
+        if (!text.includes("\n")) text = paragraph(toOutside(text), "write");
+        else if (copied || hasHtml(text)) text = lineByLine(text).replace(/[^\r\n]+/g, (line) => paragraph(toOutside(line), "write"));
+        else text = paragraph(headingText(toOutside(text), "write"), "write");
       }
       // A sandbox is fences that say so (sandboxFences), which this app reads back as one and any other reads as code.
       // A callout is GitHub's note: a quote whose first line says so. Math is its LaTeX between lines of two dollar signs.

@@ -2349,7 +2349,7 @@ export class Editor {
     if (!picked.length) return;
     e.preventDefault();
     e.stopImmediatePropagation();
-    e.clipboardData.setData("text/plain", toText(picked));
+    e.clipboardData.setData("text/plain", toText(picked, true));
     e.clipboardData.setData("text/html", toHtml(picked));
     e.clipboardData.setData(COPIED, JSON.stringify(picked));
     if (cutting) this.remove(this.picks, true);

@@ -115,7 +115,7 @@ type Sign = { open: boolean; close: boolean; row: Row | undefined; left: number 
 type Under = { t: "_"; s: string; mark: boolean };
 /** A picture in Markdown from outside. Pages shows none from another site, which would hear of everyone who reads the page: it is a link to it, of its words. */
 type Picture = { t: "picture"; alt: string; href: string };
-type Token = { t: "text"; s: string } | { t: "code"; s: string } | ({ t: "**" | "*" | "~~" | "==" } & Sign) | Under | Picture | { t: "color"; name?: Color } | { t: "bg"; name?: Color } | { t: "<u>" } | { t: "</u>" } | { t: "[" } | { t: "]("; href: string };
+type Token = { t: "text"; s: string } | { t: "break"; s: string } | { t: "code"; s: string } | ({ t: "**" | "*" | "~~" | "==" } & Sign) | Under | Picture | { t: "color"; name?: Color } | { t: "bg"; name?: Color } | { t: "<u>" } | { t: "</u>" } | { t: "[" } | { t: "]("; href: string };
 
 /** What each sign marks its words as. */
 const SIGN = { "**": BIT.bold, "*": BIT.italic, "~~": BIT.strike, "==": BIT.highlight };
@@ -127,10 +127,12 @@ const wordy = (ch: string | undefined) => ch !== undefined && /[^\s\p{P}\p{S}\p{
 const ADDRESS = /https?:\/\/[^\s<\]]*[\p{L}\p{N}]/uy;
 /** A picture up to its address: its words, and what the address begins with if it is a whole one. One by reference has none. */
 const PICTURE = /!\[((?:[^[\]\\]|\\[^])*)\](?:\(([a-z][a-z\d+.-]*:)?)?/iy;
-/** "<br>" in Markdown from outside, or several, with the space and the end of the line after them. */
+/** Headings keep the spaces around each break. Other blocks absorb them and a following newline. */
+const HEADING_BREAK = new RegExp(BREAK_TAG.source, "iy");
 const BREAKS = new RegExp(`(?:${BREAK_TAG.source}[^\\S\\n]*)+\\n?`, "iy");
 /** A tag of HTML that is neither that one nor Pages' own. Words with one can be a page's source, where each "<br>" is to stay. */
 const HTML = /<\/?(?!(?:br|u|color|bg)\b)[a-z][\w-]*[\s/>]/i;
+export const hasHtml = (md: string) => HTML.test(md.replace(/`[^`]*`/g, ""));
 /** A color's tag at the start of what is given: its start, with one of the names, or its end. Made when it is read with: doc.ts reads with this file too, and may load after it. */
 const tagOf = () => new RegExp(`^<(?:(/)(color|bg)|(?:(color|bg) (${COLORS.join("|")})))>`);
 
@@ -139,7 +141,7 @@ export const OPENING_NUMBER = openingNumber(/\./);
 /** Only a block read from Markdown treats the dot in "1986\. A year" as escaped. Stored words keep the backslash. */
 export const ESCAPED_NUMBER = openingNumber(/\\\./);
 /** Markdown from outside, not a page's own: which of its lines can start with an escaped number, and where a reference link with this label leads. */
-export type Outside = { numbers?: "first" | "each"; links?: (label: string) => string | undefined };
+export type Outside = { heading?: boolean; numbers?: "first" | "each"; links?: (label: string) => string | undefined };
 
 /**
  * Where the code whose first backtick is at `start` ends: the next backtick with no backslash before it, or -1. Nothing
@@ -225,7 +227,7 @@ function tokens(md: string, outside?: Outside): Token[] {
   // An escaped ")" belongs to the address. Keep offsets into md while looking for the one that ends it.
   const addresses = outside && md.includes("](") ? md.replace(ADDRESS_ESCAPE, "xx") : undefined;
   const numbers = outside?.numbers;
-  const breaking = outside && BREAK_TAG.test(md) && !HTML.test(md.replace(/`[^`]*`/g, ""));
+  const breaking = outside && BREAK_TAG.test(md) && (outside.heading ? HEADING_BREAK : !hasHtml(md) && BREAKS);
   let row: Row | undefined;
   let rowEnd = 0;
   let addressEnd = 0;
@@ -254,7 +256,7 @@ function tokens(md: string, outside?: Outside): Token[] {
       numbers &&
       (i === 0 || (numbers === "each" && md[i - 1] === "\n")) &&
       ESCAPED_NUMBER.exec(md.slice(i));
-    const breaks = breaking && ch === "<" ? matchAt(BREAKS, md, i)?.[0] : undefined;
+    const breaks = breaking && ch === "<" ? matchAt(breaking, md, i)?.[0] : undefined;
     if (number) {
       text(number[1] + ".");
       i += number[0].length;
@@ -309,10 +311,9 @@ function tokens(md: string, outside?: Outside): Token[] {
       i += 4;
     } else if (breaks) {
       const last = out.at(-1);
-      if (last?.t === "text") last.s = last.s.trimEnd();
+      if (breaking === BREAKS && last?.t === "text") last.s = last.s.trimEnd();
       i += breaks.length;
-      // One at either end of a block breaks no line.
-      if (last && i < md.length) text("\n".repeat(breaks.split("<").length - 1));
+      out.push({ t: "break", s: "\n".repeat(breaks.split("<").length - 1) });
     } else if (outside && md.startsWith("![", i)) {
       PICTURE.lastIndex = i;
       const [all = ch, alt, scheme = ""] = PICTURE.exec(md) ?? [];
@@ -377,10 +378,16 @@ export function fromMarkdown(md: string, outside?: Outside): Run[] {
   let href: string | undefined;
   let color: Color | undefined;
   let bg: Color | undefined;
-  const add = (text: string, more = 0) => runs.push({ text, marks: marks | under | more, ...(href && { href }), ...(color && { color }), ...(bg && { bg }) });
+  // Only words on both sides make a break tag count. Marks and link delimiters add no words.
+  let lastWord = 0;
+  const add = (text: string, more = 0, br = false) => {
+    if (!text || (br && !runs.length)) return;
+    runs.push({ text, marks: marks | under | more, ...(href && { href }), ...(color && { color }), ...(bg && { bg }) });
+    if (!br) lastWord = runs.length;
+  };
   const later = (i: number, fits: (t: Token) => boolean) => all.slice(i + 1).some(fits);
   all.forEach((token, i) => {
-    if (token.t === "text") add(token.s);
+    if (token.t === "text" || token.t === "break") add(token.s, 0, token.t === "break");
     else if (token.t === "code") add(token.s, BIT.code);
     else if (token.t === "_") {
       if (token.mark) under ^= token.s === "_" ? BIT.italic : BIT.bold;
@@ -420,6 +427,7 @@ export function fromMarkdown(md: string, outside?: Outside): Run[] {
     } else if (href) href = undefined;
     else add(`](${token.href})`);
   });
+  runs.length = lastWord;
   return tidy(runs);
 }
 

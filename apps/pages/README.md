@@ -24,12 +24,11 @@ block's words are inline Markdown (`shared/doc.ts` says how).
   you paste plain text or Markdown, including a single line for a picture
   or file. It keeps later marks and all marks pasted into a code block.
 - **Markdown paragraphs.** When you copy or download Markdown, Pages escapes
-  markers at the start of any line in a paragraph. For example, `1. FC Köln`
-  becomes `1\. FC Köln` even after a line break. Pages also writes `--- | ---`
+  markers at the start of a paragraph. For example, `1. FC Köln`
+  becomes `1\. FC Köln`. Pages also writes `--- | ---`
   as `\--- | ---` so a line like `Name | Age` above it stays text.
   Import and multiline plain-text paste remove the escape and keep each
-  nonblank line as a separate paragraph. A link or a mark over several
-  lines is written on each of them, so each paragraph keeps it.
+  nonblank Markdown line as a separate paragraph.
 - **Markdown bold and italics.** Import and multiline plain-text paste read
   `_italic_` and `__bold__` too, by CommonMark's rule: in `snake_case`, a web
   address or a path like `src/__tests__/a.ts` the underscores stay, as do four
@@ -55,9 +54,12 @@ block's words are inline Markdown (`shared/doc.ts` says how).
   `\[1]: https://example.com`.
 - **Markdown line breaks.** Import and multiline plain-text paste read
   `Line one<br>Line two` as one block on two lines, and a paragraph of `<br>`
-  alone as an empty one. At the end of a block `<br>` is left out. It stays in
-  inline code and beside other HTML, as in `<p>One<br>Two</p>`. When you copy
-  or download Markdown, Pages writes a literal one as `\<br>`.
+  alone as an empty one. Pages leaves out breaks at either end of a block,
+  even inside bold or a link. When you copy or download Markdown, Pages
+  writes a break inside a paragraph as `<br>` and a literal tag as `\<br>`.
+  A plain copy (Cmd+C) keeps the two lines, so other apps show no tag.
+  The tag stays literal in inline code and beside other HTML, as in
+  `<p>One<br>Two</p>`. Paragraphs with other HTML keep separate Markdown lines.
 - **Markdown dividers.** Import and multiline plain-text paste read `- - -`,
   `* * *` and `_ _ _` as dividers, with or without spaces or tabs between
   the marks. When you copy or download Markdown, Pages writes a paragraph
