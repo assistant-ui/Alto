@@ -93,7 +93,7 @@ export function linkOf(typed: string): string | undefined {
   if (!text || /\s|^\.{1,2}\/|^[/?#]/.test(text)) return undefined;
   if (PAGE.test(text) || isTag(text)) return text;
   const href = /^[a-z][a-z0-9+.-]*:/i.test(text) ? text : `https://${text}`;
-  if (!/^(https?:\/\/|mailto:)[^\s]+$/i.test(href) || href.replace(/%2[89]/g, ")").length > MAX_LINK) return undefined;
+  if (!/^(https?:\/\/|mailto:)[^\s]+$/i.test(href) || href.replace(/%2[89]/g, ")").length > MAX_LINK || !URL.canParse(href)) return undefined;
   // Every version of Pages ends a link at a plain ")", so none is written; nor a "(" that would take the ")" after the link.
   return href.includes(")") || linkEnd(`${href}))`, 0) !== href.length ? href.replace(/[()]/g, (ch) => (ch === "(" ? "%28" : "%29")) : href;
 }
@@ -145,9 +145,9 @@ function codeEnd(text: string, start: number): number {
 /** A backslash before ASCII punctuation in an address in Markdown from outside. */
 const ADDRESS_ESCAPE = /\\([!-/:-@[-`{-~])/g;
 /** Read character references only between escapes. The odd parts are the escaped signs themselves, so "\&amp;" stays "&amp;". */
-const readAddress = (text: string) => text.split(ADDRESS_ESCAPE).map((part, i) => (i % 2 ? part : named(part))).join("");
-/** Between angle brackets a parenthesis belongs to the address, even without its pair. */
-const BRACKETED = /<[^<>\s]+>/y;
+const readAddress = (text: string) => text.split(ADDRESS_ESCAPE).map((part, i) => (i % 2 ? part : named(part))).join("").replace(/[<>"\\]/g, encodeURIComponent);
+/** Between angle brackets an address can contain spaces, tabs and unpaired parentheses. */
+const BRACKETED = /<[^<>\r\n]+>/y;
 /** After an address in Markdown from outside, skip spaces and an optional title. */
 const TITLE = /\s+(?:(?:"(?:[^"\\]|\\[^])*"|'(?:[^'\\]|\\[^])*'|\((?:[^()\\]|\\[^])*\))\s*)?\)/y;
 /** Where the address of a link or a picture that starts at `start` leads and ends, where a page can hold it. */
@@ -159,7 +159,7 @@ function addressAt(md: string, start: number, outside?: string): { href: string;
     BRACKETED.lastIndex = start;
     if (!BRACKETED.test(outside)) return undefined;
     end = BRACKETED.lastIndex;
-    bracketed = md.slice(start + 1, end - 1);
+    bracketed = md.slice(start + 1, end - 1).replace(/[ \t]/g, encodeURIComponent);
   } else end = linkEnd(outside ?? md, start, !!outside);
   let afterTitle: number | undefined;
   if (end >= 0 && md[end] !== ")") {

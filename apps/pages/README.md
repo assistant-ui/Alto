@@ -200,11 +200,11 @@ block's words are inline Markdown (`shared/doc.ts` says how).
   For links and pictures, import and multiline plain-text paste ignore spaces
   and tabs before the address and leave out a title after it, as in
   `[About]( https://example.org "About us")` and `![A cat]( https://example.org/cat.png)`.
-  Put either address in angle brackets to keep a parenthesis without its pair,
+  Put either address in angle brackets to keep spaces, tabs or an unpaired parenthesis,
   as in `[About](<https://example.org/a)b> "About us")`.
   A backslash escapes ASCII punctuation in either address. For example,
   `![A cat](https://example.org/cat\)\_small.png)` links to
-  `https://example.org/cat%29_small.png`. A backslash before a letter stays.
+  `https://example.org/cat%29_small.png`. A backslash before a letter stays as `%5C`.
   Pages reads character references once in link and picture addresses.
   `[Map](https://example.org/?a=1&amp;b=2)` links to `https://example.org/?a=1&b=2`.
   To keep a literal `&amp;`, write `\&amp;`. Pages does this when you copy or
