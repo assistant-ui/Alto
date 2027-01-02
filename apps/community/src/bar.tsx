@@ -1,6 +1,6 @@
 import { ArrowLeft01Icon, BotIcon, BubbleChatIcon, CheckmarkCircle02Icon, Delete02Icon, MoreHorizontalIcon, PencilEdit02Icon, PinIcon, Share08Icon, SquareLock01Icon, SquareUnlock01Icon, UserGroupIcon } from "@hugeicons/core-free-icons";
 import { ago } from "alto-ui/ago";
-import { IconButton, Item, Menu, Pop, useNarrow } from "alto-ui/kit";
+import { IconButton, Item, Menu, Pop } from "alto-ui/kit";
 import { usePanels } from "alto-ui/kit/panels";
 import { useMinute } from "alto-ui/use-minute";
 import { useEffect, useRef, useState } from "react";
@@ -11,21 +11,34 @@ import { when } from "./message-row";
 /**
  * Keeps the right panel in step with the open thread: opening one opens the panel, closing the panel closes the thread,
  * and a thread that goes (another channel, or deleted) leaves the panel as it was before it, unless the person went back
- * to the members (`panel.stay`).
+ * to the members (`panel.stay`). A window that turns narrow closes nothing: the thread waits behind the panel's button, as
+ * a sheet would cover what the person is at (`onCovered`), and is beside the channel again in a wide one.
  */
-export function ThreadPanel({ opened, thread, panel, onClosed }: { opened?: { id: string }; thread?: string; panel: { stay: boolean }; onClosed: () => void }) {
-  const { isOpen, toggle } = usePanels();
+export function ThreadPanel({ opened, thread, panel, onCovered, onClosed }: { opened?: { id: string }; thread?: string; panel: { stay: boolean }; onCovered: (on: boolean) => void; onClosed: () => void }) {
+  const { isOpen, toggle, narrow } = usePanels();
   const open = isOpen("right");
   const before = useRef(open);
+  /** The thread was opened on a narrow page: how its panel is in a wide one isn't known yet. */
+  const fromNarrow = useRef(false);
   useEffect(() => {
     if (!thread) return;
     if (!open) toggle("right");
   }, [opened, thread]);
-  const was = useRef({ open, thread });
+  const was = useRef({ open, thread, narrow });
   useEffect(() => {
-    const { open: wasOpen, thread: wasThread } = was.current;
-    was.current = { open, thread };
-    if (thread && !wasThread) before.current = wasOpen;
+    const { open: wasOpen, thread: wasThread, narrow: wasNarrow } = was.current;
+    was.current = { open, thread, narrow };
+    if (thread && !wasThread) {
+      before.current = wasOpen;
+      fromNarrow.current = narrow;
+    }
+    if (thread && narrow !== wasNarrow) {
+      if (narrow) return onCovered(true);
+      if (fromNarrow.current) before.current = open;
+      fromNarrow.current = false;
+      if (!open) toggle("right");
+      return;
+    }
     if (!thread && wasThread) {
       if (open && wasOpen && !before.current && !panel.stay) toggle("right");
       panel.stay = false;
@@ -34,7 +47,8 @@ export function ThreadPanel({ opened, thread, panel, onClosed }: { opened?: { id
     // Kept a moment, so it doesn't turn into the members as the panel slides away.
     const soon = setTimeout(onClosed, 300);
     return () => clearTimeout(soon);
-  }, [open, thread]);
+  }, [open, thread, narrow]);
+  useEffect(() => void ((open || !thread) && onCovered(false)), [open, thread]);
   return null;
 }
 
@@ -87,10 +101,9 @@ export const ThreadStart = ({ thread, tags }: { thread: Thread; tags: string[] }
 );
 
 /** The main header: the open channel's name (an admin's menu) and its topic; its threads, pins, Members and Share across from them. */
-export function Bar({ channel, pins, pinned, threads, unreadThread, onThread, inThread, onMembers, nameOf, onPinned, isAdmin, viewOnly, onEdit, onAgent, onDelete, onShare }: { channel: Channel; pins: string[]; pinned: () => Promise<Message[]>; threads: Thread[]; unreadThread: (t: Thread) => boolean; onThread: (id: string) => void; inThread: boolean; onMembers: () => void; nameOf: (id: string) => string; onPinned: (id: string) => void; isAdmin: boolean; viewOnly: boolean; onEdit: () => void; onAgent?: () => void; onDelete?: () => void; onShare: () => void }) {
+export function Bar({ channel, pins, pinned, threads, unreadThread, onThread, inThread, covered, onMembers, nameOf, onPinned, isAdmin, viewOnly, onEdit, onAgent, onDelete, onShare }: { channel: Channel; pins: string[]; pinned: () => Promise<Message[]>; threads: Thread[]; unreadThread: (t: Thread) => boolean; onThread: (id: string) => void; inThread: boolean; /** The open thread waits behind the panel (ThreadPanel). */ covered: boolean; onMembers: () => void; nameOf: (id: string) => string; onPinned: (id: string) => void; isAdmin: boolean; viewOnly: boolean; onEdit: () => void; onAgent?: () => void; onDelete?: () => void; onShare: () => void }) {
   useMinute();
-  const { toggle, isOpen } = usePanels();
-  const narrow = useNarrow();
+  const { toggle, isOpen, narrow } = usePanels();
   const name = (
     <>
       <span className="hash" aria-hidden>
@@ -157,7 +170,7 @@ export function Bar({ channel, pins, pinned, threads, unreadThread, onThread, in
               {(close) => <PinnedList key={pins.join()} read={pinned} nameOf={nameOf} onPick={(id) => (close(), onPinned(id))} />}
             </Pop>
           )}
-          <IconButton icon={UserGroupIcon} label="Members" shortcut="mod+i" on={isOpen("right") && !inThread} onClick={() => (inThread && isOpen("right") ? onMembers() : toggle("right"))} />
+          <IconButton swap icon={covered ? ArrowLeft01Icon : UserGroupIcon} label={covered ? `Back to the ${channel.forum ? "post" : "thread"}` : "Members"} shortcut="mod+i" on={isOpen("right") && !inThread} onClick={() => (inThread && isOpen("right") ? onMembers() : toggle("right"))} />
         </div>
         {narrow ? (
           <div className="pill">

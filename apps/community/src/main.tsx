@@ -113,6 +113,9 @@ function CommunityPage({ worker, state, send, outbox, documents, me, canEdit, co
   const ordered = [null, ...categories.map((c) => c.id)].flatMap(inCategory);
   const channel = state.channels.find((c) => c.id === picked) ?? state.channels.find((c) => c.id === state.community.welcome) ?? ordered[0];
   const thread = opened && state.threads.find((t) => t.id === opened.id && t.channel === channel?.id);
+  /** The open thread is out of sight: the window turned narrow, and its sheet doesn't come up by itself (ThreadPanel). */
+  const [covered, setCovered] = useState(false);
+  const inSight = covered ? undefined : thread;
   // Only the person's own are here (the host's read filter), before me has answered too.
   const marks = (me ? state.reads[me] : Object.values(state.reads)[0]) ?? {};
 
@@ -227,7 +230,7 @@ function CommunityPage({ worker, state, send, outbox, documents, me, canEdit, co
     marks,
     me,
     channel,
-    thread,
+    thread: inSight,
     agents,
     isAdmin,
     nameOf,
@@ -292,7 +295,7 @@ function CommunityPage({ worker, state, send, outbox, documents, me, canEdit, co
         sizes={{ right: ["296px", "240px", "420px"] }}
         headers={{
           left: <CommunityMenu name={state.community.name} isAdmin={isAdmin} canInvite={rank === "owner"} onInvite={invite} onDownload={() => busy("Preparing a copy", downloadCopy(worker, state.community.name))} canImport={rank === "owner" && state.isNew} onImport={(file) => busy("Bringing the copy in", importCopy(send, file))} onSettings={() => setEditing({ what: "community" })} onNewChannel={() => setEditing({ what: "channel", category: null })} onNewCategory={() => setEditing({ what: "category" })} />,
-          main: channel && <Bar key={channel.id} channel={channel} pins={state.pins.filter((p) => p.channel === channel.id).map((p) => p.message)} pinned={() => send.pinned(channel.id)} threads={channel.forum ? [] : threads} unreadThread={unreadThread} onThread={openThread} inThread={!!thread} onMembers={toMembers} nameOf={nameOf} onPinned={(id) => setGoTo({ id })} isAdmin={isAdmin} viewOnly={!canEdit} onEdit={() => setEditing({ what: "channel", channel, category: channel.category })} onAgent={addAgent && (() => addAgent(channel.id))} onDelete={channel.id === state.community.welcome ? undefined : () => setDeleting({ kind: "channel", channel })} onShare={invite} />,
+          main: channel && <Bar key={channel.id} channel={channel} pins={state.pins.filter((p) => p.channel === channel.id).map((p) => p.message)} pinned={() => send.pinned(channel.id)} threads={channel.forum ? [] : threads} unreadThread={unreadThread} onThread={openThread} inThread={!!thread} covered={covered} onMembers={toMembers} nameOf={nameOf} onPinned={(id) => setGoTo({ id })} isAdmin={isAdmin} viewOnly={!canEdit} onEdit={() => setEditing({ what: "channel", channel, category: channel.category })} onAgent={addAgent && (() => addAgent(channel.id))} onDelete={channel.id === state.community.welcome ? undefined : () => setDeleting({ kind: "channel", channel })} onShare={invite} />,
           right: thread && channel ? (
             <ThreadHead
               thread={thread}
@@ -348,7 +351,7 @@ function CommunityPage({ worker, state, send, outbox, documents, me, canEdit, co
           />
         ) : <MemberList members={state.members} agents={state.agents} sessions={sessions} channels={ordered} nameOf={nameOf} onEditAgent={(agent) => setEditing({ what: "agent", agent })} onRemoveAgent={(agent) => setDeleting({ kind: "agent", agent })} onShowAgent={(id) => void run(alto.agents.show(sessions.get(id)!.id))} here={state.here} me={me} rank={rank} onAdmin={(m, on) => void run(send.setAdmin(m.id, on, saw()))} onRemove={(member) => setDeleting({ kind: "member", member })} />}
       >
-        <ThreadPanel opened={opened} thread={thread?.id} panel={panel} onClosed={() => setOpened(undefined)} />
+        <ThreadPanel opened={opened} thread={thread?.id} panel={panel} onCovered={setCovered} onClosed={() => setOpened(undefined)} />
         {channel?.forum ? (
           <ForumView
             key={channel.id}

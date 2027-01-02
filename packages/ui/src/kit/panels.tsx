@@ -25,6 +25,8 @@ const DURATION = 200;
 const EASE = "cubic-bezier(0.4, 0, 0.2, 1)";
 
 interface PanelsControl {
+  /** The side panels are sheets: `isOpen` says of them whether that is up. */
+  narrow: boolean;
   isOpen: (side: Side) => boolean;
   toggle: (side: Side) => void;
   /** Closes the sheet that a side panel is on a narrow page. Does nothing on a wide one. */
@@ -188,7 +190,7 @@ export function Panels({ left, right, bottom, headers = {}, headerBorder = {}, g
     setOpen((now) => ({ ...now, [side]: !now[side] }));
   }
   const floating = usePeek(peek && !narrow && !open.left, "#panel-left, [data-peek], [data-peeks]");
-  const control: PanelsControl = { isOpen: (side) => (narrow && side !== "bottom" ? sheet === side : open[side]), toggle, closeSheet: () => setSheet(undefined), onRest: peek && !narrow ? floating.onRest : undefined };
+  const control: PanelsControl = { narrow, isOpen: (side) => (narrow && side !== "bottom" ? sheet === side : open[side]), toggle, closeSheet: () => setSheet(undefined), onRest: peek && !narrow ? floating.onRest : undefined };
 
   const onKey = useRef<(e: KeyboardEvent) => void>(undefined);
   useEffect(() => {
