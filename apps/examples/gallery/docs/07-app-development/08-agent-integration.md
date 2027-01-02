@@ -104,6 +104,8 @@ An agent on a connected host calls your tools from a command line. List the argu
 
 [`onTurnEnded`](#/liveworker-runtime/lifecycle-methods) means the agent stopped working on a turn. Even `status: "completed"` can mean it finished without sending an answer. If the review is still pending, let the person open the session to see what happened.
 
+For an event the agent should hear from the start, such as a reminder to send a missing result, set `onOpen: true` in `unstable_useMcpEvent` from `@alto-os/sdk/statewire/mcp`. Opening the file subscribes the session to the first five events marked this way.
+
 [Try the complete README review project](10-agent-results.md). It shows how to accept one answer, recover when the tab closes during a start and handle a report that arrives too soon.
 
 ## System roles

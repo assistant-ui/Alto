@@ -1,6 +1,7 @@
 import { markOf } from "alto-ui/as-seen";
 import { useEffect } from "react";
-import { tool, toolResult, useMcpEvent, useMcpServer } from "statewire/mcp";
+import { tool, toolResult, useMcpServer } from "statewire/mcp";
+import { unstable_useMcpEvent } from "@alto-os/sdk/statewire/mcp";
 import { sessionOf, type McpCommands } from "../../../shared/mcp";
 import { AGENT_RULES, happened, inOrder, LIMITS, STREAM_SIZE, type Message, type Thread } from "../../shared/community";
 import { copyOf } from "./copy";
@@ -57,18 +58,21 @@ export function useCommunityMcp({ file, state, reaches, agentOf, within, sibling
     const m = file.store.message(id);
     return !!a && !!m && !m.deleted && reaches(a, m.channel, m.thread);
   };
-  const message = useMcpEvent({
+  const message = unstable_useMcpEvent({
+    onOpen: true,
     description: "Someone wrote where you hear it, or mentioned you. Its words aren't here: read { channel, thread, upTo: id, limit: 10 } has them and what came before. Answer with send, with the same channel and thread, and replyTo: id.",
     payload: { type: "object", properties: { ...PLACE, thread: { type: "string", description: "The thread's or post's id, for one in a thread." }, id: { type: "string", description: "The message's id." } }, required: ["session", "channel", "id", "at", "mentionsYou"] },
     filter: (_, { session, id }, who) => hears(session, id, who),
   });
-  const post = useMcpEvent({
+  const post = unstable_useMcpEvent({
+    onOpen: true,
     description: "Someone made a post in a forum of yours, or one that mentions you. read { channel, thread } has it; answer with send { channel, thread, text }.",
     payload: { type: "object", properties: { ...PLACE, thread: { type: "string", description: "The post's id." } }, required: ["session", "channel", "thread", "at", "mentionsYou"] },
     // A post's first message has the post's id.
     filter: (_, { session, thread }, who) => hears(session, thread, who),
   });
-  const bound = useMcpEvent({
+  const bound = unstable_useMcpEvent({
+    onOpen: true,
     description: "You are an agent in this community now, or your channels changed: your name here, your channels, whether you hear only what mentions you or all that people write in them (hears), and the rules you keep.",
     payload: { type: "object", properties: { session: PLACE.session, name: { type: "string" }, channels: { type: "array", items: { type: "object", properties: { id: { type: "string" }, name: { type: "string" } }, required: ["id", "name"] } }, hears: { type: "string", enum: ["mentions", "all"] }, rules: { type: "string" }, at: { type: "integer" } }, required: ["session", "name", "channels", "hears", "rules", "at"] },
     filter: (_, { session }, who) => isFor(session, who),

@@ -249,7 +249,7 @@ onTurnEnded({ session, status }) {
 }
 ```
 
-The worker’s `useMcpEvent` filter checks the subscriber’s session and user. A second session with this file open won’t get the reminder. `events.attach` connects the live emitter and `eventStore: events.store` keeps events for clients resuming from a [cursor](07-mcp.md#let-an-agent-wait-for-a-change).
+`onOpen: true` subscribes the session to `report_missing` as soon as the file opens in it. The worker’s `unstable_useMcpEvent` filter checks the subscriber’s session and user. A second session with this file open won’t get the reminder. `events.attach` connects the live emitter and `eventStore: events.store` keeps events for clients resuming from a [cursor](07-mcp.md#let-an-agent-wait-for-a-change).
 
 <details class="doc-source">
 <summary>Commands, tool and reminder · review.js</summary>
@@ -262,7 +262,8 @@ import { canWrite, fileEvents, statewireFile } from "@alto-os/sdk/statewire";
 import {
   StatewireReject, useStatewireCommands, useStatewireState,
 } from "statewire/host";
-import { tool, useMcpEvent, useMcpServer } from "statewire/mcp";
+import { tool, useMcpServer } from "statewire/mcp";
+import { unstable_useMcpEvent } from "@alto-os/sdk/statewire/mcp";
 
 const ReviewHost = resource(({ kv, events }) => {
   const read = () => kv.get("review");
@@ -309,7 +310,8 @@ const ReviewHost = resource(({ kv, events }) => {
     },
   });
 
-  const missing = useMcpEvent({
+  const missing = unstable_useMcpEvent({
+    onOpen: true,
     description: "The review still needs a report. Check whether the task is done.",
     payload: {
       type: "object",

@@ -113,6 +113,8 @@ The app and file that start a session can read its conversation and, if the host
 
 Each message has `role` (`user` for the person, `app` for yours, or `assistant`), `text` and optional `tools` with a name, arguments, text output and failure flag when available. They can hold private data from the person’s other files and their host, so don’t store them in a file others can open.
 
+Opening a file subscribes the session to the first five events marked `onOpen: true` in `unstable_useMcpEvent` from `@alto-os/sdk/statewire/mcp`. The agent can subscribe to other events with `events.subscribe`.
+
 Use [LiveWorker lifecycle methods](07-liveworker-runtime.md#lifecycle-methods) to hear when a turn or session ends. [Receive a result through a tool](#/agent-results) and check which session sent it.
 
 ## Assistant drafts
