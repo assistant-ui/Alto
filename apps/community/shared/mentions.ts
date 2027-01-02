@@ -1,5 +1,6 @@
 // Who a message mentions: "@" and a member's whole name as the members show it, in any case, or @everyone, outside code.
 // The host reads them from the words, so a person who types a name, one who picks it and an agent mention alike.
+import { keptForm, nameKey } from "../../../packages/protocol/src/file-names";
 import type { Mention } from "./community";
 
 /** Who a mention of everyone names. */
@@ -22,20 +23,21 @@ const STARTS = new RegExp(`${MENTION_START}@`, "gu");
 export const NAME_END = "(?!(?!님|さん|\\p{Variation_Selector})[\\p{L}\\p{M}\\p{N}_])";
 const ENDS = new RegExp(NAME_END, "uy");
 
-/** `name` as it is compared with another: in any case, and é, one character or two, in one spelling. */
-export const nameKey = (name: string) => name.normalize("NFC").toLowerCase();
-
 /** `names`: who may be mentioned here, EVERYONE among them where the writer may. Two people with one name are both mentioned. */
 export function mentionsIn(text: string, names: { id: string; name: string }[]): Mention[] {
-  const words = text.normalize("NFC").replace(/```[\s\S]*?(?:```|$)|`[^`\n]*`/g, (code) => " ".repeat(code.length));
-  const keys = names.map(({ id, name }) => ({ id, key: nameKey(name), length: name.normalize("NFC").length }));
-  const longest = [...keys].sort((a, b) => b.length - a.length);
+  const words = keptForm(text).replace(/```[\s\S]*?(?:```|$)|`[^`\n]*`/g, (code) => " ".repeat(code.length));
+  // A capital can be a character more than its small letter (J̌ and ǰ), so a name is as long as it is written in any case.
+  const keys = names.map(({ id, name }) => ({ id, key: nameKey(name), lengths: new Set([name, name.toUpperCase(), name.toLowerCase()].map((n) => keptForm(n).length)) }));
+  const longest = [...keys].sort((a, b) => b.key.length - a.key.length);
   const found = new Map<string, Mention>();
   for (const { index } of words.matchAll(STARTS)) {
-    const reads = ({ key, length }: (typeof keys)[number]) => {
-      const as = words.slice(index + 1, index + 1 + length);
-      ENDS.lastIndex = index + 1 + length;
-      return nameKey(as) === key && ENDS.test(words) ? as : undefined;
+    const reads = ({ key, lengths }: (typeof keys)[number]) => {
+      for (const length of lengths) {
+        const as = words.slice(index + 1, index + 1 + length);
+        ENDS.lastIndex = index + 1 + length;
+        if (nameKey(as) === key && ENDS.test(words)) return as;
+      }
+      return undefined;
     };
     const as = longest.map(reads).find(Boolean);
     if (as) for (const n of keys) if (n.key === nameKey(as)) found.set(n.id, { id: n.id, as });

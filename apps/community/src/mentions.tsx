@@ -5,9 +5,10 @@ import { commitFirst, composing, escapes } from "alto-ui/keys";
 import { Avatar, Icon } from "alto-ui/kit";
 import { UserGroupIcon } from "@hugeicons/core-free-icons";
 import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type RefObject } from "react";
+import { keptForm, nameKey } from "../../../packages/protocol/src/file-names";
 import type { Mention } from "../shared/community";
 import { AgentFace } from "./agents";
-import { EVERYONE, MENTION_START, NAME_END, nameKey } from "../shared/mentions";
+import { EVERYONE, MENTION_START, NAME_END } from "../shared/mentions";
 
 /** Someone a message can mention: a person, or an agent. */
 export type Mentionable = { id: string; name: string; image?: string; agent?: boolean };
@@ -91,7 +92,7 @@ type Node = { type: string; tagName?: string; value?: string; properties?: Recor
 
 /** Where each mentioned name stands in `text`, from its "@" to its end, however its accents are typed (shared/mentions.ts). */
 function marksIn(text: string, any: RegExp): [number, number][] {
-  const whole = text.normalize("NFC");
+  const whole = keptForm(text);
   const found = [...whole.matchAll(any)].map((m): [number, number] => [m.index, m.index + m[0].length]);
   if (whole === text || !found.length) return found;
   // Found in the one spelling, drawn as written: how far each of its characters reaches there.
@@ -99,7 +100,7 @@ function marksIn(text: string, any: RegExp): [number, number][] {
   let to = 0;
   for (const { segment } of new Intl.Segmenter().segment(text)) {
     const from = at.length - 1;
-    const long = segment.normalize("NFC").length;
+    const long = keptForm(segment).length;
     to += segment.length;
     for (let i = 1; i <= long; i++) at[from + i] = to;
   }
@@ -108,7 +109,7 @@ function marksIn(text: string, any: RegExp): [number, number][] {
 
 /** Markdown's step (rehype) that puts each mentioned name of a message in a span of its own, outside code. */
 export function markMentions(mentions: Mention[]) {
-  const names = [...new Set(mentions.map((m) => `@${m.as.normalize("NFC")}`))].sort((a, b) => b.length - a.length);
+  const names = [...new Set(mentions.map((m) => `@${keptForm(m.as)}`))].sort((a, b) => b.length - a.length);
   const any = new RegExp(`${MENTION_START}(?:${names.map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})${NAME_END}`, "gu");
   const walk = (node: Node) => {
     if (node.tagName === "code") return;

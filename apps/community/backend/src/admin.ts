@@ -1,7 +1,8 @@
 import type { StatewireHost } from "statewire/host";
+import { nameKey } from "../../../../packages/protocol/src/file-names";
 import { AGENT_ID, AGENT_RULES, agentName, LIMITS, type Agent, type Saw } from "../../shared/community";
 import { PARTS_CHARS, type CopyPart } from "../../shared/copy-format";
-import { EVERYONE_NAME, nameKey } from "../../shared/mentions";
+import { EVERYONE_NAME } from "../../shared/mentions";
 import { BadCopy, Import } from "./copy";
 import type { Commands, CommunityDeps } from "./host";
 import { checkId, reject, text } from "./validate";
