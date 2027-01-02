@@ -80,6 +80,9 @@ function Markdown() {
   const main = useRef<HTMLElement>(null);
   const read = v.started && !editing ? v.worker?.id : undefined;
   useLayoutEffect(() => (read ? keepScroll(read, main.current!) : undefined), [read]);
+  // The text box loses its place to a print too.
+  const typing = v.started && editing;
+  useLayoutEffect(() => (typing ? keepScroll(undefined, main.current!.querySelector("textarea")!) : undefined), [typing]);
   return (
     <div className="flex h-dvh flex-col">
       <MoveNotes moved={moved} />

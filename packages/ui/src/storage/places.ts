@@ -127,10 +127,11 @@ export function keepPlaces({ key, page, scroller }: Where): Places {
 /**
  * How far `box` is scrolled, down and across, for a page with one address: an update of its app or a reload draws it anew, and it goes
  * there again, as it does after a print. Called once what `box` holds is drawn; `key` names the file. What comes later (a picture, a preview)
- * may make it long enough only then: till that, or until the person moves it, it goes on. Kept for the tab. Answers how to stop.
+ * may make it long enough only then: till that, or until the person moves it, it goes on. Kept for the tab, but with no `key` (a text box,
+ * which opens at its top each time): then only a print is gone back from. Answers how to stop.
  */
-export function keepScroll(key: string, box: Element = document.scrollingElement!): () => void {
-  const name = `scroll:${key}`;
+export function keepScroll(key: string | undefined, box: Element = document.scrollingElement!): () => void {
+  const name = key === undefined ? undefined : `scroll:${key}`;
   const target = box === document.scrollingElement ? window : box;
   /** From the left and the top, until it is there. */
   let to: [number, number] | undefined;
@@ -144,7 +145,7 @@ export function keepScroll(key: string, box: Element = document.scrollingElement
   let late: ReturnType<typeof setTimeout> | undefined;
   let soon: ReturnType<typeof setTimeout> | undefined;
   try {
-    const kept: unknown = JSON.parse(sessionStorage.getItem(name) ?? "null");
+    const kept: unknown = JSON.parse((name && sessionStorage.getItem(name)) || "null");
     // A build before this one kept a number, the top alone.
     to = Array.isArray(kept) ? (kept as [number, number]) : typeof kept === "number" ? [0, kept] : undefined;
   } catch {
@@ -154,7 +155,7 @@ export function keepScroll(key: string, box: Element = document.scrollingElement
     clearTimeout(soon);
     soon = undefined;
     try {
-      sessionStorage.setItem(name, JSON.stringify(at));
+      if (name) sessionStorage.setItem(name, JSON.stringify(at));
     } catch {
       // As above.
     }
