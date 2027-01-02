@@ -319,8 +319,8 @@ with them too. A block left with no words gives its id to the first block that t
 holds no words and no block puts nothing in, and what is selected stays. A picture in rich text
 goes in, as a block, where its bytes are in the text itself (a `data:` address in base64 of a PNG, JPEG, GIF or WebP).
 Pages takes no other picture into its files, and says how many were left out.
-Words in `<del>`, `<s>` or `<strike>` are struck. A bulleted list whose items all start with a checkbox
-is to-dos, with their ticks. A numbered one stays numbered, without them.
+Words in `<del>`, `<s>` or `<strike>` are struck. An item of a bulleted list that starts with a checkbox
+is a to-do, with its tick, and the items beside it stay bullets. A numbered list stays numbered, without them.
 Word and Outlook copy a list's row as a paragraph with its dot or number in it, and Pages makes it a row of a list.
 A `<br>` right before a block only ends its line. By itself between two blocks it is an empty line. The one Chrome adds
 to a copy of a whole paragraph is left out.
