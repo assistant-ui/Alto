@@ -7,6 +7,9 @@ export const shortDay = (at: number, now?: number) => new Date(at).toLocaleDateS
 /** "Nov 26, 10:40 AM", with the year when it falls outside this one. */
 export const shortDayTime = (at: number) => new Date(at).toLocaleString(undefined, { month: "short", day: "numeric", ...otherYear(at), hour: "numeric", minute: "2-digit" });
 
+/** "10:40 AM" for a time today, "Nov 26, 10:40 AM" for any other. */
+export const timeOrDay = (at: number) => (dayOf(at) === "Today" ? new Date(at).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" }) : shortDayTime(at));
+
 /** The local day of a timestamp, with the year when it falls outside this one. */
 export function dayOf(at: number, now = Date.now()): string {
   const date = new Date(at);

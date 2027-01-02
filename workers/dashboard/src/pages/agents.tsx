@@ -9,7 +9,7 @@ import { stillHere } from "../shell/tabs/navigation/still-here";
 import { ALTO_INSTALL } from "../../../../packages/cli/src/connect.ts";
 import { Suspense, lazy, useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
-import { shortDayTime } from "alto-ui/by-day";
+import { shortDayTime, timeOrDay } from "alto-ui/by-day";
 import { Checkbox } from "alto-ui/kit";
 import { firstLetter } from "alto-ui/first-letter";
 import { commitFirst, composing } from "alto-ui/keys";
@@ -156,15 +156,13 @@ const AgentTranscript = lazy(() => import("../agents/sessions/agent-transcript")
 
 /** What the Agents page calls a session's agent state on a host. */
 const AGENT_STATE: Record<HostSessionView["state"], string> = { starting: "Starting", working: "Working", idle: "Idle", stopped: "Stopped", ended: "Ended", error: "Couldn't start" };
-/** "3:40 PM", with its day when that isn't today. */
-const timeOf = (at: number) => (new Date(at).toDateString() === new Date().toDateString() ? new Date(at).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" }) : shortDayTime(at));
 /** A session's agent's state, as its host says it: a start nobody there has said yes to yet says so, and so does one at its usage limit. */
 const stateOn = (h: AgentbaseHostView, s: HostSessionView) => {
   const problem = agentProblem(h.name, s);
   if (problem) return problem;
   if (s.waits === true && h.online)
     return h.hello?.asks === "terminal" ? `Waiting for your yes, ${h.hello.approvers?.length ? "in Alto on your Mac or " : ""}in a terminal on ${h.name}` : `Waiting for your yes in ${appOn(h.hello)} on ${h.name}`;
-  if (s.waitsUntil && s.waitsUntil > Date.now() && s.state !== "error" && s.state !== "ended") return `Usage limit reached, waits until ${timeOf(s.waitsUntil)}`;
+  if (s.waitsUntil && s.waitsUntil > Date.now() && s.state !== "error" && s.state !== "ended") return `Usage limit reached, waits until ${timeOrDay(s.waitsUntil)}`;
   return AGENT_STATE[s.state];
 };
 /** A host session's page: its agent's transcript (with the composer), or what is open in its session. */

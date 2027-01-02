@@ -1,5 +1,6 @@
 import { LinkSquare02Icon, MoreHorizontalIcon, PencilEdit02Icon, UserBlock01Icon, UserRemove01Icon, UserStar01Icon } from "@hugeicons/core-free-icons";
 import type { AgentSession } from "@alto-os/sdk";
+import { timeOrDay } from "alto-ui/by-day";
 import { Avatar, IconButton, Item, Menu } from "alto-ui/kit";
 import { memo, useRef, type RefObject } from "react";
 import type { Agent, Channel, Member, Rank } from "../shared/community";
@@ -9,10 +10,21 @@ export const rankOf = (m?: Member): Rank => (m?.role === "owner" ? "owner" : m?.
 
 export const RANK_WORDS: Record<Rank, string> = { owner: "Owner", admin: "Admin", member: "Member", guest: "Guest" };
 
-/** Why one of your agents doesn't answer now, in the words of Alto's own pages. */
-const troubleOf = ({ state, why, host }: AgentSession): string | undefined => {
-  if (why === "asks") return `Waits for you on ${host}`;
-  if (why === "stopped") return `Stopped on ${host}`;
+/** What holds one of your agents, in the words of Alto's own pages. */
+function heldBy(why: NonNullable<AgentSession["why"]>, { host, until }: AgentSession): string {
+  switch (why) {
+    case "asks":
+      return `Waits for you on ${host}`;
+    case "limit":
+      return `Usage limit reached${until ? `, waits until ${timeOrDay(Date.parse(until))}` : ""}`;
+    case "stopped":
+      return `Stopped on ${host}`;
+  }
+}
+/** Why it doesn't answer now. */
+const troubleOf = (session: AgentSession): string | undefined => {
+  const { state, why, host } = session;
+  if (why) return heldBy(why, session);
   if (state === "error") return `Had a problem on ${host}`;
   if (state === "offline") return "Its host is offline";
 };
