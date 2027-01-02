@@ -83,6 +83,7 @@ export function checkCatalog(publicDir: string) {
   const folders = didFolders(publicDir);
   for (const name of folders) if (!OWN_APPS.includes(name)) wrong.push(`${name} isn't in workers/dashboard/own-apps.json: add it.`);
   for (const name of OWN_APPS) if (!folders.includes(name)) wrong.push(`workers/dashboard/own-apps.json names ${name}, which has no public/apps/${name}/did.json.`);
+  for (const name of folders) if (![join(publicDir, "apps", name), join(APPS, name, "public")].some((dir) => existsSync(join(dir, "icon.svg")))) wrong.push(`${name} has a DID document and no icon.svg, in public/apps/${name} or apps/${name}/public.`);
   // A guide named for an app (stickies, sheets-budget) is read by everybody, so its app is one everybody can add.
   const hidden = new Set(unpublished(catalog).map((a) => a.dir));
   for (const file of readdirSync(join(APPS, "examples/gallery/docs"), { recursive: true }) as string[]) {

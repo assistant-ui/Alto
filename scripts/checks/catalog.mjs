@@ -17,6 +17,7 @@ const CATALOG = "scripts/apps/app-catalog.ts";
 const READS = [
   `${PUBLIC}/apps`,
   ":(glob)apps/*/manifest.json",
+  ":(glob)apps/*/public/icon.svg",
   ":(glob)apps/examples/gallery/docs/**/*.md",
   ":(glob)workers/dashboard/*.ts",
   ":(glob)workers/dashboard/*.json",
