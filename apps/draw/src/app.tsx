@@ -7,7 +7,7 @@ import { alto, CloudError, type LiveWorker } from "@alto-os/sdk";
 import { cloudTransport } from "@alto-os/sdk/statewire";
 import { useAppName } from "alto-ui/app-name";
 import { errorText } from "alto-ui/error-text";
-import { Bar, Confirm, Icon, IconButton, Pop, Tip, Toasts, Waiting, useNarrow, type Toast } from "alto-ui/kit";
+import { Bar, Confirm, Icon, IconButton, MODAL, Pop, Tip, Toasts, Waiting, useNarrow, type Toast } from "alto-ui/kit";
 import { radioKeys, shortcutKey } from "alto-ui/keys";
 import { useCanWrite } from "alto-ui/live";
 import { forgetMove, useMoveIn, useMoveSend } from "alto-ui/move-in";
@@ -368,7 +368,7 @@ function Board({ board, kept }: { board: LiveWorker; kept?: Picked["kept"] }) {
   const undoOwn = () => void commands.undo(seen()).catch((e: unknown) => flash(errorText(e)));
   // ⌘Z is the Undo button's. Not under a question, and not a held key's repeats: there is no Redo.
   const onKey = useEffectEvent((e: KeyboardEvent) => {
-    if (!(e.metaKey || e.ctrlKey) || e.shiftKey || e.altKey || shortcutKey(e) !== "z" || (e.target as Element).closest('[role="alertdialog"]')) return;
+    if (!(e.metaKey || e.ctrlKey) || e.shiftKey || e.altKey || shortcutKey(e) !== "z" || document.querySelector(MODAL)) return;
     e.preventDefault();
     if (!e.repeat && writer && state && !drawing.current) undoOwn();
   });
