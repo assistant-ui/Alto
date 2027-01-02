@@ -1,26 +1,30 @@
-// Where a bare address (https://…, www.…) ends. GitHub reads one to the next space, but Japanese and Chinese write none after
-// it, and Korean writes its particle right after a bracket. Arabic and Urdu marks, closing quotes and ellipses can occur
-// inside a path, so only a trailing run of them ends an address.
+// Wide punctuation ends an address even without a space after it. Any other can be inside one, as in it’s, a…b or القدس،_فلسطين.
+const WIDE = "、。，．：；！？（）［］｛｝「」『』【】〈〉《》〔〕";
+const TRAILING = /[\p{Terminal_Punctuation}…]/u;
+const PAIRS = ["()", "[]", "{}", "“”", "‘’", "«»"];
+const CJK = /^[\p{Script=Hangul}\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u;
 
-const MARKS = /[、。，．：；！？（）［］｛｝「」『』【】〈〉《》〔〕]|[()](?=([\p{Script=Hangul}\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}])?)/gu;
-const TRAILING = new Set("،؛؟۔»”…");
-
-/** Up to where `address` may go on: a wide mark, or a `)` it doesn't open that one of their letters follows. */
-function firstEnd(address: string): number {
-  let open = 0;
-  for (const { 0: mark, 1: letter, index } of address.matchAll(MARKS)) {
-    if (mark === "(") open++;
-    else if (mark !== ")") return index;
-    else if (open) open--;
-    else if (letter) return index;
-  }
-  return address.length;
-}
-
-/** How much of `address`, read to the next space, is one: up to its first end, without the marks and quotes right before it. */
+/**
+ * How much of `address`, read to the next space, is one: up to its last character that isn't punctuation, or the closing
+ * mark of a pair in it. A closing mark it didn't open, or a " or ' (not in ?q="한국"), ends it right before a Chinese, Japanese or Korean letter.
+ */
 export function addressEnd(address: string): number {
-  let end = firstEnd(address);
-  while (end && TRAILING.has(address[end - 1]!)) end--;
+  const open = new Map<string, number>();
+  let end = 0;
+  for (let i = 0; i < address.length; i++) {
+    const mark = address[i]!;
+    if (WIDE.includes(mark)) break;
+    const pair = PAIRS.find((pair) => pair.includes(mark));
+    const depth = (pair && open.get(pair)) ?? 0;
+    // „…“ and »…« close with what opens elsewhere, so an opening mark counts only once something follows it.
+    if (pair && mark === pair[0]) open.set(pair, depth + 1);
+    else if (depth) {
+      open.set(pair!, depth - 1);
+      end = i + 1;
+    } else if (pair || mark === '"' || mark === "'") {
+      if (CJK.test(address.slice(i + 1, i + 3)) && (pair || address[i - 1] !== "=")) break;
+    } else if (!TRAILING.test(mark)) end = i + 1;
+  }
   return end;
 }
 

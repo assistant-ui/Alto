@@ -17,7 +17,7 @@ export function inline(text: string): ReactNode[] {
     const k = m.index;
     const end = m.groups!.url ? addressEnd(m[0]) : m[0].length;
     if (end < m[0].length) {
-      // Read the shorter address again in case it now ends in ASCII punctuation.
+      // Read it again: what is left may be no address, as of https://…
       const prefix = m[0].slice(0, end);
       pattern.lastIndex = 0;
       m = pattern.exec(prefix);

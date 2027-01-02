@@ -12,7 +12,7 @@ export const INLINE = new RegExp(
     String.raw`${OPENS}\*(?![\s*])(?<em>(?:[^*\n]|(?<!\*)\*\*(?!\*\*))+)(?<!\s)\*(?!\*)`,
     String.raw`\b_(?<slanted>[^_\s][^_\n]*)_\b`,
     String.raw`\[(?<label>[^[\]\n]+)\]\((?<href>https?:\/\/(?:[^()\s]|\([^()\s]*\))+)\)`,
-    String.raw`(?<url>https?:\/\/[^\s)<>]+[^\s)<>.,;:!?'"])`,
+    String.raw`(?<url>https?:\/\/(?:[^()\s<>]|\([^()\s<>]*\))+)`,
   ].join("|"),
   "gu",
 );
