@@ -186,6 +186,7 @@ with an option if it needs one, never a copy of what it does. A fix to a write t
 is, not in the path that showed it: grep the write's callers first, and name them in your report. When what the page
 shows follows the DOM (a line hidden once another element is in), write it in CSS (`:has()`) before a MutationObserver. When moving or deleting code, rg its file's name for comments
 that point there, and fix each.
+When you move a part into its own component, move any state that only that part uses along with it.
 
 ## 4. Look at it
 
