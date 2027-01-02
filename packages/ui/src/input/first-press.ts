@@ -16,8 +16,9 @@ if (typeof document !== "undefined") {
       const again = e.detail > 1 || (last && e.timeStamp - last.timeStamp < AGAIN_MS && Math.hypot(e.clientX - last.clientX, e.clientY - last.clientY) < AGAIN_PX);
       last = e;
       if (!again) first = (e.target as Element).closest("button, a, [role=button], [role^=menuitem], [role=option]");
+      // `data-leaving`: gone already, and still drawn while it fades, as a closed toast is.
       // `data-many`: made to be pressed fast, one after the other, as the tabs' Close is.
-      else if (first && !first.isConnected && !first.matches("[data-many]")) {
+      else if (first && (!first.isConnected || first.closest("[data-leaving]")) && !first.matches("[data-many]")) {
         e.preventDefault();
         e.stopImmediatePropagation();
       }
