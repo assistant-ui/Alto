@@ -5,7 +5,7 @@ import remarkParse from "remark-parse";
 import remarkRehype from "remark-rehype";
 import { unified } from "unified";
 import { bareAddresses } from "./bare-address";
-import { addressed, bounded } from "./markdown-limits";
+import { addressed, bounded, defined } from "./markdown-limits";
 
-const reader = unified().use(remarkParse).use(remarkGfm, { singleTilde: false }).use(remarkCjkFriendly).use(bareAddresses).use(addressed).use(remarkRehype, { allowDangerousHtml: true }).use(bounded);
-export const readMarkdown = (text: string) => reader.runSync(reader.parse(text));
+const reader = unified().use(remarkParse).use(remarkGfm, { singleTilde: false }).use(remarkCjkFriendly).use(bareAddresses).use(addressed).use(defined).use(remarkRehype, { allowDangerousHtml: true }).use(bounded);
+export const readMarkdown = (text: string) => reader.runSync(reader.parse(text), text);
