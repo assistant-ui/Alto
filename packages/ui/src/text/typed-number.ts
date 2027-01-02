@@ -6,21 +6,21 @@ const GROUPED = /^[^\d.,]*[1-9]\d{0,2}(,\d{3})+(\.\d*)?,?(?![\d.,])/;
  */
 export const typedNumber = (text: string): string => text.replaceAll(",", GROUPED.test(text) ? "" : ".");
 
+const narrow = (text: string) => text.replace(/[！-～]/g, (wide) => wide.normalize("NFKC")).replace(/[。｡]/g, ".");
+
 /**
  * The number in a field, without the units around it. The wide forms of a Japanese or Chinese keyboard read as the narrow
- * ones. Operators and digits of any script stay, so Number rejects /2, 100+ or half a number. ー, that keyboard's minus,
- * stays in front, so it is never read as a plus.
+ * ones. Operators and digits of any script stay, so Number rejects /2, 100+ or half a number. A leading ー or 、
+ * stays too, so an ambiguous sign or separator never disappears.
  */
-export const fieldNumber = (text: string): number => {
-  const narrow = text.replace(/[！-～]/g, (wide) => wide.normalize("NFKC"));
-  return Number(typedNumber(narrow).replace(/^[^\p{Nd}.+*/×÷−–－ー-]+|[^\p{Nd}.+*/×÷−–－-]+$/gu, "") || NaN);
-};
+export const fieldNumber = (text: string): number =>
+  Number(typedNumber(narrow(text)).replace(/^[^\p{Nd}.+*/×÷−–－ー、-]+|[^\p{Nd}.+*/×÷−–－-]+$/gu, "") || NaN);
 
 /** Dollars and cents, as 1,200 or 1200, and 1.5 or 1,5. */
 const AMOUNT = /^\$?\s*(\d*(,\d{0,2})?|(\d*|[1-9]\d{0,2}(,\d{3})+)(\.\d{0,2}0*)?)$/;
 
-/** Dollars as a person types them, also in the wide digits of a Japanese keyboard. Anything else is NaN, and never another amount than the one that shows. */
+/** Dollars as a person types them, also in the wide characters of a Japanese or Chinese keyboard. Anything else is NaN, and never another amount than the one that shows. */
 export function typedDollars(typed: string): number {
-  const text = typed.trim().replace(/[０-９．，]/g, (wide) => wide.normalize("NFKC"));
+  const text = narrow(typed.trim());
   return AMOUNT.test(text) ? Number(typedNumber(text).replace(/[$\s]/g, "")) : NaN;
 }
