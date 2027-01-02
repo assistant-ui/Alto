@@ -45,10 +45,6 @@ by the intended distance. A layer stores its exact `place` when reversing a fit 
 When two people type, a measured box can change as their words merge. A new layer keeps any existing layer with its id. Text edits merge with newer words.
 The page offers the unsaved words to copy if the combined text is too long.
 
-An agent can send the revision from `read` with a whole node or a `set`. Only fields changed from that read
-are written. A competing edit to the same field refuses the batch. The file remembers the marks behind its last
-4,096 distinct layer revisions for up to a day. Read again if a revision expired or the merge returned none.
-
 The agent’s `apply` sizes each text once per batch, at the last `set` that changes its `content` or `fontSize`. Giving a `width` or
 `height` in that same `set` turns off automatic sizing. An earlier `set` of `width`, `height` or `x` determines the
 starting box. A later `set` overrides only the properties it names. For example, setting `width` after adding two lines
