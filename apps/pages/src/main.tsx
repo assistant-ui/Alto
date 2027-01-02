@@ -1455,6 +1455,9 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
   const [commands, setCommands] = useState(false);
   /** The question before the page's blocks go. */
   const [clearing, setClearing] = useState(false);
+  /** A dialog that cleared or filled the page closes into its words, where ⌘Z takes that back. Not on a touch screen, where it would bring up the keyboard. */
+  const toWords = useRef(false);
+  const intoWords = () => (toWords.current && !coarse.matches ? root.current : null);
   /** The templates' dialog: for this page (it is filled while it is empty), or for a new one whatever is on this one. */
   const [templates, setTemplates] = useState<false | "here" | "new">(false);
   /** The day in the words whose calendar is open. */
@@ -1956,6 +1959,7 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
    */
   function start(t: Template, anew = templates === "new") {
     setTemplates(false);
+    toWords.current = !anew && blank && canEdit;
     if (anew || !blank || !canEdit) return onMake(fromTemplate(t));
     editor?.fill(templateBlocks(t), { ...(!state.title && { title: t.name }), ...(!state.icon && { icon: t.icon }), ...(t.skill !== undefined && { skill: t.skill }) });
   }
@@ -2642,12 +2646,12 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
           </section>
         </Panel>
       )}
-      {settings && <Settings size={sideSize} page={state} facts={factsOf(state, blocks, author)} canEdit={canEdit} prefs={prefs} onEdit={(edit) => void send(edit)} onPrefs={setPrefs} onClear={blank ? undefined : () => setClearing(true)} onDelete={onDelete} onClose={() => setSide(undefined)} />}
+      {settings && <Settings size={sideSize} page={state} facts={factsOf(state, blocks, author)} canEdit={canEdit} prefs={prefs} onEdit={(edit) => void send(edit)} onPrefs={setPrefs} onClear={blank ? undefined : () => ((toWords.current = false), setClearing(true))} onDelete={onDelete} onClose={() => setSide(undefined)} />}
       {/* The file Import reads, picked in the browser's own dialog. */}
       <input ref={chooser} type="file" accept=".md,.markdown,.txt,text/markdown,text/plain" hidden onChange={(e) => (void bring(e.target.files?.[0]).catch(problem), (e.target.value = ""))} />
       {/* And the ones the "/" menu puts on the page. */}
       <input ref={filePicker} type="file" multiple hidden onChange={(e) => (void put([...(e.target.files ?? [])], putAt.current), (e.target.value = ""))} />
-      <Dialog open={!!templates} onOpenChange={(open) => !open && setTemplates(false)} title="Templates" about={templates === "here" && blank && canEdit ? "Pick one to start this page with." : "Pick one to start a new page with."} width={960}>
+      <Dialog open={!!templates} onOpenChange={(open) => !open && ((toWords.current = false), setTemplates(false))} refocus={intoWords} title="Templates" about={templates === "here" && blank && canEdit ? "Pick one to start this page with." : "Pick one to start a new page with."} width={960}>
         <div className="templates">
           {TEMPLATES.map((t) => (
             <button key={t.name} type="button" className="template" onClick={() => start(t)}>
@@ -2704,7 +2708,7 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
           {!linkPages.length && <p className="link-none">You have no other pages yet.</p>}
         </div>
       </Dialog>
-      <Confirm open={clearing} onOpenChange={setClearing} title="Clear this page?" action="Clear" about={blocks} onAction={(there) => editor?.remove(there.map((b) => b.id))}>
+      <Confirm open={clearing} onOpenChange={setClearing} title="Clear this page?" action="Clear" about={blocks} refocus={intoWords} onAction={(there) => ((toWords.current = true), editor?.remove(there.map((b) => b.id)))}>
         Everything written on it goes, for everyone on it. Its title, icon and cover stay, and Undo brings the writing back.
       </Confirm>
       <Dialog open={commands} onOpenChange={setCommands} title="Commands" about="What the keyboard does on a page. What is in the box is typed: at a line's start and then a space, or around the words." width={440}>
