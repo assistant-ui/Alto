@@ -56,10 +56,20 @@ export function editOf(was: string, now: string): Edit {
 }
 
 const nameOf = (node: Node) => (node instanceof HTMLElement ? node.dataset.tag : undefined);
-/** The text of what is in `node`. A browser ends a field that is empty, or whose last line is, with a break that isn't text. */
-function textIn(node: Node, whole: boolean): string {
-  return [...node.childNodes].map((n) => (n.nodeName === "BR" ? (whole && n === node.lastChild ? "" : "\n") : (nameOf(n) ?? (n.nodeType === Node.TEXT_NODE ? n.nodeValue! : textIn(n, false))))).join("");
+/**
+ * What is in `node`, in turn: each text, tag and break, with the text it is. Lines that come as if they were typed (from a
+ * phone's keyboard, dictation or an extension) a browser puts in a `div` each: there is a break before one and after it.
+ */
+function partsIn(node: Node, parts: [ChildNode, string][] = []): [ChildNode, string][] {
+  for (const n of node.childNodes) {
+    if ((n.nodeName === "DIV" || n.previousSibling?.nodeName === "DIV") && parts.length && !parts.at(-1)![1].endsWith("\n")) parts.push([n, "\n"]);
+    const text = n.nodeName === "BR" ? "\n" : (nameOf(n) ?? n.nodeValue);
+    if (text === null) partsIn(n, parts);
+    else if (text) parts.push([n, text]);
+  }
+  return parts;
 }
+const textIn = (node: Node) => partsIn(node).map(([, text]) => text).join("");
 
 /**
  * `value`: its text; `tags`: what is a tag in it, each where it says (`at`). It is as tall as its text, up to what CSS allows. `label`
@@ -78,21 +88,21 @@ export function TagField({ box, label, placeholder, value, tags, onChange, onSel
       const before = document.createRange();
       before.setStart(el, 0);
       before.setEnd(range[`${end}Container`], range[`${end}Offset`]);
-      return textIn(before.cloneContents(), false).length;
+      return textIn(before.cloneContents()).length;
     };
     /** Where a place in the text is in the field: after a tag, for one within it. */
     const place = (to: number): [Node, number] => {
       let left = to;
-      for (const [i, n] of el.childNodes.entries()) {
-        const long = (nameOf(n) ?? n.nodeValue ?? "").length;
-        if (n.nodeType === Node.TEXT_NODE && left <= long) return [n, left];
-        if (left <= 0) return [el, i];
-        left -= n.nodeName === "BR" ? 1 : long;
+      for (const [n, text] of partsIn(el)) {
+        if (n.nodeValue === text && left <= text.length) return [n, left];
+        if (!left) return [n.parentNode!, [...n.parentNode!.childNodes].indexOf(n)];
+        left = Math.max(0, left - text.length);
       }
       return [el, el.childNodes.length];
     };
     Object.defineProperties(el, {
-      value: { configurable: true, get: () => textIn(el, true) },
+      // A line that is empty at the end is drawn by one more break, which isn't text.
+      value: { configurable: true, get: () => textIn(el).replace(/\n$/, "") },
       selectionStart: { configurable: true, get: () => caret("start") },
       selectionEnd: { configurable: true, get: () => caret("end") },
       placed: {
@@ -104,7 +114,7 @@ export function TagField({ box, label, placeholder, value, tags, onChange, onSel
               const before = document.createRange();
               before.setStart(el, 0);
               before.setEndBefore(n);
-              return textIn(before.cloneContents(), false).length;
+              return textIn(before.cloneContents()).length;
             }),
           })),
       },
@@ -116,7 +126,7 @@ export function TagField({ box, label, placeholder, value, tags, onChange, onSel
   useLayoutEffect(() => {
     const el = field.current!;
     if (el.value === value) return;
-    const parts = byTags(value, tags.map(({ name, at }, i) => ({ name, at, i })));
+    const parts = byTags(value.replace(/\n$/, "\n\n"), tags.map(({ name, at }, i) => ({ name, at, i })));
     el.replaceChildren(...parts.map((part) => (typeof part === "string" ? document.createTextNode(part) : drawn.current!.children[part.i]!.cloneNode(true))));
     if (document.activeElement === el) el.setSelectionRange(value.length, value.length);
   });
