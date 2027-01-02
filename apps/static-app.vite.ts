@@ -46,7 +46,7 @@ const withoutPage = (apply?: "serve"): Plugin => ({
  * page waits as long as 200 kbit/s take for it, 8 minutes at most: about 12 MB. A host that doesn't say it (altod before
  * 0.0.12) gets 30 s, so an app joins only once its largest file arrives in time.
  */
-const SOCKETS_ONLY = ["artifacts", "bakeoff", "blueprints", "harvest", "markdown", "preview", "shortcuts", "slides", "stickies", "tictactoe"];
+const SOCKETS_ONLY = ["artifacts", "bakeoff", "blueprints", "docs", "frame", "harvest", "markdown", "pages", "preview", "shortcuts", "slides", "stickies", "tictactoe"];
 
 /**
  * These do so only for files in the Alto cloud. On a host of somebody's own, many pages with a large file each can still
