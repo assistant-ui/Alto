@@ -161,6 +161,7 @@ export { textUpTo } from "../protocol/src/text-up-to";
 export { AGENT_CALL_MS, MAX_ANSWER } from "../../workers/cloud/integrations/connections/connections";
 
 // Kit 101: a page's live connection to a file that answers plain HTTP, and a refused one that says why.
+// Kit 107: it says how large a big state is before sending it, so that a page on a slow line waits for it.
 export { bridgeSocket, isStatewireDial, type Counted, type PageSocket } from "../protocol/src/socket-bridge";
 export { hearsWhy, refusalOf } from "../protocol/src/socket-refusal";
 
@@ -171,7 +172,7 @@ export const APP_SANDBOXES = ["https://{key}.apps.auiusercontent.com"] as const;
  * Bumped when the kit's API or wire changes; a host may check it. "Kit N:" in a comment is the version whose code brought
  * what it describes (git log -S on that code), not the one that first wrote it down.
  */
-export const KIT_VERSION = 106;
+export const KIT_VERSION = 107;
 
 /**
  * The cloud's deploy checks, plus one of a host's own: it refuses an app whose backend may reach any public host

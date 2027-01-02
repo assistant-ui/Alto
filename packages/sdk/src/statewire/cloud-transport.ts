@@ -4,6 +4,7 @@ import { type Statewire } from "statewire";
 import { StatewireHttp } from "statewire/http";
 import { type LiveWorker } from "../page/live-workers.ts";
 import { fromShell } from "../page/shell-ask.ts";
+import { firstState } from "./first-state.ts";
 import { reportError } from "../page/report-error.ts";
 import { DRAFT_ANSWER, DRAFT_DISPLACED } from "../../../protocol/src/guest-calls.ts";
 import { DISPLACED, statewireFetch } from "./statewire-socket.ts";
@@ -35,8 +36,9 @@ function httpTransport<TState = unknown, TCommands extends Commands = Commands>(
   liveWorker: LiveWorker,
   options: Omit<HttpOptions, "url" | "fetch"> = {},
 ) {
-  const send = statewireFetch(liveWorker);
   connectAsSignedIn();
+  const first = firstState(liveWorker);
+  const send = statewireFetch(liveWorker, first);
   const url = `${liveWorker.path}/sw`;
   /** The file's host said that the file was deleted. */
   let deleted = false;
@@ -69,6 +71,7 @@ function httpTransport<TState = unknown, TCommands extends Commands = Commands>(
       return res;
     },
     onChange: (connection: Parameters<NonNullable<HttpOptions["onChange"]>>[0]) => {
+      first.change(connection.status);
       // A 403 says nothing of why, and only one of its reasons is that this person was taken off the file: that one is
       // named on the connection the page reads (the same object Statewire hands its hooks), for the page's notices.
       if (connection.status === "stopped" && connection.reason === "forbidden" && removed) (connection as { code?: string }).code = "not-member";

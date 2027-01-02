@@ -973,7 +973,8 @@ export declare const isStatewireDial: (request: Request) => boolean;
  * /sw/stream and /sw/frames, with `token` as its bearer) as the host's own door takes one, with all its checks. Check `dial` the
  * same way before the socket opens. `counted`: the app its token is for and the file, by the host's own names; what all sockets
  * hold is limited for the host and for an app. Gives back what the socket's messages and its end go to: call `closed` once the
- * socket is gone, whoever closed it, as it counts until then.
+ * socket is gone, whoever closed it, as it counts until then. Kit 107: a page that asks for it (statewire-packet-size) hears the
+ * size of each packet above 64 KiB before the packet.
  */
 export declare function bridgeSocket(socket: PageSocket, dial: Request, token: string | undefined, counted: { app: string; file: string }, send: (request: Request) => Promise<Response>): { message(data: unknown): void; closed(): void };
 /** Kit 101: whether a dial that is refused can be told why on its socket; any other is refused as plain HTTP. */

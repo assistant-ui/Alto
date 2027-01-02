@@ -43,6 +43,9 @@
 // own numbers, which the file's host remembers (fileClients), so none is lost and none runs twice. A 410 is the file's
 // host closing for a restart; a 403 is often a token that was being refreshed. Refused past that, the stream stops,
 // and the page reports why to Alto (stream-stopped: the reason and status only), unless the file was deleted.
+//
+// A page that dialed three times in a row without getting the file's state reports that once (stream-no-state,
+// statewire/first-state.ts): how long each dial lasted, and how large the host said the state is.
 import { credential, serveHost, type StatewireHost } from "statewire/host";
 import type { StatewireMcp } from "statewire/mcp";
 import { DAY_MS, fileClients, frameParts, withSocket, type AcceptSocket, type Sql } from "./statewire/statewire-serve.ts";

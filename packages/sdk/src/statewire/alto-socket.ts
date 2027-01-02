@@ -12,6 +12,8 @@ import { tellSeen } from "../page/backend.ts";
 import { getHello } from "../page/hello.ts";
 import { explain } from "../page/sheets.ts";
 import { DRAFT_DISPLACED } from "../../../protocol/src/guest-calls.ts";
+import { announcedBytes } from "../../../protocol/src/packet-size.ts";
+import type { FirstState } from "./first-state.ts";
 import { bridgeSocket } from "../../../protocol/src/socket-bridge.ts";
 import { SAYS_WHY_PARAM } from "../../../protocol/src/socket-refusal.ts";
 import { FIRST, FIRST_MOST, firstOff, firstWithDial } from "./statewire-socket.ts";
@@ -63,6 +65,8 @@ export interface Fin {
 
 /** What the transport hears beside what Statewire does. */
 export interface Hears {
+  /** How its dials go. */
+  first: FirstState;
   fin(fin: Fin): void;
   /** Whether the dial opened. One that didn't says nothing of why. */
   opened(yes: boolean): void;
@@ -106,6 +110,7 @@ export function altoSocket(liveWorker: LiveWorker, hears: Hears): typeof WebSock
       if (this.#socket?.readyState === 1) this.#socket.send(data);
       if (!this.#dialed && data !== "{}") {
         this.#dialed = true;
+        hears.first.dial();
         void this.#dial();
       }
     }
@@ -166,6 +171,7 @@ export function altoSocket(liveWorker: LiveWorker, hears: Hears): typeof WebSock
 
     #throughShell() {
       if (this.readyState === 3) return;
+      hears.first.http();
       const dial = new Request(`https://alto.invalid${liveWorker.path}/sw/ws${this.#query}`);
       const line = bridgeSocket(
         { send: (data) => this.#hear(data), close: () => this.#over(), bufferedAmount: 0 },
@@ -184,6 +190,8 @@ export function altoSocket(liveWorker: LiveWorker, hears: Hears): typeof WebSock
     #hear(data: unknown) {
       if (this.readyState === 3) return;
       if (typeof data === "string" && data !== "{}") {
+        const bytes = announcedBytes(data);
+        if (bytes !== undefined) hears.first.announced(bytes);
         const fin = finOf(data);
         if (fin && this.#unanswered && !this.#renewed) {
           const old = fin.status === 401 && fin.code === "bad-token" ? "token" : fin.status === 409 && fin.code === "bundle-unknown" ? "build" : undefined;
@@ -211,6 +219,7 @@ export function altoSocket(liveWorker: LiveWorker, hears: Hears): typeof WebSock
     }
 
     #refused(fin: Fin) {
+      hears.first.refused();
       hears.fin(fin);
       if (fin.status === undefined || !fin.code) return;
       explain(new CloudError(fin.code, fin.message ?? fin.code, fin.status, (fin.payload ?? {}) as Record<string, unknown>), liveWorker.path);

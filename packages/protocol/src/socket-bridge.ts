@@ -4,6 +4,7 @@
 // same checks as ever.
 import { ROLE_CAP_HEADER, ROLE_CAP_PARAM, isPlatformHeader, isProxyHeader } from "./cloud-headers.ts";
 import { inParts, tries } from "./frame-parts.ts";
+import { PACKET_SIZE, announcement } from "./packet-size.ts";
 import { SAYS_WHY_PARAM, refusalOf } from "./socket-refusal.ts";
 import { textUpTo } from "./text-up-to.ts";
 
@@ -236,12 +237,16 @@ export function bridgeSocket(socket: PageSocket, dial: Request, token: string | 
     if (sub === "/sw/stream" && !Object.keys(frame).length) return go(sub, { method: "GET" });
     return inParts(sub, JSON.stringify(frame), parts, (to, body) => go(to, { method: "POST", body }));
   };
-  const read = async (body: ReadableStream<Uint8Array>) => {
+  const read = async (body: ReadableStream<Uint8Array>, sizes: boolean) => {
     const reader = body.getReader();
     const left = () => void reader.cancel().catch(() => {});
     gone.signal.addEventListener("abort", left, { once: true });
     const take = events(
-      (data) => say(data ?? "{}"),
+      (data) => {
+        const size = sizes && data !== undefined ? announcement(data) : undefined;
+        if (size) say(size);
+        say(data ?? "{}");
+      },
       (bytes) => {
         if (bytes > MOST_EVENT) throw new Error("an event that doesn't end");
         if (!mine.set("event", bytes)) full();
@@ -260,11 +265,12 @@ export function bridgeSocket(socket: PageSocket, dial: Request, token: string | 
     }
   };
   const attach = async (frame: object) => {
+    const sizes = own[PACKET_SIZE] === "1";
     const res = await ask("/sw/stream", frame);
     if (!res.ok || !res.body) return refuse(res);
     lease = res.headers.get("statewire-lease") ?? "";
     // The answer's end is the socket's: the page dials again.
-    read(res.body).then(() => close(1000, "ended"), () => close(1011, "cut"));
+    read(res.body, sizes).then(() => close(1000, "ended"), () => close(1011, "cut"));
   };
   const change = async (frame: object) => {
     const res = await ask("/sw/frames", frame);

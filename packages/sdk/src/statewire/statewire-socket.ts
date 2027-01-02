@@ -11,6 +11,8 @@
 // now and then. A person whose access changed (4403), or who was refused, is asked for over HTTP until it answers, since
 // only its answer says their role now (alto.onAccess).
 import { backend, CloudError, type LiveWorker } from "../index.ts";
+import { PACKET_SIZE, announcedBytes } from "../../../protocol/src/packet-size.ts";
+import type { FirstState } from "./first-state.ts";
 import { onAbort } from "../page/on-abort.ts";
 import { inParts, tries } from "../../../protocol/src/frame-parts.ts";
 import { DRAFT_DISPLACED } from "../../../protocol/src/guest-calls.ts";
@@ -28,6 +30,9 @@ const RETRY_MS = [5_000, 40_000, 150_000, 600_000];
 const PING_MS = 10_000;
 /** A ping unanswered this long: the socket is dropped, and Statewire dials again. */
 const PONG_MS = 20_000;
+/** A packet the host announced may take as long as StatewireWebsocket gives one (packetWaitMs): at 200 kbit/s, 25 bytes a ms, and 8 minutes at most. */
+const SLOWEST = 25;
+const MOST_PACKET_MS = 8 * 60_000;
 /** A visible page's timer this late means the device slept, and what the socket holds may be from before. */
 const SLEPT_MS = 5_000;
 /** The platform's close when the person's access to the file changed (__altoCloseUser). */
@@ -97,7 +102,7 @@ function later(door: Door) {
 }
 
 /** StatewireHttp's fetch for `liveWorker`, `sub` under it: "/sw/stream" or "/sw/frames". */
-export function statewireFetch(liveWorker: LiveWorker): Send {
+export function statewireFetch(liveWorker: LiveWorker, watch: FirstState): Send {
   let door = doors.get(liveWorker.path);
   if (!door) doors.set(liveWorker.path, (door = { http: false, silent: false, access: false, failed: 0, retryAt: 0, plain: 0 }));
   const at = door;
@@ -109,14 +114,17 @@ export function statewireFetch(liveWorker: LiveWorker): Send {
       const lease = new Headers(init.headers).get(LEASE) ?? "";
       return lease.startsWith("socket-") ? sendFrame(lease, init) : overHttp(sub, init);
     }
+    watch.dial(init.signal);
     try {
       if (!at.http && !at.silent && !at.access && Date.now() >= at.retryAt) {
-        const answer = await attach(liveWorker, at, init);
+        const answer = await attach(liveWorker, at, init, watch);
         if (answer) return answer;
         // Aborted meanwhile: Statewire dials again.
         init.signal?.throwIfAborted();
       }
+      watch.http();
       const res = await overHttp(sub, init);
+      if (!res.ok) watch.refused();
       // Let in, the answer said their role. Refused, the next one over HTTP says when they are let in again.
       if (res.ok) at.access = false;
       else if (res.status === 401 || res.status === 403) at.access = true;
@@ -124,6 +132,7 @@ export function statewireFetch(liveWorker: LiveWorker): Send {
     } catch (e) {
       // Statewire reads anything a fetch throws as "network". A stream the SDK refused is no network trouble.
       if (!(e instanceof CloudError)) throw e;
+      watch.refused();
       return refusedHere(e);
     }
   };
@@ -156,12 +165,12 @@ async function dial(liveWorker: LiveWorker, door: Door, client: string, first?: 
  * but such a frame carries no command. Once the frame is out on the socket and it ends unanswered, it throws: Statewire
  * sends what it holds by its rules.
  */
-async function attach(liveWorker: LiveWorker, door: Door, init: RequestInit): Promise<Response | undefined> {
+async function attach(liveWorker: LiveWorker, door: Door, init: RequestInit, watch: FirstState): Promise<Response | undefined> {
   const headers = new Headers(init.headers);
   const { signal } = init;
   const own = Object.fromEntries([...headers].filter(([k]) => !HTTP_ONLY.has(k)));
   const body = init.body ? (JSON.parse(init.body as string) as { cmd?: unknown }) : {};
-  const frame = JSON.stringify({ headers: own, ...body });
+  const frame = JSON.stringify({ headers: { ...own, [PACKET_SIZE]: "1" }, ...body });
   // With the dial too (firstWithDial), where it is short and sends no command.
   const bytes = firstWithDial.on && !door.plain && body.cmd === undefined && !firstOff() ? new TextEncoder().encode(frame) : undefined;
   const early = bytes && bytes.byteLength <= FIRST_MOST ? btoa(String.fromCharCode(...bytes)).replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "") : undefined;
@@ -216,7 +225,7 @@ async function attach(liveWorker: LiveWorker, door: Door, init: RequestInit): Pr
   }
   door.failed = 0;
   const lease = `socket-${crypto.randomUUID()}`;
-  return new Response(streamOf(ws, first, lease, door), { headers: { "content-type": "text/event-stream", [LEASE]: lease } });
+  return new Response(streamOf(ws, first, lease, door, watch), { headers: { "content-type": "text/event-stream", [LEASE]: lease } });
 }
 
 /**
@@ -309,7 +318,7 @@ function refusesPerson(message: string): boolean {
 }
 
 /** The socket's messages as server-sent events, from its first; pinged while it is quiet, ended once it no longer answers. */
-function streamOf(ws: WebSocket, first: string, lease: string, door: Door): ReadableStream<Uint8Array> {
+function streamOf(ws: WebSocket, first: string, lease: string, door: Door, watch: FirstState): ReadableStream<Uint8Array> {
   const encoder = new TextEncoder();
   let timer: ReturnType<typeof setTimeout> | undefined;
   let ended = false;
@@ -331,6 +340,8 @@ function streamOf(ws: WebSocket, first: string, lease: string, door: Door): Read
       // When this page last pinged: the next ping goes by this, not by when something last came in. A page that only
       // watches a board others keep changing would else say nothing at all.
       let pinged = Date.now();
+      /** Until when the packet the host announced may take: a pong waits behind it. */
+      let due = 0;
       // One timer, set anew by every message: a hidden page's repeating one may run once a minute. It is what finds a
       // host that has gone silent, apart from the ping above.
       const heard = () => {
@@ -340,21 +351,28 @@ function streamOf(ws: WebSocket, first: string, lease: string, door: Door): Read
           ws.send("{}");
         }
         const left = Math.max(0, pinged + PING_MS - Date.now());
-        const due = Date.now() + left;
+        const tick = Date.now() + left;
         timer = setTimeout(() => {
-          if (Date.now() - due > SLEPT_MS && globalThis.document?.visibilityState === "visible") return finish();
+          if (Date.now() - tick > SLEPT_MS && globalThis.document?.visibilityState === "visible") return finish();
           pinged = Date.now();
           ws.send("{}");
           // For StatewireHttp, which drops a stream that is silent for 30 s: whether this one is, is decided here.
           say(": ping\n\n");
-          timer = setTimeout(finish, PONG_MS);
+          if (pinged + PONG_MS < due) heard();
+          else timer = setTimeout(finish, PONG_MS);
         }, left);
       };
       const message = (data: unknown) => {
         if (ended) return;
         if (typeof data !== "string") return finish();
+        const bytes = announcedBytes(data);
+        if (bytes !== undefined) {
+          watch.announced(bytes);
+          due = Date.now() + Math.min(MOST_PACKET_MS, bytes / SLOWEST);
+        } else if (data !== "{}") due = 0;
+        if (data.startsWith('{"fin":')) watch.refused();
         heard();
-        say(data === "{}" ? ": ping\n\n" : `data: ${data}\n\n`);
+        say(data === "{}" || bytes !== undefined ? ": ping\n\n" : `data: ${data}\n\n`);
       };
       ws.onmessage = (e) => message(e.data);
       ws.onclose = (e) => {

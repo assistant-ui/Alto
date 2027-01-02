@@ -4,6 +4,7 @@
 import { type Statewire, StatewireWebsocket } from "statewire";
 import { type LiveWorker } from "../page/live-workers.ts";
 import { fromShell } from "../page/shell-ask.ts";
+import { firstState } from "./first-state.ts";
 import { reportError } from "../page/report-error.ts";
 import { parseLiveWorkerId } from "../../../protocol/src/live-workers.ts";
 import { DRAFT_DISPLACED } from "../../../protocol/src/guest-calls.ts";
@@ -40,6 +41,7 @@ export function socketTransport<TState = unknown, TCommands extends Commands = C
   options: Omit<Options, "url" | "webSocket" | "query" | "protocols"> = {},
 ) {
   connectAsSignedIn();
+  const first = firstState(liveWorker);
   const self = {};
   /** Why the host ended the last connection, until one opens that it doesn't end. */
   let fin: Fin | undefined;
@@ -48,6 +50,7 @@ export function socketTransport<TState = unknown, TCommands extends Commands = C
   /** The host answers over HTTP, and no socket to it opens. */
   let noSockets = false;
   const webSocket = altoSocket(liveWorker, {
+    first,
     fin: (said) => void (fin = said),
     opened(yes) {
       fin = undefined;
@@ -71,6 +74,7 @@ export function socketTransport<TState = unknown, TCommands extends Commands = C
     url: `${liveWorker.path}/sw`,
     webSocket,
     onChange: (connection: Parameters<NonNullable<Options["onChange"]>>[0]) => {
+      first.change(connection.status);
       if (connection.status === "connected") fin = undefined;
       // Why, on the connection the page reads (the same object Statewire hands its hooks), for the page's notices: taken
       // off the file ("not-member"), a draft that waits or whose place a newer page took (guest-calls.ts), no sockets here.
