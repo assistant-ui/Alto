@@ -358,7 +358,7 @@ export function MediaBlock({ id, text, canEdit, place, onProblem }: { id: string
   // Why it didn't load is said on the block (held).
   const show = () => void files.read(media!).catch(() => {});
   const kind = plain || !media ? "file" : family === "audio" ? "audio" : ((family === "image" || family === "video") && media.w) || /^image\/(png|jpeg|gif|webp)$/.test(media.type) ? family : "file";
-  useLayoutEffect(place);
+  useLayoutEffect(place, [kind, w, h, held]);
   // A file that is only a row is read as it is downloaded.
   useEffect(() => {
     if (!media || kind === "file" || files.get(media.id)) return;

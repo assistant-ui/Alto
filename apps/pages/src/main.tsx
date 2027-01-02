@@ -108,7 +108,7 @@ import { oneLine } from "alto-ui/one-line";
 import { useTemplateAsked } from "alto-ui/templates";
 import { useMinute } from "alto-ui/use-minute";
 import { useUnsaved } from "../../shared/use-unsaved";
-import { Fragment, lazy, Suspense, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useReducer, useRef, useState, type CSSProperties, type FormEvent, type PointerEvent as ReactPointerEvent, type ReactNode, useSyncExternalStore } from "react";
+import { Fragment, lazy, memo, Suspense, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useReducer, useRef, useState, type CSSProperties, type FormEvent, type PointerEvent as ReactPointerEvent, type ReactNode, useSyncExternalStore } from "react";
 import { useStatewire, type Statewire, type StatewireClient } from "statewire";
 import { CommentSaves, type CommentEdit } from "alto-ui/lay";
 import { useWordNotes } from "alto-ui/removed-words";
@@ -2764,6 +2764,19 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
   );
 }
 
+/**
+ * The sheet of a page that is open, drawn again only where what it shows is new. Page is drawn five times for a key: as its edit
+ * goes out, is on its way, is taken and is settled, and as the file says where this person's own caret is. The calls are none of
+ * that: they are made again at each of its draws, and read the page as it is when they are called.
+ */
+const LiveSheet = memo(Sheet, (was, now) =>
+  (Object.keys(now) as (keyof typeof now)[]).every((key) => {
+    if (was[key] === now[key] || typeof now[key] === "function") return true;
+    if (key !== "state") return JSON.stringify(was[key]) === JSON.stringify(now[key]);
+    return (Object.keys({ ...was.state, ...now.state }) as (keyof State)[]).every((field) => field === "peers" || was.state[field] === now.state[field]);
+  }),
+);
+
 /** `onSettled`: the page has the file's state, or its word on why it can't come. */
 export function Page({ worker, keeps, onSettled }: { worker: LiveWorker; keeps?: string; onSettled: () => void }) {
   const unsent = useKeepUnsent<Commands>(worker, ({ method, params }, answer) => {
@@ -2985,7 +2998,7 @@ export function Page({ worker, keeps, onSettled }: { worker: LiveWorker; keeps?:
   return (
     <>
       {/* Until its state comes there is the skeleton (open.tsx); Waiting says why it can't come. */}
-      {state ? <Files value={files}><Sheet file={worker.id} state={state} canEdit={canEdit} owned={worker.roles.includes("owner")} people={people} away={away} members={members} onMembers={readMembers} cursors={cursors} onWhere={tellWhere} author={state.author ? who(state.author) : undefined} who={who} self={who(self ?? "")} send={send} onNamed={(now, seen) => commands.named({ ...now, name: oneLine(now.name), title: oneLine(now.title) }, seen)} onComment={(comment) => commented(commands.comment(comment), comment.text)} onResolve={(id, resolved) => commented(commands.resolve({ id, resolved }))} onUncomment={(id, saw, revs) => commented(commands.uncomment({ id, saw, revs }))} onRecomment={(edit) => commented(sending.add(saves.save(edit, (next) => commands.recomment(next))), edit.text)} onReact={(id, reaction) => commented(commands.react({ id, reaction, give: !commentNow(id)?.reactions?.[reaction]?.includes(me.user) }))} say={said} onDuplicate={duplicate} onDelete={remove} onMake={(edit) => make(edit)} onChange={change} onShare={share} editor={editor} /></Files> : connection.degraded && <Waiting connection={connection} worker={worker} what="page" />}
+      {state ? <Files value={files}><LiveSheet file={worker.id} state={state} canEdit={canEdit} owned={worker.roles.includes("owner")} people={people} away={away} members={members} onMembers={readMembers} cursors={cursors} onWhere={tellWhere} author={state.author ? who(state.author) : undefined} who={who} self={who(self ?? "")} send={send} onNamed={(now, seen) => commands.named({ ...now, name: oneLine(now.name), title: oneLine(now.title) }, seen)} onComment={(comment) => commented(commands.comment(comment), comment.text)} onResolve={(id, resolved) => commented(commands.resolve({ id, resolved }))} onUncomment={(id, saw, revs) => commented(commands.uncomment({ id, saw, revs }))} onRecomment={(edit) => commented(sending.add(saves.save(edit, (next) => commands.recomment(next))), edit.text)} onReact={(id, reaction) => commented(commands.react({ id, reaction, give: !commentNow(id)?.reactions?.[reaction]?.includes(me.user) }))} say={said} onDuplicate={duplicate} onDelete={remove} onMake={(edit) => make(edit)} onChange={change} onShare={share} editor={editor} /></Files> : connection.degraded && <Waiting connection={connection} worker={worker} what="page" />}
       <Toasts connection={connection} canEdit={canEdit} toasts={[...unsent.toasts, ...refused.toasts, ...toasts]} onClose={(id) => (unsent.close(id), refused.close(id), setToasts((all) => all.filter((t) => t.id !== id)))} />
     </>
   );
