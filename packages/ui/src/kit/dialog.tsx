@@ -1,8 +1,13 @@
+import { alertDialog } from "@ui-sdk/core/alert-dialog";
+import { dialog } from "@ui-sdk/core/dialog";
 import { AlertDialog, AlertDialogBackdrop, AlertDialogClose, AlertDialogContent, AlertDialogDescription, AlertDialogTitle } from "@ui-sdk/react/alert-dialog";
 import { Dialog as DialogRoot, DialogBackdrop, DialogContent, DialogDescription, DialogTitle } from "@ui-sdk/react/dialog";
 import { useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { ScrollFade } from "./scroll-fade";
 import { IconButton } from "./icon-button";
+
+// Their rules, before there is a page (tip.tsx).
+for (const kind of [alertDialog, dialog]) kind({ id: "", open: false }).destroy();
 
 /** Finds Dialog, Confirm, a panel's sheet and the host of an SDK sheet whose dialog is inside a shadow root. Popovers aren't among them. */
 export const MODAL = '[aria-modal="true"], [data-alto-sheet]';

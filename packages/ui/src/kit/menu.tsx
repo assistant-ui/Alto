@@ -1,3 +1,4 @@
+import { popover } from "@ui-sdk/core/popover";
 import { Menu as MenuRoot, MenuCheckboxItem, MenuContent, MenuItem, MenuSub, MenuSubContent, MenuSubTrigger, MenuTrigger } from "@ui-sdk/react/menu";
 import { Popover, PopoverContent, PopoverTrigger } from "@ui-sdk/react/popover";
 import { useId, useRef, useState, type CSSProperties, type ReactElement, type ReactNode } from "react";
@@ -121,6 +122,9 @@ export function Sub({ icon, label, end, up, width, className, children }: { icon
   );
 }
 export const Line = () => <div className="menu-line" role="separator" />;
+
+// Its rules, before there is a page (tip.tsx).
+popover({ id: "", open: false }).destroy();
 
 /** A panel opened from a control: anything that isn't a list of rows. `children` may be a function of what closes it. `sheet`: from the foot of the page. */
 export function Pop({ trigger, disabled, tip, side = "bottom", align = "center", offset = 7, shift = 0, sheet, className, label, onOpenChange, refocus, focus = "content", children }: {

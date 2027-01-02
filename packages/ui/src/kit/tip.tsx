@@ -1,3 +1,4 @@
+import { tooltip } from "@ui-sdk/core/tooltip";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@ui-sdk/react/tooltip";
 import { useSyncExternalStore, type ReactElement } from "react";
 import { MAC } from "../input/keys";
@@ -21,6 +22,11 @@ export function keyParts(shortcut: string, mac = MAC): string[] {
 }
 
 export type Side = "top" | "right" | "bottom" | "left";
+
+// The first popup of each kind writes rules on the document, and the browser then styles and lays out all of it again: a
+// long page freezes as the pointer first rests on a button. One made and gone here, and where the kit has the other kinds
+// (menu.tsx, dialog.tsx), writes them as the app starts, before there is a page. A menu has only rules that a tip has too.
+tooltip({ id: "", open: false }).destroy();
 
 /** A control's name, on hover and on keyboard focus, unless what it opens is open. The control is its one child. */
 export function Tip({ label, shortcut, side = "bottom", children }: { label: string; shortcut?: string; side?: Side; children: ReactElement }) {
