@@ -13,7 +13,8 @@ or an image in the heading or subtitle keeps the slide left-aligned.
   beside the slide the caret is in; Present, one slide filling the frame (arrows, Space, Page Up and Down, Home, End,
   Escape; a tap on the left third goes back, and a drag selects text without turning the slide), asking the browser to
   keep the screen on. While somebody types a code block, which has the slides after it in it until it is closed, Present
-  keeps the deck as it was. Slides are alto-ui's Markdown,
+  keeps the deck as it was. If someone deletes the slide you're presenting, Present shows the next slide
+  or, if there isn't one, the last slide left. Slides are alto-ui's Markdown,
   sized to the slide's width (`cqw`), so a thumbnail and the full frame show the same slide. HTML comments
   (`<!-- … -->`) outside code are left out of drawn slides and titles and kept in the deck's text. Thumbnail labels,
   screen reader announcements in Present and the titles agents get from `read` use the first heading's text.

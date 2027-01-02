@@ -71,7 +71,7 @@ const words = (slide: string) => {
  * Where the slide at `at` in `was` went in `now`. A move can be a removal and an insertion in separate hunks, so
  * follow the text anywhere if it's unique in both decks. Tell duplicates apart by their place among the slides that
  * stayed. For edits, prefer the most words in common, breaking ties by distance from the old position within the
- * hunk. For deletions, take the next slide.
+ * hunk. For deletions, take the next slide or, at the end, the last one left.
  */
 export function slideAfter(was: string[], now: string[], at: number): number {
   const shown = was[at]!;
@@ -82,6 +82,7 @@ export function slideAfter(was: string[], now: string[], at: number): number {
   for (const h of hunksOf(was, now)) {
     if (h.from > at) break;
     if (h.to > at) {
+      if (h.fromB === h.toB) return Math.max(0, Math.min(h.fromB, now.length - 1));
       const had = words(shown);
       const place = h.fromB + (at - h.from);
       let best = h.fromB;
