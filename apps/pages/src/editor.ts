@@ -143,10 +143,26 @@ function cellText(cell: HTMLTableCellElement) {
 /** Struck words as Markdown is drawn (<del>), and as old pages have them. Of the elements for it, Lexical reads only <s>. */
 const struck = () => ({ conversion: () => ({ node: null, forChild: (child: LexicalNode) => ($isTextNode(child) && !child.hasFormat("strikethrough") ? child.toggleFormat("strikethrough") : child) }) });
 
-/** A list whose every item starts with a checkbox is one of to-dos. Lexical takes it for one by GitHub's classes or by this attribute, and the Markdown app, for one, has neither. */
+/**
+ * An item that starts with a checkbox is a to-do. Lexical takes it for one by GitHub's classes or by this attribute, and the
+ * Markdown app, for one, has neither. It gives a list one type, so a list of both kinds is cut where the kind changes:
+ * the rest goes into a list after it, which Lexical reads next, and that one is cut the same way.
+ */
 function markTodos(list: HTMLElement) {
-  const boxes = [...list.children].map((li) => li.querySelector(":scope > input[type=checkbox]:first-child, :scope > p:first-child > input[type=checkbox]:first-child"));
-  if (boxes.every(Boolean)) boxes.forEach((box, i) => list.children[i]!.setAttribute("aria-checked", String(box!.hasAttribute("checked"))));
+  const boxOf = (li: Element) => li.querySelector(":scope > input[type=checkbox]:first-child, :scope > p:first-child > input[type=checkbox]:first-child");
+  // A box after words, as in "Tick [box] to agree", is no to-do's.
+  const isTodo = (li: Element) => !!boxOf(li) && !boxOf(li)!.previousSibling?.textContent?.trim();
+  const items = [...list.children];
+  const todo = !!items[0] && isTodo(items[0]);
+  const other = items.findIndex((li) => li.localName === "li" && isTodo(li) !== todo);
+  if (other > 0) {
+    const rest = list.cloneNode(false) as HTMLElement;
+    rest.append(...items.slice(other));
+    list.after(rest);
+    // GitHub's class makes each item a to-do, so the list of the others goes without it.
+    (todo ? rest : list).classList.remove("contains-task-list");
+  }
+  if (todo) for (const li of list.children) li.setAttribute("aria-checked", String(!!boxOf(li)?.hasAttribute("checked")));
   return null;
 }
 
