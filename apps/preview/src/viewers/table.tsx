@@ -1,4 +1,4 @@
-// Tables (CSV, TSV): the first row names the columns, and a press on a name sorts by it. Only the rows in sight are
+// Tables (CSV, TSV): the first row names the columns, and a press on a name sorts by it. The rows in sight and the ends of a selection are
 // drawn, so a long table scrolls as a short one does; for paper, every row up to printedRows is. A cell that is cut short
 // is whole at the foot once it is pressed, or chosen from the keyboard: Enter chooses one, and the arrows go on from it.
 import "alto-ui/print.css";
@@ -29,26 +29,56 @@ const ABOVE = 200;
 /** As small as a column is drawn on paper, of its size on the screen: the 13 px letters at 8 px, 6 pt. */
 const SMALLEST = 8 / 13;
 
-/** What of each cell is selected, row by row. Nothing for one cell or less, or a selection that leaves the table: the browser copies those. */
-function selectedCells(table: Element, range: Range) {
-  if (!table.contains(range.commonAncestorContainer)) return;
-  const lines = new Map<Element, string[]>();
-  let count = 0;
-  for (const cell of table.querySelectorAll("[role=columnheader], [role=cell]")) {
-    if (!range.intersectsNode(cell)) continue;
-    const part = document.createRange();
-    part.selectNodeContents(cell);
-    if (range.compareBoundaryPoints(Range.START_TO_START, part) > 0) part.setStart(range.startContainer, range.startOffset);
-    if (range.compareBoundaryPoints(Range.END_TO_END, part) < 0) part.setEnd(range.endContainer, range.endOffset);
-    const text = part.toString();
-    // Only touched: a selection that ends before a cell's first letter, or starts after its last.
-    if (!text && (cell.textContent || (range.endOffset === 0 && cell.contains(range.endContainer)))) continue;
-    const row = cell.parentElement!;
-    if (!lines.has(row)) lines.set(row, []);
-    lines.get(row)!.push(text);
-    count++;
+/** The header precedes body row zero. */
+const rowIndex = (row: Element) => Number(row.getAttribute("aria-rowindex") ?? 1) - 2;
+
+/** Keep the browser's selection endpoints mounted when the rows between them scroll away. */
+function selectionRows(table: Element) {
+  const chosen = getSelection();
+  if (!chosen || chosen.isCollapsed) return [];
+  const indices: number[] = [];
+  for (const node of [chosen.anchorNode, chosen.focusNode]) {
+    const row = (node instanceof Element ? node : node?.parentElement)?.closest("[aria-rowindex]");
+    if (row && table.contains(row)) indices.push(rowIndex(row));
   }
-  return count > 1 ? [...lines.values()] : undefined;
+  return indices;
+}
+
+/** Leave one cell or less, and selections that leave the table, to the browser. */
+function selectedCells(table: Element, range: Range, body: string[][]) {
+  if (!table.contains(range.commonAncestorContainer)) return;
+  const lines: string[][] = [];
+  let previous: number | undefined;
+  let firstColumn = 0;
+  for (const row of table.querySelectorAll("[role=row]")) {
+    if (!range.intersectsNode(row)) continue;
+    const index = rowIndex(row);
+    // Undrawn rows between the endpoints are selected in full, in display order.
+    if (previous !== undefined) {
+      for (let i = previous + 1; i < index; i++) {
+        const cells = body[i]!;
+        lines.push(cells.length === row.childElementCount ? cells : cells.concat(Array(row.childElementCount - cells.length).fill("")));
+      }
+    }
+    previous = index;
+    const line: string[] = [];
+    for (const [column, cell] of Array.from(row.children).entries()) {
+      if (!range.intersectsNode(cell)) continue;
+      const part = document.createRange();
+      part.selectNodeContents(cell);
+      if (range.compareBoundaryPoints(Range.START_TO_START, part) > 0) part.setStart(range.startContainer, range.startOffset);
+      if (range.compareBoundaryPoints(Range.END_TO_END, part) < 0) part.setEnd(range.endContainer, range.endOffset);
+      const text = part.toString();
+      // Only touched: a selection that ends before a cell's first letter, or starts after its last.
+      if (!text && (cell.textContent || (range.endOffset === 0 && cell.contains(range.endContainer)))) continue;
+      if (!lines.length && !line.length) firstColumn = column;
+      line.push(text);
+    }
+    if (line.length) lines.push(line);
+  }
+  if (!lines.length || (lines.length === 1 && lines[0]!.length < 2)) return;
+  if (lines.length > 1 && firstColumn) lines[0] = Array(firstColumn).fill("").concat(lines[0]);
+  return lines;
 }
 
 /** The rows of a table's text. Quoted cells may hold the separator, line breaks and doubled quotes. Between tabs, a quote that isn't around a whole cell is a letter of it. */
@@ -130,7 +160,7 @@ export default function Table(props: ViewerProps) {
   /** While it is printed. */
   const [paper, setPaper] = useState(false);
   const scroller = useRef<HTMLElement>(null);
-  const [view, setView] = useState({ top: 0, height: 800 });
+  const [view, setView] = useState({ top: 0, height: 800, ends: [] as number[] });
   const tell = useRef({ onReady, onFail });
   tell.current = { onReady, onFail };
 
@@ -154,7 +184,7 @@ export default function Table(props: ViewerProps) {
 
   useLayoutEffect(() => {
     const self = scroller.current!;
-    const measure = () => setView({ top: self.scrollTop, height: self.clientHeight });
+    const measure = () => setView({ top: self.scrollTop, height: self.clientHeight, ends: selectionRows(self) });
     measure();
     self.addEventListener("scroll", measure, { passive: true });
     const sizes = new ResizeObserver(measure);
@@ -213,7 +243,7 @@ export default function Table(props: ViewerProps) {
       // Past the last row drawn, which a drag over some rows isn't.
       if (!rows || !first || !chosen || chosen.isCollapsed) return;
       const whole = chosen.containsNode(first, true) && chosen.containsNode(last!);
-      const copy = whole ? [rows[0]!, ...body] : selectedCells(scroller.current!, chosen.getRangeAt(0));
+      const copy = whole ? [rows[0]!, ...body] : selectedCells(scroller.current!, chosen.getRangeAt(0), body);
       if (!copy) return;
       e.clipboardData?.setData("text/plain", formatRows(copy, "\t"));
       e.preventDefault();
@@ -225,6 +255,13 @@ export default function Table(props: ViewerProps) {
   const printed = printedRows(columns.length);
   const from = paper ? 0 : Math.max(0, Math.floor(view.top / ROW) - 10);
   const to = Math.min(body.length, paper ? printed : Math.ceil((view.top + view.height) / ROW) + 10);
+  const drawn = Array.from({ length: to - from }, (_, i) => from + i);
+  if (!paper) {
+    for (const i of view.ends) {
+      if (i < body.length && !drawn.includes(i)) drawn.push(i);
+    }
+    if (view.ends.length) drawn.sort((a, b) => a - b);
+  }
   // --px is a screen pixel, but on paper too narrow for the columns, where it is smaller (table.css).
   const grid = { gridTemplateColumns: columns.map((c) => `calc(${c.width} * var(--px, 1px))`).join(" ") };
   /** Where each column ends, with the 8 px at both sides of a row. */
@@ -252,7 +289,7 @@ export default function Table(props: ViewerProps) {
     const row = at < 0 || (at + 1) * ROW >= top + height ? Math.ceil(top / ROW) : at + down!;
     const last = (n: number, count: number) => Math.min(count - 1, Math.max(0, n));
     flushSync(() => {
-      setView({ top, height });
+      setView({ top, height, ends: selectionRows(scroller.current!) });
       setPicked({ row: body[last(row, body.length)]!, column: last((picked?.column ?? 0) + right!, columns.length) });
     });
     scroller.current!.querySelector("[data-picked]")?.scrollIntoView({ block: "nearest", inline: "nearest" });
@@ -297,12 +334,12 @@ export default function Table(props: ViewerProps) {
             );
           })}
         </div>
-        <div role="rowgroup" style={{ height: body.length * ROW, paddingTop: from * ROW }}>
-          {body.slice(from, to).map((row, i) => (
-            <div key={from + i} className="table-row" role="row" aria-rowindex={from + i + 2} style={grid}>
+        <div role="rowgroup" style={{ height: body.length * ROW, paddingTop: (drawn[0] ?? from) * ROW }}>
+          {drawn.map((index, i) => (
+            <div key={index} className="table-row" role="row" aria-rowindex={index + 2} style={{ ...grid, marginTop: i ? (index - drawn[i - 1]! - 1) * ROW : 0 }}>
               {columns.map((c, n) => (
-                <div key={n} role="cell" className={c.number ? "is-number" : undefined} data-picked={(picked?.row === row && picked.column === n) || undefined} onClick={() => setPicked({ row, column: n })}>
-                  {row[n]}
+                <div key={n} role="cell" className={c.number ? "is-number" : undefined} data-picked={(picked?.row === body[index] && picked.column === n) || undefined} onClick={() => setPicked({ row: body[index]!, column: n })}>
+                  {body[index]![n]}
                 </div>
               ))}
             </div>
