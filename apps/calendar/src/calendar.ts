@@ -17,19 +17,23 @@ const MINUTE = 60_000;
 
 // ---- Joining
 
-const VIDEO_LINK = /https:\/\/(?:[\w-]+\.)*(?:meet\.google\.com|zoom\.us|zoom\.com|teams\.microsoft\.com|teams\.live\.com|webex\.com|whereby\.com|around\.co|cal\.com\/video|app\.cal\.com\/video|meet\.jit\.si)\/[^\s<>"')\]]*/i;
+const VIDEO_LINK = /https:\/\/(?:[\w-]+\.)*(?:meet\.google\.com|zoom\.us|zoom\.com|teams\.microsoft\.com|teams\.live\.com|webex\.com|whereby\.com|around\.co|cal\.com\/video|app\.cal\.com\/video|meet\.jit\.si)\/[^\s<>"')\]}]*/i;
+// Keep /u separate from VIDEO_LINK's /i so the scheme and host match only ASCII.
+const LINK_END = /[\p{Ps}\p{Pe}\p{Pf}\p{Quotation_Mark}\p{Terminal_Punctuation}\p{Dash}…⋮⋯⋰⋱︙ຯ᠁]/u.source;
+// Prose can follow non-ASCII punctuation without a space. A password can end in a hyphen.
+const LINK_CUT = new RegExp(String.raw`(?!\p{ASCII})${LINK_END}`, "u");
+const LINK_TRIM = new RegExp(`(?:(?!-)${LINK_END})+$`, "u");
 
 /** How long before a meeting starts its Join button lights up (the event panel; the calendar's clock moves then). */
 export const JOIN_EARLY_MS = 15 * 60_000;
 
 /** The event's own video link, or the first one in its location or notes without the punctuation that ends the sentence. */
 export function joinLink(e: Pick<CalendarEvent, "meeting" | "location" | "description">): string | undefined {
-  // A sentence may continue without a space. Keep /u separate from /i so the scheme and host match only ASCII.
-  const video = (text = "") => VIDEO_LINK.exec(text)?.[0].split(/(?!\p{ASCII})[\p{Ps}\p{Pe}\p{Terminal_Punctuation}]/u, 1)[0];
+  const video = (text = "") => VIDEO_LINK.exec(text)?.[0].split(LINK_CUT, 1)[0];
   const meeting = video(e.meeting);
   if (meeting) return meeting;
   const link = video(e.location) ?? video(e.description && wordsOf(e.description));
-  return link?.replace(/[\p{Terminal_Punctuation}\p{Quotation_Mark}…]+$/u, "");
+  return link?.replace(LINK_TRIM, "");
 }
 
 // ---- Time, in the device's own zone
