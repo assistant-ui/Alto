@@ -157,7 +157,8 @@ function Dump({ file, state, commands, outbox, canEdit = true, unkept: stays }: 
     sync.fill("forget", "");
     setNote(undefined);
     // Its place among the presses is this one, also when the text's save takes long: a Format pressed since comes after it.
-    await once("result", async (id, n) => (await sync.save(), commands.clear(id, n, saw)), { lastWins: true }).catch((e: unknown) => {
+    // Sent now, not behind the text's answer: a page reloaded before that answer has only what was sent.
+    await once("result", (id, n) => (void sync.save(), commands.clear(id, n, saw)), { lastWins: true }).catch((e: unknown) => {
       if (refusedAs(e) === "overtaken") return;
       setProblem(errorText(e));
       setCleared((all) => all.filter((id) => !saw.includes(id)));
