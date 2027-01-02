@@ -68,7 +68,8 @@ export function DocSearch({ go, open }: { go: (path: string) => void; open?: Ref
       const modified = event.metaKey || event.ctrlKey;
       if (modified ? inShell || shortcutKey(event) !== "k" : event.key !== "/") return;
       if ((event.target as Element)?.closest?.("input, textarea, select, [contenteditable], [role=dialog], dialog")) return;
-      if (!dialog.current?.parentElement?.getClientRects().length || document.querySelector("dialog[open], [aria-modal=true]")) return;
+      // Not where the docs are out of sight or only a picture. Their own box says so: beside an article, the search's bar has none (display: contents).
+      if (!dialog.current?.closest(".ex-docs:not([inert] *)")?.getClientRects().length || document.querySelector("dialog[open], [aria-modal=true]")) return;
       event.preventDefault();
       show();
     };
