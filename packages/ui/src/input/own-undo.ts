@@ -101,7 +101,7 @@ type Step = { field?: Field; edits: Edit[]; take?: Take };
 const MOST = 1000;
 const undos: Step[] = [];
 const redos: Step[] = [];
-/** The run of typing, or of deleting, that goes on while the next key is at `at`. */
+/** The run of typing, or of deleting, that goes on while the next key is at `at`. Or a "drag": words dragged out, until they are put down. */
 let run: { field: Field; kind: string; at: number; composed: boolean } | undefined;
 const fields = new WeakMap<EventTarget, Field>();
 /** This page writes a step into a field. */
@@ -150,13 +150,17 @@ class Field<El extends HTMLElement = any> {
     const h = typed(was, now, caret);
     const composed = /Composition/.test(how);
     const kind = composed || /^insert(Text|LineBreak|Paragraph)$/.test(how) ? "type" : /^deleteContent/.test(how) ? "delete" : "";
-    const goesOn = !!kind && run?.field === this && run.kind === kind && ((composed && run.composed) || (kind === "type" ? h.from === run.at && h.to === h.from : h.from === run.at || h.to === run.at));
+    // Words moved by a drag leave their place and come to the other one as two changes: one step.
+    const dropped = how === "insertFromDrop" && run?.field === this && run.kind === "drag";
+    const goesOn = dropped || (!!kind && run?.field === this && run.kind === kind && ((composed && run.composed) || (kind === "type" ? h.from === run.at && h.to === h.from : h.from === run.at || h.to === run.at)));
     const back = inverse([h], was);
     if (goesOn) undos.at(-1)!.edits.unshift(back);
     else undos.push({ field: this, edits: [back] });
     if (undos.length > MOST) undos.shift();
     redos.length = 0;
-    run = { field: this, kind, at: caret, composed };
+    const next = (run = { field: this, kind: how === "deleteByDrag" ? "drag" : kind, at: caret, composed });
+    // The browser puts them down in the same task: what is dropped later is a step of its own.
+    if (next.kind === "drag") setTimeout(() => run === next && (run = undefined));
   }
 
   /** Which step put in what stands at `at` now, counted from the last; undefined where none did. */
