@@ -274,13 +274,18 @@ export const AGENT_RULES =
 /** An agent's name as it is kept: one line, no characters that hide or turn around what it says. */
 export const agentName = (raw: string) => raw.replace(/\s+/g, " ").replace(/[\p{C}\p{Zl}\p{Zp}]/gu, "").trim();
 
-/** A channel's name as it is kept: lowercase, a dash for each run of spaces, only letters, digits, dashes and underscores. */
+/** A channel's name as it is kept: lowercase, a dash for each run of spaces, only letters with their marks, digits, dashes and underscores. */
 export function channelName(raw: string): string {
   return raw
     .trim()
+    // İ lowercases to i with a second dot over it.
+    .replace(/İ/g, "i")
     .toLowerCase()
     .replace(/\s+/g, "-")
-    .replace(/[^\p{L}\p{N}_-]/gu, "")
+    // What doesn't show, and the ring of a keycap emoji.
+    .replace(/(?!\p{L})\p{Default_Ignorable_Code_Point}|\p{Me}/gu, "")
+    // Hindi and Thai write vowels as marks (\p{M}): they stay with their letter.
+    .replace(/([\p{L}\p{N}]\p{M}*)|[^_-]/gu, "$1")
     .replace(/-{2,}/g, "-")
     .replace(/^-|-$/g, "");
 }
