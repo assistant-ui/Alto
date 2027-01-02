@@ -65,6 +65,8 @@ twice. In the short forms `[https://a.test/go!][]` and `[https://a.test/go!]`, t
 of the definition. Only a title in quotes or parentheses can follow the address in a definition. It can
 run over lines, but not over a blank one. So `[1]: nice site` is a note, and a later `[1]:` with an address
 counts. Reference names follow Markdown’s case folding. `Straße` matches `STRASSE`, and `ς` matches `σ`.
+In both the link and its definition, a line break in the name counts as a space.
+A name can’t span a blank line.
 The first matching definition wins. Without a definition, **Clean links** reads the URL as plain text.
 In `[https://a.test/a\_b](https://a.test/a_b)`, both links give the same address.
 **Clean links** reads character references once in Markdown link text and destinations before removing

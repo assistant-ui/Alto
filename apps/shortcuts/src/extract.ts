@@ -87,14 +87,16 @@ export function links(text: string): string[] {
   const found: string[] = [];
   const start = /https?:\/\//gi;
   const labelChar = String.raw`(?:\\.|[^\n\\[\]])`;
-  // A title can run over lines, but not over a blank one.
+  // A reference name or title can run over lines, but not over a blank one.
+  const lineBreak = String.raw`\n(?![^\S\n]*\n)`;
+  const nameChar = String.raw`(?:${labelChar}|${lineBreak})`;
   const title = ['""', "''", "()"]
-    .map(([open, close]) => String.raw`[${open}](?:\\.|\\?\n(?!\s*\n)|[^\n\\${open}${close}])*[${close}]`)
+    .map(([open, close]) => String.raw`[${open}](?:\\.|\\?${lineBreak}|[^\n\\${open}${close}])*[${close}]`)
     .join("|");
   const address = String.raw`(?:(?<=<)(?:\\.|[^\n\\<>])*>|(?<!<)[^\s<]\S*)`;
   // Only a title can follow the address of a definition. In “[a]: nice site” the second group stays undefined.
   const definition = new RegExp(
-    String.raw`^ {0,3}\[(${labelChar}+)\]:[ \t]*(?:\n[ \t]*)?<?(?=${address}((?:[ \t]+(?:${title}))?[ \t]*$)|\S)`,
+    String.raw`^ {0,3}\[(${nameChar}+)\]:[ \t]*(?:\n[ \t]*)?<?(?=${address}((?:[ \t]+(?:${title}))?[ \t]*$)|\S)`,
     "gm",
   );
   const addressAt = (index: number) => decodeLink(readLink(source, index, true));
@@ -110,7 +112,7 @@ export function links(text: string): string[] {
   }
   // Pairs of backslashes leave the opening bracket unescaped.
   const textStart = new RegExp(String.raw`(?<!\\)(?:\\\\)*(\[${labelChar}*)$`);
-  const textEnd = new RegExp(String.raw`^(${labelChar}*)\](?:(\()\s*<?|\[(${labelChar}*)\])?`);
+  const textEnd = new RegExp(String.raw`^(${labelChar}*)\](?:(\()\s*<?|\[(${nameChar}*)\])?`);
   for (let at = start.exec(source); at; at = start.exec(source)) {
     const before = source.slice(0, at.index);
     const prefix = before.endsWith("<") ? before.slice(0, -1) : before;
