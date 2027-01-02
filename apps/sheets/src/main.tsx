@@ -1003,9 +1003,10 @@ function Sheet({ worker }: { worker: LiveWorker }) {
 
   // Before anything handles it: what the person points with, and the footer's line goes with the next thing they do
   // (which says its own when it is refused). A modifier key alone does nothing yet, a press on the line may select it,
-  // and copying out of an open edit is what the line of an edit that can't be saved asks for.
+  // and copying out of an open edit is what the line of an edit that can't be saved asks for. beforeinput, not input:
+  // taking the line away draws the page at once, and after the text is in, that would put the field's old text back.
   useEffect(() => {
-    const kinds = ["pointerdown", "keydown", "input", "copy", "cut", "paste"];
+    const kinds = ["pointerdown", "keydown", "beforeinput", "copy", "cut", "paste"];
     const next = (e: Event) => {
       if (e instanceof PointerEvent) (pointer.current = e.pointerType), (onEdge.current = false);
       if (e instanceof window.KeyboardEvent && (["Shift", "Alt", "Meta", "Control"].includes(e.key) || (editingRef.current && (e.metaKey || e.ctrlKey)))) return;
