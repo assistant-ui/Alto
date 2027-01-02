@@ -35,6 +35,23 @@ export function useBoardHistory({
   /** When this page last changed each item itself: what it changed is there at once, where another's change glides. */
   const moved = useRef(new Map<string, number>());
 
+  /** An item is about to stand `h` tall to hold its words. Where the last step restyled them, the height goes back and forth with it, or a note stays tall after Undo. */
+  const fitted = (item: Item, h: number) => {
+    const step = steps.current.at(-1);
+    const mine = (patch: { id: string }) => patch.id === item.id;
+    const patch = step?.redo.change?.find(mine) as Record<string, unknown> | undefined;
+    const now: Record<string, unknown> = item;
+    if (!patch || !["size", "font", "bold", "italic"].some((key) => key in patch && patch[key] === now[key])) return;
+    const was = (step!.undo.change?.find(mine) as { h?: number } | undefined)?.h ?? item.h;
+    const also = (op: Op, to: number, from: number): Op => ({
+      ...op,
+      change: op.change?.map((p) => (mine(p) ? { ...p, h: to } : p)),
+      seen: { ...op.seen, [item.id]: { ...op.seen?.[item.id], h: from } },
+    });
+    step!.redo = also(step!.redo, h, was);
+    step!.undo = also(step!.undo, was, h);
+  };
+
   /** Items on their way to the board, or that it refused: nobody deleted those. */
   const adding = useRef(new Set<string>());
   const add = async (items: Item[]) => {
@@ -140,6 +157,7 @@ export function useBoardHistory({
     wasTouched: (id: string) => touched.current.has(id),
     markMoved: (id: string) => void moved.current.set(id, performance.now()),
     isRecent: (id: string) => performance.now() - (moved.current.get(id) ?? -Infinity) < 1000,
+    fitted,
     hasStep: (step: Step) => steps.current.includes(step),
     lastStep: () => steps.current.at(-1),
     dropStep: (step: Step) => {
