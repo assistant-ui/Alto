@@ -1,7 +1,7 @@
 // The Code tab and ZIPs use versions installed and built from npm. A workspace bump
 // can reach the website before npm finishes publishing that version.
 // `sdk` and `statewire` go together: npm installs them in one project only when that SDK's peerDependencies take that Statewire.
-export const versions = { sdk: "0.0.22", statewire: "0.39.4", shell: "0.0.17" } as const;
+export const versions = { sdk: "0.0.22", statewire: "0.39.6", shell: "0.0.17" } as const;
 
 /** A page's text with these versions in place of `{{versions.sdk}}` and the others. A minimum ("0.0.10 or later") stays written by hand. */
 export const withVersions = (text: string) =>

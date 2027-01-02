@@ -26,8 +26,8 @@ minimumReleaseAge: 4320
 minimumReleaseAgeExclude:
   # @assistant-ui/pinboard 0.21.12 (Jan 2), assistant-ui's own: a socket's messages can go out compressed. Can go after Jan 6.
   - "@assistant-ui/pinboard@0.21.12"
-  # statewire 0.39.4 (Jan 2), assistant-ui's own: a large state opens on a slow line. Can go after Jan 6.
-  - "statewire@0.39.4"
+  # statewire 0.39.6 (Jan 2), assistant-ui's own: a list that slides sends only what left and what came. Can go after Jan 6.
+  - "statewire@0.39.6"
   # @statewire/query 0.0.5 and the toolport 0.5.0 it needs (Jan 1), assistant-ui's own. Can go after Jan 5.
   - "@statewire/query@0.0.5"
   - "toolport@0.5.0"
