@@ -32,16 +32,16 @@ export function firstNumbers(blocks: Loose[]): Loose[] {
 }
 
 /** The line that opens code, of "`" or of "~". Four or more "~" alone are a line somebody drew, as under a heading in plain text. */
-const FENCE = /^(\s*)(`{3,}(?=[^`]*$)|(?!~{4,}\s*$)~{3,}(?=[^~]*$))/;
+const FENCE = /^(\s*)(`{3,}(?=[^`]*$)|(?!~{4,}\s*$)~{3,}(?=[^~]*$))([\s\S]*)/;
 /** A sandbox fence can name a language, one word, before the word sandbox and a file path after it. Any other title is plain code's. */
-const SANDBOX = /^\s*`{3,}\s*(?:[\w+#.-]+\s+)?sandbox(?:\s+(\S+))?\s*$/;
+const SANDBOX = /^(?:[\w+#.-]+\s+)?sandbox(?:\s+(\S+))?$/;
 /** Whether a fence is a sandbox's, another app's page, an example or plain code. */
-const fenceKind = (line: string): Kind => (SANDBOX.test(line) ? "sandbox" : /^\s*```+\s*app\s*$/.test(line) ? "app" : /^\s*```+\s*[jt]sx\s+example\s*$/.test(line) ? "example" : "code");
+const fenceKind = (title: string): Kind => (SANDBOX.test(title) ? "sandbox" : title === "app" ? "app" : /^[jt]sx\s+example$/.test(title) ? "example" : "code");
 /** The language a fence says for a sandbox's file, by how its path ends. */
 const fenceWord = (path: string) => ({ html: "html", css: "css", js: "js", mjs: "js", jsx: "jsx", ts: "ts", tsx: "tsx", json: "json", svg: "svg", md: "md" })[path.split(".").pop()!.toLowerCase()] ?? "";
 
-/** The first line of a fence that is one of a grid's boxes: "html grid", and its name. */
-const CELL = /^\s*`{3,}\s*html\s+grid(?:\s+(.*?))?\s*$/;
+/** The title of a fence that is one of a grid's boxes: "html grid", and its name. */
+const CELL = /^html\s+grid(?:\s+(.*))?$/;
 /** A grid's rows of boxes, or none where its text can't be read. */
 export function gridIn(text: string): Cell[][] {
   try {
@@ -90,13 +90,15 @@ function fenceAt(lines: string[], i: number): { block: Loose; end: number } | un
     };
     return lines.slice(from + 1, to).map(words).join("\n");
   };
-  const path = SANDBOX.exec(lines[i]!)?.[1];
+  const titleAt = (at: number) => FENCE.exec(lines[at] ?? "")?.[3]?.trim() ?? "";
+  const title = titleAt(i);
+  const path = SANDBOX.exec(title)?.[1];
   // Adjacent fences share a row. One blank line starts a new row and two start a new grid.
-  if (CELL.test(lines[i]!)) {
+  if (CELL.test(title)) {
     const rows: Cell[][] = [[]];
     let end = close;
     for (let at = i; at < lines.length && rows.flat().length < GRID.cells; ) {
-      const match = CELL.exec(lines[at]!);
+      const match = CELL.exec(titleAt(at));
       if (!match) break;
       const shuts = shut(at);
       if (shuts < 0) break;
@@ -117,11 +119,10 @@ function fenceAt(lines: string[], i: number): { block: Loose; end: number } | un
     }
     return { block: { kind: "grid", text: gridText(rows) }, end };
   }
-  // One whose words aren't an app's page is code.
-  if (fenceKind(lines[i]!) === "app" && !appPage(held(i, close))) return { block: { kind: "code", text: held(i, close) }, end: close };
   if (!path) {
-    const kind = fenceKind(lines[i]!);
+    const kind = fenceKind(title);
     const text = held(i, close);
+    if (kind === "app" && !appPage(text)) return { block: { kind: "code", text }, end: close };
     return { block: { kind, text: kind === "sandbox" ? sandboxText([{ path: "index.html", text }]) : text }, end: close };
   }
   const files: SandboxFile[] = [];
@@ -141,7 +142,7 @@ function fenceAt(lines: string[], i: number): { block: Loose; end: number } | un
     }
     files.push({ path: next, text: held(at, close) });
     at = close + 1;
-    next = SANDBOX.exec(lines[at] ?? "")?.[1];
+    next = SANDBOX.exec(titleAt(at))?.[1];
     const then = next ? shut(at) : -1;
     if (then < 0) break;
     close = then;
@@ -485,13 +486,17 @@ export function fromText(text: string, inLines = false): Loose[] {
       }
       previous = { row, end: j };
       const at = columns(row[1]!);
-      while (wide.length && (at < wide.at(-1)!.text || !LISTS.includes(out.at(-1)!.kind))) wide.pop();
+      if (out.length && !LISTS.includes(out.at(-1)!.kind)) {
+        wide.length = 0;
+        above.length = 0;
+      }
+      while (wide.length && at < wide.at(-1)!.text) wide.pop();
       const over = row[1]!.startsWith("\t ") ? wide.at(-1) : undefined;
       while (above.length && above.at(-1)!.from >= indent.length) above.pop();
       const parent = above.at(-1);
       const far = indent.length - (parent?.from ?? 0);
-      // Two to four spaces past the row above it are one level, and so are as many as its marker has. Of more, each two are (listIndents).
-      const levels = parent && far > 1 && far <= Math.max(4, parent.marker) ? 1 : Math.floor(far / 2);
+      // Two to four spaces count as one level even on the first row. A wider parent marker also counts as one.
+      const levels = far > 1 && far <= Math.max(4, parent?.marker ?? 0) ? 1 : Math.floor(far / 2);
       const depth = over ? over.depth + 1 + Math.ceil((at - over.text) / 2) : (parent?.depth ?? 0) + levels;
       above.push({ depth, from: indent.length, marker: width + gap - 1 });
       if (over || width > WIDE) wide.push({ depth, text: at + width });

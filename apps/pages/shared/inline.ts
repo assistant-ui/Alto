@@ -141,15 +141,19 @@ function codeEnd(text: string, start: number): number {
   return -1;
 }
 
-/** An address with a title after it, in Markdown from outside: [words](https://example.com "Title"). Pages has no place for the title. */
-const TITLED = /((?:https?|mailto):(?:[^\s<>()]|\([^\s()]*\))+)\s+(?:"(?:[^"\\]|\\[^])*"|'(?:[^'\\]|\\[^])*')\s*(?=\))/iy;
+/** After an address in Markdown from outside, skip spaces and an optional title. */
+const TITLE = /\s+(?:(?:"(?:[^"\\]|\\[^])*"|'(?:[^'\\]|\\[^])*'|\((?:[^()\\]|\\[^])*\))\s*)?\)/y;
 /** Where the address of a link or a picture that starts at `start` leads and ends, where a page can hold it. */
 function addressAt(md: string, start: number, outside?: Outside): { href: string; end: number } | undefined {
-  TITLED.lastIndex = start;
-  const titled = outside && TITLED.exec(md)?.[1];
-  const end = titled ? TITLED.lastIndex : linkEnd(md, start);
-  const href = end < 0 ? undefined : linkOf(titled ?? md.slice(start, end));
-  return href ? { href, end: end + 1 } : undefined;
+  let end = linkEnd(md, start, !!outside);
+  let afterTitle: number | undefined;
+  if (end >= 0 && md[end] !== ")") {
+    TITLE.lastIndex = end;
+    if (TITLE.test(md)) afterTitle = TITLE.lastIndex;
+    else end = linkEnd(md, start);
+  }
+  const href = end < 0 ? undefined : linkOf(md.slice(start, end));
+  return href ? { href, end: afterTitle ?? end + 1 } : undefined;
 }
 
 function tokens(md: string, outside?: Outside): Token[] {
@@ -159,6 +163,7 @@ function tokens(md: string, outside?: Outside): Token[] {
   let row: Row | undefined;
   let rowEnd = 0;
   let addressEnd = 0;
+  let afterSlash = -1;
   const open: Under[] = [];
   const text = (s: string) => {
     const last = out.at(-1);
@@ -204,13 +209,18 @@ function tokens(md: string, outside?: Outside): Token[] {
       let end = i + 1;
       while (md[end] === ch) end++;
       const marks = i >= addressEnd && end - i < 4;
-      const opens = marks && !space(md[end]) && !wordy(md[i - 1]);
-      const closes = marks && !space(md[i - 1]) && !wordy(md[end]);
+      // In "_he_/_she_" the slash separates marks. Only open after it if a mark closed before it,
+      // so paths like "src/__tests__/__mocks__/a.ts" stay plain.
+      const slash = md[end] === "/" && md[end + 1] === "_";
+      const opens = marks && !space(md[end]) && (i === afterSlash || !wordy(md[i - 1]));
+      const closes = marks && !space(md[i - 1]) && (slash || !wordy(md[end]));
       for (const s of end - i === 3 ? ["__", "_"] : [md.slice(i, end)]) {
         const from = closes ? open.findLastIndex((o) => o.s === s) : -1;
         const token: Under = { t: "_", s, mark: from >= 0 };
-        if (token.mark) open.splice(from, 1)[0]!.mark = true;
-        else if (opens) open.push(token);
+        if (token.mark) {
+          open.splice(from, 1)[0]!.mark = true;
+          if (slash) afterSlash = end + 1;
+        } else if (opens) open.push(token);
         out.push(token);
       }
       i = end;
@@ -332,7 +342,9 @@ const escaped = (text: string, outside?: boolean) => {
 export function toOutside(md: string): string {
   if (!/[_!]|\]\(/.test(md)) return md;
   const runs = fromMarkdown(md);
-  return JSON.stringify(fromMarkdown(md, {})) === JSON.stringify(runs) ? md : toMarkdown(runs, true);
+  // Other Markdown readers also treat links like "![x](mailto:a@b.c)" as pictures.
+  if (!md.includes("![") && JSON.stringify(fromMarkdown(md, {})) === JSON.stringify(runs)) return md;
+  return toMarkdown(runs, true);
 }
 
 /** Runs as a block's inline Markdown, or as Markdown for `outside`. Bold and italic end at a word, so the space at either end of one is outside it. */

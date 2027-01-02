@@ -748,9 +748,9 @@ export const MAX_LINK = 2000;
  * agents and other apps write them. Pages wrote a "(" as it is and its ")" as "%29" until Dec 2026, also a "(" with no
  * ")" at all: where a space or another link comes before every pair is closed, the link ends at the first ")". What else
  * marks words (*, ==, [) is found in addresses too, and ends none. The page reads and writes links with this
- * (inline.ts).
+ * (inline.ts). With `beforeTitle`, stop at the space before a possible Markdown title.
  */
-export function linkEnd(text: string, start: number): number {
+export function linkEnd(text: string, start: number, beforeTitle = false): number {
   let depth = 0;
   let first = -1;
   // Three times as long: each parenthesis can be written as three characters.
@@ -762,7 +762,10 @@ export function linkEnd(text: string, start: number): number {
       depth--;
     } else if (ch === "(") depth++;
     else if (depth && text.startsWith("%29", i)) depth--;
-    else if (/\s/.test(ch) || text.startsWith("](", i)) break;
+    else if (/\s/.test(ch)) {
+      if (beforeTitle && !depth && i > start) return i;
+      break;
+    } else if (text.startsWith("](", i)) break;
   }
   return first < 0 ? text.indexOf(")", start) : first;
 }
