@@ -297,21 +297,25 @@ function conflicts(now: unknown, seen: unknown, next?: unknown): boolean {
   return value !== seen && (next === undefined || value !== valueOf(next));
 }
 
-export type Seen = Record<string, unknown>;
+/** An item's or the settings' fields, as they are or as a change names them. */
+type Fields = Readonly<Record<string, unknown>>;
+declare const SEEN: unique symbol;
+/** What a change saw: the value each field it depends on had. Only `seenFields` makes one, so which fields those are is decided in one place. */
+export type Seen = Fields & { readonly [SEEN]: true };
 export type Observations = Record<string, Seen>;
 const box = ["x", "y", "w", "h", "rot"] as const;
 const geometry = [...box, "points", "from", "to"];
 
 /** The page fits word heights and joined lines' boxes. A joined line still keeps any free end. */
-const fittedFields = (item: Seen): string[] => (item.kind === "note" || item.kind === "text" ? ["h"] : item.kind === "line" && (item.from || item.to) ? ["x", "y", "w", "h"] : []);
+const fittedFields = (item: Fields): string[] => (item.kind === "note" || item.kind === "text" ? ["h"] : item.kind === "line" && (item.from || item.to) ? ["x", "y", "w", "h"] : []);
 
 /** The rule of a page's marks: what `freeEnds` and `itemMark` make of an item. Another number with each change of it. */
 const RULE = 4;
 
 /** Compare the ends together, including when two people let go of the same joined end. */
-function freeEnds(item: Seen) {
+function freeEnds(item: Fields) {
   if (item.kind !== "line") return;
-  const { from, to, x, y, w, h } = item as LineItem;
+  const { from, to, x, y, w, h } = item as unknown as LineItem;
   return ruleMark(RULE, [from || [x, y], to || [R(x + w), R(y + h)]]);
 }
 
@@ -319,13 +323,13 @@ function freeEnds(item: Seen) {
 const freeSeen = ({ free }: Seen) => (byRule(RULE, free) ? free : undefined);
 
 /** Whether this field, and the others of its place and size that the page changed with it, still have the values it saw. */
-export function unchanged(now: Seen, seen: Seen, key: string): boolean {
+export function unchanged(now: Fields, seen: Seen, key: string): boolean {
   const changed = (field: string) => conflicts(now[field], seen[field]);
   return geometry.includes(key) ? !geometry.some(changed) && !conflicts(freeEnds(now), freeSeen(seen)) : !changed(key);
 }
 
 /** What a change depends on: the fields it makes another. Words have their own base for merging, and the height of a note or a text, which its words change too, goes with its width. */
-export function seenFields(now: Seen, patch: Seen): Seen {
+export function seenFields(now: Fields, patch: Fields): Seen {
   const keys = new Set(Object.keys(patch));
   keys.delete("id");
   keys.delete("text");
@@ -339,13 +343,13 @@ export function seenFields(now: Seen, patch: Seen): Seen {
   }
   const seen = Object.fromEntries([...keys].map((key) => [key, valueOf(now[key])]));
   if (free) seen.free = free;
-  return seen;
+  return seen as Seen;
 }
 
 /** A remove checks every field except those the page fits itself. */
 export const itemMark = (item: Item) => {
   const but = fittedFields(item);
-  const values = fieldsOf(item.kind).filter((key) => !but.includes(key)).map((key) => (item as Seen)[key]);
+  const values = fieldsOf(item.kind).filter((key) => !but.includes(key)).map((key) => (item as Fields)[key]);
   if (but.length && item.kind === "line" && !(item.from && item.to)) values.push(freeEnds(item));
   return ruleMark(RULE, [item.kind, ...values]);
 };
@@ -359,7 +363,7 @@ function stays(item: Item, saw?: Record<string, string>, marks?: Record<string, 
 /** What the board can still take of a checked settings patch. */
 export function changeSettings(settings: Settings, patch: Partial<Settings>, seen?: Seen): string[] {
   const kept: string[] = [];
-  const now: Seen = settings;
+  const now: Record<string, unknown> = settings;
   for (const [key, value] of Object.entries(patch)) {
     if (conflicts(now[key], seen?.[key], value)) kept.push(key);
     else now[key] = value;

@@ -19,10 +19,13 @@ export type Op = {
 export function observed(op: Op, byId: ById): Op {
   const out = { ...op };
   if (op.change && !op.seen) {
+    // A line that settle names twice is seen once, by all that changes of it.
+    const patches = new Map<string, Patch>();
+    for (const patch of op.change) patches.set(patch.id, { ...patches.get(patch.id), ...patch });
     const seen: Observations = Object.create(null);
-    for (const patch of op.change) {
-      const item = byId.get(patch.id);
-      if (item) seen[patch.id] = { ...seen[patch.id], ...seenFields(item, patch) };
+    for (const [id, patch] of patches) {
+      const item = byId.get(id);
+      if (item) seen[id] = seenFields(item, patch);
     }
     out.seen = seen;
   }

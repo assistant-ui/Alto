@@ -2,7 +2,7 @@
 // touched for text fitting, and which items moved locally so they snap instead of gliding).
 import { carriedOut, errorText } from "alto-ui/error-text";
 import { useRef, useState } from "react";
-import { settle, type Item } from "../shared/board";
+import { seenFields, settle, type Item } from "../shared/board";
 import type { ById } from "../shared/geometry";
 import type { Send } from "./board";
 import { batches, changesNothing, inverse, leftAlone, observed, removals, unlessChanged, type Op } from "./ops";
@@ -35,7 +35,11 @@ export function useBoardHistory({
   /** When this page last changed each item itself: what it changed is there at once, where another's change glides. */
   const moved = useRef(new Map<string, number>());
 
-  /** An item is about to stand `h` tall to hold its words. Where the last step restyled them, the height goes back and forth with it, or a note stays tall after Undo. */
+  /**
+   * An item is about to stand `h` tall to hold its words. Where the last step restyled them, the height goes back and forth
+   * with it, or a note stays tall after Undo. Whether the step then depends on the height is `seenFields`' to say: one
+   * that changed the width too doesn't, so somebody else's words, which make the item taller, don't hold its place and size back.
+   */
   const fitted = (item: Item, h: number) => {
     const step = steps.current.at(-1);
     const mine = (patch: { id: string }) => patch.id === item.id;
@@ -43,11 +47,11 @@ export function useBoardHistory({
     const now: Record<string, unknown> = item;
     if (!patch || !["size", "font", "bold", "italic"].some((key) => key in patch && patch[key] === now[key])) return;
     const was = (step!.undo.change?.find(mine) as { h?: number } | undefined)?.h ?? item.h;
-    const also = (op: Op, to: number, from: number): Op => ({
-      ...op,
-      change: op.change?.map((p) => (mine(p) ? { ...p, h: to } : p)),
-      seen: { ...op.seen, [item.id]: { ...op.seen?.[item.id], h: from } },
-    });
+    const also = (op: Op, to: number, from: number): Op => {
+      const change = op.change?.map((p) => (mine(p) ? { ...p, h: to } : p));
+      const saw = seenFields({ ...op.seen?.[item.id], kind: item.kind, h: from }, change?.find(mine) ?? {});
+      return { ...op, change, seen: { ...op.seen, [item.id]: saw } };
+    };
     step!.redo = also(step!.redo, h, was);
     step!.undo = also(step!.undo, was, h);
   };
