@@ -45,11 +45,11 @@ by the intended distance. A layer stores its exact `place` when reversing a fit 
 When two people type, a measured box can change as their words merge. A new layer keeps any existing layer with its id. Text edits merge with newer words.
 The page offers the unsaved words to copy if the combined text is too long.
 
-An agent can send the revision from `read` with a whole node or a `set`. Only fields changed from that read
-are written. A competing edit to the same field refuses the batch. So does a place, an index or a parent read before
-a fit gave the layer, or the group it goes into, other numbers: none is adjusted. The file keeps up to 4,096 revisions in
-memory for a day. A current revision still works after a restart. Read again if an older revision is no
-longer available or a merge returned none.
+Agents pass `rev` on edits and deletes. Setting `x`, `y`, `rotation`, `index` or `parentId` needs the current layer
+`rev` and the destination’s `parentRev` on the op. Omit a new layer’s rev and the parent’s at top level or after
+creating or editing it with its rev in this batch. Other fields merge unless edits conflict. Use `apply`’s
+`revs[id] = { x, y, rev }` for the next edit: a fit can change all three. It has the layers the agent made or named by
+their current rev, and no others, as a rev says that its agent has read the whole layer.
 
 The agent’s `apply` sizes each text once per batch, at the last `set` that changes its `content` or `fontSize`. Giving a `width` or
 `height` in that same `set` turns off automatic sizing. An earlier `set` of `width`, `height` or `x` determines the
