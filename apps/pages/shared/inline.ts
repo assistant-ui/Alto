@@ -216,7 +216,7 @@ function tokens(md: string, outside?: Outside): Token[] {
     if (number) {
       text(number[1] + ".");
       i += number[0].length;
-    } else if (ch === "\\" && i + 1 < md.length && ("\\*~`[]<=".includes(md[i + 1]!) || (outside && "_!".includes(md[i + 1]!)))) {
+    } else if (ch === "\\" && i + 1 < md.length && ("\\*~`[]<=".includes(md[i + 1]!) || (outside && "_!#>|".includes(md[i + 1]!)))) {
       text(md[i + 1]!);
       i += 2;
     } else if (ch === "`") {
@@ -368,7 +368,7 @@ const escaped = (text: string, outside?: boolean) => {
 
 /** A block's words as Markdown for outside, where "_" marks words too, "![" starts a picture and a link can have a title: what would be read so there gets a backslash. */
 export function toOutside(md: string): string {
-  if (!/[_!]|\]\(/.test(md)) return md;
+  if (!/[_!]|\]\(|\\[#>|]/.test(md)) return md;
   const runs = fromMarkdown(md);
   // Other Markdown readers also treat links like "![x](mailto:a@b.c)" as pictures.
   if (!md.includes("![") && JSON.stringify(fromMarkdown(md, {})) === JSON.stringify(runs)) return md;
