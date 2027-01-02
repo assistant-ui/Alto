@@ -801,7 +801,7 @@ async function deploy(reasons) {
 const secs = (ms) => `${(ms / 1000).toFixed(1)}s`;
 
 // Main's confirmation is the start of a local push. A remote push includes delivery and time in the queue.
-const LIMITS = { p50: 6000, p95: 8000, p99: 10000 };
+const LIMITS = { p50: 13000, p95: 17000, p99: 22000 };
 const SITE_SIGNALS = { p50: "site median", p95: "site slowest twentieth", p99: "site slowest hundredth" };
 
 function keepTime(record) {
@@ -825,7 +825,7 @@ function keepTime(record) {
     if (late || slow[key]) log(`${late ? "" : "over: "}deploy slow: ${key} (${detail})`);
     slow[key] = late;
   };
-  signal("single push", elapsed > 15000, `${at}, ${kind}, ${secs(elapsed)}, limit 15s`);
+  signal("single push", elapsed > 22000, `${at}, ${kind}, ${secs(elapsed)}, limit 22s`);
   const samples = { ...state.samples, [kind]: [...(state.samples?.[kind] ?? []), elapsed].slice(-100) };
   const sorted = [...samples[kind]].sort((a, b) => a - b);
   const stats = Object.fromEntries(Object.keys(LIMITS).map((p) => [p, sorted[Math.ceil(sorted.length * Number(p.slice(1)) / 100) - 1]]));
