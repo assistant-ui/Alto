@@ -631,6 +631,15 @@ function $nodes<B extends Loose>(blocks: B[], made: (node: LexicalNode, block: B
 
 /** Whether a list item holds lists and nothing else, which is how Lexical sets rows in: it is no row and takes no number. */
 const $setsIn = (item: ListItemNode) => !item.isEmpty() && item.getChildren().every($isListNode);
+/** ORDERED_LIST for "1. " and for the number the row would show: a typed list keeps no number, so the year in "2026. 12. 29." or the day in "24. Dezember" would be lost. */
+const TYPED_NUMBER: ElementTransformer = {
+  ...ORDERED_LIST,
+  replace: (row, children, match, isImport) => {
+    const above = row.getPreviousSibling();
+    const next = $isListNode(above) && above.getListType() === "number" ? above.getStart() + above.getChildren().filter((item) => !$setsIn(item as ListItemNode)).length : 1;
+    return (match[2] === "1" || match[2] === String(next)) && ORDERED_LIST.replace(row, children, match, isImport);
+  },
+};
 /** The table whose cell the keyboard is in. */
 export const tableAt = (): string | undefined => document.activeElement?.closest<HTMLElement>('[data-kind="table"]')?.dataset.for;
 /** Whether a node stands as a block of its own: not words, a link or a break in a row. */
@@ -967,7 +976,7 @@ export class Editor {
       editor.registerUpdateListener(({ tags, dirtyElements, dirtyLeaves }) => this.#updated(tags, dirtyElements.size > 0 || dirtyLeaves.size > 0)),
       () => stop.abort(),
       // Markdown that is typed turns into what it stands for.
-      registerMarkdownShortcuts(editor, [HEADING, QUOTE, CHECK_LIST, UNORDERED_LIST, ORDERED_LIST, RULE, CODE, INLINE_CODE, BOLD_ITALIC_STAR, BOLD_STAR, ITALIC_STAR, STRIKETHROUGH, HIGHLIGHT]),
+      registerMarkdownShortcuts(editor, [HEADING, QUOTE, CHECK_LIST, UNORDERED_LIST, TYPED_NUMBER, RULE, CODE, INLINE_CODE, BOLD_ITALIC_STAR, BOLD_STAR, ITALIC_STAR, STRIKETHROUGH, HIGHLIGHT]),
     );
     editor.update(() => this.#build([START]), { tag: REMOTE, discrete: true });
     editor.setRootElement(root);
