@@ -288,7 +288,8 @@ export function splitCommas(text: string) {
  * Numbers are copied as they are written, whole: with their . and , (which is the decimal one depends on the language),
  * sign, currency or %, and dates, times, ranges and phone numbers in one piece. Half of one looks like another number.
  */
-const spaceChars = String.raw` \u00a0\u202f`;
+const groupSpaces = String.raw`\u00a0\u2009\u202f`;
+const spaceChars = ` ${groupSpaces}`;
 const space = `[${spaceChars}]`;
 const rangeDash = `[–${hyphenChars}]`;
 // An en dash makes “-10–-5” a range. “10--5” can be subtraction.
@@ -331,7 +332,7 @@ const tenThousands = "[十百千万萬億亿兆십백천만억조]";
 const listing = "[/とやのはがをにもへで和与與及或과와및]";
 const notSameUnit = (name: string) =>
   String.raw`(?!(?<=\p{N}[%‰]?${space}?${tenThousands}{0,3}${space}?(?<${name}>[\p{L}\p{M}°℃℉′″²³\u3300-\u33ff/]{1,8}?))(?<!${listing})[−+]` +
-  String.raw`(?:${currencySymbol}${space}?)?\p{N}[\p{N}.,/'’\u00a0\u202f]*[%‰]?${space}?${tenThousands}{0,3}${space}?\k<${name}>)`;
+  String.raw`(?:${currencySymbol}${space}?)?\p{N}[\p{N}.,/'’${groupSpaces}]*[%‰]?${space}?${tenThousands}{0,3}${space}?\k<${name}>)`;
 // Else (“100円−30”, “10個−3本”) by these, the common ones.
 const units = [
   "[°℃℉′″\\u3300-\\u33ff]",
@@ -379,11 +380,11 @@ const numberSuffix = String.raw`(?:${exponent}|,${rangeDash}{1,2}(?![\p{L}\p{N}]
 const areaCode = String.raw`0[1-9]\d${space}(?!${yearFirstDate})(?:\d{3}${localSeparator})?\d{4}`;
 // The fraction belongs to “1–2 1/2”, but stands alone after a date or phone number like “2026-02-12” or “555-123-4567”.
 const rangeEnd = String.raw`(?:${exponent})?${rangeSeparator}(?:(?<!\d${rangeDash}\d+${rangeDash})${mixed}|\.?${digit}+)`;
-const numberEnd = String.raw`(?:${rangeEnd}|[.,:/\u2044'’]${digit}+|[\u00a0\u202f](?!${areaCode})\d{3}${groupEnd})*${numberSuffix}`;
+const numberEnd = String.raw`(?:${rangeEnd}|[.,:/\u2044'’]${digit}+|[${groupSpaces}](?!${areaCode})\d{3}${groupEnd})*${numberSuffix}`;
 const plain = `${firstDigits}${numberEnd}`;
 const currencyPrefix = `${currencySymbol}${space}?${priceSign}?`;
 const currencySuffix = String.raw`${space}?\p{Sc}(?!\d)`;
-// Ordinary spaces group thousands only with a currency symbol. Nonbreaking spaces also group plain numbers.
+// Ordinary spaces group thousands only with a currency symbol. Thin and nonbreaking spaces also group plain numbers.
 const groups = String.raw`\d{1,3}(?:${space}(?!${areaCode})\d{3})+${groupEnd}`;
 const grouped = numberStart + groups;
 const centsAndDash = String.raw`(?:[.,]\d{1,2})?${rangeSeparator}`;
@@ -407,8 +408,8 @@ const phoneAt = new RegExp(phone, "uy");
 const phoneHyphen = new RegExp(`[${hyphenChars}]`);
 const negativeStart = new RegExp(`^(?:${currencySymbol}${space}?)?[−${hyphenChars}]`, "u");
 const amountMark = new RegExp(String.raw`[%‰\p{Sc}${fractions}]|${exponent}$|${mixed}$`, "u");
-// Cents distinguish “+1.234.567,89” and “+1 234 567,50” (with U+202F or U+00A0) from phone numbers.
-const withCents = /^\+(?:[\d.]+[.,]|\d{1,3}(?:[\u00a0\u202f]\d{3})+,)\d{1,2}$/;
+// Cents distinguish “+1.234.567,89” and “+1 234 567,50” from phone numbers.
+const withCents = new RegExp(String.raw`^\+(?:[\d.]+[.,]|\d{1,3}(?:[${groupSpaces}]\d{3})+,)\d{1,2}$`);
 const centsAfter = new RegExp(String.raw`^,\d{1,2}(?![.,:${spaceChars}]?\d)`);
 const offset = String.raw`(?:[Zz]|[+${hyphenChars}](?:[01]\d|2[0-3])(?::?[0-5]\d)?)`;
 // A comma after hh:mm:ss starts a fractional second only where a zone follows. Else the next value of a list comes after it.
@@ -506,6 +507,8 @@ const listComma = new RegExp(
   String.raw`(?<=(?<!\d[.:/]?)(?:${listDate}|${timeRange})),` +
     String.raw`|,(?=(?:${listDate}|${listTime})(?![.:/]?\d))` +
     String.raw`|(?<=(?<!${wordChar}|\d[.:/\u2044])${listDecimal}),(?=${listDecimal}(?![.:/\u2044]?\d))` +
+    // In “€1 234,56,2 500 €” the first price already has cents and the second has its own currency.
+    String.raw`|(?<=${currencyPrefix}${groups}[.,]\d{1,2}),(?=${groups}${priceEnd})` +
     String.raw`|(?<=(?<!\d[.:/\u2044]?)${listFraction}),(?=${listFraction}(?![.:/\u2044]?\d)|${mixedDigits})`,
   "u",
 );

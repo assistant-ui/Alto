@@ -195,12 +195,14 @@ and phone numbers (`+44 20 7946‐0958`).
 It keeps a timestamp such as `2026‑12‑20T14:35:20Z`
 or `2026-12-20T14:35:20.123+05:30` as one item, exactly as written. A currency symbol before
 or after the amount keeps groups of three digits together, as in `€1 234,56` or `1 234,56 €`.
+Thin spaces stay as written, including next to the currency symbol, as in `€ 1 234,56` or `2 500 €`.
+In `€1 234,56,2 500 €`, only the second comma separates the two prices.
 In `800‐1 500 €` and `1 200‑1 500 €`, both amounts and the currency symbol form one item.
 In `99–1 200 €` and `€1000–1 200`, the `1` has fewer digits than the first price, so `1 200` stays together.
 Only digits before the decimal point or comma count, so `99,50–1 200 €` and `€99.50–1 200` also stay whole.
 In `€5–10 200`, the `200` stays separate.
 Prices ending in a fraction, such as `€1 200⅜` and `1 200⅜ €`, also stay whole.
-It keeps `+1 234 567,50` whole when nonbreaking or narrow nonbreaking spaces separate groups of three.
+It keeps `+1 234 567,50` whole when thin, nonbreaking or narrow nonbreaking spaces separate groups of three.
 At the end of a sentence, `+1.234.567,89.` gives `+1.234.567,89`.
 With an ordinary space and no currency symbol, `1 200` gives two items.
 
