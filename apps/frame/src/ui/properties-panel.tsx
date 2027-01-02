@@ -301,7 +301,7 @@ function PaintSection({
       {(Array.isArray(list) && list.length === rows.length ? list : rows).map((paint, i) => (
         <div key={keys[i]} className="flex items-center gap-1">
           <div className="flex h-7 min-w-0 flex-1 items-center gap-1 rounded-md bg-field pl-1.5">
-            <ColorSwatch label={`${title} ${i + 1} color`} color={paint.color} disabled={readOnly} onPreview={(color) => onChange(update(i, { color }), true)} onCommit={(color) => onChange(update(i, { color }))} />
+            <ColorSwatch label={`${title} ${i + 1} color`} color={paint.color} disabled={readOnly} onPreview={(color) => onChange(update(i, { color }), true)} onCommit={(color) => onChange(update(i, { color }))} onCancel={() => editor.cancelPreview()} />
             <HexField label={`${title} ${i + 1} hex`} color={paint.color} readOnly={readOnly} onCommit={(color) => onChange(update(i, { color }))} />
           </div>
           <div className="w-[68px] shrink-0">

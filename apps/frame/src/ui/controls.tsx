@@ -205,10 +205,10 @@ export function NumberField({
  * A native color picker whose live changes preview and whose final pick commits once. It stays the same input through a
  * pick: its preview changes `color`, and an input made anew for it would leave the pick's final change on the old one.
  */
-export function ColorSwatch({ label, color, disabled, onPreview, onCommit }: { label: string; color: string; disabled?: boolean; onPreview: (color: string) => void; onCommit: (color: string) => void }) {
+export function ColorSwatch({ label, color, disabled, onPreview, onCommit, onCancel }: { label: string; color: string; disabled?: boolean; onPreview: (color: string) => void; onCommit: (color: string) => void; onCancel: () => void }) {
   const ref = useRef<HTMLInputElement>(null);
-  const handlers = useRef({ onPreview, onCommit });
-  handlers.current = { onPreview, onCommit };
+  const handlers = useRef({ onPreview, onCommit, onCancel });
+  handlers.current = { onPreview, onCommit, onCancel };
   // A color from elsewhere (an undo, the hex field, someone else) shows in it.
   useEffect(() => {
     if (ref.current && ref.current.value !== color.toLowerCase()) ref.current.value = color;
@@ -216,13 +216,22 @@ export function ColorSwatch({ label, color, disabled, onPreview, onCommit }: { l
   useEffect(() => {
     const input = ref.current;
     if (!input) return;
-    const onInput = () => handlers.current.onPreview(input.value);
-    const onChange = () => handlers.current.onCommit(input.value);
+    let picking = false;
+    const onInput = () => {
+      picking = true;
+      handlers.current.onPreview(input.value);
+    };
+    const onChange = () => {
+      picking = false;
+      handlers.current.onCommit(input.value);
+    };
     input.addEventListener("input", onInput);
     input.addEventListener("change", onChange);
     return () => {
       input.removeEventListener("input", onInput);
       input.removeEventListener("change", onChange);
+      // Its paint can go in the middle of a pick, and the field with it: the preview would stay.
+      if (picking) handlers.current.onCancel();
     };
   }, []);
   return (
