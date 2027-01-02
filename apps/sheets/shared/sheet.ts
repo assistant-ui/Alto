@@ -12,7 +12,8 @@
 // arguments), #ERROR! (a formula that can't be read, or that Sheets has a fault with) and #CALC! (more calculation than one run does: MAX_WORK). Each
 // comes with a sentence saying why.
 
-import { normalizeMinus } from "../../shared/minus";
+import { BEFORE, BEHIND, DECIMAL_COMMA, GROUPED, narrow, PLAIN, SPACE } from "../../shared/amount";
+export { BEFORE, BEHIND, narrow, SYMBOL } from "../../shared/amount";
 
 /** The sheet's size: rows 1 to 1000, columns A to Z. */
 export const MAX_ROWS = 1000;
@@ -303,20 +304,10 @@ function percentage(mantissa: string, exponent = ""): number {
   return Number(`${mantissa}e${BigInt(exponent.slice(1)) - 2n}`);
 }
 
-/** The currency signs, and the letters some have instead, which a space may keep from the number. */
-export const SYMBOL = "[$₩€£¥]";
-const LETTERS = String.raw`(?:R\$|CHF|kr\.?|zł|Kč)`;
-const SPACE = String.raw`[ \u00a0\u202f]`;
-/** A currency before a number, and behind it. */
-export const BEFORE = `(?:${SYMBOL}|${LETTERS}${SPACE}?)`;
-export const BEHIND = `(?:${SYMBOL}|${LETTERS})`;
 /** What a currency and its number are written with, besides digits. */
 export const MONEY_CHARS = "$₩€£¥RCHFkrzłKč '’\u00a0\u202f";
 
 const NUMBER = new RegExp(String.raw`^([+-]?)(${BEFORE}?)([\d.][\d.,'’ \u00a0\u202f]*)([eE][+-]?\d+)?(%?)${SPACE}?(${BEHIND}?)$`);
-const PLAIN = /^(?:\d{1,3}(?:,\d{3})+(?:\.\d*)?|\d+(?:\.\d*)?|\.\d+)$/;
-/** An amount in the other ways to write one: 1.200,50 and 1 200,50 and 1'200.50. */
-const GROUPED = /^[1-9]\d{0,2}([.'’ \u00a0\u202f])\d{3}(?:\1\d{3})*(?:([.,])\d+)?$/;
 
 /** How a number is spelled: `digits` in plain ones with a decimal point, `before` and `behind` its currency (behind with a space), and whether it has marks of thousands and a comma for the decimals. */
 export type Spelling = { sign: string; before: string; digits: string; power: string; percent: string; behind: string; grouped: boolean; comma: boolean };
@@ -339,16 +330,13 @@ export function spelling(text: string): Spelling | undefined {
     const [whole, part] = point ? amount.split(point) : [amount];
     return as(`${whole!.replace(/\D/g, "")}${part ? `.${part}` : ""}`, true, mark === "." || point === ",");
   }
-  return /^\d+,\d+$/.test(amount) ? as(amount.replace(",", "."), false, true) : undefined;
+  return DECIMAL_COMMA.test(amount) ? as(amount.replace(",", "."), false, true) : undefined;
 }
 
 /** `text`, a number with a decimal point, as spelling() reads it with one: 1.459 € gets a fourth decimal, as it would be 1459. Undefined for text that isn't one. */
 export function withPoint(text: string): string | undefined {
   return [text, text.replace(/\.\d{3}(?!\d)/, (part) => `${part}0`)].find((way) => spelling(way)?.comma === false);
 }
-
-/** Trim spaces and normalize the minus sign and full-width characters (−１２％ as -12% and ￥（800） as ¥(800)). */
-export const narrow = (input: string) => normalizeMinus(input.trim()).replace(/[０-９．，％＋－＄￡￥￦（）]/g, (wide) => wide.normalize("NFKC"));
 
 /** The currency a number is typed with, or "". It starts with a space if it goes behind the number. */
 export function currencyOf(input: string): string {

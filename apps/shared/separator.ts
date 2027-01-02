@@ -1,4 +1,4 @@
-import { normalizeMinus } from "./minus";
+import { amountOf, narrow } from "./amount";
 import { isQuotedTsvField } from "./tsv-quote";
 
 /** What can part the cells of a CSV. */
@@ -7,14 +7,6 @@ const MARKS: Separator[] = [",", ";", "\t", "|"];
 
 /** The rows that decide, at most. */
 const READ = 1000;
-/** An amount with no more than a decimal comma: € -5,00 and 1.200,50 € and 12. And the accounting zero: - €.
- * Require a nonempty currency prefix when present and end the number on a non-space to avoid backtracking over spaces. */
-const AMOUNT = /^[-+(]?\s*(?:[^\d\s,;|"]{1,3}\s*(?:-\s*)?)?(\d[\d.'’ \u00a0\u202f]*(,\d+)?|-)(?<!\s)\s*[^\d\s,;|"]{0,3}\)?$/;
-
-function isAmount(text: string): boolean {
-  if (text.startsWith("(") && text.endsWith(")")) text = text.slice(0, -1).trimEnd() + ")";
-  return AMOUNT.test(normalizeMinus(text));
-}
 
 /** A row as `by` parts it: its text, its columns, and whether its quotes are around whole cells: none ends inside one, or begins after another mark. */
 type Row = { text: string; columns: number; sound: boolean };
@@ -22,6 +14,7 @@ type Row = { text: string; columns: number; sound: boolean };
 /** The first rows of `text` parted by `by`, without the empty ones. Quoted cells may hold marks and line breaks. */
 function rowsBy(text: string, by: Separator): Row[] {
   const rows: Row[] = [];
+  const next = new RegExp(`[${by}\r\n"]`, "g");
   const ends = (at: number) => at >= text.length || text[at] === by || text[at] === "\r" || text[at] === "\n";
   for (let i = text.startsWith("\uFEFF") ? 1 : 0; i < text.length && rows.length < READ; i++) {
     const start = i;
@@ -35,7 +28,13 @@ function rowsBy(text: string, by: Separator): Row[] {
         while (!ends(i) && (text[i] === " " || text[i] === "\t")) i++;
         sound &&= end !== -1 && ends(i);
       }
-      for (; !ends(i); i++) if (text[i] === '"' && (MARKS as string[]).includes(text[i - 1]!)) sound = false;
+      next.lastIndex = i;
+      let mark = next.exec(text);
+      while (mark?.[0] === '"') {
+        if ((MARKS as string[]).includes(text[mark.index - 1]!)) sound = false;
+        mark = next.exec(text);
+      }
+      i = mark?.index ?? text.length;
       if (text[i] !== by) break;
     }
     if (i > start) rows.push({ text: text.slice(start, i), columns, sound });
@@ -43,9 +42,9 @@ function rowsBy(text: string, by: Separator): Row[] {
   return rows;
 }
 
-/** Whether they are a heading over amounts written with a decimal comma. */
+/** Whether they are a heading over amounts containing commas. */
 function isAmounts([heading, ...rows]: Row[]): boolean {
-  const amount = ({ text }: Row) => text.length < 50 && isAmount(text.trim());
+  const amount = ({ text }: Row) => !!amountOf(narrow(text));
   return !!heading && !amount(heading) && rows.every(amount) && rows.some(({ text }) => text.includes(","));
 }
 
@@ -61,7 +60,7 @@ function fit(rows: Row[]): { like: number; columns: number } {
 /**
  * Which mark parts the cells of a CSV: the one that gives the most of its rows the same columns. Of several the one that
  * gives the most columns, and the comma before others, also where none does. So a title over the table decides nothing. One
- * column of amounts such as 5,00 is parted by ";", as the program that wrote it would have.
+ * column of amounts such as 5,00 or $1,200.50 is parted by ";", as the program that wrote it would have.
  */
 export function separatorOf(text: string): Separator {
   const tries = MARKS.map((by) => {

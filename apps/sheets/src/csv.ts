@@ -1,8 +1,9 @@
+import { amountOf } from "../../shared/amount";
 import { decimalSignsOf } from "../../shared/decimal-sign";
 import { cellsOf, nextBar } from "../../shared/markdown-table";
 import { separatorOf, type Separator } from "../../shared/separator";
 import { isQuotedTsvField } from "../../shared/tsv-quote";
-import { BEFORE, BEHIND, currencyOf, narrow, parseNumber, spelling, SYMBOL, withPoint } from "../shared/sheet";
+import { currencyOf, narrow, parseNumber, spelling, withPoint } from "../shared/sheet";
 
 /** The rows of `text`, separated by `separator`: separatorOf() for CSV, "\t" for what Google Sheets and Excel copy. */
 export function parseRows(text: string, separator: Separator): string[][] {
@@ -80,24 +81,11 @@ const FORMULA_LIKE = /^'*[=+\-@\t\r\n\uFF1D\uFF0B\uFF0D\uFF20]/;
 /** Protect formula-like text on copy and export. Numbers such as -5 bypass this helper. */
 export const asText = (text: string) => (FORMULA_LIKE.test(text) ? `'${text}` : text);
 
-const BRACKETED = String.raw`\(\s*(\S.*\S|\S)\s*\)`;
-/** Accounting formats allow spaces after the sign, brackets or a minus on either side of the currency for negatives,
- * and a dash for zero (" $ -   " on copy or " $-   " in a CSV file saved by Excel).
- * Keep minus placement and spacing inside brackets in sync with AMOUNT in apps/shared/separator.ts. */
-const ACCOUNTING: [RegExp, string][] = [
-  [new RegExp(String.raw`^(${BEFORE})\s*-$`), "$10"],
-  [new RegExp(String.raw`^-\s+(${BEHIND})$`), "0 $1"],
-  [new RegExp(String.raw`^(${BEFORE}?)\s*${BRACKETED}$`), "-$1$2"],
-  [new RegExp(String.raw`^${BRACKETED}\s*(${BEHIND})$`), "-$1 $2"],
-  [new RegExp(String.raw`^-\s+(${BEFORE}.*|\d.*${BEHIND})$`), "-$1"],
-  [new RegExp(String.raw`^(${BEFORE})\s*-\s*(?=[\d.])`), "-$1"],
-  [new RegExp(String.raw`^(-?${SYMBOL})\s+`), "$1"],
-];
 /** A number in an accounting format as Sheets spells it: " $ (1,234.50) " is -$1,234.50, " $ 5.00 " is $5.00, " $ -   " is $0, " -   € " is 0 €. Undefined for other text. */
 function accounting(field: string): string | undefined {
   const spelled = narrow(field);
-  const plain = ACCOUNTING.reduce((text, [from, to]) => text.replace(from, to), spelled);
-  return plain !== spelled && parseNumber(plain) !== undefined ? plain : undefined;
+  const plain = amountOf(spelled);
+  return plain !== undefined && plain !== spelled && parseNumber(plain) !== undefined ? plain : undefined;
 }
 
 /** What a typed text puts in its cell: an amount in an accounting format as Sheets spells it, and any other text as it is. */
@@ -150,11 +138,12 @@ export function inputsOf(csv: string): { rows: string[][]; commas?: string } {
       return turned;
     }
     const input = asInput(field);
-    if (currencyOf(input)) {
+    const currency = currencyOf(input);
+    if (currency || (sign === "." && input !== field)) {
       const pointing = point(spelled);
       if (sign === "." && pointing !== undefined) return pointing;
       // 5,00 € and 1.200,50 € can be read one way only, and 1.200 € is 1200 if its column doesn't say otherwise.
-      if (spelling(narrow(input))!.comma && (pointing === undefined || sign !== "both")) return input;
+      if (currency && spelling(narrow(input))!.comma && (pointing === undefined || sign !== "both")) return input;
     }
     const either = spelled.includes(",") || (turned !== undefined && spelled.includes(".") && sign !== ".");
     return either && parseNumber(input) !== undefined ? `'${field}` : input;
