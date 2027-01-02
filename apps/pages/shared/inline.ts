@@ -87,13 +87,13 @@ export const inAlto = (href: string | undefined): "file" | "app" | "chat" | unde
   return did ? (id ? "file" : "app") : /^\/chat\/./.test(url.pathname) ? "chat" : undefined;
 };
 
-/** A link a page may hold: http, https or mailto, with https put before a bare address; or one to another page, a person or a day. Undefined for anything else, also for an address relative to where the words came from (./a.md, #top): a page is nowhere for it to lead from. */
+/** A link a page may hold: http, https or mailto, with https put before a bare address; or one to another page, a person or a day. Undefined for anything else, also for an address relative to where the words came from (./a.md, #top): a page is nowhere for it to lead from. Saved pages are read with it, so a stricter rule turns their links into text: refuse a broken new address where it comes in. */
 export function linkOf(typed: string): string | undefined {
   const text = typed.trim();
   if (!text || /\s|^\.{1,2}\/|^[/?#]/.test(text)) return undefined;
   if (PAGE.test(text) || isTag(text)) return text;
   const href = /^[a-z][a-z0-9+.-]*:/i.test(text) ? text : `https://${text}`;
-  if (!/^(https?:\/\/|mailto:)[^\s]+$/i.test(href) || href.replace(/%2[89]/g, ")").length > MAX_LINK || !URL.canParse(href)) return undefined;
+  if (!/^(https?:\/\/|mailto:)[^\s]+$/i.test(href) || href.replace(/%2[89]/g, ")").length > MAX_LINK) return undefined;
   // Every version of Pages ends a link at a plain ")", so none is written; nor a "(" that would take the ")" after the link.
   return href.includes(")") || linkEnd(`${href}))`, 0) !== href.length ? href.replace(/[()]/g, (ch) => (ch === "(" ? "%28" : "%29")) : href;
 }
@@ -171,7 +171,7 @@ function addressAt(md: string, start: number, outside?: string): { href: string;
   if (end < 0) return undefined;
   const address = bracketed ?? md.slice(start, end);
   const href = linkOf(outside ? readAddress(address) : address);
-  return href ? { href, end: afterTitle ?? end + 1 } : undefined;
+  return href && (!outside || URL.canParse(href)) ? { href, end: afterTitle ?? end + 1 } : undefined;
 }
 
 function tokens(md: string, outside?: Outside): Token[] {
