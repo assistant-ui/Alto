@@ -5,6 +5,14 @@ Versions up to 0.0.10 were published as `@alto-os/host`. Those below 0.0.1 (0.0.
 `/__appos/` paths. Their entries below use Alto's names for the same things. 0.0.1 still had `<AppOSApp>`
 (`AppOSAppProps`) and the `appos:` messages, `x-appos-*` headers and `/__appos/` paths; 0.0.2 renamed them.
 
+## 0.0.25
+
+- `readErrorReports` keeps `sidebar` in a report of Alto's own sidebar: the section that failed, one of a fixed list of words.
+  Nothing else changes in this package.
+- It marks the commit that a host takes its host kit from: kit 103. `writeTurns(db).end()` commits what is open, for a
+  checkpoint. `durableStorage(db, turns, { cache: true })` keeps the last 1,000 prepared statements. A new file can get the
+  name its app suggests. Since kit 102 a sign-in counts only with the OAuth client it was made with.
+
 ## 0.0.24
 
 - Nothing changes in this package. It marks the commit that a host takes its host kit from: kit 101, with which a host takes a
