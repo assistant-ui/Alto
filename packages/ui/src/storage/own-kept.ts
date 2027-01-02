@@ -2,7 +2,8 @@
 // browser after them never gets it. It is under who they are to the app, by the app's token: the host that says so and
 // their id there. Signed out it is under nobody, who is somebody of their own.
 //
-// It is a cache, no place for a history: Safari empties it at every quit, and what nobody used for a month goes (kept.ts).
+// It is a cache, no place for a history: Safari empties it at every quit, and what was last written a month ago goes, read or
+// not (kept.ts).
 //
 // The shell says each change of the account while the page is open, and what is kept follows (workers/dashboard/src/account/session.ts
 // onSignIn):
