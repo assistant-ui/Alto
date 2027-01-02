@@ -370,6 +370,8 @@ export function fromText(text: string, inLines = false): Loose[] {
     startsTable(i) || (/^\s*(?:```|~~~|\$\$)/.test(line) ? opens(i) : endsItem(line) && !FULL_DATE.test(line.trimStart()));
   /** The rows that are open since one with a long marker (WIDE), each with the column its text is in. toText sets those under them in with a tab and spaces. */
   const wide: { depth: number; text: number }[] = [];
+  /** The rows the next one can be under, each with how far in it is and how long its marker. */
+  const above: { depth: number; from: number; marker: number }[] = [];
   let previous: { row: RegExpExecArray; end: number } | undefined;
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i]!;
@@ -485,7 +487,13 @@ export function fromText(text: string, inLines = false): Loose[] {
       const at = columns(row[1]!);
       while (wide.length && (at < wide.at(-1)!.text || !LISTS.includes(out.at(-1)!.kind))) wide.pop();
       const over = row[1]!.startsWith("\t ") ? wide.at(-1) : undefined;
-      const depth = over ? over.depth + 1 + Math.ceil((at - over.text) / 2) : Math.floor(indent.length / 2);
+      while (above.length && above.at(-1)!.from >= indent.length) above.pop();
+      const parent = above.at(-1);
+      const far = indent.length - (parent?.from ?? 0);
+      // Two to four spaces past the row above it are one level, and so are as many as its marker has. Of more, each two are (listIndents).
+      const levels = parent && far > 1 && far <= Math.max(4, parent.marker) ? 1 : Math.floor(far / 2);
+      const depth = over ? over.depth + 1 + Math.ceil((at - over.text) / 2) : (parent?.depth ?? 0) + levels;
+      above.push({ depth, from: indent.length, marker: width + gap - 1 });
       if (over || width > WIDE) wide.push({ depth, text: at + width });
       const more = { checked: row[4]?.toLowerCase() === "x", indent: depth, start: Number(row[3]) };
       for (const made of held(kind, words, "text", more)) add(made, i);
@@ -534,9 +542,9 @@ function listIndents(blocks: Loose[], markers: string[]): string[] {
     let indent = depth === base ? "" : "  ";
     if (parent) {
       const gap = Math.min(depth - parent.depth, parent.numbered ? 3 : 2);
-      // Two spaces fall short of "1. ". A leading tab spans four columns but counts as one level on import.
+      // Two spaces fall short of "1. ". A leading tab spans four columns but counts as one level on import, as four spaces do: two levels are five.
       indent =
-        parent.wide ? "\t" + " ".repeat(columns(parent.indent) + parent.width - 4 + [0, 2, 3][gap - 1]!) : parent.numbered && gap === 1 ? "\t" + parent.indent : parent.indent + "  ".repeat(gap);
+        parent.wide ? "\t" + " ".repeat(columns(parent.indent) + parent.width - 4 + [0, 2, 3][gap - 1]!) : parent.numbered && gap === 1 ? "\t" + parent.indent : parent.indent + " ".repeat([2, 5, 6][gap - 1]!);
     }
     open.push({ depth, indent, numbered: b.kind === "number", width: b.kind === "number" ? markers[i]!.length : 2, wide: !!parent?.wide || (b.kind === "number" && markers[i]!.length > WIDE) });
     return indent;

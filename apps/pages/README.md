@@ -111,7 +111,9 @@ block's words are inline Markdown (`shared/doc.ts` says how).
   the indentation shared by each group of consecutive list rows. Copy two
   sibling bullets without their parent and both start at the left edge.
   If the list starts partway in or skips levels, Pages limits the gap so
-  Markdown readers keep the rows separate and out of code blocks. A direct
+  Markdown readers keep the rows separate and out of code blocks. On import or
+  paste, a row two to four spaces farther in than the one it is under, or as
+  far as that one's text, is one level deeper; five are two. A direct
   child of a numbered item gets a leading tab, which Pages reads as one level.
   Under a number of three digits or more, spaces follow the tab, up to the
   item's text.
