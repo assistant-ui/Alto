@@ -16,6 +16,9 @@ export function useCanvasInput(editor: Editor, ref: RefObject<HTMLDivElement | n
     const el: HTMLDivElement = current;
     let gesture: Gesture | null = null;
     const touches = new Map<number, Vec>();
+    let pen: number | undefined;
+    // A palm beside a pen isn't a second finger, and the pen's gesture is not its to move or end.
+    const palm = (e: PointerEvent) => e.pointerType === "touch" && pen !== undefined;
     let lastDown = { time: 0, at: { x: 0, y: 0 } };
     let gestureStartZoom = 1;
 
@@ -39,7 +42,7 @@ export function useCanvasInput(editor: Editor, ref: RefObject<HTMLDivElement | n
     }
 
     function onPointerDown(e: PointerEvent) {
-      if ((e.target as Element).closest("[data-canvas-ignore]")) return;
+      if ((e.target as Element).closest("[data-canvas-ignore]") || palm(e)) return;
       const screen = local(e);
       if (e.pointerType === "touch") {
         touches.set(e.pointerId, screen);
@@ -56,6 +59,14 @@ export function useCanvasInput(editor: Editor, ref: RefObject<HTMLDivElement | n
         return;
       }
       el.setPointerCapture(e.pointerId);
+      if (e.pointerType === "pen") {
+        // Only with its capture, so its lift is heard wherever it is. What a palm began before it came is let go.
+        pen = e.pointerId;
+        if (touches.size) {
+          cancelGesture();
+          touches.clear();
+        }
+      }
       if (e.button === 1 || (e.button === 0 && (state.spacePan || state.tool === "hand"))) {
         e.preventDefault();
         // Or letting go of Space would press the button that has the focus. A row of Layers keeps it, with its keys.
@@ -97,6 +108,7 @@ export function useCanvasInput(editor: Editor, ref: RefObject<HTMLDivElement | n
     }
 
     function onPointerMove(e: PointerEvent) {
+      if (palm(e)) return;
       const screen = local(e);
       if (e.pointerType === "touch" && touches.has(e.pointerId)) touches.set(e.pointerId, screen);
       const g = gesture;
@@ -136,6 +148,8 @@ export function useCanvasInput(editor: Editor, ref: RefObject<HTMLDivElement | n
     }
 
     function onPointerUp(e: PointerEvent) {
+      if (palm(e)) return;
+      if (e.pointerId === pen) pen = undefined;
       const screen = local(e);
       if (e.pointerType === "touch") {
         touches.delete(e.pointerId);
@@ -181,6 +195,8 @@ export function useCanvasInput(editor: Editor, ref: RefObject<HTMLDivElement | n
     }
 
     function onPointerCancel(e: PointerEvent) {
+      if (palm(e)) return;
+      if (e.pointerId === pen) pen = undefined;
       touches.delete(e.pointerId);
       cancelGesture();
     }
