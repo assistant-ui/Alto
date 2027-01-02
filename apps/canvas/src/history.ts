@@ -151,12 +151,14 @@ export function useBoardHistory({
     onStep?.(step);
     setTick((n) => n + 1);
     const now = current();
-    const [op, left] = back ? unlessChanged(step.undo, step.redo, now, adding.current) : unlessChanged(step.redo, step.undo, now, adding.current);
+    const [op, left, locked] = back ? unlessChanged(step.undo, step.redo, now, adding.current) : unlessChanged(step.redo, step.undo, now, adding.current);
     if (op.add?.length || op.change?.length || op.remove?.length) {
       // Only what is done now is there to take back.
       (back ? undone : steps).current.push(Object.assign(step, back ? { undo: op, redo: left } : { undo: left, redo: op }));
       void carryOut(op);
-    } else flash("Someone has changed or deleted that since, so it stays as it is.");
+      // The rest went back or forth: what didn't is said.
+      if (locked) flash("What is locked stays as it is. Unlock it first.");
+    } else flash(locked ? "That is locked, so it stays as it is. Unlock it first." : "Someone has changed or deleted that since, so it stays as it is.");
     // What it brought back or changed is picked, each once: a line that moved with what it is joined to is in the step twice.
     return [...new Set([...(op.add ?? []), ...(op.change ?? [])].map((i) => i.id))];
   }

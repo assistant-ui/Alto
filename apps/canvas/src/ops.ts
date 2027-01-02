@@ -80,13 +80,15 @@ export function inverse(op: Op, byId: ById): Op {
  * `op`, an undo or a redo, without what somebody else has changed since: each field that isn't as the step left it (`left`)
  * stays. With it, `left` without those fields, for the way back. Words keep both (`was`). A box and the ends of a line move together. Where all that is left
  * was so before the step too, as the corner a resize held still, there is nothing to do. An item to remove that somebody
- * deleted is gone already, unless it is still on its way there (`adding`).
+ * deleted is gone already, unless it is still on its way there (`adding`). One that was locked since stays as it is, all
+ * of it, unless the step is the locking itself: `locked` says there was one.
  */
-export function unlessChanged(op: Op, left: Op, byId: ById, adding: ReadonlySet<string>): [op: Op, left: Op] {
+export function unlessChanged(op: Op, left: Op, byId: ById, adding: ReadonlySet<string>): [op: Op, left: Op, locked: boolean] {
   const made = new Map<string, Record<string, unknown>>();
   for (const patch of left.change ?? []) made.set(patch.id, { ...made.get(patch.id), ...patch });
   const gone = new Set(op.remove?.filter((id) => !byId.has(id) && !adding.has(id)));
   let theirsToo = gone.size > 0;
+  let locked = false;
   const mine = (all: Op): Op => ({
     ...all,
     change: all.change?.flatMap((patch) => {
@@ -98,6 +100,10 @@ export function unlessChanged(op: Op, left: Op, byId: ById, adding: ReadonlySet<
         return [];
       }
       if (!item || !was) return [patch];
+      if (item.lock && !("lock" in patch)) {
+        theirsToo = locked = true;
+        return [];
+      }
       const seen = op.seen?.[patch.id] ?? seenFields(was, was);
       const kept = Object.entries(patch).filter(([key]) => key !== "id" && (key === "text" || unchanged(item, seen, key)));
       theirsToo ||= kept.length < Object.keys(patch).length - 1;
@@ -116,6 +122,7 @@ export function unlessChanged(op: Op, left: Op, byId: ById, adding: ReadonlySet<
   return [
     { ...now, remove: op.remove?.filter((id) => !gone.has(id)), ...(theirsToo && !does && { change: [] }) },
     { ...mine(left), add: left.add?.filter((item) => !gone.has(item.id)) },
+    locked,
   ];
 }
 
