@@ -132,8 +132,10 @@ function PickerDialog({ pick }: { pick: PickRequest }) {
 
   useEffect(() => {
     let live = true;
+    let named: Tree["named"] | undefined;
     const showTree = (next: Tree | undefined) => {
       if (!live) return;
+      named = next?.named;
       setTree(next ?? { folders: [], named: new Map(), signedIn: false });
       setTreeUnread(!next);
     };
@@ -144,8 +146,8 @@ function PickerDialog({ pick }: { pick: PickRequest }) {
       void pickable(fileApp, kind, (now) => {
         if (!live) return;
         setByHost(now);
-        // Names as each file gives them, best effort while the list shows.
-        const unnamed = [...now.values()].flatMap((list) => list?.map((f) => f.id) ?? []).filter((id) => !asked.has(id));
+        // Names as each file gives them, best effort while the list shows: each is a request, so only for those the cloud gives no name.
+        const unnamed = [...now.values()].flatMap((list) => list?.map((f) => f.id) ?? []).filter((id) => !asked.has(id) && !named?.get(id)?.title);
         for (const id of unnamed) asked.add(id);
         if (unnamed.length) void pickTitles(fileApp, unnamed, (id, title) => live && setTitles((t) => ({ ...t, [id]: title }))).catch(() => {});
       }, showTree);
