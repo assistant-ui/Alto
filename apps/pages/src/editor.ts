@@ -910,6 +910,8 @@ export class Editor {
   #ready: { blocks: Block[]; ids: Map<NodeKey, string> } | undefined;
   /** The place of a block that somebody took from under the caret, or of the ones picked (alto-ui/gap), while the caret is still where that left it (`sel`). */
   #gap?: Gap & { sel?: Sel };
+  /** What is selected, while a control that works on it has the keyboard (hold). Apart from #at: the browser moves its own selection to the page's start as rows are drawn again. */
+  #holds?: Sel;
   /** The line made under the blocks picked for what is being pasted (#under). */
   #line?: string;
   readonly #off: () => void;
@@ -1071,17 +1073,32 @@ export class Editor {
     });
   }
 
-  /** What is selected, in the page's `next` blocks, while the keyboard is in the words. As the screen has it: the browser tells of a new selection only a moment after it is made. */
+  /** What is selected while the keyboard is in the words, as the screen has it: the browser tells of a new selection only a moment after it is made. Or what a control holds (hold). */
+  #kept(): Sel | undefined {
+    return document.activeElement === this.#root ? this.#now() : this.#holds;
+  }
+
+  /**
+   * While a control that works on what is selected is open and has the keyboard (the pages to link to, a link's field),
+   * that stays with its words as it does while the keyboard is in them. Elsewhere, in the title say, it is let go.
+   */
+  hold(on: boolean) {
+    this.#holds = on && !this.picks.length ? this.#sel() : undefined;
+    // The place of a line that was taken away is for what is typed next, unless the keyboard went elsewhere.
+    if (!on && document.activeElement !== this.#root) this.#gap = undefined;
+  }
+
+  /** What is selected (#kept), in the page's `next` blocks. */
   #carried(next: Block[]): Sel | undefined {
-    const sel = document.activeElement === this.#root ? this.#now() : undefined;
+    const sel = this.#kept();
     const near = ({ id }: Pos): Pos => ({ id: next[Math.min(Math.max(this.#index(id), 0), next.length - 1)]!.id, at: 0 });
     return carrySel({ blocks: this.blocks, sel }, next, near);
   }
 
   /**
-   * What drawing somebody else's `next` blocks selects while the keyboard is in the words. The caret stays with its words,
-   * and blocks picked whole stay picked (undefined). Where all of that is gone, the caret goes near, and the place is kept
-   * (#gap): with none the browser would type at the page's start.
+   * What drawing somebody else's `next` blocks selects while the keyboard is in the words, or a control holds
+   * what is selected (hold). The caret stays with its words, and blocks picked whole stay picked (undefined). Where all
+   * of that is gone, the caret goes near, and the place is kept (#gap): with none the browser would type at the page's start.
    */
   #stays(next: Block[], table = tableAt()): Sel | undefined {
     const was = this.#gap;
@@ -1089,8 +1106,8 @@ export class Editor {
     // The keyboard may be in a table, which is no part of the words: once that is gone, it is in the page again.
     const inside = table && !next.some((b) => b.id === table) ? table : undefined;
     if (inside) this.#root.focus({ preventScroll: true });
-    if (document.activeElement !== this.#root) return undefined;
-    const now = this.picks.length || inside ? undefined : this.#now();
+    if (document.activeElement !== this.#root && !this.#holds) return undefined;
+    const now = this.picks.length || inside ? undefined : this.#kept();
     const lost = this.picks[0] ?? inside ?? now?.focus.id;
     if (!lost || this.picks.some((id) => next.some((b) => b.id === id))) return undefined;
     const [had, ids] = [this.blocks.map((b) => b.id), next.map((b) => b.id)];
@@ -1106,12 +1123,12 @@ export class Editor {
     return sel;
   }
 
-  /** A line of this person's own where the block was that somebody took away, with the caret in it. */
-  #fillGap() {
+  /** A line of this person's own where the block was that somebody took away, with the caret after what is in it. */
+  #fillGap(runs: Run[] = []) {
     const i = gapIndex(this.#gap!, this.blocks.map((b) => b.id));
     this.#gap = undefined;
-    const line = made(this.#opts.id(), "text", []);
-    this.#rebuild([...this.blocks.slice(0, i), line, ...this.blocks.slice(i)], caret(line.id, 0));
+    const line = made(this.#opts.id(), "text", runs);
+    this.#rebuild([...this.blocks.slice(0, i), line, ...this.blocks.slice(i)], caret(line.id, len(line)));
   }
 
   // The tree back into blocks
@@ -1226,9 +1243,10 @@ export class Editor {
       this.#at = anchor && focus ? { anchor, focus } : undefined;
       this.#marks = $isRangeSelection(s) ? FORMATS.reduce((all, [mark, format]) => all | (s.hasFormat(format) ? BIT[mark] : 0), 0) : 0;
     });
-    const was = this.#last;
+    const was = this.#holds ?? this.#last;
     if (this.#at) this.#last = this.#at;
-    if (this.#gap && JSON.stringify(this.#gap.sel) !== JSON.stringify(this.#at)) this.#gap = undefined;
+    if (this.#holds && (changed || document.activeElement === this.#root)) this.#holds = this.#at ?? this.#holds;
+    if (this.#gap && !this.#holds && JSON.stringify(this.#gap.sel) !== JSON.stringify(this.#at)) this.#gap = undefined;
     if (changed) this.mine = !tags.has(REMOTE);
     if (changed) this.#dress();
     // What was typed over a block (write) says nothing of where the caret in the words is.
@@ -1289,7 +1307,7 @@ export class Editor {
   }
 
   /** The blocks as the person just made them, whole blocks at a time: drawn, and through #updated handed on. */
-  #rebuild(next: Block[], sel?: Sel, options?: { tag?: string; words?: Edit["words"]; moving: Placement[] }) {
+  #rebuild(next: Block[], sel?: Sel, options?: { tag?: string | string[]; words?: Edit["words"]; moving: Placement[] }) {
     const { tag, words, moving } = options ?? {};
     if (!next.length) {
       next = [made(this.#opts.id(), "text", [])];
@@ -1305,7 +1323,7 @@ export class Editor {
       },
       { tag, discrete: true },
     );
-    if (sel) this.#editor.focus();
+    if (sel && !tag?.includes(SKIP_DOM_SELECTION_TAG)) this.#editor.focus();
   }
 
   // The selection
@@ -1376,7 +1394,7 @@ export class Editor {
 
   /** The selection, or what it was before a control took the focus. */
   #sel(): Sel | undefined {
-    const sel = this.#at ?? this.#last;
+    const sel = this.#holds ?? this.#at ?? this.#last;
     return sel && this.#block(sel.anchor.id) && this.#block(sel.focus.id) ? sel : undefined;
   }
 
@@ -1418,10 +1436,8 @@ export class Editor {
       const [left, top, right, bottom] = [Math.min(...boxes.map((b) => b.left)), Math.min(...boxes.map((b) => b.top)), Math.max(...boxes.map((b) => b.right)), Math.max(...boxes.map((b) => b.bottom))];
       return boxes.length ? new DOMRect(left, top, right - left, bottom - top) : undefined;
     }
-    // First: with nothing selected, asking the browser for the selection has it lay the page out.
-    if (!this.#at) return undefined;
     const s = getSelection();
-    if (!s?.rangeCount || !this.#root.contains(s.focusNode)) return undefined;
+    if (!s?.rangeCount || !this.#at || !this.#root.contains(s.focusNode)) return undefined;
     const range = s.getRangeAt(0);
     const box = range.getBoundingClientRect();
     if (box.width || box.height) return box;
@@ -1465,7 +1481,7 @@ export class Editor {
     if (!sel || !this.#editable) return;
     this.#editor.update(
       () => {
-        if (!$isRangeSelection($getSelection()) && !this.#select(sel)) return;
+        if ((this.#holds || !$isRangeSelection($getSelection())) && !this.#select(sel)) return;
         change();
       },
       { discrete: true },
@@ -1654,10 +1670,12 @@ export class Editor {
     this.#act(() => $toggleLink(href ?? null, href ? linked(href) : undefined));
   }
 
-  /** Puts words that link somewhere where the caret is, or in place of what is selected: a link to a page, under its name. Not in code. */
+  /** Puts words that link somewhere where the caret is, or in place of what is selected: a link to a page, under its name. In a line of its own where somebody took the caret's away meanwhile, or made it one that holds no links. */
   linkTo(href: string, words: string) {
+    if (!this.#editable) return;
     const b = this.#sel() && this.#block(this.#sel()!.focus.id);
-    if (!b || !worded(b)) return;
+    if (!this.#gap && b && !worded(b)) this.#gap = { after: b.id };
+    if (this.#gap) return this.#fillGap([{ text: words, marks: 0, href }]);
     this.#act(() => {
       const s = $getSelection();
       if ($isRangeSelection(s)) s.insertNodes([$createLinkNode(href, linked(href)).append($createTextNode(words))]);
@@ -1822,7 +1840,7 @@ export class Editor {
     const sel = drawn ? this.#stays(next) : undefined;
     this.#assistant = by !== "person";
     const moving = (place ?? []).filter((p) => held.includes(p.id)).map(({ id, after }) => ({ id, after, ...this.#opts.moved(id) }));
-    this.#both(page, was, drawn ? () => this.#rebuild(next, sel, { tag: SKIP_SCROLL_INTO_VIEW_TAG, moving }) : undefined, over);
+    this.#both(page, was, drawn ? () => this.#rebuild(next, sel, { tag: [SKIP_SCROLL_INTO_VIEW_TAG, ...(sel ? this.#elsewhere() : [])], moving }) : undefined, over);
     this.#assistant = false;
     if (kept.length) this.choose(kept);
     const step = this.#undo.at(-1);

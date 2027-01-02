@@ -464,6 +464,12 @@ function Covers({ value, motion, onPick, onMotion }: { value: string; motion: bo
   );
 }
 
+/** In a control that has the keyboard and works on what is selected on the page: that is held while this is shown (Editor.hold). */
+function Hold({ editor }: { editor: Editor }) {
+  useLayoutEffect(() => (editor.hold(true), () => editor.hold(false)), [editor]);
+  return null;
+}
+
 /** The field a link is typed in: Enter, or its button, sets it. */
 function LinkForm({ href, file, onSet }: { href?: string; file: string; onSet: (href: string) => void }) {
   const pages = (asShown(usePages(true)) ?? []).filter((p) => p.file.actor !== file);
@@ -2574,7 +2580,12 @@ function Sheet({ file, state, moved, canEdit, owned, people, away, members, onMe
                 )}
               </Pop>
               <Pop label="Link" side="bottom" focus="auto" onOpenChange={(open) => (setBusy(open), open && listed.reload())} trigger={<IconButton icon={Link02Icon} label="Link" shortcut={whole ? undefined : "mod+k"} on={!!chosen!.href} data-link />}>
-                {(close) => <LinkForm href={chosen!.href} file={file} onSet={(href) => (close(), editor!.link(href))} />}
+                {(close) => (
+                  <>
+                    <Hold editor={editor!} />
+                    <LinkForm href={chosen!.href} file={file} onSet={(href) => (close(), editor!.link(href))} />
+                  </>
+                )}
               </Pop>
               {chosen!.href && <IconButton icon={Unlink02Icon} label="Remove link" onClick={() => editor!.link(undefined)} />}
             </>
@@ -2724,7 +2735,8 @@ function Sheet({ file, state, moved, canEdit, owned, people, away, members, onMe
         </Panel>
       )}
       {/* The person's pages, to link to one where the caret is: the link is that page's name. */}
-      <Dialog open={linking} onOpenChange={setLinking} title="Link to a page" about="Pick one of your pages. A link to it goes where you were typing." width={400}>
+      <Dialog open={linking} onOpenChange={setLinking} refocus={() => (editor?.back(), root.current)} title="Link to a page" about="Pick one of your pages. A link to it goes where you were typing." width={400}>
+        {editor && <Hold editor={editor} />}
         <div
           className="link-pages is-all"
           ref={linkPages.length ? holdHeight : undefined}
