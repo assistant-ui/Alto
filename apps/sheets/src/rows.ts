@@ -8,6 +8,8 @@ import type { Step } from "./history";
 const ROWS_WAIT = 5000;
 export const GONE = "The rows you picked were deleted or moved apart meanwhile, so what you did last wasn't done.";
 export const PICK_AGAIN = `${GONE} Click a cell, or press Escape to go on here.`;
+export const OTHER_CELL = "This isn't the cell you typed that for, so it wasn't saved. Copy your text, then press Escape.";
+export const NOT_ALL = "Not everything you did while your rows were on their way could be done. Look at the cell before you go on.";
 type RowStep = Exclude<Step, { kind: "cells" | "width" }>;
 /**
  * Rows on their way. `col`: where the selection goes on the rows put in or deleted; without it, it stays where it is.
@@ -22,12 +24,14 @@ type Grid<Action> = {
   redraw: () => void;
   composing: () => boolean;
   handle: (action: Action) => void;
+  /** What waited isn't done; this was the last of it. */
+  lost: (action: Action) => void;
   focus: () => void;
   /** A row move was this page's, by its number. */
   own: (n: number) => void;
 };
 
-export function useRowMoves<Action>({ moves, commands, selectRange, setProblem, redraw, composing, handle, focus, own }: Grid<Action>) {
+export function useRowMoves<Action>({ moves, commands, selectRange, setProblem, redraw, composing, handle, lost, focus, own }: Grid<Action>) {
   const moving = useRef<Move>(undefined);
   /** One the file hasn't answered in time, and still may: another waits for it, or both would be made. */
   const late = useRef<Move>(undefined);
@@ -54,14 +58,21 @@ export function useRowMoves<Action>({ moves, commands, selectRange, setProblem, 
       moving.current = undefined;
       late.current = held;
       held.next = undefined;
-      if (waitlist.current.splice(0).length) setProblem(`The file hasn't answered for ${ROWS_WAIT / 1000} seconds, so what you did after moving the rows wasn't done. Do it again once the rows have moved.`);
+      if (drop()) setProblem(`The file hasn't answered for ${ROWS_WAIT / 1000} seconds, so what you did after moving the rows wasn't done. Do it again once the rows have moved.`);
       redraw();
     }, ROWS_WAIT);
   }
 
-  /** What was waiting isn't done, for this reason. */
+  /** What was waiting isn't done. Whether there was any. */
+  function drop(): boolean {
+    const [action] = waitlist.current.splice(0).slice(-1);
+    if (action) lost(action);
+    return !!action;
+  }
+
+  /** The same, for this reason. */
   function forget(problem: string) {
-    waitlist.current = [];
+    drop();
     setProblem(problem);
   }
 
@@ -89,7 +100,7 @@ export function useRowMoves<Action>({ moves, commands, selectRange, setProblem, 
       answered();
       if (moving.current === held) {
         moving.current = undefined;
-        dropped.current = waitlist.current.splice(0).length > 0;
+        dropped.current = drop();
       }
       redraw();
       throw e;
@@ -136,8 +147,8 @@ export function useRowMoves<Action>({ moves, commands, selectRange, setProblem, 
     redraw();
   }
 
-  // Let a composition finish in the empty field. Then draw each action before taking the next,
-  // all before the browser can deliver fresh input to a half-replayed edit.
+  // Draw each action before taking the next, all before the browser can deliver fresh input to a half-replayed edit. A
+  // composition under way waits until it ends where an edit is open: its field would change under it.
   useLayoutEffect(() => {
     if (placed.current) {
       placed.current = false;
@@ -163,5 +174,5 @@ export function useRowMoves<Action>({ moves, commands, selectRange, setProblem, 
     };
   });
 
-  return { waits, hold, forget, sendRows, sendSort, dropped };
+  return { waits, hold, last: () => waitlist.current.at(-1), forget, sendRows, sendSort, dropped };
 }
