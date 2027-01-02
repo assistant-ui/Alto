@@ -547,6 +547,9 @@ function Sheet({ worker }: { worker: LiveWorker }) {
     if (at[1] === input.value.length) input.scrollTop = input.scrollHeight;
   }, [editing]);
 
+  /** How the open edit's formula is read as rows move: one only looked at is still the cell's own. */
+  const halfOf = (e: { text: string; initial: string }) => (e.text === e.initial ? "saved" : "typed");
+
   /** Moves the open edit, and its formula's references, with the rows moved since it was right. */
   function followRows() {
     const e = editingRef.current;
@@ -565,7 +568,7 @@ function Sheet({ worker }: { worker: LiveWorker }) {
     // Typed longer ago than moves are kept: from what it shows, which is then the edit to follow from.
     const [was, from] = fromTyped ? [typed, fromTyped] : [e, since];
     const p = e.pointing;
-    const next = typingAfter(e.text, inputAfter(was.text, from, was.key), [input?.selectionStart ?? 0, input?.selectionEnd ?? 0, p?.at ?? 0, p ? p.at + p.length : 0]);
+    const next = typingAfter(e.text, inputAfter(was.text, from, was.key, undefined, halfOf(was)), [input?.selectionStart ?? 0, input?.selectionEnd ?? 0, p?.at ?? 0, p ? p.at + p.length : 0]);
     const [start, stop, at, end] = next.at as [number, number, number, number];
     if (input && next.text !== e.text) caret.current = [start, stop, input.selectionDirection];
     // Its cells deleted, it reads #REF! and has no range. The next click still replaces it, and an undo gives its cells back.
@@ -589,7 +592,7 @@ function Sheet({ worker }: { worker: LiveWorker }) {
     const e = editingRef.current;
     const since = e && movesSince(moves, typedEdit.current!.seen);
     const typed = typedEdit.current!;
-    return since ? { ...e, text: inputAfter(typed.text, since, typed.key), initial: inputAfter(typed.initial, since, typed.key) } : e;
+    return since ? { ...e, text: inputAfter(typed.text, since, typed.key, undefined, halfOf(typed)), initial: inputAfter(typed.initial, since, typed.key) } : e;
   }
 
   /** What holds the grid's focus: its field, or under a finger the grid itself. */

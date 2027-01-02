@@ -464,28 +464,31 @@ const CELL_REF = /^(\$?)([A-Za-z]{1,3})(\$?)(\d{1,7})/;
 const COL_REF = /^(\$?)([A-Za-z]{1,3})(?![A-Za-z0-9_(.$])/;
 const ROW_RANGE = /^(\$?)(\d{1,7})\s*:\s*(\$?)(\d{1,7})(?![A-Za-z0-9_(.$])/;
 /**
- * What a formula may have while it is typed, wherever a whole reference may stand: a row whose range has no second end yet
- * (2: or $2), and the start of a reference, such as the second end of a range (B2:, B2:$, B2:B$). Every formula in the sheet
- * is read by these as rows move, and two runs of spaces that touch would take time by the square.
+ * What a formula that isn't whole may have, wherever a whole reference may stand: a row whose range has no second end yet
+ * (2: or $2:), and the start of a reference, such as the second end of a range (B2:, B2:$, B2:B$). $ and a number alone may
+ * be an amount, so it is read and stays as written. Every formula in the sheet is read by OPEN_REF as rows move, and two runs
+ * of spaces that touch would take time by the square.
  */
-const OPEN_ROW = /^(\$?)(\d{1,7})(?=\s*:\s*(?:\$\s*)?(?:[-),+*/^&=<>%]|$))|^(\$)(\d{1,7})(?=\s*(?:[-),+*/^&=<>%]|$))/;
-const OPEN_REF = /^(?::(?:\s*(?:\$[A-Za-z]{0,3}\$?|[A-Za-z]{1,3}\$))?|\$[A-Za-z]{0,3}\$?|[A-Za-z]{1,3}\$)(?=\s*(?:[-),+*/^&=<>%]|$))/;
+const OPEN_ROW = /^(\$?)(\d{1,7})(?=\s*:\s*(?:\$\s*)?(?:[-),+*/^&=<>%]|$))/;
+const OPEN_REF = /^(?::(?:\s*(?:\$[A-Za-z]{0,3}\$?|[A-Za-z]{1,3}\$))?|\$\d+(?:\.\d*)?|\$[A-Za-z]{0,3}\$?|[A-Za-z]{1,3}\$)(?=\s*(?:[-),+*/^&=<>%]|$))/;
+/** A formula that may not be whole: one in the sheet (saved), or the one somebody is typing. Only there is 2: a row: saved, it is what they wrote. */
+type Half = "saved" | "typed";
 const OPS = ["<=", ">=", "<>", "+", "-", "*", "/", "^", "&", "=", "<", ">", "%", "(", ")", ","];
 
 function end(m: RegExpExecArray, withRow: boolean): End {
   return { c: colIndex(m[2]!), ac: m[1] === "$", ...(withRow ? { r: Number(m[4]) - 1, ar: m[3] === "$" } : { ar: false }) };
 }
 
-/** A formula's tokens, from after its =. Each knows where it is in the text (s to e), for shift() to rewrite it. `typing`: a text in quotes may still be open, and goes to the end, and a reference may be half written (OPEN_ROW, OPEN_REF). Throws only ReadError. */
-function tokenize(src: string, typing = false): Token[] {
+/** A formula's tokens, from after its =. Each knows where it is in the text (s to e), for shift() to rewrite it. `half`: a text in quotes may still be open, and goes to the end, and a reference may be half written (OPEN_REF, and OPEN_ROW as it is typed). Throws only ReadError. */
+function tokenize(src: string, half?: Half): Token[] {
   try {
-    return tokensOf(src, typing);
+    return tokensOf(src, half);
   } catch (e) {
     throw e instanceof ReadError ? e : new ReadError(fault("read", e));
   }
 }
 
-function tokensOf(src: string, typing: boolean): Token[] {
+function tokensOf(src: string, half?: Half): Token[] {
   const out: Token[] = [];
   let i = 0;
   while (i < src.length) {
@@ -503,9 +506,11 @@ function tokensOf(src: string, typing: boolean): Token[] {
       i += rows[0].length;
       continue;
     }
-    const row = typing ? OPEN_ROW.exec(rest) : undefined;
+    // After a word or a value it is none: "at 10:".
+    const before = out.at(-1);
+    const row = half === "typed" && (!before || (before.t === "op" && before.v !== ")" && before.v !== "%")) ? OPEN_ROW.exec(rest) : undefined;
     if (row) {
-      out.push({ t: "ref", a: { r: Number(row[2] ?? row[4]) - 1, ar: !!(row[1] || row[3]), ac: false }, s: i, e: i + row[0].length });
+      out.push({ t: "ref", a: { r: Number(row[2]) - 1, ar: row[1] === "$", ac: false }, s: i, e: i + row[0].length });
       i += row[0].length;
       continue;
     }
@@ -520,7 +525,7 @@ function tokensOf(src: string, typing: boolean): Token[] {
       let j = i + 1;
       let v = "";
       for (;;) {
-        if (j >= src.length && typing) break;
+        if (j >= src.length && half) break;
         if (j >= src.length) throw new ReadError("A text in quotes isn't closed: add its closing \".");
         if (src[j] === '"') {
           if (src[j + 1] === '"') {
@@ -578,7 +583,7 @@ function tokensOf(src: string, typing: boolean): Token[] {
         continue;
       }
     }
-    const op = OPS.find((o) => rest.startsWith(o)) ?? (typing ? OPEN_REF.exec(rest)?.[0] : undefined);
+    const op = OPS.find((o) => rest.startsWith(o)) ?? (half ? OPEN_REF.exec(rest)?.[0] : undefined);
     if (!op) throw new ReadError(`${ch} can't go in a formula there.`);
     out.push({ t: "op", v: op, s: i, e: i + op.length });
     i += op.length;
@@ -792,12 +797,13 @@ function totalsBelow(cells: Cells, at: number): number {
  * One whose last text in quotes isn't closed yet, as while it is typed, is followed too.
  * `r`: the formula's row before an insert. `grow` says how many rows of totals take it in.
  * `only`: just these rows follow (fixedRows), each as the end of its range that it was, and the others stay as written.
+ * `half`: whether it is being typed.
  */
-function rowsMoved(input: string, at: number, count: number, r?: number, grow = 0, only?: Map<number, Edge>): string {
+function rowsMoved(input: string, at: number, count: number, r?: number, grow = 0, only?: Map<number, Edge>, half: Half = "saved"): string {
   if (!isFormula(input) || !count) return input;
   let toks: Token[];
   try {
-    toks = tokenize(input.slice(1), true);
+    toks = tokenize(input.slice(1), half);
   } catch {
     return input;
   }
@@ -1045,11 +1051,11 @@ export function keysAfter<T>(byKey: Record<string, T>, since: RowMove[]): Record
   return out;
 }
 
-/** A formula after `since`: its references follow the rows inserted and deleted, as the sheet's own formulas did. A sort leaves it, as it leaves the formulas outside it. `key`: the cell it is in, before them. `only`: rowsMoved's. */
-export function inputAfter(input: string, since: RowMove[], key?: string, only?: Map<number, Edge>): string {
+/** A formula after `since`: its references follow the rows inserted and deleted, as the sheet's own formulas did. A sort leaves it, as it leaves the formulas outside it. `key`: the cell it is in, before them. `only`, `half`: rowsMoved's. */
+export function inputAfter(input: string, since: RowMove[], key?: string, only?: Map<number, Edge>, half?: Half): string {
   let r = key && isFormula(input) ? parseAddr(key)?.r : undefined;
   for (const m of since) {
-    if (!("to" in m)) input = rowsMoved(input, m.at, m.count, r, m.grow, only);
+    if (!("to" in m)) input = rowsMoved(input, m.at, m.count, r, m.grow, only, half);
     r = r === undefined ? r : rowAfter(r, [m]);
   }
   return input;
@@ -1085,11 +1091,11 @@ function fixedRows(input: string, since: RowMove[], by: number, own?: Range, ove
   return out;
 }
 
-/** Whether the place `at` in a formula somebody is typing is in a reference or right behind it, where more of its number may come. */
+/** Whether the place `at` in a formula somebody is typing is in a reference or right behind it, where more of its number may come, or a colon that makes $2 a row. */
 export function inReference(input: string, at: number): boolean {
   if (!isFormula(input)) return false;
   try {
-    return tokenize(input.slice(1), true).some((t) => t.t === "ref" && at > t.s + 1 && at <= t.e + 1);
+    return tokenize(input.slice(1), "typed").some((t) => (t.t === "ref" || (t.t === "op" && /^\$\d+$/.test(t.v))) && at > t.s + 1 && at <= t.e + 1);
   } catch {
     return false;
   }
@@ -1105,7 +1111,7 @@ export function typingAfter(shown: string, moved: string, at: number[]): { text:
   let was: Token[];
   let now: Token[];
   try {
-    [was, now] = [tokenize(shown.slice(1), true), tokenize(moved.slice(1), true)];
+    [was, now] = [tokenize(shown.slice(1), "typed"), tokenize(moved.slice(1), "typed")];
   } catch {
     return { text: moved, at: at.map((p) => Math.min(p, moved.length)) };
   }
@@ -2583,7 +2589,7 @@ function reaching(was: string, now: string): string {
   let old: Token[];
   let since: Token[];
   try {
-    [old, since] = [tokenize(was.slice(1), true), tokenize(now.slice(1), true)];
+    [old, since] = [tokenize(was.slice(1), "saved"), tokenize(now.slice(1), "saved")];
   } catch {
     return was;
   }
