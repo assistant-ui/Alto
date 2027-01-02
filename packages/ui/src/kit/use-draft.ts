@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { onPageAway } from "../storage/on-page-away";
+import { onPageAway, onSigningOut } from "../storage/on-page-away";
 
 /**
  * A field whose words are the file's: spread what it answers on an input or a textarea. They are saved as they are typed, or
@@ -13,6 +13,10 @@ export function useDraft(value: string, save: (text: string, leaving?: boolean) 
   const held = useRef(draft);
   const put = (next: typeof draft) => setDraft((held.current = next));
   const sent = useRef<string>(undefined);
+  useEffect(() => onSigningOut(() => {
+    sent.current = undefined;
+    put(undefined);
+  }), []);
   const commit = (leaving = false) => {
     const text = held.current?.dirty ? held.current.text.trim() : undefined;
     if (text === undefined || text === sent.current || (required && !text)) return;

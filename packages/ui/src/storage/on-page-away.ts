@@ -83,6 +83,27 @@ export function onPageBack(back: () => void): () => void {
   };
 }
 
+/** The person chose to sign out. An expired sign-in leaves their work in place. */
+export function onSigningOut(drop: () => void): () => void {
+  const heard = (e: MessageEvent<{ type?: unknown } | null>) => void (e.source === window.parent && e.data?.type === "alto:signing-out" && drop());
+  window.addEventListener("message", heard);
+  return () => window.removeEventListener("message", heard);
+}
+
+let person: AbortController | undefined;
+/** For work that can finish after its page component has gone. */
+export function untilSignOut(): AbortSignal {
+  if (!person) {
+    person = new AbortController();
+    onSigningOut(() => {
+      const before = person!;
+      person = new AbortController();
+      before.abort();
+    });
+  }
+  return person.signal;
+}
+
 /** The person is signed in, once more maybe, from another tab too (Alto's alto:signed-in): what the file refused without them may go now. */
 export function onSignedIn(back: () => void): () => void {
   const heard = (e: MessageEvent<{ type?: unknown } | null>) => void (e.source === window.parent && e.data?.type === "alto:signed-in" && back());

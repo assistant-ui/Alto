@@ -12,13 +12,21 @@ export function useUnsaved(name: string, file: string) {
   const [known, hear] = useState(0);
   const [left, leave] = useState(0);
   const [own] = useState(() => ownKept({ left: () => leave((n) => n + 1), known: () => hear((n) => n + 1) }));
-  return useMemo(
-    () => ({
+  return useMemo(() => {
+    const signal = own.left;
+    return {
       left,
-      of: (id: string | number): KeepsUnsaved => ({ read: () => own.kept<Unsaved>(prefix + id), keep: (words) => (words && tellKeepsUnsent(), own.keep(prefix + id, words)) }),
+      of: (id: string | number): KeepsUnsaved => ({
+        left: signal,
+        read: () => signal.aborted ? undefined : own.kept<Unsaved>(prefix + id),
+        keep(words) {
+          if (signal.aborted) return;
+          if (words) tellKeepsUnsent();
+          own.keep(prefix + id, words);
+        },
+      }),
       ids: () => own.keys(prefix),
-    }),
-    [own, prefix, known, left],
-  );
+    };
+  }, [own, prefix, known, left]);
 }
 export type UnsavedWords = ReturnType<typeof useUnsaved>;

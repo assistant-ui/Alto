@@ -2,12 +2,13 @@
 // while its person types, laid together with theirs (lay), and what they typed is saved with the words it was changed
 // from, so the file can lay it together too.
 import { useEffect, useLayoutEffect, useRef, useState, type ChangeEvent, type CompositionEvent, type FocusEvent } from "react";
+import { flushSync } from "react-dom";
 import { BOX, ownUndo } from "../input/own-undo";
 import { textareaFocus } from "../input/textarea-focus";
 import { Base, carried, carriedSelection, lay, layInto, layLine, layOn, type Kept, type Save } from "../text/lay";
 import { oneLine } from "../text/one-line";
 import { holds, kept, stretch } from "../text/rebase";
-import { onPageAway } from "./on-page-away";
+import { onPageAway, onSigningOut } from "./on-page-away";
 
 type Field = HTMLInputElement | HTMLTextAreaElement;
 
@@ -20,8 +21,10 @@ export const hasUnsavedWords = (): boolean => [...fields].some((unsaved) => unsa
 
 /** A field's words that its file doesn't have, and the file's they were changed from. */
 export type Unsaved = { text: string; from: string };
-/** Where a field's words are kept until the file has them (alto-ui/own-kept): `keep` with none drops them. Another one is read anew. */
-export type KeepsUnsaved = { read(): Unsaved | undefined; keep(words: Unsaved | undefined): void };
+/** Where a field's words are kept until the file has them (alto-ui/own-kept): `keep` with none drops them. Another one is read anew. When `left` aborts, useSharedDraft clears the field and its undo steps. */
+export type KeepsUnsaved = { left: AbortSignal; read(): Unsaved | undefined; keep(words: Unsaved | undefined): void };
+
+const fresh = (file: string) => ({ file, text: file, base: new Base(file), failed: [] as Save[], waits: false, sending: 0, answered: 0, last: undefined as Save | undefined, newest: undefined as Save | undefined, held: false, typed: false, composing: false, pause: undefined as ReturnType<typeof setTimeout> | undefined });
 
 /** How long a pause in typing is, before what was typed is saved. */
 const PAUSE_MS = 600;
@@ -43,10 +46,30 @@ export function useSharedDraft(value: string, save: (text: string, from: string)
   const [draft, setDraft] = useState<string>();
   const [, drawAgain] = useState(0);
   // Read and set by events, which may come between two draws: the field's words and the file's they were changed from never part.
-  const [at] = useState(() => ({ file: value, text: value, base: new Base(value), failed: [] as Save[], waits: false, sending: 0, answered: 0, last: undefined as Save | undefined, newest: undefined as Save | undefined, held: false, typed: false, composing: false, field: null as Field | null, undo: undefined as ReturnType<typeof ownUndo<Field>> | undefined, pause: undefined as ReturnType<typeof setTimeout> | undefined }));
+  const [at] = useState(() => ({ ...fresh(value), field: null as Field | null, undo: undefined as ReturnType<typeof ownUndo<Field>> | undefined }));
   const [place] = useState(() => textareaFocus(() => at.field));
   at.file = value;
   if (over) over.current = () => at.base.from;
+  const left = unsaved?.left;
+  useLayoutEffect(() => {
+    const drop = () => {
+      clearTimeout(at.pause);
+      Object.assign(at, fresh(at.file));
+      // Code fields keep their own value while focused.
+      if (at.undo) {
+        at.undo.el.value = at.file;
+        at.undo.forget();
+      }
+      place.track();
+      setDraft(undefined);
+    };
+    // A code field also draws its text in color and offers it to Run.
+    const clear = () => at.held ? flushSync(drop) : drop();
+    if (!left) return onSigningOut(clear);
+    if (left.aborted) return drop();
+    left.addEventListener("abort", clear);
+    return () => left.removeEventListener("abort", clear);
+  }, [left]);
   const put = (text: string) => setDraft((at.text = text));
   const hold = () => {
     if (at.held) return;
@@ -76,6 +99,7 @@ export function useSharedDraft(value: string, save: (text: string, from: string)
   }, []);
   /** `going`: the field goes from the page. `now`: the page goes, so nothing waits. */
   const commit = async (going = false, now = going): Promise<boolean> => {
+    if (left?.aborted) return false;
     clearTimeout(at.pause);
     // Until the next draw nobody knows what the last save's words are changed from now (settle).
     if ((at.failed.length || at.base.begins || (code && at.sending)) && !now) return (at.waits = true), false;
@@ -92,6 +116,7 @@ export function useSharedDraft(value: string, save: (text: string, from: string)
     if (code) at.last = sent;
     at.sending++;
     const kept = await save(text, sent.from);
+    if (left?.aborted || base !== at.base) return false;
     at.answered++;
     if (kept && at.newest === sent) unsaved?.keep(undefined);
     if (kept) base.kept(sent, kept);
@@ -101,6 +126,7 @@ export function useSharedDraft(value: string, save: (text: string, from: string)
   };
   /** Saves that failed, once the page is drawn without them: until then `value` still has their words, as if the file did. */
   const settle = () => {
+    if (left?.aborted) return;
     const refused = at.failed.length > 0;
     for (const sent of at.failed.splice(0)) {
       if (!at.base.failed(sent, at.file)) continue;
@@ -136,9 +162,9 @@ export function useSharedDraft(value: string, save: (text: string, from: string)
   };
   /** Saves what is in a field nobody is in, which then shows the file's words again. */
   const leave = () => {
-    const text = at.text;
+    const { text, base } = at;
     void commit().then((kept) => {
-      if (!kept || at.field || at.text !== text) return;
+      if (!kept || base !== at.base || at.field || at.text !== text) return;
       at.held = false;
       setDraft(undefined);
     });
@@ -148,6 +174,7 @@ export function useSharedDraft(value: string, save: (text: string, from: string)
   const shown = draft ?? value;
   const previous = useRef(shown);
   useLayoutEffect(() => {
+    if (at.field && !at.held && at.field.value !== shown) at.field.value = shown;
     // After blur, Tab restores the saved selection in the words the field now shows.
     if (!at.field && at.undo && previous.current !== shown) {
       place.range = carriedSelection(previous.current, shown, ...place.range);
@@ -159,12 +186,15 @@ export function useSharedDraft(value: string, save: (text: string, from: string)
   useEffect(() => latest.current.settle());
   // What a page before this one couldn't save is in the field again, over what the file says by now, and is tried once more.
   useEffect(() => {
+    if (left?.aborted) return;
     const words = unsaved?.read();
     if (!words || at.sending || (at.held && same(at.text) !== same(at.file))) return;
     if (holds(words.from, words.text, at.file)) return unsaved!.keep(undefined);
     at.held = true;
     at.base = new Base(at.file);
-    put((line ? layLine : lay)(words.from, words.text, at.file).text);
+    const text = (line ? layLine : lay)(words.from, words.text, at.file).text;
+    if (at.field) at.field.value = text;
+    put(text);
     void commit();
   }, [unsaved]);
   useEffect(() => {
@@ -202,6 +232,7 @@ export function useSharedDraft(value: string, save: (text: string, from: string)
     },
     onCompositionStart: () => void (at.composing = true),
     onCompositionEnd: (e: CompositionEvent<Field>) => {
+      if (!at.composing) return;
       at.composing = false;
       if (e.currentTarget.value !== at.text) put(e.currentTarget.value);
       latest.current.hear();

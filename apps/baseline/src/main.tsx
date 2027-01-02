@@ -17,6 +17,7 @@ import { lay, type Kept } from "alto-ui/lay";
 import { useCanWrite } from "alto-ui/live";
 import { useUnsaved } from "../../shared/use-unsaved";
 import { useOnce } from "alto-ui/once";
+import { onSigningOut } from "alto-ui/on-page-away";
 import { useRemovedWords } from "alto-ui/removed-words";
 import { mayRestart, onRestart } from "alto-ui/restart";
 import { useEffect, useRef, useState } from "react";
@@ -119,6 +120,7 @@ function Notes({ worker }: { worker: LiveWorker }) {
   }, [here, canEdit]);
   /** The note Remove asks about, as it is while it asks: what somebody else changes meanwhile doesn't go with it. */
   const [removing, setRemoving] = useState<{ id: number; text: string; picture: Saw["picture"] | Promise<Saw["picture"]> }>();
+  useEffect(() => onSigningOut(() => setRemoving(undefined)), []);
   const flagged = canEdit ? (state?.notes ?? []).filter((note) => flags.some(({ id }) => id === note.id)) : [];
   const { last, earlier } = lastAnswer(flags.filter(({ id }) => flagged.some((note) => note.id === id)), ({ turn }) => turn);
 
@@ -269,7 +271,7 @@ function Notes({ worker }: { worker: LiveWorker }) {
               <ul className="wall" ref={moves.wall}>
                 {[...state.notes].reverse().map((note) => (
                   <NoteCard
-                    key={`${note.id} ${unsaved.left}`}
+                    key={note.id}
                     note={note}
                     flagged={flagged.includes(note)}
                     by={note.by && { ...names[note.by.user], agent: note.by.agent, me: note.by.user === me }}

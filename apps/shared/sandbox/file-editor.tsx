@@ -3,9 +3,10 @@ import { Icon, Item, Menu } from "alto-ui/kit";
 import { FilesSplit, type FilesAt } from "alto-ui/kit/code-files";
 import { FolderIcon, KindIcon } from "alto-ui/kit/file-kind";
 import { keep, kept } from "alto-ui/kept";
+import { onSigningOut } from "alto-ui/on-page-away";
 import { escapes } from "alto-ui/keys";
 import type { UnsavedWords } from "../use-unsaved";
-import { useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { pathProblem, SANDBOX, type SandboxFile } from "./files";
 import { CodeField, SharedCode, unsaved } from "./code-field";
 import "./editor.css";
@@ -30,6 +31,7 @@ function treeOf(files: SandboxFile[], closed: ReadonlySet<string>): Row[] {
 /** A row of the tree that is a field: the path of a new file, or of one being renamed. Enter takes it, Escape or leaving it doesn't. */
 function PathField({ was, onDone }: { was?: string; onDone: (path?: string) => void }) {
   const [path, setPath] = useState(was ?? "");
+  useEffect(() => onSigningOut(() => setPath(was ?? "")), [was]);
   return (
     <form
       className="tree-row is-field"
@@ -166,7 +168,7 @@ export function FileEditor({ name, files, most, canEdit, dark, onChange, onText,
         )}
       </div>
       {onText ? (
-        <SharedCode key={`${open.path} ${words?.left}`} kept={words} path={open.path} text={open.text} dark={dark} canEdit={canEdit} onSave={(text, from) => onText(open.path, text, from)} />
+        <SharedCode key={open.path} kept={words} path={open.path} text={open.text} dark={dark} canEdit={canEdit} onSave={(text, from) => onText(open.path, text, from)} />
       ) : (
         <CodeField key={open.path} path={open.path} text={open.text} dark={dark} canEdit={canEdit} onType={type} />
       )}

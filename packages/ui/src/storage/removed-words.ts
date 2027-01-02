@@ -1,6 +1,7 @@
 // Words somebody is writing in a thing (a note, a sticky) that another person removes meanwhile: they go in a new one,
 // or are there to copy. Beside useSharedDraft, whose `save` is `write` here.
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { onSigningOut, untilSignOut } from "./on-page-away";
 import { copyText } from "../input/clipboard";
 import type { Toast } from "../kit/toasts";
 import { carriedOut, errorText, refusedAs } from "../text/error-text";
@@ -16,9 +17,13 @@ type Instead<Id> = { key: string; notice: number; by: number; sent?: string; add
 /** Notes that hand somebody their words back. The page shows `toasts` (the kit's Toasts). */
 export function useWordNotes() {
   const [toasts, setToasts] = useState<Toast[]>([]);
+  useEffect(() => onSigningOut(() => setToasts([])), []);
   /** Says it, with `words` to copy. Said again under the same `id`, it takes the place of the first. */
   const say = (said: Omit<Toast, "id">, words?: string, id = Math.random()) => {
-    const put = (toast: Omit<Toast, "id">) => setToasts((all) => [...all.filter((t) => t.id !== id), { ...toast, id }]);
+    const left = untilSignOut();
+    const put = (toast: Omit<Toast, "id">) => {
+      if (!left.aborted) setToasts((all) => [...all.filter((t) => t.id !== id), { ...toast, id }]);
+    };
     // Pressed, the notice closes: where the copy fails it comes back.
     const whole: Omit<Toast, "id"> = words ? { ...said, action: { label: "Copy your words", run: () => void copyText(words).then(() => put({ text: "Copied", good: true }), () => put(whole)) } } : said;
     put(whole);
@@ -36,8 +41,11 @@ export function useRemovedWords<T extends { id: string | number }>(
   { change, add, has = () => true }: { change: (id: T["id"], text: string, from: string) => Promise<unknown>; add: (gone: T, text: string, key: string) => Promise<T["id"]>; has?: (id: T["id"]) => boolean },
 ) {
   const { toasts, say, close } = useWordNotes();
-  const [at] = useState(() => ({ taken: new Set<T["id"]>(), saves: 0, sent: new Map<T["id"], string>(), instead: new Map<T["id"], Instead<T["id"]>>() }));
+  const fresh = () => ({ left: untilSignOut(), taken: new Set<T["id"]>(), saves: 0, sent: new Map<T["id"], string>(), instead: new Map<T["id"], Instead<T["id"]>>() });
+  const [at, reset] = useState(fresh);
+  useEffect(() => onSigningOut(() => reset(fresh())), []);
   const write = async (one: T, text: string, from: string): Promise<Kept> => {
+    if (at.left.aborted) return false;
     const by = ++at.saves;
     // The save that sent the words these were changed from isn't answered, so they may not be in the file.
     const unsure = at.sent.get(one.id) === from.trim();
@@ -51,11 +59,13 @@ export function useRemovedWords<T extends { id: string | number }>(
       try {
         return await to(one.id);
       } catch (e) {
+        if (at.left.aborted) return false;
         // Refused for something else, it may be gone by now too.
         if (refusedAs(e) !== "not-found" && (!refusedAs(e) || has(one.id))) throw e;
       }
     // Another save may be making the new one.
     for (let adding; (adding = at.instead.get(one.id)?.adding); ) await adding.catch(() => {});
+    if (at.left.aborted) return false;
     if (at.taken.has(one.id)) return true;
     const tried = at.instead.get(one.id);
     // Answered late: a newer save has gone, or says why it couldn't.
@@ -74,6 +84,7 @@ export function useRemovedWords<T extends { id: string | number }>(
     try {
       next.made = await (next.adding = add(one, sent, next.key));
     } catch (e) {
+      if (at.left.aborted) return false;
       const unclear = !!carriedOut(e);
       if (unclear) next.sent = sent;
       say({ problem: true, text: `Someone removed that ${thing} while you wrote in it, ${unclear ? "and it isn't clear whether your words went in a new one, as the connection ended. Look before you paste them." : `and your words couldn't go in a new one. ${errorText(e)}`}` }, text, next.notice);
@@ -81,6 +92,7 @@ export function useRemovedWords<T extends { id: string | number }>(
     } finally {
       next.adding = undefined;
     }
+    if (at.left.aborted) return false;
     say({ text: `Someone removed that ${thing} while you wrote in it. Your words are in a new one.` }, undefined, next.notice);
     next.words = text;
     return sent === text || to(next.made, sent);

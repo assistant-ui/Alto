@@ -97,6 +97,12 @@ export function Editor({ component: opened, icon, components, commands, once, co
   const now = component && components.find((c) => c.id === component.id);
   const key = `registry:edit:${file}:${component?.id ?? "new"}`;
   const [kept] = useState(() => ownKept({ left() {}, known: () => bring.current() }));
+  const [leftPage] = useState(() => kept.left);
+  useLayoutEffect(() => {
+    const close = () => closed();
+    leftPage.addEventListener("abort", close);
+    return () => leftPage.removeEventListener("abort", close);
+  }, [leftPage]);
   type Kept = { base: Draft & { version: number }; draft: Draft };
   const [left] = useState(() => kept.kept<Kept>(key));
   const [base, setBase] = useState<Kept["base"]>(left?.base ?? component ?? { ...START, ...(icon && { files: ICON }), version: 0 });
@@ -116,8 +122,9 @@ export function Editor({ component: opened, icon, components, commands, once, co
   const under = useRef(key);
   /** Whether what is kept is this editor's: it kept it, or opened with it. One with nothing of its own leaves what another tab keeps there. */
   const mine = useRef(!!left);
-  const drop = (at: string) => mine.current && kept.keep(at, undefined);
+  const drop = (at: string) => !leftPage.aborted && mine.current && kept.keep(at, undefined);
   useEffect(() => {
+    if (leftPage.aborted) return;
     if (under.current !== key) drop(under.current);
     under.current = key;
     if (dirty) kept.keep(key, { base, draft });

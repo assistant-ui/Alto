@@ -15,6 +15,7 @@ import { AppName } from "alto-ui/app-name";
 import "alto-ui/caret-in-sight";
 import { carriedOut, errorText, refusedAs } from "alto-ui/error-text";
 import { Bar, Confirm, Icon, IconButton, Toasts, Waiting, useNarrow, type Connection, type Toast } from "alto-ui/kit";
+import { onSigningOut } from "alto-ui/on-page-away";
 import { useRemovedWords } from "alto-ui/removed-words";
 import type { Kept } from "alto-ui/shared-draft";
 import { useKept, useUnkeptNote } from "alto-ui/shared-kept";
@@ -78,6 +79,7 @@ function Board({ state, getState, send, canEdit, connection = HERE, note, kept =
   const [toasts, setToasts] = useState<Toast[]>([]);
   /** The sticky Remove asks about, as it is while it asks: what somebody else writes meanwhile doesn't go with it. */
   const [removing, setRemoving] = useState<Note>();
+  useEffect(() => onSigningOut(() => setRemoving(undefined)), []);
   /** The sticky just put up here, which takes the caret; and the color the next one has, the last one picked. */
   const [fresh, setFresh] = useState<string>();
   const [color, setColor] = useState<Color>(() => state.notes.at(-1)?.color ?? "yellow");

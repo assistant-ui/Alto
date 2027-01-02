@@ -103,7 +103,7 @@ export function Inspector(props: Props) {
       <IconButton label="Duplicate" icon={Copy01Icon} shortcut="mod+d" onClick={duplicate} />
       <IconButton label="Delete layer" icon={Delete02Icon} className="is-danger" onClick={remove} />
     </>}>
-    <Fields key={id + " " + props.asked + " " + props.unsaved.left} panel={panel} {...props} />
+    <Fields key={id + " " + props.asked} panel={panel} {...props} />
   </Panel>;
 }
 

@@ -1,6 +1,7 @@
 // A file's code to type in, in Library's colors (alto-ui/code-colors). A text field has one color, so its own letters are
 // clear and the colored ones are drawn under it, in the same places.
 import { languageOf, readerOf, readTo, runsOf, type Colors } from "alto-ui/code-colors";
+import { onSigningOut } from "alto-ui/on-page-away";
 import { useRefusedCaret } from "alto-ui/refused-caret";
 import { useSharedDraft } from "alto-ui/shared-draft";
 import { codeKey, useCodeText } from "alto-ui/use-code-text";
@@ -51,7 +52,8 @@ export function SharedCode({ text, onSave, kept, ...props }: { kept?: UnsavedWor
 /** `hint`: what an empty one shows. `focus`: it opens with the keyboard in it, after what is there. `draft`: the field's own words (SharedCode). */
 export function CodeField({ path, text: file, dark, canEdit, hint, focus, draft, onType }: { path: string; text: string; dark: boolean; canEdit: boolean; hint?: string; focus?: boolean; draft?: ReturnType<typeof useSharedDraft>; onType?: (text: string) => void }) {
   // Without a draft what is typed goes to `onType`, and what others write goes around the caret, or waits for a word being composed.
-  const { area, text: typed, type, forget: _, ...own } = useCodeText(file, !canEdit, onType ?? (() => {}));
+  const { area, text: typed, type, forget, ...own } = useCodeText(file, !canEdit, onType ?? (() => {}));
+  useEffect(() => draft ? undefined : onSigningOut(forget), [!!draft]);
   const drafted = useRef<HTMLTextAreaElement>(null);
   const [field, text] = draft ? [drafted, file] : [area, typed];
   useRefusedCaret(field);

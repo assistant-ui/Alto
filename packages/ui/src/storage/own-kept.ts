@@ -22,9 +22,12 @@
 import { backend, CloudError } from "@alto-os/sdk";
 import { change, forget, keep, keysOf, kept } from "./kept";
 import { NOBODY, OWN } from "./kept-names";
+import { untilSignOut } from "./on-page-away";
 import { followSignOut } from "./signed-out";
 
 export type Own = {
+  /** Aborted as the person signs out, even for work that outlives its field. */
+  readonly left: AbortSignal;
   /** What is kept under a key, for the page to show: once read, the page shows no other, so the next `keep` writes over it, as whoever it is now. */
   kept<T>(key: string): T | undefined;
   /**
@@ -89,6 +92,7 @@ function open() {
   const later = (key: string) => kept<unknown[]>(at + LATER + key) ?? [];
   const wait = (key: string, values: unknown[]) => keep(at + LATER + key, values.length ? values : undefined);
   const own: Own = {
+    get left() { return untilSignOut(); },
     who: () => (coming ? undefined : at?.slice(OWN.length).trim()),
     kept: <T>(key: string) => {
       touched.add(key);
