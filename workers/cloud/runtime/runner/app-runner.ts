@@ -25,6 +25,7 @@ import { CLOUD_BACKEND, COMPATIBILITY_DATE, COMPATIBILITY_FLAGS, FACET_ATTACHER,
 import { NotReached, SCHEDULE_LIMITS, Schedules } from "../schedules/schedules";
 import { GUEST, GUEST_COST, GUEST_NO_MS, GUEST_SLICE_MS, askAgainAt, isGuest, nextDay } from "../../files/guests/guest-id";
 import { refusedNoticeKey, storageNoticeKey } from "../../files/storage/storage-warning";
+import { WORK_MS } from "../facet/platform";
 import { overlap } from "../overlap";
 import { hookDigest } from "../hook-queue";
 import { HOOK_KEY } from "../../names";
@@ -2945,16 +2946,20 @@ export class AppRunner extends DurableObject<Env> {
    * reset 5 minutes later. If the one started here answers unattached too, the object starts anew (#startAnew).
    */
   async #withFacet<T>(fn: (facet: FacetStub) => Promise<T>): Promise<T> {
-    this.#calls++;
+    const call = { until: Date.now() + WORK_MS };
+    this.#calls.add(call);
     try {
       return await this.#withFacetNow(fn);
     } finally {
-      this.#calls--;
+      this.#calls.delete(call);
+      this.#settled++;
     }
   }
 
   /** Calls into the facet, those still on their way to it too (#busy: the ones it has). Not #closeExpired's looks, which the app can bring about (platformLateSocket). */
-  #calls = 0;
+  #calls = new Set<{ until: number }>();
+  /** A call that finished during a look may have changed the facet's last use or left work with waitUntil. */
+  #settled = 0;
 
   async #withFacetNow<T>(fn: (facet: FacetStub) => Promise<T>): Promise<T> {
     for (let turn = 0; ; turn++) {
@@ -4628,12 +4633,18 @@ export class AppRunner extends DurableObject<Env> {
         const look = () => Math.max(this.#keysHeld?.until ?? 0, Date.now() + KEYS_RETRY_MS);
         if (hibernated && hibernated > Date.now()) next = Math.min(look(), hibernated);
         else {
-          const [soonest, ofHibernating, unusedAt]: [number | null, number | null, number | null] = await this.#withFacetNow((facet) => facet.__altoCloseExpired(look(), Date.now() + PAGE_SOCKET_MS, this.#calls > 0 || this.#open.size > 0));
+          const settled = this.#settled;
+          const [soonest, ofHibernating, unusedAt]: [number | null, number | null, number | null] = await this.#withFacetNow((facet) => facet.__altoCloseExpired(look(), Date.now() + PAGE_SOCKET_MS, this.#open.size > 0));
           const now = Date.now();
-          if (unusedAt !== null && unusedAt <= now && this.#ended === ended && !this.#calls && !this.#open.size) {
+          // Only streams and sockets refresh the facet's idle timer. Count calls still pending after the look
+          // until their own deadlines, so a stuck call can't renew its time at every look.
+          let pendingUntil = 0;
+          for (const call of this.#calls) pendingUntil = Math.max(pendingUntil, call.until);
+          if (unusedAt !== null && unusedAt <= now && this.#ended === ended && this.#settled === settled && pendingUntil <= now && !this.#open.size) {
             if (unusedAt) log("app-unused", { app: meta.app });
             this.#endFacet(FACET_RESTARTED);
           } else if (unusedAt === null) next = soonest ?? now + KEYS_RECHECK_MS;
+          else if (pendingUntil > unusedAt && pendingUntil > now) next = Math.min(soonest ?? Infinity, pendingUntil, now + KEYS_RECHECK_MS);
           else next = Math.min(soonest ?? Infinity, Math.max(unusedAt, now + KEYS_RETRY_MS));
           if (this.#kv.get("sockets-asleep") !== ofHibernating) this.#kv.put("sockets-asleep", ofHibernating);
         }

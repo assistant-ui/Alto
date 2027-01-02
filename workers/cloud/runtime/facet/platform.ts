@@ -1,3 +1,6 @@
+/** Maximum time an unanswered call or work given to ctx.waitUntil keeps an app in memory. */
+export const WORK_MS = 30 * 60_000;
+
 export const PLATFORM = String.raw`
 /**
  * Where the platform's own methods find what they call on the runtime's objects (ctx, its storage, SQL, a cursor):
@@ -189,7 +192,7 @@ const ROOM_MS = 8_000;
 /** How long after its last use an app is unused (#unusedAt). */
 const UNUSED_MS = 10 * 60_000;
 /** The same while work given to ctx.waitUntil isn't done, or an answer may still be on its way: counted from the last use, so an app can't keep itself in memory by giving more. */
-const WORK_MS = 30 * 60_000;
+const WORK_MS = ${WORK_MS};
 /** An answer that is sent for as long as its reader takes: only the end of its stream says when, and nobody here sees that. */
 const mayLast = (answer) => {
   if (!(answer instanceof Response) || !answer.body) return false;
@@ -368,7 +371,7 @@ function wrap(Base, name) {
       const work = this.#socket(name, ws, args);
       return typeof own(this.#who(ws).who, "until") === "number" ? this.#used(work) : work;
     }
-    /** The app is in use until work, its answer to a call from outside, has settled. Answers it. */
+    /** Record the start and end of a call from outside. The supervisor limits how long a pending call counts. */
     async #used(work) {
       this.#state.usedAt = DATE_NOW();
       try {
@@ -503,7 +506,7 @@ function wrap(Base, name) {
      * are; when the app is unused (#unusedAt), or null while it is in use], for the supervisor to call again then: a
      * timer here would keep the file from hibernating, and the app can cancel those that the sockets it accepted itself
      * have (onAccepted).
-     * inUse: the supervisor has calls or event streams of it. An open socket is use too, of those the app accepted only
+     * inUse: the supervisor has event streams of it. It checks pending calls separately. An open socket is use too, of those the app accepted only
      * one for a request that asked for a WebSocket: elsewhere it can accept one that leads nowhere.
      * look, past (epoch ms): while a socket of either kind stays open past the second, or has no end, the answer is no
      * later than the first. Such a socket keeps the app's code in memory, where it may run by its own timers with no call,
