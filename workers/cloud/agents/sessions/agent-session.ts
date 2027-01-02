@@ -109,14 +109,25 @@ export class AgentSession extends DurableObject<Env> {
 
   // --- The owner's calls (ShellEntry)
 
-  create(input: { id: string; owner: string; name: string; origin: string; url: string; agentsOpen?: boolean; hosted?: boolean; startedBy?: SessionStarter }) {
-    return this.#core.create(input);
+  /** `hosted`: its place is kept for the agent a host of its person's starts. */
+  create({ hosted, ...input }: { id: string; owner: string; name: string; origin: string; url: string; agentsOpen?: boolean; hosted?: boolean; startedBy?: SessionStarter }) {
+    const made = this.#core.create(input);
+    if (made && hosted) this.#core.goOn(input.owner);
+    return made;
   }
-  /** `stop`, of an ended one: its agent's computer couldn't be told to stop it: Alto is trying, or gave up. */
+  /**
+   * `stop`, of an ended one: its agent's computer couldn't be told to stop it: Alto is trying, or gave up. `hosted`: its
+   * place is the host's agent's (SessionCore.reserved).
+   */
   view(user: string) {
     const v = this.#core.view(user);
+    if (!v) return v;
     const stop = this.ctx.storage.kv.get<Stop>("stop");
-    return v?.ended !== undefined && stop?.tries ? { ...v, stop: stop.next === undefined ? ("failed" as const) : ("trying" as const) } : v;
+    return {
+      ...v,
+      ...(this.#core.reserved(user) && { hosted: true as const }),
+      ...(v.ended !== undefined && stop?.tries ? { stop: stop.next === undefined ? ("failed" as const) : ("trying" as const) } : {}),
+    };
   }
   openFile(user: string, input: { alias: string; suggested?: boolean; app: string; lw: string; name: string; role: Role; aud: string; with?: string; access?: unknown }, handle?: string) {
     return this.#core.openFile(user, input, handle);

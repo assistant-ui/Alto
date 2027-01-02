@@ -505,10 +505,10 @@ export class SessionCore {
    * A new session: its owner, name and URL. Once. `agentsOpen` false: agents open no files until the person turns it on.
    * `startedBy`: the file an app started it from.
    */
-  create(input: { id: string; owner: string; name: string; origin: string; url: string; agentsOpen?: boolean; hosted?: boolean; startedBy?: SessionStarter }): boolean {
+  create(input: { id: string; owner: string; name: string; origin: string; url: string; agentsOpen?: boolean; startedBy?: SessionStarter }): boolean {
     if (this.#meta()) return false;
     this.#tables();
-    this.#kv.put("meta", { id: input.id, owner: input.owner, name: input.name, at: Date.now(), url: input.url, origin: input.origin, agentsOpen: input.agentsOpen !== false && !!this.#place.files, ...(input.hosted && { hosted: Date.now() + RESERVED_MS }), ...(input.startedBy ? { startedBy: input.startedBy } : {}) } satisfies Meta);
+    this.#kv.put("meta", { id: input.id, owner: input.owner, name: input.name, at: Date.now(), url: input.url, origin: input.origin, agentsOpen: input.agentsOpen !== false && !!this.#place.files, ...(input.startedBy ? { startedBy: input.startedBy } : {}) } satisfies Meta);
     this.#place.log("session-started", {});
     return true;
   }
@@ -526,7 +526,6 @@ export class SessionCore {
       name: m.name,
       at: m.at,
       url: m.url,
-      ...(this.#reserved(m) && { hosted: true as const }),
       ...(m.ended !== undefined ? { ended: m.ended, ...(m.why ? { why: m.why } : {}) } : {}),
       ...(m.trashed !== undefined ? { trashed: m.trashed } : {}),
       // A place without files (a host's session opens connections only): agents never open any.
@@ -1053,6 +1052,11 @@ export class SessionCore {
     });
   }
 
+  /** Whether the place is for the agent Alto runs, as its page says it. */
+  reserved(user: string): boolean {
+    const m = this.#live();
+    return !!m && m.owner === user && this.#reserved(m);
+  }
   /** Whether the place is for the agent Alto runs: it is in, its grant ran out just now, or it is still expected (Meta.hosted). */
   #reserved(m: Meta): boolean {
     const until = (m.hostGrant && this.#agents().get(m.hostGrant)?.refresh?.expiresAt) || 0;
@@ -1060,7 +1064,7 @@ export class SessionCore {
   }
 
   /**
-   * Reserves a live session as its conversation goes on. "reserved": it wasn't before, so its caller releases it when the
+   * Reserves a live session for the agent Alto runs, as it is made or its conversation goes on. "reserved": it wasn't before, so its caller releases it when the
    * host takes no start. "live": it is its agent's already.
    */
   goOn(user: string): "reserved" | "live" | "has-agent" | false {
