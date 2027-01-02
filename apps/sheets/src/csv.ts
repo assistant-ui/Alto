@@ -80,12 +80,13 @@ const FORMULA_LIKE = /^'*[=+\-@\t\r\n\uFF1D\uFF0B\uFF0D\uFF20]/;
 /** Protect formula-like text on copy and export. Numbers such as -5 bypass this helper. */
 export const asText = (text: string) => (FORMULA_LIKE.test(text) ? `'${text}` : text);
 
+const BRACKETED = String.raw`\(\s*(\S.*\S|\S)\s*\)`;
 /** The accounting formats' ways: a space after the sign, brackets or a minus apart for less than 0, and a dash for 0, " $ -   " as copied, " $-   " in a CSV file that Excel saved. */
 const ACCOUNTING: [RegExp, string][] = [
   [new RegExp(String.raw`^(${BEFORE})\s*-$`), "$10"],
   [new RegExp(String.raw`^-\s+(${BEHIND})$`), "0 $1"],
-  [new RegExp(String.raw`^(${BEFORE}?)\s*\((.*)\)$`), "-$1$2"],
-  [new RegExp(String.raw`^\((.*)\)\s*(${BEHIND})$`), "-$1 $2"],
+  [new RegExp(String.raw`^(${BEFORE}?)\s*${BRACKETED}$`), "-$1$2"],
+  [new RegExp(String.raw`^${BRACKETED}\s*(${BEHIND})$`), "-$1 $2"],
   [new RegExp(String.raw`^-\s+(\d.*${BEHIND})$`), "-$1"],
   [new RegExp(String.raw`^(-?${SYMBOL})\s+`), "$1"],
 ];
