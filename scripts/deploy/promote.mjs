@@ -89,7 +89,7 @@ export function confirmLive(config, expected, live) {
 }
 
 /** `settings` false skips the settings' call, for a version whose config is the live one's. */
-export async function promote(config, versionId, { token = process.env.CLOUDFLARE_API_TOKEN, settings: sync = true, message = process.env.ALTO_DEPLOY_SHA } = {}) {
+export async function promote(config, versionId, { olderSecrets = false, token = process.env.CLOUDFLARE_API_TOKEN, settings: sync = true, message = process.env.ALTO_DEPLOY_SHA } = {}) {
   const account = config.account_id;
   const api = async (path, method, body) => {
     const res = await fetch(`${API}/accounts/${account}/workers/scripts/${config.name}/${path}`, {
@@ -97,17 +97,20 @@ export async function promote(config, versionId, { token = process.env.CLOUDFLAR
       headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
       ...(body && { body: JSON.stringify(body) }),
       // At another address a change may wait for a person's yes. Giving up would say it isn't made while it still can be.
-      ...(!(process.env.CLOUDFLARE_API_BASE_URL && method !== "GET") && { signal: AbortSignal.timeout(30_000) }),
+      ...(!((process.env.CLOUDFLARE_API_BASE_URL || olderSecrets) && method !== "GET") && { signal: AbortSignal.timeout(30_000) }),
     });
     const answer = await res.json().catch(() => ({}));
-    if (!answer.success) throw new Error(`${method} ${path}: ${res.status} ${JSON.stringify(answer.errors ?? answer)}`);
+    if (!answer.success) {
+      const error = new Error(`${method} ${path}: ${res.status} ${JSON.stringify(answer.errors ?? answer)}`);
+      throw Object.assign(error, { status: res.status, errors: Array.isArray(answer.errors) ? answer.errors : [] });
+    }
     return answer.result;
   };
   const settings = scriptSettings(config);
   const differ = sync && Object.keys(settings).length > 0;
   // The live settings, read while the deployment is made: not read, they're written, as they always were.
   const [, live] = await Promise.all([
-    api("deployments", "POST", { strategy: "percentage", versions: [{ version_id: versionId, percentage: 100 }], ...(message && { annotations: { "workers/message": message } }) }),
+    api(olderSecrets ? "deployments?force=true" : "deployments", "POST", { strategy: "percentage", versions: [{ version_id: versionId, percentage: 100 }], ...(message && { annotations: { "workers/message": message } }) }),
     differ ? api("script-settings", "GET").catch(() => undefined) : undefined,
   ]);
   if (differ && !has(live, settings)) await api("script-settings", "PATCH", settings);
