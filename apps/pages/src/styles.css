@@ -2081,4 +2081,16 @@ code.blk {
     max-width: none;
     zoom: min(1, tan(atan2(100vw, var(--on-screen))));
   }
+  /* Alto learns how high the page is on paper from a copy of it, in a shadow root (paper-height.ts). Nothing tells a block there how high what is drawn over it is, so that stands in the page's flow itself, and its block takes no room. */
+  :host .drawn {
+    height: auto;
+  }
+  :host .drawn > :is([data-kind="table"], [data-kind="grid"], [data-kind="media"]) {
+    position: static;
+    width: auto !important;
+  }
+  :host .blk:is([data-kind="table"], [data-kind="grid"], [data-kind="media"]) {
+    height: 0 !important;
+    overflow: hidden;
+  }
 }

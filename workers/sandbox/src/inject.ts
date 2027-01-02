@@ -961,9 +961,10 @@ function altoAgent(parent: string | null, cleanPath: typeof appPath, tokenKey: s
   });
   // The page's height with what scrolls in it, in CSS pixels, for the shell's print styles. Said ahead: a browser can lay
   // the shell out for paper before a page asked at `beforeprint` has answered. Counted: the document, <main>, what holds
-  // it, and a text box in <main> more than half the window high; or <main> on paper (paper-height.ts), where that is
-  // higher. At most what <main> says in data-paper-most, where an app draws less for paper than it scrolls: no empty
-  // sheets come after that. Measured half a second after the last added or removed node, input, size change or font.
+  // it, and a text box in <main> that scrolls and is more than half the window high; or <main> on paper
+  // (paper-height.ts), where that is higher. At most what <main> says in data-paper-most, where an app draws less for
+  // paper than it scrolls: no empty sheets come after that. Measured half a second after the last added or removed node,
+  // input, size change or font.
   // Laying a long <main> out for paper holds up what the person types by a fifth of a second and more. So that waits
   // until three seconds after their last letter, or till they press ⌘P or the pointer leaves the page, as for the
   // browser's menu; meanwhile <main> is as much higher on paper as it last was.
@@ -978,7 +979,7 @@ function altoAgent(parent: string | null, cleanPath: typeof appPath, tokenKey: s
   const nodes = new MutationObserver(() => measure());
   const size = () => {
     const main = document.querySelector("main");
-    const boxes: Element[] = [...(main?.querySelectorAll("textarea") ?? [])].filter((box) => box.clientHeight > innerHeight / 2);
+    const boxes: Element[] = [...(main?.querySelectorAll("textarea") ?? [])].filter((box) => box.clientHeight > innerHeight / 2 && box.scrollHeight > box.clientHeight);
     // With such a text box the page is an editor, and a copy would take long.
     const sheet = boxes.length ? null : main;
     for (let el: Element | null = main ?? document.documentElement; el; el = el.parentElement) boxes.push(el);

@@ -13,6 +13,8 @@
     min-height: 0 !important;
     max-height: none !important;
     overflow: visible !important;
+    /* Once there, a scrollbar stays: it takes room, so more lines wrap, and the page is higher than the frame Alto made for it. */
+    scrollbar-width: none !important;
     -webkit-mask: none !important;
     mask: none !important;
   }

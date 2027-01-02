@@ -9,8 +9,8 @@
  */
 export function paperHeight(): (main: Element) => number {
   const width = "718px";
-  // What would load, run or play again, or grow with its words (`measure` counts a text box itself): an empty box as large stands for it.
-  const boxed = (el: Element) => el.localName.includes("-") || el.matches("iframe, object, embed, video, audio, source, input[type=image], textarea, script, style, link, meta, [is]");
+  // What would load, run or play again: an empty box as large stands for it.
+  const boxed = (el: Element) => el.localName.includes("-") || el.matches("iframe, object, embed, video, audio, source, input[type=image], script, style, link, meta, [is]");
   /** CSS without what it would load again. A browser leaves out a line with `no-url(`, which is nothing it knows. */
   const unloaded = (css: string) => css.replace(/\burl\((?!["']?data:image)|\bimage-set\(/gi, "no-$&");
   let was = "";
@@ -52,7 +52,7 @@ export function paperHeight(): (main: Element) => number {
     const host = document.createElement("div");
     try {
       if (!read()) return 0;
-      // Made in a document of its own, where nothing loads or runs.
+      // Made in a document of its own, where nothing loads or runs. A text box's copy has its words too.
       const blank = document.implementation.createHTMLDocument("");
       const inner = blank.importNode(main, true);
       const copies = inner.querySelectorAll("*");
