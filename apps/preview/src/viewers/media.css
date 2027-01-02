@@ -25,6 +25,10 @@
 .time.is-end {
   color: var(--ink-3);
 }
+.media.is-audio {
+  align-content: center;
+  gap: 16px;
+}
 .media.is-audio > .media-track {
   width: 100%;
   max-width: 720px;
