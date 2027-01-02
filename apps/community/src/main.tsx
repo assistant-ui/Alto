@@ -48,7 +48,7 @@ export type Send = { [K in keyof Commands]: (...args: Parameters<Commands[K]>) =
 
 function LiveCommunity({ worker }: { worker: LiveWorker }) {
   const [transport] = useState(() => cloudTransport<State, Commands>(worker));
-  const kept = useKeepUnsent<Commands>(worker, ({ method, params }, answer) => (answer ? undefined : lostIn(method, params)));
+  const kept = useKeepUnsent<Commands>(worker, ({ method, params }, answer) => (answer ? undefined : (LOST[method] as (...params: unknown[]) => Lost)(...params)));
   const { state, commands, invoke, connection, documents, outbox, setContext } = useStatewire<State | undefined, Commands>({ transport, optimistic, ...kept.keeps });
   // Somebody is at this page, and reads what it shows; not where it is only shown inside another (a card in Library).
   useEffect(() => void (shownInside() || setContext("default", { here: true })), [setContext]);
@@ -78,17 +78,29 @@ function LiveCommunity({ worker }: { worker: LiveWorker }) {
   return <CommunityPage worker={worker} state={state} send={commands as unknown as Send} outbox={outbox} documents={documents} me={me} canEdit={canEdit} connection={connection} live={live} kept={kept} bringing={notKept<Commands>(invoke) as unknown as Send} />;
 }
 
-/** What a page before this one asked for that changes nothing for anybody: refused, nothing is lost. */
-const ASKS = ["me", "view", "seen", "history", "message", "pinned", "discard", "agentsGone"];
-/** The words of a change a page before this one made, and the file refused. */
-function lostIn(method: string, params: unknown[]): Record<string, string> | undefined {
-  if (ASKS.includes(method)) return undefined;
-  const p = params as never[];
-  if (method === "send") return { [p[1]]: p[2] };
-  if (method === "edit") return { [(p[0] as CommentEdit).id]: (p[0] as CommentEdit).text };
-  if (method === "postNew") return { [p[0]]: wordsOf({ title: p[2], tags: [], text: p[4] }) };
-  return {};
-}
+type Lost = Record<string, string | undefined> | undefined;
+/** Words of the thing `id`, each part apart: two changes of one thing may each lose another. */
+const parts = (id: string, words: Record<string, string | null | undefined> = {}): Lost => Object.fromEntries(Object.entries(words).map(([part, text]) => [`${id} ${part}`, text ?? undefined]));
+/** Nothing is lost where this is refused: it changes nothing for anybody. */
+const asks = (): Lost => undefined;
+/** A change with no words of the person's in it. */
+const wordless = (): Lost => ({});
+/** The words of a change a page before this one made, and the file refused, by the command. */
+const LOST: { [K in keyof Commands]: (...params: Parameters<Commands[K]>) => Lost } = {
+  me: asks, view: asks, seen: asks, history: asks, message: asks, pinned: asks, discard: asks, agentsGone: asks,
+  send: (_channel, id, text) => ({ [id]: text }),
+  edit: ({ id, text }) => ({ [id]: text }),
+  postNew: (id, _channel, title, tags, text) => ({ [id]: wordsOf({ title, tags, text }) }),
+  threadNew: (id, _message, title) => parts(id, { title }),
+  threadEdit: (id, { title }) => parts(id, { title }),
+  communityEdit: ({ name, about }) => parts("community", { name, about }),
+  channelNew: (id, name, _category, _forum, settings) => parts(id, { name, topic: settings?.topic }),
+  channelEdit: (id, { name, topic }) => parts(id, { name, topic }),
+  categoryNew: (id, name) => parts(id, { name }),
+  categoryRename: (id, name) => parts(id, { name }),
+  delete: wordless, react: wordless, pin: wordless, channelMove: wordless, channelDelete: wordless, categoryMove: wordless, categoryDelete: wordless,
+  importPart: wordless, importDone: wordless, agentAdd: wordless, agentEdit: wordless, agentRemove: wordless, setAdmin: wordless, kick: wordless, unkick: wordless,
+};
 
 /** The channel a page opens on: the last one this browser showed (a view setting), else the welcome channel. */
 const LAST_KEY = "community:last-channel";

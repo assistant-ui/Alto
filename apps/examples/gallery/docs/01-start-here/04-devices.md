@@ -24,7 +24,7 @@ Once you’ve checked the change, you can put the first device away. A [coding a
 
 Before you lose Wi-Fi or mobile service, sign in, [accept any invitation](../02-apps-and-files/03-sharing.md#open-an-invitation) and open the file. A cloud file may need a connection just to open.
 
-Some apps let you keep editing while disconnected. **Keep the tab open.** Closing or reloading it can lose changes that haven’t reached the file. Signed in, Pages, Docs, Canvas, Stickies, Slides, Design, Frame, Draw and Brain Dump keep such changes in that browser for a day and send them when you open the file again there. Safari forgets them when you quit it.
+Some apps let you keep editing while disconnected. **Keep the tab open.** Closing or reloading it can lose changes that haven’t reached the file. Signed in, Pages, Docs, Canvas, Stickies, Slides, Design, Frame, Draw, Community, Shortcuts and Brain Dump keep such changes in that browser for a day and send them when you open the file again there. Safari forgets them when you quit it.
 
 In Pages, Canvas and Slides, **Offline** means the app is trying to reconnect. If you see **Disconnected**, choose **Try again** once you’re online. Wait for the message to clear, then check your last change on a second device or ask a coauthor to check it. [See how Pages combines edits](../02-projects/02-pages-comments.md#work-at-the-same-time).
 
