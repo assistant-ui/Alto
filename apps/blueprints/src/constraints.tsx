@@ -71,26 +71,25 @@ function RuleForm({ s }: { s: BlueprintShown }) {
         if (ready) void saveRule(s.page.id, { id: rule.id, text: rule.text.trim(), was: rule.was });
       }}
     >
-      <TooLong text={rule.text} most={MAX_RULE}>
-        <Textarea
-          autoFocus
-          aria-label={label}
-          placeholder={label}
-          rows={2}
-          className="max-h-[40dvh]"
-          value={rule.text}
-          readOnly={s.busy}
-          onChange={(e) => patch({ rule: { ...rule, text: e.target.value.replace(/\n/g, " ") } })}
-          onKeyDown={(e) => {
-            if (composing(e)) return;
-            if (escapes(e)) patch({ rule: undefined, failed: undefined });
-            if (e.key === "Enter" && !commitFirst(e)) {
-              e.preventDefault();
-              e.currentTarget.form?.requestSubmit();
-            }
-          }}
-        />
-      </TooLong>
+      <Textarea
+        autoFocus
+        aria-label={label}
+        placeholder={label}
+        rows={2}
+        className="max-h-[40dvh]"
+        value={rule.text}
+        readOnly={s.busy}
+        onChange={(e) => patch({ rule: { ...rule, text: e.target.value.replace(/\n/g, " ") } })}
+        onKeyDown={(e) => {
+          if (composing(e)) return;
+          if (escapes(e)) patch({ rule: undefined, failed: undefined });
+          if (e.key === "Enter" && !commitFirst(e)) {
+            e.preventDefault();
+            e.currentTarget.form?.requestSubmit();
+          }
+        }}
+      />
+      <TooLong text={rule.text} most={MAX_RULE} />
       {s.failed && <ErrorLine className="text-sm">{s.failed}</ErrorLine>}
       <div className="flex flex-wrap gap-2">
         <Button type="submit" disabled={!ready} className="max-sm:flex-1">

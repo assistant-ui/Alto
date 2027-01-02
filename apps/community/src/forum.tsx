@@ -1,7 +1,7 @@
 // A forum channel: its posts as rows in a card, the most recently active or the newest first, narrowed by tag; and the
 // dialogs that make a post, or name a thread and tag a post. A post opens beside the channel, as every thread does.
 import { Clock01Icon, FlashIcon, SquareLock01Icon } from "@hugeicons/core-free-icons";
-import { Icon, LimitedField, Segments } from "alto-ui/kit";
+import { Icon, Segments, TooLong } from "alto-ui/kit";
 import { ago } from "alto-ui/ago";
 import { useMinute } from "alto-ui/use-minute";
 import { useEffect, useRef, useState } from "react";
@@ -172,11 +172,10 @@ export function PostDialog({ channel, threads, mentionable, onPost, onLost, onCl
       )}
       <label className="panel-named">
         <span>Message</span>
-        <LimitedField length={length} most={LIMITS.chars} to="post it">
-          <span className="field">
-            <textarea ref={box} rows={6} value={text} onChange={(e) => setText(e.target.value)} onKeyDown={mention.onKey} {...mention.props} />
-          </span>
-        </LimitedField>
+        <span className="field">
+          <textarea ref={box} rows={6} value={text} onChange={(e) => setText(e.target.value)} onKeyDown={mention.onKey} {...mention.props} />
+        </span>
+        <TooLong length={length} most={LIMITS.chars} to="post it" />
       </label>
       {mention.list}
     </FormDialog>

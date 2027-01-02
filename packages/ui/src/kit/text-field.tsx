@@ -2,7 +2,7 @@
 // when what is in it can't be taken.
 import { CancelCircleIcon } from "@hugeicons/core-free-icons";
 import { useEffect, useRef, useState, type ComponentProps, type CSSProperties, type ReactNode, type Ref } from "react";
-import { LimitedField, useInField, useName } from "./field";
+import { TooLong, useInField, useName } from "./field";
 import { Tip } from "./tip";
 import { Icon, type AnyIcon } from "./icons";
 import { keep } from "./keep";
@@ -88,12 +88,13 @@ export function TextField({ label, icon, before, after, value, clear, error, tri
   const count = length ?? (most === undefined ? 0 : [...value.trim()].length);
   const props = useInField({ ...input, maxLength: most === undefined ? input.maxLength : undefined, "aria-label": name, "aria-invalid": error || (most !== undefined && count > most) ? true : undefined });
   return (
-    <LimitedField length={count} most={most} to={to}>
+    <>
       <ErrorShake error={error} tries={tries}>
         <LineField label={name} icon={icon} before={before} after={after} value={value} clear={clear} still={props.disabled || props.readOnly} onEmpty={() => onChange({ target: { value: "" } })}>
           <input {...props} value={value} onChange={onChange} />
         </LineField>
       </ErrorShake>
-    </LimitedField>
+      <TooLong length={count} most={most} to={to} />
+    </>
   );
 }

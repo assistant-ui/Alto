@@ -1,6 +1,6 @@
 import type { AgentSession } from "@alto-os/sdk";
 import { errorText, refusedAs } from "alto-ui/error-text";
-import { ChoiceField, Confirm, LimitedField, Switch } from "alto-ui/kit";
+import { ChoiceField, Confirm, Switch, TooLong } from "alto-ui/kit";
 import type { useOnce } from "alto-ui/once";
 import { useRef, useState } from "react";
 import { channelName, LIMITS, SLOW, suggestedTitle, type Agent, type Category, type Channel, type Member, type Message, type Removed, type State, type Thread } from "../shared/community";
@@ -126,11 +126,10 @@ function CommunityDialog({ name: seenName, about: seenAbout, removed, onBack, se
       </label>
       <label className="panel-named">
         <span>About</span>
-        <LimitedField length={[...about].length} most={LIMITS.about} to="save it">
-          <span className="field">
-            <textarea rows={3} placeholder="What this community is for" value={about} onChange={(e) => setAbout(e.target.value)} />
-          </span>
-        </LimitedField>
+        <span className="field">
+          <textarea rows={3} placeholder="What this community is for" value={about} onChange={(e) => setAbout(e.target.value)} />
+        </span>
+        <TooLong length={[...about].length} most={LIMITS.about} to="save it" />
       </label>
       {Object.keys(removed).length > 0 && (
         <section className="panel-named" aria-label="Removed">

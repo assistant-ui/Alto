@@ -37,17 +37,10 @@ export function Field({ label, hint, error, tries, optional, disabled, name, chi
   );
 }
 
-type Limit = { length: number; most?: number; to?: string; className?: string };
-
-/** A custom field and its controls, followed by the same warning as TextField. Count and hold submission as the host does. */
-export function LimitedField({ children, ...limit }: Limit & { children: ReactNode }) {
-  return <>{children}<TooLong {...limit} /></>;
-}
-
 /** The line under a field whose words are too many to be sent (alto-ui/too-long), only then: the field takes them all, with no `maxLength`, and what sends or saves them waits. `length`: how many there are, as their host counts. `to`: what waits. */
-export function TooLong({ length, most, to, className = "too-long" }: Limit) {
+export function TooLong({ length, most, to }: { length: number; most?: number; to?: string }) {
   const said = tooLong(length, most, to);
-  return said ? <p className={className} role="status">{said}</p> : null;
+  return said ? <p className="too-long" role="status">{said}</p> : null;
 }
 
 /** Fields that belong together, under a name of their own. `disabled`: none of them can be changed. */

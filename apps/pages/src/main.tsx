@@ -89,7 +89,7 @@ import { carriedOut, errorText } from "alto-ui/error-text";
 import { textOf } from "alto-ui/file-text";
 import { findByName, nameMatch } from "alto-ui/find";
 import { shownInside } from "alto-ui/here";
-import { Avatar, commenting, Confirm, Dialog, Fold, Icon, IconButton, Item, keep, kept, keys, LikeButton, LimitedField, Line, Menu, Notice, Panel, pastedFiles, Pop, SidebarItem, SidebarSection, Skeleton, SkeletonReveal, Sub, Switch, Tags, Tip, Toasts, useBack, useNarrow, Waiting, type AnyIcon, type Toast } from "alto-ui/kit";
+import { Avatar, commenting, Confirm, Dialog, Fold, Icon, IconButton, Item, keep, kept, keys, LikeButton, Line, Menu, Notice, Panel, pastedFiles, Pop, SidebarItem, SidebarSection, Skeleton, SkeletonReveal, Sub, Switch, Tags, Tip, Toasts, TooLong, useBack, useNarrow, Waiting, type AnyIcon, type Toast } from "alto-ui/kit";
 import { Bg } from "alto-ui/kit/bg";
 import "alto-ui/kit/mark-space";
 import { BgChoice } from "alto-ui/kit/bg-choice";
@@ -532,18 +532,17 @@ function Skill({ name, about, canEdit, unsaved, onChange }: { name: string; abou
         <code>{name}</code>
       </p>
       {(canEdit || about) && (
-        <LimitedField length={value.trim().length} most={canEdit ? MAX.skill : undefined} to="save it">
-          <textarea
-            aria-label="What it does and when to use it"
-            placeholder="What does it do, and when should an agent use it?"
-            rows={1}
-            readOnly={!canEdit}
-            value={value}
-            {...field}
-            onKeyDown={(e) => !composing(e) && e.key === "Enter" && !commitFirst(e) && e.preventDefault()}
-          />
-        </LimitedField>
+        <textarea
+          aria-label="What it does and when to use it"
+          placeholder="What does it do, and when should an agent use it?"
+          rows={1}
+          readOnly={!canEdit}
+          value={value}
+          {...field}
+          onKeyDown={(e) => !composing(e) && e.key === "Enter" && !commitFirst(e) && e.preventDefault()}
+        />
       )}
+      {canEdit && <TooLong length={value.trim().length} most={MAX.skill} to="save it" />}
       {canEdit && <IconButton icon={Cancel01Icon} label="Make it an ordinary page" className="details-hide" onClick={() => ((taken.current = true), void onChange(null))} />}
     </div>
   );

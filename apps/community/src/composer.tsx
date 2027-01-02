@@ -1,6 +1,6 @@
 import { ArrowUp02Icon, Attachment01Icon, Cancel01Icon } from "@hugeicons/core-free-icons";
 import { commitFirst, composing, escapes } from "alto-ui/keys";
-import { IconButton, LimitedField, pastedFiles } from "alto-ui/kit";
+import { IconButton, pastedFiles, TooLong } from "alto-ui/kit";
 import { useEffect, useRef, useState, type ClipboardEvent, type KeyboardEvent } from "react";
 import { LIMITS } from "../shared/community";
 import { UploadTray, type Upload } from "./files";
@@ -32,11 +32,10 @@ export function EditField({ text, typed, blank, onTyped, onSave, onCancel }: { t
   };
   return (
     <div className="edit">
-      <LimitedField length={length} most={LIMITS.chars} to="save it">
-        <label className="field">
-          <textarea ref={box} aria-label="Message" rows={2} value={draft} onChange={(e) => setDraft(e.target.value)} onKeyDown={onKey} />
-        </label>
-      </LimitedField>
+      <label className="field">
+        <textarea ref={box} aria-label="Message" rows={2} value={draft} onChange={(e) => setDraft(e.target.value)} onKeyDown={onKey} />
+      </label>
+      <TooLong length={length} most={LIMITS.chars} to="save it" />
       <p className="quiet">
         Escape to <button type="button" className="link" onClick={onCancel}>cancel</button>, Enter to <button type="button" className="link" disabled={!ready} onClick={() => void onSave(draft)}>save</button>
       </p>
@@ -160,10 +159,9 @@ export function Composer({ place, closed, returned, mentionable, replying, reply
           // The same file may be picked again.
           e.target.value = "";
         }} />
-        <LimitedField length={length} most={LIMITS.chars}>
-          <textarea ref={box} aria-label="Message" rows={1} placeholder={dropping ? "Drop to attach" : hint} value={text} onChange={(e) => setText(e.target.value)} onKeyDown={onKey} onPaste={onPaste} {...mention.props} />
-          <IconButton type="submit" icon={ArrowUp02Icon} label={uploading ? "Send, once the files are uploaded" : wait ? `Send in ${wait} s` : "Send"} className="send" disabled={!ready} />
-        </LimitedField>
+        <textarea ref={box} aria-label="Message" rows={1} placeholder={dropping ? "Drop to attach" : hint} value={text} onChange={(e) => setText(e.target.value)} onKeyDown={onKey} onPaste={onPaste} {...mention.props} />
+        <IconButton type="submit" icon={ArrowUp02Icon} label={uploading ? "Send, once the files are uploaded" : wait ? `Send in ${wait} s` : "Send"} className="send" disabled={!ready} />
+        <TooLong length={length} most={LIMITS.chars} />
         {tooMany && <p className="too-long" role="status">A message takes at most {LIMITS.files} files.</p>}
       </div>
       {closed && <p className="composer-note">{closed}</p>}
