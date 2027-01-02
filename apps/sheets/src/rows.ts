@@ -6,6 +6,7 @@ import type { Step } from "./history";
 
 const ROWS_WAIT = 5000;
 export const GONE = "The rows you picked were deleted or moved apart meanwhile, so what you did last wasn't done.";
+export const PICK_AGAIN = `${GONE} Click a cell, or press Escape to go on here.`;
 type RowStep = Exclude<Step, { kind: "cells" | "width" }>;
 /**
  * Rows on their way. `col`: where the selection goes on the rows put in or deleted; without it, it stays where it is.
@@ -20,9 +21,11 @@ type Grid<Action> = {
   redraw: () => void;
   handle: (action: Action) => void;
   focus: () => void;
+  /** A row move was this page's, by its number. */
+  own: (n: number) => void;
 };
 
-export function useRowMoves<Action>({ moves, commands, selectRange, setProblem, redraw, handle, focus }: Grid<Action>) {
+export function useRowMoves<Action>({ moves, commands, selectRange, setProblem, redraw, handle, focus, own }: Grid<Action>) {
   const moving = useRef<Move>(undefined);
   /** One the file hasn't answered in time, and still may: another waits for it, or both would be made. */
   const late = useRef<Move>(undefined);
@@ -71,6 +74,7 @@ export function useRowMoves<Action>({ moves, commands, selectRange, setProblem, 
     }
 
     function landed(step: RowStep) {
+      own(step.n);
       answered();
       if (moving.current === held) {
         held.done = step;

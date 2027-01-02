@@ -27,8 +27,8 @@ export type Step =
 type Send = Statewire.CommandsProxy<Commands>;
 type Sheet = { cells: Cells; moves: Moves; widths: Record<string, number> };
 
-/** A replay to send: `run` sends its one command and answers the change's step as it is then (none for a sort undone, which leaves the list), and `select` is what it changes, to show. */
-type Replay = { run: (commands: Send) => Promise<Step | undefined>; select?: Range };
+/** A replay to send: `run` sends its one command and answers the change's step as it is then, and `select` is what it changes, to show. */
+type Replay = { run: (commands: Send) => Promise<Step>; select?: Range };
 
 /**
  * How to take `step` back (`back`) or make it again, on the sheet as the page has it; or the sentence why there is
@@ -61,7 +61,7 @@ function replaying(step: Step, back: boolean, sheet: Sheet): Replay | { problem:
     return { run: (commands) => commands.write(changes, back ? applied.after : applied.before, seen).then(() => applied), select: bounds(Object.keys(changes)) };
   }
   if (step.kind === "sort") {
-    return { run: (commands) => commands.unsort(step.range, step.before, step.rows, step.n).then(() => undefined), select: parseRange(step.range) };
+    return { run: (commands) => commands.unsort(step.range, step.before, step.rows, step.n).then((done) => ({ ...step, n: done.moves })), select: parseRange(step.range) };
   }
   // Undoing an insert, or redoing a delete, deletes; the other two put rows in.
   if (step.kind === "insert") {
@@ -95,6 +95,8 @@ type Page = {
   getState: () => Sheet | undefined;
   selectRange: (g: Range) => void;
   setProblem: (problem: string) => void;
+  /** A row move was this page's, by its number. */
+  own: (n: number) => void;
 };
 /**
  * One change made here. A press of Undo or Redo is for the change it finds as it is pressed, whatever the file answers
@@ -166,7 +168,7 @@ export function createHistory(redraw: () => void, failed: (e: unknown) => void) 
     });
   }
 
-  async function run(made: Made, back: boolean, last: number, { commands, getState, selectRange, setProblem }: Page) {
+  async function run(made: Made, back: boolean, last: number, { commands, getState, selectRange, setProblem, own }: Page) {
     const sheet = getState();
     // The file may have refused it, or a press before this one: then a later change still stands, or an earlier one is still undone.
     const first = list.every((other) => (back ? other.n <= made.n || other.n > last || other.back !== undefined : other.n >= made.n || other.back === undefined));
@@ -180,8 +182,10 @@ export function createHistory(redraw: () => void, failed: (e: unknown) => void) 
     if (plan.select) selectRange(plan.select);
     try {
       const next = await plan.run(commands);
-      if (next) [made.step, made.back] = [next, back ? last : undefined];
-      else drop(made);
+      if (next.kind !== "cells" && next.kind !== "width") own(next.n);
+      // A sort undone isn't redone.
+      if (next.kind === "sort") drop(made);
+      else [made.step, made.back] = [next, back ? last : undefined];
     } catch (e) {
       const code = e instanceof StatewireSendError && e.failure.fate === "rejected" ? e.failure.code : undefined;
       // It stays for a fresh press.

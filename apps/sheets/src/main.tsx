@@ -112,7 +112,7 @@ import {
 } from "../shared/sheet";
 import { asInput, asText, asTyped, fromCommas, inputsOf, pastedRows } from "./csv";
 import { createHistory, type Step } from "./history";
-import { GONE, useRowMoves } from "./rows";
+import { GONE, PICK_AGAIN, useRowMoves } from "./rows";
 import { TryPanel, useTrying } from "./try";
 
 onFormulaFault((what) => alto.reportError("formula-fault", what));
@@ -376,10 +376,22 @@ function Sheet({ worker }: { worker: LiveWorker }) {
   const [corner, followCorner] = useState<Pos>({ r: 0, c: 0 });
   /** How many times a selection was made or changed here: an Undo or Redo that waited for the file leaves one from since its press alone. */
   const selections = useRef(0);
+  /** The row moves since then that deleted, sorted or parted the rows selected, by their numbers, and which row moves are this page's own. */
+  const parted = useRef<number[]>([]);
+  const own = useRef(new Set<number>());
   const setCorner = (to: Pos) => {
     selections.current++;
+    parted.current = [];
     followCorner(to);
   };
+  /** Whether somebody else took the rows selected away from under the selection: what is done to it would be done to rows nobody picked. */
+  const astray = () => canEdit && parted.current.some((n) => !own.current.has(n));
+  /** The same, and says so, for what isn't done then. */
+  function pickAgain() {
+    if (!astray()) return false;
+    setProblem(PICK_AGAIN);
+    return true;
+  }
   const sel = span(active, corner);
   const activeKey = addr(active.r, active.c);
   const [editing, setEditingState] = useState<Editing>();
@@ -496,13 +508,16 @@ function Sheet({ worker }: { worker: LiveWorker }) {
     const from = followed.current;
     const since = movesSince(moves, from);
     followed.current = state?.moves.n;
+    if (from !== undefined && !(since && rangeAfter(sel, since))) {
+      for (let n = from + 1; n <= moves.n; n++) parted.current.push(n);
+      // From one cell, Sort takes the table and not its row.
+      if (menuOpen.current && (menuOpen.current !== "sort" || picksRows(sel))) {
+        menuOpen.current = undefined;
+        setLost((n) => n + 1);
+      }
+    }
     if (!since?.length) return;
     followRows();
-    // From one cell, Sort takes the table and not its row.
-    if (menuOpen.current && (menuOpen.current !== "sort" || picksRows(sel)) && !rangeAfter(sel, since)) {
-      menuOpen.current = undefined;
-      setLost((n) => n + 1);
-    }
     const [r1, r2] = pickedAfter(sel.r1, sel.r2, since);
     setActive({ ...active, r: active.r === sel.r1 ? r1 : r2 });
     followCorner({ ...corner, r: corner.r === sel.r2 ? r2 : r1 });
@@ -518,6 +533,7 @@ function Sheet({ worker }: { worker: LiveWorker }) {
     focus: () => {
       if (!editingRef.current) focusGrid();
     },
+    own: (n) => own.current.add(n),
   });
 
   // An edit that a key or a click opened, or a reference a click put in: the caret goes after the text.
@@ -647,7 +663,7 @@ function Sheet({ worker }: { worker: LiveWorker }) {
       // Its own doesn't count, so the next of several presses shows its cells too.
       selections.current = made;
     };
-    history.replay(back, { commands, getState, selectRange: show, setProblem });
+    history.replay(back, { commands, getState, selectRange: show, setProblem, own: (n) => own.current.add(n) });
   }
 
   function activeEdit(from: Editing["from"], text?: string, arrows = false): Editing {
@@ -659,6 +675,7 @@ function Sheet({ worker }: { worker: LiveWorker }) {
   function startEdit(text?: string, arrows = false) {
     if (editingRef.current) return;
     if (!canEdit) return setProblem("You can view this sheet. Its owner and editors change it.");
+    if (pickAgain()) return;
     openEdit(text, arrows);
     const end = editingRef.current!.text.length;
     caret.current = [end, end];
@@ -674,7 +691,7 @@ function Sheet({ worker }: { worker: LiveWorker }) {
   /** The grid's field has `text` now. The first of it opens the edit, and the field's caret and composition are left alone. */
   function onFieldText(text: string) {
     const e = editingRef.current;
-    if (composedRef.current !== undefined || (!e && waits())) {
+    if (composedRef.current !== undefined || (!e && (waits() || astray()))) {
       if (composition.current) return setComposed(text);
       setComposed(undefined);
       addText(text);
@@ -756,7 +773,7 @@ function Sheet({ worker }: { worker: LiveWorker }) {
 
   /** Every cell in the selection gets `change` (cut down to the cells in use: inUse). */
   function format(change: Change) {
-    if (!canEdit || hold({ do: "format", change })) return;
+    if (!canEdit || hold({ do: "format", change }) || pickAgain()) return;
     const changes: Changes = {};
     for (const p of each(inUse(sel, cells))) changes[addr(p.r, p.c)] = change;
     perform(changes);
@@ -774,7 +791,7 @@ function Sheet({ worker }: { worker: LiveWorker }) {
   }
 
   function sort(as: Sorting) {
-    if (hold({ do: "sort", as }, true) || !commit()) return;
+    if (hold({ do: "sort", as }, true) || (picksRows(sel) && pickAgain()) || !commit()) return;
     const { descending, header, leave } = as;
     const g = sortArea(cells, sel, active.c, header, leave)?.g;
     if (!g || !canEdit || !Object.keys(sorting(cells, g, active.c, descending)).length) return;
@@ -783,7 +800,7 @@ function Sheet({ worker }: { worker: LiveWorker }) {
 
   /** The rows menu: as many rows as are selected, put in above or below them, or those rows deleted. */
   function rowsAt(where: "above" | "below" | "delete") {
-    if (hold({ do: "rows", where }, true, sel)) return;
+    if (hold({ do: "rows", where }, true, sel) || pickAgain()) return;
     const n = sel.r2 - sel.r1 + 1;
     if (where === "above") moveRows(sel.r1, n);
     else if (where === "below") moveRows(sel.r2 + 1, n);
@@ -857,6 +874,7 @@ function Sheet({ worker }: { worker: LiveWorker }) {
       e.preventDefault();
       return setProblem(`Your rows are still on their way to the file, so nothing was ${cut ? "cut" : "copied"}. Do it again in a moment.`);
     }
+    if (pickAgain()) return e.preventDefault();
     const g = inUse(sel, cells);
     const block: (Cell | undefined)[][] = [];
     for (let r = g.r1; r <= g.r2; r++) {
@@ -889,6 +907,7 @@ function Sheet({ worker }: { worker: LiveWorker }) {
     const id = e.clipboardData?.getData(COPY_ID) ?? "";
     e.preventDefault();
     if (waits()) return setProblem("Your rows are still on their way to the file, so nothing was pasted. Do it again in a moment.");
+    if (pickAgain()) return;
     const mine = copied.current && id === copied.current.id ? copied.current : undefined;
     if (!text && !mine) return;
     const rows = mine ? undefined : pastedRows(text);
@@ -930,7 +949,7 @@ function Sheet({ worker }: { worker: LiveWorker }) {
   async function importCsv(file: File) {
     if (!canEdit) return;
     if (waits()) return setProblem("Your rows are still on their way to the file, so the CSV wasn't imported. Import it again in a moment.");
-    if (!commit()) return;
+    if (pickAgain() || !commit()) return;
     if (file.size > MAX_FILE_BYTES) return setProblem(`That file is ${(file.size / 1e6).toFixed(1)} MB; a sheet takes a CSV of up to ${MAX_FILE_BYTES / 1e6} MB.`);
     const { rows, commas } = inputsOf(await textOf(file));
     const h = rows.length;
@@ -1074,6 +1093,8 @@ function Sheet({ worker }: { worker: LiveWorker }) {
       e.preventDefault();
       return;
     }
+    // Also a key that moves: what is typed next is meant for a cell beside the one that is gone.
+    if (/^(.|Arrow.+|Page.+|Home|End|Tab|Enter|F2|Delete|Backspace)$/.test(e.key) && pickAgain()) return e.preventDefault();
     const page = Math.max(1, Math.floor((scroller.current!.clientHeight - HEAD_H) / ROW_H) - 1);
     switch (e.key) {
       case "ArrowUp":
@@ -1265,7 +1286,7 @@ function Sheet({ worker }: { worker: LiveWorker }) {
     const edit = editingRef.current;
     const spot = edit && referenceSpot(edit);
     if (edit && spot) return void pressPoint(edit, spot, p, p);
-    if (p.r === active.r && p.c === active.c && !edit && canEdit) return startEdit();
+    if (p.r === active.r && p.c === active.c && !edit && canEdit && !astray()) return startEdit();
     if (!commit()) return;
     select(p, false, false);
     focusGrid();
@@ -1506,7 +1527,7 @@ function Sheet({ worker }: { worker: LiveWorker }) {
             readOnly={!canEdit}
             value={editing ? editing.text : (activeCell?.input ?? "")}
             placeholder={canEdit ? "A value, or a formula: =SUM(A1:A9)" : ""}
-            onFocus={() => canEdit && !editingRef.current && (waits() ? focusGrid() : setEditing(activeEdit("bar")))}
+            onFocus={() => canEdit && !editingRef.current && (waits() || pickAgain() ? focusGrid() : setEditing(activeEdit("bar")))}
             ref={barInput}
             onChange={(e) => setEditing({ ...(editingRef.current ?? activeEdit("bar")), text: e.target.value, pointing: undefined })}
             onKeyDown={(e) => {
