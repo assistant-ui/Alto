@@ -693,14 +693,12 @@ export function toHtml(blocks: Loose[]): string {
         // A selection can start nested or skip a level. Its missing parents need no bullet or number.
         while (open.length < indent) {
           open.push("ul");
-          out += `<ul${open.length > 1 ? "" : ' dir="auto"'}><li style="list-style:none">`;
+          out += `<ul><li style="list-style:none">`;
         }
-        // A list inside another takes its direction, as on the page.
-        const dir = open.length ? "" : ' dir="auto"';
         open.push(tag);
-        out += rows[i] && rows[i].n !== 1 ? `<ol start="${rows[i].n}"${dir}>` : `<${tag}${dir}>`;
+        out += rows[i] && rows[i].n !== 1 ? `<ol start="${rows[i].n}">` : `<${tag}>`;
       }
-      out += `<li>${b.kind === "todo" ? `<input type="checkbox"${b.checked ? " checked" : ""} disabled> ` : ""}${inlineHtml(b)}`;
+      out += `<li dir="auto">${b.kind === "todo" ? `<input type="checkbox"${b.checked ? " checked" : ""} disabled> ` : ""}${inlineHtml(b)}`;
       continue;
     }
     shut(0);
@@ -752,7 +750,10 @@ export function toDocument(title: string, blocks: Loose[]): string {
   body { max-width: 720px; margin: 48px auto; padding: 0 24px; font: 16px/1.6 system-ui, sans-serif; color: #171717; }
   blockquote { margin: 0; padding-inline-start: 14px; border-inline-start: 2px solid currentColor; }
   pre { padding: 12px 16px; border-radius: 12px; background: #f3f3f3; overflow-x: auto; }
-  li:has(> input) { list-style: none; margin-inline-start: -1.4em; }
+  /* The room for a row's mark is the row's own, on the side its words start on. */
+  ul, ol { padding: 0; }
+  li { margin-inline-start: 2.5em; text-align: start; }
+  li:has(> input) { list-style: none; margin-inline-start: 1.1em; }
 </style>
 <h1>${safe(title)}</h1>
 ${toHtml(blocks)}

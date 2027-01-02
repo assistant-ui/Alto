@@ -1246,6 +1246,8 @@ button.page-icon:is(:hover, :focus-visible, [data-open]) {
 }
 .blk:is([data-kind="bullet"], [data-kind="number"], [data-kind="todo"]) {
   padding-inline-start: calc(28px + var(--in, 0px));
+  /* WebKit sets a row as its list, which goes the other way in a mixed one. */
+  text-align: start;
 }
 .blk:is([data-kind="bullet"], [data-kind="number"])::before {
   position: absolute;
@@ -1941,11 +1943,15 @@ code.blk {
   cursor: inherit;
 }
 
+/* An empty block right under words written right to left starts where they do, until it has words of its own. */
+:is(.blk:dir(rtl), :has(> .blk:last-child:dir(rtl))) + .blk[data-empty] {
+  direction: rtl;
+}
 /* What an empty block says it is for, on its one line: the page's first line, and each kind that isn't plain text. */
 .blk[data-empty]::after {
   position: absolute;
   bottom: 3px;
-  left: 0;
+  inset-inline-start: 0;
   max-width: 100%;
   overflow: hidden;
   color: var(--ink-4);
@@ -1953,10 +1959,10 @@ code.blk {
   pointer-events: none;
 }
 .blk[data-empty]:is([data-kind="bullet"], [data-kind="number"], [data-kind="todo"])::after {
-  left: calc(28px + var(--in, 0px));
+  inset-inline-start: calc(28px + var(--in, 0px));
 }
 .blk[data-empty]:is([data-kind="quote"], [data-kind="code"], [data-kind="math"])::after {
-  left: 16px;
+  inset-inline-start: 16px;
 }
 .blk[data-empty]:is([data-kind="code"], [data-kind="math"])::after {
   bottom: 12px;
@@ -1993,7 +1999,7 @@ code.blk {
 }
 .blk[data-empty][data-kind="callout"]::after {
   bottom: 12px;
-  left: 46px;
+  inset-inline-start: 46px;
 }
 .doc[contenteditable="true"] .blk[data-kind="callout"][data-empty]::after {
   content: "Callout";

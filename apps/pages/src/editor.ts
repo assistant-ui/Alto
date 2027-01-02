@@ -1311,6 +1311,8 @@ export class Editor {
       const el = this.el(b.id);
       if (!el) continue;
       el.classList.add("blk");
+      // Lexical gives a whole list one direction, by its first words. Each row goes by its own, as every other block does.
+      if (el.localName === "li" && el.dir !== "auto") el.dir = "auto";
       el.classList.toggle("is-chosen", chosen.has(b.id));
       el.classList.toggle("is-flagged", flagged.has(b.id));
       if (flagged.has(b.id)) el.setAttribute("aria-description", "Changed by the assistant");

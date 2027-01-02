@@ -59,3 +59,24 @@ export function placeAt(row: HTMLElement, at: number): [Node, number] {
   }
   return [row, row.childNodes.length];
 }
+
+/** Where a caret stands on the screen, that many characters into a block's words. */
+export function caretBox(row: HTMLElement, at: number): DOMRect {
+  const [node, offset] = placeAt(row, at);
+  const range = document.createRange();
+  range.setStart(node, offset);
+  let box = range.getClientRects()[0];
+  // WebKit has no box for a caret after the last letter of words written right to left: it stands at that letter's left.
+  if (!box && node instanceof Text && offset && node.data[offset - 1] !== "\n" && getComputedStyle(node.parentElement!).direction === "rtl") {
+    range.setStart(node, offset - 1);
+    range.setEnd(node, offset);
+    box = [...range.getClientRects()].at(-1);
+  }
+  const { lineHeight, direction, paddingTop, paddingInlineStart } = getComputedStyle(row);
+  const line = parseFloat(lineHeight) || 24;
+  if (box) return new DOMRect(box.left, box.top, 0, box.height || line);
+  // An empty line has no box of its own for a caret: it stands at the start of the block's first line.
+  const rest = row.getBoundingClientRect();
+  const pad = parseFloat(paddingInlineStart);
+  return new DOMRect(direction === "rtl" ? rest.right - pad : rest.left + pad, rest.top + parseFloat(paddingTop), 0, line);
+}
