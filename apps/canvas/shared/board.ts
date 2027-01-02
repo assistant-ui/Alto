@@ -4,7 +4,7 @@
 
 import { markOf } from "alto-ui/as-seen";
 import { lay, layAgain } from "alto-ui/lay";
-import { R, lineBox, type ById } from "./geometry";
+import { R, lineBox, moveBox, type ById } from "./geometry";
 
 /** The inks: a line, a pen, words. `ink` is the page's own, dark on a light board and light on a dark one. */
 export const COLORS = ["ink", "gray", "red", "orange", "yellow", "green", "teal", "blue", "purple", "pink"] as const;
@@ -299,11 +299,12 @@ function conflicts(now: unknown, seen: unknown, next?: unknown): boolean {
 
 export type Seen = Record<string, unknown>;
 export type Observations = Record<string, Seen>;
-const box = ["x", "y", "w", "h", "rot"] as const;
+const position = ["x", "y", "w", "h"] as const;
+const box = [...position, "rot"] as const;
 const geometry = [...box, "points", "from", "to"];
 
 /** The page fits word heights and joined lines' boxes. A joined line still keeps any free end. */
-const fittedFields = (item: Seen): string[] => (item.kind === "note" || item.kind === "text" ? ["h"] : item.kind === "line" && (item.from || item.to) ? ["x", "y", "w", "h"] : []);
+const fittedFields = (item: Seen): string[] => (item.kind === "note" || item.kind === "text" ? ["h"] : item.kind === "line" && (item.from || item.to) ? [...position] : []);
 
 /** Compare the ends together, including when two people let go of the same joined end. */
 function freeEnds(item: Seen) {
@@ -420,6 +421,11 @@ export function changeItems(state: State, patches: Patch[], was: Record<string, 
       made.delete(item);
       continue;
     }
+    // Agents and older pages can name just part of a line's box.
+    if (item.kind === "line" && position.some((key) => keys.has(key))) {
+      Object.assign(item, moveBox(next));
+      for (const key of position) keys.delete(key);
+    }
     for (const key of keys) {
       if (key === "id" || key === "kind") continue;
       if (Object.hasOwn(from, key)) to[key] = from[key];
@@ -442,10 +448,12 @@ export function settle<T extends { change?: Patch[]; remove?: string[]; saw?: Re
   }));
   const after = new Map(byId);
   const moved = new Set<string>();
+  const partial = new Set<string>();
   for (const patch of op.change ?? []) {
     const item = after.get(patch.id);
     if (!item) continue;
     after.set(patch.id, { ...item, ...patch } as Item);
+    if (item.kind === "line" && position.some((key) => key in patch) && !position.every((key) => key in patch)) partial.add(item.id);
     // Leave a stationary item's lines as stored, which need not be where they are drawn.
     if (box.some((key) => key in patch && patch[key] !== item[key])) moved.add(patch.id);
   }
@@ -456,6 +464,7 @@ export function settle<T extends { change?: Patch[]; remove?: string[]; saw?: Re
     const lost = { ...(line.from && removed.has(line.from) ? { from: null } : {}), ...(line.to && removed.has(line.to) ? { to: null } : {}) };
     if (Object.keys(lost).length) more.push({ id: line.id, ...lineBox(item, byId), ...lost });
     else if ((line.from && moved.has(line.from)) || (line.to && moved.has(line.to))) more.push({ id: line.id, ...lineBox(line, after) });
+    else if (partial.has(line.id)) more.push({ id: line.id, ...moveBox(line) });
   }
   return more.length ? { ...op, change: [...(op.change ?? []), ...more] } : op;
 }

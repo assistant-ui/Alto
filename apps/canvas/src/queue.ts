@@ -4,8 +4,9 @@ import { PARTS, type Sent } from "alto-ui/begun";
 import { MOVING } from "alto-ui/move-in";
 import type { Thing } from "alto-ui/since";
 import type { Statewire } from "statewire";
-import { addItems, changeItems, changeSettings, itemMark, seenFields, unchanged, DEFAULTS, itemOf, removeItems, settingsOf, type Item, type Patch, type State } from "../shared/board";
+import { addItems, changeItems, changeSettings, itemMark, seenFields, unchanged, DEFAULTS, itemOf, removeItems, settingsOf, type Item, type Observations, type Patch, type State } from "../shared/board";
 import type { Commands } from "../backend/src/host";
+import { moveBox, type Box } from "../shared/geometry";
 import { newId, observed } from "./ops";
 
 /**
@@ -72,7 +73,8 @@ export const QUEUE = {
   matches: (step: Thing, theirs: Thing, field?: string) => {
     if (field === undefined) return itemMark(step as Item) === itemMark(theirs as Item);
     if (field === "text") return step.text === theirs.text;
-    return unchanged(theirs, seenFields(step, { [field]: step[field] }), field);
+    const patch = step.kind === "line" ? { ...step, [field]: step[field] } : { [field]: step[field] };
+    return unchanged(theirs, seenFields(step, patch), field);
   },
   words: "text",
   beside: (thing: Thing): Thing => ({ ...thing, id: newId(), x: (thing.x as number) + 24, y: (thing.y as number) + 24 }),
@@ -88,6 +90,26 @@ export const QUEUE = {
     // Keep the dependency on the removal when the queue is remade, even if the removal itself was refused.
     const detaching = new Set(sent.flatMap(({ method, params }) => method === "change" && params[3] ? (params[0] as Patch[]).map(({ id }) => id) : []));
     const items = now as ReadonlyMap<string, Item>;
+    // A reconnect compares fields separately. A refit can already have the new x but a different w.
+    const boxes = new Map<string, Box>();
+    const matched = new Set<string>();
+    for (const { method, params } of sent) {
+      if (method !== "change") continue;
+      for (const { id, x, y, w, h } of params[0] as Patch[]) {
+        const item = items.get(id);
+        if (item?.kind !== "line" || typeof x !== "number" || typeof y !== "number" || typeof w !== "number" || typeof h !== "number") continue;
+        boxes.set(id, { x, y, w, h });
+        const saw = (params[2] as Observations | undefined)?.[id];
+        if (saw?.free && unchanged(item, saw, "x")) matched.add(id);
+      }
+    }
+    const byId = new Map(rest.map((patch) => [patch.id, patch]));
+    for (const [id, box] of boxes) {
+      const item = items.get(id)!;
+      const patch = byId.get(id);
+      if (patch && Object.keys(box).some((key) => key in patch)) Object.assign(patch, moveBox(box));
+      else if (matched.has(id) && seenFields(item, box).free !== seenFields({ ...item, ...box }, box).free) rest.push({ id, ...moveBox(box) });
+    }
     const changes = (detach: boolean) => {
       const change = rest.filter(({ id }) => detaching.has(id) === detach);
       const was = words(change.flatMap(({ id, text }) => (text === undefined ? [] : [id])));

@@ -178,17 +178,27 @@ export function endsOf(line: LineItem, byId: ById): { a: Pt; b: Pt; flat: boolea
   return { a: from ? meet(from, end, line.route) : a, b: to ? meet(to, start, line.route) : b, flat: sideways(start, end) };
 }
 
+/** A line moves as a whole box. Its width and height can change under a drag when a joined item moves. */
+export function moveBox(item: Box | { a: Pt; b: Pt }): Box;
+export function moveBox(item: Item, by: { dx: number; dy: number }): Pt & Partial<Box>;
+export function moveBox(item: (Box & { kind?: string }) | { a: Pt; b: Pt }, by?: { dx: number; dy: number }) {
+  if ("a" in item) {
+    // Round the ends first. Rounding the start and length separately can move a free end by a hundredth.
+    const x = R(item.a.x);
+    const y = R(item.a.y);
+    return { x, y, w: R(R(item.b.x) - x), h: R(R(item.b.y) - y) };
+  }
+  const x = by ? R(item.x + by.dx) : item.x;
+  const y = by ? R(item.y + by.dy) : item.y;
+  return by && item.kind !== "line" ? { x, y } : { x, y, w: item.w, h: item.h };
+}
+
 /** Where a line is, as its ends are now: what is kept of it, for when what it is joined to is gone. */
 export const lineBox = (line: LineItem, byId: ById) => {
   const { a, b } = endsOf(line, byId);
-  // Rounding the start and length independently can move a free end by a hundredth.
-  if (line.from && !line.to) {
-    const x = R(a.x);
-    const y = R(a.y);
-    return { x, y, w: R(R(b.x) - x), h: R(R(b.y) - y) };
-  }
+  if (line.from && !line.to) return moveBox({ a, b });
   const start = line.to && !line.from ? a : { x: R(a.x), y: R(a.y) };
-  return { ...start, w: R(b.x - a.x), h: R(b.y - a.y) };
+  return moveBox({ ...start, w: R(b.x - a.x), h: R(b.y - a.y) });
 };
 
 /** A line's path from `a` to `b`, and the way it points as it arrives at each end. `flat`: an elbow or a curve leaves sideways. */
@@ -264,7 +274,7 @@ function units(items: Item[], byId: ById): { items: Item[]; box: Box }[] {
   return [...by.values()].map((unit) => ({ items: unit, box: union(unit.map((i) => boundsOf(i, byId))) }));
 }
 
-const moved = (unit: { items: Item[] }, dx: number, dy: number): Patch[] => (dx || dy ? unit.items.map((i) => ({ id: i.id, x: R(i.x + dx), y: R(i.y + dy) })) : []);
+const moved = (unit: { items: Item[] }, dx: number, dy: number): Patch[] => (dx || dy ? unit.items.map((i) => ({ id: i.id, ...moveBox(i, { dx, dy }) })) : []);
 
 export type Edge = "left" | "center" | "right" | "top" | "middle" | "bottom";
 

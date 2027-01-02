@@ -4,6 +4,7 @@
 // every part of it can be moved, changed or removed: after that it is the person's board as any other.
 // It is also the first of the boards to start from.
 import { addItems, DEFAULTS, itemOf, type Item, type State } from "../shared/board";
+import { moveBox } from "../shared/geometry";
 import { ABOUT, EARLIER, NOTES, notes, ROW, SIDE, STEP, TITLE, WIDE } from "./welcome-words";
 
 /** The Welcome file's id, as Alto's Home names it. */
@@ -15,7 +16,7 @@ export function welcome(draft = false): State {
     { id: "welcome-title", kind: "text", x: 0, w: WIDE, ...TITLE, bold: true },
     { id: "welcome-about", kind: "text", x: 0, w: WIDE, ...ABOUT, color: "gray" },
     ...notes(draft).map((note, i) => ({ id: `welcome-note-${i + 1}`, kind: "note", x: STEP * i, y: ROW, w: SIDE, h: SIDE, ...note })),
-    ...NOTES.slice(1).map((_, i) => ({ id: `welcome-arrow-${i + 1}`, kind: "line", x: STEP * i + SIDE, y: ROW + SIDE / 2, w: STEP - SIDE, h: 0, from: `welcome-note-${i + 1}`, to: `welcome-note-${i + 2}`, color: "gray" })),
+    ...NOTES.slice(1).map((_, i) => ({ id: `welcome-arrow-${i + 1}`, kind: "line", ...moveBox({ x: STEP * i + SIDE, y: ROW + SIDE / 2, w: STEP - SIDE, h: 0 }), from: `welcome-note-${i + 1}`, to: `welcome-note-${i + 2}`, color: "gray" })),
   ];
   const state: State = { items: [], settings: { ...DEFAULTS } };
   // Each over the one before it in the pile, as a person adding them in this order would leave them.

@@ -4,7 +4,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { flushSync } from "react-dom";
 import { MAX_POINTS, settle, type Item, type LineItem, type Patch, type PenItem, type Settings, type Shape } from "../shared/board";
-import { R, around, boundsOf, clamp, endsOf, holds, middle, snap, touches, turn, union, type Box, type ById, type Guide, type Pt } from "../shared/geometry";
+import { R, around, boundsOf, clamp, endsOf, holds, middle, moveBox, snap, touches, turn, union, type Box, type ById, type Guide, type Pt } from "../shared/geometry";
 import type { Tool } from "./board";
 import { boardAt, K_MAX, K_MIN, type View } from "./viewport";
 import { newId, observed, type Op } from "./ops";
@@ -87,7 +87,7 @@ function made(g: Extract<Gesture, { kind: "make" }>, p: Pt, e: { shiftKey: boole
     }
     const from = unlessIn(g.from, { x, y }, real);
     const to = unlessIn(joinable(e.clientX, e.clientY, real, g.from), g.start, real);
-    return { ...base, kind: "line", x: R(g.start.x), y: R(g.start.y), w: R(x - g.start.x), h: R(y - g.start.y), ...(from ? { from } : {}), ...(to ? { to } : {}), route: look.lineRoute, start: "none", end: tool === "arrow" ? (look.lineEnd === "none" ? "arrow" : look.lineEnd) : "none", color: look.lineColor, sw: look.strokeSize, dash: "solid" };
+    return { ...base, kind: "line", ...moveBox({ a: g.start, b: { x, y } }), ...(from ? { from } : {}), ...(to ? { to } : {}), route: look.lineRoute, start: "none", end: tool === "arrow" ? (look.lineEnd === "none" ? "arrow" : look.lineEnd) : "none", color: look.lineColor, sw: look.strokeSize, dash: "solid" };
   }
   const usual = tool === "note" ? { w: 200, h: 200 } : tool === "text" ? { w: 240, h: Math.round(look.textSize * 1.4) + 8 } : { w: 160, h: 120 };
   let box: Box;
@@ -422,7 +422,7 @@ export function useBoardGestures({
         lines = near.lines.filter((l) => (l.axis === "x" ? !plumb : !level));
       }
       setGuides(lines);
-      return setPreview(new Map(g.origin.map((o) => [o.id, { id: o.id, x: R(o.x + dx), y: R(o.y + dy) }])));
+      return setPreview(new Map(g.origin.map((o) => [o.id, { id: o.id, ...moveBox(o, { dx, dy }) }])));
     }
     if (g.kind === "resize") {
       const it = g.item;
@@ -460,7 +460,10 @@ export function useBoardGestures({
       return setPreview(
         new Map(
           g.origin.map((o): [string, Patch] => {
-            if (o.kind === "line") return [o.id, { id: o.id, x: R(ax + (o.x - ax) * s), y: R(ay + (o.y - ay) * s), w: R(o.w * s), h: R(o.h * s) }];
+            if (o.kind === "line") {
+              const scale = (x: number, y: number) => ({ x: R(ax + (x - ax) * s), y: R(ay + (y - ay) * s) });
+              return [o.id, { id: o.id, ...moveBox({ a: scale(o.x, o.y), b: scale(o.x + o.w, o.y + o.h) }) }];
+            }
             const c = middle(o);
             const w = Math.max(o.w * s, 1);
             const h = Math.max(o.h * s, 1);
@@ -480,7 +483,7 @@ export function useBoardGestures({
             if (o.kind === "line") {
               const a = turn({ x: o.x, y: o.y }, g.center, by);
               const b = turn({ x: o.x + o.w, y: o.y + o.h }, g.center, by);
-              return [o.id, { id: o.id, x: R(a.x), y: R(a.y), w: R(b.x - a.x), h: R(b.y - a.y) }];
+              return [o.id, { id: o.id, ...moveBox({ a, b }) }];
             }
             const c = turn(middle(o), g.center, by);
             return [o.id, { id: o.id, x: R(c.x - o.w / 2), y: R(c.y - o.h / 2), rot: upright(o.rot + by) }];
@@ -499,7 +502,7 @@ export function useBoardGestures({
       const len = Math.hypot(q.x - g.fixed.x, q.y - g.fixed.y);
       q = { x: g.fixed.x + Math.cos(a) * len, y: g.fixed.y + Math.sin(a) * len };
     }
-    const box = g.which === "a" ? { x: R(q.x), y: R(q.y), w: R(g.fixed.x - q.x), h: R(g.fixed.y - q.y) } : { x: R(g.fixed.x), y: R(g.fixed.y), w: R(q.x - g.fixed.x), h: R(q.y - g.fixed.y) };
+    const box = moveBox(g.which === "a" ? { a: q, b: g.fixed } : { a: g.fixed, b: q });
     const lets = across && !unlessIn(across.id, to ? middle(real.get(to)!) : q, real);
     setPreview(new Map([[g.line.id, { id: g.line.id, ...box, [end]: to ?? null, ...(lets ? { [far]: null } : {}) }]]));
   }

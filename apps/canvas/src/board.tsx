@@ -10,7 +10,7 @@ import { useTemplateAsked } from "alto-ui/templates";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent } from "react";
 import { MAX_CHARS, MAX_IMAGES, MAX_ITEMS, seenFields, settle, shownIn, type Item, type Kind, type LiveBox, type Presence, type Settings, type Shape, type State } from "../shared/board";
 import type { Commands } from "../backend/src/host";
-import { R, align, boundsOf, distribute, touches, union, type ById, type Edge, type Pt } from "../shared/geometry";
+import { R, align, boundsOf, distribute, moveBox, touches, union, type ById, type Edge, type Pt } from "../shared/geometry";
 import { GenerateDialog, useAiBoard } from "./ai-board";
 import { useBoardGestures } from "./gestures";
 import { useBoardHistory } from "./history";
@@ -259,7 +259,7 @@ export function Board({ state, getState, send, canEdit, connection, pictures, ke
       const step = 24 * (mine.times + 1);
       if (!touches({ ...box, x: box.x + step, y: box.y + step }, { ...a, w: z.x - a.x, h: z.y - a.y })) {
         const dx = at.x - box.x - box.w / 2, dy = at.y - box.y - box.h / 2;
-        mine.items = mine.items.map((i) => ({ ...i, x: R(i.x + dx), y: R(i.y + dy) }));
+        mine.items = mine.items.map((i) => ({ ...i, ...moveBox(i, { dx, dy }) }));
         mine.times = -1;
       }
       return paste(mine.items, 24 * ++mine.times);
@@ -407,7 +407,7 @@ export function Board({ state, getState, send, canEdit, connection, pictures, ke
     if (key === "{") return actions.order("back");
     const step = e.shiftKey ? (settings.snap ? settings.grid : 10) : 1;
     const by = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] }[key];
-    if (by) return done(), change(settle({ change: loose.map((i) => ({ id: i.id, x: R(i.x + by[0]!), y: R(i.y + by[1]!) })) }, items, real));
+    if (by) return done(), change(settle({ change: loose.map((i) => ({ id: i.id, ...moveBox(i, { dx: by[0]!, dy: by[1]! }) })) }, items, real));
   });
   useEffect(() => {
     const up = (e: KeyboardEvent) => e.key === " " && setSpace(false);

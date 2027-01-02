@@ -5,7 +5,7 @@
 import { cut } from "../../../packages/protocol/src/cut";
 import { alto } from "@alto-os/sdk";
 import { COLORS, itemOf, SHAPES, type Color, type Item, type LineItem, type Shape } from "../shared/board";
-import { middle, touches, type Box, type Pt } from "../shared/geometry";
+import { middle, moveBox, touches, type Box, type Pt } from "../shared/geometry";
 
 const SYSTEM = `You draw boards on Canvas, a whiteboard. You answer with the board only, one item per line, in the order a person would draw them. No other words, no blank lines, no code fences.
 
@@ -140,7 +140,7 @@ class Layout {
     const q = middle(b);
     // One that would pass over something else says less than none.
     if (this.#placed.some((i) => i !== a && i !== b && crosses(p, q, i))) return [];
-    return this.#item({ kind: "line", from: a.id, to: b.id, x: p.x, y: p.y, w: q.x - p.x, h: q.y - p.y, route: "straight", end: "arrow", color: "gray", sw: 2 });
+    return this.#item({ kind: "line", from: a.id, to: b.id, ...moveBox({ a: p, b: q }), route: "straight", end: "arrow", color: "gray", sw: 2 });
   }
 
   /** What one line of the answer puts on the board: nothing for one that isn't a board's. */

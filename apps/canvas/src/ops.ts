@@ -2,7 +2,7 @@
 // Here too is what keeps a step whole: lines that stay true to what they are joined to, copies with names of their
 // own, and places in the pile.
 import { itemMark, itemOf, seenFields, unchanged, type Observations, type Item, type LineItem, type Patch } from "../shared/board";
-import { R, lineBox, type ById } from "../shared/geometry";
+import { lineBox, moveBox, type ById } from "../shared/geometry";
 
 /** A step and what it was made against. `was` and `saw` carry words for merging and for older hosts. */
 export type Op = {
@@ -103,6 +103,7 @@ export function unlessChanged(op: Op, left: Op, byId: ById, adding: ReadonlySet<
       // A line that only went along with what it is joined to stays where that stays.
       const line = byId.get(patch.id);
       if (line?.kind !== "line" || Object.keys(patch).some((key) => !["id", "x", "y", "w", "h"].includes(key))) return true;
+      if (op.seen?.[line.id]?.free !== left.seen?.[line.id]?.free) return true;
       const ends = [line.from, line.to].filter((end) => !!end && made.has(end));
       return !ends.length || ends.some((end) => rest.some(({ id }) => id === end));
     }),
@@ -145,8 +146,7 @@ export function remapCopiedItems(
         else delete copy[end];
       }
     }
-    copy.x = R(copy.x + dx);
-    copy.y = R(copy.y + dy);
+    Object.assign(copy, moveBox(copy, { dx, dy }));
     return copy;
   });
 }
