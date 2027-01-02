@@ -1827,8 +1827,7 @@ function Sheet({ file, state, moved, canEdit, owned, people, away, members, onMe
     if (!canEdit || coding || e.pointerType === "touch" || narrow.matches || gripOpen || drop || e.buttons) return;
     const page = root.current!.getBoundingClientRect();
     // A table, an equation and a sandbox are drawn over their blocks: the pointer finds what is drawn, which says whose it is.
-    // Somebody else's caret at a line's start, and its name over the line above, lie there too.
-    const hit = document.elementsFromPoint(page.left + 4, e.clientY).find((el) => !el.closest(".peers"));
+    const hit = document.elementFromPoint(page.left + 4, e.clientY);
     const over = hit?.closest<HTMLElement>("[data-for]");
     const el = over ? editor?.el(over.dataset.for!) : hit?.closest<HTMLElement>(".blk");
     if (!el?.dataset.id) return setGrip(undefined);

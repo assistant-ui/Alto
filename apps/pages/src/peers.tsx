@@ -101,6 +101,20 @@ export function Peers({ root, el, cursors }: { root: { current: HTMLElement | nu
     setSpots((was) => (JSON.stringify(was) === JSON.stringify(next) ? was : next));
   };
   usePlaced(root, place);
+  // A caret takes no clicks, so :hover never matches it: what is under the pointer is found here.
+  useEffect(() => {
+    const point = ({ clientX: x, clientY: y }: PointerEvent) => {
+      for (const caret of layer.current?.querySelectorAll(".peer-caret") ?? []) {
+        // A little wider than the caret looks, so the pointer finds it.
+        const r = caret.getBoundingClientRect();
+        const near = x >= r.left - 4 && x <= r.right + 4 && y >= r.top - 2 && y <= r.bottom + 2;
+        // On the flag, which is made anew where the caret goes, so the mark doesn't go with it.
+        caret.firstElementChild?.toggleAttribute("data-under", near);
+      }
+    };
+    addEventListener("pointermove", point);
+    return () => removeEventListener("pointermove", point);
+  }, []);
   useEffect(() => () => MARKS.forEach((name) => CSS.highlights?.delete(name)), []);
   return (
     <div ref={layer} className="peers" aria-hidden>
