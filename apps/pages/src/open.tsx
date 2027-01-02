@@ -135,6 +135,8 @@ async function start(onFile: (id: string) => void): Promise<Opened> {
   }
 }
 
+// The page's letters, before its words: words drawn in others first jump, and all of the page is laid out again.
+for (const face of ["Geist", "Geist Mono"]) void document.fonts.load(`1em "${face}"`).catch(() => {});
 // The first popup of each kind writes a rule of its own on the document, and the browser then styles and lays out all of it
 // again. Made and gone here, each writes its rule while that is only the skeleton, not as the page is read.
 for (const popup of [alertDialog, dialog, menu, popover, tooltip]) popup({ id: "", open: false }).destroy();
