@@ -20,8 +20,8 @@
   background-color: rgb(48 164 108 / 0.24);
 }
 
-/* Nothing high, so the layer takes no room; over the words, and out of the pointer's way but for a caret's own top,
-   which shows its flag. */
+/* Nothing high, so the layer takes no room; over the words, and out of the pointer's way, so a
+   click on somebody's caret or flag reaches the words. */
 .peers {
   position: relative;
   z-index: 2;
@@ -34,22 +34,14 @@
   margin-left: -1px;
   border-radius: 1px;
   background: var(--color);
-  pointer-events: auto;
   transition:
     top 80ms ease-out,
     left 80ms ease-out;
 }
-/* A little wider than it looks, so the pointer finds it. */
-.peer-caret::before {
-  content: "";
-  position: absolute;
-  inset: -2px -4px;
-}
 /* The flag: the person's face and name on their color, over the caret's top. It shows for a moment each time the caret
-   moves, then goes; while the pointer is on the caret it stays. It lies over the line above, whose presses go through it. */
+   moves, then goes; while the pointer is on the caret it stays. */
 .peer-flag {
   position: absolute;
-  pointer-events: none;
   bottom: 100%;
   left: 0;
   display: flex;
@@ -65,7 +57,7 @@
   opacity: 0;
   animation: peer-flag 2400ms ease-out;
 }
-.peer-caret:hover > .peer-flag,
+.peer-flag[data-under],
 .peer-box > .peer-flag {
   opacity: 1;
   animation: none;
