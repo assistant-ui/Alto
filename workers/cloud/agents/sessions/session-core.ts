@@ -1701,6 +1701,8 @@ export class SessionCore {
       poll.running = false;
       poll.asked = next !== undefined;
       poll.at = Date.now() + (next === undefined ? POLL_MS : Math.max(MIN_POLL_MS, next));
+      // The alarm was set before this answer said when to ask again: after a restart, KEEP_MS ahead.
+      if (poll.asked) this.#keep();
     }
   }
 
