@@ -661,7 +661,8 @@ function inlineHtml(b: Loose): string {
 
 /**
  * Blocks as HTML: rows of a list in their `ul` or `ol`, one inside another where set in. `dir="auto"` is where the
- * editor has it, so words written right to left read in the same order.
+ * editor has it, so words written right to left read in the same order. Code has one direction for all its lines there,
+ * where a `pre` with `dir="auto"` gives each line its own.
  */
 export function toHtml(blocks: Loose[]): string {
   let out = "";
@@ -699,7 +700,7 @@ export function toHtml(blocks: Loose[]): string {
     else if (b.kind === "sandbox") out += filesOf(b.text).map((f, _, all) => `${all.length > 1 ? `<p><code>${safe(f.path)}</code></p>` : ""}<pre><code>${safe(f.text)}</code></pre>`).join("");
     else if (b.kind === "grid") out += gridIn(b.text).flat().map((c) => `<p>${safe(c.name)}</p><pre><code>${safe(c.html)}</code></pre>`).join("");
     else if (b.kind === "media") out += `<p>${safe(mediaIn(b.text)?.name ?? "")}</p>`;
-    else if (CODES.includes(b.kind) || b.kind === "app" || b.kind === "example") out += `<pre${b.kind === "code" ? ' dir="auto"' : ""}><code>${safe(b.text)}</code></pre>`;
+    else if (CODES.includes(b.kind) || b.kind === "app" || b.kind === "example") out += `<pre${b.kind === "code" ? ' dir="auto" style="unicode-bidi:isolate"' : ""}><code>${safe(b.text)}</code></pre>`;
     else if (b.kind === "quote") out += `<blockquote dir="auto">${inlineHtml(b)}</blockquote>`;
     else if (b.kind === "callout") out += `<aside dir="auto"${b.color || b.ink ? ` style="${[b.color && `background-color:${HUES[b.color][1]}`, b.ink && `color:${HUES[b.ink][0]}`].filter(Boolean).join(";")}"` : ""}>${inlineHtml(b)}</aside>`;
     else out += `<${b.kind === "text" ? "p" : b.kind} dir="auto">${inlineHtml(b)}</${b.kind === "text" ? "p" : b.kind}>`;
