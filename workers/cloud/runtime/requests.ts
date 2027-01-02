@@ -88,6 +88,8 @@ export interface Call {
   profile?: Profile;
   /** "cli": the token was minted for a CLI (no bundle of its own; the running build serves it). */
   via?: "cli";
+  /** A CLI's: the device login its token was minted for (token.ts sid). What it opens ends with it (AppRunner #loginOpened). */
+  login?: string;
   /**
    * The shell's own call (SHELL_CALL_HEADER, workers/dashboard/src/runtime/live-workers/calls.ts actorCall), never an app frame's,
    * which the shell strips of x-alto-* headers: only these change who a file is shared with or join a link.

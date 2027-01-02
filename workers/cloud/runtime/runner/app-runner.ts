@@ -18,7 +18,7 @@ import { instanceName } from "../../routing";
 import { declares } from "../../../../packages/app-bundle/src/swbn/manifest";
 import { GrantError, liveWorkerId, parseLiveWorkerId, applyGrant, byPerson, grantsFrom, isGrantRole, rolesOf, trashExpired, type GrantRole, type Grants, type Role } from "../../../../packages/protocol/src/live-workers";
 import { AgentGrants, PREFIX as AGENT_PREFIX, isRefusal, type AgentGrant, type AgentView, type Refusal as AgentRefusal } from "../../files/sharing/agent-grants";
-import { capRole, clientHeader, type ClientKind, type Via as OAuthVia } from "../../identity/oauth/oauth";
+import { capRole, clientHeader, sha256B64, type ClientKind, type Via as OAuthVia } from "../../identity/oauth/oauth";
 import { LIMITS_ACL, addedByName, linkForKey, linkKey, linkState, linkUntil, liveLinks, makeLink, type AccessEvent, type AccessType, type Link, type Via } from "../../files/sharing/acl";
 import { loggedAlarm } from "../../alarm-error";
 import { CLOUD_BACKEND, COMPATIBILITY_DATE, COMPATIBILITY_FLAGS, FACET_ATTACHER, GUEST_FULL, backendModules, configVersion, isUnattached, noMethod } from "../../runtime";
@@ -913,8 +913,9 @@ export class AppRunner extends DurableObject<Env> {
     // A CLI's or an agent's token: the app may tell it from the person's page.
     if (via) headers.set("x-alto-via", via);
     else headers.delete("x-alto-via");
-    // An agent's grant: its WebSockets are tagged with it, so revoking it closes them (__altoCloseGrant).
-    if (agent) headers.set("x-alto-grant", agent.id);
+    // An agent's grant, or a CLI's sign-in: its WebSockets are tagged with it, so its end closes them (__altoCloseGrant).
+    const under = agent?.id ?? (call.login && (await loginTag(call.login)));
+    if (under) headers.set("x-alto-grant", under);
     else headers.delete("x-alto-grant");
     // The app's own call from its page (Call.direct): AppEntry let it in only from the origin its token was handed to,
     // so env.alto.origins admits that page for this request, as it does the shell's.
@@ -923,8 +924,8 @@ export class AppRunner extends DurableObject<Env> {
     else headers.delete("x-alto-origin");
     // When the token this came with runs out. Statewire's attach and any WebSocket stay open past the request and end then,
     // and their page or program comes back with a new token: Statewire's by itself (@alto-os/sdk/statewire), a WebSocket by
-    // the runtime. A page's or a command line's other event streams (an answer being written) go on until the app ends them;
-    // an agent's end with its token (#track, below).
+    // the runtime. A page's or a command line's other event streams (an answer being written) go on until the app ends them,
+    // or the command line signs out; an agent's end with its token (#track, below).
     const { exp } = call.direct ?? call.agent ?? call;
     if (exp) headers.set("x-alto-expires", String(exp * 1000));
     else headers.delete("x-alto-expires");
@@ -995,9 +996,39 @@ export class AppRunner extends DurableObject<Env> {
       }
     } else if (res.status === 101) this.#lookLater();
     // An agent's event stream ends when its token does. All it has open ends when the grant is revoked (#agentGone) or
-    // the person's access changes (#closeConnections).
+    // the person's access changes (#closeConnections), and a CLI's when it signs out (platformLoginEnded).
     if (isGuest(user) && isLongLived(res)) this.#guestUsed(meta, false);
-    return this.#track(agent ? [user, `grant:${agent.id}`] : [user], res, access, agent && call.agent ? call.agent.exp * 1000 : undefined);
+    const out = this.#track(under ? [user, `grant:${under}`] : [user], res, access, agent && call.agent ? call.agent.exp * 1000 : undefined);
+    return call.login && isLongLived(out) ? this.#loginOpened(out, user, call.login, res.status === 101 ? exp : undefined) : out;
+  }
+
+  /**
+   * A CLI opened an event stream or a WebSocket (`until`: when that one's token runs out, epoch seconds): its person's
+   * DbatStore notes the file under the sign-in, and has it end what is open when the CLI signs out (platformLoginEnded).
+   * One that signed out while this was answered gets nothing. It is open by now, so no sign-out comes in between.
+   */
+  async #loginOpened(out: Response, user: string, login: string, until: number | undefined): Promise<Response> {
+    const meta = this.#meta();
+    let signedIn = true;
+    try {
+      if (meta) signedIn = await this.ctx.exports.DbatStore.getByName(user).loginOpened(login, instanceName(meta.app, meta), until);
+    } catch (e) {
+      // The store on the build before this, or not answering: what is open stays, as it did before there was a note.
+      log("login-note-error", { message: e instanceof Error ? e.message : String(e) });
+    }
+    if (signedIn) return out;
+    await this.platformLoginEnded(login, until !== undefined);
+    return signedOut();
+  }
+
+  /**
+   * A CLI signed out (DbatStore endLogin): its event streams here end, and with `sockets` its WebSockets (4403). Without,
+   * the app isn't asked, as that would start one that sleeps. Throws when the app couldn't be asked, so it is told again.
+   */
+  async platformLoginEnded(login: string, sockets: boolean): Promise<void> {
+    const tag = await loginTag(login);
+    for (const cut of [...(this.#streams.get(`grant:${tag}`) ?? [])]) cut();
+    if (sockets && this.#deliverable()) await this.#withFacet((facet) => facet.__altoCloseGrant(tag));
   }
 
   #streamIn(request: Request, limit: number): Promise<ReturnType<typeof cappedStream> | null | "over"> {
@@ -5822,6 +5853,9 @@ export interface TurnEndedEvent extends SessionEndedEvent {
 export type SessionEvent = { kind: "turn" | "ended"; user?: string; tries?: number; after?: number; since?: number; turn?: string; status?: string } & SessionEndedEvent;
 /** The same one, told again: a session ends once, and a turn has its own id. */
 const sameEvent = (a: SessionEvent, b: SessionEvent) => a.kind === b.kind && a.session === b.session && a.turn === b.turn;
+
+/** What a CLI's device login is called where an agent's grant is (x-alto-grant): as long as one, and no name of accounts'. */
+const loginTag = async (login: string) => (await sha256B64(login)).slice(0, 16);
 
 /** What `work` answers, or a refusal once `ms` passed. */
 function within<T>(ms: number, work: Promise<T>): Promise<T> {

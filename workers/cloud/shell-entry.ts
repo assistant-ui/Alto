@@ -967,11 +967,13 @@ export class ShellEntry extends WorkerEntrypoint<Env> {
       return json(await this.ctx.exports.Drive.getByName(user).home(sent.device, sent.since, sent.writes, sent.expect, sent.marks));
     }
     if (path === "/home/watch" && request.method === "GET") return this.ctx.exports.Drive.getByName(user).fetch(new Request("https://drive.internal/home", { headers: { upgrade: request.headers.get("upgrade") ?? "" } }));
-    // alto logout: this device login is out of Alto at once, with every token it holds (#person, AppEntry). A login never
-    // comes back under its name, so a token that a renewal under way still gets is out too: hence the day ahead.
+    // alto logout: this device login is out of Alto at once, with every token it holds (#person, AppEntry) and every event
+    // stream and WebSocket it opened (endLogin). A login never comes back under its name, so a token that a renewal under
+    // way still gets is out too: hence the day ahead.
     if (path === "/cli/sign-out" && request.method === "POST") {
       if (!person!.deviceLogin) return fail("old-login", "This sign-in has no name of its own.", 400);
       await this.#dbatStore(user).signedOut(person!.deviceLogin, Math.ceil(Date.now() / 1000) + 24 * 60 * 60);
+      await this.#dbatStore(user).endLogin(person!.deviceLogin);
       log("cli-sign-out", {});
       return json({ signedOut: true });
     }

@@ -1,6 +1,8 @@
 // DBAT's record in the cloud (workers/cloud/identity/auth/dbat-record.ts has the record and the tokens, which the host kit carries
 // to other hosts): one DbatStore per person (by sub), and the key tokens verify with.
 import { DurableObject, type DurableObjectState } from "cloudflare:workers";
+import { log } from "../../platform/log";
+import type { Env } from "../../platform/config";
 import { importVerifyingKey, type VerifyingKey } from "./token";
 import { BROKER_MS, DBAT_TABLES, DbatRecord, type MintError } from "./dbat-record";
 import { inSteps, type CookieUse } from "./dbat-sessions";
@@ -18,31 +20,49 @@ export async function dbatVerifyingKey(exports: { KeyStore: { getByName(name: st
 
 /** The sign-ins somebody signed out of, and when the access token was issued that they did it with: accounts' time, as in every token, and no clock of ours. */
 const DBAT_SIGNED_OUT = `CREATE TABLE IF NOT EXISTS dbat_signed_out (sid TEXT PRIMARY KEY, iat INTEGER NOT NULL)`;
+/**
+ * What a CLI has open under its device login (`sid`): the files (AppRunner names) it opened an event stream or a WebSocket in,
+ * when it last did (`at`) and when the last WebSocket's token runs out (`sockets`, 0: none), in epoch seconds.
+ */
+const LOGIN_OPEN = `CREATE TABLE IF NOT EXISTS login_open (sid TEXT NOT NULL, file TEXT NOT NULL, at INTEGER NOT NULL, sockets INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (sid, file))`;
+/** A note this old is written anew. */
+const LOGIN_OPEN_FRESH_S = 24 * 60 * 60;
+/** Nothing stays open this long: every deploy of the cloud ends the streams. */
+const LOGIN_OPEN_S = 30 * LOGIN_OPEN_FRESH_S;
+/** A sign-out is told a file again after this long where the file didn't answer, then twice as long each time, an hour at most. */
+const LOGIN_AGAIN_MS = 15_000;
+/** How long a file may take over it. */
+const LOGIN_TELL_MS = 10_000;
+/** How long a sign-out waits for its files: most answer within it, and the CLI has its sign-in to end yet. */
+const LOGIN_ANSWER_MS = 2_000;
 const DBAT_SEEN = `CREATE TABLE IF NOT EXISTS dbat_seen (sid TEXT PRIMARY KEY, at INTEGER NOT NULL)`;
 
 /**
  * One person's DBAT record, as a Durable Object. Its rules are elsewhere: the cookies' in dbat-record.ts (DbatRecord), when
  * a sign-in still counts in dbat-sessions.ts (inSteps).
  */
-export class DbatStore extends DurableObject {
+export class DbatStore extends DurableObject<Env> {
   readonly #record: DbatRecord;
   readonly #sql: DurableObjectState["storage"]["sql"];
-  constructor(ctx: DurableObjectState, env: unknown) {
-    super(ctx, env as never);
+  constructor(ctx: DurableObjectState, env: Env) {
+    super(ctx, env);
     for (const t of DBAT_TABLES) ctx.storage.sql.exec(t);
     // When each sign-in was last proved live here (a page load, or a token in this host's own shell): the cloud's own
     // record, since accounts' sessions are tokens it verifies, with no list of them to ask.
     ctx.storage.sql.exec(DBAT_SEEN);
     ctx.storage.sql.exec(DBAT_SIGNED_OUT);
+    ctx.storage.sql.exec(LOGIN_OPEN);
     this.#sql = ctx.storage.sql;
     this.#record = new DbatRecord(ctx.storage.sql);
   }
   /** Deletes all of it, so no token is made from it: the account is being deleted (operator.ts). */
   async wipe(): Promise<void> {
+    await this.ctx.storage.deleteAlarm();
     await this.ctx.storage.deleteAll();
     for (const t of DBAT_TABLES) this.#sql.exec(t);
     this.#sql.exec(DBAT_SEEN);
     this.#sql.exec(DBAT_SIGNED_OUT);
+    this.#sql.exec(LOGIN_OPEN);
   }
   open(hash: string, sid: string, now = Date.now()): void {
     this.#record.open(hash, sid, now);
@@ -79,6 +99,53 @@ export class DbatStore extends DurableObject {
     this.#sql.exec(`DELETE FROM dbat_signed_out WHERE iat <= ?`, (now - BROKER_MS) / 1000);
     this.#sql.exec(`INSERT INTO dbat_signed_out (sid, iat) VALUES (?, ?) ON CONFLICT(sid) DO UPDATE SET iat = max(iat, excluded.iat)`, sid, iat);
     this.endSession(sid);
+  }
+  /**
+   * A CLI opened an event stream or a WebSocket (`until`: its token's end, epoch seconds) in `file` under its device login:
+   * noted, so that endLogin ends it. False when that login signed out. One the CLI opens again every minute writes once a day.
+   */
+  loginOpened(login: string, file: string, until = 0, now = Math.floor(Date.now() / 1000)): boolean {
+    if (this.isSignedOut(login, now)) return false;
+    const [kept] = this.#sql.exec(`SELECT at, sockets FROM login_open WHERE sid = ? AND file = ?`, login, file).toArray();
+    if (kept && Number(kept.at) > now - LOGIN_OPEN_FRESH_S && Number(kept.sockets) >= until) return true;
+    this.#sql.exec(`DELETE FROM login_open WHERE at < ?`, now - LOGIN_OPEN_S);
+    this.#sql.exec(`INSERT INTO login_open (sid, file, at, sockets) VALUES (?, ?, ?, ?) ON CONFLICT(sid, file) DO UPDATE SET at = excluded.at, sockets = max(sockets, excluded.sockets)`, login, file, now, until);
+    return true;
+  }
+  /** A CLI signed out of its device login (signedOut, just before): what it has open ends. */
+  async endLogin(login: string): Promise<void> {
+    // First, so that a file that doesn't answer is told again whatever becomes of this call.
+    if (this.#sql.exec(`SELECT 1 FROM login_open WHERE sid = ? LIMIT 1`, login).toArray().length) await this.#tellAgain(LOGIN_AGAIN_MS);
+    const told = this.#tellFiles();
+    this.ctx.waitUntil(told);
+    await Promise.race([told, new Promise((r) => setTimeout(r, LOGIN_ANSWER_MS))]);
+  }
+  async #tellAgain(ms: number): Promise<void> {
+    this.ctx.storage.kv.put("login-again", ms);
+    await this.ctx.storage.setAlarm(Date.now() + ms);
+  }
+  async alarm(): Promise<void> {
+    const ms = Math.min((this.ctx.storage.kv.get<number>("login-again") ?? LOGIN_AGAIN_MS) * 2, 60 * 60_000);
+    await this.#tellAgain(ms);
+    await this.#tellFiles();
+  }
+  /** Has each file end what a login that signed out has open there. The alarm goes once none is left. */
+  async #tellFiles(): Promise<void> {
+    const now = Math.floor(Date.now() / 1000);
+    const left = () => this.#sql.exec(`SELECT o.sid, o.file, o.sockets FROM login_open o JOIN dbat_signed_out s ON s.sid = o.sid`).toArray();
+    await Promise.all(left().map(async ({ sid, file, sockets }) => {
+      const told: Promise<void> = this.ctx.exports.AppRunner.getByName(String(file)).platformLoginEnded(String(sid), Number(sockets) + 60 > now);
+      const ok = await Promise.race([told.then(() => true), new Promise<false>((r) => setTimeout(() => r(false), LOGIN_TELL_MS))]).catch((e) => {
+        log("login-end-error", { message: e instanceof Error ? e.message : String(e) });
+        return false;
+      });
+      if (ok) this.#sql.exec(`DELETE FROM login_open WHERE sid = ? AND file = ?`, sid, file);
+    }));
+    // A login's note of its sign-out stays a day at least (signedOut): by then its tokens have run out, and its sockets with them.
+    if (!left().length) {
+      this.ctx.storage.kv.delete("login-again");
+      await this.ctx.storage.deleteAlarm();
+    }
   }
   /** The sign-in a broker cookie (its secret's hash) or a refresh family was made from. */
   sidOf(kind: "broker" | "family", key: string): string | null {

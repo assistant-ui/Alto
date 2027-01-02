@@ -1,5 +1,5 @@
 // An event stream an app answers with, as one the platform can end (AppRunner #track): when its person's access
-// ends, when an agent's token expires, when a signed URL does and when its file is closed to the web. worker.ts
+// ends, when their CLI signs out, when an agent's token or a signed URL expires and when its file is closed to the web. worker.ts
 // keeps the cuts by person.
 import { REFUSAL_PROTOCOL, refusalOf } from "../../../packages/protocol/src/socket-refusal";
 

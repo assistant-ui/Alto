@@ -339,7 +339,7 @@ export class AppEntry extends WorkerEntrypoint<Env> {
         ...(BUNDLE_HASH.test(hash) ? { hash } : {}),
       },
       ...(claims.name || claims.img ? { profile: { name: claims.name, image: claims.img } } : {}),
-      ...(claims.via === "cli" ? { via: "cli" as const } : {}),
+      ...(claims.via === "cli" ? { via: "cli" as const, ...(claims.sid ? { login: claims.sid } : {}) } : {}),
       ...(!direct && claims.via !== "cli" && request.headers.get(SHELL_CALL_HEADER) === "1" ? { shell: true as const } : {}),
       ...(direct ? { direct: { exp: claims.exp! } } : { exp: claims.exp }),
       ...(!direct && DEVICE.test(device) ? { device } : {}),
