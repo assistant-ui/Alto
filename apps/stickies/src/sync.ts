@@ -1,13 +1,12 @@
 // Stickies' sync and browser storage: Statewire optimistic updates, draft command queue, localStorage persistence, and
 // moving a browser-kept board into a live file (alto-ui/move-in).
-import { asSeen } from "alto-ui/as-seen";
 import type { Sent } from "alto-ui/begun";
 import { MOVING, type MoveIn, type MoveWords } from "alto-ui/move-in";
 import { sameItems } from "alto-ui/shared-kept";
 import type { Thing } from "alto-ui/since";
 import { StatewireSendError, type Statewire } from "statewire";
 import type { Commands } from "../backend/src/host";
-import { place, written, type Note, type State } from "../shared/board";
+import { changed, place, written, type Note, type Paper, type Position, type State } from "../shared/board";
 
 /** The board's commands, as the page sends them: the file's, or this browser's own. */
 export type Send = { [K in keyof Commands]: (...args: Parameters<Commands[K]>) => Promise<unknown> };
@@ -24,19 +23,41 @@ export function optimistic(draft: State, command: Statewire.Command<Commands>, s
     if (!draft.notes.some((n) => n.id === id)) draft.notes.push({ id, color, text, ...place(x, y), at: Date.now() });
     return;
   }
-  if (command.method === "remove") return void (draft.notes = draft.notes.filter((n) => n.id !== id || !asSeen(n.text, command.params[1])));
   const note = draft.notes.find((n) => n.id === id);
   if (!note) return;
   if (command.method === "write") note.text = written(note, command.params[1], command.params[2], again)?.text ?? note.text;
-  if (command.method === "paint") note.color = command.params[1];
-  if (command.method === "move") Object.assign(note, place(command.params[1], command.params[2]));
+  if (command.method === "remove") {
+    if (changed(note, command.params[2], command.params[1])) return;
+    draft.notes = draft.notes.filter((n) => n.id !== id);
+  }
+  if (command.method === "paint" && note.color !== command.params[1]) {
+    if (changed(note, { color: command.params[2] })) return;
+    note.color = command.params[1];
+  }
+  if (command.method === "move") {
+    const to = place(command.params[1], command.params[2]);
+    if (changed(note, to) && changed(note, command.params[3])) return;
+    Object.assign(note, to);
+  }
 }
 
-/** How a draft's page sends (alto-ui/begun useQueue): each command is of one sticky, and one moved on needn't have been where it was before. */
+/** How a draft's page sends (alto-ui/begun useQueue). Consecutive moves start at the first one's place. */
 export const QUEUE = {
   apply: (draft: State, sent: Sent) => optimistic(draft, sent as unknown as Statewire.Command<Commands>, { localMeta: undefined }, true),
   parts: (sent: Sent): Sent[] => [sent],
-  fewer: (sent: Sent[]): Sent[] => sent.filter(({ method, params: [id] }, i) => !(method === "move" && sent[i + 1]?.method === "move" && sent[i + 1]!.params[0] === id)),
+  fewer(sent: Sent[]): Sent[] {
+    const out: Sent[] = [];
+    for (const one of sent) {
+      const last = out.at(-1);
+      const from = one.params[3] as Position | undefined;
+      if (one.method === "move" && last?.method === "move" && one.params[0] === last.params[0] && last.params[3] && from?.x === last.params[1] && from?.y === last.params[2]) {
+        out[out.length - 1] = { method: "move", params: [...one.params.slice(0, 3), last.params[3]] };
+      } else out.push(one);
+    }
+    return out;
+  },
+  // A sticky's place is one: a move leaves it where somebody else has put it, also where only one coordinate differs.
+  matches: (step: Thing, theirs: Thing, field?: string) => (field === undefined ? ["text", "color", "x", "y"] : field === "x" || field === "y" ? ["x", "y"] : [field]).every((key) => step[key] === theirs[key]),
   things: ({ notes }: State): Thing[] => notes.map(({ id, color, text, x, y }) => ({ id, color, text, x, y })),
   state: (things: Thing[]): State => ({ notes: things.map((thing) => ({ at: 0, ...thing }) as unknown as Note) }),
   touches: ({ params: [id] }: Sent): string[] => [id as string],
@@ -46,10 +67,10 @@ export const QUEUE = {
     ...add.map(({ id, color, x, y, text }) => ({ method: "add", params: [id, color, x, y, text] })),
     ...change.flatMap(({ id, text, color, x, y }) => [
       ...(text === undefined ? [] : [{ method: "write", params: [id, text, now.get(id)?.text] }]),
-      ...(color === undefined ? [] : [{ method: "paint", params: [id, color] }]),
-      ...(x === undefined && y === undefined ? [] : [{ method: "move", params: [id, x ?? now.get(id)?.x, y ?? now.get(id)?.y] }]),
+      ...(color === undefined ? [] : [{ method: "paint", params: [id, color, now.get(id)?.color] }]),
+      ...(x === undefined && y === undefined ? [] : [{ method: "move", params: [id, x ?? now.get(id)?.x, y ?? now.get(id)?.y, { x: now.get(id)?.x, y: now.get(id)?.y }] }]),
     ]),
-    ...remove.map((id) => ({ method: "remove", params: [id, now.get(id)?.text] })),
+    ...remove.map((id) => ({ method: "remove", params: [id, now.get(id)?.text, { x: now.get(id)?.x, y: now.get(id)?.y, color: now.get(id)?.color }] })),
   ],
   past: ({ method, params: [id] }: Sent, before: Sent[]) => (method === "remove" ? before.filter((sent) => sent.params[0] !== id) : undefined),
 };
@@ -73,22 +94,21 @@ export function localSend(put: (make: (state: State) => State) => unknown, refus
   const change = (next: (notes: Note[]) => Note[]) => {
     if (put((s) => ({ notes: next(s.notes) }))) refused();
   };
-  const edit = (id: string, to: Partial<Note>) => change((notes) => notes.map((n) => (n.id === id ? { ...n, ...to } : n)));
+  const edit = (id: string, to: Partial<Paper> | undefined, saw?: Partial<Paper>, text?: string) => {
+    let why: string | undefined;
+    change((notes) => notes.flatMap((n) => {
+      if (n.id !== id || why || (to && !changed(n, to))) return n;
+      why = changed(n, saw, text);
+      return why ? n : to ? { ...n, ...to } : [];
+    }));
+    if (why) throw new StatewireSendError({ fate: "rejected", cause: "server", code: "changed", message: why });
+  };
   return {
     add: async (id, color, x, y, text = "") => change((notes) => (notes.some((n) => n.id === id) ? notes : [...notes, { id, color, text, ...place(x, y), at: Date.now() }])),
     write: async (id, text, from) => change((notes) => notes.map((n) => (n.id === id ? { ...n, text: written(n, text, from, true)?.text ?? n.text } : n))),
-    paint: async (id, color) => edit(id, { color }),
-    move: async (id, x, y) => edit(id, place(x, y)),
-    // Refused as the file does it (Commands.remove): the page says so, and goes on keeping what is written on it.
-    remove: async (id, saw) => {
-      let stays = false;
-      change((notes) => {
-        const left = notes.filter((n) => n.id !== id || !asSeen(n.text, saw));
-        stays = left.some((n) => n.id === id);
-        return left;
-      });
-      if (stays) throw new StatewireSendError({ fate: "rejected", cause: "server", code: "changed", message: "That sticky has been written on since, so it stays." });
-    },
+    paint: async (id, color, from) => edit(id, { color }, { color: from }),
+    move: async (id, x, y, from) => edit(id, place(x, y), from),
+    remove: async (id, saw, paper) => edit(id, undefined, paper, saw),
   };
 }
 

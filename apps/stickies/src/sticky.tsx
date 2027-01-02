@@ -4,7 +4,7 @@ import { ColorsIcon, Delete02Icon, DragDropHorizontalIcon } from "@hugeicons/cor
 import { Icon, IconButton, Item, Menu } from "alto-ui/kit";
 import { useSharedDraft, type Kept } from "alto-ui/shared-draft";
 import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
-import { COLORS, MAX_CHARS, place, type Color, type Note } from "../shared/board";
+import { COLORS, MAX_CHARS, place, type Color, type Note, type Position } from "../shared/board";
 
 /** Characters as the board counts them: an emoji is one. */
 const count = (text: string) => [...text].length;
@@ -16,8 +16,9 @@ const NAMES: Record<Color, string> = { yellow: "Yellow", pink: "Pink", blue: "Bl
  * at its foot its color and Remove. The handle and the foot show under the pointer or the caret. `placed`: it stands
  * where it was put, and can be moved; in a list it does neither.
  */
-export function Sticky({ note, canEdit, placed, focus, onWrite, onFull, onPaint, onMove, onRemove }: {
+export function Sticky({ note, current, canEdit, placed, focus, onWrite, onFull, onPaint, onMove, onRemove }: {
   note: Note;
+  current: () => Note;
   canEdit: boolean;
   placed: boolean;
   focus: boolean;
@@ -25,7 +26,7 @@ export function Sticky({ note, canEdit, placed, focus, onWrite, onFull, onPaint,
   /** What came doesn't fit on it any more and didn't go in: typed, or `pasted`. */
   onFull: (pasted: boolean) => void;
   onPaint: (color: Color) => void;
-  onMove: (x: number, y: number) => Promise<boolean>;
+  onMove: (x: number, y: number, from: Position) => Promise<boolean>;
   onRemove: () => void;
 }) {
   const draft = useSharedDraft(note.text, onWrite);
@@ -63,10 +64,13 @@ export function Sticky({ note, canEdit, placed, focus, onWrite, onFull, onPaint,
   useEffect(() => (canEdit && placed ? () => letGo.current?.() : undefined), [canEdit, placed]);
 
   /** Lets it go at `to`: it stays there, unless the board refuses. */
-  const drop = (to: { x: number; y: number }) => {
-    if (to.x === note.x && to.y === note.y) return setHeld(undefined);
+  const drop = (to: Position, { x, y }: Position) => {
+    if (to.x === x && to.y === y) return setHeld(undefined);
     setHeld({ ...to, dragging: false });
-    void onMove(to.x, to.y).then((moved) => !moved && setHeld(undefined));
+    void onMove(to.x, to.y, { x, y }).then(() => {
+      // A queued move can be refused after the page has let go. The board shows what still waits.
+      setHeld((held) => (held && !held.dragging && held.x === to.x && held.y === to.y ? undefined : held));
+    });
   };
   function grab(e: PointerEvent<HTMLButtonElement>) {
     if (e.button !== 0) return;
@@ -78,6 +82,7 @@ export function Sticky({ note, canEdit, placed, focus, onWrite, onFull, onPaint,
     const ground = sheet.parentElement!;
     const page = ground.parentElement!;
     // Measured on the board, not in the window: the board can scroll under a sticky in hand.
+    const origin = current();
     const pointer = { x: e.clientX, y: e.clientY };
     const from = ground.getBoundingClientRect();
     const start = { x: at.x - pointer.x + from.left, y: at.y - pointer.y + from.top };
@@ -106,7 +111,7 @@ export function Sticky({ note, canEdit, placed, focus, onWrite, onFull, onPaint,
     });
     const end = () => {
       off();
-      drop(to);
+      drop(to, origin);
     };
     page.addEventListener("scroll", follow);
     handle.addEventListener("pointermove", move);
@@ -119,7 +124,8 @@ export function Sticky({ note, canEdit, placed, focus, onWrite, onFull, onPaint,
     const by = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] }[e.key];
     if (!by) return;
     e.preventDefault();
-    drop(place(at.x + by[0]!, at.y + by[1]!));
+    const origin = current();
+    drop(place(origin.x + by[0]!, origin.y + by[1]!), origin);
   }
 
   return (

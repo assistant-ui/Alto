@@ -1,5 +1,6 @@
 // What a board is, for its host (../backend/src/host.ts) and its page (../src/main.tsx) alike. Plain, so the page takes it without
 // the host's code.
+import { asSeen } from "alto-ui/as-seen";
 import { lay, layAgain } from "alto-ui/lay";
 
 /** A sticky's paper, in the order the page offers them. */
@@ -9,6 +10,15 @@ export type Color = (typeof COLORS)[number];
 /** `x`, `y`: where its top left corner is, in pixels from the board's. */
 export type Note = { id: string; text: string; color: Color; x: number; y: number; at: number };
 export type State = { notes: Note[] };
+export type Position = Pick<Note, "x" | "y">;
+export type Paper = Position & Pick<Note, "color">;
+
+/** What has changed since the page saw the sticky. Its two coordinates are one place. */
+export function changed(note: Note, saw?: Partial<Paper>, text?: string) {
+  if (!asSeen(note.text, text)) return "Someone has written on that sticky since, so it stays.";
+  if (!asSeen(note.x, saw?.x) || !asSeen(note.y, saw?.y)) return "Someone has moved that sticky since, so it stays.";
+  if (!asSeen(note.color, saw?.color)) return "Someone has recolored that sticky since, so it stays.";
+}
 
 /** The longest sticky, in characters, and the most a board keeps: the page holds them all. */
 export const MAX_CHARS = 2000;

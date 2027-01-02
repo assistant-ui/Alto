@@ -18,8 +18,8 @@ import { useEffect } from "react";
 import { tool, useMcpEvent, useMcpServer } from "statewire/mcp";
 import { elsewhere } from "../../../shared/mcp";
 
-import { asSeen, markOf, mayGo, notDone } from "alto-ui/as-seen";
-import { COLORS, FAR, MAX_CHARS, MAX_NOTES, TOP, freeSpot, place, written, type Color, type Note, type State } from "../../shared/board";
+import { markOf, mayGo, notDone } from "alto-ui/as-seen";
+import { COLORS, FAR, MAX_CHARS, MAX_NOTES, TOP, changed, freeSpot, place, written, type Paper, type Position, type Color, type Note, type State } from "../../shared/board";
 import type { Atomic } from "../../../shared/statewire-app";
 import { wholeCommands } from "../../../shared/whole-commands";
 
@@ -28,9 +28,9 @@ export type Commands = {
   add(id: string, color: Color, x: number, y: number, text?: string): { id: string };
   /** `below`: the first words of whoever wrote them, with somebody else's above them by now (alto-ui/shared-draft). */
   write(id: string, text: string, from?: string): { id: string; below?: true };
-  paint(id: string, color: Color): { id: string };
-  move(id: string, x: number, y: number): { id: string };
-  remove(id: string, saw?: string): { removed: string };
+  paint(id: string, color: Color, from?: Color): { id: string };
+  move(id: string, x: number, y: number, from?: Position): { id: string };
+  remove(id: string, saw?: string, paper?: Paper): { removed: string };
 };
 
 /** A sticky's id, which the page makes: letters, digits, dashes and underscores. */
@@ -145,30 +145,35 @@ const StickiesHost = resource((file: StickiesFile) => {
       note.text = kept.text;
       return { id, ...(kept.below && { below: true }) };
     },
-    paint(id: string, color: Color) {
+    paint(id: string, color: Color, from?: Color) {
       if (!canWrite(this)) throw new StatewireReject("Only the board's owner and editors color stickies.", { code: "forbidden" });
       const note = find(id);
       if (!isColor(color)) throw new StatewireReject(`A sticky is ${COLORS.join(", ")}.`, { code: "bad-color" });
       if (color === note.color) return { id };
+      const why = changed(note, { color: from });
+      if (why) throw new StatewireReject(why, { code: "changed" });
       file.notes.paint(id, color);
       note.color = color;
       return { id };
     },
-    move(id: string, x: number, y: number) {
+    move(id: string, x: number, y: number, from?: Position) {
       if (!canWrite(this)) throw new StatewireReject("Only the board's owner and editors move stickies.", { code: "forbidden" });
       const note = find(id);
       const at = spot(x, y);
       if (at.x === note.x && at.y === note.y) return { id };
+      const why = changed(note, from);
+      if (why) throw new StatewireReject(why, { code: "changed" });
       file.notes.move(id, at.x, at.y);
       Object.assign(note, at);
       return { id };
     },
-    remove(id: string, saw?: string) {
+    remove(id: string, saw?: string, paper?: Paper) {
       if (!canWrite(this)) throw new StatewireReject("Only the board's owner and editors remove stickies.", { code: "forbidden" });
       // A sticky already gone answers as removed: the tool is idempotent, so a retry after a lost answer isn't an error.
       const note = typeof id === "string" ? state.notes.find((n) => n.id === id) : undefined;
       if (!note) return { removed: String(id) };
-      if (!asSeen(note.text, saw)) throw new StatewireReject("Someone has written on that sticky since, so it stays.", { code: "changed" });
+      const why = changed(note, paper, saw);
+      if (why) throw new StatewireReject(why, { code: "changed" });
       file.notes.remove(id);
       state.notes = state.notes.filter((n) => n.id !== id);
       return { removed: id };

@@ -54,7 +54,7 @@ function LiveBoard(board: LiveBoardFile) {
     );
   return (
     <>
-      <Board state={state} send={send} canEdit={canEdit} connection={connection} note={moved.toast ?? note} kept={kept} onCloseNote={(id) => (onCloseNote(id), moved.close(id))} />
+      <Board state={state} getState={getState} send={send} canEdit={canEdit} connection={connection} note={moved.toast ?? note} kept={kept} onCloseNote={(id) => (onCloseNote(id), moved.close(id))} />
       <MoveQuestion question={moved.question} />
     </>
   );
@@ -74,7 +74,7 @@ function LocalBoard({ storage }: { storage: string }) {
  * file's, for one that is live. `note`: what the page itself has to say, with the board's own messages, and what closing
  * one does (its id).
  */
-function Board({ state, send, canEdit, connection = HERE, note, kept = [], onCloseNote }: { state: State; send: Send; canEdit: boolean; connection?: Connection; note?: Toast; kept?: Toast[]; onCloseNote?: (id: number) => void }) {
+function Board({ state, getState, send, canEdit, connection = HERE, note, kept = [], onCloseNote }: { state: State; getState?: () => State | undefined; send: Send; canEdit: boolean; connection?: Connection; note?: Toast; kept?: Toast[]; onCloseNote?: (id: number) => void }) {
   const [toasts, setToasts] = useState<Toast[]>([]);
   /** The sticky Remove asks about, as it is while it asks: what somebody else writes meanwhile doesn't go with it. */
   const [removing, setRemoving] = useState<Note>();
@@ -143,8 +143,8 @@ function Board({ state, send, canEdit, connection = HERE, note, kept = [], onClo
     const box = ground.current?.getBoundingClientRect();
     add(listed || !box ? undefined : place(e.clientX - box.left - SIZE / 2, e.clientY - box.top - 20));
   }
-  /** Its words go along as they were seen: written on by somebody else since, it stays. */
-  const remove = ({ id, text }: Note) => void run(removed.take(id, () => send.remove(id, text)));
+  const current = (note: Note) => getState?.()?.notes.find((n) => n.id === note.id) ?? note;
+  const remove = ({ id, text, color, x, y }: Note) => void run(removed.take(id, () => send.remove(id, text, { color, x, y })));
 
   const shown = useMemo(() => [...(note ? [note] : []), ...kept, ...removed.toasts, ...toasts], [note, kept, removed.toasts, toasts]);
   // Room past the last sticky each way, so one can be put beyond it.
@@ -164,11 +164,16 @@ function Board({ state, send, canEdit, connection = HERE, note, kept = [], onClo
               onFull={(pasted) => setToasts([{ id: 1, text: pasted ? `That doesn't fit: a sticky holds ${MOST} characters, so nothing was pasted. A Canvas board has more room.` : `This sticky has the ${MOST} characters it can hold. Write the rest on a new one.`, problem: true }])}
               onPaint={(next) => {
                 setColor(next);
-                void run(send.paint(note.id, next));
+                void run(send.paint(note.id, next, current(note).color));
               }}
-              onMove={(x, y) => run(send.move(note.id, x, y))}
+              current={() => current(note)}
+              onMove={(x, y, from) => run(send.move(note.id, x, y, from))}
               // A blank one has nothing to lose.
-              onRemove={() => (note.text.trim() ? setRemoving(note) : remove(note))}
+              onRemove={() => {
+                const saw = current(note);
+                if (saw.text.trim()) setRemoving(saw);
+                else remove(saw);
+              }}
             />
           ))}
         </ul>
