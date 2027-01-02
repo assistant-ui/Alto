@@ -44,7 +44,7 @@ function selectionRows(table: Element) {
   return indices;
 }
 
-/** Leave one cell or less, and selections that leave the table, to the browser. */
+/** Leave one cell or less, and selections that start outside the table, to the browser. */
 function selectedCells(table: Element, range: Range, body: string[][]) {
   if (!table.contains(range.commonAncestorContainer)) return;
   const lines: string[][] = [];
@@ -235,15 +235,25 @@ export default function Table(props: ViewerProps) {
   }, []);
 
   // The browser copies each cell on a line of its own, and of Select all only the rows drawn. A copy of more than one
-  // cell is tabs and lines; one that holds every drawn row is every row, as they are sorted.
+  // cell is tabs and lines. Select all includes the names and every row in display order.
   useEffect(() => {
     const onCopy = (e: ClipboardEvent) => {
-      const { firstElementChild: first, lastElementChild: last } = scroller.current!.lastElementChild!;
+      const table = scroller.current!;
+      const group = table.lastElementChild!;
+      const { firstElementChild: first, lastElementChild: last } = group;
       const chosen = getSelection();
-      // Past the last row drawn, which a drag over some rows isn't.
-      if (!rows || !first || !chosen || chosen.isCollapsed) return;
-      const whole = chosen.containsNode(first, true) && chosen.containsNode(last!);
-      const copy = whole ? [rows[0]!, ...body] : selectedCells(scroller.current!, chosen.getRangeAt(0), body);
+      if (!rows || !first || !last || !chosen || chosen.isCollapsed) return;
+      const range = chosen.getRangeAt(0).cloneRange();
+      // Select all starts inside the first drawn cell with text, even in a row kept from a previous drag.
+      // A drag can start there too, but usually stops short of the last letter at the foot.
+      const start = document.createTreeWalker(group, NodeFilter.SHOW_TEXT).nextNode();
+      const end = table.nextElementSibling?.querySelector(".fact:last-child, .cell > p")?.lastChild;
+      const whole =
+        (chosen.containsNode(first) && chosen.containsNode(last)) ||
+        (start && end instanceof Text && range.comparePoint(start, 0) === 0 && range.comparePoint(end, end.length) === 0);
+      // A drag from a cell to the count at the foot ends at the last row for copying.
+      if (table.contains(range.startContainer) && !table.contains(range.endContainer)) range.setEndAfter(last);
+      const copy = whole ? [rows[0]!, ...body] : selectedCells(table, range, body);
       if (!copy) return;
       e.clipboardData?.setData("text/plain", formatRows(copy, "\t"));
       e.preventDefault();
