@@ -815,6 +815,7 @@ const secs = (ms) => `${(ms / 1000).toFixed(1)}s`;
 
 // Main's confirmation is the start of a local push. A remote push includes delivery and time in the queue.
 const LIMITS = { p50: 6000, p95: 8000, p99: 10000 };
+const SITE_SIGNALS = { p50: "site median", p95: "site slowest twentieth", p99: "site slowest hundredth" };
 
 function keepTime(record) {
   const elapsed = record.confirmedToLive ?? record.pushToLive;
@@ -832,19 +833,20 @@ function keepTime(record) {
     log(`deploy budget: ${at} ${kind} ${secs(elapsed)}; longest phase ${name} ${secs(ms)}`);
   }
   const slow = { ...state.slow };
+  // The words before the parentheses identify the case. Numbers don't distinguish signals.
   const signal = (key, late, detail) => {
-    if (late || slow[key]) log(`${late ? "" : "over: "}deploy slow: ${key}, ${detail}`);
+    if (late || slow[key]) log(`${late ? "" : "over: "}deploy slow: ${key} (${detail})`);
     slow[key] = late;
   };
-  signal("single push", elapsed > 15000, `${at} ${kind} ${secs(elapsed)} (limit 15s)`);
+  signal("single push", elapsed > 15000, `${at}, ${kind}, ${secs(elapsed)}, limit 15s`);
   const samples = { ...state.samples, [kind]: [...(state.samples?.[kind] ?? []), elapsed].slice(-100) };
   const sorted = [...samples[kind]].sort((a, b) => a - b);
   const stats = Object.fromEntries(Object.keys(LIMITS).map((p) => [p, sorted[Math.ceil(sorted.length * Number(p.slice(1)) / 100) - 1]]));
   record.latency = { kind, count: sorted.length, ...stats };
   if (sorted.length === 100 && kind === "site") {
     for (const [p, limit] of Object.entries(LIMITS)) {
-      const key = "site " + p;
-      if ((stats[p] > limit) !== !!slow[key]) signal(key, stats[p] > limit, `${secs(stats[p])} over 100 pushes (limit ${secs(limit)})`);
+      const key = SITE_SIGNALS[p];
+      if ((stats[p] > limit) !== !!slow[key]) signal(key, stats[p] > limit, `${secs(stats[p])} over 100 pushes, limit ${secs(limit)}`);
     }
   }
   state = { ...state, samples, slow };
