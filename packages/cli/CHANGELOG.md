@@ -5,6 +5,8 @@ The Alto site serves the newest build, and an installed CLI updates itself to it
 
 ## 0.1.6, built from Dec 27, 2026
 
+- `--help` after an `alto inbox` command shows that command's part, and after a group such as `step` the commands in it.
+- `alto inbox events --since` is refused more than 500 events back: `alto inbox log <KEY>` says what a task went through.
 - `alto board` is gone: `alto inbox <command>` is the one name, and `alto headers inbox` prints the headers.
 - `alto setup` no longer adds a `board` command, and the one it added before is removed: say `alto inbox <command>`. Its
   `--no-plugin` and `--no-shim` are gone.

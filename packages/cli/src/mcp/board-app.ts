@@ -9,7 +9,7 @@
  * network to be routed. While the workspace can't be reached (asked for 15 s, then for a minute without a wait: readSpan) the inboxes
  * attached here are asked directly. `alto inbox --help` lists the tools.
  */
-import { BOOLEANS, Usage, flag, parseArgs } from "../args.ts";
+import { BOOLEANS, Usage, asksHelp, flag, parseArgs } from "../args.ts";
 import { NONE, anyAttached, sameBoardUrl, type Attached } from "../boards.ts";
 import { boards, sessionState } from "../config.ts";
 import { BoardClient, LOOK_WAIT_MS, WRITE_RETRY_MS } from "../client.ts";
@@ -248,15 +248,17 @@ export async function boardCommand(line: string[], io: Out): Promise<number> {
   const listing = !argv.length || (argv.length === 1 && (argv[0] === "--help" || argv[0] === "-h"));
   if (moduleOnly(argv)) return boardModule(argv, io);
   const span = boardSpan();
-  if (WORKSPACE_GROUPS.has(argv[0]?.split(".")[0] ?? "")) {
+  const help = asksHelp(argv);
+  const workspace = WORKSPACE_GROUPS.has(argv[0]?.split(".")[0] ?? "");
+  if (workspace) {
     if (!span.root) {
       io.err(NO_WORKSPACE);
       return 2;
     }
-    return runSpan(COMMAND, span, textFromStdin(argv), io, optionsFor(io));
+    if (!help) return runSpan(COMMAND, span, textFromStdin(argv), io, optionsFor(io));
   }
   if (!span.root && !span.parts.length) return boardModule(argv, io);
-  const read = await reachable(io, argv);
+  const read = workspace ? await readSpan(span, optionsFor(io), argv) : await reachable(io, argv);
   if (listing) return runSpan(COMMAND, read.span, [], io, { ...optionsFor(io), read, footer: FOOTER });
   const named = (words: string[]) => toolNamed(spelled(words, read.tools.map((t) => t.name)), read.tools);
   // What agents guess for reading a task: `task <KEY>` and `task show <KEY>` are `show <KEY>` (AUI-492).
@@ -264,20 +266,23 @@ export async function boardCommand(line: string[], io: Out): Promise<number> {
   const name = named(argv);
   if (!name) {
     if (asOf(read)) io.err(asOf(read).trim());
-    return boardModule(argv, io);
+    const group = help ? read.tools.filter((t) => t.name.startsWith(`${argv[0]}.`)) : [];
+    if (!group.length) return boardModule(argv, io);
+    io.out(`${group.map((t) => cmd(t.name.replaceAll(".", " "))).join("\n")}\n--help after one of them says what it takes.`);
+    return 0;
   }
+  // Give toolport only the named tool and the help flag. No arguments, stdin or command callbacks.
+  if (help) return runSpan(COMMAND, read.span, [...name.name.split("."), "--help"], io, { ...optionsFor(io), read: { ...read, tools: [name] } });
   let given = argv;
-  if (!argv.includes("--help") && !argv.includes("-h")) {
-    // A lone `-` is the text on stdin, as in the module's commands.
-    if (name.name === "views.check") {
-      const words = ["check", ...argv.slice(argv[0] === "views.check" ? 1 : 2)];
-      given = ["views", ...viewArgs(parseArgs(words, BOOLEANS), words)];
-    }
-    given = textFromStdin(given);
-    const parsed = parseArgs(given.slice(1), BOOLEANS);
-    // The tool takes the rule alone: an inbox's prefix before it would become its first word.
-    if (name.name === "routing.set" && Object.hasOwn(boards(), parsed._[1]?.toUpperCase() ?? "")) throw new Usage(`Name the inbox with --board: ${cmd("routing")} set '<text>' ${shellFlag("board", parsed._[1]!.toUpperCase())}. Nothing was sent.`);
+  // A lone `-` is the text on stdin, as in the module's commands.
+  if (name.name === "views.check") {
+    const words = ["check", ...argv.slice(argv[0] === "views.check" ? 1 : 2)];
+    given = ["views", ...viewArgs(parseArgs(words, BOOLEANS), words)];
   }
+  given = textFromStdin(given);
+  const parsed = parseArgs(given.slice(1), BOOLEANS);
+  // The tool takes the rule alone: an inbox's prefix before it would become its first word.
+  if (name.name === "routing.set" && Object.hasOwn(boards(), parsed._[1]?.toUpperCase() ?? "")) throw new Usage(`Name the inbox with --board: ${cmd("routing")} set '<text>' ${shellFlag("board", parsed._[1]!.toUpperCase())}. Nothing was sent.`);
   let reply: string | undefined;
   let task: string | undefined;
   const code = await runSpan(COMMAND, read.span, given, io, {

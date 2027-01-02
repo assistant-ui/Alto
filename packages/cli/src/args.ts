@@ -35,6 +35,15 @@ export const flags = (args: Args, ...names: string[]): [name: string, value: str
 export const flag = (args: Args, name: string): string | undefined => (typeof args.flags[name] === "string" ? (args.flags[name] as string) : undefined);
 export const has = (args: Args, name: string) => args.flags[name] !== undefined;
 
+/** A help flag before the end of options. */
+export function asksHelp(argv: readonly string[]): boolean {
+  for (const word of argv) {
+    if (word === "--") break;
+    if (word === "-h" || word === "--help" || word.startsWith("--help=")) return true;
+  }
+  return false;
+}
+
 export class Usage extends Error {}
 
 /**

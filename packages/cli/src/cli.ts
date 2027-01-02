@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, statSync, writeFileSync, writeSync } from "node
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { plainName, savedName, sentAs } from "./file-name.ts";
-import { BOOLEANS, Usage, flag, has, parseArgs, refuseUnknownFlags, usageIn, type Args } from "./args.ts";
+import { BOOLEANS, Usage, asksHelp, flag, has, parseArgs, refuseUnknownFlags, usageIn, type Args } from "./args.ts";
 import { textFromStdin } from "./stdin-text.ts";
 import { SignedOut, auth, bearer, hostOf, isLoopback, loginCommand, saveToken, signIn, signIns, signInAt, userName } from "./auth.ts";
 import { NONE, anyAttached, attached, boardFor, boardLine, boardsFor, fullKey, sameBoardUrl, type Attached } from "./boards.ts";
@@ -193,8 +193,8 @@ Events
                                    With BOARD_HEARS=off it is a copy: the same rows, and the inbox never counts it as
                                    the agent hearing it (a host's record of the lane while the agent hears it itself).
   alto inbox events [--wait <seconds>] [--since <seq>] [--board <PREFIX>] [--save]
-                                   What is new, once: from the agent's saved position (or --since). It leaves the
-                                   position where it is, so a look never moves where alto inbox stream goes on from;
+                                   What is new, once: from the agent's saved position or --since (up to 500 events back).
+                                   A look never moves where alto inbox stream goes on from;
                                    --save moves it past what it printed (for an agent with no stream running).
                                    With your workspace attached (and no --board or --since), your session's messages
                                    come too, as in alto inbox stream. An inbox that can't be read
@@ -352,7 +352,7 @@ const FLAGS: Record<string, readonly string[]> = {
 };
 const ALIASES: Record<string, string> = { "--help": "help", "-h": "help", "--version": "version" };
 const WITH_SUBCOMMANDS = new Set(["agent", "attachment", "session"]);
-/** The commands this CLI has (run's cases), whose --help is HELP. Any other is an inbox's tool (mcp/board-app.ts). */
+/** The commands this CLI has (run's cases), whose --help comes from HELP. Any other is an inbox's tool (mcp/board-app.ts). */
 export const LOCAL = new Set([...Object.keys(FLAGS).map((name) => name.split(" ")[0]!), ...WITH_SUBCOMMANDS, ...Object.keys(ALIASES), "hook"]);
 
 /** The help's lines for a command: each entry whose first line names it, with the lines that go on under it. */
@@ -1580,13 +1580,28 @@ async function run(command: string, args: Args, io: Out, argv: string[]): Promis
       if (!chosen.length) throw new Usage(NONE);
       const since = flag(args, "since");
       if (since !== undefined && !/^\d+$/.test(since)) throw new Usage("--since takes an event's seq: a whole number.");
+      // Check every head before replaying any lane: a replay can read a task for each event.
+      let readable = chosen;
+      if (since !== undefined) {
+        const heads = await Promise.allSettled(chosen.map(({ client }) => client.events("now", 0)));
+        readable = chosen.filter(({ prefix }, i) => {
+          const result = heads[i]!;
+          if (result.status === "rejected" || !result.value.started || !Number.isSafeInteger(result.value.head)) {
+            io.err(`${prefix}: not read. ${result.status === "rejected" ? said(result.reason) : "No event number received."}`);
+            return false;
+          }
+          const back = result.value.head - Number(since);
+          if (back > 500) throw new Usage(`That is ${back} events back. What a task went through: alto inbox log <KEY>.`);
+          return true;
+        });
+      }
       // Your own workspace's lane too, as alto inbox stream reads it (not with --board, which names one inbox; nor --since).
       const triage = flag(args, "board") || since !== undefined ? undefined : triageClient(io.err, identityOf());
-      const { events, failed } = await newEvents(chosen, { since: since === undefined ? undefined : Number(since), waitMs: Math.min(100, Number(flag(args, "wait") ?? 0)) * 1000, keep: !has(args, "save"), ...(triage && { triage }) });
+      const { events, failed } = await newEvents(readable, { since: since === undefined ? undefined : Number(since), waitMs: Math.min(100, Number(flag(args, "wait") ?? 0)) * 1000, keep: !has(args, "save"), ...(triage && { triage }) });
       io.out(JSON.stringify(events));
       // A lane that couldn't be read says why, and the command fails; the others' events are above.
       for (const f of failed) io.err(`${f.board}: not read. ${f.error}`);
-      return failed.length ? 1 : 0;
+      return failed.length || readable.length !== chosen.length ? 1 : 0;
     }
     case "mcp-headers": {
       const named = flag(args, "board");
@@ -1771,6 +1786,17 @@ const OWN_STDIN = new Set(["hook", "channel"]);
 const AGENT_MISTAKES = new Set([...LOCAL, ...HELP.matchAll(/^ {2}alto inbox ([a-z][a-z-]*)/gm)].map((c) => (typeof c === "string" ? c : c[1]!)));
 
 export async function main(given: string[], io: Out = std): Promise<number> {
+  const [word, sub] = given;
+  if (word && !word.startsWith("-") && asksHelp(given)) {
+    const usage = WITH_SUBCOMMANDS.has(word) && sub ? usageOf(`${word} ${sub}`) : "";
+    const part = usage || usageOf(word);
+    if (!part && !LOCAL.has(word)) {
+      io.err(`No help found for ${cmd(word)}. Run alto inbox help.`);
+      return 2;
+    }
+    io.out(part || HELP);
+    return 0;
+  }
   // `alto inbox agent` with no subcommand of its own is Claude Code with the inbox plugin: its arguments are claude's. It
   // checks for a newer CLI as it starts, beside claude (self-update.ts).
   if (given[0] === "agent" && launches(given.slice(1))) {
@@ -1795,10 +1821,6 @@ export async function main(given: string[], io: Out = std): Promise<number> {
   }
   const [command = "help", ...rest] = argv;
   const args = parseArgs(rest, BOOLEANS);
-  if (has(args, "help")) {
-    io.out(HELP);
-    return 0;
-  }
   try {
     checkFlags(command, args);
     // An inbox kept here by its address is kept by its CLI URL from now on (address.ts); with none, this is one read.
