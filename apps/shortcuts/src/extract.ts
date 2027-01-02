@@ -465,10 +465,13 @@ function phoneInRange(match: RegExpExecArray) {
   }
 }
 
+// A fraction on each side makes the comma a separator in “1/2,3/4”. In “1/2,000” it can still group digits.
+const listFraction = String.raw`(?:\d+[/\u2044]\d+|\d*[${fractions}])`;
+
 // Check the whole amount so the middle comma in “1,234–2,345–3,456” stays with its digits.
-const rangeNumber = String.raw`(?:\d*\.)?\d+`;
+const rangeNumber = String.raw`(?:${mixedDigits}|${listFraction}|${priceDigits}(?:\.\d+)?|\.\d+)(?:${exponent})?`;
 const numericRange = `${rangeNumber}${rangeSeparator}${rangeNumber}`;
-const rangeList = new RegExp(String.raw`^[^\d,]*${numericRange}(?:,${numericRange})+[^\d,]*$`);
+const rangeList = new RegExp(String.raw`^[^\p{N},]*${numericRange}(?:,${numericRange})+[^\p{N},]*$`, "u");
 
 // Phone numbers first, then amounts in what is left: an amount is never read out of half a phone number, nor into one.
 function phonesAndAmounts(text: string) {
@@ -538,8 +541,6 @@ function phonesAndAmounts(text: string) {
     .flatMap(([, value]) => (rangeList.test(value) ? value.split(",") : value));
 }
 
-// A fraction on each side makes the comma a separator in “1/2,3/4”. In “1/2,000” it can still group digits.
-const listFraction = String.raw`(?:\d+[/\u2044]\d+|\d*[${fractions}])`;
 const commaGroups = String.raw`\d{1,3}(?:,\d{3})+`;
 // A decimal point on each side rules out “1.234,56” and “1,234.56”. Don't take part of a dotted version or address.
 const listDecimal = String.raw`(?:${commaGroups}|\d*)\.\d+`;

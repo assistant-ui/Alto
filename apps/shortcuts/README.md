@@ -160,7 +160,8 @@ A comma between two of them separates the items even without a space. For exampl
 The same goes for two numbers with decimal points. `1.25,2.50 €` gives `1.25` and `2.50 €`,
 while `1.234,56 €` and `$1,234.56` each stay whole.
 It keeps ranges such as `.5–.75`, `1 1/2–2 1/2` and `2e-6–3e-4` as one item each.
-If every item is a range, commas separate them even without spaces. `10–20,30–40` gives `10–20` and `30–40`.
+If every item is a range, commas separate them even without spaces. For example,
+`1 200–1 500,1½–2,2e-6–3e-4` gives `1 200–1 500`, `1½–2` and `2e-6–3e-4`.
 In `10–20,5`, `1,5–2,5` and `1,200–1,500`, the commas stay with the numbers.
 Ranges like `10%–20%` and `1‰–2‰` also stay whole. A space in `10% 20%` separates two items.
 After an en dash, the second number can have its own sign, as in `-10–-5` and `−10–+5`.
