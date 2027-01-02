@@ -79,6 +79,8 @@ function Images({ worker }: { worker: LiveWorker }) {
       () => true,
       (e) => (problem(e), false),
     );
+  /** A comment's words, there to copy where it didn't go: its field is empty by then. */
+  const keepWords = (sent: Promise<unknown>, words: string) => void sent.catch((e: unknown) => edits.say({ text: errorText(e), problem: true }, words));
   /** The file itself said no (a StatewireReject), which it would say again. */
   const refused = (e: unknown) => e instanceof StatewireSendError && e.failure.fate === "rejected";
   const went = (work: () => Promise<unknown>): Promise<Went> =>
@@ -258,7 +260,7 @@ function Images({ worker }: { worker: LiveWorker }) {
             matrix={matrix}
             press={handy ? press : undefined}
             cursor={tool === "erase" ? brush.size * unit * scaleOf(matrix) * (frame?.scale ?? 1) : pen.hand === "text" && tool === "markup" ? "text" : pen.hand === "select" && tool === "markup" ? "default" : "crosshair"}
-            over={place && beside && room && frame && <NewComment picture={picture.id} x={frame.left + beside[0] * frame.scale} y={frame.top + beside[1] * frame.scale} room={room} me={(me && names[me]) || {}} readOnly={!canEdit} onSend={(text) => (tools.setPlace(undefined), void run(() => commands.comment(place, crypto.randomUUID(), text, false, picture.id)))} onCancel={() => tools.setPlace(undefined)} />}
+            over={place && beside && room && frame && <NewComment picture={picture.id} x={frame.left + beside[0] * frame.scale} y={frame.top + beside[1] * frame.scale} room={room} me={(me && names[me]) || {}} readOnly={!canEdit} onSend={(text) => (tools.setPlace(undefined), keepWords(commands.comment(place, crypto.randomUUID(), text, false, picture.id), text))} onCancel={() => tools.setPlace(undefined)} />}
           >
             <SkeletonReveal loading={!shown} skeleton={<Skeleton width="100%" height="100%" radius={16} />}>
               {shown && frame && <Picture shown={shown} look={look} size={size} scale={frame.scale} label={picture.name} />}
@@ -280,10 +282,10 @@ function Images({ worker }: { worker: LiveWorker }) {
                   talk={
                     canEdit
                       ? {
-                          reply: (thread, text) => void run(() => commands.reply(thread, crypto.randomUUID(), text)),
+                          reply: (thread, text) => keepWords(commands.reply(thread, crypto.randomUUID(), text), text),
                           resolve: (thread, resolved) => void run(() => commands.resolve(thread, resolved)),
                           react: (thread, note, emoji, on) => void run(() => commands.react(thread, note, emoji, on)),
-                          edit: (thread, edit) => void saves.save(edit, (next) => commands.edit(thread, next), `${thread} ${edit.id}`).catch((e: unknown) => edits.say({ text: errorText(e), problem: true }, edit.text)),
+                          edit: (thread, edit) => keepWords(saves.save(edit, (next) => commands.edit(thread, next), `${thread} ${edit.id}`), edit.text),
                           drop: (thread, note, saw) => void run(() => commands.drop(thread, note, saw)),
                         }
                       : undefined
