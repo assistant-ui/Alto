@@ -31,6 +31,25 @@
   [data-slot="switch-thumb"] {
     background: ButtonText !important;
   }
+  /* A player's line or waveform and a slider are grounds alone: how far each is, and its handle. */
+  .media-track-line,
+  .scrubber-control,
+  .scrubber-fill::before {
+    outline: 1px solid CanvasText;
+  }
+  /* Inside: a group of scrubbers cuts off what is around one. */
+  .scrubber-control {
+    outline-offset: -1px;
+  }
+  .media-track-knob,
+  .media-track.is-wave > span,
+  .scrubber-thumb {
+    background: CanvasText !important;
+  }
+  .media-track-line > span,
+  .media-track.is-wave > [data-past] {
+    background: Highlight !important;
+  }
   /* Keep the colors people pick, including the gradients on wallpaper buttons. */
   :where(
     .swatch,
