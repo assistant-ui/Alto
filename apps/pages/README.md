@@ -28,7 +28,10 @@ block's words are inline Markdown (`shared/doc.ts` says how).
   becomes `1\. FC Köln`. Pages also writes `--- | ---`
   as `\--- | ---` so a line like `Name | Age` above it stays text.
   Import and multiline plain-text paste remove the escape and keep each
-  nonblank Markdown line as a separate paragraph.
+  nonblank Markdown line as a separate paragraph. A dotted date keeps that
+  escape too (`2026\. 12. 29.`), also in a bulleted item, quote or callout,
+  where other Markdown readers would take it for a numbered list. A plain
+  copy (Cmd+C) leaves it as written.
 - **Markdown bold and italics.** Import and multiline plain-text paste read
   `_italic_` and `__bold__` too, by CommonMark's rule: in `snake_case`, a web
   address or a path like `src/__tests__/a.ts` the underscores stay, as do four

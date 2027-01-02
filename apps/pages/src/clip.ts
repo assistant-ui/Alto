@@ -319,6 +319,12 @@ function startsBlock(line: string): boolean {
   return [HEAD, QUOTE, DIVIDER, FENCE, MATH_FENCE, EQUATION, MEDIA_LINE].some((start) => start.test(line)) || !!definitionIn(line);
 }
 
+/** Pages reads a dotted date as words, other Markdown readers as a list item in a list item: they get "2027\. 1. 2.". */
+function keptDate(line: string): string {
+  const row = ROW.exec(line);
+  return row && dated(row) ? line.replace(OPENING_NUMBER, "$1\\.") : line;
+}
+
 /** Escape the marker in "1. FC Köln", or a literal backslash already before it. Inline Markdown handles stars and backticks. */
 function paragraph(line: string, direction: "read" | "write"): string {
   const words = line.replace(/^(\s*\d*)\\(?=[.)#>+_!$|:-])/, "$1");
@@ -602,17 +608,19 @@ export function toText(blocks: Loose[], copied = false): string {
     .map((b, i) => {
       const indent = indents[i]!;
       let text = inlineText(b.kind, b.text);
+      // A plain copy goes into chats and terminals, which would show the backslash.
+      const date = copied ? (line: string) => line : keptDate;
       if (b.kind === "quote" || b.kind === "callout") {
         text = toOutside(text);
         if (b.kind === "quote" && noteAt(text)?.kind === "callout") text = "\\" + text;
-        text = text.split("\n").map(protectNumber).join("\n> ");
+        text = text.split("\n").map((line) => date(protectNumber(line))).join("\n> ");
       } else if (LISTS.includes(b.kind)) {
         text = protectNumber(toOutside(text)).replace(
           /\n([^\n]*)/g,
           (_, line: string) => `\n${indent}${b.kind === "number" ? " ".repeat(markers[i]!.length) : "  "}${escapeItemLine(line)}`,
         );
         if (b.kind !== "todo") text = text.replace(/^([^\S\n]*)(\[[\p{Zs}\txX]\])(?=\s|$)/u, "$1\\$2");
-        if (b.kind === "bullet") text = bulletText(text, "write");
+        if (b.kind === "bullet") text = bulletText(text, "write").replace(/^[^\n]*/, date);
         if (b.kind === "number") text = text.replace(OPENING_NUMBER, "$1\\.");
       } else if (b.kind === "h1" || b.kind === "h2" || b.kind === "h3") {
         text = headingText(protectNumber(toOutside(text)), "write").replace(/(^|[ \t])(#+[ \t]*)$/, "$1\\$2");
@@ -620,6 +628,7 @@ export function toText(blocks: Loose[], copied = false): string {
         if (!text.includes("\n")) text = paragraph(toOutside(text), "write");
         else if (copied || hasHtml(text)) text = lineByLine(text).replace(/[^\r\n]+/g, (line) => paragraph(toOutside(line), "write"));
         else text = paragraph(headingText(toOutside(text), "write"), "write");
+        text = text.replace(/[^\r\n]+/g, date);
       }
       // A sandbox is fences that say so (sandboxFences), which this app reads back as one and any other reads as code.
       // A callout is GitHub's note: a quote whose first line says so. Math is its LaTeX between lines of two dollar signs.
