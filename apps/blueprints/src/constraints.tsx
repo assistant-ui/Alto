@@ -6,62 +6,36 @@ import { commitFirst, composing, escapes } from "alto-ui/keys";
 import { MAX_RULE } from "../shared/limits";
 import { inline } from "./markdown";
 import { isOwner, post } from "./page";
-import { blueprintShown, type BlueprintShown } from "./routes";
+import { blueprintShown, type BlueprintShown, type Rule } from "./routes";
 import { TooLong } from "./too-long";
-import { currentShown, dropUnsaved, patch, refresh, saving, sendRule, setShown, unsaved } from "./state";
+import { discard, patch, refresh, saving, sending, sent, setShown, typed, unsaved } from "./state";
 
-/** A constraint made, changed or removed by you, at once; then the blueprint read again. */
-async function saveRule(id: string, r: { id?: number; text?: string; remove?: boolean; was?: string }) {
-  const cur = currentShown();
-  if (cur?.name !== "blueprint" || cur.page.id !== id || cur.front || !cur.rule) return;
-  const sent = cur.rule;
-  const here = saving(cur.page);
-  /** A rule you began since, having cancelled this one: it stays. */
-  const begun = (s: BlueprintShown) => (s.rule === sent ? undefined : s.rule);
-  patch({ busy: true, failed: undefined });
-  const sending = sendRule(id, sent, r.remove);
-  try {
-    await post("/constraints", { blueprint: id, ...(r.id !== undefined && { id: r.id, was: r.was }), ...(r.remove ? { remove: true } : { text: r.text, attempt: sending.key }) });
-  } catch (e) {
-    const failed = errorText(e);
-    if (!here()) return sending.failed(failed);
-    // Changed meanwhile: read again, the words typed kept, now against the rule as it is (said in the failure), or as a new one once it is gone.
-    try {
-      const fresh = await blueprintShown(id);
-      const s = here();
-      if (!s) return sending.failed(failed);
-      if (s.rule !== sent) {
-        sending.done();
-        return setShown({ ...fresh, rule: begun(s) });
-      }
-      const now = sent.id === undefined ? undefined : fresh.page.constraints.find((c) => c.id === sent.id);
-      const gone = sent.id !== undefined && !now;
-      if (gone && r.remove) sending.done();
-      else sending.back();
-      setShown({ ...fresh, rule: gone && r.remove ? undefined : { ...sending.again, id: now?.id, was: now?.text }, failed: gone ? "This constraint was removed. Add it to keep yours as a new one." : failed });
-    } catch {
-      const s = here();
-      if (!s) return sending.failed(failed);
-      const back = s.rule === sent;
-      if (back) sending.back();
-      else sending.done();
-      patch({ busy: false, failed, ...(back && { rule: sending.again }) });
+/** The field's constraint made, changed or removed, at once; then the blueprint read again. */
+async function saveRule(s: BlueprintShown, remove?: boolean) {
+  const { id } = s.page;
+  const rule: Rule = { ...s.rule!, remove, sent: Date.now(), failed: undefined };
+  const here = saving(s.page);
+  sending(rule);
+  patch({ busy: true, failed: undefined, rule });
+  const failed = await post("/constraints", { blueprint: id, ...(rule.id === undefined ? { attempt: rule.key } : { id: rule.id, was: rule.was }), ...(remove ? { remove } : { text: rule.text.trim() }) }).then(() => undefined, errorText);
+  sent(id, rule, failed);
+  // Changed meanwhile: read again, the words typed kept, now against the rule as it is, or as a new one once it is gone.
+  const fresh = here() && (await blueprintShown(id).catch(() => undefined));
+  const now = here();
+  if (!now) return;
+  // The field is this one's still, or you cancelled it and maybe began another.
+  let field = now.rule;
+  if (field?.key === rule.key) {
+    field = failed === undefined ? undefined : { ...rule, failed };
+    if (field && fresh && rule.id !== undefined) {
+      const c = fresh.page.constraints.find((one) => one.id === rule.id);
+      if (c) field.was = c.text;
+      else field = remove ? undefined : { key: crypto.randomUUID(), text: rule.text, sent: rule.sent, failed: "This constraint was removed. Add it to keep yours as a new one." };
     }
-    return;
+    patch({ rule: field });
   }
-  sending.done();
-  // Saved: the form closes even when reading it back fails (a read after shows it), so it is never sent twice.
-  try {
-    const fresh = await blueprintShown(id);
-    const s = here();
-    if (s) setShown({ ...fresh, rule: begun(s) });
-  } catch {
-    const s = here();
-    if (s) {
-      patch({ busy: false, rule: begun(s) });
-      refresh();
-    }
-  }
+  setShown({ ...(fresh ?? now), busy: false, rule: field });
+  if (!fresh) refresh();
 }
 
 function RuleForm({ s }: { s: BlueprintShown }) {
@@ -73,7 +47,7 @@ function RuleForm({ s }: { s: BlueprintShown }) {
       className="flex flex-col gap-2"
       onSubmit={(e) => {
         e.preventDefault();
-        if (ready) void saveRule(s.page.id, { id: rule.id, text: rule.text.trim(), was: rule.was });
+        if (ready) void saveRule(s);
       }}
     >
       <Textarea
@@ -84,7 +58,7 @@ function RuleForm({ s }: { s: BlueprintShown }) {
         className="max-h-[40dvh]"
         value={rule.text}
         readOnly={s.busy}
-        onChange={(e) => patch({ rule: { ...rule, text: e.target.value.replace(/\n/g, " ") } })}
+        onChange={(e) => patch({ rule: typed(rule, e.target.value.replace(/\n/g, " ")) })}
         onKeyDown={(e) => {
           if (composing(e)) return;
           if (escapes(e)) patch({ rule: undefined, failed: undefined });
@@ -95,13 +69,13 @@ function RuleForm({ s }: { s: BlueprintShown }) {
         }}
       />
       <TooLong text={rule.text} most={MAX_RULE} />
-      {s.failed && <ErrorLine className="text-sm">{s.failed}</ErrorLine>}
+      {(s.failed ?? rule.failed) && <ErrorLine className="text-sm">{s.failed ?? rule.failed}</ErrorLine>}
       <div className="flex flex-wrap gap-2">
         <Button type="submit" disabled={!ready} className="max-sm:flex-1">
           {s.busy ? "Saving" : rule.id === undefined ? "Add" : "Save"}
         </Button>
         {rule.id !== undefined && (
-          <Button type="button" variant="destructive" disabled={s.busy} className="max-sm:flex-1" onClick={async () => (await confirm({ title: "Remove this constraint?", text: "Agents stop following it, and it can't be brought back.", action: "Remove" })) && void saveRule(s.page.id, { id: rule.id, remove: true, was: rule.was })}>
+          <Button type="button" variant="destructive" disabled={s.busy} className="max-sm:flex-1" onClick={async () => (await confirm({ title: "Remove this constraint?", text: "Agents stop following it, and it can't be brought back.", action: "Remove" })) && void saveRule(s, true)}>
             Remove
           </Button>
         )}
@@ -130,7 +104,7 @@ export function Constraints({ s }: { s: BlueprintShown }) {
             <li key={c.id} className="flex items-start justify-between gap-3 border-l-2 border-brand/60 pl-3">
               <span className="text-message">{inline(c.text)}</span>
               {!rule && owner && (
-                <Button variant="ghost" size="sm" className="-my-0.5 text-muted-foreground" onClick={() => patch({ rule: { id: c.id, text: c.text, was: c.text }, failed: undefined })}>
+                <Button variant="ghost" size="sm" className="-my-0.5 text-muted-foreground" onClick={() => patch({ rule: { key: crypto.randomUUID(), id: c.id, text: c.text, was: c.text }, failed: undefined })}>
                   Change
                 </Button>
               )}
@@ -142,27 +116,19 @@ export function Constraints({ s }: { s: BlueprintShown }) {
             <RuleForm s={s} />
           </li>
         )}
-        {unsaved(page).map(({ key, rule: lost, remove, failed }) => (
-          <li key={key} className="border-l-2 border-destructive/60 pl-3">
+        {unsaved(s).map((lost) => (
+          <li key={lost.key} className="border-l-2 border-destructive/60 pl-3">
             <span className="text-message">{inline(lost.text)}</span>
             <ErrorLine className="text-sm">
-              {failed === undefined ? `No answer came, so it isn't known whether this constraint was ${remove ? "removed" : "saved"}.` : `This constraint wasn't ${remove ? "removed" : "saved"}. ${failed}`}
+              {lost.failed === undefined ? `No answer came, so it isn't known whether this constraint was ${lost.remove ? "removed" : "saved"}.` : `This constraint wasn't ${lost.remove ? "removed" : "saved"}. ${lost.failed}`}
             </ErrorLine>
             <div className="-ml-2.5 flex">
               {!rule && (
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  className="text-muted-foreground"
-                  onClick={() => {
-                    patch({ rule: lost, failed: undefined });
-                    dropUnsaved(page.id, key);
-                  }}
-                >
+                <Button variant="ghost" size="sm" className="text-muted-foreground" onClick={() => patch({ rule: lost, failed: undefined })}>
                   Try again
                 </Button>
               )}
-              <Button variant="ghost" size="sm" className="text-muted-foreground" onClick={() => dropUnsaved(page.id, key)}>
+              <Button variant="ghost" size="sm" className="text-muted-foreground" onClick={() => discard(page.id, lost)}>
                 Discard
               </Button>
             </div>
@@ -170,7 +136,7 @@ export function Constraints({ s }: { s: BlueprintShown }) {
         ))}
       </ul>
       {!rule && owner && (
-        <Button variant="ghost" size="sm" className="mt-1 -ml-2.5 text-muted-foreground" onClick={() => patch({ rule: { text: "" }, failed: undefined })}>
+        <Button variant="ghost" size="sm" className="mt-1 -ml-2.5 text-muted-foreground" onClick={() => patch({ rule: { key: crypto.randomUUID(), text: "" }, failed: undefined })}>
           Add a constraint
         </Button>
       )}

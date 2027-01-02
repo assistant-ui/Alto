@@ -446,7 +446,7 @@ export function BlueprintScreen({ s }: { s: BlueprintShown }) {
       </Link>
     </Button>
   );
-  const ruled = data.constraints.length > 0 || !!s.rule || unsaved(data).length > 0;
+  const ruled = data.constraints.length > 0 || !!s.rule || unsaved(s).length > 0;
   return (
     <Screen header={<Header title={title} back="/" extra={historyLink} />} foot={<ReviewBar s={s} lines={lines} nextHunk={nextHunk} />}>
       {front ? (
@@ -483,7 +483,7 @@ export function BlueprintScreen({ s }: { s: BlueprintShown }) {
             {!ruled && data.blueprint?.kind === "spec" && !data.removed && isOwner() && (
               <>
                 {" · "}
-                <button type="button" className="underline underline-offset-2" disabled={s.busy} onClick={() => patch({ rule: { text: "" }, failed: undefined })}>
+                <button type="button" className="underline underline-offset-2" disabled={s.busy} onClick={() => patch({ rule: { key: crypto.randomUUID(), text: "" }, failed: undefined })}>
                   Add a constraint
                 </button>
               </>

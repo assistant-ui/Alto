@@ -60,9 +60,11 @@ export function routeOf(loc: Location): Route {
 
 /** The review bar's open field: a comment, or a rejection's reason. */
 export type Asking = { kind: "comment" | "reject"; text: string };
-/** A constraint being written: a new one, or a change of `id`'s. `was`: the rule as it read when opened, so a newer one isn't overwritten. */
-/** `tried`: its last try to be added that got no good answer, by the id it was sent with: the same words go with that id again. */
-export type Rule = { id?: number; text: string; was?: string; tried?: { key: string; text: string } };
+/**
+ * A constraint you write, change (`id`, `was`) or take away (`remove`), from its first word until it is saved: an entry of its own
+ * (`key`) in what is kept, so no other one and no other window writes over it. `sent`: when it went out; `failed`: why it wasn't saved.
+ */
+export type Rule = { key: string; id?: number; text: string; was?: string; remove?: boolean; sent?: number; failed?: string };
 /**
  * A blueprint, the change in front, what waits for you (everywhere, in order), and what's open on screen: the review
  * bar's field, a constraint you're writing, an action on its way (its button shows it, nothing spins), what that

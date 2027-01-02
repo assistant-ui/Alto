@@ -107,61 +107,43 @@ export function clearAsk(proposal: number, sent: Asking | undefined) {
 }
 
 const ruleKey = (blueprint: string) => `blueprints:rule:${fileId}:${blueprint}`;
-const keepRule = (blueprint: string, rule?: Rule) => own.keep(ruleKey(blueprint), rule?.text.trim() && rule.text !== rule.was ? rule : undefined, rule ? undefined : "now");
+/** Until Jan 2, 2027 one was kept alone, with no key. */
+const listed = (kept: Rule[] | Rule | undefined): Rule[] => (Array.isArray(kept) ? kept : kept ? [{ ...kept, key: `old ${kept.text}`.slice(0, 64) }] : []);
+const rules = (blueprint: string) => listed(own.kept(ruleKey(blueprint)));
+const changeRules = (blueprint: string, to: (list: Rule[], there: Rule[]) => Rule[]) =>
+  own.change<Rule[] | Rule>(ruleKey(blueprint), (was, there) => { const list = to(listed(was), listed(there)); return list.length ? list : undefined; }, "now");
+/** The field's constraint kept as it is now, in place of the one it was. */
+const keepRule = (blueprint: string, was: Rule | undefined, rule: Rule | undefined) =>
+  changeRules(blueprint, (list) => [...list.filter((r) => r.key !== was?.key && r.key !== rule?.key), ...(rule && (rule.sent || (rule.text.trim() && rule.text !== rule.was)) ? [rule] : [])]);
 /** The constraint shown as it was kept: until it's typed in here, it may be another window's. */
 let offered: Rule | undefined;
-/** A constraint sent (`at`) and not known to be saved, or removed (`remove`): `failed` says why not, once that is known. */
-type Unsaved = { key: string; rule: Rule; at: number; remove?: true; failed?: string };
+/** `rule` with what you typed. One that went out, or may be another window's, goes on as a new one. */
+export const typed = (rule: Rule, text: string): Rule => ({ id: rule.id, was: rule.was, text, key: rule.sent || rule === offered ? crypto.randomUUID() : rule.key });
+
+/** Those whose save this page waits for. */
+const onWay = new Set<string>();
 /** How long one may be on its way from another window: after that the window may be gone, and nobody knows what became of it. */
 const ON_WAY_MS = 60_000;
-const unsavedKey = (blueprint: string) => `blueprints:unsaved:${fileId}:${blueprint}`;
-/** Those whose save this page still waits for. */
-const onWay = new Set<string>();
-const changeUnsaved = (blueprint: string, to: (list: Unsaved[]) => Unsaved[]) =>
-  own.change<Unsaved[]>(unsavedKey(blueprint), (was) => { const list = to(was ?? []); return list.length ? list : undefined; }, "now");
+export const sending = (rule: Rule) => void onWay.add(rule.key);
+/** What became of one that went out: saved, or why not (`failed`). One cancelled meanwhile stays away. */
+export function sent(blueprint: string, { key }: Rule, failed?: string) {
+  onWay.delete(key);
+  changeRules(blueprint, (list) => list.flatMap((r) => (r.key !== key ? [r] : failed === undefined ? [] : [{ ...r, failed }])));
+  redraw();
+}
 /** What it asked for is there: it was saved, whatever became of the answer. */
-const landed = ({ constraints }: BlueprintShown["page"], { rule, remove }: Unsaved) => {
-  const now = constraints.find((c) => c.id === rule.id);
-  return remove ? !now : rule.id === undefined ? constraints.some((c) => c.text === rule.text.trim()) : now?.text === rule.text.trim();
+const landed = ({ constraints }: BlueprintShown["page"], r: Rule) => {
+  const now = constraints.find((c) => c.id === r.id);
+  return !!r.sent && (r.remove ? !now : r.id === undefined ? constraints.some((c) => c.text === r.text.trim()) : now?.text === r.text.trim());
 };
-/** A blueprint's constraints that weren't saved, or that no answer came about: those it has by now, or that are still on their way, left out. */
-export const unsaved = (page: BlueprintShown["page"]) => (isOwner() && !page.removed ? (own.kept<Unsaved[]>(unsavedKey(page.id)) ?? []).filter((u) => !onWay.has(u.key) && (u.failed !== undefined || Date.now() - u.at > ON_WAY_MS) && !landed(page, u)) : []);
-/** One of them dropped by you, or taken back into the field. */
-export function dropUnsaved(blueprint: string, key: string) {
-  changeUnsaved(blueprint, (list) => list.filter((u) => u.key !== key));
-  if (shown) setShown({ ...shown });
+/** A blueprint's constraints that weren't saved, or that no answer came about, but the one in the field. */
+export const unsaved = ({ page, rule }: BlueprintShown) =>
+  isOwner() && !page.removed ? rules(page.id).filter((r) => r.key !== rule?.key && !onWay.has(r.key) && (r.failed !== undefined || (r.sent && Date.now() - r.sent > ON_WAY_MS)) && !landed(page, r)) : [];
+export function discard(blueprint: string, rule: Rule) {
+  keepRule(blueprint, rule, undefined);
+  redraw();
 }
-/**
- * A constraint on its way isn't offered in the field again, so it can't be added twice: its words are kept beside it (unsaved) until
- * it is known what became of them. Answers the try's id (`key`), and what says so: `done`, saved or cancelled; `back`, not saved and in its field still;
- * `failed`, not saved and its field gone, so the blueprint says it.
- */
-export function sendRule(blueprint: string, sent: Rule, remove?: boolean) {
-  const text = sent.text.trim();
-  const key = sent.tried?.text === text ? sent.tried.key : crypto.randomUUID();
-  const again: Rule = { ...sent, tried: { key, text } };
-  onWay.add(key);
-  changeUnsaved(blueprint, (list) => [...list.filter((u) => u.key !== key), { key, rule: again, at: Date.now(), ...(remove && { remove }) }]);
-  if (own.kept<Rule>(ruleKey(blueprint))?.text === sent.text) keepRule(blueprint);
-  const done = () => {
-    onWay.delete(key);
-    changeUnsaved(blueprint, (list) => list.filter((u) => u.key !== key));
-  };
-  return {
-    key,
-    again,
-    done,
-    back() {
-      if (!own.kept(ruleKey(blueprint))) keepRule(blueprint, again);
-      done();
-    },
-    failed(why: string) {
-      onWay.delete(key);
-      changeUnsaved(blueprint, (list) => list.map((u) => (u.key === key ? { ...u, failed: why } : u)));
-      if (shown?.name === "blueprint" && shown.page.id === blueprint) setShown({ ...shown });
-    },
-  };
-}
+const redraw = () => shown && setShown({ ...shown });
 
 /** A note typed on a hunch and not saved, by its review and `at` (noteOf). Nobody typed one that is `carried`, from the answer before, or `replaced`, saved with this answer until the other one was given: a note saved with this answer since comes first. */
 type Draft = { text: string; carried?: true; replaced?: true };
@@ -187,8 +169,9 @@ export function initKept(id: string) {
     },
     known: (_, now) => {
       if (shown?.name === "blueprint") {
-        const key = shown.front ? askKey(shown.front.proposal.id) : ruleKey(shown.page.id);
-        setShown(!now.has(key) && own.kept(key) !== undefined ? withKept({ ...shown, asking: undefined, rule: undefined }) : { ...shown });
+        changeRules(shown.page.id, (list, there) => [...there.filter((r) => !list.some((l) => l.key === r.key)), ...list]);
+        const key = shown.front && askKey(shown.front.proposal.id);
+        setShown(withKept(key && !now.has(key) && own.kept(key) !== undefined ? { ...shown, asking: undefined } : { ...shown }));
       }
       if (shown?.name === "review") setShown({ ...shown });
     },
@@ -199,10 +182,10 @@ export function initKept(id: string) {
 export function withKept(s: Shown): Shown {
   if (s.name !== "blueprint") return s;
   const { page } = s;
-  if (own.kept<Unsaved[]>(unsavedKey(page.id))?.some((u) => landed(page, u))) changeUnsaved(page.id, (list) => list.filter((u) => onWay.has(u.key) || !landed(page, u)));
+  if (rules(page.id).some((r) => landed(page, r))) changeRules(page.id, (list) => list.filter((r) => onWay.has(r.key) || !landed(page, r)));
   if (s.asking || s.rule) return s;
   if (!s.front) {
-    offered = isOwner() && !s.page.removed ? own.kept<Rule>(ruleKey(s.page.id)) : undefined;
+    offered = isOwner() && !s.page.removed ? rules(page.id).find((r) => !r.sent) : undefined;
     return offered ? { ...s, rule: offered } : s;
   }
   if (s.front.look) return s;
@@ -217,7 +200,7 @@ export function patch(p: Partial<BlueprintShown>) {
   if (shown?.name !== "blueprint") return;
   // What's typed to send back or reject with, or as a constraint, is kept until it's sent or cancelled: Alto may put the tab to sleep.
   if ("asking" in p && shown.front) own.keep(askKey(shown.front.proposal.id), p.asking?.text.trim() ? p.asking : undefined);
-  if ("rule" in p) keepRule(shown.page.id, p.rule);
+  if ("rule" in p) keepRule(shown.page.id, shown.rule, p.rule);
   setShown({ ...shown, ...p });
 }
 
@@ -237,7 +220,7 @@ const holding = (s: Shown) => s.name === "problem" || (s.name === "blueprint" &&
 export function refresh() {
   behind = true;
   // Added or cancelled in the window that wrote it: it isn't offered here any more.
-  if (shown?.name === "blueprint" && shown.rule && shown.rule === offered && !shown.busy && !own.kept(ruleKey(shown.page.id))) return setShown({ ...shown, rule: undefined });
+  if (shown?.name === "blueprint" && shown.rule && shown.rule === offered && !shown.busy && !rules(shown.page.id).some((r) => r.key === offered!.key)) return setShown({ ...shown, rule: undefined });
   void catchUp();
 }
 async function catchUp() {
