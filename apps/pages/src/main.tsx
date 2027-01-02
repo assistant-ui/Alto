@@ -1823,11 +1823,9 @@ function Sheet({ file, state, moved, canEdit, offline, owned, people, away, memb
   const linked = link && !!box;
   const [gripBox, placeGrip] = useAnchor(grip ? () => gripAt(grip) : undefined, () => setGrip(undefined));
   const dateAnchor = () => held.current?.dateAnchor();
-  const [, placeDay] = useAnchor(dating ? () => dateAnchor()?.getBoundingClientRect() : undefined);
   const place = () => {
     placeWords();
     placeGrip();
-    placeDay();
     // Losing a trigger unmounts its popup without an onOpenChange.
     if (gripOpen && !grip) setGripOpen(false);
     if (busy && !marking) setBusy(false);
