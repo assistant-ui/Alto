@@ -38,7 +38,7 @@ import { optimistic, setOptimisticSelf } from "./optimistic";
 import { clock, drawn, now, saw, version } from "./saw";
 import { ChannelList, CommunityMenu } from "./sidebar";
 import { StreamView } from "./stream";
-import { openDrafts, unsent, wordsOf, type Answered } from "./unsent";
+import { dropPost, openDrafts, postOf, unsent, wordsOf, type Answered } from "./unsent";
 import { useMentions } from "./use-mentions";
 import { useSend } from "./use-send";
 import { openById, openFound, type Opened } from "../../shared/open-file";
@@ -48,7 +48,11 @@ export type Send = { [K in keyof Commands]: (...args: Parameters<Commands[K]>) =
 
 function LiveCommunity({ worker }: { worker: LiveWorker }) {
   const [transport] = useState(() => cloudTransport<State, Commands>(worker));
-  const kept = useKeepUnsent<Commands>(worker, ({ method, params }, answer) => (answer ? undefined : (LOST[method] as (...params: unknown[]) => Lost)(...params)));
+  const kept = useKeepUnsent<Commands>(worker, ({ method, params }, answer) => {
+    if (!answer) return (LOST[method] as (...params: unknown[]) => Lost)(...params);
+    if (method === "postNew") dropSent(...(params as Parameters<Commands["postNew"]>));
+    return undefined;
+  });
   const { state, commands, invoke, connection, documents, outbox, setContext } = useStatewire<State | undefined, Commands>({ transport, optimistic, ...kept.keeps });
   // Somebody is at this page, and reads what it shows; not where it is only shown inside another (a card in Library).
   useEffect(() => void (shownInside() || setContext("default", { here: true })), [setContext]);
@@ -101,6 +105,11 @@ const LOST: { [K in keyof Commands]: (...params: Parameters<Commands[K]>) => Los
   delete: wordless, react: wordless, pin: wordless, channelMove: wordless, channelDelete: wordless, categoryMove: wordless, categoryDelete: wordless,
   importPart: wordless, importDone: wordless, agentAdd: wordless, agentEdit: wordless, agentRemove: wordless, setAdmin: wordless, kick: wordless, unkick: wordless,
 };
+
+/** A post from a page before this one is in the file: New post still has its words, and would show them again once the post is deleted. */
+function dropSent(...[id, forum, title, tags, text]: Parameters<Commands["postNew"]>) {
+  if (postOf(forum)?.id === id) dropPost(forum, { id, title, tags, text });
+}
 
 /** The channel a page opens on: the last one this browser showed (a view setting), else the welcome channel. */
 const LAST_KEY = "community:last-channel";
