@@ -3,6 +3,7 @@
 import { useImperativeHandle, useLayoutEffect, useRef, type HTMLAttributes, type ReactNode, type Ref } from "react";
 import { cx } from "./cx";
 import { AppName } from "./app-name";
+import { nameOf, partsIn, selectionIn, textBefore, wordsIn } from "../input/field-words";
 import "./tag-field.css";
 
 /** A thing that is named in a text. `at`: where its tags start there. None: it is from before they were kept, and is where the text names it. */
@@ -55,22 +56,6 @@ export function editOf(was: string, now: string): Edit {
   return { from, to: was.length - same, by: now.length - same - from };
 }
 
-const nameOf = (node: Node) => (node instanceof HTMLElement ? node.dataset.tag : undefined);
-/**
- * What is in `node`, in turn: each text, tag and break, with the text it is. Lines that come as if they were typed (from a
- * phone's keyboard, dictation or an extension) a browser puts in a `div` each: there is a break before one and after it.
- */
-function partsIn(node: Node, parts: [ChildNode, string][] = []): [ChildNode, string][] {
-  for (const n of node.childNodes) {
-    if ((n.nodeName === "DIV" || n.previousSibling?.nodeName === "DIV") && parts.length && !parts.at(-1)![1].endsWith("\n")) parts.push([n, "\n"]);
-    const text = n.nodeName === "BR" ? "\n" : (nameOf(n) ?? n.nodeValue);
-    if (text === null) partsIn(n, parts);
-    else if (text) parts.push([n, text]);
-  }
-  return parts;
-}
-const textIn = (node: Node) => partsIn(node).map(([, text]) => text).join("");
-
 /**
  * `value`: its text; `tags`: what is a tag in it, each where it says (`at`). It is as tall as its text, up to what CSS allows. `label`
  * is for a screen reader, `placeholder` what stands in it while it is empty. `onChange` and `onSelect` get the field (and
@@ -81,15 +66,6 @@ export function TagField({ box, label, placeholder, value, tags, onChange, onSel
   const drawn = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const el = field.current!;
-    const caret = (end: "end" | "start") => {
-      const at = getSelection();
-      if (!at?.rangeCount || !el.contains(at.anchorNode)) return el.value.length;
-      const range = at.getRangeAt(0);
-      const before = document.createRange();
-      before.setStart(el, 0);
-      before.setEnd(range[`${end}Container`], range[`${end}Offset`]);
-      return textIn(before.cloneContents()).length;
-    };
     /** Where a place in the text is in the field: after a tag, for one within it. */
     const place = (to: number): [Node, number] => {
       let left = to;
@@ -101,21 +77,15 @@ export function TagField({ box, label, placeholder, value, tags, onChange, onSel
       return [el, el.childNodes.length];
     };
     Object.defineProperties(el, {
-      // A line that is empty at the end is drawn by one more break, which isn't text.
-      value: { configurable: true, get: () => textIn(el).replace(/\n$/, "") },
-      selectionStart: { configurable: true, get: () => caret("start") },
-      selectionEnd: { configurable: true, get: () => caret("end") },
+      value: { configurable: true, get: () => wordsIn(el) },
+      selectionStart: { configurable: true, get: () => selectionIn(el)?.[0] ?? el.value.length },
+      selectionEnd: { configurable: true, get: () => selectionIn(el)?.[1] ?? el.value.length },
       placed: {
         configurable: true,
         value: <T extends Placed>(tags: T[]) =>
           tags.map((t) => ({
             ...t,
-            at: [...el.querySelectorAll<HTMLElement>("[data-tag]")].filter((n) => nameOf(n) === t.name).map((n) => {
-              const before = document.createRange();
-              before.setStart(el, 0);
-              before.setEndBefore(n);
-              return textIn(before.cloneContents()).length;
-            }),
+            at: [...el.querySelectorAll<HTMLElement>("[data-tag]")].filter((n) => nameOf(n) === t.name).map((n) => textBefore(el, n.parentNode!, [...n.parentNode!.childNodes].indexOf(n))),
           })),
       },
       setSelectionRange: { configurable: true, value: (from: number, to: number) => getSelection()!.setBaseAndExtent(...place(from), ...place(to)) },

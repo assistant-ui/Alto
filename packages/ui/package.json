@@ -115,6 +115,7 @@
     "./own-kept": "./src/storage/own-kept.ts",
     "./window-texts": "./src/storage/window-texts.ts",
     "./own-undo": "./src/input/own-undo.ts",
+    "./field-words": "./src/input/field-words.ts",
     "./shared-draft": "./src/storage/shared-draft.ts",
     "./removed-words": "./src/storage/removed-words.ts",
     "./shared-kept": "./src/storage/shared-kept.ts",

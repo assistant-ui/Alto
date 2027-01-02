@@ -1,5 +1,6 @@
 import { ArrowUp02Icon, Mic01Icon } from "@hugeicons/core-free-icons";
 import { memo, useRef, useState, type ReactNode } from "react";
+import { wordsIn } from "../input/field-words";
 import { commitFirst, composing } from "../input/keys";
 import { IconButton } from "./icon-button";
 import "./prompt-box.css";
@@ -11,7 +12,7 @@ const Start = memo(({ children }: { children: ReactNode }) => children, () => tr
 export function PromptBox({ label = "Say what you want done", children, add, onSend, onSpeak }: { label?: string; children?: ReactNode; add?: ReactNode; onSend: (text: string) => void; onSpeak?: () => void }) {
   const field = useRef<HTMLDivElement>(null);
   const [empty, setEmpty] = useState(!children);
-  const read = () => field.current!.innerText.trim();
+  const read = () => wordsIn(field.current!).trim();
   const send = () => {
     const text = read();
     if (text) onSend(text);

@@ -2,6 +2,7 @@
 // a picture. Each is one element on the board's world, placed and turned by its own box; the world's
 // transform pans and zooms them all. Colors are the board's inks, so each has its dark sheet.
 import { Skeleton, SkeletonReveal } from "alto-ui/kit";
+import { selectionIn, wordsIn } from "alto-ui/field-words";
 import { escapes } from "alto-ui/keys";
 import { Base, lay, type Kept, type Save } from "alto-ui/lay";
 import { onPageAway } from "alto-ui/on-page-away";
@@ -37,38 +38,6 @@ export const resumeAt = new Map<string, number>();
 /** How long a pause in typing is, before what was typed is given to the board. */
 const PAUSE_MS = 600;
 
-/** An element's text nodes and line breaks, in order, each with where it starts in the text. */
-function leaves(el: Node): { node: Node; at: number; size: number }[] {
-  const out: { node: Node; at: number; size: number }[] = [];
-  let at = 0;
-  const walk = (node: Node) => {
-    const size = node.nodeType === Node.TEXT_NODE ? (node as Text).length : node.nodeName === "BR" ? 1 : 0;
-    if (size || node.nodeType === Node.TEXT_NODE) {
-      out.push({ node, at, size });
-      at += size;
-    } else node.childNodes.forEach(walk);
-  };
-  walk(el);
-  return out;
-}
-/** Where the selection begins and ends in an element's text. Undefined: it isn't in it. */
-function selectionIn(el: HTMLElement): [number, number] | undefined {
-  const s = getSelection();
-  if (!s?.rangeCount || !el.contains(s.anchorNode) || !el.contains(s.focusNode)) return undefined;
-  const all = leaves(el);
-  const place = (node: Node, offset: number) => {
-    const own = all.find((leaf) => leaf.node === node);
-    if (own) return own.at + offset;
-    const next = node.childNodes[offset];
-    const after = next && all.find((leaf) => next === leaf.node || next.contains(leaf.node));
-    return after ? after.at : all.reduce((end, leaf) => (node.contains(leaf.node) ? leaf.at + leaf.size : end), 0);
-  };
-  const r = s.getRangeAt(0);
-  return [place(r.startContainer, r.startOffset), place(r.endContainer, r.endOffset)];
-}
-function wordsIn(el: HTMLElement) {
-  return el.innerText.replace(/\n$/, "");
-}
 /** Puts words into an element that is being written in, and the selection where it is to be in them. */
 function setWords(el: HTMLElement, text: string, [start, end]: [number, number]) {
   // A line break that ends them has no line of its own to show without another.
