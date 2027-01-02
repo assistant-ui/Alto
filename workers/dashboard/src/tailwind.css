@@ -421,7 +421,8 @@ body {
 /* On paper, an app's tab whose page is higher than its frame (--page-height, sandbox.ts) is that frame alone, that high. Any other prints as on the screen. */
 @media print {
   /* contents, not a block without a margin: <main>'s margin moves over 0.3s, and what is printed next would be beside the paper. */
-  :has(:is(.app-pane.active:not(.side) .app-frame[style*="--page-height"])) {
+  /* .sign-out-cover comes first (sign-out.ts cover): under it nothing of a page prints, however strong the rule here is. */
+  :where(html:not(:has(.sign-out-cover)), html:not(:has(.sign-out-cover)) *):has(:is(.app-pane.active:not(.side) .app-frame[style*="--page-height"])) {
     display: contents !important;
     height: auto !important;
     overflow: visible !important;

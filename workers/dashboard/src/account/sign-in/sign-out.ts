@@ -88,7 +88,8 @@ const ALONE = ":is(dialog, [popover]):not(.sign-out-cover) { display: none !impo
  * Says `text` over all of Alto, from the moment it signs out until the page goes, or while somebody else is signed in (keep-open.ts), until
  * `off`: what was theirs is out of sight, and nothing under it can be typed in or pressed. A dialog of the browser's own, not
  * React's, so that no part of Alto that fails takes it along. Styled here, inline: an app by itself starts without Alto's
- * stylesheet, and a cover has to cover. No dialog or notice shows over it, and nothing under it is in a print or a PDF.
+ * stylesheet, and a cover has to cover. No dialog or notice shows over it, and nothing under it is in a print or a PDF:
+ * the shell's rule for paper (tailwind.css) is stronger than the one here, and holds only without `.sign-out-cover`.
  */
 export function cover(text: string): { words: HTMLElement; off: () => void } {
   const it = document.createElement("dialog");
