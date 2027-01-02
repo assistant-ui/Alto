@@ -55,8 +55,9 @@ interface OpenUpload {
   at: number;
 }
 
-/** A full store (LIMITS.bundlesPerApp) prunes down to this many bundles, so it doesn't prune on every new build. */
-const BUNDLES_AFTER_PRUNE = 150;
+/** Prune from 50 builds down to 40. When more must stay, ask the files again after ten more builds. */
+const BUNDLES_AFTER_PRUNE = 40;
+const PRUNE_INTERVAL = 10;
 
 /** The newest builds a store never prunes: pages a few builds behind still find theirs. */
 const BUNDLES_KEPT_NEWEST = 10;
@@ -294,7 +295,7 @@ export class AppBuilds {
     if (existing) return existing;
     const { bundleHash: hash, build } = result.record;
     this.#notRemoved(hash, build, list);
-    if (this.#full()) await this.#makeRoom(did);
+    if (this.#pruneDue()) await this.#prune(did);
     // Another put of the same build may write it too: either copy is this build, signed for this DID.
     if (!this.get(result.record.bundleHash) && !this.#full()) await this.#publish(did, result.record.bundleHash, bundle);
     // The same bundle sent several times at once (LiveWorkers reading one feed): another put may have stored it, or
@@ -500,8 +501,28 @@ export class AppBuilds {
     }
   }
 
+  #bundleCount(): number {
+    return this.ctx.storage.sql.exec(`SELECT count(*) AS n FROM bundles`).one().n as number;
+  }
+
   #full(): boolean {
-    return (this.ctx.storage.sql.exec(`SELECT count(*) AS n FROM bundles`).one().n as number) >= LIMITS.bundlesPerApp;
+    return this.#bundleCount() >= LIMITS.bundlesPerApp;
+  }
+
+  #pruneDue(): boolean {
+    const at = this.ctx.storage.kv.get<number>("prune-at") ?? BUNDLES_AFTER_PRUNE + PRUNE_INTERVAL;
+    return this.#bundleCount() >= Math.min(at, LIMITS.bundlesPerApp);
+  }
+
+  // Concurrent uploads share one scan. At the hard limit every attempt checks for newly available room.
+  #pruning?: Promise<void>;
+  #prune(did: string): Promise<void> {
+    return (this.#pruning ??= this.#makeRoom(did)
+      .catch((e) => log("bundle-prune-error", { app: did, message: e instanceof Error ? e.message : String(e) }))
+      .finally(() => {
+        this.#pruning = undefined;
+        this.ctx.storage.kv.put("prune-at", Math.max(BUNDLES_AFTER_PRUNE, this.#bundleCount()) + PRUNE_INTERVAL);
+      }));
   }
 
   /**
@@ -593,7 +614,7 @@ export class AppBuilds {
       const here = this.latest();
       return !!theirs && !this.#isRemoved(theirs.record.bundleHash) && none() && !(here && releaseLess(releaseOf(theirs.record), releaseOf(here)));
     };
-    if (wanted() && this.#full()) await this.#makeRoom(did);
+    if (wanted() && this.#pruneDue()) await this.#prune(did);
     // Read again: another join or a publish may have come meanwhile.
     if (kv.get(`joined:${did}`)) return;
     if (theirs && wanted()) {
@@ -656,6 +677,7 @@ export class AppBuilds {
     // The builds go, their server floor stays (serverCode): rows stored before it was kept, too.
     for (const r of records) this.#raiseServerFloor(r);
     this.ctx.storage.kv.delete("store-feed");
+    this.ctx.storage.kv.delete("prune-at");
     this.#feedChanged(did);
     await this.#endUploads(() => true);
     for (const { did: of, bundleHash: hash } of records) {
@@ -682,17 +704,18 @@ export class AppBuilds {
       this.#dropBuild(hash);
     }
     this.ctx.storage.kv.delete("store-feed");
+    this.ctx.storage.kv.delete("prune-at");
     return { files: this.fileCount() };
   }
 
   /**
-   * The store is full: deletes the lowest builds no LiveWorker of the app
+   * Deletes the lowest builds no LiveWorker of the app
    * runs or waits to approve (each one, in Trash too, is asked), the App
    * Store's feed doesn't list and that aren't Mint's production (Mint is
    * asked), down to BUNDLES_AFTER_PRUNE, so
    * an app that ships often keeps taking new builds. The newest
    * BUNDLES_KEPT_NEWEST always stay. Nothing is deleted when a LiveWorker
-   * or Mint didn't answer, or when another put made the room meanwhile.
+   * or Mint didn't answer.
    */
   async #makeRoom(did: string): Promise<void> {
     const sql = this.ctx.storage.sql;
@@ -700,27 +723,22 @@ export class AppBuilds {
     const kept = await storageDid(this.ctx.exports, did);
     const inUse = new Set<string>();
     const rooms = sql.exec(`SELECT class, name FROM rooms`).toArray();
-    try {
-      for (let i = 0; i < rooms.length; i += 8) {
-        const hashes = await Promise.all(
-          rooms.slice(i, i + 8).map((r): Promise<string[]> => {
-            const target: InstanceTarget = { kind: "actor", className: r.class as string, name: r.name as string, path: "/" };
-            return appRunner(this.ctx.exports, kept, target).platformBundlesInUse();
-          }),
-        );
-        for (const h of hashes.flat()) inUse.add(h);
-      }
-      // The App Store's feed lists these.
-      for (const u of this.published()) inUse.add(u.hash);
-      // Mint's production feed links this one (a Mint app is frontend-only: no LiveWorker runs it).
-      for (const h of await mintBundlesInUse(this.ctx.exports, did)) inUse.add(h);
-      // The last feed at Alto examples' old address links this one.
-      if (kept === FROM_MINT.did) inUse.add(FROM_MINT.last.hash);
-    } catch (e) {
-      log("bundle-prune-error", { app: did, message: e instanceof Error ? e.message : String(e) });
-      return;
+    for (let i = 0; i < rooms.length; i += 8) {
+      const hashes = await Promise.all(
+        rooms.slice(i, i + 8).map((r): Promise<string[]> => {
+          const target: InstanceTarget = { kind: "actor", className: r.class as string, name: r.name as string, path: "/" };
+          return appRunner(this.ctx.exports, kept, target).platformBundlesInUse();
+        }),
+      );
+      for (const h of hashes.flat()) inUse.add(h);
     }
-    if (!this.#full()) return;
+    // The App Store's feed lists these.
+    for (const u of this.published()) inUse.add(u.hash);
+    // Mint's production feed links this one (a Mint app is frontend-only: no LiveWorker runs it).
+    for (const h of await mintBundlesInUse(this.ctx.exports, did)) inUse.add(h);
+    // The last feed at Alto examples' old address links this one.
+    if (kept === FROM_MINT.did) inUse.add(FROM_MINT.last.hash);
+    if (!this.#pruneDue()) return;
     const bundles = sql
       .exec(`SELECT hash, record FROM bundles`)
       .toArray()
