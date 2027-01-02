@@ -415,7 +415,7 @@ const centsAndDash = String.raw`(?:[.,]\d{1,2})?${rangeSeparator}`;
 const longerStart = String.raw`(?:\d{2}${centsAndDash}(?!\d{2})|\d{3}${centsAndDash}(?!\d{3})|\d{4,}${centsAndDash})`;
 const range = String.raw`${numberStart}(?:${groups}(?:[.,]\d+)?${rangeSeparator}(?:${groups}|\.?\d+)|${longerStart}${groups})`;
 const priceEnd = String.raw`(?:[.,]\d+)?${numberSuffix}${currencySuffix}`;
-const priceAfterComma = new RegExp(String.raw`^,\d+${priceEnd}`, "u");
+const priceAfterComma = new RegExp(String.raw`^,(?:${groups}|\d+)${priceEnd}`, "u");
 // In “€100 200€” the last group has its own currency. In “€1 200 € 3 400” the next symbol starts a price.
 const prefixed = String.raw`${currencyPrefix}(?:${range}|${grouped}(?!${priceEnd}(?!${space}\d))|${firstDigits})${numberEnd}`;
 // A sign doesn't follow a word, nor a hyphen a Japanese, Chinese or Korean letter, which it can join to a number (“コロナ-19”). A plus is none either after another plus or a bracket (“C++11”), or where it adds (notAdding).
