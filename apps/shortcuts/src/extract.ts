@@ -233,7 +233,6 @@ const month =
 /** The ">" quotes a list in "> 1. Bread" and compares values in "> 1.5 kg", ">= -5" and "> €5". */
 const comparison = String.raw`(?!\s*\d+[.)]\s)=?\s*${priceSign}?(?:${currencySymbol}\s*${priceSign}?)?\.?${digit}`;
 const quoteMarker = String.raw`>(?!${comparison})\s*`;
-const quote = String.raw`^\s*(?:${quoteMarker})*`;
 const checkbox = String.raw`(?:\[[\sxX]\](?:\s+|$)|[☐☑☒]${selector}?\s*)`;
 const day = String.raw`(?:0?[1-9]|[12]\d|3[01])`;
 const monthNumber = String.raw`(?:0?[1-9]|1[0-2])`;
@@ -247,13 +246,16 @@ const taskDate = new RegExp(
   String.raw`(?<!\S)(?!${monthNumber}${dottedMonth}${taskDateEnd})${dottedDate}\.?\s*(?=${taskDateEnd})`,
   "iu",
 );
+const nestedMarkers = `(?:(?!${dottedDate})${listMarker})*`;
+const quote = String.raw`^\s*(?:${nestedMarkers}${quoteMarker})*`;
+const bullet = String.raw`(?:[-*+–](?:\s+|$)|${unicodeBullet}\s*|\d+\)\s+)?`;
 /** Dates like "3. Oktober" and "2026. 10. 3." don't count toward a numbered list. */
-const numbered = new RegExp(String.raw`${quote}(?!${dottedDate})\d+\.\s+(?!\s|${month})`, "iu");
-const taskMarkers = new RegExp(String.raw`^\s*(?:${quoteMarker}|(?!${dottedDate})${listMarker})+`, "iu");
-const marked = new RegExp(
-  String.raw`${quote}(?:[-*+–](?:\s+|$)|${unicodeBullet}\s*|\d+\)\s+)?`,
-  "u",
+const numbered = new RegExp(
+  String.raw`${quote}(?!${dottedDate})\d+\.\s+(?!\s|${month})(?:(?:${quoteMarker})+${bullet})?`,
+  "iu",
 );
+const taskMarkers = new RegExp(`${quote}${nestedMarkers}`, "iu");
+const marked = new RegExp(`${quote}${bullet}`, "iu");
 const box = new RegExp(String.raw`^\s*${checkbox}`, "u");
 
 export function withoutMarkers(items: string[]) {
