@@ -131,7 +131,7 @@ export function ShortcutDialogs({
         onOpenChange={(open) => !open && setRemoving(undefined)}
         title={"Delete “" + removing?.name + "”?"}
         action="Delete"
-        onAction={() => removing && send({ kind: "remove", before: removing })}
+        onAction={() => void (removing && send({ kind: "remove", before: removing }))}
       >
         This removes the shortcut and its saved note for everyone on the file.
       </Confirm>
