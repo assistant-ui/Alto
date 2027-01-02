@@ -14,25 +14,25 @@ import { Words } from "alto-ui/app-info";
 import { Checkbox, cx, Icon, IconButton, Item, Line, ScrollFade, Menu, SkeletonReveal, Sub, Tip } from "alto-ui/kit";
 import { useMinute } from "alto-ui/use-minute";
 import { useLayoutEffect, useRef, useState } from "react";
-import { backTo, items, placeName, unlisted, type Entry } from "./files";
+import { backTo, items, placeName, unlisted } from "./files";
 import { PAGE_SIZES, useBrowse, type ColumnId } from "./browse-context";
 import { Glyph, Name, SharedMark, lineOf, APART, MoreButton } from "./entry-parts";
 import { type Column, orderOf, useColumns } from "./table-columns";
 import { offers, ChoiceItems } from "./view-menus";
 import { useDoings, MenuItems } from "./entry-menu";
-import { useOption, leadOf } from "./use-option";
+import { optionOf, useGiven, type Given } from "./use-option";
 import { Grouped } from "./grouped";
 
 /** A checkbox leaves the focus where it is, but not on a row: a menu that closes gives it back there, which would select that row alone. */
 const letGo = () => void (document.activeElement?.matches(".row") && (document.activeElement as HTMLElement).blur());
 
-function Row({ entry, lead, columns, line }: { entry: Entry; lead: boolean; columns: Column[]; line?: boolean }) {
+function Row({ columns, line, ...given }: Given & { columns: Column[]; line?: boolean }) {
   useMinute();
   const b = useBrowse();
   const option = useRef<HTMLDivElement>(null);
-  const on = b.markedIds.has(entry.id);
+  const { entry, lead, on, where } = given;
   return (
-    <div className="row" data-namesake={b.namesakes?.has(entry.id) || undefined} ref={option} {...useOption(entry, lead)}>
+    <div className="row" data-namesake={where !== undefined || undefined} ref={option} {...optionOf(given)}>
       <span className="row-start">
         <span {...APART}>
         {/* The row says itself whether it is selected, and is the tab stop. */}
@@ -58,7 +58,7 @@ function Row({ entry, lead, columns, line }: { entry: Entry; lead: boolean; colu
         </span>
       ))}
       <span className="row-end">
-        <MoreButton entry={entry} lead={lead} option={option} />
+        <MoreButton {...given} option={option} />
       </span>
     </div>
   );
@@ -143,7 +143,7 @@ export function Rows() {
     watch.observe(self.firstElementChild!);
     return () => (self.removeEventListener("scroll", measure), watch.disconnect());
   }, []);
-  const lead = leadOf(entries, b.selected);
+  const given = useGiven(entries);
   const chosen = entries.filter((e) => b.markedIds.has(e.id)).length;
   // Another page starts at its top. The first one drawn may be scrolled still, after a reload.
   const was = useRef(at);
@@ -188,7 +188,7 @@ export function Rows() {
           </span>
         </div>
         <div className="rows-body" role="listbox" aria-multiselectable aria-label={b.query ? "Found" : placeName(b.index, b.place)}>
-          <Grouped entries={entries}>{(entry) => <Row key={entry.id} entry={entry} lead={entry.id === lead} columns={shown} line={line} />}</Grouped>
+          <Grouped entries={entries}>{(entry) => <Row key={entry.id} {...given(entry)} columns={shown} line={line} />}</Grouped>
         </div>
       </ScrollFade>
     </div>

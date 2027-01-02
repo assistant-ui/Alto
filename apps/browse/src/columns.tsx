@@ -1,17 +1,17 @@
 import { Icon, ScrollFade } from "alto-ui/kit";
-import { useEffect, useRef } from "react";
+import { memo, useEffect, useRef } from "react";
 import { pathTo } from "alto-ui/files";
 import { folderInOrder } from "./facets";
-import { hostLabel, placeName, type Entry } from "./files";
+import { hostLabel, placeName } from "./files";
 import { useBrowse } from "./browse-context";
 import { Glyph, Name, SharedMark } from "./entry-parts";
-import { useOption, leadOf } from "./use-option";
+import { optionOf, useGiven, type Given } from "./use-option";
 import { Grouped } from "./grouped";
 
-function ColumnRow({ entry, lead, column, open }: { entry: Entry; lead: boolean; column?: string; open?: boolean }) {
-  const where = useBrowse().namesakes?.get(entry.id);
+const ColumnRow = memo(function ColumnRow({ column, open, ...given }: Given & { column?: string; open?: boolean }) {
+  const { entry, where } = given;
   return (
-    <div className="column-row" data-open={open || undefined} {...useOption(entry, lead, { column })}>
+    <div className="column-row" data-open={open || undefined} {...optionOf(given, { column })}>
       <Glyph entry={entry} size={20} />
       <span>
         <Name entry={entry} />
@@ -21,7 +21,7 @@ function ColumnRow({ entry, lead, column, open }: { entry: Entry; lead: boolean;
       {"folder" in entry && <Icon name="chevron-right" size={14} />}
     </div>
   );
-}
+});
 
 /**
  * Columns: the host's top, then each folder on the way down to this one, then what the selected thing holds: a folder's
@@ -36,7 +36,7 @@ export function Columns() {
   const next = picked && "folder" in picked ? picked.folder : undefined;
   const all = next ? [...levels, next.id] : levels;
   const host = place?.host ?? next?.host ?? "";
-  const lead = leadOf(b.entries, b.selected);
+  const given = useGiven(b.entries);
   // Its right end is where the person is: it comes into view as they go deeper.
   const node = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -56,7 +56,7 @@ export function Columns() {
       <ScrollFade x>
         {!place && (
           <div className="column" role="listbox" aria-multiselectable aria-label={b.query ? "Found" : placeName(index, b.place)}>
-            <Grouped entries={b.entries}>{(entry) => <ColumnRow key={entry.id} entry={entry} lead={entry.id === lead} open={entry.id === picked?.id && !!next} />}</Grouped>
+            <Grouped entries={b.entries}>{(entry) => <ColumnRow key={entry.id} {...given(entry)} open={entry.id === picked?.id && !!next} />}</Grouped>
           </div>
         )}
         {all.map((folder, i) => {
@@ -64,7 +64,7 @@ export function Columns() {
           const id = `column:${folder}`;
           return (
             <div key={i} className="column" data-folder={folder} role="listbox" aria-multiselectable aria-label={folder ? (index.folders.find((d) => d.host === host && d.id === folder)?.name ?? "") : hostLabel(index, host)} data-over={b.over === id || undefined} {...b.dropOn(id, host, folder)}>
-              <Grouped entries={list}>{(entry) => <ColumnRow key={entry.id} entry={entry} lead={entry.id === lead} column={folder} open={entry.kind === "folder" && entry.folder.id === all[i + 1]} />}</Grouped>
+              <Grouped entries={list}>{(entry) => <ColumnRow key={entry.id} {...given(entry)} column={folder} open={entry.kind === "folder" && entry.folder.id === all[i + 1]} />}</Grouped>
               {!list.length && <p className="column-none">Empty</p>}
             </div>
           );

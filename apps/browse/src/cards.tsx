@@ -1,4 +1,3 @@
-import { type FileIndex } from "@alto-os/sdk";
 import { ago } from "alto-ui/ago";
 import { Icon, ScrollFade, Skeleton, SkeletonReveal } from "alto-ui/kit";
 import { memo, useEffect, useRef, useState, type ReactNode } from "react";
@@ -7,9 +6,9 @@ import { daysLeft, isDraft, pathTo } from "alto-ui/files";
 import { useMinute } from "alto-ui/use-minute";
 import { byShape, byTab, tabsIn, tabsOf, type Shape } from "./facets";
 import { hasTrash, pinsIn, hostLabel, placeName, type Entry, picturedAt } from "./files";
-import { placeIcon, useBrowse } from "./browse-context";
-import { Glyph, Name, SharedMark, openedOf, APART, MoreButton, PinToggle } from "./entry-parts";
-import { useOption, leadOf } from "./use-option";
+import { placeIcon, useBrowse, type Browse } from "./browse-context";
+import { Glyph, Name, SharedMark, openedOf, factsOf, APART, MoreButton, PinToggle } from "./entry-parts";
+import { optionOf, useGiven, type Given } from "./use-option";
 import { Tile } from "./tiles";
 import { ListItem } from "./list";
 import { LiveFile } from "./live-file";
@@ -158,14 +157,13 @@ function OnCard({ address, on, setOn, onRoom }: { address: string; on: boolean; 
 }
 
 /** A file's sheet: its page's place pulses until the file is on it, as it is now. Its app's icon stands where there is none to see. */
-const Sheet = memo(function Sheet({ entry, index }: { entry: Extract<Entry, { kind: "file" | "trashed" }>; index: FileIndex }) {
-  const address = entry.kind === "file" ? picturedAt(index, entry.file) : undefined;
+const Sheet = memo(function Sheet({ entry, address, says }: { entry: Entry } & Pick<OfFile, "address" | "says">) {
   const [on, setOn] = useState(false);
   const [room, setRoom] = useState(true);
   // One taken off its card says no more, and is on its way again.
   const state = usePictureState(on ? address : undefined);
   // An older Alto doesn't say how its pictures are doing: the icon is under them.
-  const icon = !address || !(index as { picturesSay?: true }).picturesSay || state === "none" || !room;
+  const icon = !address || !says || state === "none" || !room;
   return (
     // Clear once the file is there, which is behind it.
     <span className="big-sheet" data-shown={(!icon && state === "shown") || undefined}>
@@ -177,17 +175,38 @@ const Sheet = memo(function Sheet({ entry, index }: { entry: Extract<Entry, { ki
   );
 });
 
-/** Where a file is, in a picture and its folders, that it is shared, and when it was last opened: under its name. */
-const CardLine = memo(function CardLine({ entry, index, gathered, where }: { entry: Extract<Entry, { kind: "file" }>; index: FileIndex; gathered: boolean; where?: string }) {
+/** What a file's card says of it that comes from the page. */
+interface OfFile {
+  address?: string;
+  /** Alto says how the picture at `address` is doing. */
+  says?: true;
+  pinned?: boolean;
+  host?: string;
+  where?: string;
+}
+function ofFile({ index, gathered, namesakes }: Browse, entry: Entry): OfFile {
+  if (entry.kind !== "file") return {};
+  const { file, id } = entry;
+  return {
+    address: picturedAt(index!, file),
+    says: (index as { picturesSay?: true }).picturesSay,
+    pinned: pinsIn(index!)?.includes(id),
+    host: hostLabel(index!, file.host),
+    where: namesakes?.get(id) ?? (gathered && !isDraft(file) ? pathTo(index!, file.host, file.folder ?? "").map((d) => d.name).join(" › ") : ""),
+  };
+}
+
+/** Where a file is, in a picture and its folders, that it is shared, and when it was last opened: under its name. What is in Trash says how long for. */
+const CardLine = memo(function CardLine({ entry, host, where }: { entry: Entry } & Pick<OfFile, "host" | "where">) {
   useMinute();
+  if (entry.kind !== "file") return <span className="big-line">{entry.kind === "trashed" ? `${daysLeft(entry.file.purgeAt)} left` : `Draft · ${openedOf(entry)}`}</span>;
   const { file } = entry;
   const draft = isDraft(file);
-  const folders = gathered && !draft ? pathTo(index, file.host, file.folder ?? "").map((d) => d.name).join(" › ") : "";
-  const words = [draft && "Draft", where ?? folders, file.at !== undefined && ago(file.at)].filter(Boolean).join(" · ");
+  const words = [draft && "Draft", where, file.at !== undefined && ago(file.at)].filter(Boolean).join(" · ");
   return (
     <span className="big-line">
       {!draft && (
-        <span role="img" aria-label={hostLabel(index, file.host)} title={hostLabel(index, file.host)}>
+        <span role="img" aria-label={host} title={host}>
           <Icon name={placeIcon({ at: "folder", host: file.host, folder: "" })} size={14} />
         </span>
       )}
@@ -198,35 +217,38 @@ const CardLine = memo(function CardLine({ entry, index, gathered, where }: { ent
 });
 
 /** As a start page's: the file fills its card, as it is now, over its name and where it is, with Pin and More on it under the pointer. In Trash, where none runs, it is its app's icon alone, and so is an app being made: Alto draws only its own. */
-function Card({ entry, lead }: { entry: Entry; lead: boolean }) {
-  useMinute();
-  const b = useBrowse();
+const Card = memo(function Card({ address, says, pinned, host, ...given }: Given & OfFile) {
   const option = useRef<HTMLDivElement>(null);
+  const { entry, lead, where, now } = given;
   return (
-    <div ref={option} className="tile big" {...useOption(entry, lead)}>
+    <div ref={option} className="tile big" {...optionOf(given)}>
       <span className="big-ground">
-        {"file" in entry ? <Sheet entry={entry} index={b.index!} /> : <Glyph entry={entry} size={40} />}
+        {"file" in entry ? <Sheet entry={entry} address={address} says={says} /> : <Glyph entry={entry} size={40} />}
         <span className="big-tools">
-          {entry.kind === "file" && pinsIn(b.index!) && (
+          {pinned !== undefined && (
             <span {...APART}>
-              <PinToggle entry={entry} disc tabIndex={lead ? 0 : -1} />
+              <PinToggle entry={entry} on={pinned} pin={(...to) => now.current.b.pin(...to)} disc tabIndex={lead ? 0 : -1} />
             </span>
           )}
-          <MoreButton entry={entry} lead={lead} option={option} />
+          <MoreButton {...given} option={option} />
         </span>
       </span>
       <span className="big-name">
         <Name entry={entry} />
       </span>
-      {entry.kind === "file" ? <CardLine entry={entry} index={b.index!} gathered={b.gathered} where={b.namesakes?.get(entry.id)} /> : <span className="big-line">{entry.kind === "trashed" ? `${daysLeft(entry.file.purgeAt)} left` : `Draft · ${openedOf(entry)}`}</span>}
+      <CardLine entry={entry} host={host} where={where} />
     </div>
   );
-}
+});
 
 /** Around what the Default view draws other than as cards. */
 export const Around = ({ as, children }: { as: Shape; children: ReactNode }) => (as === "cards" ? children : <div className={`cards-${as}`}>{children}</div>);
 
-const SHAPES = { icons: Tile, list: ListItem, cards: Card };
+const SHAPES: { [As in Shape]: (given: Given, b: Browse) => ReactNode } = {
+  icons: (given) => <Tile key={given.entry.id} {...given} />,
+  list: (given, b) => <ListItem key={given.entry.id} {...given} {...factsOf(b, given.entry)} />,
+  cards: (given, b) => <Card key={given.entry.id} {...given} {...ofFile(b, given.entry)} />,
+};
 
 /** The Default view: files on large cards, apps in a list, folders as icons, each kind of thing under its name while all of them show. */
 export function Cards() {
@@ -234,23 +256,16 @@ export function Cards() {
   const tabs = byTab(b.entries);
   // What Search found has no names over it.
   const groups = b.query ? byShape(b.entries).map((part) => ({ ...part, label: "" })) : tabs.length < 2 ? tabs.map((tab) => ({ ...tab, label: "" })) : tabs;
-  const lead = leadOf(groups.flatMap((g) => g.entries), b.selected);
+  const given = useGiven(groups.flatMap((g) => g.entries));
   return (
     <ScrollFade className="pane-scroll">
       <div className="tiles cards" role="listbox" aria-multiselectable aria-label={b.query ? "Found" : placeName(b.index, b.place)}>
-        {groups.map(({ label, as, entries }) => {
-          const One = SHAPES[as];
-          return (
-            <div key={label || as} className="group" role={label ? "group" : undefined} aria-label={label || undefined}>
-              {label && <p aria-hidden>{label}</p>}
-              <Around as={as}>
-                {entries.map((entry) => (
-                  <One key={entry.id} entry={entry} lead={entry.id === lead} />
-                ))}
-              </Around>
-            </div>
-          );
-        })}
+        {groups.map(({ label, as, entries }) => (
+          <div key={label || as} className="group" role={label ? "group" : undefined} aria-label={label || undefined}>
+            {label && <p aria-hidden>{label}</p>}
+            <Around as={as}>{entries.map((entry) => SHAPES[as](given(entry), b))}</Around>
+          </div>
+        ))}
       </div>
     </ScrollFade>
   );

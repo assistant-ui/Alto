@@ -83,7 +83,7 @@ function InfoOf() {
             <h3>{entry ? <Name entry={entry} /> : b.query ? "Search" : placeName(index, b.place)}</h3>
             <p className={cx(on && "info-on")}>{by ? sentence(by) : shown ? (shown.kind === "location" ? sizeOf(index, shown) : typeOf(shown)) : b.short === "waiting" ? <Skeleton width={44} /> : b.short ? "Not all listed" : b.query ? `${b.total} found` : items(b.total)}{on && <> · <span>{on}</span></>}</p>
           </div>
-          {shown && canPin(index, shown) && <PinToggle key={shown.id} entry={shown} />}
+          {shown && canPin(index, shown) && <PinToggle key={shown.id} entry={shown} on={pinsIn(index)!.includes(shown.id)} pin={b.pin} />}
         </header>
       )}
       <ScrollFade className="info-about">

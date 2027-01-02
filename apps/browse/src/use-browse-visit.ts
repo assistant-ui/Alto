@@ -2,9 +2,10 @@
 import { type FileIndex, type TrashedFile } from "@alto-os/sdk";
 import { keep, kept } from "alto-ui/kept";
 import { ownKept, type Follow, type Own } from "alto-ui/own-kept";
+import { sameItems } from "alto-ui/shared-kept";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import { byTab, choicesIn, facetsOf, filters, inOrder, NO_FILTER, ofKind, passes, sortsOf, type Filter, type Order } from "./facets";
-import { allAnswered, entriesIn, entryOf, entrySearch, folderId, gathers, isComing, namesakes, nearest, samePlace, seenAt, settled, trashSearch, type FileEntry, type Place } from "./files";
+import { allAnswered, entriesIn, entryOf, entrySearch, folderId, gathers, isComing, namesakes, nearest, samePlace, seenAt, settled, trashSearch, type Entry, type FileEntry, type Place } from "./files";
 import { PAGE_SIZES, VIEWS, type Had, type PageSize, type TableColumns, type View } from "./browse-context";
 import { COLUMNS } from "./table-columns";
 import { kindOnly } from "./view-menus";
@@ -66,7 +67,9 @@ export function useBrowseVisit({
   // A host or folder that went away: the nearest place still there.
   const place = useMemo(() => (index ? nearest(index, here) : here), [index, here]);
   const chosen: Order = place.at === "trash" ? orderFrom(trashSort) : lately ? { by: "date", back: false } : orderFrom(sort);
-  const held = useMemo(() => (index ? entriesIn(index, trash, place) : []), [index, trash, place]);
+  /** As they were last: a thing listed again as it was stays the same one, so only what changed is drawn again. */
+  const listed = useRef<Entry[]>([]);
+  const held = useMemo(() => (listed.current = index ? sameItems(entriesIn(index, trash, place), listed.current) : []), [index, trash, place]);
   const sorts = sortsOf(index, place, query.trim(), held);
   // By name where a folder has no such order.
   const order = sortsOf(index, place, "", held).some((s) => s.value === chosen.by) ? chosen : { by: "name" as const, back: false };

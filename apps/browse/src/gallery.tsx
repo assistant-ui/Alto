@@ -1,21 +1,22 @@
 import { ScrollFade } from "alto-ui/kit";
 import { useMinute } from "alto-ui/use-minute";
-import { useEffect, useLayoutEffect, useRef } from "react";
-import { backTo, placeName, type Entry } from "./files";
+import { memo, useEffect, useLayoutEffect, useRef } from "react";
+import { backTo, placeName } from "./files";
 import { useBrowse } from "./browse-context";
 import { Glyph, Name, SharedMark, lineOf, MainButton } from "./entry-parts";
-import { useOption, leadOf } from "./use-option";
+import { optionOf, leadOf, useGiven, type Given } from "./use-option";
 
-function Thumb({ entry, lead, shown }: { entry: Entry; lead: boolean; shown: boolean }) {
+const Thumb = memo(function Thumb(given: Given) {
+  const { entry, lead } = given;
   return (
-    <div className="thumb" data-open={shown || undefined} {...useOption(entry, lead, { tapPicks: true })}>
+    <div className="thumb" data-open={lead || undefined} {...optionOf(given, { tapPicks: true })}>
       <Glyph entry={entry} size={40} />
       <span>
         <Name entry={entry} />
       </span>
     </div>
   );
-}
+});
 
 /** Scrolls a gallery's strip to what is shown. */
 const center = (strip: HTMLElement, behavior: ScrollBehavior) => strip.querySelector("[data-open]")!.scrollIntoView({ inline: "center", block: "nearest", behavior });
@@ -27,6 +28,7 @@ export function Gallery() {
   const lead = leadOf(b.entries, b.selected);
   const at = b.entries.findIndex((e) => e.id === lead);
   const shown = b.entries[at]!;
+  const given = useGiven(b.entries);
   // The strip keeps what is shown in its middle: it glides there from thing to thing and as the order changes, and starts there in another place.
   const strip = useRef<HTMLDivElement>(null);
   const where = b.query ? `?${b.query}` : JSON.stringify(b.place);
@@ -59,7 +61,7 @@ export function Gallery() {
         <ScrollFade x>
           <div className="thumbs" role="listbox" aria-orientation="horizontal" aria-label={b.query ? "Found" : placeName(b.index, b.place)}>
             {b.entries.map((entry) => (
-              <Thumb key={entry.id} entry={entry} lead={entry.id === lead} shown={entry.id === lead} />
+              <Thumb key={entry.id} {...given(entry)} />
             ))}
           </div>
         </ScrollFade>

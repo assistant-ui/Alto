@@ -1,44 +1,75 @@
 import { useNarrow } from "alto-ui/kit";
 import { chooses } from "alto-ui/marquee";
 import { usePanels } from "alto-ui/kit/panels";
-import { useEffect, useRef, type MouseEvent } from "react";
-import { opensInTrash, entryOf, type Entry } from "./files";
-import { touch, useBrowse } from "./browse-context";
+import { useEffect, useInsertionEffect, useRef, type DragEvent, type MouseEvent, type RefObject } from "react";
+import { opensInTrash, entryOf, items, type Entry } from "./files";
+import { touch, useBrowse, type Browse } from "./browse-context";
 
 // --- One thing in a view
 
 /** The things a tap is opening: another tap on one meanwhile is the same one's. */
 const opening = new Set<string>();
 
+/** What a view gives each of its things: what of the page shows on it, so of thousands only those a change shows on are drawn again. */
+export interface Given {
+  entry: Entry;
+  /** The one in the tab order. */
+  lead: boolean;
+  on: boolean;
+  /** Something is being dragged over it. */
+  over: boolean;
+  drags: boolean;
+  /** Where it is, when another has its name (namesakes). */
+  where: string | undefined;
+  /** What its menu is for: it, or all that is selected with it. */
+  of: string;
+  /** The page as it is when something is done with the thing. That it changed draws none again. */
+  now: RefObject<{ b: Browse; panels: ReturnType<typeof usePanels>; narrow: boolean }>;
+}
+
+/** What each of `entries` is given (Given). */
+export function useGiven(entries: Entry[]): (entry: Entry) => Given {
+  const b = useBrowse();
+  const panels = usePanels();
+  const narrow = useNarrow();
+  const now = useRef({ b, panels, narrow });
+  // With the page it was drawn for, and before a layout effect gives a thing the focus.
+  useInsertionEffect(() => void (now.current = { b, panels, narrow }));
+  const lead = leadOf(entries, b.selected);
+  return (entry) => {
+    const on = b.markedIds.has(entry.id);
+    return { entry, lead: entry.id === lead, on, over: b.over === entry.id, drags: !!b.dragOf(entry).draggable, where: b.namesakes?.get(entry.id), of: on && b.several.length ? items(b.several.length) : entry.name, now };
+  };
+}
+
 /**
  * What makes an element one of the pane's things. `column`: in the columns, the folder its column lists: a press on a
  * row of another column goes to that column's folder, with the row selected. `tapPicks`: a tap selects on a touch screen
  * too, where the view has another way to open.
  */
-export function useOption(entry: Entry, lead: boolean, { column, tapPicks }: { column?: string; tapPicks?: boolean } = {}) {
-  const b = useBrowse();
-  const panels = usePanels();
-  const narrow = useNarrow();
-  const on = b.markedIds.has(entry.id);
+export function optionOf({ entry, lead, on, over, drags, now }: Given, { column, tapPicks }: { column?: string; tapPicks?: boolean } = {}) {
   /** Whether a press opens it at once: a tap, on a touch screen. */
   const taps = touch && !tapPicks && (entry.kind !== "trashed" || opensInTrash(entry));
   /** Whether a press takes it in among the selected, or lets it go: with Shift or ⌘, and not in the gallery, which shows one. */
-  const turns = (e: MouseEvent) => chooses(e) && b.view !== "gallery" && b.entries.includes(entry);
+  const turns = (e: MouseEvent) => chooses(e) && now.current.b.view !== "gallery" && now.current.b.entries.includes(entry);
   const pick = () => {
+    const { b } = now.current;
     if (b.selected === entry.id) return;
     if (column === undefined || entry.kind === "app" || entry.kind === "draft" || (b.place.at === "folder" && column === b.place.folder)) b.select(entry.id);
     else b.go({ at: "folder", host: "folder" in entry ? entry.folder.host : entry.file.host, folder: column }, entry.id);
   };
+  const drop = "folder" in entry && (() => now.current.b.dropOn(entry.id, entry.folder.host, entry.folder.id));
   return {
     role: "option",
     "data-id": entry.id,
     "data-taps": taps || undefined,
     tabIndex: lead ? 0 : -1,
     "aria-selected": on,
-    "data-over": b.over === entry.id || undefined,
+    "data-over": over || undefined,
     // Focus selects one alone, so such a press gives it none.
     onMouseDown: (e: MouseEvent) => void (turns(e) && e.preventDefault()),
     onClick: (e: MouseEvent<HTMLElement>) => {
+      const { b, panels, narrow } = now.current;
       if (turns(e)) return b.mark(on ? b.marked.filter((id) => id !== entry.id) : [...b.marked, entry.id]);
       if (taps) {
         if (opening.has(entry.id)) return;
@@ -51,8 +82,12 @@ export function useOption(entry: Entry, lead: boolean, { column, tapPicks }: { c
       if (!("folder" in entry) && !panels.isOpen("right") && !(narrow && b.view === "gallery")) panels.toggle("right");
     },
     onFocus: (e: { target: EventTarget; currentTarget: EventTarget }) => void (e.target === e.currentTarget && !on && pick()),
-    ...b.dragOf(entry),
-    ...("folder" in entry ? b.dropOn(entry.id, entry.folder.host, entry.folder.id) : {}),
+    ...(drags && { draggable: true, onDragStart: (e: DragEvent<HTMLElement>) => now.current.b.dragOf(entry).onDragStart!(e) }),
+    ...(drop && {
+      onDragOver: (e: DragEvent<HTMLElement>) => drop().onDragOver!(e),
+      onDragLeave: (e: DragEvent<HTMLElement>) => drop().onDragLeave!(e),
+      onDrop: (e: DragEvent<HTMLElement>) => drop().onDrop!(e),
+    }),
   } as const;
 }
 

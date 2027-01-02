@@ -8,13 +8,14 @@ import { startsOn, toolCount, toolName, toolsKnown, eventsKnown, canSay, saidOf,
 import { eventIcon, toolIcon } from "alto-ui/app-info/tool-icons";
 import { AvatarGroup, cx, Icon, IconButton, LikeButton, Menu, Skeleton, SkeletonReveal, Tip, type Face } from "alto-ui/kit";
 import { drivePicture, folderPicture } from "alto-ui/folder";
-import { useMemo, useRef, type HTMLAttributes, type MouseEvent, type ReactNode, type RefObject } from "react";
+import { useDeferredValue, useMemo, useRef, type HTMLAttributes, type MouseEvent, type ReactNode, type RefObject } from "react";
 import { nameParts, shownExtension } from "alto-ui/file-kinds";
 import { daysLeft, fileKind, formatSize, isDraft } from "alto-ui/files";
 import { authorIn, ROLES } from "./facets";
-import { appAwaited, appUnlisted, changedAt, opensInTrash, countIn, pinsIn, filesOf, hasLink, isCounted, items, peopleIn, holderOf, whereIs, type Entry } from "./files";
+import { appAwaited, appUnlisted, changedAt, opensInTrash, countIn, filesOf, hasLink, isCounted, items, peopleIn, holderOf, whereIs, type Entry } from "./files";
 import { placeIcon, type Browse, useBrowse } from "./browse-context";
 import { MenuItems } from "./entry-menu";
+import { type Given } from "./use-option";
 
 // --- What a thing looks like and says
 
@@ -206,8 +207,13 @@ const whereOf = (b: Listed, entry: Entry) => {
 /** What a thing is, or where it is in a place that gathers them. */
 export const whatOf = (b: Listed, entry: Entry) => (b.gathered && entry.kind === "app" ? "Applications" : entry.kind === "draft" && entry.draft.added ? "In your apps" : (whereOf(b, entry) ?? kindOf(entry)));
 
-/** The same in one line, where there are no columns: in the list, a table with little room, and the gallery. */
-export const lineOf = (b: Listed, entry: Entry): string => [whatOf(b, entry), sizeOf(b.index!, entry), openedOf(entry), entry.kind === "trashed" && `${daysLeft(entry.file.purgeAt)} left`].filter(Boolean).join(" · ");
+/** What a thing's line has from the page. The rest is the thing's own, and how long ago that was. */
+export const factsOf = (b: Listed, entry: Entry) => ({ what: whatOf(b, entry), size: sizeOf(b.index!, entry) });
+
+export const lineFrom = ({ what, size }: ReturnType<typeof factsOf>, entry: Entry): string => [what, size, openedOf(entry), entry.kind === "trashed" && `${daysLeft(entry.file.purgeAt)} left`].filter(Boolean).join(" · ");
+
+/** What it is in one line, where there are no columns: in the list, a table with little room, and the gallery. */
+export const lineOf = (b: Listed, entry: Entry): string => lineFrom(factsOf(b, entry), entry);
 
 /** For a control in a row, or over the rows: what happens in it or in its menu bubbles through here, and is no press on the row or beside it. */
 export const APART: HTMLAttributes<HTMLElement> = {
@@ -217,13 +223,9 @@ export const APART: HTMLAttributes<HTMLElement> = {
 };
 
 /** What a right press on it has, at the end of its row, for who doesn't know of that press. */
-export function MoreButton({ entry, lead, option }: { entry: Entry; lead: boolean; option: RefObject<HTMLElement | null> }) {
-  const b = useBrowse();
-  const now = useRef(b);
-  now.current = b;
-  // On one of several, it is for them all.
-  const name = b.several.includes(entry) ? items(b.several.length) : entry.name;
-  // Most of what a thing takes to draw is its buttons: every one of them again at each selection is slow with many files.
+export function MoreButton({ entry, lead, of, now, option }: Given & { option: RefObject<HTMLElement | null> }) {
+  // Most of what a thing takes to draw is its buttons: with many selected at once, that shows first, and what each button is for now comes after.
+  const name = useDeferredValue(of);
   return useMemo(
     () => (
       <span {...APART}>
@@ -231,9 +233,9 @@ export function MoreButton({ entry, lead, option }: { entry: Entry; lead: boolea
           label={name}
           align="end"
           width={220}
-          // A row that has the focus is selected (useOption): one let go of here, by Deselect, doesn't get it back.
+          // A row that has the focus is selected (optionOf): one let go of here, by Deselect, doesn't get it back.
           refocus={() => (option.current?.getAttribute("aria-selected") === "true" ? option.current : null)}
-          onOpenChange={(open) => void (open && !now.current.markedIds.has(entry.id) && now.current.select(entry.id))}
+          onOpenChange={(open) => void (open && !now.current.b.markedIds.has(entry.id) && now.current.b.select(entry.id))}
           // The one in the tab order is the selected thing's, or the first one's: as the things' own.
           trigger={<IconButton icon={MoreHorizontalIcon} label={`More for ${name}`} tabIndex={lead ? 0 : -1} />}
         >
@@ -255,16 +257,14 @@ export function MainButton({ entry, className }: { entry: Entry; className: stri
   );
 }
 
-/** Whether it is in the Pinned of Alto's sidebar, and a press away from it. */
-export function PinToggle({ entry, disc, tabIndex }: { entry: Entry; disc?: boolean; tabIndex?: number }) {
-  const b = useBrowse();
-  const now = useRef(b);
-  now.current = b;
-  const on = pinsIn(b.index!)!.includes(entry.id);
+/** Whether it is in the Pinned of Alto's sidebar (`on`), and a press away from it. */
+export function PinToggle({ entry, on, pin, disc, tabIndex }: { entry: Entry; on: boolean; pin: Browse["pin"]; disc?: boolean; tabIndex?: number }) {
+  const now = useRef(pin);
+  now.current = pin;
   return useMemo(
     () => (
       <Tip label={on ? "Unpin" : "Pin"} side="top">
-        <LikeButton icon={PinIcon} disc={disc} tabIndex={tabIndex} liked={on} label={`${on ? "Unpin" : "Pin"} ${entry.name}`} onChange={(next) => now.current.pin(entry, next)} />
+        <LikeButton icon={PinIcon} disc={disc} tabIndex={tabIndex} liked={on} label={`${on ? "Unpin" : "Pin"} ${entry.name}`} onChange={(next) => now.current(entry, next)} />
       </Tip>
     ),
     [entry, on, disc, tabIndex],

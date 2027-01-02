@@ -1,14 +1,14 @@
 import { ScrollFade } from "alto-ui/kit";
 import { useMinute } from "alto-ui/use-minute";
 import { memo, useRef } from "react";
-import { placeName, type Entry } from "./files";
-import { useBrowse, type Browse } from "./browse-context";
-import { Glyph, Name, SharedMark, lineOf, MoreButton } from "./entry-parts";
-import { useOption, leadOf } from "./use-option";
+import { placeName } from "./files";
+import { useBrowse } from "./browse-context";
+import { Glyph, Name, SharedMark, factsOf, lineFrom, MoreButton } from "./entry-parts";
+import { optionOf, useGiven, type Given } from "./use-option";
 import { Grouped } from "./grouped";
 
-/** What is in a row: apart from the row, which each selection draws again, with thousands of others. */
-const InRow = memo(function InRow({ entry, lead, index, gathered }: { entry: Entry; lead: boolean } & Pick<Browse, "index" | "gathered">) {
+/** What is in a row: apart from the row, which is drawn again as it is selected, with thousands of others at once. */
+const InRow = memo(function InRow({ entry, lead, what, size }: Pick<Given, "entry" | "lead"> & ReturnType<typeof factsOf>) {
   useMinute();
   return (
     <>
@@ -20,31 +20,30 @@ const InRow = memo(function InRow({ entry, lead, index, gathered }: { entry: Ent
           </span>
           <SharedMark entry={entry} lead={lead} />
         </span>
-        <span className="item-line">{(entry.kind === "app" && entry.app.description) || lineOf({ index, gathered }, entry)}</span>
+        <span className="item-line">{(entry.kind === "app" && entry.app.description) || lineFrom({ what, size }, entry)}</span>
       </span>
     </>
   );
 });
 
-export function ListItem({ entry, lead }: { entry: Entry; lead: boolean }) {
-  const b = useBrowse();
+export const ListItem = memo(function ListItem({ what, size, ...given }: Given & ReturnType<typeof factsOf>) {
   const option = useRef<HTMLDivElement>(null);
   return (
-    <div className="item" data-namesake={b.namesakes?.has(entry.id) || undefined} ref={option} {...useOption(entry, lead)}>
-      <InRow entry={entry} lead={lead} index={b.index} gathered={b.gathered} />
-      <MoreButton entry={entry} lead={lead} option={option} />
+    <div className="item" data-namesake={given.where !== undefined || undefined} ref={option} {...optionOf(given)}>
+      <InRow entry={given.entry} lead={given.lead} what={what} size={size} />
+      <MoreButton {...given} option={option} />
     </div>
   );
-}
+});
 
 /** A list, in two columns where there is room: each thing's picture, its name and a line about it. */
 export function List() {
   const b = useBrowse();
-  const lead = leadOf(b.entries, b.selected);
+  const given = useGiven(b.entries);
   return (
     <ScrollFade className="pane-scroll">
       <div className="list" role="listbox" aria-multiselectable aria-label={b.query ? "Found" : placeName(b.index, b.place)}>
-        <Grouped entries={b.entries}>{(entry) => <ListItem key={entry.id} entry={entry} lead={entry.id === lead} />}</Grouped>
+        <Grouped entries={b.entries}>{(entry) => <ListItem key={entry.id} {...given(entry)} {...factsOf(b, entry)} />}</Grouped>
       </div>
     </ScrollFade>
   );
