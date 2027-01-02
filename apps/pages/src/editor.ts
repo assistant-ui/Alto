@@ -889,7 +889,7 @@ export class Editor {
   /** The block each row is, by the row's key, and each block's row. */
   #ids = new Map<NodeKey, string>();
   #keys = new Map<string, NodeKey>();
-  /** The number of each block that keeps one (Block.start). Lexical gives a list one for reasons of its own: "5. " typed starts at 1 here. */
+  /** The number of each block that keeps one (Block.start). Lexical gives a list one for reasons of its own: "4. " typed right under a 3 goes on in that list, and keeps none here. */
   #starts = new Map<string, number>();
   /**
    * The file's block each of the editor's was drawn from, while this person hasn't changed it. Lexical may write a
@@ -1311,6 +1311,8 @@ export class Editor {
       el.classList.add("blk");
       el.classList.toggle("is-chosen", chosen.has(b.id));
       el.classList.toggle("is-flagged", flagged.has(b.id));
+      if (flagged.has(b.id)) el.setAttribute("aria-description", "Changed by the assistant");
+      else el.removeAttribute("aria-description");
       const data = { id: b.id, kind: b.kind, color: b.color, ink: b.ink, indent: b.indent || undefined, checked: b.checked ? "" : undefined, empty: b.kind !== "divider" && !b.text ? "" : undefined, n: rows[i]?.n };
       for (const [name, value] of Object.entries(data)) {
         if (value === undefined) delete el.dataset[name];

@@ -146,9 +146,11 @@ block's words are inline Markdown (`shared/doc.ts` says how).
   after code or a paragraph (`2. Start it.`). The list's first row holds it as
   `start`, and has none where that is 1. It stays with that row through edits;
   where another row of the list is before it, it doesn't show, and the row
-  counts on. A list typed in Pages starts at 1, also when it is begun with
-  `5. `. Markdown copies and downloads put a blank line before a list that
-  starts at another number than 1 under a row, so other readers keep them apart.
+  counts on. A list typed in Pages starts at 1. A typed number begins a row of
+  one only if it is 1, or the next number of the numbered list right above:
+  `2026. ` stays as typed. Markdown copies and downloads put a blank line
+  before a list that starts at another number than 1 under a row, so other
+  readers keep them apart.
   On Markdown import or multiline plain-text paste, a numbered list marker
   takes one to nine digits before `.` or `)`, counting leading zeros.
   A line like `1234567890. Account` stays text, even inside a list item.
