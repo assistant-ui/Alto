@@ -24,6 +24,8 @@ export const joinTyping: Join = ([first], [then]) => {
 };
 
 /**
+ * People read which apps do this in the guide on going offline (04-devices.md), which names every caller: add a new one there.
+ *
  * Not for Images or Sheets: there a late change takes the place of what somebody else wrote meanwhile, in a mark or a cell.
  *
  * `lost`: the words of such a command that aren't in the file, each by the thing they are for: refused, or with `answer`,
