@@ -28,9 +28,11 @@ type FileProps = {
   problem: string;
   /** What this device kept for the file, on its way into it. */
   moved?: Moved;
+  /** What a page before this one made and the file refused. */
+  unsent?: Pick<ReturnType<typeof useHosted>["unsent"], "toasts" | "close">;
 };
 
-function App({ state, worker, connection, edit, problem, moved }: FileProps) {
+function App({ state, worker, connection, edit, problem, moved, unsent }: FileProps) {
   const { shortcuts } = state;
   const editable = useCanWrite(worker);
   const [selected, select] = useState<string>();
@@ -169,7 +171,7 @@ function App({ state, worker, connection, edit, problem, moved }: FileProps) {
         </main>
       )}
       <ShortcutDialogs state={dialogs} editable={editable} send={send} append={append} report={report} />
-      <Toasts connection={connection} canEdit={editable} toasts={moved?.toast ? [...toasts, moved.toast] : toasts} onClose={(id) => (moved?.close(id), setToasts((all) => all.filter((t) => t.id !== id)))} />
+      <Toasts connection={connection} canEdit={editable} toasts={[...(unsent?.toasts ?? []), ...toasts, ...(moved?.toast ? [moved.toast] : [])]} onClose={(id) => (unsent?.close(id), moved?.close(id), setToasts((all) => all.filter((t) => t.id !== id)))} />
       <MoveQuestion question={moved?.question} />
     </>
   );

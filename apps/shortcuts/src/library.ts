@@ -6,6 +6,7 @@ import { saveName } from "alto-ui/save-name";
 import { cloudTransport } from "@alto-os/sdk/statewire";
 import { useEffect, useRef, useState } from "react";
 import { useStatewire, type Statewire } from "statewire";
+import { useKeepUnsent } from "../../shared/use-keep-unsent";
 import { applyEdit, edited, same, type Commands, type Edit } from "../shared/edit";
 import { examples, readShortcuts, type Library, type Shortcut } from "../shared/model";
 
@@ -31,11 +32,10 @@ function cached(id: string): Library | undefined {
   return { shortcuts: readShortcuts(shortcuts), rev };
 }
 
-/** Pending changes are drawn over the newest file until the host accepts or refuses them. Not what a move sends (alto-ui/move-in MOVING). */
+/** Pending changes are drawn over the newest file until the host accepts or refuses them. Not what a move sends (alto-ui/move-in MOVING), nor what stands for one of those in a page after this one: it has no edit (keep-unsent). */
 function optimistic(draft: Library, command: Statewire.Command<Commands>, sent: { localMeta: unknown }) {
-  if (sent.localMeta === MOVING) return;
-  const [edit] = command.params;
-  applyEdit(draft, edit);
+  const [edit] = command.params as [Edit?];
+  if (edit && sent.localMeta !== MOVING) applyEdit(draft, edit);
 }
 
 const MOVE_WORDS: MoveWords = {
@@ -82,12 +82,20 @@ function moveOf(id: string, to: string, file: () => Library, edit: (change: Edit
   };
 }
 
+/** What a person wrote in a change, each by the field it is for. */
+function wordsIn(change: Edit): Record<string, string> {
+  const [id, values] = change.kind === "add" ? [change.shortcut.id, change.shortcut] : change.kind === "change" ? [change.id, change.after] : ["", {}];
+  return Object.fromEntries((["name", "input"] as const).flatMap((field) => (values as Partial<Shortcut>)[field] ? [[`${id}/${field}`, (values as Partial<Shortcut>)[field]!]] : []));
+}
+
 /** How often a change goes out in all while nobody says what became of it: one the backend breaks on would never end. */
 const TRIES = 3;
 
 export function useHosted(id: string, worker: LiveWorker, moveIn: boolean) {
+  // What a page sent while disconnected is sent by the next one. A change says what it saw, so one that comes late is refused where somebody changed the same.
+  const unsent = useKeepUnsent<Commands>(worker, ({ params: [change] }, answer) => (answer ? undefined : wordsIn(change)));
   const [transport] = useState(() => cloudTransport<Library, Commands>(worker));
-  const { state, getState, commands, invoke, outbox, connection } = useStatewire<Library | undefined, Commands>({ transport, optimistic });
+  const { state, getState, commands, invoke, outbox, connection } = useStatewire<Library | undefined, Commands>({ transport, optimistic, ...unsent.keeps });
   const sendMove = useMoveSend({ invoke, outbox, connection });
   const moved = useMoveIn(!!state && moveIn, () => [moveOf(id, worker.id, getState as () => Library, (change) => sendMove("edit", change))], MOVE_WORDS);
   /** The last change this page sent of each field of a shortcut, by both names: what it makes of it, and `over`, once nothing more comes of it. */
@@ -143,7 +151,7 @@ export function useHosted(id: string, worker: LiveWorker, moveIn: boolean) {
   // Shown once what is here went in or the person is asked: a change made before that would count as the file's own.
   const [shown, setShown] = useState(!moveIn);
   if (!shown && state && !moved.moving) setShown(true);
-  return { state: shown ? state : undefined, connection, edit, problem: "", moved };
+  return { state: shown ? state : undefined, connection, edit, problem: "", moved, unsent };
 }
 
 /** A file with no host yet. Edits across tabs take turns by a lock, and each reads the latest copy; one saved as the page is left can't wait for it. */
