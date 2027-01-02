@@ -6,6 +6,7 @@ export const MARKS = ["bold", "italic", "underline", "strike", "code", "highligh
 export type Mark = (typeof MARKS)[number];
 export const BIT: Record<Mark, number> = { bold: 1, italic: 2, underline: 4, strike: 8, code: 16, highlight: 32 };
 
+import { BREAK_TAG } from "../../shared/markdown-table";
 import { named } from "../../shared/named";
 import { COLORS, lineBreaks, linkEnd, MAX_LINK, type Color } from "./doc";
 
@@ -126,6 +127,10 @@ const wordy = (ch: string | undefined) => ch !== undefined && /[^\s\p{P}\p{S}\p{
 const ADDRESS = /https?:\/\/[^\s<\]]*[\p{L}\p{N}]/uy;
 /** A picture up to its address: its words, and what the address begins with if it is a whole one. One by reference has none. */
 const PICTURE = /!\[((?:[^[\]\\]|\\[^])*)\](?:\(([a-z][a-z\d+.-]*:)?)?/iy;
+/** "<br>" in Markdown from outside, or several, with the space and the end of the line after them. */
+const BREAKS = new RegExp(`(?:${BREAK_TAG.source}[^\\S\\n]*)+\\n?`, "iy");
+/** A tag of HTML that is neither that one nor Pages' own. Words with one can be a page's source, where each "<br>" is to stay. */
+const HTML = /<\/?(?!(?:br|u|color|bg)\b)[a-z][\w-]*[\s/>]/i;
 /** A color's tag at the start of what is given: its start, with one of the names, or its end. Made when it is read with: doc.ts reads with this file too, and may load after it. */
 const tagOf = () => new RegExp(`^<(?:(/)(color|bg)|(?:(color|bg) (${COLORS.join("|")})))>`);
 
@@ -185,9 +190,10 @@ function addressAt(md: string, start: number, outside?: string): Target | undefi
 
 /** Words in brackets, as both of "[Reuters][1]". */
 const BRACKETS = /\[((?:[^[\]\\]|\\[^])*)\]/y;
-const bracketsAt = (md: string, start: number) => {
-  BRACKETS.lastIndex = start;
-  return BRACKETS.exec(md);
+/** What a pattern that is read from a place (y) finds at `start`. */
+const matchAt = (pattern: RegExp, md: string, start: number) => {
+  pattern.lastIndex = start;
+  return pattern.exec(md);
 };
 const labelOf = (words: string) => words.trim().replace(/\s+/g, " ").toLowerCase();
 /** The line a reference link leads by: `[1]: https://… "Title"`. A footnote's, "[^1]: …", is none. */
@@ -205,8 +211,8 @@ export function definitionIn(line: string): { label: string; href: string } | un
  */
 function referenceAt(md: string, start: number, end: number, links: Outside["links"]): Target | undefined {
   if (!links) return undefined;
-  const words = bracketsAt(md, start)?.[1];
-  const [next = "", label] = bracketsAt(md, end + 1) ?? [];
+  const words = matchAt(BRACKETS, md, start)?.[1];
+  const [next = "", label] = matchAt(BRACKETS, md, end + 1) ?? [];
   const cited = words && /^\d+$/.test(words) ? links(words) : undefined;
   if (cited) return { href: cited, end: end + 1 + (!label || label === words ? next.length : 0), cited: `[${words}]` };
   const href = links(labelOf(label || words || ""));
@@ -219,6 +225,7 @@ function tokens(md: string, outside?: Outside): Token[] {
   // An escaped ")" belongs to the address. Keep offsets into md while looking for the one that ends it.
   const addresses = outside && md.includes("](") ? md.replace(ADDRESS_ESCAPE, "xx") : undefined;
   const numbers = outside?.numbers;
+  const breaking = outside && BREAK_TAG.test(md) && !HTML.test(md.replace(/`[^`]*`/g, ""));
   let row: Row | undefined;
   let rowEnd = 0;
   let addressEnd = 0;
@@ -247,6 +254,7 @@ function tokens(md: string, outside?: Outside): Token[] {
       numbers &&
       (i === 0 || (numbers === "each" && md[i - 1] === "\n")) &&
       ESCAPED_NUMBER.exec(md.slice(i));
+    const breaks = breaking && ch === "<" ? matchAt(BREAKS, md, i)?.[0] : undefined;
     if (number) {
       text(number[1] + ".");
       i += number[0].length;
@@ -299,6 +307,12 @@ function tokens(md: string, outside?: Outside): Token[] {
     } else if (md.startsWith("</u>", i)) {
       out.push({ t: "</u>" });
       i += 4;
+    } else if (breaks) {
+      const last = out.at(-1);
+      if (last?.t === "text") last.s = last.s.trimEnd();
+      i += breaks.length;
+      // One at either end of a block breaks no line.
+      if (last && i < md.length) text("\n".repeat(breaks.split("<").length - 1));
     } else if (outside && md.startsWith("![", i)) {
       PICTURE.lastIndex = i;
       const [all = ch, alt, scheme = ""] = PICTURE.exec(md) ?? [];
@@ -413,12 +427,12 @@ export function fromMarkdown(md: string, outside?: Outside): Run[] {
 // start one of the tags.
 const escaped = (text: string, outside?: boolean) => {
   const words = text.replace(/[\\*~`[\]]|<(?=\/?u>|\/?(?:color|bg)[ >])|=(?==)/g, "\\$&");
-  return outside ? words.replace(/(?<![a-z\d])_|_(?![a-z\d])/gi, "\\_") : words;
+  return outside ? words.replace(/(?<![a-z\d])_|_(?![a-z\d])|<(?=br[^\S\n]*\/?>)/gi, "\\$&") : words;
 };
 
-/** A block's words as Markdown for outside, where "_" marks words too, "![" starts a picture and a link can have a title: what would be read so there gets a backslash. */
+/** A block's words as Markdown for outside, where "_" marks words too, "![" starts a picture, a link can have a title and "<br>" ends a line: what would be read so there gets a backslash. */
 export function toOutside(md: string): string {
-  if (!/[_!]|\]\(|\\[#>|]/.test(md)) return md;
+  if (!/[_!]|\]\(|\\[#>|]|<br/i.test(md)) return md;
   const runs = fromMarkdown(md);
   // Other Markdown readers also treat links like "![x](mailto:a@b.c)" as pictures.
   if (!md.includes("![") && JSON.stringify(fromMarkdown(md, {})) === JSON.stringify(runs)) return md;

@@ -53,6 +53,11 @@ block's words are inline Markdown (`shared/doc.ts` says how).
   brackets, and `[1][2]` is two links. When you copy or download Markdown,
   Pages writes a paragraph like `[1]: https://example.com` as
   `\[1]: https://example.com`.
+- **Markdown line breaks.** Import and multiline plain-text paste read
+  `Line one<br>Line two` as one block on two lines, and a paragraph of `<br>`
+  alone as an empty one. At the end of a block `<br>` is left out. It stays in
+  inline code and beside other HTML, as in `<p>One<br>Two</p>`. When you copy
+  or download Markdown, Pages writes a literal one as `\<br>`.
 - **Markdown dividers.** Import and multiline plain-text paste read `- - -`,
   `* * *` and `_ _ _` as dividers, with or without spaces or tabs between
   the marks. When you copy or download Markdown, Pages writes a paragraph
