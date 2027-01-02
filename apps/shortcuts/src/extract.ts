@@ -287,10 +287,6 @@ const minutesAndSeconds = String.raw`${minutes}(?::[0-5]\d(?:[.,]\d+)?)?`;
 const bareTime = `${hours}:${minutes}`;
 const listTime = `${hours}:${minutesAndSeconds}`;
 const timeRange = `${listTime}${space}*${rangeDash}${space}*${bareTime}`;
-const listComma = new RegExp(
-  String.raw`(?<=(?<!\d[.:/]?)(?:${listDate}|${timeRange})),` +
-    String.raw`|,(?=(?:${listDate}|${listTime})(?![.:/]?\d))`,
-);
 // In “€100 200⅜€”, backing up over the fraction would join the two prices as “€100 200”.
 const groupEnd = `[${fractions}]?(?!${digit})`;
 // A plus right after a number (its last digit, %, ‰ or currency symbol, or a bracket that holds one number and no
@@ -356,7 +352,8 @@ const properFractions = [2, 3, 4, 5, 6, 8, 16]
   })
   .join("|");
 // A second slash keeps the date in “12 2/3/2026” separate from the 12.
-const mixed = String.raw`${numberStart}\d+\p{Zs}+(?:${properFractions})(?![\d/\u2044])`;
+const mixedDigits = String.raw`\d+\p{Zs}+(?:${properFractions})(?![\d/\u2044])`;
+const mixed = numberStart + mixedDigits;
 const firstDigits = String.raw`(?:${mixed}|(?:(?<![\p{L}\p{N}.])\.)?${numberStart}${digit}+)`;
 const exponent = String.raw`[eE]${priceSign}?\d+`;
 const endsInExponent = new RegExp(`${exponent}$`);
@@ -483,6 +480,15 @@ function phonesAndAmounts(text: string) {
   collectAmounts(rest.length);
   return found.sort((a, b) => a[0] - b[0]).map(([, value]) => value);
 }
+
+// A fraction on each side makes the comma a separator in “1/2,3/4”. In “1/2,000” it can still group digits.
+const listFraction = String.raw`(?:\d+[/\u2044]\d+|\d*[${fractions}])`;
+const listComma = new RegExp(
+  String.raw`(?<=(?<!\d[.:/]?)(?:${listDate}|${timeRange})),` +
+    String.raw`|,(?=(?:${listDate}|${listTime})(?![.:/]?\d))` +
+    String.raw`|(?<=(?<!\d[.:/\u2044]?)${listFraction}),(?=${listFraction}(?![.:/\u2044]?\d)|${mixedDigits})`,
+  "u",
+);
 
 // A group of three after the comma can continue a scale (“1:10,000,000”). In “9:30,1,200” the 1 starts a new amount.
 const groupedAfterTime = String.raw`(?:\d{1,3}[${spaceChars}.'’]|\d{1,2},)\d{3}(?!\d)`;

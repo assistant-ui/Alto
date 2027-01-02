@@ -138,6 +138,8 @@ after a number with its unit: `100円−30円` gives `100` and `30`, and `3月�
 numbers is their unit, whatever it is (`1200株−300株`, `50㎡−30㎡`), but not a slash or an “and” between values (`10℃/−3℃/5℃` and `5と−3と2` keep the minus); with `100円−30`, `units` in `src/extract.ts` lists the common ones. A hyphen isn't: in `コロナ-19`
 it joins the two.
 It keeps fractions (`1/2`, `1⁄2`, `⅝`) and mixed numbers (`4⅜`, `1 1/2`, `-4 3⁄4`) as written.
+A comma between two of them separates the items even without a space. For example, `1/2,3/4` gives
+`1/2` and `3/4`, and `1 1/2,2 1/2` gives `1 1/2` and `2 1/2`.
 It keeps ranges such as `.5–.75`, `1 1/2–2 1/2` and `2e-6–3e-4` as one item each.
 Ranges like `10%–20%` and `1‰–2‰` also stay whole. A space in `10% 20%` separates two items.
 After an en dash, the second number can have its own sign, as in `-10–-5` and `−10–+5`.
