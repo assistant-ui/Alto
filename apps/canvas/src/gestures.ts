@@ -175,6 +175,7 @@ export function useBoardGestures({
 
   const gesture = useRef<Gesture & { before: ById }>(undefined);
   const pointers = useRef(new Map<number, Pt>());
+  const pen = useRef<number>(undefined);
   const lastDown = useRef({ at: 0, x: 0, y: 0 });
   const pending = useRef<number>(undefined);
   const stopPreview = () => {
@@ -244,6 +245,16 @@ export function useBoardGestures({
 
   function onPointerDown(e: ReactPointerEvent<HTMLDivElement>) {
     if (e.button > 1) return;
+    // A palm beside a pen isn't a second finger: the pen goes on, and what a palm began before it came is let go.
+    if (e.pointerType === "touch" && pointers.current.has(pen.current!)) return;
+    if (e.pointerType === "pen") {
+      pen.current = e.pointerId;
+      // Only with something held: else this would take the last stroke's draft before the board has it.
+      if (pointers.current.size) {
+        drop();
+        pointers.current.clear();
+      }
+    }
     const target = e.target as Element;
     if (editing) {
       // A press in the words being written is the caret's; one anywhere else leaves them.
