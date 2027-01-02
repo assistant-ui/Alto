@@ -389,7 +389,8 @@ function ReviewBar({ s, lines, nextHunk }: { s: BlueprintShown; lines: readonly 
         {failed && <ErrorLine className="mt-1.5 text-sm">{failed}</ErrorLine>}
       </div>
       <div className="flex flex-wrap items-center justify-between gap-2">
-        {field ? <AskForm p={p} field={field} busy={busy} /> : buttons.length > 0 && <div className="flex flex-wrap gap-2 max-sm:w-full">{buttons}</div>}
+        {/* The next change's buttons are its own, so a double press on one change never decides the next. */}
+        {field ? <AskForm p={p} field={field} busy={busy} /> : buttons.length > 0 && <div key={p.id} className="flex flex-wrap gap-2 max-sm:w-full">{buttons}</div>}
         {!field && (
           <div className="flex flex-wrap gap-1">
             {hunks > 1 && (
