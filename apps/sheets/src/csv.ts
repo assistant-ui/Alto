@@ -81,14 +81,16 @@ const FORMULA_LIKE = /^'*[=+\-@\t\r\n\uFF1D\uFF0B\uFF0D\uFF20]/;
 export const asText = (text: string) => (FORMULA_LIKE.test(text) ? `'${text}` : text);
 
 const BRACKETED = String.raw`\(\s*(\S.*\S|\S)\s*\)`;
-/** The accounting formats' ways: a space after the sign, brackets or a minus apart for less than 0, and a dash for 0, " $ -   " as copied, " $-   " in a CSV file that Excel saved.
- * Keep spacing inside brackets in sync with AMOUNT in apps/shared/separator.ts. */
+/** Accounting formats allow spaces after the sign, brackets or a minus on either side of the currency for negatives,
+ * and a dash for zero (" $ -   " on copy or " $-   " in a CSV file saved by Excel).
+ * Keep minus placement and spacing inside brackets in sync with AMOUNT in apps/shared/separator.ts. */
 const ACCOUNTING: [RegExp, string][] = [
   [new RegExp(String.raw`^(${BEFORE})\s*-$`), "$10"],
   [new RegExp(String.raw`^-\s+(${BEHIND})$`), "0 $1"],
   [new RegExp(String.raw`^(${BEFORE}?)\s*${BRACKETED}$`), "-$1$2"],
   [new RegExp(String.raw`^${BRACKETED}\s*(${BEHIND})$`), "-$1 $2"],
   [new RegExp(String.raw`^-\s+(${BEFORE}.*|\d.*${BEHIND})$`), "-$1"],
+  [new RegExp(String.raw`^(${BEFORE})\s*-\s*(?=\d)`), "-$1"],
   [new RegExp(String.raw`^(-?${SYMBOL})\s+`), "$1"],
 ];
 /** A number in an accounting format as Sheets spells it: " $ (1,234.50) " is -$1,234.50, " $ 5.00 " is $5.00, " $ -   " is $0, " -   € " is 0 €. Undefined for other text. */

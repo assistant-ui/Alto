@@ -6,9 +6,9 @@ const MARKS: Separator[] = [",", ";", "\t", "|"];
 
 /** The rows that decide, at most. */
 const READ = 1000;
-/** An amount with no more than a decimal comma: 5,00 and 1.200,50 € and 12. And the accounting zero: - €.
+/** An amount with no more than a decimal comma: € -5,00 and 1.200,50 € and 12. And the accounting zero: - €.
  * Require a nonempty currency prefix when present and end the number on a non-space to avoid backtracking over spaces. */
-const AMOUNT = /^[-+(]?\s*(?:[^\d\s,;|"]{1,3}\s*)?(\d[\d.'’ \u00a0\u202f]*(,\d+)?|-)(?<!\s)\s*[^\d\s,;|"]{0,3}\)?$/;
+const AMOUNT = /^[-−+(]?\s*(?:[^\d\s,;|"]{1,3}\s*(?:[-−]\s*)?)?(\d[\d.'’ \u00a0\u202f]*(,\d+)?|-)(?<!\s)\s*[^\d\s,;|"]{0,3}\)?$/;
 
 function isAmount(text: string): boolean {
   if (text.startsWith("(") && text.endsWith(")")) text = text.slice(0, -1).trimEnd() + ")";

@@ -345,8 +345,8 @@ export function withPoint(text: string): string | undefined {
   return [text, text.replace(/\.\d{3}(?!\d)/, (part) => `${part}0`)].find((way) => spelling(way)?.comma === false);
 }
 
-/** Trim spaces and turn wide digits, signs and brackets from Japanese or Chinese keyboards plain (１２％ as 12% and ￥（800） as ¥(800)). */
-export const narrow = (input: string) => input.trim().replace(/[０-９．，％＋－＄￡￥￦（）]/g, (wide) => wide.normalize("NFKC"));
+/** Trim spaces and normalize the minus sign and full-width characters (−１２％ as -12% and ￥（800） as ¥(800)). */
+export const narrow = (input: string) => input.trim().replaceAll("−", "-").replace(/[０-９．，％＋－＄￡￥￦（）]/g, (wide) => wide.normalize("NFKC"));
 
 /** The currency a number is typed with, or "". It starts with a space if it goes behind the number. */
 export function currencyOf(input: string): string {
