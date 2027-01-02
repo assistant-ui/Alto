@@ -428,6 +428,8 @@ async function writeApp(
   const partial = new Set<string>();
   /** Many prerendered paths can belong to one page or route handler. */
   const timed = new Set<string>();
+  /** Pages with params that Next builds on request (dynamicParams, fallback). */
+  const openPages = new Set<string>();
   for (const p of outputs.prerenders) {
     const { filePath: file, initialStatus, initialRevalidate, postponedState } = p.fallback ?? {};
     if (!file || p.pathname.startsWith("/_global-error")) continue;
@@ -460,9 +462,11 @@ async function writeApp(
     // A page's payloads alone don't open it.
     if (p.parentOutputId && !file.endsWith(".rsc")) {
       served.add(p.parentOutputId);
+      // The shell of fallback: true. A built path can itself contain brackets.
+      const shell = /\[/.test(p.pathname) && outputs.pages.some((o) => o.pathname === p.pathname);
+      if (shell || (!route && p.parentFallbackMode !== undefined && p.parentFallbackMode !== false)) openPages.add(p.parentOutputId);
       if (ok && typeof initialRevalidate === "number" && initialRevalidate > 0) {
-        // With fallback: true, Next gives the shell a one-second interval. A built path can itself contain brackets.
-        const shell = /\[/.test(p.pathname) && outputs.pages.some((o) => o.pathname === p.pathname);
+        // Next gives the shell a one-second interval.
         if (!shell && (!route || !publicFiles.has(path))) timed.add(p.parentOutputId);
       }
     }
@@ -520,6 +524,13 @@ async function writeApp(
   }
   for (const p of outputs.pages) {
     if (timed.has(p.id)) timedPages.add(p.pathname);
+  }
+  // An intercepted route's path (/feed/(..)photo/[id]) is at no address a link has.
+  const open = [...outputs.appPages, ...outputs.pages].filter((p) => openPages.has(p.id) && !/\/\(\.+\)/.test(p.pathname)).map((p) => p.pathname);
+  if (open.length) {
+    warnings.push(
+      `${listed(open.sort())}: Alto has only the paths Next built ahead. A link to any other opens the app's start page. Give every path in generateStaticParams and set dynamicParams = false (in pages/, getStaticPaths and fallback: false), or show the rest on a static page that reads its search params.`,
+    );
   }
   if (timedPages.size) {
     warnings.push(

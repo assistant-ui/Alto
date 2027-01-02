@@ -19,6 +19,9 @@ Versions below 0.0.1 (0.0.50 and down) were published as `@assistant-ui/appos`, 
 - `withAlto`: `next build > build.log`, and any run that writes its output to a file, ends as it does in a terminal. Before,
   when a route handler's code had an error or a warning to show, such a build failed with `The service was stopped`, and
   nothing said why.
+- `withAlto`: `next build` now also names each page with paths that Next would build on request, as `app/post/[slug]` has
+  unless `dynamicParams` is `false` (`fallback` in `pages/`). Alto has only the paths built ahead, so a link to any other
+  opens the app's start page. Before, the build said so only when it had built none. The bundles don't change.
 
 ## 0.0.21
 
