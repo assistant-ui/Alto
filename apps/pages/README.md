@@ -205,6 +205,10 @@ block's words are inline Markdown (`shared/doc.ts` says how).
   A backslash escapes ASCII punctuation in either address. For example,
   `![A cat](https://example.org/cat\)\_small.png)` links to
   `https://example.org/cat%29_small.png`. A backslash before a letter stays.
+  Pages reads character references once in link and picture addresses.
+  `[Map](https://example.org/?a=1&amp;b=2)` links to `https://example.org/?a=1&b=2`.
+  To keep a literal `&amp;`, write `\&amp;`. Pages does this when you copy or
+  download Markdown.
 - **"@"** opens a menu of who the page is shared with, a few days, and what
   the person can link to: their pages, and their files in other apps, their apps
   and their conversations in Chat, by name (`alto.files.links()`, which Alto asks

@@ -6,6 +6,7 @@ export const MARKS = ["bold", "italic", "underline", "strike", "code", "highligh
 export type Mark = (typeof MARKS)[number];
 export const BIT: Record<Mark, number> = { bold: 1, italic: 2, underline: 4, strike: 8, code: 16, highlight: 32 };
 
+import { named } from "../../shared/named";
 import { COLORS, lineBreaks, linkEnd, MAX_LINK, type Color } from "./doc";
 
 /** The colors words can be written in, and stand on: a name each (doc.ts), which the page draws in its own light and dark (styles.css). */
@@ -143,6 +144,8 @@ function codeEnd(text: string, start: number): number {
 
 /** A backslash before ASCII punctuation in an address in Markdown from outside. */
 const ADDRESS_ESCAPE = /\\([!-/:-@[-`{-~])/g;
+/** Read character references only between escapes. The odd parts are the escaped signs themselves, so "\&amp;" stays "&amp;". */
+const readAddress = (text: string) => text.split(ADDRESS_ESCAPE).map((part, i) => (i % 2 ? part : named(part))).join("");
 /** Between angle brackets a parenthesis belongs to the address, even without its pair. */
 const BRACKETED = /<[^<>\s]+>/y;
 /** After an address in Markdown from outside, skip spaces and an optional title. */
@@ -167,7 +170,7 @@ function addressAt(md: string, start: number, outside?: string): { href: string;
   }
   if (end < 0) return undefined;
   const address = bracketed ?? md.slice(start, end);
-  const href = linkOf(outside ? address.replace(ADDRESS_ESCAPE, "$1") : address);
+  const href = linkOf(outside ? readAddress(address) : address);
   return href ? { href, end: afterTitle ?? end + 1 } : undefined;
 }
 
@@ -401,7 +404,7 @@ export function toMarkdown(runs: Run[], outside?: boolean): string {
     const changed = marks ^ next;
     const close = (changed & marks & BIT.highlight ? "==" : "") + (changed & marks & BIT.strike ? "~~" : "") + (changed & marks & BIT.underline ? "</u>" : "") + (changed & marks & BIT.italic ? "*" : "") + (changed & marks & BIT.bold ? "**" : "");
     const open = (changed & next & BIT.bold ? "**" : "") + (changed & next & BIT.italic ? "*" : "") + (changed & next & BIT.underline ? "<u>" : "") + (changed & next & BIT.strike ? "~~" : "") + (changed & next & BIT.highlight ? "==" : "");
-    const between = (href && to !== href ? `](${outside ? href.replaceAll("\\", "\\\\") : href})` : "") + close + tint + open + (to && to !== href ? "[" : "");
+    const between = (href && to !== href ? `](${outside ? href.replace(/\\|&#?\w+;/g, "\\$&") : href})` : "") + close + tint + open + (to && to !== href ? "[" : "");
     if (between.startsWith("==")) words = words.replace(/=$/, "\\=");
     if (outside && between === "[") words = words.replace(/!$/, "\\!");
     out += words + between;
