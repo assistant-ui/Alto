@@ -282,6 +282,40 @@ export async function auth(url: string, fetcher: typeof fetch = fetch, sleep?: (
   };
 }
 
+/**
+ * Signs out of the host of a URL: at the Alto site itself first (a token copied from here works there for its hour
+ * otherwise), then at the provider, which ends the sign-in, and here whatever those two answer. Answers what is still
+ * open and where to end it; nothing when all of it is out.
+ */
+export async function signOut(url: string, fetcher: typeof fetch = fetch): Promise<string | undefined> {
+  const host = hostOf(url);
+  const login = await auth(url, fetcher);
+  const issuer = hostIssuer(host) ?? host;
+  const to = `${host}${CLI_PATH}sign-out`;
+  let here = true;
+  // A personal host checks each token against the sign-in itself.
+  if (issuer !== host) {
+    try {
+      const headers = await login.headers("POST", to);
+      // 401: out there already.
+      if (headers) here = await repeatable(fetcher)(to, { method: "POST", headers }).then((res) => res.ok || res.status === 401);
+    } catch {
+      here = false;
+    }
+  }
+  // The app tokens of its inboxes and attached files (tokens.json, by URL), an hour's each.
+  for (const kept of Object.keys(readJson<Record<string, unknown>>(tokensFile(), {}))) if (hostOf(kept) === host) saveToken(kept, undefined);
+  try {
+    await login.logout();
+  } catch (error) {
+    // The provider knows no such sign-in (any more).
+    if ((error as { code?: unknown }).code !== "unsupported_token_type") {
+      return `${host} didn't confirm the end of this sign-in (${lostWhy(error instanceof Error ? error : new Error(String(error)))}). It is gone from this machine; end it at ${issuer === host ? host : `${issuer}/account`} too.`;
+    }
+  }
+  return here ? undefined : `${host} didn't confirm the sign-out: a token copied from this machine could still work there for up to an hour.`;
+}
+
 export const userName = (user: unknown) => {
   const u = (user ?? {}) as Record<string, unknown>;
   return String(u.name ?? u.email ?? u.sub ?? "?");

@@ -5,10 +5,11 @@ import { basename, dirname, join, resolve } from "node:path";
 import { plainName, savedName, sentAs } from "./file-name.ts";
 import { BOOLEANS, Usage, asksHelp, flag, has, parseArgs, refuseUnknownFlags, usageIn, type Args } from "./args.ts";
 import { textFromStdin } from "./stdin-text.ts";
-import { SignedOut, auth, bearer, hostOf, isLoopback, loginCommand, saveToken, signIn, signIns, signInAt, userName } from "./auth.ts";
-import { NONE, anyAttached, attached, boardFor, boardLine, boardsFor, fullKey, sameBoardUrl, type Attached } from "./boards.ts";
+import { SignedOut, auth, bearer, hostOf, isLoopback, loginCommand, signIn, signIns, signInAt, signOut, userName } from "./auth.ts";
+import { connectedHosts, letGo } from "./agent-session.ts";
+import { NONE, anyAttached, attached, boardFor, boardLine, boardsFor, fullKey, sameBoardUrl, sameHost, type Attached } from "./boards.ts";
 import { BoardClient, LOOK_WAIT_MS, Refused, agentAt, agentSays, refusedByCaller, type TaskRead } from "./client.ts";
-import { boards, configDir, dropSessionState, forgetPositions, identityAs, position, readJson, saveBoards, sessionState, updateSessionState, type BoardEntry } from "./config.ts";
+import { boards, dropSessionState, forgetPositions, identityAs, position, saveBoards, sessionState, updateSessionState, type BoardEntry } from "./config.ts";
 import { register, registerWith, runHook } from "./hooks.ts";
 import { shellFlag, shellWord } from "./shell.ts";
 import { envHarness, envSession, identityOf } from "./identity.ts";
@@ -1299,16 +1300,20 @@ async function run(command: string, args: Args, io: Out, argv: string[]): Promis
     }
     case "logout": {
       const hosts = hostsFor(args);
+      let out = true;
       for (const host of hosts) {
-        await (await auth(host)).logout();
-        // Every app token cached on this host goes: the inboxes', the workspace's, and the Alto CLI's
-        // attached files' (all in tokens.json, by URL). Each is an hour's token with no tie to the sign-in; on a
-        // personal host another app's is traded again from its own sign-in.
-        for (const url of Object.keys(readJson<Record<string, unknown>>(join(configDir(), "tokens.json"), {}))) if (hostOf(url) === hostOf(host)) saveToken(url, undefined);
+        // One app's sign-in on a personal host (signInAt) is no sign-in for its sessions.
+        if (host === hostOf(host)) out = (await letGo(host, io)) && out;
+        const open = await signOut(host);
         io.out(`Signed out of ${host}.`);
+        if (open) io.err(open);
+        out &&= !open;
       }
-      if (!hosts.length) io.out("No sign-in is kept here.");
-      return 0;
+      // Sessions this machine is still connected to where it has no sign-in any more.
+      const left = args._[0] || has(args, "board") ? [] : connectedHosts().filter((at) => !hosts.some((host) => sameHost(host, at)));
+      for (const host of left) out = (await letGo(host, io)) && out;
+      if (!hosts.length && !left.length) io.out("No sign-in is kept here.");
+      return out ? 0 : 1;
     }
     case "whoami": {
       const signedIn: Record<string, unknown> = {};

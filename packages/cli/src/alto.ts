@@ -67,7 +67,8 @@ ${groupHelp("files")}
   alto login [<url>] | logout [<url>] | whoami [<url>]
                                   Sign in with a file's host (without a URL: each attached inbox's). Without a URL,
                                   logout and whoami cover every app sign-in kept here; alto host logout ends the
-                                  sign-in for host actions.
+                                  sign-in for host actions. logout also disconnects this machine's agent from your
+                                  agent sessions on that host.
 ${groupHelp("hosts")}
   alto stream                     The attached inboxes' events, as the plugin's monitor runs it.
   alto events | ping | hook <Event> | skill | connect | rename '<name>' | leave

@@ -32,11 +32,12 @@
  * `token_endpoint`, and is kept here per host and session. The person opens its
  * connections and that host's files on its page in Alto, never from here.
  */
-import { mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
 import { dirname, join } from "node:path";
 import { Usage, flag, has, parseArgs } from "./args.ts";
 import { SignedOut, approval, deviceHeaders, unstoppable } from "./auth.ts";
+import { sameHost } from "./boards.ts";
 import { configDir, readJson, writeJson } from "./config.ts";
 import { defaultCredentialsFile } from "aui-auth/cli";
 import { Refused, answerOf, hostOrigin, personalSignIn, type Out } from "./host.ts";
@@ -71,7 +72,8 @@ async function placeOf(host: string): Promise<Place> {
 }
 
 /** This machine's sign-in on a personal host for its agent sessions: its own, beside the host's other sign-ins. */
-const sessionsLogin = (host: string, notice?: (line: string) => void) => personalSignIn(host, `openid profile offline_access ${SESSIONS_SCOPE}`, defaultCredentialsFile(host, `${host} sessions`), notice);
+const sessionsLogin = (host: string, notice?: (line: string) => void) => personalSignIn(host, `openid profile offline_access ${SESSIONS_SCOPE}`, sessionsFile(host), notice);
+const sessionsFile = (host: string) => defaultCredentialsFile(host, `${host} sessions`);
 
 async function call(place: Place, path: string, method = "GET", body?: unknown, answerMs?: number): Promise<any> {
   const { host } = place;
@@ -177,6 +179,60 @@ async function accessToken(key: string, id: string): Promise<string> {
   return fresh(kept) ?? withGrants(() => unstoppable(() => refresh(key, id)));
 }
 
+/** The hosts of the sessions this machine is connected to. */
+export const connectedHosts = (): string[] => [...new Set(Object.values(grants()).map((g) => new URL(g.url).origin))];
+
+/**
+ * Signing out of `host` lets go of every session there that this machine's agent is connected to: at the host, then here.
+ * Each connection is a grant of its own, which would outlive the sign-in by 30 days. One that the host didn't confirm
+ * stays here too, so the next sign-out tries it again. Agents that hold a grant of their own (harness-launcher's, another
+ * computer's) aren't touched. Answers whether all of them are gone. Before the sign-in ends: it reads the sessions' names.
+ */
+export async function letGo(host: string, io: Out): Promise<boolean> {
+  const held = Object.entries(grants()).filter(([, g]) => sameHost(g.url, host));
+  const personal = held.length ? held.some(([, g]) => g.tokenEndpoint) : existsSync(sessionsFile(host));
+  if (!held.length && !personal) return true;
+  const list = held.length ? ((await call({ host, personal }, "").catch(() => undefined)) as { sessions?: { id: string; name: string }[] } | undefined)?.sessions ?? [] : [];
+  let out = true;
+  // On a personal host the sign-in for sessions holds the grants: they end with it.
+  if (personal) {
+    await (await sessionsLogin(host)).logout().catch(() => {
+      out = false;
+      io.err(`${host} didn't confirm the end of this machine's sign-in for agent sessions. It is gone from this machine; end it on that host too.`);
+    });
+  }
+  const gone: string[] = [];
+  const stay: string[] = [];
+  for (const [key, g] of held) {
+    const id = idOf(g.url);
+    const name = list.find((s) => s.id === id)?.name;
+    ((await letGoOf(key, id)) ? gone : stay).push(name ? `${name} (${id})` : id);
+  }
+  if (gone.length) io.out(`This machine's agent is no longer connected to ${gone.join(", ")}.`);
+  if (stay.length) io.err(`${host} didn't confirm that this machine's agent is disconnected from ${stay.join(", ")}. Disconnect it in Alto's Settings, under Agents, or run alto logout ${shellWord(host)} again.`);
+  return out && !stay.length;
+}
+
+/** Ends the grant at its host, and asks the host for a renewal to see that it did: a revocation is answered 200 whatever it was for. */
+const letGoOf = (key: string, id: string): Promise<boolean> =>
+  withGrants(() =>
+    unstoppable(async () => {
+      const g = grants()[key];
+      if (!g) return true;
+      try {
+        if (!g.tokenEndpoint) {
+          const body = new URLSearchParams({ token: g.refresh, token_type_hint: "refresh_token", client_id: "appos-cli" });
+          const res = await fetch(`${new URL(g.url).origin}/oauth/revoke`, { method: "POST", body, signal: AbortSignal.timeout(LOCK_STALE_MS / 2) });
+          if (!res.ok) return false;
+        }
+        await refresh(key, id, true);
+        return false;
+      } catch (error) {
+        return error instanceof Refused && error.code === "disconnected";
+      }
+    }),
+  );
+
 /** The command that connects again, for a grant's key. */
 const connectHint = (key: string, id: string) => (key === id ? `alto session connect ${id}` : `alto session connect ${id} --host ${shellWord(key.slice(0, key.indexOf(" ")))}`);
 
@@ -277,9 +333,9 @@ export async function sessionCommand(argv: string[], io: Out): Promise<number> {
     }
     case "logout": {
       if (!at.personal) throw new Usage(`${host} runs no agent sessions of its own: on the Alto site, sign out with alto logout.`);
-      await (await sessionsLogin(host)).logout();
+      const out = await letGo(host, io);
       io.out(`Signed out of ${host}'s agent sessions.`);
-      return 0;
+      return out ? 0 : 1;
     }
     case "ls": {
       // `unread`: ids of those Alto can't read just now and keeps nothing of. One it keeps is listed as last read.
