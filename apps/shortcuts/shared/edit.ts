@@ -30,7 +30,7 @@ export function change(s: Shortcut, values: Partial<Omit<Shortcut, "id">>): Edit
 
 /**
  * What a change writes in the shortcut as it is now. Typing changes one step where it stood: that one alone is written,
- * wherever it stands once others added, moved, changed or removed other steps. Not where it can't be told from one alike.
+ * wherever it stands once others added, moved, changed or removed other steps. Count identical steps in order.
  */
 function written(s: Shortcut, { before, after }: Extract<Edit, { kind: "change" }>): typeof after {
   const [was, typed] = [before.steps, after.steps];
@@ -40,10 +40,15 @@ function written(s: Shortcut, { before, after }: Extract<Edit, { kind: "change" 
   const places = (steps: Step[], step: Step) => steps.flatMap((other, at) => (same(other, step) ? at : []));
   // If the new words were already there, a retry can look just like a deletion. Require an exact match.
   if (places(was, typed[i]!).length) return after;
-  const [from, to] = [places(s.steps, was[i]!), places(s.steps, typed[i]!)];
-  // Sent again, as nobody answered: the file has it.
-  if (!from.length && to.length === 1) return { ...after, steps: s.steps };
-  return from.length === 1 && !to.length && places(was, was[i]!).length === 1 ? { ...after, steps: s.steps.with(from[0]!, typed[i]!) } : after;
+  const original = places(was, was[i]!);
+  const to = places(s.steps, typed[i]!);
+  // On a retry, count the new words in place of the old ones only at the occurrence we edited.
+  if (to.length > 1) return after;
+  const current = places(to.length ? s.steps.with(to[0]!, was[i]!) : s.steps, was[i]!);
+  if (current.length !== original.length) return after;
+  const at = current[original.indexOf(i)]!;
+  if (to.length) return to[0] === at ? { ...after, steps: s.steps } : after;
+  return { ...after, steps: s.steps.with(at, typed[i]!) };
 }
 
 /** Apply just the changed fields so typing in a note doesn't broadcast the whole library. */

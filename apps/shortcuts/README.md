@@ -270,10 +270,12 @@ If another editor changes what's in a step's row, its open add menu, options men
 closes. Check the step and reopen the menu to continue.
 
 The note, the title and the text in steps save when you pause typing or leave the field. **Run** and
-**Export shortcut** use the words in the editor immediately. If someone else changed the same field or step
-while you were typing, or added a step just like it, your words stay in the tab. If your edit would make a step identical to
-another one you saw when you started typing, the whole list of steps must still match the original or already
-match your edit. Run or export unsaved changes before choosing **Use saved version** to discard them and see the other edit.
+**Export shortcut** use the words in the editor immediately. Shortcuts counts identical steps in order.
+If you edit the second of two identical steps, your words go into the second one even if the steps move.
+If the number of identical steps changes or someone else edits the same field, your unsaved words stay in the tab.
+If your edit would make a step identical to another one you saw when you started typing, the whole list
+of steps must still match the original or already match your edit. Run or export unsaved changes before
+choosing **Use saved version** to discard them and see the other edit.
 For conflicts in other fields, **Export my copy** keeps the unsaved edit.
 
 Agents can call the file's MCP tools. `list` returns saved shortcuts and the current `rev`. Send
