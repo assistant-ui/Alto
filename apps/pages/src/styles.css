@@ -830,6 +830,10 @@ button.page-icon:is(:hover, :focus-visible, [data-open]) {
 .faces[aria-pressed="true"] {
   background: var(--hover);
 }
+.share-word:disabled {
+  background: none;
+  color: var(--ink-4);
+}
 .faces > .face {
   z-index: 1;
   box-shadow: 0 0 0 2px var(--surface);
@@ -914,10 +918,10 @@ button.page-icon:is(:hover, :focus-visible, [data-open]) {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.outline-btn.is-danger {
+.outline-btn.is-danger:not([aria-disabled="true"]) {
   color: var(--danger);
 }
-.outline-btn.is-danger:is(:hover, :focus-visible) {
+.outline-btn.is-danger:not([aria-disabled="true"]):is(:hover, :focus-visible) {
   background: color-mix(in srgb, var(--danger-soft) 50%, transparent);
 }
 

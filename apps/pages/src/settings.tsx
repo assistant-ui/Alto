@@ -47,7 +47,8 @@ export function Settings({ size, page, facts, canEdit, prefs, onEdit, onPrefs, o
   onPrefs: (change: Partial<Prefs>) => void;
   /** Undefined with nothing on the page to clear. */
   onClear?: () => void;
-  onDelete: () => void;
+  /** Undefined while the page's file can't be reached. */
+  onDelete?: () => void;
   onClose: () => void;
 }) {
   const dark = useDark();
@@ -76,7 +77,7 @@ export function Settings({ size, page, facts, canEdit, prefs, onEdit, onPrefs, o
               Clear page
             </button>
           )}
-          <button type="button" className="outline-btn is-danger" onClick={onDelete}>
+          <button type="button" className="outline-btn is-danger" aria-disabled={!onDelete || undefined} onClick={onDelete}>
             Delete page
           </button>
         </>

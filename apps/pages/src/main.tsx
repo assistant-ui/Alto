@@ -585,9 +585,9 @@ function MoveParents({ rows, page, move }: { rows: Row[]; page: Listed; move: (p
  * label, then all of them as a tree. A press opens one in its tab, and each has a menu of its own: pin it, add a page
  * under it, move it under another, delete it. `here`: the page this is. `onChange`: an edit to one of the pages. What
  * was listed last shows at once and is read again. With nothing kept yet the file names come first, flat, and each row gets
- * its own title, icon and menu as its page answers; pins and the tree wait for all of them.
+ * its own title, icon and menu as its page answers; pins and the tree wait for all of them. `offline`: as Sheet has it, so no row has a menu.
  */
-function PageList({ here, onMake, onChange, say }: { here: string; onMake: (edit: Edit) => void; onChange: (actor: string, edit: Edit) => Promise<unknown>; say: (text: string, problem?: boolean) => void }) {
+function PageList({ here, offline, onMake, onChange, say }: { here: string; offline?: boolean; onMake: (edit: Edit) => void; onChange: (actor: string, edit: Edit) => Promise<unknown>; say: (text: string, problem?: boolean) => void }) {
   // Moving a row in the DOM takes its open menu out of the browser's top layer. Sort after it closes, but keep the actions current.
   const [atMenu, setAtMenu] = useState<string>();
   const hold = useNarrow() && atMenu ? holdHeight : undefined;
@@ -663,7 +663,7 @@ function PageList({ here, onMake, onChange, say }: { here: string; onMake: (edit
         icon={p.icon ? undefined : File01Icon}
         media={p.icon ? <PageMark icon={p.icon} /> : undefined}
         selected={p.file.actor === here}
-        end={p.file.actor && (p.byName !== "waiting" || p.answeredBefore) ? menu(p) : undefined}
+        end={!offline && p.file.actor && (p.byName !== "waiting" || p.answeredBefore) ? menu(p) : undefined}
         onClick={() => {
           const file = pressed ? pages?.find((page) => key(page) === key(p))?.file : p.file;
           if (file && file.actor !== here) void alto.files.open(file.address).catch(problem);
@@ -1327,9 +1327,10 @@ type Sent = { ok: boolean; missed: string[] };
  * what the page's menu does with the file itself. `onMake`: a new page that starts as this edit, opened in its tab.
  * `owned`: the file is this person's own. `onNamed`: how the title and the file's name are now (named.ts). `onShare`: Alto's Share sheet, which the button at the bar's end opens.
  * `onChange`: an edit to one of the person's pages, this one or another (its pin, the page it is under). `people`: who
- * has the page open now, this person first. `away`: the others it is shared with.
+ * has the page open now, this person first. `away`: the others it is shared with. `offline`: the page is a copy whose file
+ * can't be reached (KeptPage), so what the calls do isn't offered.
  */
-function Sheet({ file, state, moved, canEdit, owned, people, away, members, onMembers, cursors, onWhere, author, who, self, send, onNamed, onComment, onResolve, onUncomment, onRecomment, onReact, say, onDuplicate, onDelete, onMake, onChange, onShare, editor: held }: { file: string; state: State; moved?: (id: string) => SawMove; canEdit: boolean; owned: boolean; people: Person[]; away: Person[]; members?: LiveWorkerProfile[]; onMembers: () => void; cursors: Cursor[]; onWhere: (where: Where | undefined) => void; author?: { name?: string; image?: string; me: boolean }; who: (author: string) => Writer; self: Writer; send: (edit: Edit, assistant?: boolean) => Promise<Sent>; onNamed: (now: Named, seen: Seen) => Promise<boolean>; onComment: (comment: CommentInput) => void; onResolve: (id: string, resolved: boolean) => void; onUncomment: (id: string, saw: string[], revs: Record<string, string>) => void; onRecomment: (edit: CommentEdit) => void; onReact: (id: string, reaction: string) => void; say: (text: string, problem?: boolean) => void; onDuplicate: () => void; onDelete: () => void; onMake: (edit: Edit) => void; onChange: (actor: string, edit: Edit) => Promise<unknown>; onShare: () => void; editor: { current: Editor | undefined } }) {
+function Sheet({ file, state, moved, canEdit, offline, owned, people, away, members, onMembers, cursors, onWhere, author, who, self, send, onNamed, onComment, onResolve, onUncomment, onRecomment, onReact, say, onDuplicate, onDelete, onMake, onChange, onShare, editor: held }: { file: string; state: State; moved?: (id: string) => SawMove; canEdit: boolean; offline?: boolean; owned: boolean; people: Person[]; away: Person[]; members?: LiveWorkerProfile[]; onMembers: () => void; cursors: Cursor[]; onWhere: (where: Where | undefined) => void; author?: { name?: string; image?: string; me: boolean }; who: (author: string) => Writer; self: Writer; send: (edit: Edit, assistant?: boolean) => Promise<Sent>; onNamed: (now: Named, seen: Seen) => Promise<boolean>; onComment: (comment: CommentInput) => void; onResolve: (id: string, resolved: boolean) => void; onUncomment: (id: string, saw: string[], revs: Record<string, string>) => void; onRecomment: (edit: CommentEdit) => void; onReact: (id: string, reaction: string) => void; say: (text: string, problem?: boolean) => void; onDuplicate: () => void; onDelete: () => void; onMake: (edit: Edit) => void; onChange: (actor: string, edit: Edit) => Promise<unknown>; onShare: () => void; editor: { current: Editor | undefined } }) {
   const root = useRef<HTMLDivElement>(null);
   const title = useRef<HTMLTextAreaElement>(null);
   /** The key that took the caret up to the title may still be held: it deletes nothing there, that takes a new press. */
@@ -2370,10 +2371,10 @@ function Sheet({ file, state, moved, canEdit, owned, people, away, members, onMe
               <Item icon={File01Icon} onSelect={() => void newFile().catch((e: unknown) => say(errorText(e), true))}>
                 Blank page
               </Item>
-              <Item icon={LayoutTemplateIcon} onSelect={() => setTemplates("new")}>
+              <Item icon={LayoutTemplateIcon} disabled={offline} onSelect={() => setTemplates("new")}>
                 Templates
               </Item>
-              <Item icon={Upload01Icon} onSelect={() => chooseFile(true)}>
+              <Item icon={Upload01Icon} disabled={offline} onSelect={() => chooseFile(true)}>
                 Import
               </Item>
             </Sub>
@@ -2395,7 +2396,7 @@ function Sheet({ file, state, moved, canEdit, owned, people, away, members, onMe
                 </div>
               </div>
               {listed.rows.length > 0 && <Line />}
-              <Item icon={FileAddIcon} onSelect={() => onMake({ parent: file })}>
+              <Item icon={FileAddIcon} disabled={offline} onSelect={() => onMake({ parent: file })}>
                 Add subpage
               </Item>
               <Item icon={Add01Icon} onSelect={() => void newFile().catch((e: unknown) => say(errorText(e), true))}>
@@ -2424,7 +2425,7 @@ function Sheet({ file, state, moved, canEdit, owned, people, away, members, onMe
                 <Line />
               </>
             )}
-            <Item icon={Copy01Icon} onSelect={onDuplicate}>
+            <Item icon={Copy01Icon} disabled={offline} onSelect={onDuplicate}>
               Duplicate
             </Item>
             <Item
@@ -2459,7 +2460,7 @@ function Sheet({ file, state, moved, canEdit, owned, people, away, members, onMe
               </Item>
             )}
             <Line />
-            <Item icon={Delete02Icon} danger onSelect={onDelete}>
+            <Item icon={Delete02Icon} danger disabled={offline} onSelect={onDelete}>
               Delete
             </Item>
           </Menu>
@@ -2512,7 +2513,7 @@ function Sheet({ file, state, moved, canEdit, owned, people, away, members, onMe
               </Tip>
             )}
             <Tip label="Share">
-              <button type="button" className="share-word" aria-label="Share" onClick={onShare}>
+              <button type="button" className="share-word" aria-label="Share" disabled={offline} onClick={onShare}>
                 {tight ? <Icon name={Share08Icon} /> : "Share"}
               </button>
             </Tip>
@@ -2687,18 +2688,18 @@ function Sheet({ file, state, moved, canEdit, owned, people, away, members, onMe
           top="auto"
           actions={
             <>
-              <IconButton icon={FileAddIcon} label="Add subpage" onClick={() => onMake({ parent: file })} />
+              <IconButton icon={FileAddIcon} label="Add subpage" disabled={offline} onClick={() => onMake({ parent: file })} />
               <IconButton icon={Add01Icon} label="New page" onClick={() => void newFile().catch((e: unknown) => say(errorText(e), true))} />
             </>
           }
           onClose={() => setLeft(undefined)}
         >
           <section className="panel-part">
-            <PageList here={file} onMake={onMake} onChange={onChange} say={say} />
+            <PageList here={file} offline={offline} onMake={onMake} onChange={onChange} say={say} />
           </section>
         </Panel>
       )}
-      {settings && <Settings size={sideSize} page={state} facts={factsOf(state, blocks, author)} canEdit={canEdit} prefs={prefs} onEdit={(edit) => void send(edit)} onPrefs={setPrefs} onClear={blank ? undefined : () => ((toWords.current = false), setClearing(true))} onDelete={onDelete} onClose={() => setSide(undefined)} />}
+      {settings && <Settings size={sideSize} page={state} facts={factsOf(state, blocks, author)} canEdit={canEdit} prefs={prefs} onEdit={(edit) => void send(edit)} onPrefs={setPrefs} onClear={blank ? undefined : () => ((toWords.current = false), setClearing(true))} onDelete={offline ? undefined : onDelete} onClose={() => setSide(undefined)} />}
       {/* The file Import reads, picked in the browser's own dialog. */}
       <input ref={chooser} type="file" accept=".md,.markdown,.txt,text/markdown,text/plain" hidden onChange={(e) => (void bring(e.target.files?.[0]).catch(problem), (e.target.value = ""))} />
       {/* And the ones the "/" menu puts on the page. */}
@@ -2731,6 +2732,11 @@ function Sheet({ file, state, moved, canEdit, owned, people, away, members, onMe
         <Panel name="People" top="auto" {...sideSize} onClose={() => setSide(undefined)}>
           <PeopleList name="Here now" people={people} />
           <PeopleList name="Not here" people={away} />
+          {offline && (
+            <section className="panel-part">
+              <p className="panel-none">Who is on this page shows once Alto reaches it.</p>
+            </section>
+          )}
         </Panel>
       )}
       {/* The person's pages, to link to one where the caret is: the link is that page's name. */}
@@ -3053,6 +3059,8 @@ export function KeptPage({ file, copy, onAgain, onSettled }: { file: string; cop
   useEffect(onSettled, [onSettled]);
   const [whole, setWhole] = useState(false);
   const narrow = useNarrow();
+  const [toasts, setToasts] = useState<Toast[]>([]);
+  const said = (text: string, problem = true) => setToasts([{ id: Date.now(), text, problem }]);
   const none = () => {};
   const again = { label: "Try again", run: onAgain };
   return (
@@ -3068,8 +3076,9 @@ export function KeptPage({ file, copy, onAgain, onSettled }: { file: string; cop
         )}
       </div>
       <div className="kept-under">
-        <Sheet file={file} state={copy.value} canEdit={false} owned={false} people={[]} away={[]} onMembers={none} cursors={[]} onWhere={none} who={(id) => ({ id, me: false })} self={{ id: "", me: true }} send={async () => ({ ok: false, missed: [] })} onNamed={async () => false} onComment={none} onResolve={none} onUncomment={none} onRecomment={none} onReact={none} say={none} onDuplicate={none} onDelete={none} onMake={none} onChange={async () => {}} onShare={none} editor={editor} />
+        <Sheet file={file} state={copy.value} canEdit={false} offline owned={false} people={[]} away={[]} onMembers={none} cursors={[]} onWhere={none} who={(id) => ({ id, me: false })} self={{ id: "", me: true }} send={async () => ({ ok: false, missed: [] })} onNamed={async () => false} onComment={none} onResolve={none} onUncomment={none} onRecomment={none} onReact={none} say={said} onDuplicate={none} onDelete={none} onMake={none} onChange={async () => {}} onShare={none} editor={editor} />
       </div>
+      <Toasts canEdit={false} toasts={toasts} top={101} onClose={() => setToasts([])} />
     </div>
   );
 }
