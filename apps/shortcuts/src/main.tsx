@@ -64,7 +64,10 @@ function App({ state, worker, connection, edit, problem, moved, unsent }: FilePr
   }, [pending, unsaved, drafts.length, dialogs.dialog]);
 
   async function append(shortcut: Shortcut) {
-    if (await send({ kind: "add", shortcut }, shortcut)) select(shortcut.id);
+    const from = current?.id;
+    // Shown at once: offline the file answers much later, and would take the page from what the person is doing by then.
+    select(shortcut.id);
+    if (!(await send({ kind: "add", shortcut }, shortcut))) select((now) => (now === shortcut.id ? from : now));
   }
 
   const sidebar = (
