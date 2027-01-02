@@ -16,6 +16,7 @@ import type { Send } from "./main";
 import { type Mentionable } from "./mentions";
 import { MessageRow, PendingRow, when } from "./message-row";
 import { draftOf, replyOf, unsent, type Answered, type Words } from "./unsent";
+import { useReadUpTo } from "./use-read-up-to";
 
 /** Whether the welcome's words came in already on this page: they do once. */
 let revealed = false;
@@ -153,14 +154,7 @@ export function StreamView({ place, start, documents, send, touched, read, me, m
   // The newest message in view as it comes, while the person is at the foot; the channel opens at its foot.
   const foot = useFoot(scroller, 48, { onKept: () => (put.current = scroller.current!.scrollTop) });
 
-  // Read up to the newest while the page is in view.
-  useEffect(() => {
-    if (!newest || newest.n <= 0) return;
-    const look = () => document.visibilityState === "visible" && onSeen(newest);
-    look();
-    document.addEventListener("visibilitychange", look);
-    return () => document.removeEventListener("visibilitychange", look);
-  }, [newest?.id]);
+  useReadUpTo(newest, onSeen);
 
   const rowOf = (id: string) => scroller.current?.querySelector<HTMLElement>(`[data-id="${CSS.escape(id)}"]`);
   /** The row whose words the person is changing, while it is in view: that is where they are then. */
