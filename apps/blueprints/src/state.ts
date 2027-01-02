@@ -135,7 +135,7 @@ export function sent(blueprint: string, rule: Rule, failed?: string): Rule | und
   const { key } = rule;
   onWay.delete(key);
   const taken = rules(blueprint).some((r) => r.key === key && r.sent !== rule.sent);
-  const now = failed === undefined ? undefined : { ...rule, failed, ...(taken && { key: crypto.randomUUID() }) };
+  const now = failed === undefined ? undefined : { ...rule, failed, ...(taken && { key: crypto.randomUUID(), attempt: rule.attempt ?? key }) };
   changeRules(blueprint, (list) => list.flatMap((r) => (r.key !== key ? [r] : [...(r.sent === rule.sent ? [] : [r]), ...(now ? [now] : [])])));
   redraw();
   return now;

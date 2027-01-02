@@ -17,7 +17,7 @@ async function saveRule(s: BlueprintShown, remove?: boolean) {
   const here = saving(s.page);
   sending(rule);
   patch({ busy: true, failed: undefined, rule });
-  const failed = await post("/constraints", { blueprint: id, ...(rule.id === undefined ? { attempt: rule.key } : { id: rule.id, was: rule.was }), ...(remove ? { remove } : { text: rule.text.trim() }) }).then(() => undefined, errorText);
+  const failed = await post("/constraints", { blueprint: id, ...(rule.id === undefined ? { attempt: rule.attempt ?? rule.key } : { id: rule.id, was: rule.was }), ...(remove ? { remove } : { text: rule.text.trim() }) }).then(() => undefined, errorText);
   const left = sent(id, rule, failed);
   // Changed meanwhile: read again, the words typed kept, now against the rule as it is, or as a new one once it is gone.
   const fresh = here() && (await blueprintShown(id).catch(() => undefined));
@@ -32,9 +32,10 @@ async function saveRule(s: BlueprintShown, remove?: boolean) {
       if (c) field = { ...field, was: c.text };
       else field = remove ? undefined : { key: crypto.randomUUID(), text: rule.text, sent: rule.sent, failed: "This constraint was removed. Add it to keep yours as a new one." };
     }
-    // In the field as it is kept now: what stands there under the key it went out with may be another window's.
+    // In the field as it is kept now: what stands there under the key it went out with may be another window's. That window
+    // may have taken this one out of what is kept, too: it is kept again.
     setShown({ ...now, rule: left });
-    if (field !== left) patch({ rule: field });
+    patch({ rule: field });
   }
   setShown({ ...(fresh ?? now), busy: false, rule: field });
   if (!fresh) refresh();

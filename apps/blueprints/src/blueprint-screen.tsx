@@ -315,7 +315,8 @@ function ReviewBar({ s, lines, nextHunk }: { s: BlueprintShown; lines: readonly 
       : `Written against version ${p.base}, and a newer version changed the same lines. ${decides ? "Send it back for a rewrite." : "It needs a rewrite first."}`;
   const { add, del } = tally(lines);
   const hunks = lines.filter((l) => l.kind === "hunk").length;
-  const said = front.notes.filter((n) => n.kind === "archived" || n.kind === "comment" || n.kind === "reply" || (n.kind === "revised" && n.revision > 1));
+  // A look comes with just the notes it shows (the backend's IN_LOOK).
+  const said = look ? front.notes : front.notes.filter((n) => n.kind === "archived" || n.kind === "comment" || n.kind === "reply" || (n.kind === "revised" && n.revision > 1));
   const ask = (kind: Asking["kind"]) => patch({ asking: { kind, text: "" }, failed: undefined });
   const stale = !!s.revised;
   // Acknowledging a removal removes the blueprint: it reads so, and asks first.

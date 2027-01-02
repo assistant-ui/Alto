@@ -64,7 +64,7 @@ export type Asking = { kind: "comment" | "reject"; text: string };
  * A constraint you write, change (`id`, `was`) or take away (`remove`), from its first word until it is saved: an entry of its own
  * (`key`) in what is kept, so no other one and no other window writes over it. `sent`: when it went out; `failed`: why it wasn't saved.
  */
-export type Rule = { key: string; id?: number; text: string; was?: string; remove?: boolean; sent?: number; failed?: string };
+export type Rule = { key: string; attempt?: string; id?: number; text: string; was?: string; remove?: boolean; sent?: number; failed?: string };
 /**
  * A blueprint, the change in front, what waits for you (everywhere, in order), and what's open on screen: the review
  * bar's field, a constraint you're writing, an action on its way (its button shows it, nothing spins), what that
