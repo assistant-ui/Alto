@@ -376,12 +376,20 @@ export function fromText(text: string, inLines = false): Loose[] {
   let previous: { row: RegExpExecArray; end: number } | undefined;
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i]!;
+    const trimmed = trimParagraph(line);
+    if (!trimmed) continue;
+    // Each block closes only the list rows it isn't indented under, including when a fence comes between rows.
+    const row = ROW.exec(line);
+    const leading = row?.[1] ?? /^\s*/.exec(line)![0];
+    const indent = spaces(leading);
+    const at = columns(leading);
+    while (wide.length && at < wide.at(-1)!.text) wide.pop();
+    while (above.length && above.at(-1)!.from >= indent.length) above.pop();
     const file = mediaLine(line);
     if (file) {
       add({ kind: "media", text: file }, i);
       continue;
     }
-    const row = ROW.exec(line);
     const inItem = !!row && !row[4] && FENCE.test(row[5]!);
     if (inItem || FENCE.test(line)) {
       // On a list item's own line ("1. ```bash") it is read as one of its own, set in as far as the item's text, or its first line of code where that is less.
@@ -413,8 +421,6 @@ export function fromText(text: string, inLines = false): Loose[] {
         continue;
       }
     }
-    const trimmed = trimParagraph(line);
-    if (!trimmed) continue;
     const quote = QUOTE.test(line);
     const note = quote ? noteAt(line.replace(QUOTE, "")) : undefined;
     if (note?.kind === "callout") {
@@ -457,7 +463,6 @@ export function fromText(text: string, inLines = false): Loose[] {
       add(loose((["h1", "h2", "h3"] as const)[Math.min(head[1]!.length, 3) - 1]!, fromMarkdown(headingText(title, "read"), { numbers: "first" })), i);
     } else if (row) {
       const kind = row[4] ? "todo" : row[3] ? "number" : "bullet";
-      const indent = spaces(row[1]!);
       // Its other lines stand under its text: two spaces in after "- ", three after "1. ", or a tab.
       const width = row[3] ? row[3].length + 2 : 2;
       const prefix = indent + " ".repeat(width);
@@ -485,14 +490,7 @@ export function fromText(text: string, inLines = false): Loose[] {
         }
       }
       previous = { row, end: j };
-      const at = columns(row[1]!);
-      if (out.length && !LISTS.includes(out.at(-1)!.kind)) {
-        wide.length = 0;
-        above.length = 0;
-      }
-      while (wide.length && at < wide.at(-1)!.text) wide.pop();
       const over = row[1]!.startsWith("\t ") ? wide.at(-1) : undefined;
-      while (above.length && above.at(-1)!.from >= indent.length) above.pop();
       const parent = above.at(-1);
       const far = indent.length - (parent?.from ?? 0);
       // Two to four spaces count as one level even on the first row. A wider parent marker also counts as one.

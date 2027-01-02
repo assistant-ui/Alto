@@ -209,9 +209,8 @@ function tokens(md: string, outside?: Outside): Token[] {
       let end = i + 1;
       while (md[end] === ch) end++;
       const marks = i >= addressEnd && end - i < 4;
-      // In "_he_/_she_" the slash separates marks. Only open after it if a mark closed before it,
-      // so paths like "src/__tests__/__mocks__/a.ts" stay plain.
-      const slash = md[end] === "/" && md[end + 1] === "_";
+      // A slash separates single underscores in "_he_/_she_". Double ones in "__tests__/__mocks__/a.ts" stay plain.
+      const slash = end === i + 1 && md[end] === "/" && md[end + 1] === "_" && md[end + 2] !== "_";
       const opens = marks && !space(md[end]) && (i === afterSlash || !wordy(md[i - 1]));
       const closes = marks && !space(md[i - 1]) && (slash || !wordy(md[end]));
       for (const s of end - i === 3 ? ["__", "_"] : [md.slice(i, end)]) {
