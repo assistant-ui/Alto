@@ -141,19 +141,29 @@ function codeEnd(text: string, start: number): number {
   return -1;
 }
 
+/** Between angle brackets a parenthesis belongs to the address, even without its pair. */
+const BRACKETED = /<([^<>\s]+)>/y;
 /** After an address in Markdown from outside, skip spaces and an optional title. */
 const TITLE = /\s+(?:(?:"(?:[^"\\]|\\[^])*"|'(?:[^'\\]|\\[^])*'|\((?:[^()\\]|\\[^])*\))\s*)?\)/y;
 /** Where the address of a link or a picture that starts at `start` leads and ends, where a page can hold it. */
 function addressAt(md: string, start: number, outside?: Outside): { href: string; end: number } | undefined {
   while (outside && (md[start] === " " || md[start] === "\t")) start++;
-  let end = linkEnd(md, start, !!outside);
+  let end: number;
+  let bracketed: string | undefined;
+  if (outside && md[start] === "<") {
+    BRACKETED.lastIndex = start;
+    bracketed = BRACKETED.exec(md)?.[1];
+    if (!bracketed) return undefined;
+    end = BRACKETED.lastIndex;
+  } else end = linkEnd(md, start, !!outside);
   let afterTitle: number | undefined;
   if (end >= 0 && md[end] !== ")") {
     TITLE.lastIndex = end;
     if (TITLE.test(md)) afterTitle = TITLE.lastIndex;
+    else if (bracketed) return undefined;
     else end = linkEnd(md, start);
   }
-  const href = end < 0 ? undefined : linkOf(md.slice(start, end));
+  const href = end < 0 ? undefined : linkOf(bracketed ?? md.slice(start, end));
   return href ? { href, end: afterTitle ?? end + 1 } : undefined;
 }
 
@@ -243,7 +253,7 @@ function tokens(md: string, outside?: Outside): Token[] {
       PICTURE.lastIndex = i;
       const [all = ch, alt, scheme = ""] = PICTURE.exec(md) ?? [];
       const start = i + all.length - scheme.length;
-      const to = /^[ \t]*https?:/i.test(md.slice(start)) ? addressAt(md, start, outside) : undefined;
+      const to = /^[ \t]*<?https?:/i.test(md.slice(start)) ? addressAt(md, start, outside) : undefined;
       if (to) out.push({ t: "picture", alt: plain(fromMarkdown(alt!, {})), href: to.href });
       // One beside the file the words came from stays as it is written, as a link to there does (linkOf).
       else text(scheme ? ch : all);

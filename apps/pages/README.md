@@ -200,6 +200,8 @@ block's words are inline Markdown (`shared/doc.ts` says how).
   For links and pictures, import and multiline plain-text paste ignore spaces
   and tabs before the address and leave out a title after it, as in
   `[About]( https://example.org "About us")` and `![A cat]( https://example.org/cat.png)`.
+  Put either address in angle brackets to keep a parenthesis without its pair,
+  as in `[About](<https://example.org/a)b> "About us")`.
 - **"@"** opens a menu of who the page is shared with, a few days, and what
   the person can link to: their pages, and their files in other apps, their apps
   and their conversations in Chat, by name (`alto.files.links()`, which Alto asks
