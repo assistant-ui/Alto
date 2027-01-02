@@ -54,6 +54,8 @@ export function usePlayer<E extends HTMLMediaElement>() {
       },
       onPlay: () => setPlaying(true),
       onPause: () => setPlaying(false),
+      // A new `src` on the same element stops what played with no `pause`, and starts over.
+      onEmptied: () => (setPlaying(false), setAt(0), setLength(0)),
       onSeeked: (e: SyntheticEvent<E>) => setAt(e.currentTarget.currentTime),
     },
   };
