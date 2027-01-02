@@ -11,6 +11,7 @@ import { AppWindow, Check, ChevronRight, CircleCheck, CircleX, ImageOff, LoaderC
 import { useEffect, useState } from "react";
 import { STEPS, type Answer, type Card, type Check as Checked, type Progress, type Step } from "../shared/craft";
 import type { Run } from "../shared/runs";
+import { keepAnswer, keptAnswer, useTurn } from "./composer";
 import { plural } from "./words";
 
 const ORDER = Object.keys(STEPS) as Step[];
@@ -26,12 +27,14 @@ export function CraftPanel({ run, progress, loading, worker, answer }: { run: Ru
   const closed = progress?.cards.filter((c) => !waits(c)) ?? [];
   // The newest round first: it's the one the build stands at.
   const checks = [...(progress?.checks ?? [])].reverse();
+  // What is kept became somebody else's: the cards start again with theirs.
+  const turn = useTurn();
   return (
     <section aria-label="Craft Anything" className={cn(PANEL, "mt-4 flex flex-col gap-4")}>
       <Steps run={run} step={progress?.step} />
       <Said run={run} progress={progress} loading={loading} />
       {open.map((card) => (
-        <CardBox key={card.id} card={card} answer={answer && ((a) => answer(card.id, a))} />
+        <CardBox key={`${turn} ${card.id}`} run={run.id} card={card} answer={answer && ((a) => answer(card.id, a))} />
       ))}
       {closed.length > 0 && (
         <details className="group text-meta">
@@ -114,10 +117,11 @@ function Said({ run, progress, loading }: { run: Run; progress?: Progress; loadi
  * A question or approval Craft Anything waits on, with its answers (none for a viewer, who can't answer); once answered,
  * what was said and whether it went.
  */
-function CardBox({ card, answer }: { card: Card; answer?: (answer: Answer) => Promise<unknown> }) {
+function CardBox({ run, card, answer }: { run: number; card: Card; answer?: (answer: Answer) => Promise<unknown> }) {
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string>();
-  const [typed, setTyped] = useState("");
+  // What was typed and not sent comes back after a reload or another page of Bakeoff.
+  const [typed, setTyped] = useState(() => keptAnswer(run, card.id));
   // The answer given here, until the run's document has it.
   const [given, setGiven] = useState<Answer>();
   const said = card.answer ?? given;
@@ -126,7 +130,13 @@ function CardBox({ card, answer }: { card: Card; answer?: (answer: Answer) => Pr
     setBusy(true);
     setProblem(undefined);
     answer(a)
-      .then(() => setGiven(a), (e: unknown) => setProblem(errorText(e)))
+      .then(
+        () => {
+          keepAnswer(run, card.id, "");
+          setGiven(a);
+        },
+        (e: unknown) => setProblem(errorText(e)),
+      )
       .finally(() => setBusy(false));
   };
   // Long choices wrap rather than run off a phone's width.
@@ -173,7 +183,11 @@ function CardBox({ card, answer }: { card: Card; answer?: (answer: Answer) => Pr
                 if (typed.trim()) send({ text: typed });
               }}
             >
-              <Input aria-label="Answer" placeholder={card.choices.length ? "Or write an answer" : "Your answer"} value={typed} disabled={busy} className="h-control" onChange={(e) => setTyped(e.target.value)} />
+              <Input aria-label="Answer" placeholder={card.choices.length ? "Or write an answer" : "Your answer"} value={typed} disabled={busy} className="h-control" onChange={(e) => {
+                  setTyped(e.target.value);
+                  keepAnswer(run, card.id, e.target.value);
+                }}
+              />
               <Button type="submit" size="sm" variant="outline" disabled={busy || !typed.trim()}>
                 Send
               </Button>

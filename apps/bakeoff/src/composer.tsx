@@ -62,7 +62,7 @@ const offeredAgents = (said: readonly Agent[] | undefined): Partial<Record<Agent
 type Job = "build" | "craft";
 const JOBS: Record<Job, { label: string; icon: typeof Bot }> = { build: { label: "Build", icon: Bot }, craft: { label: "Craft", icon: Hammer } };
 
-/** The file open here, and the person's own (alto-ui/own-kept), for the composer's kept words: one for a new run, one per run to run again. */
+/** The file open here, and the person's own (alto-ui/own-kept), for kept words: the composer's (one for a new run, one per run to run again) and a craft card's answer. */
 let fileId = "";
 let own!: Own;
 /** Counts the times what is kept became somebody's else: the composer starts again with what is there. */
@@ -71,15 +71,24 @@ const turns = new Set<() => void>();
 const startAgain = () => (turn++, turns.forEach((fn) => fn()));
 export const useTurn = () => useSyncExternalStore((fn) => (turns.add(fn), () => turns.delete(fn)), () => turn);
 const composerKey = (from?: number) => `bakeoff:new-run:${fileId}:${from ?? "new"}`;
+const answersKey = (run?: number) => `bakeoff:answer:${fileId}:${run}:`;
 type Picks = { agent: Agent; model: string; effort: string; mode: Mode };
 type KeptRun = { prompt: string; /** Each window's, where somebody wrote one. Without them `prompt` says what the box does: the run's own, or nothing where it was emptied. */ prompts?: Texts; job: Job; target: string; base?: string; /** The run's own base, which `base` and `setup` started as. */ was?: RunBase; setup?: string; test?: Test } & Partial<Picks>;
 
 export function initDrafts(id: string) {
   fileId = id;
-  own = ownKept({ left: startAgain, known: (before, now) => !now.size && before(composerKey(placeOf(location.pathname, location.search).run)) !== undefined && startAgain() });
+  own = ownKept({
+    left: startAgain,
+    known: (before, now) => {
+      const { run } = placeOf(location.pathname, location.search);
+      if (!now.size && (before(composerKey(run)) !== undefined || own.keys(answersKey(run)).length)) startAgain();
+    },
+  });
 }
 export const hasDraft = (run: number) => !!own.kept(composerKey(run));
 export const dropDraft = (run: number) => own.keep(composerKey(run), undefined);
+export const keptAnswer = (run: number, card: string) => own.kept<string>(answersKey(run) + card) ?? "";
+export const keepAnswer = (run: number, card: string, words: string) => own.keep(answersKey(run) + card, words || undefined);
 
 /**
  * The composer: the job, the prompt, growing with it, and under it the agent, model and effort pickers (for a craft
