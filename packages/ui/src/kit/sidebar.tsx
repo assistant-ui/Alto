@@ -129,8 +129,8 @@ function Pages({ children }: { children: ReactNode }) {
   );
 }
 
-/** Rows that belong together, under a label that folds them. `keepAs`: a name to keep whether it is folded under, in the page's own storage. `end`: buttons that show while the pointer is on the section, and always on a touch screen. `act`: one after them that always shows, such as New. */
-export function SidebarSection({ label, end, act, defaultOpen = true, keepAs, children }: { label: string; end?: ReactNode; act?: ReactNode; defaultOpen?: boolean; keepAs?: string; children: ReactNode }) {
+/** Rows that belong together, under a label that folds them. `keepAs`: a name to keep whether it is folded under, in the page's own storage. `end`: buttons that show while the pointer is on the section, and always on a touch screen. `act`: one after them that always shows, such as New. `folded`: what shows under the label while it is folded, such as rows with something new. */
+export function SidebarSection({ label, end, act, defaultOpen = true, keepAs, folded, children }: { label: string; end?: ReactNode; act?: ReactNode; defaultOpen?: boolean; keepAs?: string; folded?: ReactNode; children: ReactNode }) {
   const [open, setOpen] = useState(() => (keepAs === undefined ? undefined : kept<boolean>(`section:${keepAs}`)) ?? defaultOpen);
   const fold = () => {
     setOpen(!open);
@@ -148,6 +148,7 @@ export function SidebarSection({ label, end, act, defaultOpen = true, keepAs, ch
         {act && <div className="sidebar-act">{act}</div>}
       </div>
       <Fold open={open}>{children}</Fold>
+      {!open && folded}
     </section>
   );
 }

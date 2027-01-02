@@ -61,7 +61,8 @@ export function CommunityMenu({ name, isAdmin, canInvite, onInvite, onDownload, 
 
 /**
  * The sidebar: the channels above every category, then a folding section for each category, in order. Unread ones are
- * in ink; the open one is gray. An admin's rows have a menu, and drag to another place.
+ * in ink, and stay in view while their category is folded; the open one is gray. An admin's rows have a menu, and drag to
+ * another place.
  */
 export function ChannelList({ categories, inCategory, open, unread, mentions, isAdmin, me, rank, onOpen, onNew, onNewCategory, onEdit, onAgent, onDelete, welcome, onRenameCategory, onDeleteCategory, onMove, onMoveCategory, onInvite }: {
   categories: Category[];
@@ -203,10 +204,13 @@ export function ChannelList({ categories, inCategory, open, unread, mentions, is
       </div>
       {categories.map((cat, ci) => {
         const list = inCategory(cat.id);
+        // Folded, it still shows what has something new, and the open one.
+        const folded = list.map((c, i) => (c.id === open || unread(c) || mentions(c) > 0) && row(c, i, list));
         return (
           <div key={cat.id} onDragOver={overEnd(list)} onDrop={drop(cat.id, list.length)}>
             <SidebarSection
               label={cat.name}
+              folded={folded}
               end={
                 isAdmin && (
                   <Menu label={cat.name} align="end" trigger={<IconButton icon={MoreHorizontalIcon} label="More" size={16} />}>
