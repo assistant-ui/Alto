@@ -1,6 +1,6 @@
 import { StatewireReject, type StatewireHost } from "statewire/host";
 import { tool, type StatewireMcp } from "statewire/mcp";
-import { markOf, mayGo, notDone } from "alto-ui/as-seen";
+import { markOf, mayGo, nameFew, notDone } from "alto-ui/as-seen";
 import type { McpCommands } from "../../../shared/mcp";
 import { endsOf, middle, turn, type Pt } from "../../shared/geometry";
 import { COLORS, DEFAULTS, fieldsOf, FILLS, itemOf, KINDS, settle, SHAPES, type Item, type Kind, type Patch, type Settings, type State } from "../../shared/board";
@@ -33,7 +33,7 @@ export const ITEM = {
   additionalProperties: true,
 } as const;
 
-const HELP = `Every item has id, kind, x and y (its top left corner in board pixels, y growing down), w and h (its size), rot (degrees clockwise about its middle), z (its place in the pile, higher is nearer), and maybe group (items sharing one move together) and lock (true keeps it as it is). By kind:
+const HELP = `Every item has id, kind, x and y (its top left corner in board pixels, y growing down), w and h (its size), rot (degrees clockwise about its middle), z (its place in the pile, higher is nearer), and maybe group (items sharing one move together) and lock (true keeps it as it is: change and remove refuse it until it is unlocked with lock: null). By kind:
 - shape: shape (${SHAPES.join(", ")}), fill (${FILLS.join(", ")}), stroke (none, ${COLORS.join(", ")}), sw (line width), dash (solid, dash, dot), and words.
 - note: a sticky note. fill, and words.
 - text: words on the board itself, as wide as w.
@@ -69,6 +69,23 @@ export function canvasMcpTools({
       return item && "text" in item && item.text && !mayGo({ text: item.text, rev: markOf(item.text) }, rev, typeof to === "string" ? to : undefined) ? [{ id, rev, text: item.text }] : [];
     });
     if (stale.length) throw new StatewireReject(notDone(...stale.map(({ id, rev, text }) => ({ what: `Item ${id}`, named: rev, now: markOf(text), text }))), { code: "stale" });
+  };
+  /**
+   * An agent changes or removes a locked item only once it unlocks it, in the same change or an earlier one: else the whole
+   * call stops, and names each. A change to what is there already is its own call, sent again.
+   */
+  const unlocked = (named: ({ id: string } & Record<string, unknown>)[], removes = false) => {
+    const freed = new Set<string>();
+    const held = new Set<string>();
+    for (const one of named) {
+      const item = one && (state.items.find((i) => i.id === one.id) as (Item & Record<string, unknown>) | undefined);
+      if (!item?.lock) continue;
+      if ("lock" in one && !one.lock) freed.add(one.id);
+      else if (!freed.has(one.id) && (removes || Object.entries(one).some(([key, value]) => key !== "rev" && JSON.stringify(value ?? null) !== JSON.stringify(item[key] ?? null)))) held.add(one.id);
+    }
+    if (!held.size) return;
+    const [is, them, each] = held.size > 1 ? ["are", "them", "each"] : ["is", "it", "it"];
+    throw new StatewireReject(`Nothing was done. ${nameFew([...held])} ${is} locked, to stay as ${held.size > 1 ? "they are" : "it is"}. If you mean to ${removes ? `remove ${them}, call change with lock: null for ${each} first` : `change ${them}, send lock: null for ${each} too, in the same change`}.`, { code: "locked" });
   };
   /** Refuses another kind than the item's, and a field that items of its kind don't have: it would be left out without a word, and the agent believe it done. */
   const known = (kind: Kind | undefined, sent: object, done: "added" | "changed") => {
@@ -120,12 +137,13 @@ export function canvasMcpTools({
       },
     }),
     change: tool({
-      description: "Changes items: { changes: [{ id, x, y }, { id, rev, text }] }, each change an item's id and the fields to change, as list shows them. One with text needs rev, the one list, get, add or change answered for the item: where somebody has changed its words since, the whole call is refused, with what they say now. null takes group, lock, from or to away. A change for an item that is gone does nothing. Answers the ids changed, and the new revs of those rewritten, by id.",
+      description: "Changes items: { changes: [{ id, x, y }, { id, rev, text }] }, each change an item's id and the fields to change, as list shows them. One with text needs rev, the one list, get, add or change answered for the item: where somebody has changed its words since, the whole call is refused, with what they say now. null takes group, lock, from or to away. A locked item refuses the whole call, unless its change, or an earlier one in the call, has lock: null. A change for an item that is gone does nothing. Answers the ids changed, and the new revs of those rewritten, by id.",
       parameters: { type: "object", properties: { changes: { type: "array", items: { type: "object", description: "The item's id, and the fields to change: any that list shows of it.", properties: { id: { type: "string" }, x: { type: "number" }, y: { type: "number" }, text: { type: "string", description: "Its new words. Send rev with them." }, rev: { type: "string", description: "The item's, as you read it." } }, required: ["id"], additionalProperties: true } } }, required: ["changes"], additionalProperties: false },
       annotations: { idempotentHint: true },
       execute: async ({ changes }, { caller }) => {
         const all = sent<Patch & { rev?: unknown }>(caller, "change it", changes, "the changes");
         for (const c of all) known(c && state.items.find((i) => i.id === c.id)?.kind, c, "changed");
+        unlocked(all);
         const rewritten = all.filter((c) => c && "text" in c);
         asRead(rewritten);
         const done = commands.as(caller).change(all.map((c) => (c && typeof c === "object" ? (({ rev: _, ...patch }) => patch as Patch)(c) : c)));
@@ -137,11 +155,12 @@ export function canvasMcpTools({
       },
     }),
     remove: tool({
-      description: "Takes items off the board, by their ids. They are gone for everyone on it. revs: for each item with words, by its id, the rev list, get, add or change answered for it. Where somebody has changed the words of one since, the whole call is refused, with what it says now.",
+      description: "Takes items off the board, by their ids. They are gone for everyone on it. A locked item refuses the whole call: unlock it with change first. revs: for each item with words, by its id, the rev list, get, add or change answered for it. Where somebody has changed the words of one since, the whole call is refused, with what it says now.",
       parameters: { type: "object", properties: { ids: { type: "array", items: { type: "string" } }, revs: { type: "object", additionalProperties: { type: "string" } } }, required: ["ids"], additionalProperties: false },
       annotations: { destructiveHint: true, idempotentHint: true },
       execute: async ({ ids: list, revs }, { caller }) => {
         const ids = sent<string>(caller, "remove from it", list, "the ids");
+        unlocked(ids.map((id) => ({ id })), true);
         asRead(ids.map((id) => ({ id, rev: (revs as Record<string, unknown> | undefined)?.[id] })));
         const at = tipOf(ids, state.items);
         // The lines joined to them let go, at once with it: nothing is waited for between what was read and the remove.
