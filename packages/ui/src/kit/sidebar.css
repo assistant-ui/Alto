@@ -159,6 +159,10 @@
   background: none !important;
   transition: none;
 }
+/* The keyboard is on the open one. */
+.sidebar-item > [aria-current]:focus-visible {
+  background: var(--kit-press) !important;
+}
 @media (hover: hover) and (prefers-reduced-motion: no-preference) {
   .sidebar-fill[data-slide] {
     transition: transform 220ms var(--kit-ease);

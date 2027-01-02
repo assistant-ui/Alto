@@ -38,6 +38,12 @@
   background: var(--kit-solid);
   box-shadow: inset 0 0 0 1px var(--kit-solid);
 }
+/* The keyboard is on it: a ground around the box, which is filled itself once it is checked. */
+.checkbox:focus-visible {
+  box-shadow:
+    inset 0 0 0 1px var(--kit-ink-3),
+    0 0 0 4px var(--kit-press);
+}
 .checkbox path {
   fill: none;
   stroke: currentColor;

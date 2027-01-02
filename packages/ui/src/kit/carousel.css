@@ -18,6 +18,9 @@
   border-radius: 16px;
   scrollbar-width: none;
 }
+.carousel-view:focus-visible {
+  background: var(--kit-press);
+}
 .carousel-view::-webkit-scrollbar {
   display: none;
 }
