@@ -96,7 +96,7 @@ export async function promote(config, versionId, { olderSecrets = false, token =
       method,
       headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
       ...(body && { body: JSON.stringify(body) }),
-      // At another address a change may wait for a person's yes. Giving up would say it isn't made while it still can be.
+      // The vault may send HTTP 200 while waiting for approval. A later refusal comes in the body.
       ...(!((process.env.CLOUDFLARE_API_BASE_URL || olderSecrets) && method !== "GET") && { signal: AbortSignal.timeout(30_000) }),
     });
     const answer = await res.json().catch(() => ({}));

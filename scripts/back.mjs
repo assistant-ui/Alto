@@ -43,7 +43,8 @@ async function history(config) {
   // Keep the deployment history usable when the list is short or unavailable.
   await Promise.all([...new Set(ids)].filter((id) => !versions.has(id)).map(async (id) => {
     const v = await detail(id);
-    if (v) versions.set(id, versionInfo(v));
+    if (!v) throw new Error(`${name}: can't read deployed version ${id}. Can't identify the previous dashboard`);
+    versions.set(id, versionInfo(v));
   }));
   // A secret version keeps its own id and runs the code of the preceding upload.
   const ordered = [...versions.values()].sort((a, b) => b.number - a.number);
@@ -56,7 +57,7 @@ async function history(config) {
   }
   const all = ids.map((id) => versions.get(id));
   if (!all[0]?.sha || !all[0].time) throw new Error(`${name}: can't tell which commit is live`);
-  return { commits: all.filter((v) => v?.sha && v.time), listed, detail };
+  return { commits: all.filter((v) => v.sha && v.time), listed, detail };
 }
 
 function versionInfo({ id, number, annotations = {}, metadata }) {
@@ -150,17 +151,16 @@ else {
       first = worker;
     } catch (e) {
       console.error(`back: ${config.name}: ${e.message}`);
-      if (first && e.status >= 400 && e.status < 500) {
-        // Restore the pair only while the first Worker still has the version we put live.
+      if (first) {
+        // Restore the pair only if the second Worker stayed put and the first still has our version.
         try {
+          confirmLive(config, worker.live.id, await liveVersionId(config));
           confirmLive(first.config, first.to.id, await liveVersionId(first.config));
           await put(first.config, first.live.id, "restore previous dashboard");
           console.error(`Restored ${first.config.name} to its original version.`);
         } catch (error) {
           console.error(`Could not restore ${first.config.name}: ${error.message}. Check both live versions.`);
         }
-      } else if (first) {
-        console.error(`${first.config.name} went back. Check both live versions before trying again.`);
       }
       process.exit(1);
     }
