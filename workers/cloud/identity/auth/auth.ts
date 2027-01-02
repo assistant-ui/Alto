@@ -37,6 +37,11 @@ const memberships = new WeakMap<Person, Membership>();
  */
 export const membershipOf = (p: Person): Membership | undefined => memberships.get(p);
 
+const deviceLogins = new WeakMap<Person, string>();
+
+/** The device login (a CLI's) a person came with, by accounts' name for it, which no other login ever gets: accounts' sign-ins only. */
+export const deviceLoginOf = (p: Person): string | undefined => deviceLogins.get(p);
+
 /** A person as a host knows them: an opaque id, and what to show. Never an email. */
 export interface Person {
   id: string;
@@ -113,6 +118,7 @@ export function accountsAuth(config: { issuer: string; audience: string | string
       confirmed: isConfirmed({ staff: !!p.staff, emailVerified: p.claims.email_verified === true }),
       member: (extraMembers) => isMember({ staff: p.staff, email: p.email, emailVerified: p.claims.email_verified === true }, extraMembers),
     };
+    if (!p.sessionId && p.loginId) deviceLogins.set(person, p.loginId);
     memberships.set(person, { staff: !!p.staff, email: p.email ?? null, emailVerified: p.claims.email_verified === true, orgs: p.orgs.map((o) => o.id).slice(0, 50) });
     return person;
   };

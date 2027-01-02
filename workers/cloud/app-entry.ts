@@ -108,7 +108,7 @@ export class AppEntry extends WorkerEntrypoint<Env> {
     // An app's own DBAT token (workers/cloud/identity/auth/dbat.ts), from the app's origin: its call never passed through the shell.
     // Else the app token the shell adds to what an app sends through it, from the shell's origin (or a CLI's).
     const direct = peekTokenType(token) === DBAT_TOKEN_TYPE;
-    let claims: { sub: string; aud: string; exp?: number; lbl: string; name?: string; img?: string; via?: "cli"; cnf?: { jkt: string }; cap?: "viewer" };
+    let claims: { sub: string; aud: string; exp?: number; lbl: string; name?: string; img?: string; via?: "cli"; cnf?: { jkt: string }; cap?: "viewer"; sid?: string; iat?: number };
     let screen: ScreenFrame | undefined;
     if (direct) {
       try {
@@ -157,6 +157,8 @@ export class AppEntry extends WorkerEntrypoint<Env> {
       } catch (e) {
         return fail("wrong-origin", e instanceof OriginError ? e.message : "wrong origin", 403);
       }
+      // A CLI's token ends with its device login (alto logout), not only after its hour.
+      if (claims.via === "cli" && claims.sid && (await this.ctx.exports.DbatStore.getByName(claims.sub).isSignedOut(claims.sid, claims.iat!))) return signedOut();
     }
     if (!direct && request.headers.has(SCREEN_HEADER)) {
       try { screen = JSON.parse(request.headers.get(SCREEN_HEADER)!); } catch {}

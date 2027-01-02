@@ -44,7 +44,7 @@ export interface AppTokenClaims {
   img?: string;
   /** "cli": minted for a CLI signed in by device login. Never sent by a browser. */
   via?: "cli";
-  /** The device login it was minted for, on a host whose CLIs sign in as an agent (workers/cloud/identity/auth/auth.ts Login.id). */
+  /** A CLI's: the device login it was minted for, and ends with (accounts' name for it; on a personal host auth.ts Login.id). */
   sid?: string;
   /** The key (its RFC 7638 thumbprint) the token is bound to: it stands only with that key's proof for each request. */
   cnf?: { jkt: string };

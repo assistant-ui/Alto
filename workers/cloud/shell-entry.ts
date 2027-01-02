@@ -4,7 +4,7 @@ import type { CloudExports } from "./platform/rpc";
 import { WorkerEntrypoint } from "cloudflare:workers";
 import { appRunner, appStore, didBatch, hookQueue, keptDid, movedTo, publicDid, storageDid, storeOf } from "./identity/did/did-alias";
 import { BUNDLE_HASH } from "../../packages/app-bundle/src/swbn/integrity";
-import { MEMBERS_ONLY, NotAMember, SignInUnavailable, UNCONFIRMED, Unconfirmed, accountsAuth, sharedVerify, membershipOf } from "./identity/auth/auth";
+import { MEMBERS_ONLY, NotAMember, SignInUnavailable, UNCONFIRMED, Unconfirmed, accountsAuth, sharedVerify, deviceLoginOf, membershipOf } from "./identity/auth/auth";
 import { labelForId, parseDid } from "../../packages/app-bundle/src/swbn/identity";
 import type { Upload } from "../dashboard/store-uploads";
 import { BUNDLE_PART_BYTES, MAX_PARTS_BUNDLE_BYTES, type Deployed } from "./apps/deployment/deploy";
@@ -419,7 +419,7 @@ export class ShellEntry extends WorkerEntrypoint<Env> {
   }
 
   /** The person a verified accounts token names, with the name and avatar it carries. */
-  async #person(request: Request): Promise<({ sub: string; handle?: string } & Profile) | undefined> {
+  async #person(request: Request): Promise<({ sub: string; handle?: string; deviceLogin?: string } & Profile) | undefined> {
     // `Bearer`, or `DPoP` with its proof: a CLI's login bound to a key (workers/cloud/identity/auth/auth.ts, verifyRequest).
     if (!/^(Bearer|DPoP) /.test(request.headers.get("authorization") ?? "")) return undefined;
     // This host's auth adapter (workers/cloud/identity/auth/auth.ts): assistant-ui accounts.
@@ -432,6 +432,12 @@ export class ShellEntry extends WorkerEntrypoint<Env> {
     if (p && by !== null && by !== p.id) throw new OtherPerson();
     // Before anything of theirs is written.
     if (p && (await this.#closing(p.id))) throw new AccountClosing();
+    // A CLI that signed out (/cli/sign-out): its access token is good at accounts for minutes more, and at Alto no longer.
+    const deviceLogin = p ? deviceLoginOf(p) : undefined;
+    if (p && deviceLogin) {
+      const { iat } = claimsIn(request.headers.get("authorization")!.replace(/^\S+ /, ""));
+      if (await this.#dbatStore(p.id).isSignedOut(deviceLogin, iat)) return undefined;
+    }
     // Kept for agents' refreshes (oauth/routes.ts memberNow), from every verified sign-in, a refused one too (first, so
     // a sign-in that no longer passes replaces a record that did); written when it changed, once per person per isolate.
     const membership = p && membershipOf(p);
@@ -452,7 +458,7 @@ export class ShellEntry extends WorkerEntrypoint<Env> {
     if (p?.confirmed === false) throw new Unconfirmed();
     // The Discord gate (discord.ts), on the same requests.
     if (p && request.headers.get(DISCORD_GATE) === "1" && (await this.#gateAccess(request, p.id)) !== "member") throw new NotInDiscord();
-    return p ? { sub: p.id, name: p.name, image: p.image, handle: p.handle } : undefined;
+    return p ? { sub: p.id, name: p.name, image: p.image, handle: p.handle, deviceLogin } : undefined;
   }
 
   /**
@@ -961,6 +967,14 @@ export class ShellEntry extends WorkerEntrypoint<Env> {
       return json(await this.ctx.exports.Drive.getByName(user).home(sent.device, sent.since, sent.writes, sent.expect, sent.marks));
     }
     if (path === "/home/watch" && request.method === "GET") return this.ctx.exports.Drive.getByName(user).fetch(new Request("https://drive.internal/home", { headers: { upgrade: request.headers.get("upgrade") ?? "" } }));
+    // alto logout: this device login is out of Alto at once, with every token it holds (#person, AppEntry). A login never
+    // comes back under its name, so a token that a renewal under way still gets is out too: hence the day ahead.
+    if (path === "/cli/sign-out" && request.method === "POST") {
+      if (!person!.deviceLogin) return fail("old-login", "This sign-in has no name of its own.", 400);
+      await this.#dbatStore(user).signedOut(person!.deviceLogin, Math.ceil(Date.now() / 1000) + 24 * 60 * 60);
+      log("cli-sign-out", {});
+      return json({ signedOut: true });
+    }
     // /token: the shell's, per app, bound to the key its page names (`jkt`), so it stands only with that key's proof
     // for each request (routing.ts checkShell). /cli/token: the same for a CLI signed in by
     // device login (the dashboard worker sends it here only without an Origin);
@@ -980,7 +994,7 @@ export class ShellEntry extends WorkerEntrypoint<Env> {
         lbl: await labelForId(app),
         name: person!.name,
         img: person!.image,
-        ...(cli ? { via: "cli" as const } : { jkt: jkt as string }),
+        ...(cli ? { via: "cli" as const, sid: person!.deviceLogin } : { jkt: jkt as string }),
       });
       // What Alto last saw of this person, for LiveWorkers they are a member of but never opened.
       if (person!.name || person!.image) {
