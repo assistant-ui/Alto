@@ -21,11 +21,11 @@
 // words, the first row its headings: [["Name","Due"],["Ana","4 March"]]. Its cells are plain too.
 import { pathProblem, SANDBOX, type SandboxFile } from "../../shared/sandbox/files";
 import { revsAfter, unreadBlocks } from "alto-ui/agent-blocks";
-import { leftOf, markOf, revsOfParts, unreadParts, type Unread } from "alto-ui/as-seen";
+import { leftOf, markOf, type Moved, revsOfParts, unreadParts, type Unread } from "alto-ui/as-seen";
 import { REACTIONS, TABLE } from "alto-ui/file-rules";
 import { lay, layComment, layLine, type CommentEdit } from "alto-ui/lay";
 import { isOneLine, oneLine } from "alto-ui/one-line";
-import { eitherWay, layBlocks, overfills, type Blocks } from "alto-ui/lay-blocks";
+import { eitherWay, layBlocks, overfills, placements, readPlacement, type Blocks, type Placement } from "alto-ui/lay-blocks";
 import { hunksOf, lineHunks, type Hunk } from "alto-ui/line-hunks";
 import { rebase, stretch, wordsOf } from "alto-ui/rebase";
 import { idsFor, laidTables, saidIds, sameIds, tableBeside, tableOf, withIds as tableWithIds, withIdsIn, withIdsOn as tablesOn, type Table, type TableIds } from "alto-ui/tables";
@@ -69,7 +69,7 @@ export function tableRows(text: string): string[][] {
 /** The kinds that are rows of a list: they can be set in, under the row above. */
 export const LISTS: readonly Kind[] = ["bullet", "number", "todo"];
 
-export type Block = {
+export type Block = Moved & {
   id: string;
   kind: Kind;
   /** Its words, as inline Markdown; a code block's are plain; a table's are its rows (tableText) a sandbox's its files (sandboxText), an app's the page of it that shows (appPage), and a grid's its rows of boxes (gridText), and a media block's what its file is (mediaText). A divider's is "". */
@@ -192,7 +192,7 @@ export type Edit = {
   /** Blocks that are new or changed, whole. A new one goes last unless `place` names it. */
   put?: Block[];
   /** Where blocks go, one after another: after that block, or first (null). One whose `after` is gone stays where it is. */
-  place?: { id: string; after: string | null }[];
+  place?: Placement[];
   remove?: string[];
   /** A paragraph was split or joined: the words of `from` from its place on are in `to` now, from that place on. Places count the plain text. Comments on them go along. */
   words?: { from: { id: string; at: number }; to: { id: string; at: number } };
@@ -548,7 +548,7 @@ export function block(input: unknown): Block {
   const color = kind === "callout" ? COLORS.find((c) => c === b.color) : undefined;
   const ink = kind === "callout" ? COLORS.find((c) => c === b.ink) : undefined;
   const icon = kind === "callout" && typeof b.icon === "string" && (EMOJI.test(b.icon) || GLYPH.test(b.icon)) ? b.icon : undefined;
-  return { id: id(b.id), kind, text, ...(ids && { ids }), ...(boxIds && { boxIds }), ...(kind === "todo" && b.checked === true && { checked: true as const }), ...(indent > 0 && { indent }), ...(start !== undefined && { start }), ...(color && { color }), ...(ink && { ink }), ...(icon && { icon }) };
+  return { id: id(b.id), kind, text, ...(ids && { ids }), ...(boxIds && { boxIds, ...boxGuesses(boxIds, b) }), ...(kind === "todo" && b.checked === true && { checked: true as const }), ...(indent > 0 && { indent }), ...(start !== undefined && { start }), ...(color && { color }), ...(ink && { ink }), ...(icon && { icon }) };
 }
 
 /** A block kept by an older page, also when sent back as the base of an edit. */
@@ -618,7 +618,8 @@ function boxesWithIds(b: Block, was?: Block, beside?: Block): Block {
     return { ...b, boxIds, ...(guessedBoxIds.length && { guessedBoxIds }) };
   };
   const sent = validBoxes(cells.length, b.boxIds);
-  if (sent) return beside && was?.guessedBoxIds ? identified(sent) : b;
+  // An editor sends the marks for this version, including an empty list when Undo restores an unmarked box.
+  if (sent) return beside && was?.guessedBoxIds && !b.guessedBoxIds ? identified(sent) : b;
   const lines = (cells: Cell[]): [string, string][] => cells.map(({ name, html }) => [name, html]);
   const after = lines(cells);
   if (was?.kind !== "grid") return { ...b, boxIds: saidIds(after).rows };
@@ -677,7 +678,13 @@ function boxesWithIds(b: Block, was?: Block, beside?: Block): Block {
   return identified([...ids.slice(0, from), ...middle, ...ids.slice(to)], guesses);
 }
 
-function guessOf(b: Block, id: string): string | undefined {
+/** Keep one valid mark per surviving box, in reading order. */
+export function boxGuesses(boxIds: string[], b: { guessedBoxIds?: unknown }) {
+  const guessedBoxIds = boxIds.flatMap((id) => guessOf(b, id) ?? []);
+  return guessedBoxIds.length || (Array.isArray(b.guessedBoxIds) && !b.guessedBoxIds.length) ? { guessedBoxIds } : {};
+}
+
+function guessOf(b: { guessedBoxIds?: unknown }, id: string): string | undefined {
   if (!Array.isArray(b.guessedBoxIds)) return;
   return b.guessedBoxIds.find((g) => g === id ||
     (typeof g === "string" && g.startsWith(id + ":") && /^[a-z0-9]{1,11}$/.test(g.slice(id.length + 1))));
@@ -700,7 +707,7 @@ export const withIdsOn = <P extends Page>(page: P, last: Map<string, Block>): P 
   return blocks === page.blocks ? page : { ...page, blocks };
 };
 /** A block as an agent reads it. */
-export const withoutIds = ({ ids: _, boxIds: _boxes, guessedBoxIds: _guessed, ...b }: Block): Block => b;
+export const withoutIds = ({ moved: _move, earlier: _earlier, ids: _, boxIds: _boxes, guessedBoxIds: _guessed, ...b }: Block): Block => b;
 
 /** A callout's look, of a block or on its own. */
 export type Look = Pick<Block, "color" | "ink" | "icon">;
@@ -840,10 +847,7 @@ export function readEdit(input: unknown, page: Page): Edit {
   const put = list(e.put, "put")
     .map(block)
     .filter((b) => !(b.kind !== "media" && page.blocks[b.id]?.kind === "media" && b.text.includes(mediaOf(page.blocks[b.id]!.text).id)));
-  const place = list(e.place, "place").map((p) => {
-    const { id: which, after } = (typeof p === "object" && p ? p : {}) as { id?: unknown; after?: unknown };
-    return { id: id(which), after: after === null || after === undefined ? null : id(after) };
-  });
+  const place = list(e.place, "place").map((p) => readPlacement(p, id, page.blocks));
   const remove = list(e.remove, "remove").map(id);
   if (place.length) edit.place = place;
   if (remove.length) edit.remove = remove;
@@ -860,7 +864,7 @@ export function readEdit(input: unknown, page: Page): Edit {
   const named = new Set([...put.map((b) => b.id), ...remove]);
   const from = (Array.isArray(e.from) ? (e.from as (Block | null)[]) : []).filter((b): b is Block => !!b && named.has(b.id) && KINDS.includes(b.kind) && typeof b.text === "string" && b.text.length <= MAX.text);
   const given = withIdsIn(put, from.map(keptBlock), page.blocks, rowsIn);
-  // A base that is the block as it stands knows its guesses too: the page's editor keeps the ids alone.
+  // A base that is the block as it stands knows its guesses too: older pages may send the ids alone.
   const was = new Map(given.from.map((b) => [b.id, boxesWithIds(b, page.blocks[b.id], same(b, page.blocks[b.id]) ? page.blocks[b.id] : undefined)]));
   if (put.length) edit.put = given.put.map((b) => boxesWithIds(b, was.get(b.id) ?? page.blocks[b.id], page.blocks[b.id]));
   if (from.length) edit.from = [...was.values()];
@@ -1095,9 +1099,9 @@ function bothBoxes(from: Block, mine: Block, now: Block): Block | undefined {
   const guessedBoxIds: string[] = [];
   const cells = rows.map((row) => row.map((id) => {
     const [previous, m, t] = [was.guess(id), my.guess(id), their.guess(id)];
-    const guess = m && m !== previous ? m : t ?? m;
-    if (guess) guessedBoxIds.push(guess);
     const [had, a, b] = [was.cells.get(id), my.cells.get(id), their.cells.get(id)];
+    const guess = !a ? t : !b || m !== previous ? m : t;
+    if (guess) guessedBoxIds.push(guess);
     if (!a || !b) return (a ?? b)!;
     if (!had) {
       touch ||= a.name !== b.name || a.html !== b.html;
@@ -1110,8 +1114,7 @@ function bothBoxes(from: Block, mine: Block, now: Block): Block | undefined {
     return { name: laid(had.name, a.name, b.name), html: laid(had.html, a.html, b.html) };
   }));
   if (touch || cells.flat().some((cell) => cell.name.length > GRID.name)) return undefined;
-  const merged = block({ ...mine, text: gridText(cells), boxIds });
-  return guessedBoxIds.length ? { ...merged, guessedBoxIds } : merged;
+  return block({ ...mine, text: gridText(cells), boxIds, guessedBoxIds: guessedBoxIds.length ? guessedBoxIds : undefined });
 }
 
 /** `mine` and `now`, each changed from `from`, as one block's words with both changes. Undefined where both changed the same ones. */
@@ -1175,7 +1178,7 @@ export const BLOCKS: Blocks<Block> = {
   same,
   max: MAX.text,
   most: MAX.blocks,
-  both(from, mine, now) {
+  both(from, mine, now, skipped) {
     // Words and a table (or a rule) are not laid together.
     if (mine.kind !== now.kind && (SOLIDS.includes(mine.kind) || SOLIDS.includes(now.kind))) return undefined;
     try {
@@ -1184,10 +1187,10 @@ export const BLOCKS: Blocks<Block> = {
       const [my, there] = [tableIn(mine, was), tableIn(now, was)];
       if (was && my && there) {
         const { rows, ids } = laidTables(was, my, there);
-        return block({ ...eitherWay(from, mine, now), text: tableText(rows), ids });
+        return block({ ...now, text: tableText(rows), ids });
       }
       const text = both(mine.kind, from.text, mine.text, now.text);
-      return text === undefined ? undefined : block({ ...eitherWay(from, mine, now), text });
+      return text === undefined ? undefined : block({ ...eitherWay(from, mine, now, skipped), text });
     } catch {
       // Too long together, or no such block any more, or one that was words before both made it something else.
       return undefined;
@@ -1200,7 +1203,7 @@ export const BLOCKS: Blocks<Block> = {
  * names where its words were laid together with somebody else's. A browser lays its own over what the file has with
  * this too, so both sides come to the same page.
  */
-export function apply(page: Page, edit: Edit): Set<string> {
+export function apply(page: Page, edit: Edit) {
   const title = edit.title === undefined ? page.title : titleAfter(page, edit);
   if (title !== page.title) page.title = title;
   for (const key of besideIn(edit)) setBeside(page, edit, key);
@@ -1244,7 +1247,7 @@ export function diff(before: Block[], after: Block[]): Edit {
   const ids = new Set(after.map((b) => b.id));
   const shifted = moved(before.map((b) => b.id), after.map((b) => b.id));
   const put = after.filter((b) => !same(was.get(b.id), b));
-  const place = after.flatMap((b, i) => (shifted.has(b.id) || !was.has(b.id) ? [{ id: b.id, after: after[i - 1]?.id ?? null }] : []));
+  const place = placements(before, after, shifted);
   const remove = before.filter((b) => !ids.has(b.id)).map((b) => b.id);
   const from = [...put.map((b) => b.id), ...remove].flatMap((id) => was.get(id) ?? []);
   return { ...(put.length && { put }), ...(place.length && { place }), ...(remove.length && { remove }), ...(from.length && { from }) };

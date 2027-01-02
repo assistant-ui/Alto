@@ -6,9 +6,9 @@ title, an icon and a cover if it has them, and blocks in an order (paragraphs,
 headings, lists, to-dos, quotes, callouts, code, math, tables, sandboxes,
 boxes of HTML and dividers). The page lives in the file's LiveWorker (`backend/src`,
 alto.actors.Pages), a row per block in its SQLite, and is live for everyone on
-it through Statewire: two people's edits all stay, in one block too, and where
+it through Statewire. Two people's words stay, in one block too, and where
 both changed the same words both versions stand, one below the other
-(`alto-ui/lay-blocks`). An agent's edit replaces the block. The editor is Lexical (`src/editor.ts`); a
+(`alto-ui/lay-blocks`). A move names the block’s last confirmed move and any moves still on their way from this page. Where somebody moved it since or changed the same setting, the file keeps the first change it received and makes the rest of the edit. An agent's edit replaces the block. The editor is Lexical (`src/editor.ts`); a
 block's words are inline Markdown (`shared/doc.ts` says how).
 
 - **Color menu.** In a contrast theme, the swatches keep their colors.

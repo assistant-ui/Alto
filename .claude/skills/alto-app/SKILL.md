@@ -217,7 +217,7 @@ list) or saves, have that answer take a second or two, scroll and type meanwhile
 - [ ] The checklist at the end of design.md
 - [ ] No errors in the console
 - [ ] After changing how ids are matched, try a deletion and a rewrite together locally. Merge in both orders with someone else’s edit to the deleted item and check where their words land. Then have two people change different parts of one unnamed item, its id sent: it stays one.
-  Replace an unnamed item without sending ids, edit another item, then merge a late edit to the original. The late edit stays with the original.
+  Try both an agent editing the file and the assistant in the page. Have each replace an unnamed item without sending ids, edit another item, then merge a late edit to the original. The late edit stays with the original.
 
 Fix what you see before you say it is done. Then tell the person how to open it, and what you didn't check.
 

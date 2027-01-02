@@ -17,7 +17,7 @@ export function nearestQuote(text: string, quote: string, from = 0, end = Infini
 }
 
 /** An edit and the comments that move with their words, on the page and in the file. */
-export function applyWithComments(page: Page & { comments: Comment[] }, edit: Edit, keep?: (comment: Comment) => void): Set<string> {
+export function applyWithComments(page: Page & { comments: Comment[] }, edit: Edit, keep?: (comment: Comment) => void) {
   if (!page.comments.length) return apply(page, edit);
   if (edit.words) {
     const { from, to } = edit.words;

@@ -14,7 +14,7 @@ export interface Blocks<B extends { id: string }> {
   /** `b` with other words. */
   reworded(b: B, words: string): B;
   /** What a block says in `mine` and in `now`, each changed from `from`, as one block with both. Undefined where the words need two blocks. `skipped` reports a setting that could not be applied. */
-  both(from: B, mine: B, now: B, skipped?: () => void): B | undefined;
+  both(from: B, mine: B, now: B, skipped: () => void): B | undefined;
   /** What a block says, as text: "" where it says nothing. */
   says(b: B): string;
   same(a: B, b: B): boolean;
@@ -86,7 +86,7 @@ export function foreseeMoves<B extends Moved>(doc: { blocks: Record<string, B> }
 
 /** The file settles edits in order. For a field both changed, the first one there stays. Pages lay their pending
  * edits over that same state until the file answers. Words and table cells have their own merge. */
-export function eitherWay<B extends object>(from: B, mine: B, now: B, skipped?: () => void): B {
+export function eitherWay<B extends object>(from: B, mine: B, now: B, skipped: () => void): B {
   const out = { ...now } as Record<string, unknown>;
   const [was, my] = [from, mine] as Record<string, unknown>[] as [Record<string, unknown>, Record<string, unknown>];
   for (const key of new Set([...Object.keys(was), ...Object.keys(my)])) {
@@ -96,7 +96,7 @@ export function eitherWay<B extends object>(from: B, mine: B, now: B, skipped?: 
     if (before === next) continue;
     const there = JSON.stringify(out[key]);
     if (there !== before) {
-      if (there !== next && key !== "text") skipped?.();
+      if (there !== next && key !== "text") skipped();
       continue;
     }
     if (my[key] === undefined) delete out[key];

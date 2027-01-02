@@ -25,7 +25,8 @@ import { $patchStyleText } from "@lexical/selection";
 import { lastAnswer } from "alto-ui/last-answer";
 import { composing, escapes, shortcutKey } from "alto-ui/keys";
 import { type Gap, gapAfter, gapIndex, gapKey, gapOf } from "alto-ui/gap";
-import { carryCaret } from "alto-ui/lay-blocks";
+import { moveId, type SawMove } from "alto-ui/as-seen";
+import { carryCaret, MoveHistory, type MoveStep, type Placement } from "alto-ui/lay-blocks";
 import {
   $addUpdateTag,
   $createLineBreakNode,
@@ -80,7 +81,7 @@ import {
   type TextFormatType,
 } from "lexical";
 import { withoutBom } from "../../shared/bom";
-import { apply, block, BLOCKS, CODES, diff, emptyPage, filesFrom, lineBreaks, LISTS, lookOf, MAX, newBoxId, numbered, readEdit, same, sameLook, SOLIDS, startOf, tableApart, tableText, tagsAfter, withIds, type Block, type Edit, type Kind, type Look, type Page, type PageLook } from "../shared/doc";
+import { apply, block, BLOCKS, boxGuesses, CODES, diff, emptyPage, filesFrom, lineBreaks, LISTS, lookOf, MAX, newBoxId, numbered, readEdit, same, sameLook, SOLIDS, startOf, tableApart, tableText, tagsAfter, withIds, type Block, type Edit, type Kind, type Look, type Page, type PageLook } from "../shared/doc";
 import { firstNumbers, fromText, isMarkdownPaste, MEDIA_LINE, toHtml, toPlain, toText, type Loose } from "./clip";
 import { BIT, colorOf, dateOf, fromMarkdown, inAlto, isTag, length, linkAt, linkOf, newLinkOf, pageOf, plain, slice, tidy, toMarkdown, type Color, type Mark, type Run } from "../shared/inline";
 
@@ -276,10 +277,10 @@ function readCodeLines(div: HTMLDivElement) {
 /** Whether a copy, a cut or a drag is being written to the clipboard. */
 let copying = false;
 
-type DrawnIds = Pick<Block, "ids" | "boxIds">;
+type DrawnIds = Pick<Block, "ids" | "boxIds" | "guessedBoxIds">;
 const drawnIds = (kind: Drawn, text: string, given: DrawnIds): DrawnIds => {
   const { ids, boxIds } = withIds({ id: "", kind, text, ids: given.ids, boxIds: given.boxIds });
-  return { ids, boxIds };
+  return { ids, boxIds, ...(boxIds && boxGuesses(boxIds, given)) };
 };
 
 /**
@@ -439,6 +440,7 @@ const loose = (kind: Kind, words: Run[] | string, more: { checked?: boolean; ind
   text: kind === "divider" ? "" : typeof words === "string" ? words : CODES.includes(kind) || SOLIDS.includes(kind) ? plain(words) : toMarkdown(words),
   ...(kind === "table" && more.ids && { ids: more.ids }),
   ...(kind === "grid" && more.boxIds && { boxIds: more.boxIds }),
+  ...(kind === "grid" && more.guessedBoxIds && { guessedBoxIds: more.guessedBoxIds }),
   ...(kind === "todo" && more.checked && { checked: true as const }),
   ...(LISTS.includes(kind) && more.indent ? { indent: Math.min(more.indent, MAX.indent) } : {}),
   ...(kind === "number" && startOf(more.start) !== undefined && { start: more.start }),
@@ -765,7 +767,7 @@ const had = (shown: Shown, edit: Edit): Shown => {
   const blocks = edited(shown.blocks, edit);
   return { blocks, sel: carrySel(shown, blocks) };
 };
-type Step = { before: Shown; after: Shown; words?: Edit["words"]; group?: string; at: number; /** The assistant made it, also once it is accepted: one object for each such step, which its copies keep. */ made?: object; /** The assistant's, and not accepted yet: the blocks it put or moved, and those it took out, each with the ones over it, the nearest first. */ flag?: { turn: string; put: string[]; gone: string[][] }; /** What it changed beside the blocks: the page's title, icon, tags and so on, as they were and as they became. */ page?: { before: Edit; after: Edit; /** Its files as the page's file had them, where `before` has what was typed in them last too. */ over?: Edit["filesFrom"] } };
+type Step = { move?: MoveStep; before: Shown; after: Shown; words?: Edit["words"]; group?: string; at: number; /** The assistant made it, also once it is accepted: one object for each such step, which its copies keep. */ made?: object; /** The assistant's, and not accepted yet: the blocks it put or moved, and those it took out, each with the ones over it, the nearest first. */ flag?: { turn: string; put: string[]; gone: string[][] }; /** What it changed beside the blocks: the page's title, icon, tags and so on, as they were and as they became. */ page?: { before: Edit; after: Edit; /** Its files as the page's file had them, where `before` has what was typed in them last too. */ over?: Edit["filesFrom"] } };
 
 /** A step without what it did to that which an edit after it changed too: that stays. */
 function unread(step: Step, { put = [], remove = [], place: _, from: __, filesFrom: ___, ...page }: Edit): Step {
@@ -817,6 +819,7 @@ export interface EditorOptions {
   id(): string;
   /** The page as it is now, with everyone's changes. */
   page(): Page;
+  moved(id: string): SawMove;
   /** The person changed the page: what changed. `undone`: the page before, where it takes back a step beside the blocks or makes it again. */
   onChange(edit: Edit, undone?: Page, assistant?: boolean): void;
   /** Puts a picture in the page's files, from its data: address: the text of its media block. Throws where it can't be read (atob's DOMException) or kept. */
@@ -851,6 +854,8 @@ const hrefOf = (a: Element) => linkOf(a.getAttribute("rel") ?? "") ?? linkOf(a.g
  * such a block that it changes nothing in it, so their words stay.
  */
 const back = ({ from = [], ...edit }: Edit): Edit => {
+  // Older pages omit guesses. Say explicitly when Undo takes the last one away.
+  if (edit.put) edit.put = edit.put.map((b) => b.boxIds && !b.guessedBoxIds && from.some((f) => f.id === b.id && f.guessedBoxIds?.length) ? { ...b, guessedBoxIds: [] } : b);
   const all = [...from, ...(edit.put?.filter((b) => !from.some((f) => f.id === b.id)) ?? [])];
   return { ...edit, ...(all.length && { from: all }) };
 };
@@ -887,6 +892,9 @@ export class Editor {
   #last: Sel | undefined;
   /** The marks what is typed next takes, with nothing selected. */
   #marks = 0;
+  #moves = new MoveHistory();
+  /** The block the update on its way moves. Set in the update: an Undo's key runs inside another one, and its own is drawn after that. */
+  #moving?: Placement;
   /** Says of the update on its way whether it split or joined a paragraph, and where the words went (Edit's `words`). */
   #words?: (prev: Block[], next: Block[]) => Edit["words"];
   #undo: Step[] = [];
@@ -1196,6 +1204,8 @@ export class Editor {
     const prev = this.blocks;
     const words = tags.has(PARAGRAPH) || tags.has(UNDOING) ? this.#words : undefined;
     this.#words = undefined;
+    const moving = this.#moving;
+    this.#moving = undefined;
     this.#editor.getEditorState().read(() => {
       if (changed) {
         const { blocks, ids } = this.#ready ?? this.#read();
@@ -1218,15 +1228,17 @@ export class Editor {
     if (changed) this.#dress();
     // What was typed over a block (write) says nothing of where the caret in the words is.
     const sels = tags.has(SKIP_DOM_SELECTION_TAG) ? {} : { was, now: this.#at };
-    if (changed && !tags.has(REMOTE)) this.#mine(prev, sels, tags.has(UNDOING), words?.(prev, this.blocks));
+    if (changed && !tags.has(REMOTE)) this.#mine(prev, sels, tags.has(UNDOING), words?.(prev, this.blocks), moving);
     this.#slashed(prev);
     this.#opts.onSelect();
   }
 
   /** This person's change, from `prev` to what the blocks are now: remembered for Undo with what was selected before it and after, and handed on as an Edit. */
-  #mine(prev: Block[], sels: { was?: Sel; now?: Sel }, undoing: boolean, words?: Edit["words"]) {
+  #mine(prev: Block[], sels: { was?: Sel; now?: Sel }, undoing: boolean, words?: Edit["words"], moving?: Placement) {
     const next = this.blocks;
     const edit = diff(this.#phantom ? [] : prev, next);
+    // An adjacent swap can be made by dragging either block. Only the one in hand moved.
+    if (moving) edit.place = [moving];
     if (!Object.keys(edit).length) return;
     // START has the same id for everyone: two who begin an empty page at once write in one block, each from nothing.
     if (this.#phantom) edit.from = [START];
@@ -1243,7 +1255,7 @@ export class Editor {
       const after = { blocks: next, sel: sels.now };
       const ids = new Set(prev.map((b) => b.id));
       if (last && before?.blocks.every((b) => ids.has(b.id))) Object.assign(last, { before, after, at: now });
-      else this.#undo.push({ before: { blocks: prev, sel: sels.was }, after, words, group: one, at: now });
+      else this.#undo.push({ move: moving && this.#moves.step(moving), before: { blocks: prev, sel: sels.was }, after, words, group: one, at: now });
       if (this.#undo.length > 200) this.#undo.shift();
       this.#redo = [];
     }
@@ -1271,7 +1283,7 @@ export class Editor {
   }
 
   /** The blocks as the person just made them, whole blocks at a time: drawn, and through #updated handed on. */
-  #rebuild(next: Block[], sel?: Sel, tag?: string, words?: Edit["words"]) {
+  #rebuild(next: Block[], sel?: Sel, tag?: string, words?: Edit["words"], moving?: Placement) {
     if (!next.length) {
       next = [made(this.#opts.id(), "text", [])];
       sel = caret(next[0]!.id, 0);
@@ -1279,6 +1291,7 @@ export class Editor {
     this.#editor.update(
       () => {
         if (tag === UNDOING) this.#words = () => words;
+        this.#moving = moving;
         this.#build(next);
         if (sel && this.#select(sel)) return;
         $setSelection(null);
@@ -1541,6 +1554,18 @@ export class Editor {
    * a row or column somebody wrote in, stay as they are, a line says so, and the step is without them from then on.
    */
   #turn(step: Step, again: boolean, now = this.#opts.page()): Page {
+    if (step.move) {
+      const { id } = step.move;
+      if (!this.#block(id)) return now;
+      const to = again ? step.after : step.before;
+      const gap = gapOf(to.blocks.map((b) => b.id), id, this.blocks.map((b) => b.id));
+      const place = this.#moves.back(step.move, this.#opts.moved(id), gap.after);
+      if (place) {
+        (again ? this.#undo : this.#redo).push(step);
+        this.#moveBlock(place, UNDOING);
+      }
+      return now;
+    }
     const { put, from } = this.#turned(step, again).change;
     const apart = (b: Block) => tableApart(from?.find((was) => was.id === b.id), b, this.#block(b.id)!);
     const isTwice = (b: Block) => !same(apart(b), b) || edited(this.blocks, { put: [b], from }).length > this.blocks.length;
@@ -1642,12 +1667,21 @@ export class Editor {
   }
 
   /** Moves a block to after another, or with null to the top. */
-  move(id: string, after: string | null) {
+  move(id: string, after: string | null, seen: SawMove) {
+    this.#moveBlock({ id, after, ...seen, move: moveId() });
+  }
+
+  #moveBlock(place: Placement, tag?: string) {
+    const { id, after } = place;
     const b = this.#block(id);
     if (!b || id === after || !this.#editable) return;
     const rest = this.blocks.filter((one) => one !== b);
     rest.splice(after === null ? 0 : rest.findIndex((one) => one.id === after) + 1, 0, b);
-    if (rest.some((one, i) => one !== this.blocks[i])) this.#rebuild(rest);
+    if (!rest.some((one, i) => one !== this.blocks[i])) {
+      if (tag === UNDOING) this.#opts.onChange({ place: [place] });
+      return;
+    }
+    this.#rebuild(rest, undefined, tag, undefined, place);
   }
 
   /** Deletes these blocks. The caret goes to the end of the one before them. */
@@ -1740,7 +1774,7 @@ export class Editor {
     this.#editor.update(
       () => {
         const row = $getNodeByKey(key);
-        if ($isTableNode(row)) row.setText(text, ids);
+        if ($isTableNode(row)) row.setText(text, { guessedBoxIds: row.getIds().guessedBoxIds, ...ids });
       },
       { tag: this.#elsewhere(), discrete: true },
     );

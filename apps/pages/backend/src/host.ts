@@ -44,7 +44,7 @@ export type State = Page & { comments: Comment[]; peers: Peer[]; named?: Named }
 /** What a list of the person's pages shows of one: the LiveWorker's `about`. */
 export type About = Pick<Page, "title" | "icon" | "pinned" | "parent">;
 export type Commands = {
-  edit(edit: Edit): { blocks: number };
+  edit(edit: Edit): { blocks: number; skipped?: true };
   comment(comment: CommentInput): { comments: number };
   resolve(thread: { id: string; resolved: boolean }): { open: number };
   /** The comments in the thread as Delete opened, and the marks of the words it would take away. */
@@ -200,6 +200,7 @@ const PagesHost = resource((file: PagesFile) => {
     if (!state.author && by.auth) state.author = by.auth;
     file.page.write(state, edit, touched);
     file.changed(state, by);
+    return touched.skipped;
   }
 
   const commands = useStatewireCommands(wholeCommands(file, ctl, {
@@ -211,8 +212,8 @@ const PagesHost = resource((file: PagesFile) => {
       } catch (e) {
         throw new StatewireReject((e as Error).message, { code: "invalid" });
       }
-      change(edit, this.caller);
-      return { blocks: state.order.length };
+      const skipped = change(edit, this.caller);
+      return { blocks: state.order.length, ...(skipped && { skipped }) };
     },
     named({ name, title, giving }: Named, seen: Seen) {
       if (!(this.caller.claims as AltoClaims).roles.includes("owner")) throw new StatewireReject("Only the file's owner names it.", { code: "forbidden" });

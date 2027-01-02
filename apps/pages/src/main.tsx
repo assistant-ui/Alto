@@ -146,6 +146,8 @@ import { Sandbox, SandboxHead } from "./sandbox";
 import { DocTable } from "./table";
 import { sayDay, TagMenu, useTags, type Tag } from "./tagging";
 import { BIT, COLORS, fromMarkdown, inAlto, isTag, linkOf, newLinkOf, pageOf, plain, toMarkdown, type Color, type Mark } from "../shared/inline";
+import { sawMove, type SawMove } from "alto-ui/as-seen";
+import { foreseeMoves } from "alto-ui/lay-blocks";
 import { applyWithComments } from "../shared/comments";
 import { AppPage } from "./app";
 import { Files, MediaBlock, PageFiles, sidesIn, TAKES } from "./media";
@@ -159,7 +161,7 @@ const me = { user: "" };
 /** This page's edits and comments the file hasn't answered yet, made in the page as the file has it. */
 function optimistic(draft: State, command: Statewire.Command<Commands>, sent: StatewireClient.OptimisticContext) {
   if (isFromBefore(sent)) return;
-  if (command.method === "edit") applyWithComments(draft, command.params[0]);
+  if (command.method === "edit") foreseeMoves(draft, command.params[0], () => applyWithComments(draft, command.params[0]));
   else if (command.method === "named") {
     const [now, seen] = command.params;
     if (!isSeen(draft, seen)) return;
@@ -1319,7 +1321,7 @@ type Sent = { ok: boolean; missed: string[] };
  * `onChange`: an edit to one of the person's pages, this one or another (its pin, the page it is under). `people`: who
  * has the page open now, this person first. `away`: the others it is shared with.
  */
-function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, cursors, onWhere, author, who, self, send, onNamed, onComment, onResolve, onUncomment, onRecomment, onReact, say, onDuplicate, onDelete, onMake, onChange, onShare, editor: held }: { file: string; state: State; canEdit: boolean; owned: boolean; people: Person[]; away: Person[]; members?: LiveWorkerProfile[]; onMembers: () => void; cursors: Cursor[]; onWhere: (where: Where | undefined) => void; author?: { name?: string; image?: string; me: boolean }; who: (author: string) => Writer; self: Writer; send: (edit: Edit, assistant?: boolean) => Promise<Sent>; onNamed: (now: Named, seen: Seen) => Promise<boolean>; onComment: (comment: CommentInput) => void; onResolve: (id: string, resolved: boolean) => void; onUncomment: (id: string, saw: string[], revs: Record<string, string>) => void; onRecomment: (edit: CommentEdit) => void; onReact: (id: string, reaction: string) => void; say: (text: string, problem?: boolean) => void; onDuplicate: () => void; onDelete: () => void; onMake: (edit: Edit) => void; onChange: (actor: string, edit: Edit) => Promise<unknown>; onShare: () => void; editor: { current: Editor | undefined } }) {
+function Sheet({ file, state, moved, canEdit, owned, people, away, members, onMembers, cursors, onWhere, author, who, self, send, onNamed, onComment, onResolve, onUncomment, onRecomment, onReact, say, onDuplicate, onDelete, onMake, onChange, onShare, editor: held }: { file: string; state: State; moved?: (id: string) => SawMove; canEdit: boolean; owned: boolean; people: Person[]; away: Person[]; members?: LiveWorkerProfile[]; onMembers: () => void; cursors: Cursor[]; onWhere: (where: Where | undefined) => void; author?: { name?: string; image?: string; me: boolean }; who: (author: string) => Writer; self: Writer; send: (edit: Edit, assistant?: boolean) => Promise<Sent>; onNamed: (now: Named, seen: Seen) => Promise<boolean>; onComment: (comment: CommentInput) => void; onResolve: (id: string, resolved: boolean) => void; onUncomment: (id: string, saw: string[], revs: Record<string, string>) => void; onRecomment: (edit: CommentEdit) => void; onReact: (id: string, reaction: string) => void; say: (text: string, problem?: boolean) => void; onDuplicate: () => void; onDelete: () => void; onMake: (edit: Edit) => void; onChange: (actor: string, edit: Edit) => Promise<unknown>; onShare: () => void; editor: { current: Editor | undefined } }) {
   const root = useRef<HTMLDivElement>(null);
   const title = useRef<HTMLTextAreaElement>(null);
   /** The key that took the caret up to the title may still be held: it deletes nothing there, that takes a new press. */
@@ -1668,7 +1670,7 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
 
   const problem = (e: unknown) => say(errorText(e), true);
   // What the editor asks of the page reads the page as it is now.
-  const now = { state, send, problem, found, at, slash, offering, tags, choose, openLink };
+  const now = { state, moved, send, problem, found, at, slash, offering, tags, choose, openLink };
   const latest = useRef(now);
   latest.current = now;
 
@@ -1676,6 +1678,7 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
     const made = new Editor(root.current!, {
       id: newId,
       page: () => latest.current.state,
+      moved: (id) => latest.current.moved?.(id) ?? sawMove(),
       onChange(edit, undone, assistant) {
         const missed = latest.current.send(edit, assistant).then((sent) => sent.missed);
         if (undone && edit.files) runs.undo(edit.files, undone.files, missed);
@@ -1833,6 +1836,7 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
   /** The grip dragged: the block follows as a line where it would land, and lands there when it is let go. A drag the browser takes away, or that Escape gives up, moves nothing. */
   function drag(e: ReactPointerEvent<HTMLElement>, id: string) {
     if (e.button) return;
+    const saw = moved?.(id) ?? sawMove();
     const from = e.clientY;
     const handle = e.currentTarget;
     let y = from;
@@ -1871,7 +1875,7 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
       if (up.type === "pointerup") {
         // The press that ends a drag isn't one on the grip's menu.
         handle.addEventListener("click", (c) => (c.preventDefault(), c.stopPropagation()), { capture: true, once: true });
-        if (!given) held.current!.move(to.id, to.after);
+        if (!given) held.current!.move(to.id, to.after, saw);
       }
       setDrop(undefined);
       setGrip(undefined);
@@ -2781,6 +2785,7 @@ const LiveSheet = memo(Sheet, (was, now) =>
 /** `onSettled`: the page has the file's state, or its word on why it can't come. */
 export function Page({ worker, keeps, onSettled }: { worker: LiveWorker; keeps?: string; onSettled: () => void }) {
   const unsent = useKeepUnsent<Commands>(worker, ({ method, params }, answer) => {
+    if (answer && typeof answer === "object" && "skipped" in answer && answer.skipped) return true;
     if (answer || method === "named") return undefined;
     if (method === "comment" || method === "recomment") return { [params[0].id]: params[0].text };
     if (method !== "edit") return {};
@@ -2925,7 +2930,8 @@ export function Page({ worker, keeps, onSettled }: { worker: LiveWorker; keeps?:
     return sending
       .add((assistant ? notKept<typeof commands>(invoke) : commands).edit(edit))
       .then(
-        () => {
+        ({ skipped }) => {
+          if (skipped) said("Someone changed the same part of the page, so their change stays.", false);
           const stays = Object.keys(edit.files ?? {}).filter((path) => edit.files![path] === null && leaving.current.has(path) && getState()?.files?.[path] !== undefined);
           if (stays.length) said(`Someone has changed ${stays.join(", ")} since, so ${stays.length > 1 ? "they stay" : "it stays"}.`, false);
           return { ok: true, missed: stays };
@@ -2999,7 +3005,7 @@ export function Page({ worker, keeps, onSettled }: { worker: LiveWorker; keeps?:
   return (
     <>
       {/* Until its state comes there is the skeleton (open.tsx); Waiting says why it can't come. */}
-      {state ? <Files value={files}><LiveSheet file={worker.id} state={state} canEdit={canEdit} owned={worker.roles.includes("owner")} people={people} away={away} members={members} onMembers={readMembers} cursors={cursors} onWhere={tellWhere} author={state.author ? who(state.author) : undefined} who={who} self={who(self ?? "")} send={send} onNamed={(now, seen) => commands.named({ ...now, name: oneLine(now.name), title: oneLine(now.title) }, seen)} onComment={(comment) => commented(commands.comment(comment), comment.text)} onResolve={(id, resolved) => commented(commands.resolve({ id, resolved }))} onUncomment={(id, saw, revs) => commented(commands.uncomment({ id, saw, revs }))} onRecomment={(edit) => commented(sending.add(saves.save(edit, (next) => commands.recomment(next))), edit.text)} onReact={(id, reaction) => commented(commands.react({ id, reaction, give: !commentNow(id)?.reactions?.[reaction]?.includes(me.user) }))} say={said} onDuplicate={duplicate} onDelete={remove} onMake={(edit) => make(edit)} onChange={change} onShare={share} editor={editor} /></Files> : connection.degraded && <Waiting connection={connection} worker={worker} what="page" />}
+      {state ? <Files value={files}><LiveSheet file={worker.id} state={state} moved={(id) => sawMove(getState()?.blocks[id])} canEdit={canEdit} owned={worker.roles.includes("owner")} people={people} away={away} members={members} onMembers={readMembers} cursors={cursors} onWhere={tellWhere} author={state.author ? who(state.author) : undefined} who={who} self={who(self ?? "")} send={send} onNamed={(now, seen) => commands.named({ ...now, name: oneLine(now.name), title: oneLine(now.title) }, seen)} onComment={(comment) => commented(commands.comment(comment), comment.text)} onResolve={(id, resolved) => commented(commands.resolve({ id, resolved }))} onUncomment={(id, saw, revs) => commented(commands.uncomment({ id, saw, revs }))} onRecomment={(edit) => commented(sending.add(saves.save(edit, (next) => commands.recomment(next))), edit.text)} onReact={(id, reaction) => commented(commands.react({ id, reaction, give: !commentNow(id)?.reactions?.[reaction]?.includes(me.user) }))} say={said} onDuplicate={duplicate} onDelete={remove} onMake={(edit) => make(edit)} onChange={change} onShare={share} editor={editor} /></Files> : connection.degraded && <Waiting connection={connection} worker={worker} what="page" />}
       <Toasts connection={connection} canEdit={canEdit} toasts={[...unsent.toasts, ...refused.toasts, ...toasts]} onClose={(id) => (unsent.close(id), refused.close(id), setToasts((all) => all.filter((t) => t.id !== id)))} />
     </>
   );
