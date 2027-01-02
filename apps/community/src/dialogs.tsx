@@ -36,6 +36,7 @@ function ChannelDialog({ editing, categories, send, once, save, base, onClose, o
   const [tags, setTags] = useState(c?.tags.join(", ") ?? "");
   const dialog = useRef(crypto.randomUUID()).current;
   const kept = channelName(name);
+  const long = [...topic.trim()].length;
   const more = () => ({ topic, adminsOnly, slow: Number(slow), ...(forum ? { tags: tags.split(",") } : {}) });
   const submit = () =>
     save(
@@ -50,7 +51,7 @@ function ChannelDialog({ editing, categories, send, once, save, base, onClose, o
       })(),
     );
   return (
-    <FormDialog title={c ? `Edit #${c.name}` : "New channel"} action={c ? "Save" : "Create"} ready={!!kept} onClose={onClose} onSubmit={submit}>
+    <FormDialog title={c ? `Edit #${c.name}` : "New channel"} action={c ? "Save" : "Create"} ready={!!kept && long <= LIMITS.topic} onClose={onClose} onSubmit={submit}>
       <label className="panel-named">
         <span>Name</span>
         <span className="field">
@@ -64,8 +65,9 @@ function ChannelDialog({ editing, categories, send, once, save, base, onClose, o
       <label className="panel-named">
         <span>Topic</span>
         <span className="field">
-          <input autoComplete="off" placeholder="What it's for" maxLength={LIMITS.topic} value={topic} onChange={(e) => setTopic(e.target.value)} />
+          <input autoComplete="off" placeholder="What it's for" value={topic} onChange={(e) => setTopic(e.target.value)} />
         </span>
+        <TooLong length={long} most={LIMITS.topic} to={c ? "save it" : "create it"} />
       </label>
       {!c && <ChoiceField label="Kind" value={forum ? "forum" : "text"} options={[{ value: "text", label: "Messages" }, { value: "forum", label: "Forum: posts with titles" }]} onChange={(kind) => setForum(kind === "forum")} />}
       {forum && (
