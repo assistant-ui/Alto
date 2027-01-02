@@ -64,7 +64,7 @@ let kept: { at: Kept } = { at: nothing() };
 let era = 0;
 let saves: Promise<unknown> = Promise.resolve();
 
-/** Keeps them after what goes on now; `ms` later for a message being typed, as each save writes all of them. */
+/** Keeps them after what goes on now; `ms` later for a message being typed. */
 export function draftSoon(ms = 0) {
   clearTimeout(draftTimer);
   draftTimer = setTimeout(() => void saveStaged().then((others) => (others ? render(true) : undefined)).catch(fail), ms);

@@ -36,12 +36,22 @@ export async function together(server: ServerRepo, repo: string, at: string, as:
   }
 }
 
+// A draft's bytes are immutable. An older tab can replace them without updating any sync metadata.
+const knownIds = new WeakMap<Uint8Array, string>();
+async function stagedId(data: Uint8Array) {
+  const known = knownIds.get(data);
+  if (known) return known;
+  const oid = await blobId(data);
+  knownIds.set(data, oid);
+  return oid;
+}
+
 async function run(server: ServerRepo, repo: string, at: string, as: string, writes: boolean): Promise<void> {
   const was = await read(repo, at);
   const sent = new Map(was.sent?.files);
   const said = was.sent?.message ?? { text: "", v: 0 };
   const known = was.sent?.last ?? 0;
-  const oids = new Map(await Promise.all([...was.changes].map(async ([p, data]) => [p, data && (await blobId(data))] as const)));
+  const oids = new Map(await Promise.all([...was.changes].map(async ([p, data]) => [p, data && (await stagedId(data))] as const)));
 
   const changed = [...was.changes]
     .filter(([p]) => !sent.has(p) || sent.get(p)!.oid !== oids.get(p) || sent.get(p)!.base !== was.bases.get(p))
@@ -90,7 +100,7 @@ async function run(server: ServerRepo, repo: string, at: string, as: string, wri
     else {
       const its = await server.draftFile(as, f.path);
       // Gone since the list: the next run's.
-      if (its) now.set(f.path, { v: its.v, oid: await blobId(its.data), base: f.base, data: its.data });
+      if (its) now.set(f.path, { v: its.v, oid: await stagedId(its.data), base: f.base, data: its.data });
     }
   }
 

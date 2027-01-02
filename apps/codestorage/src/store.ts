@@ -4,7 +4,8 @@
 //           where the repository is (on the server, or here)
 //   git     a repository on this device, made signed out: its files, [repo, path] → bytes.
 //           A repository on the server keeps nothing here (server.ts).
-//   drafts  changes not yet committed, so closing the tab loses nothing: one record for a repository and a person (staged.ts)
+//   drafts  changes not yet committed, so closing the tab loses nothing: a person's files and a separate message note (staged.ts)
+import { same } from "../shared/versions";
 import { RepoFs } from "../shared/fs";
 
 const DB = "codestorage";
@@ -23,6 +24,8 @@ export interface Draft {
   /** Each changed path's blob id when it was first changed (null: none there). A draft from before them has none. */
   bases?: [string, string | null][];
   message: string;
+  /** On the message note alone, the revision of the files in the main draft. */
+  revision?: string;
   /** Of what a page put down as it went: the message it had read before, which `message` takes the place of (staged.ts retyped). */
   said?: string;
   /** What the server had of these when this device last heard (there.ts). None: it never did, or they are of a repository on this device. */
@@ -131,23 +134,85 @@ function forgetParted(k: string) {
   localStorage.removeItem(PARTED_SAID + k.slice(PARTED.length));
 }
 
+// A note with no page id sorts before the pages' notes. Older tabs fold it into the draft and
+// delete it before changing files. Only while its revision survives can we reuse the file bytes.
+const cached = new Map<string, { revision: string; draft: Draft }>();
+
+function sameFiles(a: Draft, b: Draft) {
+  if (a.changes.length !== b.changes.length || !a.changes.every(([p, data], i) => p === b.changes[i]![0] && data === b.changes[i]![1])) return false;
+  const bases = new Map(a.bases);
+  if (bases.size !== (b.bases?.length ?? 0) || b.bases?.some(([p, base]) => bases.get(p) !== base)) return false;
+  const files = new Map(a.sent?.files);
+  if (files.size !== (b.sent?.files.length ?? 0)) return false;
+  return !b.sent?.files.some(([p, file]) => {
+    const old = files.get(p);
+    return !old || old.v !== file.v || old.oid !== file.oid || old.base !== file.base;
+  });
+}
+
 /**
  * Changes the drafts of the repository `id` in one transaction, so no window writes over what another one just did: `change`
- * gets them all by their ids and puts, replaces or deletes there. Answers what `change` does.
+ * gets them all by their ids, or only `at` and its notes. Answers what `change` does.
  */
-export async function inDrafts<T>(id: string, change: (all: Map<string, Draft>) => T): Promise<T> {
+export async function inDrafts<T>(id: string, change: (all: Map<string, Draft>) => T, at?: string): Promise<T> {
   const t = (await db()).transaction("drafts", "readwrite");
   const s = t.objectStore("drafts");
-  const was = new Map(((await req(s.getAll(draftsOf(id)))) as Draft[]).map((d) => [d.id, d]));
+  const key = `${at ?? id}${PARTING}`;
+  const range = at ? IDBKeyRange.bound(key, key + "\uffff") : draftsOf(id);
+  const rows: Draft[] = await req(s.getAll(range));
+  const was = new Map(rows.map((d) => [d.id, d]));
+  let base: Draft | undefined;
+  let revision: string | undefined;
+  if (at) {
+    const note = was.get(key);
+    const previous = cached.get(at);
+    if (typeof note?.revision === "string") revision = note.revision;
+    if (previous && previous.revision === revision && (await req(s.getKey(at)))) base = previous.draft;
+    else {
+      base = await req(s.get(at));
+      // Retain identical byte arrays when an older tab folded the message into the draft.
+      if (base && previous) {
+        const before = new Map(previous.draft.changes);
+        for (const entry of base.changes) if (same(entry[1], before.get(entry[0]))) entry[1] = before.get(entry[0])!;
+      }
+    }
+    if (base && revision && note) {
+      const sent = note.sent && { ...note.sent, files: base.sent?.files ?? [] };
+      was.set(at, { ...base, message: note.message, sent });
+      was.delete(key);
+    } else if (base) was.set(at, base);
+  }
   const now = new Map(was);
-  const parted = partedKeys(id).map((k) => [k, localStorage.getItem(k) ?? ""] as const);
+  const parted = partedKeys(id).filter((k) => !at || k.startsWith(PARTED + key)).map((k) => [k, localStorage.getItem(k) ?? ""] as const);
   for (const [k, message] of parted) {
     const at = k.slice(PARTED.length);
     now.set(at, { ...(was.get(at) ?? { id: at, changes: [] }), message, said: localStorage.getItem(PARTED_SAID + at) ?? undefined });
   }
   const answer = change(now);
   for (const at of was.keys()) if (!now.has(at)) s.delete(at);
-  for (const [at, draft] of now) if (was.get(at) !== draft) s.put(draft);
+  for (const [slot, draft] of now) if (slot !== at && was.get(slot) !== draft) s.put(draft);
+  if (at) {
+    const draft = now.get(at);
+    if (!draft || !draft.changes.length) {
+      if (draft && draft !== was.get(at)) s.put(draft);
+      if (revision) s.delete(key);
+      cached.delete(at);
+    } else {
+      // An older tab ignores an empty note, so a clear must also clear any words under it.
+      if (!base || (!draft.message && base.message) || (draft !== was.get(at) && !sameFiles(base, draft))) {
+        base = { ...draft, message: "" };
+        s.put(base);
+        revision = undefined;
+      }
+      if (!revision || draft !== was.get(at)) {
+        revision ??= crypto.randomUUID();
+        // Only the message's sync state goes on the note. File versions stay beside their bytes.
+        const sent = draft.sent && { ...draft.sent, files: [] };
+        s.put({ id: key, revision, changes: [], message: draft.message, sent, not: draft.not } satisfies Draft);
+      }
+      cached.set(at, { revision, draft: base });
+    }
+  }
   await done(t);
   // One that its page put anew meanwhile stays.
   for (const [k, message] of parted) if (localStorage.getItem(k) === message) forgetParted(k);
@@ -188,6 +253,7 @@ export async function deleteRepo(id: string, moved = false) {
   if (!moved) t.objectStore("drafts").delete(draftsOf(id));
   await done(t);
   if (moved) return;
+  for (const at of cached.keys()) if (draftsOf(id).includes(at)) cached.delete(at);
   for (const k of partedKeys(id)) forgetParted(k);
   try {
     localStorage.removeItem(branchKey(id));

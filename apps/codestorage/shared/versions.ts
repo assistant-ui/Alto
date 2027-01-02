@@ -4,7 +4,7 @@
 export function same(a: Uint8Array | null | undefined, b: Uint8Array | null | undefined): boolean {
   if (a === b) return true;
   if (!a || !b || a.byteLength !== b.byteLength) return false;
-  // A loop, not every(): each save of the changes compares all of them, tens of MB after an import, while a message is typed.
+  // A loop, not every(): large imports can put tens of MB in a single comparison.
   for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
   return true;
 }

@@ -99,7 +99,7 @@ export const write = (repo: string, at: string, change: Since): Promise<Kept> =>
     if (change.message !== undefined) now.message = retyped(now.message, change.said, change.message);
     put(all, at, now);
     return now;
-  });
+  }, at);
 
 /** What is at `at` now, and what of it the server had. */
 export const read = (repo: string, at: string): Promise<Kept & { sent?: Sent }> =>
@@ -108,7 +108,7 @@ export const read = (repo: string, at: string): Promise<Kept & { sent?: Sent }> 
     const now = whole(all, at);
     if (all.size !== had) put(all, at, now);
     return { ...now, sent: all.get(at)?.sent };
-  });
+  }, at);
 /** Puts what `change` makes of what is at `at`, with what it says anew of what the server has. */
 export const settle = (repo: string, at: string, change: (now: Kept, sent: Sent) => { now: Kept; sent: Partial<Sent> }): Promise<void> =>
   inDrafts(repo, (all) => {
@@ -116,7 +116,7 @@ export const settle = (repo: string, at: string, change: (now: Kept, sent: Sent)
     const { now, sent } = change(whole(all, at), before);
     all.set(at, { ...(all.get(at) ?? { id: at, changes: [], message: "" }), sent: { ...before, ...sent } });
     put(all, at, now);
-  });
+  }, at);
 
 /** Keeps what of `change` adds something, as page `page` goes. */
 export function part(at: string, page: string, change: Since) {
@@ -131,7 +131,7 @@ export const movedOut = (repo: string, at: string, along: Kept): Promise<void> =
     for (const [p, data] of along.changes) if (left.changes.has(p) && same(left.changes.get(p), data)) left.changes.delete(p);
     if (left.message === along.message) left.message = "";
     put(all, at, left);
-  });
+  }, at);
 
 /** Under which a page keeps them that doesn't know yet who it is. It holds a lock of that name while it is open. */
 export const DOUBT = "?";
