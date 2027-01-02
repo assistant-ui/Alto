@@ -147,6 +147,8 @@ export function inputsOf(csv: string): { rows: string[][]; commas?: string } {
       // 5,00 € and 1.200,50 € can be read one way only, and 1.200 € is 1200 if its column doesn't say otherwise.
       if (currency && number.comma && (pointing === undefined || sign !== "both")) return input;
     }
+    // In 1,200.50 the point settles what the comma means, even in a mixed column.
+    if (number.grouped && !number.comma && spelled.includes(",") && spelled.includes(".")) return input;
     const either = spelled.includes(",") || (turned !== undefined && spelled.includes(".") && sign !== ".");
     return either && parseNumber(input) !== undefined ? `'${field}` : input;
   };

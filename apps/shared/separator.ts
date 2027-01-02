@@ -44,10 +44,7 @@ function rowsBy(text: string, by: Separator): Row[] {
 
 /** Whether they are a heading over amounts containing commas. */
 function isAmounts([heading, ...rows]: Row[]): boolean {
-  const amount = ({ text }: Row) => {
-    const field = narrow(text);
-    return !!amountOf(field) || !!amountOf(field, true);
-  };
+  const amount = ({ text }: Row) => !!amountOf(narrow(text), true);
   return !!heading && !amount(heading) && rows.every(amount) && rows.some(({ text }) => text.includes(","));
 }
 
@@ -70,6 +67,7 @@ export function separatorOf(text: string): Separator {
     const rows = rowsBy(text, by);
     return { by, rows, ...fit(rows) };
   });
+  // Only a single heading can suggest one column. Matching comma-separated names and rows already score a full fit.
   if (tries.every(({ rows }) => rows[0]?.columns === 1) && isAmounts(tries[0]!.rows)) return ";";
   return tries.reduce((a, b) => (b.like > a.like || (b.like === a.like && b.columns > a.columns) ? b : a)).by;
 }

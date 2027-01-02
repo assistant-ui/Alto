@@ -1,3 +1,5 @@
+// Under one CSV heading, an amount may start with a currency symbol or a separated ISO code and end with a spaced word or an attached symbol, code or short unit.
+// A number with both thousands and decimal marks stands alone, but a comma heading and matching column counts take precedence.
 import { normalizeMinus } from "./minus";
 
 /** The currency signs, and the letters some have instead, which a space may keep from the number. */
@@ -18,9 +20,10 @@ export const PLAIN = /^(?:\d{1,3}(?:,\d{3})+(?:\.\d*)?|\d+(?:\.\d*)?|\.\d+)$/;
 /** An amount in the other ways to write one: 1.200,50 and 1 200,50 and 1'200.50. */
 export const GROUPED = /^[1-9]\d{0,2}([.'’ \u00a0\u202f])\d{3}(?:\1\d{3})*(?:([.,])\d+)?$/;
 
-// A CSV can have one column of amounts even when Sheets leaves their units as text.
-const UNIT_BEFORE = /^[^\d\s,;|"()+-]{1,3}/;
-const UNIT_AFTER = /[^\d\s,;|"]{1,3}\)?$/;
+const codes = Intl.supportedValuesOf("currency").join("|");
+// A letter touching a digit begins a label such as Q1,100, even if the letters spell a currency code.
+const UNIT_BEFORE = new RegExp(String.raw`^(?:R\$|\p{Sc}|(?:${codes}|kr\.?|zł|Kč)(?=\s|[-(]|$))`, "u");
+const UNIT_AFTER = /(?:(?<=\s)[\p{L}\p{M}]+|[^\d\s,;|"]{1,3}\)?)$/u;
 const bracketed = (text: string) => text.startsWith("(") && text.endsWith(")");
 
 /** Read a narrowed CSV row or field. Peel off each sign and currency once, so spaces
@@ -44,7 +47,7 @@ export function amountOf(text: string, allowUnits = false): string | undefined {
   // Leave at least the first digit or dash in the body.
   let behind = "";
   if (allowUnits) {
-    if (!bracketed(rest)) behind = UNIT_AFTER.exec(rest.slice(1))?.[0] ?? "";
+    if (!bracketed(rest)) behind = UNIT_AFTER.exec(rest.slice(Math.max(1, rest.lastIndexOf(" "))))?.[0] ?? "";
   } else if (!before) behind = SUFFIX.exec(start)?.[0] ?? "";
   const currency = before || behind;
   if (!allowUnits && !currency && start !== text) return undefined;
@@ -61,10 +64,10 @@ export function amountOf(text: string, allowUnits = false): string | undefined {
 
   if (allowUnits && text === "-") return text;
   // Only a known currency or brackets can disambiguate a leading comma from an empty field.
-  const marked = outer || (!allowUnits && currency);
+  const marked = outer || before || (behind && (!allowUnits || SUFFIX.exec(behind)?.index === 0));
   if (marked && /^,\d+$/.test(text)) text = `0${text}`;
   const digits = text.replace(/(?:[eE][+-]?\d+)?%?$/, "");
-  const plain = (marked || !digits.includes(",")) && PLAIN.test(digits);
+  const plain = (marked || !digits.includes(",") || digits.includes(".")) && PLAIN.test(digits);
   if (!plain && !GROUPED.test(digits) && !DECIMAL_COMMA.test(digits)) return undefined;
   if (behind && body.trimEnd() === text && body.length <= text.length + 1) return sign + body + behind;
   return sign + before + text + (behind && ` ${behind}`);
