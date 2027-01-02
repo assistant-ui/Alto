@@ -10,6 +10,7 @@
 // and moves to it once one is answered: a host or a network that takes none, or lets nothing through, costs it a dial
 // now and then. A person whose access changed (4403), or who was refused, is asked for over HTTP until it answers, since
 // only its answer says their role now (alto.onAccess).
+import { hiddenByBrowser } from "../page/hidden-by-browser.ts";
 import { backend, CloudError, type LiveWorker } from "../index.ts";
 import { PACKET_SIZE, announcedBytes } from "../../../protocol/src/packet-size.ts";
 import type { FirstState } from "./first-state.ts";
@@ -353,7 +354,7 @@ function streamOf(ws: WebSocket, first: string, lease: string, door: Door, watch
         const left = Math.max(0, pinged + PING_MS - Date.now());
         const tick = Date.now() + left;
         timer = setTimeout(() => {
-          if (Date.now() - tick > SLEPT_MS && globalThis.document?.visibilityState === "visible") return finish();
+          if (Date.now() - tick > SLEPT_MS && !hiddenByBrowser()) return finish();
           pinged = Date.now();
           ws.send("{}");
           // For StatewireHttp, which drops a stream that is silent for 30 s: whether this one is, is decided here.

@@ -1,6 +1,8 @@
 // Whether this page is going, or may be (hidden). backend.fetch then sends what still has to get out with keepalive, as
 // long as nothing is waited for before it (backend-direct.ts lastCall). No export of the package.
 
+import { hiddenByBrowser } from "./hidden-by-browser.ts";
+
 export const leaving = {
   /**
    * From pagehide on, until the page is shown again. And while the page hears that it is hidden: as a tab closes, Firefox
@@ -17,7 +19,7 @@ if (typeof window !== "undefined") {
   addEventListener(
     "visibilitychange",
     () => {
-      if (document.visibilityState !== "hidden") return;
+      if (!hiddenByBrowser()) return;
       leaving.now = true;
       setTimeout(() => (leaving.now = gone));
     },

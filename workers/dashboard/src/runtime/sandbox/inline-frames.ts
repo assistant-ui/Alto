@@ -1,4 +1,5 @@
 import { drawn, LEAVE_FOCUS, NOT_DRAWN } from "./picture";
+import { onPaneChange } from "./frame-front";
 import { getApp, noteShown } from "../../apps/records/store";
 import type { InstalledApp } from "../../apps/records/model";
 import { appManifest } from "../../apps/bundles/manifest";
@@ -313,12 +314,11 @@ function whileInFront(box: HTMLElement, tell: (front: boolean) => void): () => v
     const front = document.visibilityState === "visible" && !box.closest(".app-host:not(.active), .app-pane:not(.active)");
     if (front !== was) tell((was = front));
   };
-  const classes = new MutationObserver(look);
-  for (const at of [box.closest(".app-host"), box.closest(".app-pane")]) if (at) classes.observe(at, { attributes: true, attributeFilter: ["class"] });
+  const offPane = onPaneChange(box, look);
   document.addEventListener("visibilitychange", look);
   look();
   return () => {
-    classes.disconnect();
+    offPane();
     document.removeEventListener("visibilitychange", look);
   };
 }

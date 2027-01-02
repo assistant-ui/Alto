@@ -1,5 +1,6 @@
 import { frameBoot } from "./frame-boot";
 import type { Hold } from "./frame-build";
+import { tellFront } from "./frame-front";
 import { frameVisibility } from "./frame-visibility";
 import { drawsWith, keyboardIn, leavesKeyboard, NOT_DRAWN, NOT_IN_PICTURE, PICTURE_FLAGS } from "./picture";
 import { openSettings } from "../../shell/settings/open";
@@ -485,6 +486,7 @@ export function launch(
         over: abort.signal,
       })
     : undefined;
+  const pane = tellFront(iframe, (message) => frame.post(message), abort.signal);
   const watches = frameWatches(front, embed, liveFile, (message) => frame.post(message), abort.signal);
   /** The app went back or forward by itself (alto:location `by`), with no press since its last step. */
   let wentAlone = false;
@@ -740,6 +742,7 @@ export function launch(
     }
     if (onlyShows && !drawsWith(type, data, event.ports, post, picture)) return;
     presses.hear(event);
+    if (type === "alto:hello") pane.hello();
     post = visibility.track(data.id, post);
     if (type === "alto:pressed") maySwap = true;
     if (sdkRequest(type)) return answerSdk(event, post);

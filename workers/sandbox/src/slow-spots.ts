@@ -31,6 +31,9 @@ export function watchSlowSpots(emit: (report: Record<string, unknown>) => void, 
   const PO = globalThis.PerformanceObserver;
   const types = PO?.supportedEntryTypes ?? [];
   const started = performance.now();
+  // The browser's own word: behind another of Alto's tabs a page says it is hidden (behind.ts), and the vitals are told once.
+  const own = Object.getOwnPropertyDescriptor(Document.prototype, "visibilityState")?.get;
+  const seen = (): DocumentVisibilityState => own?.call(document) ?? document.visibilityState;
   // An element's shape: its tag, or the nearest data-slot, role or test id's tag and value, never its text.
   const shape = (el: unknown) => {
     const n = el as Element | null;
@@ -121,7 +124,7 @@ export function watchSlowSpots(emit: (report: Record<string, unknown>) => void, 
   // frame that overlaps one ran its clock while nothing was drawn (a hidden tab's throttling, a laptop asleep, a person
   // reading a dialog), so it isn't a slow frame.
   const away: [number, number][] = [];
-  let awayFrom: number | undefined = document.visibilityState === "hidden" ? 0 : undefined;
+  let awayFrom: number | undefined = seen() === "hidden" ? 0 : undefined;
   // Hidden and shown again before this ran (a tab opened in the background and picked while it loaded): the browser kept
   // when (Chromium); each entry lasts till the next.
   const shown = performance.getEntriesByType("visibility-state");
@@ -129,7 +132,7 @@ export function watchSlowSpots(emit: (report: Record<string, unknown>) => void, 
   const leave = () => void (awayFrom ??= performance.now());
   // Back only once it can be seen: a pageshow or resume while still hidden (a tab opened in the background) stays away.
   const back = () => {
-    if (awayFrom === undefined || !inSight || document.visibilityState !== "visible") return;
+    if (awayFrom === undefined || !inSight || seen() !== "visible") return;
     shownAt = performance.now();
     away.push([awayFrom, shownAt]);
     if (away.length > 20) away.shift();
@@ -151,7 +154,7 @@ export function watchSlowSpots(emit: (report: Record<string, unknown>) => void, 
     };
   }
   const wasAway = (start: number, end: number) => (awayFrom !== undefined && end >= awayFrom) || away.some(([from, to]) => start <= to && end >= from);
-  addEventListener("visibilitychange", () => (document.visibilityState === "hidden" ? leave() : back()), { capture: true });
+  addEventListener("visibilitychange", () => (seen() === "hidden" ? leave() : back()), { capture: true });
   for (const [ev, on] of [["freeze", leave], ["pagehide", leave], ["resume", back], ["pageshow", back]] as const) addEventListener(ev, on, { capture: true });
   const deviceOf = (start?: number, end?: number, late?: boolean) =>
     [
@@ -203,7 +206,7 @@ export function watchSlowSpots(emit: (report: Record<string, unknown>) => void, 
   let held = { end: -Infinity, ms: 0 };
   if (types.includes("long-animation-frame")) {
     watch("long-animation-frame", {}, (e) => {
-      if (document.visibilityState !== "visible" || wasAway(e.startTime, e.startTime + e.duration) || e.duration > MAX_FRAME_MS) return;
+      if (seen() !== "visible" || wasAway(e.startTime, e.startTime + e.duration) || e.duration > MAX_FRAME_MS) return;
       const ran = (e.scripts ?? []) as Record<string, any>[];
       const scripts = ran
         .map((x) => ({ url: x.sourceURL ? urlShape(String(x.sourceURL)) : "inline", ...(x.sourceFunctionName && { fn: String(x.sourceFunctionName) }), ...(x.sourceCharPosition >= 0 && { char: x.sourceCharPosition }), ...(x.invoker && { invoker: urlShape(String(x.invoker)) }), ms: Math.round(x.duration || 0) }))
@@ -240,13 +243,13 @@ export function watchSlowSpots(emit: (report: Record<string, unknown>) => void, 
       addPerf("loaf", pathAt(from), e.duration, actOf(from), { ...(target && { target }), ...(outside && { outside }), late, ...(scripts.length && { scripts }), ...(e.blockingDuration && { blockingMs: Math.round(e.blockingDuration) }), split, frames, ...(react !== undefined && { react }) }, e.startTime);
     });
   } else
-    watch("longtask", {}, (e) => document.visibilityState === "visible" && !wasAway(e.startTime, e.startTime + e.duration) && e.duration <= MAX_FRAME_MS && addPerf("longtask", pathAt(e.startTime), e.duration, actOf(e.startTime), {}, e.startTime));
+    watch("longtask", {}, (e) => seen() === "visible" && !wasAway(e.startTime, e.startTime + e.duration) && e.duration <= MAX_FRAME_MS && addPerf("longtask", pathAt(e.startTime), e.duration, actOf(e.startTime), {}, e.startTime));
   let lcp: { ms: number; target?: string; route: string } | undefined;
   let lcpDone = false;
   // A page loaded or left in the background, or out of sight, paints its LCP whenever it's shown, minutes later: only
   // count paints from before it was first hidden (web-vitals' rule).
-  let firstHidden = document.visibilityState === "hidden" ? 0 : (away[0]?.[0] ?? Infinity);
-  addEventListener("visibilitychange", () => document.visibilityState === "hidden" && (firstHidden = Math.min(firstHidden, performance.now())), { capture: true });
+  let firstHidden = seen() === "hidden" ? 0 : (away[0]?.[0] ?? Infinity);
+  addEventListener("visibilitychange", () => seen() === "hidden" && (firstHidden = Math.min(firstHidden, performance.now())), { capture: true });
   // Out of sight in the page around it, whatever that one is: the browser tells a frame of another site too.
   if (window.parent !== window && typeof IntersectionObserver === "function")
     new IntersectionObserver((told) => {
@@ -322,7 +325,7 @@ export function watchSlowSpots(emit: (report: Record<string, unknown>) => void, 
     flushPerf();
   };
   for (const ev of ["pointerdown", "keydown"]) window.addEventListener(ev, () => void (lcpDone = true), { capture: true, passive: true, once: true });
-  document.addEventListener("visibilitychange", () => document.visibilityState === "hidden" && tellVitals());
+  document.addEventListener("visibilitychange", () => seen() === "hidden" && tellVitals());
   window.addEventListener("pagehide", tellVitals);
   return { maxFrameMs: MAX_FRAME_MS, wasAway, largestPaint: () => lcp, device: `${form} ${engine}` };
 }

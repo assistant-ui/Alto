@@ -1,6 +1,7 @@
 // Says once per file and visit that its page dialed DIALS times in a row and never got the file's state, so a file that
 // doesn't open on a slow line, say, is seen. A dial the host refused isn't one of them: it said why, and the page shows it.
 // Nor is one while the browser is offline or the page isn't looked at.
+import { hiddenByBrowser } from "../page/hidden-by-browser.ts";
 import { reportError } from "../page/report-error.ts";
 
 const DIALS = 3;
@@ -17,7 +18,7 @@ if (typeof document !== "undefined") {
   };
   addEventListener("pagehide", left);
   addEventListener("offline", left);
-  document.addEventListener("visibilitychange", () => document.visibilityState === "hidden" && left());
+  document.addEventListener("visibilitychange", () => hiddenByBrowser() && left());
 }
 
 /** What a transport for `worker` tells of its dials. */
@@ -39,7 +40,7 @@ export function firstState(worker: { readonly id: string }) {
     /** Statewire dials. Where the one before had no end of its own (it tries a second time at once, and says nothing), it ends here. */
     dial(signal?: AbortSignal | null) {
       failed();
-      if (files.get(worker.id) !== null && globalThis.navigator?.onLine !== false && globalThis.document?.visibilityState !== "hidden") dial = { file: worker.id, at: performance.now(), away, signal, over: "ws" };
+      if (files.get(worker.id) !== null && globalThis.navigator?.onLine !== false && !hiddenByBrowser()) dial = { file: worker.id, at: performance.now(), away, signal, over: "ws" };
     },
     /** This one goes over HTTP. */
     http() {

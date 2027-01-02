@@ -10,6 +10,7 @@ import { keepaliveScript } from "./keepalive.ts";
 import { hideWorkerScript } from "./hide-worker.ts";
 import { keepMargins } from "./observer-margins.ts";
 import { paperHeight } from "./paper-height.ts";
+import { watchFront } from "./behind.ts";
 import { eventSourceScript } from "./event-source.ts";
 import { cookiesScript } from "./cookies.ts";
 import type { EmptyMessage } from "../../../packages/protocol/src/empty-reason.ts";
@@ -45,7 +46,7 @@ import { postToShell } from "../../../packages/protocol/src/shell-requests.ts";
  * as this one. That parent is this app's own running page, never a shell, so the agent does nothing there: no logs,
  * no path, no keys, nothing from above. Only the app's top page talks to Alto.
  */
-function altoAgent(parent: string | null, cleanPath: typeof appPath, tokenKey: string, slowSpots: typeof watchSlowSpots, pageReports: typeof watchPageReports, use: typeof watchUse, blank: typeof watchBlank, linkClick: typeof atLinkClick, sendToShell: typeof postToShell, margins: typeof keepMargins, onPaper: typeof paperHeight) {
+function altoAgent(parent: string | null, cleanPath: typeof appPath, tokenKey: string, slowSpots: typeof watchSlowSpots, pageReports: typeof watchPageReports, use: typeof watchUse, blank: typeof watchBlank, linkClick: typeof atLinkClick, sendToShell: typeof postToShell, margins: typeof keepMargins, onPaper: typeof paperHeight, frontWatch: typeof watchFront) {
   if (window.parent === window) return;
   try {
     // Throws for a parent on any other origin. Checked before the frame's name, which the parent chooses.
@@ -111,6 +112,13 @@ function altoAgent(parent: string | null, cleanPath: typeof appPath, tokenKey: s
   } catch {
     // Defined already.
   }
+
+  // Whether the app's pane is in front (behind.ts): before the hello below, which has the shell say so.
+  const setFront = frontWatch();
+  window.addEventListener("message", (e) => {
+    const d = e.data as { type?: unknown; front?: unknown } | null;
+    if (!wrongParent(e) && d?.type === "alto:front" && typeof d.front === "boolean") setFront(d.front);
+  });
 
   const post = (data: { type: string; [key: string]: unknown }) => {
     try {
@@ -1284,7 +1292,7 @@ function hideFileDialogs() {
  * cookies (cookies.ts).
  */
 export function agentSource(parent: string | null, companion?: string): string {
-  const agent = `(${altoAgent.toString()})(${JSON.stringify(parent)}, (raw) => (${checkAppPath.toString()})(raw, ${JSON.stringify(RESERVED_PREFIX)}), ${JSON.stringify(FRAME_TOKEN_KEY)}, ${watchSlowSpots.toString()}, ${watchPageReports.toString()}, ${watchUse.toString()}, ${watchBlank.toString()}, ${atLinkClick.toString()}, ${postToShell.toString()}, ${keepMargins.toString()}, ${paperHeight.toString()});`;
+  const agent = `(${altoAgent.toString()})(${JSON.stringify(parent)}, (raw) => (${checkAppPath.toString()})(raw, ${JSON.stringify(RESERVED_PREFIX)}), ${JSON.stringify(FRAME_TOKEN_KEY)}, ${watchSlowSpots.toString()}, ${watchPageReports.toString()}, ${watchUse.toString()}, ${watchBlank.toString()}, ${atLinkClick.toString()}, ${postToShell.toString()}, ${keepMargins.toString()}, ${paperHeight.toString()}, ${watchFront.toString()});`;
   // After the agent, which throws on a page it stops: that page answers nobody.
   const responder = companion ? `(${companionResponder.toString()})(${JSON.stringify(companion)}, ${JSON.stringify(COMPANION_PATH)});` : "";
   return keepaliveScript() + hideWorkerScript() + `(${hideFileDialogs.toString()})();` + eventSourceScript() + cookiesScript() + agent + downloadsScript() + responder;
