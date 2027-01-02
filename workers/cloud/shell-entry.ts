@@ -505,8 +505,7 @@ export class ShellEntry extends WorkerEntrypoint<Env> {
   async #resolvePath(p: string, user: string, under = false): Promise<Response> {
     const none = () => fail("not-found", "Nothing at that address, or it isn't shared with you.", 404);
     const hits = await filesToOpenAt(this.ctx.exports, p, under);
-    // All apps at once, each asked the same number of times however many of its files had the address: how long it takes
-    // doesn't say how many there were. A single file's role is read by itself, as the person may have many in its app.
+    // Ask all apps in parallel. Role checks depend on the files at this address, not the person's whole file list.
     const byApp = new Map<string, typeof hits>();
     for (const hit of hits) byApp.set(hit.app, [...(byApp.get(hit.app) ?? []), hit]);
     const apps = new Map(
@@ -515,9 +514,11 @@ export class ShellEntry extends WorkerEntrypoint<Env> {
           const [hit] = files as [(typeof hits)[number]];
           const store = appStore(this.ctx.exports, keptDid(hit.app));
           const [roles, latest]: [Map<string, Role | null>, Deployed | null] = await Promise.all([
-            files.length === 1
-              ? store.roleOf(hit.ref.name, hit.ref.key, user).then((role: Role | null) => new Map([[hit.id, role]]))
-              : store.liveWorkersOf(user).then((mine: { id: string; role: Role }[]) => new Map(mine.map((file) => [file.id, file.role]))),
+            store.rolesOf(files.map((file) => file.id), user).catch(async (e: unknown) => {
+              if (!isOldObject(e)) throw e;
+              // A store one deploy behind only knows roleOf.
+              return new Map(await Promise.all(files.map(async ({ id, ref }) => [id, await store.roleOf(ref.name, ref.key, user)] as const)));
+            }),
             store.latest(),
           ]);
           return [hit.app, { roles, latest }] as const;

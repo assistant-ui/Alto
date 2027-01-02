@@ -558,6 +558,17 @@ export class AppStore extends DurableObject<Env> {
     return g ? (g.role as Role) : null;
   }
 
+  /** Roles for just the requested files, in one call to the app's store. */
+  rolesOf(ids: string[], user: string): Map<string, Role> {
+    const roles = new Map<string, Role>();
+    for (const id of ids) {
+      const ref = parseLiveWorkerId(id);
+      const role = ref && this.roleOf(ref.name, ref.key, user);
+      if (role) roles.set(id, role);
+    }
+    return roles;
+  }
+
   get(hash: string) {
     return this.#builds.get(hash);
   }
