@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // node scripts/deploy-worker.mjs <Worker directory> [upload|promote <plan file>]
 // Upload prepares a version without changing traffic. Promote also applies routes and cron triggers when the config
-// changed, or if version upload failed. With no mode, do both.
+// changed, the live version changed, or version upload failed. With no mode, do both.
 //
 // The first 16 tag characters cover cf's bundle, static assets and config. The last 8 cover the config and toolchain
 // alone. Reprinting JS with the bundler's esbuild keeps a moved file or a comment from triggering a deploy.
@@ -18,7 +18,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { readBuildOutput } from "@cloudflare/build-output-utils";
 import { digest, inputs, workerSources } from "./deploy/cache.mjs";
 import { NETWORK_EXIT, NETWORK_SAID, networkFailed } from "./deploy/network.mjs";
-import { cf, promote, uploadedVersion, workerConfig } from "./deploy/promote.mjs";
+import { cf, liveVersionId, promote, uploadedVersion, workerConfig } from "./deploy/promote.mjs";
 
 const [dir, mode = "deploy", planPath] = process.argv.slice(2);
 if (!dir || !["deploy", "upload", "promote"].includes(mode) || (mode !== "deploy" && !planPath)) {
@@ -135,23 +135,26 @@ async function upload() {
   if (!sameConfig) {
     const reason = live.error ? "live version unavailable" : "different config";
     console.log(`${rawConfig.name}: ${fingerprint}, live ${live.tag ?? live.error}; ${reason}: the promote deploys it whole.`);
-    return { action: "deploy", fingerprint, reason };
+    return { action: "deploy", fingerprint };
   }
   const main = join(bundleDir, manifest.mainModule);
   try {
     const inherit = !assetsDir && bundle.length === 1 && bundle[0] === manifest.mainModule && await canInherit(live, configHash);
-    if (migrations && !inherit) return { action: "deploy", fingerprint, reason: "bindings not inherited" };
+    if (migrations && !inherit) {
+      console.log(`${rawConfig.name}: ${fingerprint}, live ${live.tag}; bindings not inherited: the promote deploys it whole.`);
+      return { action: "deploy", fingerprint };
+    }
     const versionId = inherit ? await apiUpload(main, fingerprint, live) : cfUpload(fingerprint);
     console.log(`${rawConfig.name}: ${fingerprint} uploaded as version ${versionId}, not live yet (live ${live.tag}).`);
-    return { action: "version", fingerprint, versionId };
+    return { action: "version", fingerprint, versionId, liveId: live.id };
   } catch (e) {
     if (networkFailed(e)) stopForNetwork(e.message);
     console.log(`::warning::${rawConfig.name}: the code-only upload failed (${e.message}); the promote deploys it whole.`);
-    return { action: "deploy", fingerprint, reason: "version upload failed" };
+    return { action: "deploy", fingerprint };
   }
 }
 
-/** The live version's tag and bindings, or why they couldn't be read. */
+/** The live version's id, tag and bindings, or why they couldn't be read. */
 async function liveVersion() {
   if (!token || !account) return { error: "no CLOUDFLARE_API_TOKEN" };
   try {
@@ -210,6 +213,8 @@ async function promotePlan(plan) {
   if (plan.action === "unchanged") return console.log(`${rawConfig.name} is unchanged (${plan.fingerprint}); not deploying.`);
   if (plan.action === "version") {
     try {
+      // Setting a secret makes a new live version. The upload may have missed its name.
+      if ((await liveVersionId(rawConfig)) !== plan.liveId) throw new Error("cannot confirm the same version is still live");
       // Its config is the live version's (upload checked), so are the non-versioned settings: only the deployment.
       return await promote(rawConfig, plan.versionId, { settings: false });
     } catch (e) {
