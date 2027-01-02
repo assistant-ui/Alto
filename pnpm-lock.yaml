@@ -24,8 +24,8 @@ importers:
         specifier: 0.9.29
         version: 0.9.29(@types/react@19.3.4)(react@19.3.1)
       '@assistant-ui/trajectory':
-        specifier: 0.2.3
-        version: 0.2.3(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(statewire@0.39.2(@modelcontextprotocol/server@2.6.0)(@types/react@19.3.4)(react@19.3.1)(ws@8.23.4))(supports-color@10.2.2)
+        specifier: 0.2.4
+        version: 0.2.4(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(statewire@0.39.2(@modelcontextprotocol/server@2.6.0)(@types/react@19.3.4)(react@19.3.1)(ws@8.23.4))(supports-color@10.2.2)
       '@atcute/identity-resolver':
         specifier: 3.0.1
         version: 3.0.1(@atcute/identity@3.0.1(@atcute/lexicons@3.0.1)(typescript@7.1.2))(@atcute/lexicons@3.0.1)(typescript@7.1.2)
@@ -500,8 +500,8 @@ importers:
         specifier: workspace:*
         version: link:../../packages/shell
       '@assistant-ui/trajectory':
-        specifier: 0.2.3
-        version: 0.2.3(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(statewire@0.39.2(@modelcontextprotocol/server@2.6.0)(@types/react@19.3.4)(react@19.3.1)(ws@8.23.4))(supports-color@10.2.2)
+        specifier: 0.2.4
+        version: 0.2.4(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(statewire@0.39.2(@modelcontextprotocol/server@2.6.0)(@types/react@19.3.4)(react@19.3.1)(ws@8.23.4))(supports-color@10.2.2)
       '@pierre/diffs':
         specifier: 1.7.3
         version: 1.7.3(@shikijs/themes@4.7.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
@@ -1863,8 +1863,8 @@ importers:
         specifier: 0.9.29
         version: 0.9.29(@types/react@19.3.4)(react@19.3.1)
       '@assistant-ui/trajectory':
-        specifier: 0.2.3
-        version: 0.2.3(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(statewire@0.39.2(@modelcontextprotocol/server@2.6.0)(@types/react@19.3.4)(react@19.3.1)(ws@8.23.4))(supports-color@10.2.2)
+        specifier: 0.2.4
+        version: 0.2.4(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(statewire@0.39.2(@modelcontextprotocol/server@2.6.0)(@types/react@19.3.4)(react@19.3.1)(ws@8.23.4))(supports-color@10.2.2)
       '@cloudflare/workers-types':
         specifier: '>=4'
         version: 5.20261217.1
@@ -1970,8 +1970,8 @@ importers:
         specifier: 0.9.29
         version: 0.9.29(@types/react@19.3.4)(react@19.3.1)
       '@assistant-ui/trajectory':
-        specifier: 0.2.3
-        version: 0.2.3(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(statewire@0.39.2(@modelcontextprotocol/server@2.6.0)(@types/react@19.3.4)(react@19.3.1)(ws@8.23.4))(supports-color@10.2.2)
+        specifier: 0.2.4
+        version: 0.2.4(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(statewire@0.39.2(@modelcontextprotocol/server@2.6.0)(@types/react@19.3.4)(react@19.3.1)(ws@8.23.4))(supports-color@10.2.2)
       alto-ui:
         specifier: workspace:*
         version: link:../ui
@@ -2186,8 +2186,8 @@ packages:
       react:
         optional: true
 
-  '@assistant-ui/trajectory@0.2.3':
-    resolution: {integrity: sha512-r/bj1bXs1tC/fsy7FL4yw1P4lThY6EYawBYkbvfcBShZaknV0KaTnJWAREHXuyP+JCM0sZnQUU5WolYpUnusmg==}
+  '@assistant-ui/trajectory@0.2.4':
+    resolution: {integrity: sha512-j7XFhX6CeUS4JYf/7RIRT2diZJxm8/40LvheqgtfcsknvH9T06goaPC2wdSieE9YoLxgka46hpWGFb9/WEK8tA==}
     peerDependencies:
       '@types/react': '*'
       react: ^18 || ^19
@@ -6257,7 +6257,7 @@ snapshots:
       '@types/react': 19.3.4
       react: 19.3.1
 
-  '@assistant-ui/trajectory@0.2.3(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(statewire@0.39.2(@modelcontextprotocol/server@2.6.0)(@types/react@19.3.4)(react@19.3.1)(ws@8.23.4))(supports-color@10.2.2)':
+  '@assistant-ui/trajectory@0.2.4(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(statewire@0.39.2(@modelcontextprotocol/server@2.6.0)(@types/react@19.3.4)(react@19.3.1)(ws@8.23.4))(supports-color@10.2.2)':
     dependencies:
       '@base-ui/react': 1.10.0(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@types/hast': 3.0.5

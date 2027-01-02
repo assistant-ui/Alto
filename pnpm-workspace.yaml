@@ -31,8 +31,8 @@ minimumReleaseAgeExclude:
   - "statewire@0.39.2"
   - "@statewire/query@0.0.5"
   - "toolport@0.5.0"
-  # @assistant-ui/trajectory 0.2.3 (Jan 2 UTC), assistant-ui's own: commands and tables read on a phone. Can go after Jan 5.
-  - "@assistant-ui/trajectory@0.2.3"
+  # @assistant-ui/trajectory 0.2.4 (Jan 2 UTC), assistant-ui's own: a command in the background shows how it ended. Can go after Jan 5.
+  - "@assistant-ui/trajectory@0.2.4"
   # aui-auth 0.5.6 and the authical 0.0.6 it needs (Jan 1 UTC), assistant-ui's own: a kept key set counts from when
   # accounts gave it, which workers/cloud/identity/auth/accounts-keys.ts needs. Can go after Jan 4.
   - "aui-auth@0.5.6"
