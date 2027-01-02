@@ -1254,7 +1254,7 @@ function SessionPage({ id, where }: { id: string; where: Where }) {
       {!ended && !onHost && (
         <section className={agentsBlock} aria-labelledby="connect">
           <h2 id="connect">Connect</h2>
-          {s.agents.length === 1 && <p className={agentsHint}>To connect another agent, choose Take over when you sign in or disconnect this one first.</p>}
+          {s.agents.length === 1 && <p className={agentsHint}>{where ? "To connect another agent, disconnect this one first." : "To connect another agent, choose Take over when you sign in or disconnect this one first."}</p>}
           <CopyLine label="MCP URL" text={s.url} />
           {where ? (
             <>

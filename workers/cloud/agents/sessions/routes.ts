@@ -260,9 +260,12 @@ export async function agentsRoute(request: Request, path: string, user: string, 
       return fail(updating.error, updating.message, updating.status);
     }
     if ("error" in started) {
-      // Unless another tab's has it there.
-      const there = back === "restored" ? await onHost.session(id) : undefined;
-      if (back === "restored" && (!there || there.failed)) await session(id).end(user).catch((e: unknown) => log("session-end-failed", { error: errorKind(e) }));
+      // What goOn did is undone, unless another tab's has it there.
+      const there = back === "live" ? undefined : await onHost.session(id);
+      if (!there || there.failed) {
+        if (back === "restored") await session(id).end(user).catch((e: unknown) => log("session-end-failed", { error: errorKind(e) }));
+        if (back === "reserved") await session(id).release(user).catch((e: unknown) => log("session-release-failed", { error: errorKind(e) }));
+      }
       return fail(started.error, started.message, started.status);
     }
     log("agentbase-session-start", { provider, resumed: true, same: true });

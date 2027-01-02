@@ -212,6 +212,8 @@ const MIN_POLL_MS = 1000;
 /** wait_for_events: how long it waits (seconds), and the events one call returns. */
 const WAIT_S = { default: 30, max: 55 };
 const WAIT_MAX_EVENTS = 100;
+/** How long a place waits for the agent Alto runs, which asks for a token as it starts and every hour. Then it is free: a start that broke off, or a host that is gone, keeps nobody out for good. */
+const RESERVED_MS = 2 * 60 * 60_000;
 /** The OAuth client of the grant an Agentbase host's agent uses (hostGrant). */
 export const AGENTBASE_CLIENT = "agentbase";
 /** The clientInfo.name Claude Code sends in initialize (2.1.x: { name: "claude-code", title: "Claude Code", version }). */
@@ -284,8 +286,8 @@ interface Meta {
   agentsOpen?: boolean;
   /** The grant of the host that runs the session's agent (hostGrant): its tokens are minted for it, never refreshed. */
   hostGrant?: string;
-  /** Reserved for the agent Alto runs, even before it signs in. */
-  hosted?: true;
+  /** Until when the place is kept for the agent Alto runs while it isn't signed in (#reserved). */
+  hosted?: number;
   /** The grant whose place (PLACE) the next agent gets. */
   hadGrant?: string;
   /**
@@ -449,8 +451,7 @@ export class SessionCore {
     if (agents.length > 1) place.log("session-agents", { count: agents.length });
     const meta = this.#meta()!;
     const hadGrant = meta.hostGrant ?? agents.at(-1)?.id ?? meta.hadGrant;
-    if ((meta.hostGrant && !meta.hosted) || hadGrant !== meta.hadGrant)
-      this.#kv.put("meta", { ...meta, ...(meta.hostGrant && { hosted: true }), hadGrant } satisfies Meta);
+    if (hadGrant !== meta.hadGrant) this.#kv.put("meta", { ...meta, hadGrant } satisfies Meta);
     for (const [key, row] of [...this.#kv.list<Omit<CallRow, "id">>({ prefix: CALLING })]) this.#logCall(row, key);
   }
 
@@ -507,7 +508,7 @@ export class SessionCore {
   create(input: { id: string; owner: string; name: string; origin: string; url: string; agentsOpen?: boolean; hosted?: boolean; startedBy?: SessionStarter }): boolean {
     if (this.#meta()) return false;
     this.#tables();
-    this.#kv.put("meta", { id: input.id, owner: input.owner, name: input.name, at: Date.now(), url: input.url, origin: input.origin, agentsOpen: input.agentsOpen !== false && !!this.#place.files, ...(input.hosted && { hosted: true }), ...(input.startedBy ? { startedBy: input.startedBy } : {}) } satisfies Meta);
+    this.#kv.put("meta", { id: input.id, owner: input.owner, name: input.name, at: Date.now(), url: input.url, origin: input.origin, agentsOpen: input.agentsOpen !== false && !!this.#place.files, ...(input.hosted && { hosted: Date.now() + RESERVED_MS }), ...(input.startedBy ? { startedBy: input.startedBy } : {}) } satisfies Meta);
     this.#place.log("session-started", {});
     return true;
   }
@@ -525,7 +526,7 @@ export class SessionCore {
       name: m.name,
       at: m.at,
       url: m.url,
-      ...(m.hosted && { hosted: true as const }),
+      ...(this.#reserved(m) && { hosted: true as const }),
       ...(m.ended !== undefined ? { ended: m.ended, ...(m.why ? { why: m.why } : {}) } : {}),
       ...(m.trashed !== undefined ? { trashed: m.trashed } : {}),
       // A place without files (a host's session opens connections only): agents never open any.
@@ -1013,7 +1014,7 @@ export class SessionCore {
   async hostGrant(owner: string, name: string): Promise<{ grant: string; url: string; role: Role } | null> {
     const m = this.#live();
     // One from before sessions were reserved at their start is reserved now, unless another agent is in it.
-    if (!m || m.owner !== owner || (!m.hosted && this.goOn(owner) !== true)) return null;
+    if (!m || m.owner !== owner || (!this.#reserved(m) && this.goOn(owner) !== "reserved")) return null;
     const current = () => {
       const id = this.#live()?.hostGrant;
       const g = id && this.#agents().check(id, owner, AGENTBASE_CLIENT, m.url);
@@ -1041,34 +1042,52 @@ export class SessionCore {
       resource: url,
       deviceCode: { hash: await sha256B64(code), expiresAt: Date.now() + 60_000 },
     });
-    for (const g of made.evicted) this.#gone(g.id);
+    for (const g of made.evicted) this.#gone(g);
     await agents.redeem({
       grant: made.grant, secret: code, client: AGENTBASE_CLIENT, device: true, roleOf: this.#roleOf,
       beforeWrite: (g) => {
         const now = this.#live();
-        if (!now?.hosted) return { error: "invalid_grant", description: "This session no longer runs on a host." };
+        if (!now || !this.#reserved(now)) return { error: "invalid_grant", description: "This session no longer runs on a host." };
         this.#admit({ ...now, hostGrant: g.id }, g.id);
       },
     });
   }
 
-  /** Reserve a live session as its conversation goes on. */
-  goOn(user: string): boolean | "has-agent" {
+  /** Whether the place is for the agent Alto runs: it is in, its grant ran out just now, or it is still expected (Meta.hosted). */
+  #reserved(m: Meta): boolean {
+    const until = (m.hostGrant && this.#agents().get(m.hostGrant)?.refresh?.expiresAt) || 0;
+    return Math.max(until + RESERVED_MS, m.hosted ?? 0) > Date.now();
+  }
+
+  /**
+   * Reserves a live session as its conversation goes on. "reserved": it wasn't before, so its caller releases it when the
+   * host takes no start. "live": it is its agent's already.
+   */
+  goOn(user: string): "reserved" | "live" | "has-agent" | false {
     const m = this.#live();
     if (!m || m.owner !== user) return false;
-    if (m.hosted) return true;
-    if (this.#occupied(m)) return "has-agent";
-    this.#kv.put("meta", { ...m, hosted: true } satisfies Meta);
-    return true;
+    const before = this.#reserved(m);
+    if (!before && this.#occupied(m)) return "has-agent";
+    this.#kv.put("meta", { ...m, hosted: Date.now() + RESERVED_MS } satisfies Meta);
+    return before ? "live" : "reserved";
+  }
+
+  /** The start it was reserved for came to nothing: free again, unless its agent is in it. */
+  release(user: string): void {
+    const m = this.#live();
+    if (!m || m.owner !== user) return;
+    const { hosted: _, ...rest } = m;
+    this.#kv.put("meta", rest satisfies Meta);
   }
 
   /** An unfinished sign-in never counts. Only the person may replace the one agent they saw. */
   #occupied(m: Meta, replaces?: string): string | undefined {
     const agents = this.#agents().list();
     const agent = agents[0];
-    if (!m.hosted && (agent ? agents.length === 1 && agent.id === replaces : replaces === undefined)) return;
-    this.#place.log("session-has-agent", { why: m.hosted ? "hosted" : !agent ? "gone" : replaces === undefined ? "taken" : "another", count: agents.length });
-    if (m.hosted) return hasAgent();
+    const hosted = this.#reserved(m);
+    if (!hosted && (agent ? agents.length === 1 && agent.id === replaces : replaces === undefined)) return;
+    this.#place.log("session-has-agent", { why: hosted ? "hosted" : !agent ? "gone" : replaces === undefined ? "taken" : "another", count: agents.length });
+    if (hosted) return hasAgent();
     if (!agent) return "That agent is no longer here. Start the sign-in again.";
     const seen = Math.max(agent.used ?? agent.at, this.#lastCall.get(agent.id) ?? 0);
     return hasAgent({ name: agent.name, seen });
@@ -1090,10 +1109,11 @@ export class SessionCore {
       const event = { name: "session.taken-over", eventId: crypto.randomUUID(), timestamp: data.at, data };
       for (const l of this.#listeners) if (l.grant === old.id) l.takenOver?.(event);
       for (const n of this.#notifiers) if (n.grant === old.id) n.send({ jsonrpc: "2.0", method: "notifications/events/event", params: event });
-      this.#gone(old.id);
+      this.#gone(old);
       this.#place.log("session-taken-over", {});
     }
-    this.#admit(m, g.id, g.replaces);
+    // A host's agent that was here is not coming back: the place was free.
+    this.#admit({ ...m, hostGrant: undefined }, g.id, g.replaces);
   };
 
   /** `grant` is the session's agent now, and goes on hearing where the one before it was. */
@@ -1141,7 +1161,7 @@ export class SessionCore {
     if (!m || m.owner !== user) return false;
     const g = this.#agents().revoke(grant);
     if (!g) return false;
-    this.#gone(g.id);
+    this.#gone(g);
     return true;
   }
 
@@ -1167,7 +1187,7 @@ export class SessionCore {
     }
     this.#polling.clear();
     this.#stopReading();
-    for (const g of this.#agents().revokeUser(m.owner)) this.#gone(g.id);
+    for (const g of this.#agents().revokeUser(m.owner)) this.#gone(g);
     // What ended is delivered before the streams close.
     await new Promise((r) => setTimeout(r, 50));
     for (const l of [...this.#listeners]) l.close();
@@ -1215,7 +1235,7 @@ export class SessionCore {
     const m = this.#meta();
     if (!m || m.owner !== user || m.ended === undefined) return false;
     const { ended: _, trashed: _t, why: _w, hostGrant: _g, hosted: _h, ...rest } = m;
-    this.#kv.put("meta", { ...rest, ...(hosted && { hosted: true }) } satisfies Meta);
+    this.#kv.put("meta", { ...rest, ...(hosted && { hosted: Date.now() + RESERVED_MS }) } satisfies Meta);
     for (const [k, f] of [...this.#kv.list<OpenFile>({ prefix: "kept:" })]) {
       this.#kv.put(`file:${f.alias}`, f.kind ? f : { ...f, unasked: true as const });
       this.#kv.delete(k);
@@ -1248,7 +1268,7 @@ export class SessionCore {
       ...(device ? { device } : {}),
       deviceCode: { hash: await sha256B64(code), expiresAt: Date.now() + 60_000 },
     });
-    for (const g of made.evicted) this.#gone(g.id);
+    for (const g of made.evicted) this.#gone(g);
     const r = await agents.redeem({ grant: made.grant, secret: code, client: "appos-cli", device: true, roleOf: this.#roleOf, beforeWrite: this.#beforeWrite });
     if (isRefusal(r)) return r.error === "has-agent" ? { error: "has-agent", message: r.description } : null;
     return { grant: made.grant, refresh: r.refresh };
@@ -1272,7 +1292,7 @@ export class SessionCore {
     if (description) return { error: "has-agent", description };
     const { app: _a, className: _c, ...rest } = input as typeof input & { app?: string; className?: string };
     const { evicted, ...made } = await this.#agents().consent({ ...rest, role: "owner" });
-    for (const g of evicted) this.#gone(g.id);
+    for (const g of evicted) this.#gone(g);
     this.#place.log("agent-consent", { app: "session", via: input.via, kind: input.kind });
     return { ...made, role: "owner" };
   }
@@ -1289,7 +1309,7 @@ export class SessionCore {
   async platformAgentRevoke(grant: string, client: string, proof: { secret: string } | { verified: true }): Promise<boolean> {
     const g = await this.#agents().revokeWith(grant, client, proof);
     if (!g) return false;
-    this.#gone(g.id);
+    this.#gone(g);
     return true;
   }
   async platformAgentOf(input: { user: string; grant: string }): Promise<(AgentView & { file: string }) | null> {
@@ -1301,7 +1321,7 @@ export class SessionCore {
     const g = this.#agents().get(input.grant);
     if (!g || g.user !== input.user) return false;
     this.#agents().revoke(g.id);
-    this.#gone(g.id);
+    this.#gone(g);
     return true;
   }
   async #tokens(input: { grant: string; secret: string; client: string; redirect?: unknown; verifier?: unknown; device?: true; resource?: string }, op: "redeem" | "refresh", invalid: string) {
@@ -1310,7 +1330,7 @@ export class SessionCore {
     const args = { ...input, roleOf: this.#roleOf };
     const r = op === "redeem" ? await agents.redeem({ ...args, beforeWrite: this.#beforeWrite }) : await agents.refresh(args);
     if (isRefusal(r)) {
-      if (r.revoked) this.#gone(r.revoked.id);
+      if (r.revoked) this.#gone(r.revoked);
       const note = op === "refresh" && this.#taken(input.grant, input.client);
       if (note && timingSafeEqual(note.refresh.hash, await sha256B64(input.secret)))
         return { error: "invalid_grant", description: this.#notice(note) };
@@ -1320,13 +1340,16 @@ export class SessionCore {
   }
 
   /** A grant went: its streams close. Its place stays only for the next agent (hadGrant). */
-  #gone(grant: string) {
+  #gone(gone: AgentGrant) {
+    const grant = gone.id;
     this.#kv.delete(`client:${grant}`);
     const m = this.#live();
-    if (m && (!m.hadGrant || !this.#agents().get(m.hadGrant))) {
+    if (m) {
       const remaining = this.#agents().list();
-      const hadGrant = remaining.length === 1 ? remaining[0]!.id : m.hadGrant ?? (this.#kv.get(PLACE + grant) !== undefined ? grant : undefined);
-      if (hadGrant !== m.hadGrant) this.#kv.put("meta", { ...m, hadGrant } satisfies Meta);
+      const hadGrant = m.hadGrant && this.#agents().get(m.hadGrant) ? m.hadGrant : remaining.length === 1 ? remaining[0]!.id : m.hadGrant ?? (this.#kv.get(PLACE + grant) !== undefined ? grant : undefined);
+      // Alto's own, if it still runs, asks for a token again: waited for from when its grant ended, not from when that is noticed.
+      const hosted = grant === m.hostGrant ? Math.max(m.hosted ?? 0, Math.min(Date.now(), gone.refresh?.expiresAt ?? 0) + RESERVED_MS) : m.hosted;
+      if (hadGrant !== m.hadGrant || hosted !== m.hosted) this.#kv.put("meta", { ...m, hadGrant, hosted } satisfies Meta);
     }
     if (this.#meta()?.hadGrant !== grant) for (const [k] of [...this.#kv.list({ prefix: PLACE + grant })]) this.#kv.delete(k);
     for (const l of [...this.#listeners]) if (l.grant === grant) l.close();

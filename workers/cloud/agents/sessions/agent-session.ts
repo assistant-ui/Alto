@@ -254,18 +254,22 @@ export class AgentSession extends DurableObject<Env> {
   }
   /**
    * Its agent goes on in it (POST /agents with `resume`), once its host has said that the one before is over: whether it came
-   * out of Trash for that, or went on already.
+   * out of Trash for that, was reserved for it, or is its agent's already. The first two its caller undoes when the host takes no start.
    */
-  goOn(user: string): Promise<"restored" | "live" | "full" | false | "has-agent"> {
+  goOn(user: string): Promise<"restored" | "reserved" | "live" | "full" | false | "has-agent"> {
     return this.#inTurn(async () => {
       const ended = !!this.#core.ended();
       const back = ended ? await this.#restore(user, true) : this.#core.goOn(user);
-      if (back !== true) return back;
+      if (back === false || back === "full" || back === "has-agent") return back;
       // A stop still to be told is of the agent before: it would end this one.
       this.ctx.storage.kv.delete("stop");
       await this.#setAlarm();
-      return ended ? "restored" : "live";
+      return back === true ? "restored" : back;
     });
+  }
+  /** The host took no start (goOn "reserved"). */
+  release(user: string): Promise<void> {
+    return this.#inTurn(async () => this.#core.release(user));
   }
   /**
    * Deletes an ended session for good, now. `seen`: since when its person saw it in Trash; one put back and ended again

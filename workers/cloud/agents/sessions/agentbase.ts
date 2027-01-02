@@ -1549,7 +1549,7 @@ async function sessionToken(exports: CloudExports, owner: string, host: string, 
     // An object may run the build before this route for a few minutes after a deploy.
     return fail("try-again", "Alto is updating: try again in a minute.", 503);
   }
-  if (!made) return fail("no-session", "This session ended.", 404);
+  if (!made) return fail("no-session", "This session ended, or another agent is in it.", 404);
   const { signing } = await platformKeys(exports);
   const { token: access } = await signPlatformJwt(
     signing,
