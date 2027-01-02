@@ -24,7 +24,7 @@ import { $createHeadingNode, $createQuoteNode, $isHeadingNode, $isQuoteNode, Hea
 import { $patchStyleText } from "@lexical/selection";
 import { lastAnswer } from "alto-ui/last-answer";
 import { composing, escapes, shortcutKey } from "alto-ui/keys";
-import { type Gap, gapAfter, gapIndex, gapKey, gapOf } from "alto-ui/gap";
+import { type Gap, gapAfter, gapIndex, gapKey, gapOf, placeStep } from "alto-ui/gap";
 import { moveId, type SawMove } from "alto-ui/as-seen";
 import { carryCaret, MoveHistory, type MoveStep, type Placement } from "alto-ui/lay-blocks";
 import {
@@ -1581,7 +1581,7 @@ export class Editor {
     return place.filter((p) => p.move).map((p) => this.#moves.step(p));
   }
 
-  /** A step taken back, or made `again`: what it changes in the blocks as they are, and the blocks then. */
+  /** A step taken back, or made `again`: what it changes in the blocks as they are. */
   #turned(step: Step, again: boolean) {
     const [from, to] = again ? [step.before, step.after] : [step.after, step.before];
     // The same blocks move back that moved: of two that changed places, a list alone can't tell which did.
@@ -1590,7 +1590,7 @@ export class Editor {
     // A block somebody else deleted since stays deleted: that is their change, not this person's.
     const gone = new Set(change.from?.filter((b) => ids.has(b.id) && !carryCaret({ id: b.id, at: 0 }, b, this.blocks, BLOCKS)).map((b) => b.id));
     if (change.put && gone.size) change.put = change.put.filter((b) => !gone.has(b.id));
-    return { to, change, next: edited(this.blocks, change) };
+    return { to, change };
   }
 
   /**
@@ -1611,26 +1611,23 @@ export class Editor {
       this.#opts.onProblem(new Error("What was changed again since stays as it is."));
     }
     if (step.made && !this.#undone.delete(step.made)) this.#undone.add(step.made);
-    const turning = this.#turned(step, again);
-    const { to, change } = turning;
+    const { to, change } = this.#turned(step, again);
     const moving: Placement[] = [];
-    if (change.place && step.moves.length) {
+    if (change.place) {
       const target = to.blocks.map((b) => b.id);
-      // Include blocks this step brings back as well as those still on the page.
-      const present = turning.next.map((b) => b.id);
-      change.place = change.place.flatMap((p) => {
-        if (!p.move) return [p];
+      const present = this.blocks.map((b) => b.id);
+      change.place = placeStep(target, present, change.place).filter((p) => {
+        if (!p.move) return true;
         const move = this.#block(p.id) && step.moves.find((m) => m.id === p.id);
-        if (!move) return [];
-        const { after } = gapOf(target, p.id, present);
-        const place = this.#moves.back(move, this.#opts.moved(p.id), after);
-        if (!place) return [];
+        if (!move) return false;
+        const place = this.#moves.back(move, this.#opts.moved(p.id), p.after);
+        if (!place) return false;
         moving.push(place);
-        return [{ ...p, after }];
+        return true;
       });
       if (!change.place.length) delete change.place;
     }
-    const next = step.moves.length ? edited(this.blocks, change) : turning.next;
+    const next = edited(this.blocks, change);
     if (Object.keys(change).length || step.page) (again ? this.#undo : this.#redo).push(step);
     const words = step.words;
     if (Object.keys(change).length) this.#rebuild(next, carrySel(to, next) ?? this.#carried(next), { tag: UNDOING, words: words && !again ? { from: words.to, to: words.from } : words, moving });

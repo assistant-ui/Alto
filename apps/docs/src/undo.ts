@@ -1,7 +1,7 @@
 import { BLOCKS, MARKS, withoutIds, type Block, type Doc, type Edit } from "../shared/doc";
 import { sawLastMove, sawMove } from "alto-ui/as-seen";
 import { MoveHistory, type MoveStep } from "alto-ui/lay-blocks";
-import { gapAfter, gapOf } from "alto-ui/gap";
+import { placeStep } from "alto-ui/gap";
 import { laidTables, sameIds, tableOf, type Table } from "alto-ui/tables";
 
 export type Step = { list: Block[] } | { block: Block; before: string[] } | { table: Block; before: Block } | { was: Block; is: Block; line?: string } | { move: MoveStep; before: string[] } | { split: Block; rest: Block };
@@ -41,11 +41,11 @@ export function undoEdit(step: Step, { blocks, order }: Doc, text?: string, move
     if (from.length) return { remove: from.map((b) => b.id), from };
   } else if ("block" in step) {
     const { block, before } = step;
-    if (!blocks[block.id]) return { put: [block], place: [{ id: block.id, ...gapOf(before, block.id, order) }] };
+    if (!blocks[block.id]) return { put: [block], place: placeStep(before, order, [{ id: block.id }]) };
   } else if ("move" in step) {
     const { move, before } = step;
     if (!blocks[move.id]) return;
-    const place = moves.back(move, sawMove(blocks[move.id]), gapOf(before, move.id, order).after);
+    const place = moves.back(move, sawMove(blocks[move.id]), placeStep(before, order, [{ id: move.id }])[0]!.after);
     if (place) return { place: [place] };
   } else if ("split" in step) {
     // Only while what Enter moved down is as it was: else its words would stand twice.
@@ -86,7 +86,5 @@ export function fits({ put, place = [], from }: Edit, { blocks }: Doc): boolean 
 
 /** `edit`, which puts blocks back, with each after the nearest above it that is still there. `before`: the order as it was with them. */
 export function placeRestored(edit: Edit, before: string[], { order }: Doc): Edit {
-  // A pasted item can follow another one coming back in the same edit.
-  const here = order.concat((edit.place ?? []).map(({ id }) => id));
-  return { ...edit, place: edit.place?.map(({ after, ...move }) => ({ ...move, ...gapAfter({ after }, before, here) })) };
+  return { ...edit, place: edit.place && placeStep(before, order, edit.place) };
 }

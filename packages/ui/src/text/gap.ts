@@ -2,6 +2,7 @@
 // it goes in a new block where the old one was, never into a neighbour's words. An editor keeps the place (Gap) while the
 // caret is still where the removal left it, and fills it as the next words come in (gapKey).
 import { composing } from "../input/keys";
+import type { Placement } from "./lay-blocks";
 
 /** The block a gap is after; null: at the top. */
 export type Gap = { after: string | null };
@@ -13,6 +14,17 @@ export function gapOf(was: readonly string[], id: string, now: readonly string[]
 
 /** The gap once the blocks `was` became `now`: the block it is after may have gone, too. */
 export const gapAfter = (gap: Gap, was: readonly string[], now: readonly string[]): Gap => (gap.after === null || now.includes(gap.after) ? gap : gapOf(was, gap.after, now));
+
+/** Undo and Redo place blocks in document order. A block can follow one restored earlier in the same step. */
+export function placeStep(was: readonly string[], now: readonly string[], places: readonly Omit<Placement, "after">[]): Placement[] {
+  const here = [...now];
+  return places.map((place) => {
+    const gap = gapOf(was, place.id, here);
+    // A move can't bring back a block somebody else deleted.
+    if (!place.move) here.push(place.id);
+    return { ...place, ...gap };
+  });
+}
 
 /** Which place in `now` a block that fills the gap takes. */
 export const gapIndex = ({ after }: Gap, now: readonly string[]): number => (after === null ? 0 : now.indexOf(after) + 1);
