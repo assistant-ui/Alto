@@ -92,6 +92,13 @@ export function watchUse(painted: () => boolean): () => { idle: number; waiting?
     return host;
   };
   const textOf = (el: HTMLElement) => (el instanceof HTMLTextAreaElement || el instanceof HTMLInputElement ? el.value : (el.textContent ?? ""));
+  /** Whether it holds no text, by the first it finds. */
+  const isEmpty = (el: HTMLElement) => {
+    if (el instanceof HTMLTextAreaElement || el instanceof HTMLInputElement) return !el.value;
+    const texts = document.createTreeWalker(el, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_CDATA_SECTION);
+    while (texts.nextNode()) if ((texts.currentNode as Text).data) return false;
+    return true;
+  };
   const isNumber = (text: string) => /^[+-]?\d+(\.\d+)?$/.test(text);
   const waits = (now: string, { saved, left }: Kept) => {
     if (!now.trim() || now === saved) return false;
@@ -108,8 +115,8 @@ export function watchUse(painted: () => boolean): () => { idle: number; waiting?
   let taken: { whole: string; at: number }[] = [];
   /** Since when text a page shows is known not to be saved, if it is. */
   const unsaved = (text: string) => (text.trim() ? (gone.get(text)?.since ?? (text.length >= CARRIED_MIN && !isNumber(text) && refused.some((r) => holds(r.body, text) && !taken.some((t) => t.at >= r.at && holds(t.whole, text))) ? performance.now() : undefined)) : undefined);
-  /** The fields whose text would be lost now. */
-  const drafts = () => {
+  /** Brings what is known of the fields up to now. It runs twice for every key, so it reads no text but where it must: a document's is long. */
+  const catchUp = () => {
     if (gone.size || refused.length)
       for (const el of document.querySelectorAll<HTMLElement>("textarea, input, [contenteditable]")) {
         const at = fields.get(el)?.wrote ? undefined : unsaved(textOf(el));
@@ -120,15 +127,21 @@ export function watchUse(painted: () => boolean): () => { idle: number; waiting?
       kept.saved = textOf(el);
       if (kept.left !== undefined) kept.left = kept.saved;
     }
+    for (const [el, kept] of fields) {
+      const editable = el instanceof HTMLTextAreaElement || el instanceof HTMLInputElement || el.isContentEditable;
+      if (el.isConnected && editable) continue;
+      const now = textOf(el);
+      fields.delete(el);
+      if (waits(now, kept)) gone.set(now, { since: kept.since, went: performance.now() });
+    }
+  };
+  /** The fields whose text would be lost now. */
+  const drafts = () => {
+    catchUp();
     const out: { el: HTMLElement; kept: Kept; now: string }[] = [];
     for (const [el, kept] of fields) {
       const now = textOf(el);
-      const editable = el instanceof HTMLTextAreaElement || el instanceof HTMLInputElement || el.isContentEditable;
-      if (!el.isConnected || !editable) {
-        fields.delete(el);
-        if (waits(now, kept)) gone.set(now, { since: kept.since, went: performance.now() });
-      }
-      else if (waits(now, kept)) out.push({ el, kept, now });
+      if (waits(now, kept)) out.push({ el, kept, now });
     }
     return out;
   };
@@ -139,7 +152,7 @@ export function watchUse(painted: () => boolean): () => { idle: number; waiting?
   on(["focusin"], (e) => {
     const el = fieldOf(e);
     if (!el) return;
-    drafts();
+    catchUp();
     const now = textOf(el);
     const kept = fields.get(el);
     // Enter may split a block: the rest of its text is in this one now, and isn't saved as such.
@@ -157,10 +170,9 @@ export function watchUse(painted: () => boolean): () => { idle: number; waiting?
   on(["keydown", "beforeinput", "paste", "cut", "drop"], (e) => {
     const el = fieldOf(e);
     if (!el) return;
-    const text = textOf(el);
-    if (e.type === "keydown") key = { text, at: performance.now(), ...((e as KeyboardEvent).key === "Enter" && el.isContentEditable && { el }) };
-    drafts();
-    if (!text || !fields.has(el)) fields.set(el, { saved: text, since: performance.now(), wrote: fields.get(el)?.wrote });
+    if (e.type === "keydown") key = { text: "", at: performance.now(), ...((e as KeyboardEvent).key === "Enter" && el.isContentEditable && { text: textOf(el), el }) };
+    catchUp();
+    if (!fields.has(el) || isEmpty(el)) fields.set(el, { saved: textOf(el), since: performance.now(), wrote: fields.get(el)?.wrote });
     // An arrow steps a number.
     const steps = el instanceof HTMLInputElement && /^Arrow(Up|Down)$/.test((e as KeyboardEvent).key ?? "");
     if (e.type !== "keydown" || steps || writes(e)) fields.get(el)!.wrote = performance.now() + (e.type === "paste" || e.type === "drop" ? PASTED_MS : 0);
@@ -171,7 +183,7 @@ export function watchUse(painted: () => boolean): () => { idle: number; waiting?
   on(["click"], (e) => {
     const kept = caret && fields.get(caret);
     if (!kept || !(e.target instanceof Element) || !e.target.closest("button, [role]") || caret!.contains(e.target)) return;
-    drafts();
+    catchUp();
     kept.wrote = performance.now();
   });
   on(["input"], (e) => {
