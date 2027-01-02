@@ -50,21 +50,24 @@ const Typed = ({ part }: { part: Extract<Message["children"][number], { type: "r
 );
 
 /** A message that can't be drawn, of a wrong shape say, costs its own place alone. */
-const Said = (said: { message: Message; drawing: Drawing }) => (
+const Said = (said: { message: Message; drawing: Drawing; again?: boolean }) => (
   <Boundary of={said.message} instead={<li className="chat-answer"><Notice title="This message can't be shown" /></li>}>
     <Row {...said} />
   </Boundary>
 );
 /** Whether the person said it: what a channel brought is theirs only where the host checked that they signed it, whatever name it gives. */
 const isTheirs = ({ role, from }: Message) => role === "user" && (!from || from.signed === true);
-function Row({ message, drawing: { Drawn } }: { message: Message; drawing: Drawing }) {
-  if (isTheirs(message)) return <li className="chat-asked">{message.children.map((part, i) => (part.type === "root" ? <Typed key={i} part={part} /> : part.type === "media" && <small key={i}>{part.mediaType.startsWith("image/") ? "A picture" : "A file"}</small>))}<More message={message} /></li>;
+/** What follows, a message or its answer, for a screen reader: on screen its side of the column says it. Not "you": a viewer reads it too. */
+export const Who = ({ said }: { said: "Message" | "Answer" }) => <span className="sr-only chat-who">{said}: </span>;
+function Row({ message, drawing: { Drawn }, again }: { message: Message; drawing: Drawing; /** More of the answer above. */ again?: boolean }) {
+  if (isTheirs(message)) return <li className="chat-asked"><Who said="Message" />{message.children.map((part, i) => (part.type === "root" ? <Typed key={i} part={part} /> : part.type === "media" && <small key={i}>{part.mediaType.startsWith("image/") ? "A picture" : "A file"}</small>))}<More message={message} /></li>;
   const last = message.children.at(-1);
   // Words that grow and a call that runs show by themselves that it works.
   const shows = last?.type === "root" ? last.data.part === "text" : last?.type === "call" && last.status === "running";
   return (
     <li className="chat-answer">
       {message.role === "user" && <small>{`From ${[message.from?.name, message.from?.channel].filter(Boolean).join(", over ") || "somebody else"}`}</small>}
+      {message.role !== "user" && !again && <Who said="Answer" />}
       {message.children.length > 0 && <Drawn message={message} />}
       {message.status === "streaming" && !shows && <span role="status"><ShimmerText>Thinking</ShimmerText></span>}
       <More message={message} />
@@ -325,10 +328,11 @@ export function Watched({ host, now, box: words, onProblem, ...elsewhere }: { ho
           <drawing.Transcript messages={data.messages} scroller={box.current}>
           <ol ref={sized} className="chat-messages" aria-label={data.title}>
             {data.incomplete && !data.older && <li><Notice title="This isn't the beginning">{`What was said before is only on ${host.name}.`}</Notice></li>}
-            {data.messages.flatMap((m) => [...(data.older ?? []).filter((o) => o.before === m.id).map((o) => <Earlier key={`before ${m.id}`} older={o} root={box} />), <Said key={m.id} message={m} drawing={drawing} />])}
-            {[...data.queued, ...sending].map((w: Sending) => <li key={w.id} className="chat-asked"><p>{w.text}</p>{!told!.has(w.id) ? w.at === undefined && <Late /> : data.status === "running" && <small>The agent reads it after this turn</small>}</li>)}
+            {data.messages.flatMap((m, i) => [...(data.older ?? []).filter((o) => o.before === m.id).map((o) => <Earlier key={`before ${m.id}`} older={o} root={box} />), <Said key={m.id} message={m} drawing={drawing} again={data.messages[i - 1]?.role === "assistant" && !data.older?.some((o) => o.before === m.id)} />])}
+            {[...data.queued, ...sending].map((w: Sending) => <li key={w.id} className="chat-asked"><Who said="Message" /><p>{w.text}</p>{!told!.has(w.id) ? w.at === undefined && <Late /> : data.status === "running" && <small>The agent reads it after this turn</small>}</li>)}
             {unsent.map((w) => (
               <li key={w.id} className="chat-asked">
+                <Who said="Message" />
                 <p>{w.text}</p>
                 <small className="chat-unsent">
                   Not sent
