@@ -7,6 +7,26 @@ import { MAX_IMAGE_CHARS } from "../shared/board";
 type Picture = { data: string; w: number; h: number; stilled?: boolean };
 
 export const NO_PICTURE = "That file isn't a picture a board can show.";
+
+/** A file that didn't come onto the board, and why. */
+export type Left = { file: Blob; why: string };
+
+/** What the board says of them: one in the words for its reason, more by name, or by number where names don't tell them apart. */
+export function leftOut(all: readonly Left[]): string {
+  if (all.length === 1) return all[0]!.why;
+  return [...new Set(all.map((l) => l.why))].map((why) => {
+    const files = all.filter((l) => l.why === why).map((l) => l.file);
+    const n = files.length;
+    const names = files.map((f) => (f instanceof File ? f.name : ""));
+    const who = names.some((name) => !name) || new Set(names).size < n ? `${n} ${why === NO_PICTURE ? "file" : "picture"}${n > 1 ? "s" : ""}`
+      : n > 3 ? `${names[0]}, ${names[1]}, and ${n - 2} more`
+      : n === 3 ? `${names[0]}, ${names[1]}, and ${names[2]}`
+      : names.join(" and ");
+    if (why !== NO_PICTURE) return `${why} ${who} ${n > 1 ? "aren't" : "isn't"} on the board.`;
+    return `${who} ${n > 1 ? "aren't pictures" : "isn't a picture"} a board can show.`;
+  }).join(" ");
+}
+
 /** The kinds a board keeps as they are, when small enough. Anything else the browser can show is drawn again as one of them. */
 const KEPT = /^image\/(png|jpeg|webp|gif)$/;
 /** The longest side a picture is drawn again at, and what it shrinks by until its data fits. */
