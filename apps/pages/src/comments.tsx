@@ -276,7 +276,7 @@ export function Threads({ comments, who, canEdit, finding, onOpen }: { comments:
       {shown.some((c) => !c.resolved) ? (
         <ul className="comments-list">{rows(shown.filter((c) => !c.resolved))}</ul>
       ) : (
-        <p className="comments-none">{said ? "No comments match." : firsts.length ? "Every thread is resolved." : canEdit ? "No comments yet. Select some words on the page and choose Comment." : "No comments yet."}</p>
+        <p className="comments-none">{said ? (shown.length ? "Only resolved threads match." : "No comments match.") : firsts.length ? "Every thread is resolved." : canEdit ? "No comments yet. Select some words on the page and choose Comment." : "No comments yet."}</p>
       )}
       {shown.some((c) => c.resolved) && (
         <>
