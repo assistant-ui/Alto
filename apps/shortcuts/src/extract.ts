@@ -574,11 +574,8 @@ const nextPrice = new RegExp(
   "uy",
 );
 const rupeeSymbol = new RegExp(rupee);
-// In “₹12,50,300 ₹” and “₹12,50,300–75,000 ₹”, “12,50” only begins a price.
-const indianPrice = new RegExp(
-  String.raw`${indianDigits}(?:(?:[.,]\d+)?${rangeSeparator}${suffixedPrice})?${priceEnd}`,
-  "uy",
-);
+// In “₹12,50,300”, the comma after “12,50” is inside the digits.
+const indianPrice = new RegExp(String.raw`${indianDigits}(?!\d)`, "y");
 
 // A comma ends a price that has its cents where the next has its own currency, as in “€1.234,56,2.000 €”.
 function splitPrices(text: string) {
@@ -589,7 +586,8 @@ function splitPrices(text: string) {
     const { symbol, price } = match.groups!;
     indianPrice.lastIndex = comma - price!.length;
     nextPrice.lastIndex = comma;
-    if ((rupeeSymbol.test(symbol!) && indianPrice.test(text)) || !nextPrice.test(text)) continue;
+    const inside = rupeeSymbol.test(symbol!) && indianPrice.test(text) && indianPrice.lastIndex > comma;
+    if (inside || !nextPrice.test(text)) continue;
     prices.push(text.slice(start, comma));
     start = comma + 1;
   }
