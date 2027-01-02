@@ -2473,7 +2473,7 @@ export class Editor {
   #word(pos: Pos): Sel | undefined {
     const b = this.#block(pos.id);
     let found: RegExpExecArray | undefined;
-    for (const word of b ? plain(runsOf(b)).matchAll(/[\p{L}\p{N}_'’-]+/gu) : []) {
+    for (const word of b ? plain(runsOf(b)).matchAll(/[\p{L}\p{N}_'’-][\p{L}\p{M}\p{N}_'’\u200c\u200d-]*/gu) : []) {
       if (word.index > pos.at && found) break;
       found = word;
       if (word.index + word[0].length >= pos.at) break;
