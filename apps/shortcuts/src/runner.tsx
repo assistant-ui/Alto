@@ -24,7 +24,9 @@ export function Runner({
   start: (controller: AbortController) => void;
   finish: (result: Snapshot | "failed" | "stopped") => void;
 }) {
-  const panels = usePanels();
+  // An answer can come long after Run: the panel is then as it is now, not as it was.
+  const panels = useRef<ReturnType<typeof usePanels>>(null!);
+  panels.current = usePanels();
   const [pending, setPending] = useState<Shortcut>();
   const [note, setNote] = useState("");
   const execute = useRef<HTMLButtonElement>(null);
@@ -60,7 +62,7 @@ export function Runner({
       const output = await run(saved, text, controller.signal);
       if (controller.signal.aborted) return;
       finish({ shortcut: saved, output, id: Date.now(), checked: [] });
-      if (!panels.isOpen("right")) panels.toggle("right");
+      if (!panels.current.isOpen("right")) panels.current.toggle("right");
     } catch (e) {
       if (controller.signal.aborted) return;
       finish("failed");
