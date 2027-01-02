@@ -18,7 +18,8 @@ or an image in the heading or subtitle keeps the slide left-aligned.
   or, if there isn't one, the last slide left. Slides are alto-ui's Markdown,
   sized to the slide's width (`cqw`), so a thumbnail and the full frame show the same slide. HTML comments
   (`<!-- … -->`) outside code are left out of drawn slides and titles and kept in the deck's text. Thumbnail labels,
-  screen reader announcements in Present and the titles agents get from `read` use the first heading's text.
+  screen reader announcements in Present and the titles agents get from `read` use the first heading with visible text.
+  If `# <!-- note -->` comes before `## Results`, the title is “Results”.
   They keep a link’s label even when the length limit falls inside its address or quoted title.
   They read `Caf&eacute;` as Café. In code spans, punctuation, character references and short examples
   like `(data:image/png;base64,abc)` stay literal.
