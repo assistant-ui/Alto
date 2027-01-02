@@ -6,6 +6,7 @@
 /** The parts of next.config the adapter reads. */
 export interface NextConfig {
   pageExtensions?: string[];
+  output?: string;
   turbopack?: { rules?: Record<string, unknown>; resolveAlias?: Record<string, unknown> };
   webpack?: ((config: unknown, context: unknown) => unknown) | null;
   env?: Record<string, string | undefined>;

@@ -14,6 +14,8 @@ Versions below 0.0.1 (0.0.50 and down) were published as `@assistant-ui/appos`, 
   optional. The app can still use `alto.setTitle` until the person renames the file. Older shells and hosts may ignore it.
 - `withAlto`: an app whose start page is a static one in `pages/` (`pages/index.tsx` without `getStaticProps`) builds.
   Before, `next build` ended with `An app needs an index.html at its root`.
+- `withAlto`: an app with `output: "export"` builds, and its links open pages without loading the app again. The bundle
+  holds the files of `out/`. Before, `next build` ended with the same error.
 
 ## 0.0.21
 

@@ -223,6 +223,11 @@ export function install(): void {
     const headers = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined));
     const method = (init?.method ?? (input instanceof Request ? input.method : "GET")).toUpperCase();
     if (headers.get("rsc") === "1" && method === "GET") {
+      // An exported page (`output: "export"`) names its payload's file, /about.txt, itself. A page can have such a path too.
+      if (url.pathname.endsWith(".txt")) {
+        const file = await original(input, init);
+        if (file.headers.get("content-type")?.startsWith("text/plain")) return file;
+      }
       // With the origin in front: a path that begins with "//" would name another host.
       const base = location.origin + (url.pathname === "/" ? "/index" : url.pathname.replace(/\/$/, ""));
       const segment = headers.get("next-router-segment-prefetch");

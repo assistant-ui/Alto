@@ -15,7 +15,8 @@
 //
 // - Prerendered pages, their RSC payloads, prerendered 200 responses from
 //   route handlers, static files and static metadata routes become bundle
-//   files, and so does public/, as is.
+//   files, and so does public/, as is. With `output: "export"`, what Next
+//   wrote to out/ does.
 // - Dynamic route handlers are bundled from source into /_alto/server.js, one
 //   `export default { fetch }` module, declared as the
 //   manifest's alto.server. The Alto cloud runs it as the app's server Worker;
@@ -389,6 +390,8 @@ async function writeApp(
     else if (stat.isFile()) publicFiles.add(path);
   }
 
+  /** With `output: "export"`, Next's outputs are the files it wrote to out/. */
+  const exported = ctx.config.output === "export";
   // Static files and prerenders: what a CDN would serve.
   const served = new Set<string>();
   /** Puts a file Next built, unless a public file has its URL. */
@@ -402,8 +405,15 @@ async function writeApp(
     // rsc-fallback.json is the `{}` Next gives as the .rsc of a page in pages/. The App Router logs an error over it,
     // then loads the page. With no .rsc it just loads the page (page.ts).
     if (!f.filePath || f.pathname === "/500" || f.filePath.endsWith("rsc-fallback.json")) continue;
+    const html = f.filePath.endsWith(".html");
+    if (exported) {
+      // Each file keeps its place: an exported page asks for its payload there (page.ts). Next copied public/ in too.
+      const path = html ? `${f.pathname}.html` : f.pathname;
+      if (!publicFiles.has(path)) put(path, f.filePath);
+      continue;
+    }
     // A page in pages/ has its file's name for a pathname ("/index" for "/"), and its own path for an id.
-    putBuilt(f.filePath.endsWith(".html") ? f.id : f.pathname, f.filePath);
+    putBuilt(html ? f.id : f.pathname, f.filePath);
   }
   const extensions = ctx.config.pageExtensions ?? ["tsx", "ts", "jsx", "js"];
   /** The bundle paths of route handlers' prerendered bodies. */
@@ -537,7 +547,7 @@ async function writeApp(
   for (const p of [...outputs.pages, ...outputs.pagesApi]) {
     if (!isServed(p) && !p.pathname.startsWith("/_")) warnings.push(`${p.pathname}: pages/ routes that run on a server aren't supported.`);
   }
-  const publicWins = new Set(Object.values(outputs).flat().flatMap((o) => (o && fromPublic.has(o.pathname) ? [o.pathname] : [])));
+  const publicWins = new Set(exported ? [] : Object.values(outputs).flat().flatMap((o) => (o && fromPublic.has(o.pathname) ? [o.pathname] : [])));
   for (const path of [...publicWins].sort()) warnings.push(`public${path} is served at ${path}, not what Next builds there, as in \`next start\`.`);
   if (outputs.middleware) warnings.push("middleware (proxy) doesn't run in Alto yet; it is skipped.");
   // next.config's rules. Next hands them on with rules of its own: a trailing slash's redirects (`priority`), and in
