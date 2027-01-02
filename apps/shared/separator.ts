@@ -6,8 +6,14 @@ const MARKS: Separator[] = [",", ";", "\t", "|"];
 
 /** The rows that decide, at most. */
 const READ = 1000;
-/** An amount with no more than a decimal comma: 5,00 and 1.200,50 € and 12. And the accounting zero: - €. */
-const AMOUNT = /^[-+(]?\s*[^\d\s,;|"]{0,3}\s*(\d[\d.'’ \u00a0\u202f]*(,\d+)?|-)\s*[^\d\s,;|"]{0,3}\)?$/;
+/** An amount with no more than a decimal comma: 5,00 and 1.200,50 € and 12. And the accounting zero: - €.
+ * Require a nonempty currency prefix when present and end the number on a non-space to avoid backtracking over spaces. */
+const AMOUNT = /^[-+(]?\s*(?:[^\d\s,;|"]{1,3}\s*)?(\d[\d.'’ \u00a0\u202f]*(,\d+)?|-)(?<!\s)\s*[^\d\s,;|"]{0,3}\)?$/;
+
+function isAmount(text: string): boolean {
+  if (text.startsWith("(") && text.endsWith(")")) text = text.slice(0, -1).trimEnd() + ")";
+  return AMOUNT.test(text);
+}
 
 /** A row as `by` parts it: its text, its columns, and whether its quotes are around whole cells: none ends inside one, or begins after another mark. */
 type Row = { text: string; columns: number; sound: boolean };
@@ -38,7 +44,7 @@ function rowsBy(text: string, by: Separator): Row[] {
 
 /** Whether they are a heading over amounts written with a decimal comma. */
 function isAmounts([heading, ...rows]: Row[]): boolean {
-  const amount = ({ text }: Row) => text.length < 50 && AMOUNT.test(text.trim());
+  const amount = ({ text }: Row) => text.length < 50 && isAmount(text.trim());
   return !!heading && !amount(heading) && rows.every(amount) && rows.some(({ text }) => text.includes(","));
 }
 
