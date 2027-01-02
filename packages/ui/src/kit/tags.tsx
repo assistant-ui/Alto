@@ -1,7 +1,7 @@
 // The tags of a thing. From Pages.
 import { Add01Icon, Cancel01Icon } from "@hugeicons/core-free-icons";
 import { useState, type CSSProperties } from "react";
-import { commitFirst, composing } from "../input/keys";
+import { commitFirst, composing, midWord } from "../input/keys";
 import { oneLine } from "../text/one-line";
 import { Icon } from "./icons";
 import "./tags.css";
@@ -58,7 +58,7 @@ export function Tags({ label = "Tags", tags, most = 12, long = 32, onChange, onL
               if (text.length <= long) e.target.maxLength = long;
               // What comes after the last comma is still being typed: it stays in the field.
               // A wide comma inside a composition (Japanese "、") waits for Enter: taking it now would break the composition off.
-              const typed = (e.nativeEvent as InputEvent).isComposing ? e.target.value : e.target.value.replace(WIDE_COMMAS, ",");
+              const typed = midWord(e) ? e.target.value : e.target.value.replace(WIDE_COMMAS, ",");
               const at = typed.lastIndexOf(",");
               if (at < 0) return setText(e.target.value);
               add(e.target.value.slice(0, at));
