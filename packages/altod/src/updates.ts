@@ -5,9 +5,11 @@
 // build isn't tried on the file again; after any other failure (no room, a limit, every box in use) it is, later and at
 // most 6 hours apart. An update that lets the app's backend reach more hosts waits for the owner, who takes it by
 // opening the file in Alto (file-builds.ts gate).
+import { execFile } from "node:child_process";
 import { constants, existsSync } from "node:fs";
-import { cp, mkdir, readdir, rename } from "node:fs/promises";
+import { cp, mkdir, readdir, rename, statfs } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
+import { promisify } from "node:util";
 import type { Alone } from "./alone.ts";
 import { keepBundle, pruneBuilds, runnableBuild } from "./bundles.ts";
 import { checkedGet, type Lookup } from "./egress.ts";
@@ -41,9 +43,17 @@ const undoDir = (dataDir: string, id: string) => `${copyDir(dataDir, id)}.undo`;
 /** The same while it is being made: of no use when that is cut off. */
 const MAKING = ".making";
 
-/** As a file system can: without copying bytes where it shares them. A link an app left is copied as the link it is. On the disk once it resolves: what it is a copy of is written to or removed next. */
-async function copy(from: string, to: string) {
-  await cp(from, to, { recursive: true, verbatimSymlinks: true, mode: constants.COPYFILE_FICLONE });
+/**
+ * As a file system can: without copying bytes where it shares them. A link an app left is copied as the link it is. On the
+ * disk once it resolves: what it is a copy of is written to or removed next. On a Mac by its own cp: Node's copies every byte
+ * there whatever `mode` says (26.15). cp does so too, silently, on a disk that isn't APFS (the system's own always is), so that is said.
+ */
+async function copy(from: string, to: string, log: (line: string) => void) {
+  if (process.platform === "darwin") {
+    const [here, system] = await Promise.all([statfs(from), statfs("/")]);
+    if (here.type !== system.type) log(`${from} is on a disk that can't share a copy's bytes, so each copy of it takes its full size.`);
+    await promisify(execFile)("/bin/cp", ["-cRP", from, to]);
+  } else await cp(from, to, { recursive: true, verbatimSymlinks: true, mode: constants.COPYFILE_FICLONE });
   await flushAll(to);
   await flush(dirname(to));
 }
@@ -272,8 +282,8 @@ export function createUpdates(o: {
     try {
       await removeFolder(making);
       await mkdir(making, { recursive: true, mode: 0o700 });
-      await copy(boxDir(dataDir, id), join(making, "box"));
-      await copy(hostDir(dataDir, id), join(making, "host"));
+      await copy(boxDir(dataDir, id), join(making, "box"), o.log);
+      await copy(hostDir(dataDir, id), join(making, "host"), o.log);
       await removeFolder(undoDir(dataDir, id));
       await rename(making, undoDir(dataDir, id));
       await flush(join(dataDir, "updates"));
@@ -362,7 +372,7 @@ export function createUpdates(o: {
     for (const [part, to] of [["box", boxDir(dataDir, id)], ["host", hostDir(dataDir, id)]] as const) {
       const from = join(undo, part);
       await removeFolder(to);
-      await copy(from, to);
+      await copy(from, to, o.log);
     }
     store.undoUpdate(id, failed);
     await o.changed(id);
