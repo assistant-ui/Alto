@@ -1,13 +1,11 @@
 /**
- * Apps the App Store doesn't show: removed from its catalog (public/apps/catalog.json), or tried by a few people who have
- * its link. Explore hides them even from the team, whose list includes apps not yet published (`unpublished`).
+ * Apps removed from the App Store catalog (public/apps/catalog.json). Explore hides them even from the team,
+ * whose list includes apps not yet published (`unpublished`).
  * The dashboard still serves each app's feed, bundle and builds so existing installs and shared file links work.
  * The catalog's DID, feed and bundle paths stay valid even if the display name changes (Inbox became Old Inbox).
  * The release job publishes updates only for apps that still have source in `apps/`, such as Docs.
  */
 export const UNLISTED = [
-  // Experimental: whoever has its link can add it.
-  { id: "did:web:alto-os.com:apps:hiring", name: "Hiring", feed: "hiring/feed.json", bundle: "hiring/hiring.wbn" },
   // Pages took its place (Dec 26, 2026).
   { id: "did:web:alto-os.com:apps:docs", name: "Docs", feed: "docs/feed.json", bundle: "docs/docs.wbn" },
   { id: "did:web:alto-os.com:apps:indexical", name: "Indexical", feed: "indexical/feed.json", bundle: "indexical/indexical.wbn" },
