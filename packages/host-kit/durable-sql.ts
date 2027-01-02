@@ -233,7 +233,8 @@ export function durableSql(db: DatabaseSync, opts: { cache?: boolean; kvIsEmpty?
     // Node throws on integers outside the safe range. Read them exactly, then round to numbers as workerd does.
     st.setReadBigInts(true);
     const statement = { st, slots: parameterSlots(st) };
-    prepared?.set(query, statement);
+    // Permission to read or drop an empty kv expires as soon as the app puts a value.
+    if (!usesEmptyKv) prepared?.set(query, statement);
     return statement;
   };
   // The platform keeps the kv in a _cf_ table of the same database, which only the app's SQL is kept from. SQLite asks as
@@ -307,15 +308,21 @@ export function durableSql(db: DatabaseSync, opts: { cache?: boolean; kvIsEmpty?
 /** One SELECT, which opens no turn. With a storage quota the rest is in a transaction before it gets here (sealCtx's capped, facet/storage.ts). */
 const ONE_SELECT = /^\s*SELECT\b[^;]*;?\s*$/i;
 
+export interface TurnDatabase {
+  exec(sql: string): void;
+  readonly isTransaction: boolean;
+}
+
 /**
  * Puts the writes of one turn of the event loop in one commit, as a Durable Object does (workerd's ImplicitTxn): all that are
  * made with only settled promises awaited between them. A wait for a timer, a fetch or the host ends the turn, and what was
  * written by then is kept, also if the app throws. If a turn can't be kept, all of it is lost and nothing works after it, as
  * what the app holds in memory is no longer what the database has: `onLost` ends the app, and its next start reads the database.
  */
-export function writeTurns(db: DatabaseSync, onLost: (why: Error) => void = () => {}) {
+export function writeTurns(db: TurnDatabase, onLost: (why: Error) => void = () => {}) {
   let turn: PromiseWithResolvers<void> | undefined;
   let lost: Error | undefined;
+  let depth = 0;
   const lose = (why: unknown) => {
     lost = why as Error;
     turn?.reject(lost);
@@ -329,8 +336,11 @@ export function writeTurns(db: DatabaseSync, onLost: (why: Error) => void = () =
       turn = undefined;
       ending.resolve();
     } catch (e) {
-      if (db.isTransaction) db.exec("ROLLBACK");
-      lose(e);
+      try {
+        if (db.isTransaction) db.exec("ROLLBACK");
+      } finally {
+        lose(e);
+      }
     }
   };
   return {
@@ -345,6 +355,12 @@ export function writeTurns(db: DatabaseSync, onLost: (why: Error) => void = () =
       queueMicrotask(() => process.nextTick(commit, begun));
       return true;
     },
+    /** Commit the open turn now for a WAL checkpoint, which must run outside a transaction. The next write starts a new turn. */
+    end() {
+      if (turn && depth) throw new Error("Cannot end a write turn inside transactionSync or a running statement.");
+      commit(turn);
+      if (lost) throw lost;
+    },
     /** Takes the turn's writes back, for the one that was its first. A commit without changes would count as one in the file's header, which a host reads to know the file changed. */
     undo() {
       db.exec("ROLLBACK");
@@ -354,11 +370,14 @@ export function writeTurns(db: DatabaseSync, onLost: (why: Error) => void = () =
     /** Runs what reads or writes. SQLite itself undoes the whole turn on some errors: a full disk, OR ROLLBACK. */
     run<T>(fn: () => T): T {
       if (lost) throw lost;
+      depth++;
       try {
         return fn();
       } catch (e) {
         if (turn && !db.isTransaction) lose(e);
         throw e;
+      } finally {
+        depth--;
       }
     },
     /** Settles once all that was written by now is kept. Nothing that tells of it goes out before. */
@@ -425,7 +444,7 @@ class ListIterator<T> extends StorageIterator<[string, T]> {
  * writes a typed array its own way), so a Date or a Uint8Array comes back as one, and the file's kv reads the same in
  * workerd.
  */
-export function durableStorage(db: DatabaseSync, turns = writeTurns(db)) {
+export function durableStorage(db: DatabaseSync, turns = writeTurns(db), opts: { cache?: boolean } = {}) {
   const encode = (value: unknown) => {
     const s = new Serializer();
     s.writeHeader();
@@ -452,6 +471,7 @@ export function durableStorage(db: DatabaseSync, turns = writeTurns(db)) {
   };
   let activeList: WeakRef<ListIterator<unknown>> | undefined;
   const sql = durableSql(db, {
+    cache: opts.cache,
     // Hosts used to make the table for every file. An app that never used the kv and reads or drops every table it finds
     // may do so with that one, if it is empty: the next put makes it again.
     kvIsEmpty() {

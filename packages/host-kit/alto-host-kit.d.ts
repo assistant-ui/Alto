@@ -237,6 +237,9 @@ export interface BoxedLiveWorker {
  * it; none without it. Kit 48: `dropsKeys`, as backendModules takes it. The quota is checked in the box, beside the app's code, which can write its folder's files past it.
  * Kit 61: cloud-request.ts is one of them. A host whose box runs a main module of its own imports it there, before the app's
  * code, in place of a Request of its own making.
+ * Kit 103: in durable-sql.ts, pass writeTurns(db) to durableStorage(db, turns, { cache: true }) to reuse prepared statements.
+ * Call turns.end() before a WAL checkpoint, which must run outside a transaction. It commits the open turn synchronously,
+ * throws inside transactionSync, and leaves the next write to start a new turn. Await turns.kept() before sending an answer.
  */
 export declare function boxModules(code: string, className: string, options?: { dropsKeys?: boolean; storageBytes?: number }): { modules: Record<string, string>; mainModule: string };
 /**
