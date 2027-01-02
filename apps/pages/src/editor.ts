@@ -57,6 +57,7 @@ import {
   DROP_COMMAND,
   ElementNode,
   FORMAT_TEXT_COMMAND,
+  HISTORY_PUSH_TAG,
   INDENT_CONTENT_COMMAND,
   INSERT_PARAGRAPH_COMMAND,
   isBlockDomNode,
@@ -1264,13 +1265,13 @@ export class Editor {
     if (changed) this.#dress();
     // What was typed over a block (write) says nothing of where the caret in the words is.
     const sels = tags.has(SKIP_DOM_SELECTION_TAG) ? {} : { was, now: this.#at };
-    if (changed && !tags.has(REMOTE)) this.#mine(prev, sels, tags.has(UNDOING), words?.(prev, this.blocks), moving);
+    if (changed && !tags.has(REMOTE)) this.#mine(prev, sels, tags.has(UNDOING), words?.(prev, this.blocks), moving, tags.has(HISTORY_PUSH_TAG));
     this.#slashed(prev);
     this.#opts.onSelect();
   }
 
   /** This person's change, from `prev` to what the blocks are now: remembered for Undo with what was selected before it and after, and handed on as an Edit. */
-  #mine(prev: Block[], sels: { was?: Sel; now?: Sel }, undoing: boolean, words: Edit["words"], moving: Placement[] | undefined) {
+  #mine(prev: Block[], sels: { was?: Sel; now?: Sel }, undoing: boolean, words: Edit["words"], moving: Placement[] | undefined, apart: boolean) {
     const next = this.blocks;
     // An adjacent swap can be made by moving either block. Keep the one the drag or edit named.
     const edit = changes(this.#phantom ? [] : prev, next, moving);
@@ -1283,8 +1284,9 @@ export class Editor {
     this.#phantom = false;
     for (const b of edit.put ?? []) this.#from.delete(b.id);
     if (!undoing) {
-      // Typing in one block is one change until a second passes.
-      const one = !words && !edit.place && !edit.remove && edit.put?.length === 1 ? `type:${edit.put[0]!.id}` : undefined;
+      // Typing in one block is one change until a second passes. What a typed Markdown shortcut makes of it (apart) is a
+      // change of its own, so Undo gives back the words as typed.
+      const one = !apart && !words && !edit.place && !edit.remove && edit.put?.length === 1 ? `type:${edit.put[0]!.id}` : undefined;
       const last = this.#undo.at(-1);
       const now = Date.now();
       // What somebody else wrote between two of its keys is before it too, or Undo would take their words as well.
