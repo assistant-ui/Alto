@@ -26,7 +26,7 @@ export function pasteList(text: string, above?: Block["type"]): Block[] | undefi
 
   const list: Block[] = [];
   for (const line of items) {
-    const match = /^(?:-(?:[ \t]{1,4}\[([ \txX])\])?|(\d+)\.)[ \t](.*)$/.exec(line);
+    const match = /^(?:-(?:[ \t]{1,4}\[([\p{Zs}\txX])\])?|(\d+)\.)[ \t](.*)$/u.exec(line);
     if (!match) return;
     const [, check, number, words] = match;
     if (!words?.trim()) return;
