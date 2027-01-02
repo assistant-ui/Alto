@@ -434,7 +434,14 @@ type Token =
   | { t: "name"; v: string; s: number; e: number }
   | { t: "op"; v: string; s: number; e: number };
 
-class ReadError extends Error {}
+/** Why a formula can't be read. Not an Error: `parsed` keeps it, and by its stack an Error keeps the whole calculation it was thrown in. */
+class ReadError {
+  readonly message: string;
+
+  constructor(message: string) {
+    this.message = message;
+  }
+}
 
 let report = (what: string) => console.error(`formula-fault: ${what}`);
 const reported = new Set<string>();
