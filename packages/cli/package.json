@@ -18,7 +18,7 @@
     "@modelcontextprotocol/client": "2.6.0",
     "@statewire/signature": "0.3.0",
     "aui-auth": "0.5.6",
-    "toolport": "0.4.7"
+    "toolport": "0.5.0"
   },
   "devDependencies": {
     "@types/node": "26.6.12",

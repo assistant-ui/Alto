@@ -233,14 +233,5 @@ export function publisher(trace: Trace, state: State, host: StatewireHost.StateH
     stopped = true;
     stop();
     clearTimeout(timer);
-    // Statewire never lets a closed host go (its message port stays open), so what this one holds of the session goes here.
-    for (const key of mounted) host.unmount("default", key.split("\0"));
-    state.tree = null;
-    state.chunks = [];
-    chunks.length = 0;
-    nodes.clear();
-    blobs.clear();
-    sent = cachedFold = undefined;
-    trace.clear();
   };
 }

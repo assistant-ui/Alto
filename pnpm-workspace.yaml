@@ -26,14 +26,11 @@ minimumReleaseAge: 4320
 minimumReleaseAgeExclude:
   # @assistant-ui/pinboard 0.21.11 (Jan 1 UTC), assistant-ui's own: a call into a box can have a time limit of its own. Can go after Jan 4.
   - "@assistant-ui/pinboard@0.21.11"
-  # statewire 0.38.16 (Jan 1 UTC), assistant-ui's own: an event type can carry _meta, which the SDK's onOpen needs.
-  # Can go after Jan 4.
-  - "statewire@0.38.16"
-  # @statewire/query 0.0.4 (Dec 29 UTC), assistant-ui's own: Chat reads an agent's conversation with it. Can go after Jan 1.
-  - "@statewire/query@0.0.4"
-  # toolport 0.4.7 (Dec 30 UTC), assistant-ui's own: refuses arguments a tool's schema rules out. Statewire needs it.
-  # Can go after Jan 2.
-  - "toolport@0.4.7"
+  # statewire 0.39.1, @statewire/query 0.0.5 and the toolport 0.5.0 they need (Jan 1), assistant-ui's own: a closed host
+  # gives its memory back. Can go after Jan 5.
+  - "statewire@0.39.1"
+  - "@statewire/query@0.0.5"
+  - "toolport@0.5.0"
   # @assistant-ui/trajectory 0.2.1 (Jan 1 UTC), assistant-ui's own: a growing run keeps its colors. Can go after Jan 4.
   - "@assistant-ui/trajectory@0.2.1"
   # aui-auth 0.5.6 and the authical 0.0.6 it needs (Jan 1 UTC), assistant-ui's own: a kept key set counts from when

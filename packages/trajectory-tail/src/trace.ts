@@ -34,8 +34,6 @@ export interface Trace {
   document(): TrajectoryDocument;
   /** Wakes the publisher when a log or a file beside it changed. */
   listen(listener: () => void): () => void;
-  /** Lets go of all it holds, once its host is closed. */
-  clear(): void;
   readonly bytes: number;
 }
 
@@ -113,10 +111,6 @@ export function createTrace(session: string, kind: Kind = kinds["claude-code"]):
     listen(listener) {
       listeners.add(listener);
       return () => listeners.delete(listener);
-    },
-    clear() {
-      logs.clear();
-      wholes.clear();
     },
     get bytes() {
       return bytes;
