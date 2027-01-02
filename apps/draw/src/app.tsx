@@ -79,6 +79,8 @@ function thin(points: number[]): number[] {
 
 /** The default pen draws in the page's own ink: dark on light paper, light on dark. */
 const INK = COLORS[0];
+/** A second finger this soon after the first makes the two a pinch, not a stroke: until then the stroke isn't sent on. */
+const PINCH_MS = 300;
 
 function useBoard(): Phase {
   const [phase, setPhase] = useState<Phase>({ kind: "connecting" });
@@ -228,7 +230,7 @@ function Board({ board, kept }: { board: LiveWorker; kept?: Picked["kept"] }) {
   /** The strokes on the board as it shows, by id. */
   const seen = () => getState()?.strokes.map((s) => s.id);
   const canvas = useRef<HTMLCanvasElement>(null);
-  const drawing = useRef<{ pointer: number; stroke: Stroke } | null>(null);
+  const drawing = useRef<{ pointer: number; touch: boolean; at: number; stroke: Stroke } | null>(null);
   const frame = useRef<number>(undefined);
   const painted = useRef<{
     strokes?: Stroke[];
@@ -313,10 +315,19 @@ function Board({ board, kept }: { board: LiveWorker; kept?: Picked["kept"] }) {
     return [round((e.clientX - r.left) / scale.current), round((e.clientY - r.top) / scale.current)];
   };
   const onDown = (e: React.PointerEvent) => {
+    const held = drawing.current;
+    if (held) {
+      // Two fingers to zoom, which the board doesn't do: nothing is drawn. A palm beside a pen leaves it drawing.
+      if (held.touch && e.pointerType === "touch" && e.timeStamp - held.at < PINCH_MS) {
+        drawing.current = null;
+        paint();
+      }
+      return;
+    }
     // A pen or a finger, or the mouse's main button: a right or middle click draws nothing.
-    if (!state || !writer || drawing.current || e.button !== 0) return;
+    if (!state || !writer || e.button !== 0) return;
     canvas.current!.setPointerCapture(e.pointerId);
-    drawing.current = { pointer: e.pointerId, stroke: { id: crypto.randomUUID().slice(0, 18), color, size, points: point(e) } };
+    drawing.current = { pointer: e.pointerId, touch: e.pointerType === "touch", at: e.timeStamp, stroke: { id: crypto.randomUUID().slice(0, 18), color, size, points: point(e) } };
     paint();
   };
   const append = (s: Stroke, e: React.PointerEvent) => {
@@ -327,7 +338,7 @@ function Board({ board, kept }: { board: LiveWorker; kept?: Picked["kept"] }) {
   };
   const onMove = (e: React.PointerEvent) => {
     if (drawing.current?.pointer !== e.pointerId) return;
-    const s = drawing.current.stroke;
+    const { stroke: s, touch, at } = drawing.current;
     append(s, e);
     frame.current ??= requestAnimationFrame(() => {
       frame.current = undefined;
@@ -339,7 +350,7 @@ function Board({ board, kept }: { board: LiveWorker; kept?: Picked["kept"] }) {
       last.length = s.points.length;
     });
     const now = Date.now();
-    if (now - lastSent.current > 60) {
+    if (now - lastSent.current > 60 && !(touch && e.timeStamp - at < PINCH_MS)) {
       lastSent.current = now;
       void notKept<typeof commands>(invoke).draw({ ...s, points: [...s.points] }).catch(() => {});
     }
