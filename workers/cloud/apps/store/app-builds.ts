@@ -136,13 +136,14 @@ export class AppBuilds {
 
   /** The stored bundle with the highest release, or null. */
   latest(): Deployed | null {
-    let best: Deployed | null = null;
-    const removed = new Set(this.ctx.storage.kv.get<string[]>("store-removed"));
-    for (const row of this.ctx.storage.sql.exec(`SELECT record FROM bundles`).toArray()) {
-      const r = JSON.parse(row.record as string) as Deployed;
-      if (!removed.has(r.bundleHash) && (!best || releaseLess(releaseOf(best), releaseOf(r)))) best = r;
-    }
-    return best && storedDeployed(best);
+    const removed = this.ctx.storage.kv.get<string[]>("store-removed") ?? [];
+    // Builds are positive integers. Pre-build records tie at zero, oldest row first.
+    const [row] = this.ctx.storage.sql.exec(
+      `SELECT record FROM bundles WHERE hash NOT IN (SELECT value FROM json_each(?))
+       ORDER BY coalesce(json_extract(record, '$.build'), 0) DESC, rowid LIMIT 1`,
+      JSON.stringify(removed),
+    ).toArray();
+    return row ? storedDeployed(JSON.parse(row.record as string) as Deployed) : null;
   }
 
   /** A stored bundle's backend code and record. */
@@ -719,10 +720,12 @@ export class AppBuilds {
    */
   async #makeRoom(did: string): Promise<void> {
     const sql = this.ctx.storage.sql;
-    // The build's DID, which after a move is the app's new one: its files are under the DID its data is kept by.
+    const files = new Set<string>();
+    const trash = new Set<string>();
+    const mint = new Set<string>();
+    const rooms = sql.exec(`SELECT class, name, deleted FROM rooms`).toArray();
+    // After a move the files are still under the DID their data is kept by.
     const kept = await storageDid(this.ctx.exports, did);
-    const inUse = new Set<string>();
-    const rooms = sql.exec(`SELECT class, name FROM rooms`).toArray();
     for (let i = 0; i < rooms.length; i += 8) {
       const hashes = await Promise.all(
         rooms.slice(i, i + 8).map((r): Promise<string[]> => {
@@ -730,14 +733,23 @@ export class AppBuilds {
           return appRunner(this.ctx.exports, kept, target).platformBundlesInUse();
         }),
       );
-      for (const h of hashes.flat()) inUse.add(h);
+      hashes.forEach((held, j) => {
+        const group = rooms[i + j]!.deleted === null ? files : trash;
+        for (const h of held) group.add(h);
+      });
     }
-    // The App Store's feed lists these.
-    for (const u of this.published()) inUse.add(u.hash);
-    // Mint's production feed links this one (a Mint app is frontend-only: no LiveWorker runs it).
-    for (const h of await mintBundlesInUse(this.ctx.exports, did)) inUse.add(h);
+    for (const h of await mintBundlesInUse(this.ctx.exports, did)) mint.add(h);
     // The last feed at Alto examples' old address links this one.
-    if (kept === FROM_MINT.did) inUse.add(FROM_MINT.last.hash);
+    if (kept === FROM_MINT.did) mint.add(FROM_MINT.last.hash);
+    // Count each stored build once per source. A build can have several sources.
+    const feed = new Set(this.published().map((u) => u.hash));
+    const inUse = new Set([...files, ...trash, ...feed, ...mint]);
+    const hashes = this.buildHashes();
+    const count = (held: Set<string>) => hashes.filter((h) => held.has(h)).length;
+    const holds = { app: did, held: count(inUse), files: count(files), trash: count(trash), feed: count(feed), mint: count(mint), limit: LIMITS.bundlesPerApp };
+    if (holds.held >= LIMITS.bundlesPerApp * 0.75) {
+      log("bundle-capacity-error", { ...holds, message: "At least three quarters of the app's build capacity is held." });
+    }
     if (!this.#pruneDue()) return;
     const bundles = sql
       .exec(`SELECT hash, record FROM bundles`)
@@ -755,7 +767,7 @@ export class AppBuilds {
       await this.env.BUNDLES.delete(bundleObject(b.did, b.hash));
       this.#dropBuild(b.hash);
     }
-    if (go.length) log("bundles-pruned", { app: did, n: go.length, builds: go.map((b) => releaseLabel(b.release)) });
+    log("bundles-pruned", { ...holds, n: go.length, builds: go.map((b) => releaseLabel(b.release)) });
   }
 
   async fetch(request: Request): Promise<Response> {

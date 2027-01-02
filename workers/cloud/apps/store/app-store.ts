@@ -317,8 +317,8 @@ export class AppStore extends DurableObject<Env> {
     const did = kv.get<string>("did");
     const feeds = kv.get<string[]>("feeds") ?? [];
     const live = this.ctx.storage.sql
-      // A guest's draft lives a day, and moves to a new build when it is opened.
-      .exec(`SELECT class, name FROM rooms WHERE deleted IS NULL AND owner NOT GLOB 'guest_*'`)
+      // Trash follows feeds without starting the app. Guests' drafts check on use.
+      .exec(`SELECT class, name FROM rooms WHERE owner NOT GLOB 'guest_*'`)
       .toArray()
       .map((r) => ({ className: r.class as string, name: r.name as string }));
     // Nothing to follow: no LiveWorker, or no feed. A LiveWorker's next request starts it again.
@@ -743,6 +743,12 @@ export class AppStore extends DurableObject<Env> {
   }
 
   fetch(request: Request) {
+    // A store left with only Trash may have stopped polling before Trash followed feeds.
+    const kv = this.ctx.storage.kv;
+    const did = kv.get<string>("did");
+    if (did && kv.get("feed-next") === undefined && this.ctx.storage.sql.exec(`SELECT 1 FROM rooms WHERE deleted IS NOT NULL LIMIT 1`).toArray().length) {
+      this.ctx.waitUntil(this.watchFeeds(did, []));
+    }
     return this.#builds.fetch(request);
   }
 

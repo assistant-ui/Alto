@@ -212,7 +212,7 @@ export class RunnerUpgrades {
       }
       if (await this.#upgradeTo(hash, "feed (newest listed)")) return true;
       // Another request moved it meanwhile: the next check starts from there.
-      if (this.deps.running()!.bundleHash !== running.bundleHash) return false;
+      if (this.deps.running()?.bundleHash !== running.bundleHash) return false;
       this.#feedRefused.add(key);
     }
     return false;
@@ -246,7 +246,7 @@ export class RunnerUpgrades {
   async platformFeedCheck(): Promise<"upgraded" | "current" | "idle"> {
     const meta = this.deps.meta();
     const running = this.deps.running();
-    if (!meta || meta.deleted !== undefined || !running) return "idle";
+    if (!meta || meta.purging || !running) return "idle";
     this.#newestChecked = Date.now();
     return (await this.#upgradeToNewest(running, await this.deps.trustedFeeds(running, true))) ? "upgraded" : "current";
   }
@@ -261,12 +261,14 @@ export class RunnerUpgrades {
    * IdentityOffline when the DID document can't be read, so no caller counts that as a refusal.
    */
   async #upgradeTo(hash: string, reason: string, ownerSaid = false): Promise<boolean> {
-    const running = this.deps.running()!;
-    const stored: Deployed | null = await this.deps.store(this.deps.meta()!.app).get(hash);
+    const before = this.deps.meta();
+    const running = this.deps.running();
+    if (!before || before.purging || !running) return false;
+    const stored: Deployed | null = await this.deps.store(before.app).get(hash);
     const record = stored && storedDeployed(stored);
     if (!record || !releaseLess(running.highest, releaseOf(record))) return false;
     const added = addedHosts(running.network, record.network).length;
-    const allowed = !added || (ownerSaid && !(await this.deps.store(this.deps.meta()!.app).unallowedServerHosts(this.deps.meta()!.owner, record.network)).length);
+    const allowed = !added || (ownerSaid && !(await this.deps.store(before.app).unallowedServerHosts(before.owner, record.network)).length);
     if (!allowed) {
       log("upgrade-held", { app: record.did, version: record.version, build: record.build, reason, hosts: added });
       return false;
@@ -283,12 +285,18 @@ export class RunnerUpgrades {
       throw e;
     }
     // A concurrent request switched the instance while the identity check ran: one upgrade.
-    const now = this.deps.running()!;
+    const meta = this.deps.meta();
+    const now = this.deps.running();
+    if (!meta || meta.purging || !now || (ownerSaid && meta.owner !== before.owner)) return false;
     if (now.bundleHash !== running.bundleHash) return now.bundleHash === record.bundleHash;
+    // A lower feed entry must not discard a newer request waiting for the owner in Trash.
+    const pending = meta.deleted !== undefined && this.pending();
+    if (pending && releaseLess(releaseOf(record), pending)) return false;
     const next: Deployed = { ...record, identity, highest: releaseOf(record) };
     this.deps.kv().put("running", next);
     this.deps.kv().delete("pending");
-    this.deps.endWait();
+    // In Trash only the record moves. Restore arms schedules, and the next call upgrades from "ran".
+    if (meta.deleted === undefined) this.deps.endWait();
     log("upgraded", { app: record.did, from: running.version, to: record.version, reason });
     return true;
   }
