@@ -281,7 +281,7 @@ export function CardStack({ width = 168, height = 112, children }: { width?: num
       {cards.map((card, i) => {
         const off = i - (cards.length - 1) / 2;
         return (
-          <div key={i} style={{ "--k": off, "--a": Math.abs(off), zIndex: 10 - Math.round(Math.abs(off) * 2) } as CSSProperties}>
+          <div key={i} className="card-stack-card" style={{ "--k": off, "--a": Math.abs(off), zIndex: 10 - Math.round(Math.abs(off) * 2) } as CSSProperties}>
             {card}
           </div>
         );
