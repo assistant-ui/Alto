@@ -20,6 +20,7 @@ export function scriptApi(config) {
   const account = config.account_id;
   return async (path) => {
     const res = await fetch(`${API}/accounts/${account}/workers/scripts/${config.name}/${path}`, { headers: { authorization: `Bearer ${process.env.CLOUDFLARE_API_TOKEN}` }, signal: AbortSignal.timeout(15_000) });
+    if (!res.ok) throw Object.assign(new Error(`${path}: ${res.status} ${(await res.text()).slice(0, 300)}`), { status: res.status });
     const body = await res.json();
     if (!body.success) throw new Error(`${path}: ${res.status} ${JSON.stringify(body.errors)}`);
     return body.result;
@@ -35,9 +36,11 @@ export const dashboardConfigs = () => Promise.all(["workers/dashboard", "workers
 /** Where `cf workers versions create` writes the version id of `config`'s Worker, in `dir`, by the Worker's name. */
 export const versionFile = (dir, config) => join(resolve(dir), `${config.name}.version.json`);
 /** Puts the dashboard versions an upload wrote in `dir` live, both Workers at once. */
-export async function promoteDashboard(configs, dir) {
+export async function promoteDashboard(configs, dir, expected, live) {
+  // Keep both live versions if either Worker changed during the upload.
+  configs.forEach((config, i) => confirmLive(config, expected[i], live[i]));
   const versions = configs.map((config) => uploadedVersion(versionFile(dir, config), config.name));
-  await Promise.all(configs.map((config, i) => promote(config, versions[i])));
+  await Promise.all(configs.map((config, i) => promote(config, versions[i], expected[i], { liveId: live[i] })));
   const path = join(dir, "dashboard.fingerprint");
   if (existsSync(path)) {
     try {
@@ -46,7 +49,6 @@ export async function promoteDashboard(configs, dir) {
       console.warn(`Could not keep dashboard versions: ${error.message}`);
     }
   }
-  return versions;
 }
 
 /** Whether everything `wanted` says is so in `live`, which may say more (Cloudflare fills in what a config leaves out). */
@@ -82,8 +84,13 @@ export function uploadedVersion(file, name) {
   throw new Error(`No version id in ${file}`);
 }
 
+function confirmLive(config, expected, live) {
+  if (!expected || live !== expected) throw new Error(`${config.name}: cannot confirm the same version is still live`);
+}
+
 /** `settings` false skips the settings' call, for a version whose config is the live one's. */
-export async function promote(config, versionId, { token = process.env.CLOUDFLARE_API_TOKEN, settings: sync = true, message = process.env.ALTO_DEPLOY_SHA } = {}) {
+export async function promote(config, versionId, expected, { liveId, token = process.env.CLOUDFLARE_API_TOKEN, settings: sync = true, message = process.env.ALTO_DEPLOY_SHA } = {}) {
+  confirmLive(config, expected, liveId ?? await liveVersionId(config));
   const account = config.account_id;
   const api = async (path, method, body) => {
     const res = await fetch(`${API}/accounts/${account}/workers/scripts/${config.name}/${path}`, {
