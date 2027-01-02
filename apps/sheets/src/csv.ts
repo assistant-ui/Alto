@@ -1,9 +1,9 @@
-import { amountOf } from "../../shared/amount";
+import { amountOf, narrow } from "../../shared/amount";
 import { decimalSignsOf } from "../../shared/decimal-sign";
 import { cellsOf, nextBar } from "../../shared/markdown-table";
 import { separatorOf, type Separator } from "../../shared/separator";
 import { isQuotedTsvField } from "../../shared/tsv-quote";
-import { currencyOf, narrow, parseNumber, spelling, withPoint } from "../shared/sheet";
+import { currencyOf, parseNumber, spelling, withPoint } from "../shared/sheet";
 
 /** The rows of `text`, separated by `separator`: separatorOf() for CSV, "\t" for what Google Sheets and Excel copy. */
 export function parseRows(text: string, separator: Separator): string[][] {
@@ -138,12 +138,14 @@ export function inputsOf(csv: string): { rows: string[][]; commas?: string } {
       return turned;
     }
     const input = asInput(field);
-    const currency = currencyOf(input);
+    const number = spelling(narrow(input));
+    if (!number) return input;
+    const currency = number.before || number.behind;
     if (currency || (sign === "." && input !== field)) {
       const pointing = point(spelled);
       if (sign === "." && pointing !== undefined) return pointing;
       // 5,00 € and 1.200,50 € can be read one way only, and 1.200 € is 1200 if its column doesn't say otherwise.
-      if (currency && spelling(narrow(input))!.comma && (pointing === undefined || sign !== "both")) return input;
+      if (currency && number.comma && (pointing === undefined || sign !== "both")) return input;
     }
     const either = spelled.includes(",") || (turned !== undefined && spelled.includes(".") && sign !== ".");
     return either && parseNumber(input) !== undefined ? `'${field}` : input;

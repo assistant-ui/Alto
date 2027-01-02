@@ -1,7 +1,7 @@
 import { normalizeMinus } from "./minus";
 
 /** The currency signs, and the letters some have instead, which a space may keep from the number. */
-export const SYMBOL = "[$₩€£¥]";
+const SYMBOL = "[$₩€£¥]";
 const LETTERS = String.raw`(?:R\$|CHF|kr\.?|zł|Kč)`;
 export const SPACE = String.raw`[ \u00a0\u202f]`;
 /** A currency before a number, and behind it. */
@@ -18,27 +18,37 @@ export const PLAIN = /^(?:\d{1,3}(?:,\d{3})+(?:\.\d*)?|\d+(?:\.\d*)?|\.\d+)$/;
 /** An amount in the other ways to write one: 1.200,50 and 1 200,50 and 1'200.50. */
 export const GROUPED = /^[1-9]\d{0,2}([.'’ \u00a0\u202f])\d{3}(?:\1\d{3})*(?:([.,])\d+)?$/;
 
+// A CSV can have one column of amounts even when Sheets leaves their units as text.
+const UNIT_BEFORE = /^[^\d\s,;|"()+-]{1,3}/;
+const UNIT_AFTER = /[^\d\s,;|"]{1,3}\)?$/;
 const bracketed = (text: string) => text.startsWith("(") && text.endsWith(")");
 
 /** Read a narrowed CSV row or field. Peel off each sign and currency once, so spaces
  * inside brackets or between parts never have to be split between two matches. */
-export function amountOf(text: string): string | undefined {
+export function amountOf(text: string, allowUnits = false): string | undefined {
   if (text === "-") return text;
   const outer = bracketed(text);
   if (outer) text = text.slice(1, -1).trim();
   let sign = outer ? "-" : "";
-  if (!outer && /^[+-]/.test(text)) {
+  // A lone dash is the value in an accounting zero such as "- EUR".
+  const dash = allowUnits && /^-[^-\d]*$/.test(text);
+  if (!outer && !dash && /^[+-]/.test(text)) {
     sign = text[0]!;
     text = text.slice(1);
   }
 
   const start = text.trimStart();
-  const before = PREFIX.exec(start)?.[0] ?? "";
+  const before = (allowUnits ? UNIT_BEFORE : PREFIX).exec(start)?.[0] ?? "";
   if (sign === "-" && start !== text && before === start) return `0 ${before}`;
-  const behind = before ? "" : SUFFIX.exec(start)?.[0] ?? "";
+  const rest = start.slice(before.length).trimStart();
+  // Leave at least the first digit or dash in the body.
+  let behind = "";
+  if (allowUnits) {
+    if (!bracketed(rest)) behind = UNIT_AFTER.exec(rest.slice(1))?.[0] ?? "";
+  } else if (!before) behind = SUFFIX.exec(start)?.[0] ?? "";
   const currency = before || behind;
-  if (!currency && start !== text) return undefined;
-  const body = start.slice(before.length, start.length - behind.length);
+  if (!allowUnits && !currency && start !== text) return undefined;
+  const body = rest.slice(0, rest.length - behind.length);
   text = body.trim();
   if (!sign && before && text === "-") return `${before}0`;
   if (!sign && bracketed(text)) {
@@ -49,10 +59,12 @@ export function amountOf(text: string): string | undefined {
     text = text.slice(1).trimStart();
   }
 
-  // Without a currency or brackets, a leading comma or several commas can separate cells.
-  if ((currency || outer) && /^,\d+$/.test(text)) text = `0${text}`;
+  if (allowUnits && text === "-") return text;
+  // Only a known currency or brackets can disambiguate a leading comma from an empty field.
+  const marked = outer || (!allowUnits && currency);
+  if (marked && /^,\d+$/.test(text)) text = `0${text}`;
   const digits = text.replace(/(?:[eE][+-]?\d+)?%?$/, "");
-  const plain = (currency || outer || !digits.includes(",")) && PLAIN.test(digits);
+  const plain = (marked || !digits.includes(",")) && PLAIN.test(digits);
   if (!plain && !GROUPED.test(digits) && !DECIMAL_COMMA.test(digits)) return undefined;
   if (behind && body.trimEnd() === text && body.length <= text.length + 1) return sign + body + behind;
   return sign + before + text + (behind && ` ${behind}`);

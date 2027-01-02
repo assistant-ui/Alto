@@ -44,7 +44,10 @@ function rowsBy(text: string, by: Separator): Row[] {
 
 /** Whether they are a heading over amounts containing commas. */
 function isAmounts([heading, ...rows]: Row[]): boolean {
-  const amount = ({ text }: Row) => !!amountOf(narrow(text));
+  const amount = ({ text }: Row) => {
+    const field = narrow(text);
+    return !!amountOf(field) || !!amountOf(field, true);
+  };
   return !!heading && !amount(heading) && rows.every(amount) && rows.some(({ text }) => text.includes(","));
 }
 

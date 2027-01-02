@@ -13,7 +13,7 @@
 // comes with a sentence saying why.
 
 import { BEFORE, BEHIND, DECIMAL_COMMA, GROUPED, narrow, PLAIN, SPACE } from "../../shared/amount";
-export { BEFORE, BEHIND, narrow, SYMBOL } from "../../shared/amount";
+export { narrow } from "../../shared/amount";
 
 /** The sheet's size: rows 1 to 1000, columns A to Z. */
 export const MAX_ROWS = 1000;
