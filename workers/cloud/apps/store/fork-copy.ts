@@ -44,6 +44,8 @@ interface CopyPage<T> {
 
 /** The copier's methods, as the supervisor calls them on the facet's stub. */
 export interface CopierStub {
+  /** Sealed sign-ins left by an older host, for permanent deletion only. */
+  legacySignIns(): Promise<unknown[]>;
   schema(): Promise<CopySchema>;
   rows(table: CopyTable, page?: number): Promise<CopyPage<unknown[]>>;
   entries(after?: string): Promise<CopyPage<[string, unknown]>>;
@@ -157,6 +159,16 @@ const reading = (type, strict) => {
 export class Copier extends DurableObject {
   #all(query, ...params) {
     return this.ctx.storage.sql.exec(query, ...params).toArray();
+  }
+
+  // As in facet/oauth.ts, but only the tokens needed for revocation. The file is about to go.
+  legacySignIns() {
+    const rows = [];
+    for (const table of ["_alto_oauth", "_appos_oauth"]) {
+      if (!this.#all("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", table).length) continue;
+      rows.push(...this.#all("SELECT name, value, at FROM " + table + " WHERE name GLOB 'tokens:*' AND length(name) <= 512 AND length(value) <= 16384 ORDER BY at DESC, name LIMIT ?", 200 - rows.length));
+    }
+    return rows;
   }
 
   schema() {

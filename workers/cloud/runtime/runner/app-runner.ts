@@ -515,7 +515,8 @@ export class AppRunner extends DurableObject<Env> {
   #endWait() {
     if (!this.#kv.get("not-started")) return;
     this.#kv.delete("not-started");
-    this.#schedules.forget();
+    this.#schedulesOnce?.forget();
+    if (this.#meta()?.deleted !== undefined) return; // Restore arms the schedules.
     this.ctx.waitUntil(this.#schedules.arm().catch(() => {}));
   }
 
@@ -1833,20 +1834,29 @@ export class AppRunner extends DurableObject<Env> {
     return !!running && (declares(running.apis, "sign-in") || this.#kv.get("signed-in") === true);
   }
 
+  /** The app's constructor runs before onUpgrade and may not understand the file's old data. */
+  async #revokeSignIns(app: string) {
+    let unread = 0;
+    try {
+      const rows = await this.#asCopier((copier) => copier.legacySignIns());
+      if (rows.length) await this.#signIns.adopt(rows, await this.#sealKey());
+    } catch {
+      // Still end the sign-ins the supervisor already holds.
+      log("sign-out-error", { app, message: "Could not read legacy sign-ins." });
+      unread = 1;
+    }
+    const { ended, failed } = await this.#signIns.signOutAll();
+    return { ended, failed: failed + unread };
+  }
+
   /** Ends the sign-ins the file holds (env.alto.oauth) at their providers, as it is deleted: best effort, for SIGN_OUT_MS. Answers how many weren't ended there, 1 when it can't say. */
   async #signOutAll(): Promise<number> {
     const running = this.#running();
     if (!running || !this.platformSignsIn()) return 0;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const late = new Promise<never>((_, no) => (timer = setTimeout(() => no(new Error("The provider took too long.")), SIGN_OUT_MS)));
-    this.#signingOut = true;
     try {
-      // Not #withFacet: a newer build's onUpgrade has nothing to do in a file about to go.
-      const ending = this.#facet().then(async (facet) => {
-        if (isUnattached(await facet.__altoSignInsMoved())) throw new FacetUnattached();
-        return this.#signIns.signOutAll();
-      });
-      const { ended, failed } = await Promise.race([ending, late]);
+      const { ended, failed } = await Promise.race([this.#revokeSignIns(running.did), late]);
       if (ended || failed) log("signed-out-all", { app: running.did, ended, ...(failed ? { failed } : {}) });
       return failed;
     } catch (e) {
@@ -1854,7 +1864,6 @@ export class AppRunner extends DurableObject<Env> {
       return 1;
     } finally {
       clearTimeout(timer);
-      this.#signingOut = false;
     }
   }
 
@@ -1899,7 +1908,7 @@ export class AppRunner extends DurableObject<Env> {
   async #purge(meta: Meta, whole = false): Promise<Purged> {
     this.#kv.put("meta", { ...meta, purging: true } satisfies Meta);
     this.#endHook();
-    // Its sign-ins end at their providers, while its app can still say which they are.
+    // Its sign-ins end at their providers, before the storage holding them goes.
     const notEnded = meta.forking ? 0 : await this.#signOutAll();
     // Invites of a file trashed before Trash ended them.
     await this.#endAllInvites(meta);
@@ -2446,14 +2455,11 @@ export class AppRunner extends DurableObject<Env> {
   /** When the keys were last refused: for a while the store is asked only about them then (#secretsEarly). */
   #keysRefused = -Infinity;
 
-  /** The file is being deleted for good, and its sign-ins are ending (#signOutAll): the one time its facet starts from Trash. */
-  #signingOut = false;
-
   /** The file and its build when app code may run for it: it is here, not in Trash, and not a fork still being copied. */
   #mayRun(): { meta: Meta; running: Deployed } {
     const meta = this.#meta();
     const running = this.#running();
-    if (!meta || (meta.deleted !== undefined && !this.#signingOut) || meta.forking || !running) throw new FileGone();
+    if (!meta || meta.deleted !== undefined || meta.forking || !running) throw new FileGone();
     return { meta, running };
   }
 

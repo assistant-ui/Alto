@@ -92,7 +92,7 @@ export class RunnerUpgrades {
           return false;
         })) ||
         // The owner's own newer client is the owner's approval (a DID document that can't be read: asked again next time).
-        (isOwner && (await this.#upgradeTo(hash, "owner", true).catch((e) => {
+        (isOwner && (await this.#upgradeTo(hash, "owner", call.user).catch((e) => {
           if (e instanceof IdentityOffline) return false;
           throw e;
         })));
@@ -199,6 +199,7 @@ export class RunnerUpgrades {
     const listed = said.flatMap((s) => s.entries ?? []).filter((e) => releaseLess(running.highest, e));
     listed.sort((a, b) => compareReleases(b, a));
     for (const entry of listed) {
+      if (!this.deps.meta()) return false; // Purged while the feed was being read.
       const key = listedKey(entry);
       if (this.#feedRefused.has(key)) continue;
       let hash: string;
@@ -254,21 +255,21 @@ export class RunnerUpgrades {
   /**
    * Switches the instance to a stored bundle: the DID's current keys must
    * include a signer, and the version must be higher. A build whose alto.network lists a host the running one doesn't
-   * moves it only when the owner said so (`ownerSaid`: their own newer client, or their approval) and their shell said
+   * moves it only when the owner said so (`approvedBy`: their own newer client, or their approval) and their shell said
    * they allowed those hosts, which an app a link brought hasn't been until they press in it: a
    * feed or a link alone never widens what the file's backend may reach. Its
    * onUpgrade runs before the next call into the facet (AppRunner #upgraded), whichever call that is. False when refused; throws
    * IdentityOffline when the DID document can't be read, so no caller counts that as a refusal.
    */
-  async #upgradeTo(hash: string, reason: string, ownerSaid = false): Promise<boolean> {
+  async #upgradeTo(hash: string, reason: string, approvedBy?: string): Promise<boolean> {
     const before = this.deps.meta();
     const running = this.deps.running();
-    if (!before || before.purging || !running) return false;
+    if (!before || before.purging || !running || (approvedBy !== undefined && approvedBy !== before.owner)) return false;
     const stored: Deployed | null = await this.deps.store(before.app).get(hash);
     const record = stored && storedDeployed(stored);
     if (!record || !releaseLess(running.highest, releaseOf(record))) return false;
     const added = addedHosts(running.network, record.network).length;
-    const allowed = !added || (ownerSaid && !(await this.deps.store(before.app).unallowedServerHosts(before.owner, record.network)).length);
+    const allowed = !added || (approvedBy !== undefined && !(await this.deps.store(before.app).unallowedServerHosts(approvedBy, record.network)).length);
     if (!allowed) {
       log("upgrade-held", { app: record.did, version: record.version, build: record.build, reason, hosts: added });
       return false;
@@ -287,7 +288,7 @@ export class RunnerUpgrades {
     // A concurrent request switched the instance while the identity check ran: one upgrade.
     const meta = this.deps.meta();
     const now = this.deps.running();
-    if (!meta || meta.purging || !now || (ownerSaid && meta.owner !== before.owner)) return false;
+    if (!meta || meta.purging || !now || (approvedBy !== undefined && approvedBy !== meta.owner)) return false;
     if (now.bundleHash !== running.bundleHash) return now.bundleHash === record.bundleHash;
     // A lower feed entry must not discard a newer request waiting for the owner in Trash.
     const pending = meta.deleted !== undefined && this.pending();
@@ -295,8 +296,7 @@ export class RunnerUpgrades {
     const next: Deployed = { ...record, identity, highest: releaseOf(record) };
     this.deps.kv().put("running", next);
     this.deps.kv().delete("pending");
-    // In Trash only the record moves. Restore arms schedules, and the next call upgrades from "ran".
-    if (meta.deleted === undefined) this.deps.endWait();
+    this.deps.endWait();
     log("upgraded", { app: record.did, from: running.version, to: record.version, reason });
     return true;
   }
@@ -317,11 +317,13 @@ export class RunnerUpgrades {
     if (request.method !== "POST") return fail("method", "POST.", 405);
     if (!isOwner) return fail("forbidden", "Only the live file's owner can approve updates.", 403);
     if (!pending) return fail("none", "No update is waiting.", 404);
+    const approvedBy = meta.owner;
     const body = (await jsonBody(request)) as { approve?: unknown } | null;
+    if (this.deps.meta()?.owner !== approvedBy) return fail("forbidden", "Only the live file's owner can approve updates.", 403);
     if (body?.approve === true) {
       let ok: boolean;
       try {
-        ok = await this.#upgradeTo(pending.hash, "approved", true);
+        ok = await this.#upgradeTo(pending.hash, "approved", approvedBy);
       } catch (e) {
         if (e instanceof IdentityOffline) return fail("identity-offline", "The app's identity couldn't be checked just now; try again.", 503);
         throw e;
