@@ -89,7 +89,7 @@ import { carriedOut, errorText } from "alto-ui/error-text";
 import { textOf } from "alto-ui/file-text";
 import { findByName, nameMatch } from "alto-ui/find";
 import { shownInside } from "alto-ui/here";
-import { Avatar, commenting, Confirm, Dialog, Fold, Icon, IconButton, Item, keep, kept, keys, LikeButton, Line, Menu, Notice, Panel, Pop, SidebarItem, SidebarSection, Skeleton, SkeletonReveal, Sub, Switch, Tags, Tip, Toasts, useBack, useNarrow, Waiting, type AnyIcon, type Toast } from "alto-ui/kit";
+import { Avatar, commenting, Confirm, Dialog, Fold, Icon, IconButton, Item, keep, kept, keys, LikeButton, Line, Menu, Notice, Panel, pastedFiles, Pop, SidebarItem, SidebarSection, Skeleton, SkeletonReveal, Sub, Switch, Tags, Tip, Toasts, useBack, useNarrow, Waiting, type AnyIcon, type Toast } from "alto-ui/kit";
 import { Bg } from "alto-ui/kit/bg";
 import "alto-ui/kit/mark-space";
 import { BgChoice } from "alto-ui/kit/bg-choice";
@@ -1955,11 +1955,11 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
       void putting.current([...e.dataTransfer.files], line);
     };
     const paste = (e: ClipboardEvent) => {
-      // Words copied with a picture of them, as a spreadsheet does, are words.
-      if (!e.clipboardData?.files.length || e.clipboardData.types.includes("text/plain") || !onPage(e)) return;
+      const files = pastedFiles(e);
+      if (!files.length || !onPage(e)) return;
       e.preventDefault();
       e.stopPropagation();
-      void putting.current([...e.clipboardData.files], held.current?.chosen()?.ids.at(-1));
+      void putting.current(files, held.current?.chosen()?.ids.at(-1));
     };
     addEventListener("dragover", over);
     const elsewhere = (e: DragEvent) => void (e.dataTransfer?.types.includes("Files") && e.preventDefault());
