@@ -9,6 +9,7 @@ import { LIMITS, sameWords, type Channel, type PostWords, type Thread } from "..
 import { DialogTextField, FormDialog, TagPicker } from "./form";
 import { dropPost, isUnsent, postOf, wordsOf, writePost, type Post } from "./unsent";
 import { useMentionPicker, type Mentionable } from "./mentions";
+import { useReadUpTo } from "./use-read-up-to";
 
 type Sort = "active" | "new";
 
@@ -38,13 +39,7 @@ export function ForumView({ channel, posts, open, read, marks, me, unread, nameO
   const [readFrom] = useState(read);
   /** A post they never opened, with something in it since they last looked at the forum. */
   const isNew = (t: Thread) => marks[t.id] === undefined && !!t.last && t.last.author !== me && t.last.n > readFrom;
-  useEffect(() => {
-    if (!last) return;
-    const look = () => document.visibilityState === "visible" && onSeen(last);
-    look();
-    document.addEventListener("visibilitychange", look);
-    return () => document.removeEventListener("visibilitychange", look);
-  }, [last?.id]);
+  useReadUpTo(last, onSeen);
   const at = (t: Thread) => (sort === "new" ? t.at : (t.last?.at ?? t.at));
   const shown = posts.filter((t) => tags.every((tag) => t.tags.includes(tag))).sort((a, b) => at(b) - at(a));
   return (
