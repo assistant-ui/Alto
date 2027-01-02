@@ -545,18 +545,54 @@ const commaGroups = String.raw`\d{1,3}(?:,\d{3})+`;
 // A decimal point on each side rules out “1.234,56” and “1,234.56”. Don't take part of a dotted version or address.
 const listDecimal = String.raw`(?:${commaGroups}|\d*)\.\d+`;
 const decimalOrFraction = String.raw`(?:${listDecimal}|${listFraction})(?![.:/\u2044]?\d)|(?!\d{2})${mixedDigits}`;
-const listPriceDigits = String.raw`(?:${priceDigits}|${commaGroups}(?=\.))`;
 const listComma = new RegExp(
   String.raw`(?<=(?<!\d[.:/]?)(?:${listDate}|${timeRange})),` +
     String.raw`|,(?=(?:${listDate}|${listTime})(?![.:/]?\d))` +
     // The second comma ends the scale in “1:12,500,0.5”. Three more digits can still group a decimal in “1:12,500,000.50”.
     String.raw`|(?!,\d{3}(?!\d))(?<=(?<!\d[.:/]?)1:${commaGroups}),(?=${decimalOrFraction})` +
     String.raw`|(?<=(?<!${wordChar}|\d[.:/\u2044])${listDecimal}),(?=${listDecimal}(?![.:/\u2044]?\d))` +
-    // In “€1 234,56,2 500 €” the first price already has cents and the second has its own currency.
-    String.raw`|(?<=${currencyPrefix}(?!(?<=[₹₨৳৲૱௹]${space}?${priceSign}?)\d{1,2}(?:,\d\d)+,\d{3}${priceEnd})${listPriceDigits}[.,]\d{1,2}),(?=${listPriceDigits}${priceEnd})` +
     String.raw`|(?<=(?<!\d[.:/\u2044]?)${listFraction}),(?=${listFraction}(?![.:/\u2044]?\d)|${mixedDigits})`,
   "u",
 );
+
+// Rupee prices can group digits the Indian way (“₹12,50,300”).
+const rupee = "[₹₨৳৲૱௹]";
+const indianDigits = String.raw`\d{1,2}(?:,\d\d)+,\d{3}`;
+// One price's digits, grouped one way: by spaces or apostrophes, by commas before a point, or by points before a comma.
+const pointGroups = String.raw`\d{1,3}(?:\.\d{3})+`;
+const onePrice = String.raw`(?:${groups}|\d{1,3}(?:['’]\d{3})+|${commaGroups}(?=\.)|${pointGroups}(?=,)|\d+|(?=\.\d))`;
+// A price from its symbol on, or a range of them, up to the cents before a comma.
+const priceWithCents = new RegExp(
+  String.raw`(?<symbol>${currencyPrefix})(?:(?:${indianDigits}|${onePrice})(?:[.,]\d{1,2})?${rangeSeparator}(?:${currencyPrefix})?)?` +
+    String.raw`(?<price>(?:${indianDigits}(?=\.)|${onePrice})[.,]\d{1,2})(?=,)`,
+  "gu",
+);
+// The next price brings its own currency, in front or after.
+const suffixedPrice = String.raw`(?:${indianDigits}(?=(?:\.\d+)?${space}?${rupee})|${onePrice})(?:[.,]\d+)?`;
+const nextPrice = new RegExp(
+  String.raw`,(?:${priceSign}?${currencyPrefix}\.?\d|${priceSign}?${suffixedPrice}(?:${rangeSeparator}${suffixedPrice})?${numberSuffix}${currencySuffix})`,
+  "uy",
+);
+const rupeeSymbol = new RegExp(rupee);
+// In “₹12,50,300 ₹”, “12,50” only begins a price.
+const indianPrice = new RegExp(`${indianDigits}${priceEnd}`, "uy");
+
+// A comma ends a price that has its cents where the next has its own currency, as in “€1.234,56,2.000 €”.
+function splitPrices(text: string) {
+  const prices: string[] = [];
+  let start = 0;
+  for (const match of text.matchAll(priceWithCents)) {
+    const comma = match.index + match[0].length;
+    const { symbol, price } = match.groups!;
+    indianPrice.lastIndex = comma - price!.length;
+    nextPrice.lastIndex = comma;
+    if ((rupeeSymbol.test(symbol!) && indianPrice.test(text)) || !nextPrice.test(text)) continue;
+    prices.push(text.slice(start, comma));
+    start = comma + 1;
+  }
+  prices.push(text.slice(start));
+  return prices;
+}
 
 // A group of three after the comma can continue a scale (“1:10,000,000”). In “9:30,1,200” the 1 starts a new amount.
 const groupedAfterTime = String.raw`(?:\d{1,3}[${spaceChars}.'’]|\d{1,2},)\d{3}(?!\d)`;
@@ -578,7 +614,7 @@ function numbers(text: string) {
   let start = 0;
   // Split dates and times first so a later price can't split the lap time in “1:23,45,29.12.2026,5 €”.
   function collect(end: number) {
-    for (const item of text.slice(start, end).split(listComma)) {
+    for (const item of text.slice(start, end).split(listComma).flatMap(splitPrices)) {
       for (const part of item.split(amountAfterTime)) found.push(...phonesAndAmounts(part));
     }
   }
