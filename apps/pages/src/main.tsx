@@ -144,7 +144,7 @@ import { FileEditor } from "../../shared/sandbox/file-editor";
 import { Sandbox, SandboxHead } from "./sandbox";
 import { DocTable } from "./table";
 import { sayDay, TagMenu, useTags, type Tag } from "./tagging";
-import { BIT, COLORS, fromMarkdown, inAlto, isTag, linkOf, pageOf, plain, toMarkdown, type Color, type Mark } from "../shared/inline";
+import { BIT, COLORS, fromMarkdown, inAlto, isTag, linkOf, newLinkOf, pageOf, plain, toMarkdown, type Color, type Mark } from "../shared/inline";
 import { applyWithComments } from "../shared/comments";
 import { AppPage } from "./app";
 import { Files, MediaBlock, PageFiles, sidesIn, TAKES } from "./media";
@@ -467,7 +467,7 @@ function LinkForm({ href, file, onSet }: { href?: string; file: string; onSet: (
   const pages = (asShown(usePages(true)) ?? []).filter((p) => p.file.actor !== file);
   // A link to a page has no address to show: the page it goes to is marked among the pages under the field.
   const [text, setText] = useState(pageOf(href) || isTag(href) ? "" : (href ?? ""));
-  const link = linkOf(text);
+  const link = newLinkOf(text);
   const set = (e: FormEvent) => {
     e.preventDefault();
     if (link) onSet(link);

@@ -81,7 +81,7 @@ import {
 import { withoutBom } from "../../shared/bom";
 import { apply, block, BLOCKS, CODES, diff, emptyPage, filesFrom, lineBreaks, LISTS, lookOf, MAX, newBoxId, numbered, readEdit, same, sameLook, SOLIDS, startOf, tableApart, tableText, tagsAfter, withIds, type Block, type Edit, type Kind, type Look, type Page, type PageLook } from "../shared/doc";
 import { firstNumbers, fromText, isMarkdownPaste, MEDIA_LINE, toHtml, toPlain, toText, type Loose } from "./clip";
-import { BIT, colorOf, dateOf, fromMarkdown, inAlto, isTag, length, linkAt, linkOf, pageOf, plain, slice, tidy, toMarkdown, type Color, type Mark, type Run } from "../shared/inline";
+import { BIT, colorOf, dateOf, fromMarkdown, inAlto, isTag, length, linkAt, linkOf, newLinkOf, pageOf, plain, slice, tidy, toMarkdown, type Color, type Mark, type Run } from "../shared/inline";
 
 /** A place in the page: how far into a block's text. */
 export type Pos = { id: string; at: number };
@@ -2158,7 +2158,7 @@ export class Editor {
     if ([TableNode, HorizontalRuleNode].some((node) => copy.includes(`"type":"${node.getType()}"`))) return false;
     const raw = lineBreaks(data.getData("text/plain"));
     const text = withoutBom(raw);
-    const href = /^https?:\/\/\S+$/.test(text.trim()) ? linkOf(text.trim()) : undefined;
+    const href = /^https?:\/\/\S+$/.test(text.trim()) ? newLinkOf(text.trim()) : undefined;
     if (href) {
       e.preventDefault();
       if (s.isCollapsed()) s.insertNodes([$createLinkNode(href).append($createTextNode(text.trim()))]);

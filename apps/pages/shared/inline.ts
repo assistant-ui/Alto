@@ -87,7 +87,7 @@ export const inAlto = (href: string | undefined): "file" | "app" | "chat" | unde
   return did ? (id ? "file" : "app") : /^\/chat\/./.test(url.pathname) ? "chat" : undefined;
 };
 
-/** A link a page may hold: http, https or mailto, with https put before a bare address; or one to another page, a person or a day. Undefined for anything else, also for an address relative to where the words came from (./a.md, #top): a page is nowhere for it to lead from. Saved pages are read with it, so a stricter rule turns their links into text: refuse a broken new address where it comes in. */
+/** A link a page may hold: http, https or mailto, with https put before a bare address; or one to another page, a person or a day. Undefined for anything else, also for an address relative to where the words came from (./a.md, #top): a page is nowhere for it to lead from. Saved pages are read with it, so a stricter rule turns their links into text: a new address goes through newLinkOf. */
 export function linkOf(typed: string): string | undefined {
   const text = typed.trim();
   if (!text || /\s|^\.{1,2}\/|^[/?#]/.test(text)) return undefined;
@@ -96,6 +96,12 @@ export function linkOf(typed: string): string | undefined {
   if (!/^(https?:\/\/|mailto:)[^\s]+$/i.test(href) || href.replace(/%2[89]/g, ")").length > MAX_LINK) return undefined;
   // Every version of Pages ends a link at a plain ")", so none is written; nor a "(" that would take the ")" after the link.
   return href.includes(")") || linkEnd(`${href}))`, 0) !== href.length ? href.replace(/[()]/g, (ch) => (ch === "(" ? "%28" : "%29")) : href;
+}
+
+/** linkOf for an address that comes in new, typed or pasted: one no browser can open is refused. */
+export function newLinkOf(typed: string): string | undefined {
+  const href = linkOf(typed);
+  return href && /^(https?|mailto):/i.test(href) && !URL.canParse(href) ? undefined : href;
 }
 
 // Markdown
@@ -145,7 +151,7 @@ function codeEnd(text: string, start: number): number {
 /** A backslash before ASCII punctuation in an address in Markdown from outside. */
 const ADDRESS_ESCAPE = /\\([!-/:-@[-`{-~])/g;
 /** Read character references only between escapes. The odd parts are the escaped signs themselves, so "\&amp;" stays "&amp;". */
-const readAddress = (text: string) => text.split(ADDRESS_ESCAPE).map((part, i) => (i % 2 ? part : named(part))).join("").replace(/[<>"\\]/g, encodeURIComponent);
+const readAddress = (text: string) => text.split(ADDRESS_ESCAPE).map((part, i) => (i % 2 ? part : named(part))).join("").replace(/[ \t<>"\\]/g, encodeURIComponent);
 /** Between angle brackets an address can contain spaces, tabs and unpaired parentheses. */
 const BRACKETED = /<[^<>\r\n]+>/y;
 /** After an address in Markdown from outside, skip spaces and an optional title. */
@@ -159,7 +165,7 @@ function addressAt(md: string, start: number, outside?: string): { href: string;
     BRACKETED.lastIndex = start;
     if (!BRACKETED.test(outside)) return undefined;
     end = BRACKETED.lastIndex;
-    bracketed = md.slice(start + 1, end - 1).replace(/[ \t]/g, encodeURIComponent);
+    bracketed = md.slice(start + 1, end - 1);
   } else end = linkEnd(outside ?? md, start, !!outside);
   let afterTitle: number | undefined;
   if (end >= 0 && md[end] !== ")") {
@@ -170,8 +176,9 @@ function addressAt(md: string, start: number, outside?: string): { href: string;
   }
   if (end < 0) return undefined;
   const address = bracketed ?? md.slice(start, end);
-  const href = linkOf(outside ? readAddress(address) : address);
-  return href && (!outside || URL.canParse(href)) ? { href, end: afterTitle ?? end + 1 } : undefined;
+  if (outside && !bracketed && /[ \t]/.test(address)) return undefined;
+  const href = outside ? newLinkOf(readAddress(address)) : linkOf(address);
+  return href ? { href, end: afterTitle ?? end + 1 } : undefined;
 }
 
 function tokens(md: string, outside?: Outside): Token[] {
