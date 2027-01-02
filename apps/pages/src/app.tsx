@@ -49,10 +49,13 @@ export function AppPage({ id, text, place }: { id: string; text: string; place: 
     };
   }, [text]);
   useLayoutEffect(place);
+  // Alto's own apps end with their name: did:web:alto-os.com:apps:kit.
+  const name = /^did:web:.*:(\w[\w-]*)$/.exec(appPage(text)?.app ?? "")?.[1]?.replace(/^./, (c) => c.toUpperCase());
   return (
     <div ref={box} className="drawn-app" data-for={id} data-kind="app">
       <div className="app-cut">
         <div ref={slot} className="app-slot" />
+        <p className="app-paper">{name ? `A page of ${name}` : "A page of another app"}. Open this page in Alto to see it.</p>
       </div>
     </div>
   );

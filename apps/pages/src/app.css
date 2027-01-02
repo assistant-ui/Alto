@@ -42,3 +42,16 @@
   width: 100%;
   height: calc(var(--app-frame) - 2px);
 }
+/* What an app leaves on paper, where its page is longer than a window (the shell's tailwind.css). On a shorter one the app
+   lies over these words. */
+.app-paper {
+  display: none;
+  margin: 0;
+  padding: 16px;
+  color: var(--ink-2);
+}
+@media print {
+  .app-paper {
+    display: block;
+  }
+}
