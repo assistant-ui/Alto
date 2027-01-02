@@ -121,11 +121,7 @@ class RawIterator<T> extends StorageIterator<T> {
 /** A Durable Object's cursor over `rows` (each in `columnNames`' order): each row is read once, whichever way. */
 function cursor(columnNames: string[], rows: unknown[][], rowsWritten: number): Cursor {
   let at = 0;
-  const object = (row: unknown[]) => {
-    const o: Row = {};
-    for (let i = 0; i < columnNames.length; i++) o[columnNames[i]!] = row[i];
-    return o;
-  };
+  const object = (row: unknown[]): Row => Object.fromEntries(columnNames.map((name, i) => [name, row[i]]));
   const rest = () => rows.slice(at, (at = rows.length));
   const next = () => (at < rows.length ? { done: false as const, value: rows[at++]! } : { done: true as const, value: undefined });
   const close = () => {
@@ -195,22 +191,26 @@ function boundValue(value: unknown): SQLInputValue {
   return `${value}`;
 }
 
-const PLATFORM = /^_cf_/i;
-const RENAMED_TO_PLATFORM = /\brename\s+to\s*["'`[]?_cf_/i;
+const matcher = (pattern: RegExp) => pattern.exec.bind(pattern);
+const PLATFORM = matcher(/^_cf_/i);
+const RENAMED_TO_PLATFORM = matcher(/\brename\s+to\s*["'`[]?_cf_/i);
+const PLATFORM_PRAGMA = matcher(/^(journal_mode|synchronous|fullfsync|secure_delete)$/i);
+const KV_TABLE = matcher(/^_cf_kv$/i);
+const apply = Reflect.apply;
 /**
  * Whether what SQLite is asked to allow is the platform's, as the cloud refuses it: a table, index, view or trigger of its,
  * a transaction begun or ended in SQL, how commits reach the disk, or whether deleted rows are overwritten (box-entry.ts).
  */
-function isPlatforms(query: string, action: number, [first, second]: (string | null)[]): boolean {
+function isPlatforms(query: string, action: number, first: string | null, second: string | null): boolean {
   if (action === constants.SQLITE_TRANSACTION || action === constants.SQLITE_SAVEPOINT) return true;
-  if (action === constants.SQLITE_PRAGMA) return ["journal_mode", "synchronous", "fullfsync", "secure_delete"].includes(first?.toLowerCase() ?? "");
+  if (action === constants.SQLITE_PRAGMA) return !!PLATFORM_PRAGMA(first ?? "");
   // ANALYZE and REINDEX go over every table, and the cloud lets them.
   if (action === constants.SQLITE_ANALYZE || action === constants.SQLITE_REINDEX) return false;
   // SQLite says what table is altered, not its new name.
-  if (action === constants.SQLITE_ALTER_TABLE && RENAMED_TO_PLATFORM.test(query)) return true;
+  if (action === constants.SQLITE_ALTER_TABLE && RENAMED_TO_PLATFORM(query)) return true;
   // An app's own table may have a column of such a name.
   const column = action === constants.SQLITE_READ || action === constants.SQLITE_UPDATE;
-  return PLATFORM.test(first ?? "") || (!column && PLATFORM.test(second ?? ""));
+  return !!PLATFORM(first ?? "") || (!column && !!PLATFORM(second ?? ""));
 }
 
 const MAX_CACHED_STATEMENTS = 1_000;
@@ -228,7 +228,18 @@ export function durableSql(db: DatabaseSync, opts: { cache?: boolean; kvIsEmpty?
     ? new Map<string, { st: StatementSync; slots: (string | undefined)[] }>()
     : undefined;
   let newest: string | undefined;
-  const prepare = (query: string) => {
+  type Execution = { query: string; usesEmptyKv: boolean };
+  let running: Execution | undefined;
+  const execute = <T>(execution: Execution, fn: () => T): T => naming(() => {
+    const previous = running;
+    running = execution;
+    try {
+      return fn();
+    } finally {
+      running = previous;
+    }
+  });
+  const prepare = (query: string, execution: Execution) => {
     if (prepared) {
       const cached = prepared.get(query);
       if (cached) {
@@ -241,13 +252,13 @@ export function durableSql(db: DatabaseSync, opts: { cache?: boolean; kvIsEmpty?
         return cached;
       }
     }
-    const st = naming(() => db.prepare(query));
+    const st = execute(execution, () => db.prepare(query));
     st.setAllowBareNamedParameters(false);
     // Node throws on integers outside the safe range. Read them exactly, then round to numbers as workerd does.
     st.setReadBigInts(true);
     const statement = { st, slots: parameterSlots(st) };
     // Permission to read or drop an empty kv expires as soon as the app puts a value.
-    if (prepared && !usesEmptyKv) {
+    if (prepared && !execution.usesEmptyKv) {
       if (prepared.size === MAX_CACHED_STATEMENTS) prepared.delete(prepared.keys().next().value!);
       prepared.set(query, statement);
       newest = query;
@@ -256,43 +267,41 @@ export function durableSql(db: DatabaseSync, opts: { cache?: boolean; kvIsEmpty?
   };
   // The platform keeps the kv in a _cf_ table of the same database, which only the app's SQL is kept from. SQLite asks as
   // it compiles a statement, and again when a changed schema makes it compile one anew as it runs. Node 24.10 and later.
-  let running: string | undefined;
-  let usesEmptyKv = false;
-  db.setAuthorizer?.((action, ...names) => {
-    if (running === undefined || !isPlatforms(running, action, names)) return constants.SQLITE_OK;
+  db.setAuthorizer?.((action, first, second) => {
+    if (!running || !isPlatforms(running.query, action, first, second)) return constants.SQLITE_OK;
     // A drop asks to delete the table's rows too.
     const emptyKv = action === constants.SQLITE_DROP_TABLE || action === constants.SQLITE_DELETE || action === constants.SQLITE_READ;
-    return usesEmptyKv && emptyKv && names[0]?.toLowerCase() === "_cf_kv" ? constants.SQLITE_OK : constants.SQLITE_DENY;
+    return running.usesEmptyKv && emptyKv && KV_TABLE(first ?? "") ? constants.SQLITE_OK : constants.SQLITE_DENY;
   });
-  const run = (query: string, values: unknown[]) => {
-    const bindings = values.map(boundValue);
+  const run = (execution: Execution, bindings: SQLInputValue[]) => {
+    const { query } = execution;
     if (bindings.length > DO_MAX_BINDINGS) throw new Error("too many SQL variables: SQLITE_ERROR");
     // Each statement runs in turn, and the cursor is the last one's; only it may have parameters. A statement's
     // sourceSQL is its own text, so what follows it is the rest of the query.
-    let { st, slots } = prepare(query);
+    let { st, slots } = prepare(query, execution);
     for (let rest = query.slice(st.sourceSQL.length); rest.trim(); rest = rest.slice(st.sourceSQL.length)) {
       if (slots.length)
         throw new Error(
           "When executing multiple SQL statements in a single call, only the last statement can have parameters.",
         );
-      naming(() => st.run());
-      ({ st, slots } = prepare(rest));
+      execute(execution, () => st.run());
+      ({ st, slots } = prepare(rest, execution));
     }
     if (bindings.length !== slots.length)
       throw new Error("Wrong number of parameter bindings for SQL query.");
     // Workerd binds every slot by position. Node takes the named ones separately, including their prefixes.
-    const named: Record<string, SQLInputValue> = {};
-    const positional: SQLInputValue[] = [];
+    const named: Record<string, SQLInputValue> = Object.create(null);
+    const args: [typeof named, ...SQLInputValue[]] = [named];
     for (let i = 0; i < bindings.length; i++) {
       const name = slots[i];
       const value = bindings[i]!;
       if (name) named[name] = value;
-      else positional.push(value);
+      else args.push(value);
     }
     st.setReturnArrays(true);
     // Only the final statement belongs to the cursor. Its change in total_changes() includes writes with RETURNING.
     const before = totalChanges();
-    const rows = naming(() => st.all(named, ...positional)) as unknown as unknown[][];
+    const rows = execute(execution, () => apply(st.all, st, args)) as unknown as unknown[][];
     const rowsWritten = Number(totalChanges() - before);
     // SQLite recompiles a cached statement on execution after a schema change, even if it returns no rows.
     const columnNames = st.columns().map((c) => c.name);
@@ -307,13 +316,10 @@ export function durableSql(db: DatabaseSync, opts: { cache?: boolean; kvIsEmpty?
   };
   return {
     exec(query: string, ...values: unknown[]) {
-      usesEmptyKv = /_cf_kv/i.test(query) && !!opts.kvIsEmpty?.();
-      running = query;
-      try {
-        return run(query, values);
-      } finally {
-        running = undefined;
-      }
+      query = `${query}`;
+      const bindings = values.map(boundValue);
+      const usesEmptyKv = /_cf_kv/i.test(query) && !!opts.kvIsEmpty?.();
+      return run({ query, usesEmptyKv }, bindings);
     },
     /** The bytes in use, as workerd counts them: a delete lowers it, though the file keeps the freed pages for later writes. */
     get databaseSize() {
@@ -500,6 +506,7 @@ export function durableStorage(db: DatabaseSync, turns = writeTurns(db), opts: {
   return {
     sql: {
       exec(query: string, ...values: unknown[]) {
+        query = `${query}`;
         if (!ONE_SELECT.test(query)) turns.begin();
         return turns.run(() => sql.exec(query, ...values));
       },
