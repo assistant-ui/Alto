@@ -207,6 +207,7 @@ list) or saves, have that answer take a second or two, scroll and type meanwhile
 - [ ] A change to a saved format: what the last released version wrote, read by the new one, with real addresses (parentheses, `*`, `[]`)
 - [ ] Before landing a change to `apps/shortcuts/src/extract.ts`, compare it locally with the previous version. Every difference needs a reason, and many differences are a no.
   Have real texts with their answers written by someone who hasn't read the code. Include unit prices (`$0.0025`), and a phone number or a date right before a price. Keep the script outside the repo.
+  For **Clean up items**, check that `> - 5 eggs` becomes `5 eggs` while `>= - 5 °C` and `> − 5 °C` stay intact.
 - [ ] A change to pasting: a plain and a rich clipboard, and a drop
 - [ ] A change to an editor: on an empty page too, with a look at what is sent and at what Undo does
 - [ ] For changes to focus, the caret or scrolling, run the app stub in Chromium, Safari (WebKit) and Firefox.

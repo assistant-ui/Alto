@@ -233,7 +233,7 @@ const month =
 /** The ">" quotes a list in "> 1. Bread" and compares values in "> 1.5 kg", ">= -5" and "> €5". */
 const magnitude = String.raw`(?!\d+[.)]\s)(?:${currencySymbol}\s*${priceSign}?)?\.?${digit}`;
 const signed = String.raw`(?:${priceSign}|–)\s*${magnitude}`;
-const comparison = String.raw`=?\s*(?:${priceSign}|–)?${magnitude}`;
+const comparison = String.raw`(?!\s*[-+–]\s)=?\s*(?:${signed}|${magnitude})`;
 const quoteMarker = String.raw`>(?!${comparison})`;
 const checkbox = String.raw`(?:\[[\sxX]\](?=\s|$)|[☐☑☒]${selector}?)`;
 const day = String.raw`(?:0?[1-9]|[12]\d|3[01])`;

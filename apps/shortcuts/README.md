@@ -98,8 +98,10 @@ right panel holds the actions and result.
 | AI | **Ask AI** (an instruction such as “Group by supermarket aisle”) |
 
 **Clean up items** turns `▪️ ☑️ Milk` into `Milk`. A `▪️` inside the text stays as written.
-It removes the `>` in `> Apples` and keeps it in comparisons like `>= 5`, `> -5 °C`, `> .75`, `> €5`,
-`> ½ cup`, `>= ½` and `> US$5`.
+It removes leading quote marks one at a time (`>> 5` becomes `> 5`) and stops at a numeric comparison
+like `>5`, `> 5 kg`, `> -5 °C`, `>= - 5 °C` or `> − 5 °C`, treating a spaced bullet after `>`
+as a list marker (`> - 5 eggs` becomes `5 eggs`).
+Other comparisons that stay intact include `>= 5`, `> .75`, `> €5`, `> ½ cup`, `>= ½` and `> US$5`.
 Even a single task like `1. - [ ] Bread` or `1. [x] Bread` becomes `Bread`.
 Both `> - [ ] Book room` and `- > - [ ] Book room` become `Book room`.
 A `>` after the checkbox stays, so `- [ ] > 5 kg` becomes `> 5 kg`.
