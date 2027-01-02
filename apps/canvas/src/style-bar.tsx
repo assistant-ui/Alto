@@ -69,10 +69,7 @@ export function StyleBar({ picked, box, view, narrow, actions, onEdit }: { picke
                   label="Line color"
                   value={stroke}
                   options={has("line", "pen") ? COLORS : ["none", ...COLORS]}
-                  onChange={(color) => {
-                    if (has("shape")) actions.set({ stroke: color }, ["shape"]);
-                    if (has("line", "pen")) actions.set({ color }, ["line", "pen"]);
-                  }}
+                  onChange={(color) => actions.set((i) => ({ [strokeKey(i)]: color }), stroked)}
                 />
                 <Named name="Width">
                   <WidthField value={shared(stroked, "sw")} wide={of(stroked).every((i) => i.kind === "pen" && i.hl)} onChange={(sw) => actions.set({ sw }, stroked)} />
