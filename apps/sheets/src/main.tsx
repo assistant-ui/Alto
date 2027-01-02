@@ -30,7 +30,7 @@ import { errorText } from "alto-ui/error-text";
 import { FileBar } from "alto-ui/file-bar";
 import { textOf } from "alto-ui/file-text";
 import { useHere } from "alto-ui/here";
-import { commitFirst, composing, escapes, shortcutKey } from "alto-ui/keys";
+import { MAC, commitFirst, composing, escapes, shortcutKey } from "alto-ui/keys";
 import { cx, Icon, IconButton, Item, Menu, Toasts, useNarrow, Waiting } from "alto-ui/kit";
 import { useCanWrite } from "alto-ui/live";
 import { keepScroll } from "alto-ui/places";
@@ -138,7 +138,7 @@ const FORMAT_NAMES: [Format | "auto", string, string][] = [
 
 type Pos = { r: number; c: number };
 /** A key as the grid's key handling reads it: a real one, or one held while rows were on their way. */
-type Key = { key: string; code: string; keyCode: number; shiftKey: boolean; metaKey: boolean; ctrlKey: boolean; altKey: boolean; preventDefault: () => void };
+type Key = { key: string; code: string; keyCode: number; shiftKey: boolean; metaKey: boolean; ctrlKey: boolean; altKey: boolean; repeat?: boolean; preventDefault: () => void };
 /** What the sort menu said as it was pressed: a sort that waits is still that one. */
 type Sorting = { descending: boolean; header: boolean; leave: boolean };
 
@@ -1227,6 +1227,12 @@ function Sheet({ worker }: { worker: LiveWorker }) {
 
   /** Keys in the cell's text box and the formula bar: Enter and Tab save and move on, Escape puts it back. */
   function editKey(e: Key) {
+    // Bold is for the cell being typed in too. Not Ctrl+B on a Mac, which in a text box goes back a letter.
+    if ((MAC ? e.metaKey : e.ctrlKey) && !e.altKey && !e.shiftKey && shortcutKey(e) === "b") {
+      e.preventDefault();
+      if (!e.repeat) format({ bold: !cells[activeKey]?.bold });
+      return;
+    }
     const arrows: Record<string, [number, number]> = { ArrowUp: [-1, 0], ArrowDown: [1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1] };
     let to: [number, number] | undefined;
     if (e.key === "Enter" || e.key === "Tab") {
