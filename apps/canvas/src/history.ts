@@ -50,6 +50,17 @@ export function useBoardHistory({
     setTick((n) => n + 1);
   };
 
+  /** The first words of a new text are one step with adding it: Undo would otherwise leave it empty, where nobody sees it. */
+  const fold = (id: string, words: Step) => {
+    const made = steps.current.find(({ redo }) => redo.add?.some((item) => item.id === id));
+    const change = words.redo.change?.[0];
+    if (!made || !change || !steps.current.includes(words)) return;
+    made.redo = { ...made.redo, add: made.redo.add!.map((item) => (item.id === id ? ({ ...item, ...change } as Item) : item)) };
+    made.undo = inverse(made.redo, new Map());
+    steps.current = steps.current.filter((step) => step !== words);
+    setTick((n) => n + 1);
+  };
+
   const sendOp = async (op: Op, onChanged?: Changed) => {
     // One that can't be added keeps nothing else of the step away, and is said at the end.
     const refused: unknown[] = [];
@@ -136,6 +147,7 @@ export function useBoardHistory({
     canRedo: undone.current.length > 0,
     push,
     add,
+    fold,
     touch: (id: string) => void touched.current.add(id),
     wasTouched: (id: string) => touched.current.has(id),
     markMoved: (id: string) => void moved.current.set(id, performance.now()),
