@@ -740,7 +740,7 @@ export function toDocument(title: string, blocks: Loose[]): string {
 <title>${safe(title)}</title>
 <style>
   body { max-width: 720px; margin: 48px auto; padding: 0 24px; font: 16px/1.6 system-ui, sans-serif; color: #171717; }
-  blockquote { margin: 0; padding-left: 14px; border-left: 2px solid currentColor; }
+  blockquote { margin: 0; padding-inline-start: 14px; border-inline-start: 2px solid currentColor; }
   pre { padding: 12px 16px; border-radius: 12px; background: #f3f3f3; overflow-x: auto; }
   li:has(> input) { list-style: none; margin-inline-start: -1.4em; }
 </style>
