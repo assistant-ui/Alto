@@ -141,10 +141,14 @@ function codeEnd(text: string, start: number): number {
   return -1;
 }
 
+/** An address with a title after it, in Markdown from outside: [words](https://example.com "Title"). Pages has no place for the title. */
+const TITLED = /((?:https?|mailto):(?:[^\s<>()]|\([^\s()]*\))+)\s+(?:"(?:[^"\\]|\\[^])*"|'(?:[^'\\]|\\[^])*')\s*(?=\))/iy;
 /** Where the address of a link or a picture that starts at `start` leads and ends, where a page can hold it. */
-function addressAt(md: string, start: number): { href: string; end: number } | undefined {
-  const end = linkEnd(md, start);
-  const href = end < 0 ? undefined : linkOf(md.slice(start, end));
+function addressAt(md: string, start: number, outside?: Outside): { href: string; end: number } | undefined {
+  TITLED.lastIndex = start;
+  const titled = outside && TITLED.exec(md)?.[1];
+  const end = titled ? TITLED.lastIndex : linkEnd(md, start);
+  const href = end < 0 ? undefined : linkOf(titled ?? md.slice(start, end));
   return href ? { href, end: end + 1 } : undefined;
 }
 
@@ -227,7 +231,7 @@ function tokens(md: string, outside?: Outside): Token[] {
     } else if (outside && md.startsWith("![", i)) {
       PICTURE.lastIndex = i;
       const [all = ch, alt, scheme = ""] = PICTURE.exec(md) ?? [];
-      const to = /^https?:/i.test(scheme) ? addressAt(md, i + all.length - scheme.length) : undefined;
+      const to = /^https?:/i.test(scheme) ? addressAt(md, i + all.length - scheme.length, outside) : undefined;
       if (to) out.push({ t: "picture", alt: plain(fromMarkdown(alt!, {})), href: to.href });
       // One beside the file the words came from stays as it is written, as a link to there does (linkOf).
       else text(scheme ? ch : all);
@@ -236,7 +240,7 @@ function tokens(md: string, outside?: Outside): Token[] {
       out.push({ t: "[" });
       i++;
     } else if (md.startsWith("](", i)) {
-      const to = addressAt(md, i + 2);
+      const to = addressAt(md, i + 2, outside);
       if (to) out.push({ t: "](", href: to.href });
       else text(ch);
       i = to ? to.end : i + 1;
@@ -324,9 +328,9 @@ const escaped = (text: string, outside?: boolean) => {
   return outside ? words.replace(/(?<![a-z\d])_|_(?![a-z\d])/gi, "\\_") : words;
 };
 
-/** A block's words as Markdown for outside, where "_" marks words too and "![" starts a picture: one that would do so there gets a backslash. */
+/** A block's words as Markdown for outside, where "_" marks words too, "![" starts a picture and a link can have a title: what would be read so there gets a backslash. */
 export function toOutside(md: string): string {
-  if (!/[_!]/.test(md)) return md;
+  if (!/[_!]|\]\(/.test(md)) return md;
   const runs = fromMarkdown(md);
   return JSON.stringify(fromMarkdown(md, {})) === JSON.stringify(runs) ? md : toMarkdown(runs, true);
 }
