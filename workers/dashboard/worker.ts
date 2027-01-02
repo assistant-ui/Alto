@@ -300,7 +300,7 @@ async function answer(request: Request, env: Env, ctx: Ctx, name: (route: string
   } else if (pathname === "/robots.txt") {
     route = name("/robots.txt");
     // Home itself and the icons, for the preview a site makes of a link to Alto (index.html og:image).
-    res = new Response("User-agent: *\nAllow: /$\nAllow: /icons/\nAllow: /explore\nAllow: /docs\nAllow: /mac\nAllow: /whats-new\nAllow: /llms.txt\nAllow: /llms-full.txt\nAllow: /sitemap.xml\nAllow: /privacy\nAllow: /terms\nDisallow: /\n\nSitemap: https://alto-os.com/sitemap.xml\n", { headers: { "Content-Type": "text/plain; charset=utf-8" } });
+    res = new Response("User-agent: *\nAllow: /$\nAllow: /icons/\nAllow: /explore\nAllow: /docs\nAllow: /mac\nAllow: /whats-new\nAllow: /llms.txt\nAllow: /llms-full.txt\nAllow: /sitemap.xml\nAllow: /mcp$\nAllow: /mcp/server-card\nAllow: /.well-known/ai-catalog.json\nAllow: /.well-known/ard.json\nAllow: /privacy\nAllow: /terms\nDisallow: /\n\nSitemap: https://alto-os.com/sitemap.xml\n", { headers: { "Content-Type": "text/plain; charset=utf-8" } });
   } else if (miniAt(pathname) && isPageLoad(request) && !isWrite(request)) {
     route = name("mini");
     res = await miniPage(request, env, ctx, miniAt(pathname)!);
