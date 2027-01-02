@@ -33,29 +33,51 @@ type Node = { type: string; value?: string; url?: string; children?: Node[]; pos
 
 const wordsOf = (nodes: Node[]): string => nodes.map(({ value, children }) => value ?? wordsOf(children ?? [])).join("");
 
+/** The text of a bare link: all there is of it, where `<…>` and `[…](…)` are longer. One that the reader finds late has no position. */
+function bareText({ type, children, position: at }: Node): string {
+  const text = (type === "link" && children?.length === 1 && children[0]!.type === "text" && children[0]!.value) || "";
+  return !at || at.end.offset! - at.start.offset! === text.length ? text : "";
+}
+
+/** The reader ends an address before a last ]: one that closes a pair in it goes back into its link. */
+function rejoin(nodes: Node[]): Node[] {
+  const out: Node[] = [];
+  for (const node of nodes) {
+    const link = out.at(-1);
+    const text = link && node.type === "text" && node.value?.startsWith("]") ? bareText(link) : "";
+    const words = text + (text && /^\S*/.exec(node.value!)![0]);
+    const more = words.slice(text.length, addressEnd(words));
+    if (!link || !more) {
+      out.push(node);
+      continue;
+    }
+    out[out.length - 1] = { type: "link", url: `${link.url}${more}`, children: [{ type: "text", value: text + more }] };
+    if (more.length < node.value!.length) out.push({ type: "text", value: node.value!.slice(more.length) });
+  }
+  return out;
+}
+
 /** A remark step that ends each bare address there, and reads what came after it again, for the addresses and marks in it. */
 export function bareAddresses(this: { parse: (text: string) => unknown }) {
   const read = (text: string): Node[] => {
     const blocks = (this.parse(text) as Node).children!;
     // `[a]:b` alone is a definition, which draws nothing.
-    return blocks.every(({ type }) => type === "paragraph") ? blocks.flatMap((block) => block.children!) : [{ type: "text", value: text }];
+    return blocks.every(({ type }) => type === "paragraph") ? blocks.flatMap((block) => rejoin(block.children!)) : [{ type: "text", value: text }];
   };
   const ended = (node: Node): Node[] => {
-    const { type, children, position: at } = node;
-    const text = (type === "link" && children?.length === 1 && children[0]!.type === "text" && children[0]!.value) || "";
+    const text = bareText(node);
     const end = addressEnd(text);
-    // Its text is all there is of a bare one: `<…>` and `[…](…)` are longer. One that the reader finds late has no position.
-    if (end < text.length && (!at || at.end.offset! - at.start.offset! === text.length)) {
+    if (end < text.length) {
       // Too short to be an address now, it reads as words. Else it is this link up to there: read again, x[a] would lose its last mark.
       const head = read(text.slice(0, end));
       const link: Node = { ...head[0]!, url: node.url!.slice(0, end - text.length), children: [{ type: "text", value: text.slice(0, end) }] };
       const words = text.slice(end);
       const rest = read(words);
       // The marks of one without a position are read already: reading them again must take none.
-      const kept = at || wordsOf(rest) === words;
+      const kept = node.position || wordsOf(rest) === words;
       return [...(head[0]?.type === "link" ? [link] : head), ...(kept ? rest.flatMap(ended) : [{ type: "text", value: words }])];
     }
-    if (children) node.children = children.flatMap(ended);
+    if (node.children) node.children = rejoin(node.children).flatMap(ended);
     return [node];
   };
   return (tree: { type: string }) => void ended(tree);
