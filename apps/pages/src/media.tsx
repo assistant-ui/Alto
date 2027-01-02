@@ -341,6 +341,17 @@ function turned(v: DataView, at: number): boolean {
   return false;
 }
 
+/** Why these files, more than one, can't go on a page, as one notice (PageFiles.hold). */
+export function leftOut(files: File[]): string {
+  const said = (of: File[], why: string) => {
+    const names = of.map((f) => f.name);
+    return of.length ? `${new Intl.ListFormat("en").format(names.length > 3 ? [...names.slice(0, 2), `${names.length - 2} more`] : names)} ${of.length > 1 ? "are" : "is"} ${why}` : "";
+  };
+  const big = said(files.filter((f) => f.size > MEDIA.bytes), `over ${MEDIA.bytes >> 20} MB, the most a file on a page may be.`);
+  const empty = said(files.filter((f) => !f.size), "empty.");
+  return [big, empty].filter(Boolean).join(" ");
+}
+
 /** None on a page whose file can't be reached (main.tsx KeptPage): a block there says what its file is, and that it isn't here. */
 export const Files = createContext<PageFiles | undefined>(undefined);
 const unheard = () => () => {};
