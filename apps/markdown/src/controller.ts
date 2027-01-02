@@ -139,6 +139,12 @@ export function setEditing(on: boolean) {
   redraw();
 }
 
+function setLiveNotice(next: string | undefined) {
+  if (next === liveNotice) return;
+  liveNotice = next;
+  redraw();
+}
+
 const host = createHostDoc({
   id: () => id,
   text: () => text,
@@ -150,13 +156,19 @@ const host = createHostDoc({
   flush,
   retryIn,
   onConnectionChange(connection) {
-    // It stays until the stream is live again: a save, over HTTP, says nothing about other people's edits. A reconnect that
-    // is over in a moment, as when a token is renewed, isn't worth a word.
-    const next = connection.status === "connected" ? undefined : (socketMessage(connection) ?? liveNotice);
-    if (next !== liveNotice) {
-      liveNotice = next;
-      redraw();
+    // Keep the advice through a redial until the host answers. HTTP saves are independent of this stream.
+    switch (connection.status) {
+      case "connecting":
+        return;
+      case "retrying":
+        if (connection.code === undefined) return;
+        return setLiveNotice(socketMessage(connection));
+      case "standby":
+      case "connected":
+      case "stopped":
+        return setLiveNotice(undefined);
     }
+    connection satisfies never;
   },
   synced() {
     // The file has it: a save whose answer was lost went through after all.
