@@ -112,7 +112,11 @@ export function Output({ run, log, trace, remaining, entries, onNeedLog }: { onN
     return result;
   }, [run.agent, trace]);
   useEffect(() => onNeedLog(!remaining && !!parsed?.problem), [onNeedLog, remaining, parsed]);
-  const document = useMemo(() => parsed?.document ?? (!remaining && log.length ? logDocument(run, log) : undefined), [parsed, run, log, remaining]);
+  const made = useMemo(() => parsed?.document ?? (!remaining && log.length ? logDocument(run, log) : undefined), [parsed, run, log, remaining]);
+  // What was drawn stays while nothing newer is: a live run shows its log until the first of its trace is read.
+  const drawn = useRef(made);
+  if (made) drawn.current = made;
+  const document = drawn.current;
   // A live run that was whole once only grows: its next step comes by itself, with no word of loading.
   const caughtUp = useRef(false);
   const loading = remaining > 0 || (!parsed?.document && entries > 0);

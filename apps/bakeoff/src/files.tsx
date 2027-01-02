@@ -360,11 +360,19 @@ function FileBody({ file }: { file: File }) {
   useEffect(() => {
     let live = true;
     setHtml(undefined);
+    let colored: string | undefined;
+    // Drawing it takes away what is selected, so it waits until nothing is.
+    const draw = () => {
+      if (live && colored !== undefined && getSelection()?.isCollapsed !== false) setHtml(colored);
+    };
+    document.addEventListener("selectionchange", draw);
     if (file.text !== undefined && file.text.length <= HIGHLIGHT_MAX) void highlight(file.text, file.path).then((h) => {
-      if (live && getSelection()?.isCollapsed !== false) setHtml(h);
+      colored = h;
+      draw();
     }, () => {});
     return () => {
       live = false;
+      document.removeEventListener("selectionchange", draw);
     };
   }, [file.text, file.path]);
   if (file.text === undefined) return <p className="px-4 py-3 text-meta text-muted-foreground">{file.skipped === "binary" ? "A binary file." : "Too large to show here."}</p>;
