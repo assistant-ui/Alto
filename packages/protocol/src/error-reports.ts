@@ -7,13 +7,14 @@
 //
 // The wire, to a host (POST <host>/alto-host/v1/error-reports, x-alto-app: <DID>) and to the cloud
 // (POST /api/cloud/error-reports, with "app" and the app's "version" the shell ran in the body):
-//   { reports: [{ code, message, route?, sidebar?, count }] }   at most MAX_REPORTS → 202 { kept }
+//   { reports: [{ code, message, route?, count }] }   at most MAX_REPORTS → 202 { kept }
+// Only the shell's own, to the cloud, also have `sidebar` (FiledReport).
 //
 // Signed out, the shell's own go to the alto Worker's guest path instead (GUEST_REPORTS): the error's name for its
 // message and no route (guestReport). It keeps only a code the shell files (SHELL_CODES, else "other"), a name of
 // ERROR_NAMES or a word of ERROR_WORDS (else "other"), a sidebar section if known, the shell's build and a count: anyone can send one.
 //
-// Pure: the cloud worker and altod read the wire with readErrorReports; the shell's sending is error-filing.ts.
+// Pure: the cloud reads the wire with errorReportLines, altod and sites with readErrorReports; the shell's sending is error-filing.ts.
 import { parseDid } from "../../app-bundle/src/swbn/identity.ts";
 import { reportVersion } from "./perf-reports.ts";
 

@@ -35,6 +35,8 @@ Versions below 0.0.1 (0.0.50 and down) were published as `@assistant-ui/appos`, 
   `dynamicParams`, which Next refuses there. In an export, a value from `.env` that is in `public/` is said to be there.
 - Experimental `liveWorker.oauth(client)`: a sign-in counts only with the client it was made with. When a file's owner takes
   their own client away and gives it again, files sign in anew. The host does this: no update is needed.
+- Experimental `alto.agents`: a session that this file didn't start is named by its agent and the day it began, such as
+  “Codex, Dec 15”. Alto does this: no update is needed.
 
 ## 0.0.21
 
