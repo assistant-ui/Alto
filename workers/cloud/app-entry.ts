@@ -270,6 +270,10 @@ export class AppEntry extends WorkerEntrypoint<Env> {
     // The platform's, as the x-alto-client-* headers are (forwardedHeaders): app code never sees them in its URL.
     url.search = withoutParams(url.search, CLIENT_PARAMS);
     if (target.kind === "server") {
+      // Nothing could close it when the CLI signs out: no Durable Object holds it, as one holds a file's.
+      if (claims.via === "cli" && request.headers.get("upgrade")?.toLowerCase() === "websocket") {
+        return fail("no-websocket", "An app's server takes no WebSocket from a command line. Read an event stream (text/event-stream) from it instead, or open the WebSocket in one of the app's files.", 400);
+      }
       const res = await this.#server(request, url, claims, hash, target.path, !direct && claims.via !== "cli", cap);
       return claims.via === "cli" && claims.sid ? this.#whileSignedIn(res, claims.sub, claims.sid, claims.iat!) : res;
     }
@@ -465,8 +469,8 @@ export class AppEntry extends WorkerEntrypoint<Env> {
   }
 
   /**
-   * An answer to a CLI, its event stream cut within a minute of the CLI's sign-out. A file's runner hears of the sign-out
-   * (DbatStore endLogin); nobody can tell an app's server, which no Durable Object holds, so its stream asks.
+   * An app's server's answer to a CLI, its event stream cut within a minute of the CLI's sign-out. A file's runner hears of
+   * the sign-out (DbatStore endLogin); nobody can tell an app's server, which no Durable Object holds, so its stream asks.
    */
   #whileSignedIn(res: Response, user: string, login: string, iat: number): Response {
     let look: ReturnType<typeof setInterval>;

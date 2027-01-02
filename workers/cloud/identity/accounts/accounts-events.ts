@@ -29,8 +29,10 @@ async function signed(secret: string, header: string | null, body: Uint8Array): 
 }
 
 /**
- * A person's device login is over: every token made from it, and every event stream and WebSocket it opened (endLogin). It
- * never comes back under its name, so a token that a renewal under way still gets is out too: hence the day ahead.
+ * A person's device login is over: every token made from it, every event stream and WebSocket it opened in a file
+ * (endLogin), and within a minute every event stream from an app's server, which takes no WebSocket from a CLI (AppEntry
+ * #whileSignedIn). It never comes back under its name, so a token that a renewal under way still gets is out too: hence the
+ * day ahead, after which the note of it goes.
  */
 export async function endDeviceLogin(exports: CloudExports, user: string, login: string): Promise<void> {
   const store = exports.DbatStore.getByName(user);

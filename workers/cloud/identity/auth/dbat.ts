@@ -129,7 +129,7 @@ export class DbatStore extends DurableObject<Env> {
     await this.#tellAgain(ms);
     await this.#tellFiles();
   }
-  /** Has each file end what a login that signed out has open there. The alarm goes once none is left. */
+  /** Has each file end what a login that signed out has open there. Once none is left, the alarm is for the notes. */
   async #tellFiles(): Promise<void> {
     const now = Math.floor(Date.now() / 1000);
     const left = () => this.#sql.exec(`SELECT o.sid, o.file, o.sockets FROM login_open o JOIN dbat_signed_out s ON s.sid = o.sid`).toArray();
@@ -141,11 +141,20 @@ export class DbatStore extends DurableObject<Env> {
       });
       if (ok) this.#sql.exec(`DELETE FROM login_open WHERE sid = ? AND file = ?`, sid, file);
     }));
-    // A login's note of its sign-out stays a day at least (signedOut): by then its tokens have run out, and its sockets with them.
     if (!left().length) {
       this.ctx.storage.kv.delete("login-again");
-      await this.ctx.storage.deleteAlarm();
+      await this.#forgetLogins();
     }
+  }
+  /**
+   * A device login's note of its sign-out goes after its day (endDeviceLogin): by then its tokens have run out, and its
+   * sockets with them. By the alarm, as the account may be deleted, and accounts' word of the sign-out come after that (wipe).
+   */
+  async #forgetLogins(): Promise<void> {
+    this.#sql.exec(`DELETE FROM dbat_signed_out WHERE sid GLOB 'dl_*' AND iat <= ?`, Math.floor(Date.now() / 1000));
+    const [next] = this.#sql.exec(`SELECT min(iat) AS iat FROM dbat_signed_out WHERE sid GLOB 'dl_*'`).toArray();
+    if (next?.iat == null) await this.ctx.storage.deleteAlarm();
+    else await this.ctx.storage.setAlarm(Number(next.iat) * 1000);
   }
   /** The sign-in a broker cookie (its secret's hash) or a refresh family was made from. */
   sidOf(kind: "broker" | "family", key: string): string | null {

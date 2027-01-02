@@ -970,9 +970,7 @@ export class ShellEntry extends WorkerEntrypoint<Env> {
       return json(await this.ctx.exports.Drive.getByName(user).home(sent.device, sent.since, sent.writes, sent.expect, sent.marks));
     }
     if (path === "/home/watch" && request.method === "GET") return this.ctx.exports.Drive.getByName(user).fetch(new Request("https://drive.internal/home", { headers: { upgrade: request.headers.get("upgrade") ?? "" } }));
-    // alto logout: this device login is out of Alto at once, with every token it holds (#person, AppEntry) and every event
-    // stream and WebSocket it opened in a file (endLogin); a stream from an app's server within a minute (AppEntry
-    // #whileSignedIn).
+    // alto logout: this device login is out of Alto at once, with what it has open (endDeviceLogin).
     if (path === "/cli/sign-out" && request.method === "POST") {
       if (!person!.deviceLogin) return fail("old-login", "This sign-in has no name of its own.", 400);
       await endDeviceLogin(this.ctx.exports, user, person!.deviceLogin);
