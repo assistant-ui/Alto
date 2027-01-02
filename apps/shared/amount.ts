@@ -5,7 +5,7 @@ import { normalizeMinus } from "./minus";
 
 /** The currency signs, and the letters some have instead, which a space may keep from the number. */
 const SYMBOL = "[$₩€£¥]";
-const LETTERS = String.raw`(?:R\$|CHF|kr\.?|zł|Kč)`;
+export const LETTERS = String.raw`(?:R\$|CHF|kr\.?|zł|Kč)`;
 export const SPACES = " \u00a0\u2009\u202f";
 /** A currency before a number, and behind it. */
 export const BEFORE = `(?:${SYMBOL}|${LETTERS}[${SPACES}]?)`;
