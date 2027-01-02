@@ -39,8 +39,8 @@ export const HERE: Connection = { reconnect: () => {}, degraded: false };
 
 /** What the selection's controls do, each one step of undo. */
 export type Actions = {
-  /** Sets fields on the picked items of `kinds` (all of them with none). */
-  set(fields: Record<string, unknown>, kinds?: Kind[]): void;
+  /** Sets fields on the picked items of `kinds` (all of them with none): the same on each, or what `fields` gives for it. */
+  set(fields: Record<string, unknown> | ((item: Item) => Record<string, unknown>), kinds?: Kind[]): void;
   order(to: "front" | "forward" | "backward" | "back"): void;
   align(edge: Edge): void;
   distribute(way: "across" | "down"): void;
@@ -192,7 +192,7 @@ export function Board({ state, getState, send, canEdit, connection, pictures, ke
   const loose = picked.filter((i) => !i.lock);
   const actions: Actions = {
     set(fields, kinds) {
-      change(settle({ change: loose.filter((i) => !kinds || kinds.includes(i.kind)).map((i) => ({ id: i.id, ...fields })) }, items, real));
+      change(settle({ change: loose.filter((i) => !kinds || kinds.includes(i.kind)).map((i) => ({ id: i.id, ...(typeof fields === "function" ? fields(i) : fields) })) }, items, real));
     },
     order: (to) => change({ change: restack(picked, items, to) }),
     align: (edge) => change(settle({ change: align(loose, byId, edge) }, items, real)),
