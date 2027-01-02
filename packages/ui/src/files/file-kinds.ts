@@ -12,6 +12,8 @@ const BY_EXTENSION: Record<Exclude<Kind, "other">, string> = {
 };
 const KINDS = new Map(Object.entries(BY_EXTENSION).flatMap(([kind, all]) => all.split(" ").map((ext) => [ext, kind as Kind] as const)));
 const NAMES = new Set(["dockerfile", "makefile", "gemfile", "rakefile", "license", "readme"]);
+/** .env and its usual others, which have no extension to tell by. Not any .env.*: .env.gpg isn't text. */
+const ENV = /^\.env(\.(local|example|sample|template|development|production|staging|test))*$/i;
 
 /** A name's extension, lowercase, without its dot; "" when it has none. */
 export const extensionOf = (name: string): string => /[^.]\.([^.]+)$/.exec(name)?.[1]!.toLowerCase() ?? "";
@@ -19,7 +21,7 @@ export const extensionOf = (name: string): string => /[^.]\.([^.]+)$/.exec(name)
 export function kindOf(name: string, type: string): Kind {
   const known = KINDS.get(extensionOf(name));
   if (known) return known;
-  if (NAMES.has(name.toLowerCase())) return "text";
+  if (NAMES.has(name.toLowerCase()) || ENV.test(name)) return "text";
   if (type === "application/pdf") return "pdf";
   if (type === "text/csv" || type === "text/tab-separated-values") return "table";
   const [family] = type.split("/");
