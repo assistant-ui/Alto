@@ -110,14 +110,50 @@ const ruleKey = (blueprint: string) => `blueprints:rule:${fileId}:${blueprint}`;
 const keepRule = (blueprint: string, rule?: Rule) => own.keep(ruleKey(blueprint), rule?.text.trim() && rule.text !== rule.was ? rule : undefined, rule ? undefined : "now");
 /** The constraint shown as it was kept: until it's typed in here, it may be another window's. */
 let offered: Rule | undefined;
-/** A constraint on its way isn't offered again, so it can't be added twice. Answers how to keep it after all, when it wasn't saved. */
-export function sendRule(blueprint: string, sent: Rule | undefined) {
-  const kept = () => own.kept<Rule>(ruleKey(blueprint));
-  if (kept()?.text === sent?.text) keepRule(blueprint);
-  return () => {
-    if (!kept()) keepRule(blueprint, sent);
-    // Its blueprint opened again meanwhile: it is back in its field there, unless another one is being written.
-    if (shown?.name === "blueprint" && shown.page.id === blueprint && !shown.rule?.text.trim() && kept()) setShown(withKept({ ...shown, rule: undefined }));
+/** A constraint sent and not known to be saved, or removed (`remove`): `failed` says why not, once that is known. */
+type Unsaved = { key: string; rule: Rule; remove?: true; failed?: string };
+const unsavedKey = (blueprint: string) => `blueprints:unsaved:${fileId}:${blueprint}`;
+/** Those whose save this page still waits for. */
+const onWay = new Set<string>();
+const changeUnsaved = (blueprint: string, to: (list: Unsaved[]) => Unsaved[]) =>
+  own.change<Unsaved[]>(unsavedKey(blueprint), (was) => { const list = to(was ?? []); return list.length ? list : undefined; }, "now");
+/** What it asked for is there: it was saved, whatever became of the answer. */
+const landed = ({ constraints }: BlueprintShown["page"], { rule, remove }: Unsaved) => {
+  const now = constraints.find((c) => c.id === rule.id);
+  return remove ? !now : rule.id === undefined ? constraints.some((c) => c.text === rule.text.trim()) : now?.text === rule.text.trim();
+};
+/** A blueprint's constraints that weren't saved, those it has by now left out. */
+export const unsaved = (page: BlueprintShown["page"]) => (isOwner() && !page.removed ? (own.kept<Unsaved[]>(unsavedKey(page.id)) ?? []).filter((u) => !onWay.has(u.key) && !landed(page, u)) : []);
+/** One of them dropped by you, or taken back into the field. */
+export function dropUnsaved(blueprint: string, key: string) {
+  changeUnsaved(blueprint, (list) => list.filter((u) => u.key !== key));
+  if (shown) setShown({ ...shown });
+}
+/**
+ * A constraint on its way isn't offered in the field again, so it can't be added twice: its words are kept beside it (unsaved) until
+ * it is known what became of them. Answers what says so: `done`, saved or cancelled; `back`, not saved and in its field still;
+ * `failed`, not saved and its field gone, so the blueprint says it.
+ */
+export function sendRule(blueprint: string, sent: Rule, remove?: boolean) {
+  const key = crypto.randomUUID();
+  onWay.add(key);
+  changeUnsaved(blueprint, (list) => [...list, { key, rule: sent, ...(remove && { remove }) }]);
+  if (own.kept<Rule>(ruleKey(blueprint))?.text === sent.text) keepRule(blueprint);
+  const done = () => {
+    onWay.delete(key);
+    changeUnsaved(blueprint, (list) => list.filter((u) => u.key !== key));
+  };
+  return {
+    done,
+    back() {
+      if (!own.kept(ruleKey(blueprint))) keepRule(blueprint, sent);
+      done();
+    },
+    failed(why: string) {
+      onWay.delete(key);
+      changeUnsaved(blueprint, (list) => list.map((u) => (u.key === key ? { ...u, failed: why } : u)));
+      if (shown?.name === "blueprint" && shown.page.id === blueprint) setShown({ ...shown });
+    },
   };
 }
 
@@ -146,7 +182,7 @@ export function initKept(id: string) {
     known: (_, now) => {
       if (shown?.name === "blueprint") {
         const key = shown.front ? askKey(shown.front.proposal.id) : ruleKey(shown.page.id);
-        if (!now.has(key) && own.kept(key) !== undefined) setShown(withKept({ ...shown, asking: undefined, rule: undefined }));
+        setShown(!now.has(key) && own.kept(key) !== undefined ? withKept({ ...shown, asking: undefined, rule: undefined }) : { ...shown });
       }
       if (shown?.name === "review") setShown({ ...shown });
     },
@@ -155,7 +191,10 @@ export function initKept(id: string) {
 
 /** `s` with the reply kept for its change in front, when it still takes one, or the constraint kept for the blueprint: what was typed before the tab slept. */
 export function withKept(s: Shown): Shown {
-  if (s.name !== "blueprint" || s.asking || s.rule) return s;
+  if (s.name !== "blueprint") return s;
+  const { page } = s;
+  if (own.kept<Unsaved[]>(unsavedKey(page.id))?.some((u) => landed(page, u))) changeUnsaved(page.id, (list) => list.filter((u) => onWay.has(u.key) || !landed(page, u)));
+  if (s.asking || s.rule) return s;
   if (!s.front) {
     offered = isOwner() && !s.page.removed ? own.kept<Rule>(ruleKey(s.page.id)) : undefined;
     return offered ? { ...s, rule: offered } : s;

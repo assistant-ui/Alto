@@ -8,39 +8,47 @@ import { inline } from "./markdown";
 import { isOwner, post } from "./page";
 import { blueprintShown, type BlueprintShown } from "./routes";
 import { TooLong } from "./too-long";
-import { currentShown, patch, refresh, saving, sendRule, setShown } from "./state";
+import { currentShown, dropUnsaved, patch, refresh, saving, sendRule, setShown, unsaved } from "./state";
 
 /** A constraint made, changed or removed by you, at once; then the blueprint read again. */
 async function saveRule(id: string, r: { id?: number; text?: string; remove?: boolean; was?: string }) {
   const cur = currentShown();
-  if (cur?.name !== "blueprint" || cur.page.id !== id || cur.front) return;
+  if (cur?.name !== "blueprint" || cur.page.id !== id || cur.front || !cur.rule) return;
   const sent = cur.rule;
   const here = saving(cur.page);
   /** A rule you began since, having cancelled this one: it stays. */
   const begun = (s: BlueprintShown) => (s.rule === sent ? undefined : s.rule);
   patch({ busy: true, failed: undefined });
-  const keepAgain = sendRule(id, sent);
+  const sending = sendRule(id, sent, r.remove);
   try {
     await post("/constraints", { blueprint: id, ...(r.id !== undefined && { id: r.id, was: r.was }), ...(r.remove ? { remove: true } : { text: r.text }) });
   } catch (e) {
-    const at = here();
-    if (!at || at.rule === sent) keepAgain();
-    if (!at) return;
     const failed = errorText(e);
+    if (!here()) return sending.failed(failed);
     // Changed meanwhile: read again, the words typed kept, now against the rule as it is (said in the failure), or as a new one once it is gone.
     try {
       const fresh = await blueprintShown(id);
       const s = here();
-      if (!s) return;
-      if (!sent || s.rule !== sent) return setShown({ ...fresh, rule: begun(s) });
+      if (!s) return sending.failed(failed);
+      if (s.rule !== sent) {
+        sending.done();
+        return setShown({ ...fresh, rule: begun(s) });
+      }
       const now = sent.id === undefined ? undefined : fresh.page.constraints.find((c) => c.id === sent.id);
       const gone = sent.id !== undefined && !now;
+      if (gone && r.remove) sending.done();
+      else sending.back();
       setShown({ ...fresh, rule: gone && r.remove ? undefined : { text: sent.text, id: now?.id, was: now?.text }, failed: gone ? "This constraint was removed. Add it to keep yours as a new one." : failed });
     } catch {
-      if (here()) patch({ busy: false, failed });
+      const s = here();
+      if (!s) return sending.failed(failed);
+      if (s.rule === sent) sending.back();
+      else sending.done();
+      patch({ busy: false, failed });
     }
     return;
   }
+  sending.done();
   // Saved: the form closes even when reading it back fails (a read after shows it), so it is never sent twice.
   try {
     const fresh = await blueprintShown(id);
@@ -133,6 +141,32 @@ export function Constraints({ s }: { s: BlueprintShown }) {
             <RuleForm s={s} />
           </li>
         )}
+        {unsaved(page).map(({ key, rule: lost, remove, failed }) => (
+          <li key={key} className="border-l-2 border-destructive/60 pl-3">
+            <span className="text-message">{inline(lost.text)}</span>
+            <ErrorLine className="text-sm">
+              This constraint wasn't {remove ? "removed" : "saved"}. {failed}
+            </ErrorLine>
+            <div className="-ml-2.5 flex">
+              {!rule && (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="text-muted-foreground"
+                  onClick={() => {
+                    patch({ rule: lost, failed: undefined });
+                    dropUnsaved(page.id, key);
+                  }}
+                >
+                  Try again
+                </Button>
+              )}
+              <Button variant="ghost" size="sm" className="text-muted-foreground" onClick={() => dropUnsaved(page.id, key)}>
+                Discard
+              </Button>
+            </div>
+          </li>
+        ))}
       </ul>
       {!rule && owner && (
         <Button variant="ghost" size="sm" className="mt-1 -ml-2.5 text-muted-foreground" onClick={() => patch({ rule: { text: "" }, failed: undefined })}>

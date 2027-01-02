@@ -15,7 +15,7 @@ import { Constraints } from "./constraints";
 import { render } from "./markdown";
 import { call, Colophon, decider, go, Header, isOwner, Link, post, Quiet, Screen, Time } from "./page";
 import { blueprintShown, editLine, pageOf, reasonLine, type Asking, type BlueprintShown, type Summary, type View } from "./routes";
-import { clearAsk, currentShown, thisVisit, patch, saving, setShown, show } from "./state";
+import { clearAsk, currentShown, thisVisit, patch, saving, setShown, show, unsaved } from "./state";
 import { TooLong } from "./too-long";
 
 /** What the change in front is, and where it stands, for the review bar's kicker. */
@@ -443,7 +443,7 @@ export function BlueprintScreen({ s }: { s: BlueprintShown }) {
       </Link>
     </Button>
   );
-  const ruled = data.constraints.length > 0 || !!s.rule;
+  const ruled = data.constraints.length > 0 || !!s.rule || unsaved(data).length > 0;
   return (
     <Screen header={<Header title={title} back="/" extra={historyLink} />} foot={<ReviewBar s={s} lines={lines} nextHunk={nextHunk} />}>
       {front ? (
