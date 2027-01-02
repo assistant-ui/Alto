@@ -46,6 +46,7 @@ import {
   $isRangeSelection,
   $isRootNode,
   $isTextNode,
+  $setCompositionKey,
   $setSelection,
   COMMAND_PRIORITY_HIGH,
   CONTROLLED_TEXT_INSERTION_COMMAND,
@@ -83,7 +84,7 @@ import {
 } from "lexical";
 import { withoutBom } from "../../shared/bom";
 import { apply, block, BLOCKS, boxGuesses, CODES, diff, emptyPage, filesFrom, lineBreaks, LISTS, lookOf, MAX, newBoxId, numbered, readEdit, same, sameLook, SOLIDS, startOf, tableApart, tableText, tagsAfter, withIds, type Block, type Edit, type Kind, type Look, type Page, type PageLook } from "../shared/doc";
-import { caretBox, placeAt } from "./words";
+import { caretBox, offsetOf, placeAt, wordsOf } from "./words";
 import { firstNumbers, fromText, isMarkdownPaste, MEDIA_LINE, toHtml, toPlain, toText, type Loose } from "./clip";
 import { BIT, colorOf, dateOf, fromMarkdown, inAlto, isTag, length, linkAt, linkOf, newLinkOf, pageOf, plain, slice, tidy, toMarkdown, type Color, type Mark, type Run } from "../shared/inline";
 
@@ -172,6 +173,12 @@ function markTodos(list: HTMLElement) {
 
 /** A paste of that. Firefox takes no data as it makes one. */
 const pasteOf = (clipboardData: DataTransfer) => Object.defineProperty(new ClipboardEvent("paste", { cancelable: true }), "clipboardData", { value: clipboardData });
+/** A paste of plain text. */
+const pasteOfText = (text: string) => {
+  const clipboardData = new DataTransfer();
+  clipboardData.setData("text/plain", text);
+  return pasteOf(clipboardData);
+};
 
 /** What a row's depth and its mark go by in markRows' HTML. No page knows the name, so nothing that is pasted has it. */
 const ROW = `data-row-${crypto.randomUUID()}`;
@@ -275,6 +282,13 @@ function readCodeLines(div: HTMLDivElement) {
   const text = lines.map((line) => (line.nodeName === "BR" ? "" : line.textContent)).join("\n").replace(/\n$/, "");
   return { priority: 2 as const, conversion: () => ({ node: $createCodeNode(), after: () => $inline([{ text, marks: 0 }]) }) };
 }
+
+/** The page's rows as they are drawn, in order, ones the browser put there too. */
+const rowsIn = (el: HTMLElement): HTMLElement[] =>
+  ([...el.children] as HTMLElement[]).flatMap((row) => {
+    const list = row.matches("ul, ol") ? row : row.querySelector<HTMLElement>(":scope > :is(ul, ol)");
+    return list ? rowsIn(list) : [row];
+  });
 
 /** Whether a copy, a cut or a drag is being written to the clipboard. */
 let copying = false;
@@ -925,6 +939,12 @@ export class Editor {
   #holds?: Sel;
   /** The line made under the blocks picked for what is being pasted (#under). */
   #line?: string;
+  /** When the word being composed was begun. */
+  #begun = 0;
+  /** Lines the browser puts in by itself, the place they are for, and since when they were composed. Until they are pasted there (#putLines), what becomes of the tree is left unread. */
+  #lines?: { text: string; at: Sel; since?: number };
+  /** When lines were found in the page's element (#found): an input event made before that is about them too. */
+  #taken = 0;
   readonly #off: () => void;
 
   constructor(root: HTMLElement, opts: EditorOptions) {
@@ -945,13 +965,15 @@ export class Editor {
     root.addEventListener("copy", (e) => this.#copy(e, false), { ...on, capture: true });
     root.addEventListener("cut", (e) => this.#copy(e, true), { ...on, capture: true });
     root.addEventListener("paste", (e) => (this.#gap && this.#editable && this.#fillGap(), this.#under(e)), { ...on, capture: true });
+    root.addEventListener("beforeinput", (e) => this.#typed(e), { ...on, capture: true });
+    root.addEventListener("input", (e) => this.#found(e as InputEvent), { ...on, capture: true });
     const copies = ["copy", "cut", "dragstart"];
     for (const type of copies) root.addEventListener(type, () => (copying = true), { ...on, capture: true });
     root.addEventListener("mousedown", (e) => this.#press(e), on);
     root.addEventListener("click", (e) => this.#click(e), on);
     root.addEventListener("dblclick", () => this.#twice(), on);
     // A composition can't be kept out, as other typing is.
-    root.addEventListener("compositionstart", () => this.picks.length && this.#letGo(), { ...on, capture: true });
+    root.addEventListener("compositionstart", () => ((this.#begun = Date.now()), this.picks.length && this.#letGo()), { ...on, capture: true });
     root.addEventListener("compositionend", () => setTimeout(() => this.#waiting && this.set(this.#waiting)), on);
     this.#off = mergeRegister(
       registerRichText(editor),
@@ -984,6 +1006,8 @@ export class Editor {
     editor.setRootElement(root);
     // After Lexical's own, which it has just put on the root.
     for (const type of copies) root.addEventListener(type, () => (copying = false), on);
+    // Firefox ends a composition with the input event after it.
+    for (const type of ["compositionend", "input"]) root.addEventListener(type, () => this.#putLines(), on);
     // The first row has its element only now: it is dressed here, or an empty page's line would never say what it is for.
     this.#dress();
     this.editable(true);
@@ -1188,7 +1212,7 @@ export class Editor {
    */
   #check() {
     this.#ready = undefined;
-    if ($hasUpdateTag(REMOTE) || $hasUpdateTag(UNDOING)) return;
+    if (this.#lines || $hasUpdateTag(REMOTE) || $hasUpdateTag(UNDOING)) return;
     const ready = this.#read();
     const line = this.#line;
     this.#line = undefined;
@@ -1238,6 +1262,7 @@ export class Editor {
 
   /** After every change Lexical made or was given: the rows read back, marked, and what this person changed handed on. */
   #updated(tags: Set<string>, changed: boolean) {
+    if (this.#lines) return;
     const prev = this.blocks;
     const words = tags.has(PARAGRAPH) || tags.has(UNDOING) ? this.#words : undefined;
     this.#words = undefined;
@@ -2371,9 +2396,7 @@ export class Editor {
       // Pictures that would have gone in are none of its words.
       const pictures = blocks.filter((b) => b.kind === "media").length;
       if (pictures) this.#opts.onProblem(leftOut(this.#lost + pictures));
-      const clipboardData = new DataTransfer();
-      clipboardData.setData("text/plain", words);
-      const e = pasteOf(clipboardData);
+      const e = pasteOfText(words);
       return this.#paste(e, true) || this.#editor.dispatchCommand(PASTE_COMMAND, e);
     }
     const code = CODES.includes(spot.blocks[spot.i]!.kind);
@@ -2459,6 +2482,109 @@ export class Editor {
       },
       { discrete: true },
     );
+  }
+
+  /**
+   * Several lines that come as if they were typed (a phone keyboard's clipboard, dictation, an extension) are pasted. The
+   * browser would put them in as rows of its own, which Lexical takes out again, and the words with them.
+   */
+  #typed(e: InputEvent) {
+    const text = e.data ?? "";
+    if (this.#lines && e.inputType.includes("Composition")) return void (this.#lines.text = text);
+    // Typed on, with no word that it ended: that goes after them, as the browser's place for it is gone.
+    const on = this.#putLines(true);
+    if (e.inputType === "insertCompositionText" && /[\r\n]./s.test(text)) {
+      // A word being composed can't be kept from the browser. Its lines go in when it ends.
+      const at = this.#composing(e.getTargetRanges()[0]);
+      if (at) this.#lines = { text, at, since: this.#begun };
+      return;
+    }
+    // One break or two by themselves are Lexical's: a line break, and a paragraph.
+    if (e.inputType !== "insertText" || (!on && (!/[\r\n]/.test(text) || /^\n\n?$/.test(text)))) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    // The selection may be newer than what the browser told of it.
+    const at = this.picks.length ? undefined : this.#now();
+    if (at) this.#editor.update(() => void this.#select(at), { discrete: true });
+    this.#root.dispatchEvent(pasteOfText(text));
+  }
+
+  /** The place of the word being composed, in the page's blocks. */
+  #composing(range?: StaticRange): Sel | undefined {
+    return this.#editor.getEditorState().read(
+      () => {
+        const s = $createRangeSelection();
+        if (range) s.applyDOMRange(range);
+        const [anchor, focus] = range ? [this.#pos(s.anchor), this.#pos(s.focus)] : [];
+        if (!anchor || !focus) return undefined;
+        // The mark Lexical composes an empty line's first word after is none of its words.
+        const mark = plain(runsOf(this.#block(anchor.id)!))[anchor.at - 1] === "\u200b";
+        return { anchor: { ...anchor, at: anchor.at - (mark ? 1 : 0) }, focus };
+      },
+      { editor: this.#editor },
+    );
+  }
+
+  /**
+   * An extension's document.execCommand asks nothing before, and its lines are all in by the first event of it. They are read
+   * there: what is between the words that stayed before them and the ones after the caret.
+   */
+  #found(e: InputEvent) {
+    if (e.timeStamp <= this.#taken) return e.stopImmediatePropagation();
+    const { focusNode: node, focusOffset } = getSelection()!;
+    if (e.inputType !== "insertText" || this.#editor.isComposing() || !node) return;
+    const own = (row?: Element | null) => row instanceof HTMLElement && this.el(row.dataset.id ?? "") === row;
+    const row = (node instanceof Element ? node : node.parentElement)?.closest(".blk");
+    const over = row?.previousElementSibling;
+    if (own(row) && (own(over) || !over?.matches(".blk"))) return;
+    const rows = rowsIn(this.#root);
+    const k = rows.findIndex((one) => one.contains(node));
+    if (k < 0) return;
+    const words = wordsOf(rows[k]!).text;
+    const at = offsetOf(rows[k]!, node, focusOffset);
+    // A break that ends a row only holds its last line.
+    const now = [...rows.slice(0, k).map((one) => wordsOf(one).text.replace(/\n$/, "")), words.slice(0, at)];
+    const tail = words.slice(at).replace(/\n$/, "");
+    const old = this.blocks.map((b) => (SOLIDS.includes(b.kind) ? "" : plain(runsOf(b))));
+    const j = old.length - rows.length + k;
+    if (!old[j]?.endsWith(tail)) return;
+    const to = old[j].length - tail.length;
+    let i = 0;
+    while (i < Math.min(j, k) && now[i] === old[i]) i++;
+    let from = 0;
+    while (from < (i === j ? to : old[i]!.length) && now[i]![from] === old[i]![from]) from++;
+    // Not inside a letter of two halves.
+    if (/[\uD800-\uDBFF]$/.test(old[i]!.slice(0, from))) from--;
+    this.#taken = performance.now();
+    this.#lines = { text: now.slice(i).join("\n").slice(from), at: { anchor: { id: this.blocks[i]!.id, at: from }, focus: { id: this.blocks[j]!.id, at: to } } };
+  }
+
+  /** Pastes the lines the browser put in by itself, in one change, on the rows as they were: Lexical has done what it does with them, and no word is being composed any more. Answers whether there were any. */
+  #putLines(over = !this.#editor.isComposing()): boolean {
+    if (!this.#lines || !over) return false;
+    let { text, at, since = Infinity } = this.#lines;
+    this.#lines = undefined;
+    // What somebody else wrote while the word was composed is there first.
+    const sel = this.#waiting && carrySel({ blocks: this.blocks, sel: at }, this.#waiting);
+    if (sel) {
+      this.set(this.#waiting!, true);
+      at = sel;
+    }
+    this.#editor.update(
+      () => {
+        $setCompositionKey(null);
+        this.#build(this.blocks);
+        this.#select(at);
+        if (text) this.#editor.dispatchCommand(PASTE_COMMAND, pasteOfText(text));
+        else $getSelection()?.insertText("");
+      },
+      { discrete: true },
+    );
+    // What was composed before the lines is one change with them.
+    const own = this.#undo.splice(this.#undo.findLastIndex((step) => step.made || step.at < since) + 1);
+    const lines = own.pop();
+    if (lines) this.#undo.push({ ...lines, before: own[0] ? had(own[0].before, changes(own.at(-1)!.after.blocks, lines.before.blocks, undefined)) : lines.before });
+    return true;
   }
 
   /** A place in the page from one in its elements, as the browser gives a press. */
