@@ -52,7 +52,7 @@ import { fromTable } from "alto-ui/from-table";
 import { iconOf, joined, linked as linkedAs, LinkMenu, nameFor, tagged, tagOf, useLinks, without, withTag, type LinkRow, type Named } from "./linking";
 import { useHistory } from "./panel";
 import { onSaid } from "./said";
-import { BROWSER, MODES as AGENT_MODES, placesOf, providersOf, Silent, starIcon, Watch, type NewPlace, type Stars } from "./watch";
+import { BROWSER, MODES as AGENT_MODES, placesOf, providersOf, Silent, starIcon, Watch, Who, type NewPlace, type Stars } from "./watch";
 import { Picker, settle, type Provider } from "./pick";
 import { dropOld, hereOld, idOf, listOld, mayDrop, moveOld, originalHere, readOld, sayWhose, type Compared, type Here, type OldChat } from "./old";
 import { inAccount, keepOriginal, originalFile, originalHas, originalOf, placeFor, type Found } from "./original";
@@ -1567,6 +1567,7 @@ function Asked({ message, original, onLink }: { message: Extract<Message, { from
   const apart = message.files?.filter((f) => !f.link || !words.some((w) => typeof w !== "string" && w.name === f.name));
   return (
     <li className="chat-asked">
+      <Who said="Message" />
       {!!apart?.length && <Files files={apart} onOpen={original && open} onLink={onLink} />}
       {message.text && <p>{words.map((w, i) => (typeof w === "string" ? w : <LinkTag key={i} {...w} onLink={onLink} />))}</p>}
     </li>
@@ -1709,6 +1710,7 @@ function Answered({ parts, whole, doing, model, live, onAgain, children }: { /**
   return (
     // Read out once it is whole, in an item of its own: until then only what it is doing is.
     <li className="chat-answer" aria-live={live ? "off" : undefined}>
+      <Who said="Answer" />
       {groups.map((group, i) => {
         const [first] = group;
         if (first!.type === "text") return <p key={i}>{first!.text}</p>;

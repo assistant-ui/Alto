@@ -108,7 +108,13 @@
   overflow-wrap: anywhere;
   user-select: text;
 }
+/* Not copied with the words it stands before. */
+.chat-who {
+  user-select: none;
+}
 .chat-asked {
+  /* Holds the hidden word of who said it (Who). */
+  position: relative;
   display: grid;
   justify-items: end;
   gap: 6px;
@@ -121,6 +127,7 @@
   box-shadow: var(--shadow-card);
 }
 .chat-answer {
+  position: relative;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 10px;
