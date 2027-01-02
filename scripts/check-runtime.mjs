@@ -90,6 +90,8 @@ const calls = `async (send, plain) => {
     }
     if (JSON.stringify(got) !== JSON.stringify(want)) failures.push("fetch() with " + what + " sent " + JSON.stringify(got) + ", not " + JSON.stringify(want));
   }
+  // Both may refuse it alike.
+  if (typeof (await said(send, cases["redirect error, nothing to lose"]())) === "string") failures.push("fetch() doesn't take redirect: error");
   return failures.slice(0, 5);
 }`;
 // An app's server: it lends the check its own fetch(), as its code would call it.

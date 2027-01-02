@@ -171,7 +171,7 @@ export async function fetchDidDocument(url: URL, fetcher: Fetch = fetch): Promis
   let res: Response;
   try {
     res = await fetcher(target.href, {
-      // No redirects at all. Workers' fetch has no redirect: "error", so take
+      // No redirects at all. A Worker takes redirect: "error" only from its compatibility date of 2026-12-22 on, so take
       // the 3xx as is ("manual") and refuse it below.
       redirect: "manual",
       signal: AbortSignal.timeout(TIMEOUT_MS),

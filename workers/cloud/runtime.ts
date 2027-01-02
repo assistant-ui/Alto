@@ -18,8 +18,11 @@ import { overlap } from "./runtime/overlap";
 import { GUEST, GUEST_COST } from "./files/guests/guest-id";
 
 export const COMPATIBILITY_DATE = "2026-12-01";
-/** The compatibility flags an app's backend and its server run with: alto.js and alto-context.js import node:async_hooks (AsyncLocalStorage). */
-export const COMPATIBILITY_FLAGS: readonly string[] = ["nodejs_als"];
+/**
+ * The compatibility flags an app's backend and its server run with: alto.js and alto-context.js import node:async_hooks
+ * (AsyncLocalStorage), and an app's fetch() takes redirect: "error", as in a browser (on by itself from 2026-12-22).
+ */
+export const COMPATIBILITY_FLAGS: readonly string[] = ["nodejs_als", "fetch_redirect_error"];
 
 export { RESERVED_METHODS };
 
