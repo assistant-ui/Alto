@@ -8,7 +8,7 @@ import { accountNow, loadAccount } from "../../account/session";
 import { isDevRun, type InstalledApp } from "../../apps/records/model";
 import { CLOUD, parseLiveWorkerId } from "../../../../../packages/protocol/src/live-workers";
 import { liveWorkerHosts } from "../../runtime/live-workers/hosts";
-import { GUEST_REPORTS, SHELL_APP, errorFiler, guestReport, urlAppReportId, type ErrorDest, type CountCode, type ErrorReport, type ShellCode } from "../../../../../packages/protocol/src/error-reports";
+import { GUEST_REPORTS, SHELL_APP, errorFiler, guestReport, urlAppReportId, type ErrorDest, type CountCode, type ErrorReport, type ShellCode, type SidebarPart } from "../../../../../packages/protocol/src/error-reports";
 import { perfFiler, type PerfDest, type PerfReport } from "../../../../../packages/protocol/src/perf-reports";
 import { GUEST_TIMINGS, type Timing, type Timings } from "./timings";
 import { altoDesktop } from "../desktop/alto-desktop";
@@ -159,10 +159,10 @@ export function fileRemoveFailed(e: unknown, seconds: number): void {
 }
 
 /** One of the shell's own errors, filed as app "alto-shell" with the shell's route. */
-export function fileShellError(code: ShellCode, message: string): void {
+export function fileShellError(code: ShellCode, message: string, sidebar?: SidebarPart): void {
   // The address may name a person's file, and a file that is gone has nothing to do with it.
   const route = code === "chunk-gone" ? undefined : location.pathname;
-  fileErrorReport({ host: CLOUD, app: SHELL_APP, version: shellBuild().slice(0, 12) }, { code, message, route });
+  fileErrorReport({ host: CLOUD, app: SHELL_APP, version: shellBuild().slice(0, 12) }, { code, message, route, sidebar });
 }
 
 /** Files that this page had to load itself again before it started: the failed tries, and the wait since the first. */

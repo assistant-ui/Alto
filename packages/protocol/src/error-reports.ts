@@ -7,11 +7,11 @@
 //
 // The wire, to a host (POST <host>/alto-host/v1/error-reports, x-alto-app: <DID>) and to the cloud
 // (POST /api/cloud/error-reports, with "app" and the app's "version" the shell ran in the body):
-//   { reports: [{ code, message, route?, count }] }   at most MAX_REPORTS → 202 { kept }
+//   { reports: [{ code, message, route?, sidebar?, count }] }   at most MAX_REPORTS → 202 { kept }
 //
 // Signed out, the shell's own go to the alto Worker's guest path instead (GUEST_REPORTS): the error's name for its
 // message and no route (guestReport). It keeps only a code the shell files (SHELL_CODES, else "other"), a name of
-// ERROR_NAMES or a word of ERROR_WORDS (else "other"), the shell's build and a count: anyone can send one.
+// ERROR_NAMES or a word of ERROR_WORDS (else "other"), a sidebar section if known, the shell's build and a count: anyone can send one.
 //
 // Pure: the cloud worker and altod read the wire with readErrorReports; the shell's sending is error-filing.ts.
 import { parseDid } from "../../app-bundle/src/swbn/identity.ts";
@@ -23,6 +23,8 @@ export interface ErrorReport {
   message: string;
   /** The page's path, with no query or fragment. */
   route?: string;
+  /** Only for the shell's part/sidebar. */
+  sidebar?: SidebarPart;
   count: number;
 }
 
@@ -123,7 +125,7 @@ export function withoutAddresses(message: string): string {
  * A page's report as the shell files it: a plain object with a string `code` (lower-cased, anything outside
  * [a-z0-9/_-] made "-"), its `message`'s first line and `route`'s path, clipped. Other fields stay in the page's log.
  */
-function cleanReport(raw: unknown): Omit<ErrorReport, "count"> | undefined {
+function cleanReport(raw: unknown, app: string): Omit<ErrorReport, "count"> | undefined {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
   const r = raw as Record<string, unknown>;
   if (typeof r.code !== "string") return undefined;
@@ -131,7 +133,7 @@ function cleanReport(raw: unknown): Omit<ErrorReport, "count"> | undefined {
   if (!code) return undefined;
   const message = typeof r.message === "string" ? withoutAddresses(r.message.split("\n", 1)[0].slice(0, 2000)).slice(0, MAX_MESSAGE) : "";
   const route = routeOf(r.route);
-  return { code, message, ...(route && { route }) };
+  return { code, message, ...(route && { route }), ...sidebarIn(app, code, r.sidebar) };
 }
 
 /** An error's message as a report carries it: "Name: message", its first line, clipped. A page shows errorText (components/error-boundary.tsx). */
@@ -154,8 +156,18 @@ const ERROR_WORDS: Record<string, RegExp> = { "resize-loop": /^ResizeObserver lo
 const nameIn = (message: string): string =>
   ERROR_NAMES.find((n) => message === n || message.startsWith(`${n}:`)) ?? Object.keys(ERROR_WORDS).find((w) => message === w || ERROR_WORDS[w]!.test(message)) ?? "other";
 
-/** A report as a signed-out shell sends it: its code, count and the error's name, never its words or the page's path. */
-export const guestReport = ({ code, message, count }: ErrorReport): ErrorReport => ({ code, message: nameIn(message), count });
+const SIDEBAR_PARTS = ["header", "search", "pages", "pictures", "account", "sections", "pinned", "files", "connections", "apps", "recents"] as const;
+export type SidebarPart = (typeof SIDEBAR_PARTS)[number];
+
+/** The section a report of the shell's sidebar names, as a field: nothing for any other report, nor for a word this list hasn't (a newer shell's). */
+function sidebarIn(app: unknown, code: string, part: unknown): { sidebar?: SidebarPart } {
+  const sidebar = app === SHELL_APP && code === "part/sidebar" ? SIDEBAR_PARTS.find((word) => word === part) : undefined;
+  return sidebar ? { sidebar } : {};
+}
+
+/** A report as a signed-out shell sends it: its code, count, the error's name and the sidebar's section, never its words or the page's path. */
+export const guestReport = ({ code, message, sidebar, count }: ErrorReport): ErrorReport =>
+  ({ code, message: nameIn(message), ...(sidebar && { sidebar }), count });
 
 /**
  * A request's `{ reports }`, checked: undefined unless it is an array of at most MAX_REPORTS; of those, only the
@@ -163,7 +175,7 @@ export const guestReport = ({ code, message, count }: ErrorReport): ErrorReport 
  * count ≥ 1).
  */
 export function readErrorReports(body: unknown): ErrorReport[] | undefined {
-  const list = (body as { reports?: unknown } | null)?.reports;
+  const { app, reports: list } = (body ?? {}) as { app?: unknown; reports?: unknown };
   if (!Array.isArray(list) || list.length > MAX_REPORTS) return undefined;
   return list.flatMap((r: Record<string, unknown> | null): ErrorReport[] => {
     if (!r || typeof r !== "object") return [];
@@ -172,7 +184,7 @@ export function readErrorReports(body: unknown): ErrorReport[] | undefined {
     if (typeof message !== "string" || message.length > MAX_MESSAGE) return [];
     if (route !== undefined && (typeof route !== "string" || route.length > MAX_ROUTE || routeOf(route) !== route)) return [];
     if (typeof count !== "number" || !Number.isSafeInteger(count) || count < 1) return [];
-    return [{ code, message: withoutAddresses(message), ...(route !== undefined && { route }), count }];
+    return [{ code, message: withoutAddresses(message), ...(route !== undefined && { route }), ...sidebarIn(app, code, r.sidebar), count }];
   });
 }
 
@@ -196,7 +208,7 @@ export function reportBody(raw: Uint8Array, guest = false): { app: unknown; body
  * A POST of error reports (`raw`: its body, undefined past MAX_REPORTS_BYTES), checked: one client-error line's fields
  * per report, or why it's refused. The cloud's /api/cloud/error-reports (signed in) and the alto Worker's guest path
  * (signed out: `guest`, which takes the shell's own reports only, SHELL_APP, keeps only a code of SHELL_CODES and an
- * error's name of ERROR_NAMES or its word of ERROR_WORDS (each else "other"), the shell's build and a count, and marks it guest) both log these.
+ * error's name of ERROR_NAMES or its word of ERROR_WORDS (each else "other"), a sidebar section if known, the shell's build and a count, and marks it guest) both log these.
  */
 export function errorReportLines(raw: Uint8Array | undefined, guest = false): { lines: Record<string, unknown>[] } | Refused {
   if (!raw) return refuse("too-big", `Error reports are capped at ${MAX_REPORTS_BYTES / 1024} KB a request.`, 413);
@@ -206,13 +218,13 @@ export function errorReportLines(raw: Uint8Array | undefined, guest = false): { 
   const reports = readErrorReports(body);
   if (!reports) return refuse("bad-request", `Send { app, reports }, at most ${MAX_REPORTS} reports.`);
   const version = reportVersion(rawVersion);
-  // A guest's are anyone's to send: a code, an error's name and a count only, no text and no path, so nothing of theirs
+  // A guest's are anyone's to send: fixed words and a count only, no text and no path, so nothing of theirs
   // is read as words. A tab from before guestReport sends the whole message: only the name is taken from it.
   if (guest) {
     const build = typeof rawVersion === "string" && SHELL_BUILD.test(rawVersion) ? rawVersion : undefined;
-    return { lines: reports.map((r) => ({ app, ...(build && { version: build }), guest: true, code: isShellCode(r.code) ? r.code : "other", name: nameIn(r.message), count: r.count })) };
+    return { lines: reports.map((r) => ({ app, ...(build && { version: build }), guest: true, code: isShellCode(r.code) ? r.code : "other", name: nameIn(r.message), ...(r.sidebar && { sidebar: r.sidebar }), count: r.count })) };
   }
-  return { lines: reports.map((r) => ({ app, ...(version && { version }), code: r.code, message: r.message, route: r.route, count: r.count })) };
+  return { lines: reports.map((r) => ({ app, ...(version && { version }), code: r.code, message: r.message, route: r.route, ...(r.sidebar && { sidebar: r.sidebar }), count: r.count })) };
 }
 
 /** A new report's wait before it goes, with any others that came meanwhile. */
@@ -224,7 +236,7 @@ const MAX_KEPT = 500;
 
 // What is noise and never reported, the page decides as it watches (workers/sandbox/src/page-reports.ts watchPageReports): what comes here is filed.
 /**
- * Files reports, each app's code and message once: the first within FIRST_MS, batched by where it goes; repeats
+ * Files reports, each app's code, message and sidebar section once: the first within FIRST_MS, batched by where it goes; repeats
  * only bump a count, sent at most once every REPEAT_MS. `send` failing drops the batch. `flushNow` sends everything
  * held, repeats too, at once: for a page that hides and may never come back, whose timers won't run again. What it
  * sent is held no more, so a later flush never sends it twice. `batches(host)` is how many requests flushNow would
@@ -294,9 +306,9 @@ export function errorFiler(send: (dest: ErrorDest, reports: ErrorReport[]) => Pr
     if (next < Infinity) schedule(next);
   };
   const file = (dest: ErrorDest, raw: unknown) => {
-    const report = cleanReport(raw);
+    const report = cleanReport(raw, dest.app);
     if (!report) return;
-    const key = JSON.stringify([dest.host, dest.app, dest.version, report.code, report.message]);
+    const key = JSON.stringify([dest.host, dest.app, dest.version, report.code, report.message, report.sidebar]);
     const now = Date.now();
     const e = seen.get(key);
     if (e) {

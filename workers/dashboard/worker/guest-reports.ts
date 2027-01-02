@@ -7,7 +7,7 @@ import type { Env } from "./env";
 /**
  * POST /api/guest-error-reports: errors in a signed-out visitor's shell and its apps' pages,
  * which the cloud's error-reports takes only signed in: the shell's own only, read as there (errorReportLines), each one
- * client-error line (shell-count for one of the shell's counts) in this Worker's log with a code the shell files, the error's name, its build and a count, marked guest (nomOS takes
+ * client-error line (shell-count for one of the shell's counts) in this Worker's log with a code the shell files, the error's name, a sidebar section if known, its build and a count, marked guest (nomOS takes
  * a guest's report as unverified: one case per kind, never a flush). No sign-in, so counted
  * per address (GUEST_REPORT_LIMIT). Who sent it isn't logged.
  */

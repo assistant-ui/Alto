@@ -3,7 +3,10 @@ import { createContext, lazy, memo, useEffect, useLayoutEffect, useMemo, useRef,
 import { AppName, FileName, Name, extOf, oursOf } from "../../components/file-name";
 import { canMove, canRename, changeFile, newFileIn } from "../../files/change-file";
 import { deleteAsk, deleteGuards } from "../../files/trash/delete-question";
-import { LazyPart } from "../../components/error-boundary";
+import { ErrorBoundary, LazyPart } from "../../components/error-boundary";
+import { reportMessage, type SidebarPart } from "../../../../../packages/protocol/src/error-reports";
+import { fileShellError } from "../../platform/telemetry/error-filing";
+import { isStaleChunk } from "../../platform/browser/chunk-retry";
 import { daysAgo } from "alto-ui/ago";
 import { folderPicture } from "alto-ui/folder";
 import { initials } from "alto-ui/first-letter";
@@ -173,6 +176,23 @@ const quietChevrons = "can-hover:[&_.sidebar-section:not(:hover)>.sidebar-label>
 // The kit's sidebar (alto-ui/kit/sidebar.css) in the shell: its type, its hairline, and the shell's own icons and faces at the kit's sizes. A section's button that has its blue dot (a filter is set) shows without the pointer, so the dot is seen.
 const navLook = `${quietChevrons} nav-sidebar flex-1 min-h-0 text-ui leading-ui [--icon:16px] [&_.sidebar-end:has([data-badge=on])]:opacity-100! [&_:is(.sidebar-end,.sidebar-chevron)_button:focus-visible]:outline-none! [&_:is(.sidebar-end,.sidebar-chevron)_button:focus-visible]:bg-hover [&_.sidebar-foot]:[--line:var(--border)] [&_.icon-tile]:rounded-xs [&_.sidebar-account>.avatar]:w-5 [&_.sidebar-account>.avatar]:h-5 [&_.sidebar-account>.avatar]:border-none [&_.sidebar-account>.avatar]:bg-foreground [&_.sidebar-account>.avatar]:text-background [&_.sidebar-account>.avatar]:text-[length:9px]`;
 
+// Build the rows inside their boundary too. A failed section comes back when the sidebar reopens.
+function SidebarContent({ draw }: { draw: () => ReactNode }) {
+  return draw();
+}
+
+const sidebarPart = (part: SidebarPart, draw: () => ReactNode) => (
+  <ErrorBoundary
+    fallback={(error) => {
+      if (isStaleChunk(error)) throw error; // The panel offers to reload.
+      return null;
+    }}
+    onError={(error) => fileShellError("part/sidebar", reportMessage(error), part)}
+  >
+    <SidebarContent draw={draw} />
+  </ErrorBoundary>
+);
+
 /** Whether the sidebar is there, open or floating, or on a phone the menu that is it, for a page that has the person in its corner: its foot has them then. */
 export const NavOpen = createContext(false);
 
@@ -193,12 +213,12 @@ export function NavPanel({ nav, search, onHome, onNew, onPage }: { nav: ReturnTy
           <UnderPanel label="Sidebar" open={open || peek} floating={peek} flat={!peek && !floats} clear={glass} onOpen={setOpen} width={width} limits={limits} onWidth={setWidth}>
             <div className={`flex-none h-[var(--bar-h)] pt-[var(--safe-top)] flex items-center pl-[max(12px,env(titlebar-area-x,0px))] pr-2 ${titleBar ? windowDrag : ""}`}>
               <div className={flatBar}>
-                <NavToggle nav={nav} />
+                {sidebarPart("header", () => <NavToggle nav={nav} />)}
               </div>
               <a className="flex-none ml-1 h-7 px-2 flex items-center rounded-full text-ink text-body leading-none font-book no-underline outline-none [transition:background-color_80ms_ease-out] [&:is(:hover,:focus-visible)]:bg-kit-hover" aria-label={`${PRODUCT_NAME}: Home`} href="/" onClick={(e) => plain(e) && onPage("/")} translate="no">
                 {PRODUCT_NAME}
               </a>
-              <div className={`${flatBar} ml-auto`}>{search}</div>
+              <div className={`${flatBar} ml-auto`}>{sidebarPart("search", () => search)}</div>
             </div>
             <div className={`${navLook} pt-2`}>
               <Places onHome={onHome} onNew={onNew} onPage={onPage} />
@@ -206,7 +226,7 @@ export function NavPanel({ nav, search, onHome, onNew, onPage }: { nav: ReturnTy
           </UnderPanel>
         </div>
       )}
-      {!phone && <PagePictures />}
+      {!phone && sidebarPart("pictures", () => <PagePictures />)}
       {sheet && <NavMenu onHome={onHome} onClose={() => setSheet(false)} onNew={onNew} onPage={onPage} />}
     </>
   );
@@ -264,23 +284,23 @@ function NavMenu({ onHome, onClose, onNew, onPage }: { onHome: boolean; onClose:
         <a className={menuLink} aria-current={onHome ? "page" : undefined} {...to("/", () => onPage("/"))}>
           Home
         </a>
-        {pages.first.map((p) => (
+        {sidebarPart("pages", () => pages.first.map((p) => (
           <a key={p.href} className={menuLink} aria-current={p.selected ? "page" : undefined} {...to(p.href, () => onPage(p.href))}>
             <FileName name={p.name} ours={!p.picked} />
           </a>
-        ))}
+        )))}
         {/* What a fold has is the kit's sidebar rows, at the size Base's menu has what is under a row: 40px, 16px words, 10px corners; a row that is a button is plain here as in the sidebar, whose own rule for that this isn't in. A pick of one puts the menu away; a button that opens a menu, or folds rows, isn't one, nor is Show more, which keeps its press to itself. */}
         <div
           className={`${navLook} text-[length:16px]! leading-[22px]! [&_.sidebar-item>:is(a,button)]:h-10! [&_.sidebar-item>:is(a,button)]:rounded-[10px]! [--sidebar-pad:16px] [&_.sidebar-item>button]:border-0 [&_.sidebar-item>button]:bg-transparent [&_.sidebar-item>button]:[font:inherit] [&_.sidebar-item>.sidebar-end]:top-1.5! [&_.sidebar-end]:opacity-100!`}
           onClick={(e) => (e.target as Element).closest(".sidebar-item > :is(a, button):not([aria-expanded])") && onClose()}
         >
-          <Sections Section={MenuFold} />
+          {sidebarPart("sections", () => <Sections Section={MenuFold} />)}
         </div>
-        {pages.last.map((p) => (
+        {sidebarPart("pages", () => pages.last.map((p) => (
           <a key={p.href} className={menuLink} aria-current={p.selected ? "page" : undefined} {...to(p.href)}>
             {p.name}
           </a>
-        ))}
+        )))}
       </nav>
       <div className="flex-none flex flex-col gap-2 pt-4 pr-[max(16px,var(--safe-right))] pb-[calc(16px_+_var(--safe-bottom))] pl-[max(16px,var(--safe-left))]">
         <Button className={wide} onClick={() => (onClose(), onNew())}>
@@ -340,7 +360,7 @@ function Places({ onHome, onNew, onPage }: { onHome: boolean; onNew: () => void;
   return (
     <Sidebar
       label={PRODUCT_NAME}
-      nav={
+      nav={sidebarPart("pages", () => (
         <>
           <SidebarItem media={<Icon name="home-01" />} selected={onHome} preview={pageOf("/", <Icon name="home-01" />)} {...to("/", () => onPage("/"))}>
             Home
@@ -354,8 +374,8 @@ function Places({ onHome, onNew, onPage }: { onHome: boolean; onNew: () => void;
             </SidebarItem>
           ))}
         </>
-      }
-      last={
+      ))}
+      last={sidebarPart("pages", () => (
         <>
           {pages.last.map((p) => (
             <SidebarItem key={p.href} media={p.media} selected={p.selected} preview={rowPicture(p)} {...to(p.href)}>
@@ -363,17 +383,17 @@ function Places({ onHome, onNew, onPage }: { onHome: boolean; onNew: () => void;
             </SidebarItem>
           ))}
         </>
-      }
+      ))}
       foot={
         // The person (a guest's Sign in without the arrows a name has, as the page's corner has it), and beside them what is left of their usage, and on a Mac Alto for Mac, except in it.
         <div className="flex items-center gap-1 [&>.sidebar-account]:flex-1 [&>.sidebar-account]:min-w-0 [&>.sidebar-account:has(.guest-figure)>svg]:hidden">
-          <Person onHome={onHome} />
-          <Usage />
-          <GetMac />
+          {sidebarPart("account", () => <Person onHome={onHome} />)}
+          {sidebarPart("account", () => <Usage />)}
+          {sidebarPart("account", () => <GetMac />)}
         </div>
       }
     >
-      <Sections />
+      {sidebarPart("sections", () => <Sections />)}
     </Sidebar>
   );
 }
@@ -507,7 +527,16 @@ const FILE_SORTS: { value: FilesView["sort"]; label: string }[] = [
   { value: "name", label: "Name" },
   { value: "changed", label: "Last changed" },
 ];
-const recentsView = deviceChoices<RecentsView>("alto:recents", { hide: [], since: "any", group: "none", sort: "recent" });
+const recentsView = deviceStore<RecentsView>("alto:recents", (kept) => {
+  const view = (kept && typeof kept === "object" && !Array.isArray(kept) ? kept : {}) as Partial<RecentsView>;
+  return {
+    group: "none",
+    sort: "recent",
+    ...view,
+    hide: Array.isArray(view.hide) ? view.hide : [],
+    since: SINCE.find((s) => s.value === view.since)?.value ?? "any",
+  };
+});
 const setView = (next: Partial<RecentsView>) => recentsView.change((was) => ({ ...was, ...next }));
 const appsShown = deviceChoices<AppsView>("alto:sidebar-apps", { which: "all", sort: "home", all: false });
 const setAppsView = (next: Partial<AppsView>) => appsShown.change((was) => ({ ...was, ...next }));
@@ -939,7 +968,7 @@ function SectionRows({ Section = SidebarSection }: { Section?: (props: { label: 
       )}
       {acts.info}
       {naming.dialog}
-      {!off.includes("pinned") && pinned.length > 0 && (
+      {!off.includes("pinned") && pinned.length > 0 && sidebarPart("pinned", () => (
         <Section label="Pinned" keepAs="pinned">
           {pinned.map((p) => {
             if ("app" in p) return appRow(p.app);
@@ -968,8 +997,8 @@ function SectionRows({ Section = SidebarSection }: { Section?: (props: { label: 
             return fileRow(p.file);
           })}
         </Section>
-      )}
-      {filesShow && (
+      ))}
+      {filesShow && sidebarPart("files", () => (
         <Section
           label="Files"
           keepAs="files"
@@ -997,8 +1026,8 @@ function SectionRows({ Section = SidebarSection }: { Section?: (props: { label: 
             onShow={(d) => void openBrowse(browseAt(d.host, d.id)).then(goFromHere(), failed)}
           />
         </Section>
-      )}
-      {hostsShow && (
+      ))}
+      {hostsShow && sidebarPart("connections", () => (
         <Section label="Connections" keepAs="connections" end={menuButton("connections", someHidden)}>
           {hosts.map(({ host, files: its }) => {
             const left = its.filter((f) => !typeHidden(f));
@@ -1029,8 +1058,8 @@ function SectionRows({ Section = SidebarSection }: { Section?: (props: { label: 
             );
           })}
         </Section>
-      )}
-      {appsShow && (
+      ))}
+      {appsShow && sidebarPart("apps", () => (
         <Section
           label="Apps"
           keepAs="apps"
@@ -1049,8 +1078,8 @@ function SectionRows({ Section = SidebarSection }: { Section?: (props: { label: 
             </SidebarItem>
           )}
         </Section>
-      )}
-      {recentsShow && (
+      ))}
+      {recentsShow && sidebarPart("recents", () => (
         <Section label="Recents" keepAs="recents" end={menuButton("recents", filtered)}>
           {ready && shown.length === 0 && states?.get(CLOUD) !== "loading" && <p className={hint}>{filtered ? "Nothing matches." : unlisted(tree) ?? "What you open shows up here."}</p>}
           {groups?.map((g) => (
@@ -1064,7 +1093,7 @@ function SectionRows({ Section = SidebarSection }: { Section?: (props: { label: 
             </SidebarItem>
           )}
         </Section>
-      )}
+      ))}
       {(menu?.of === "files" || menu?.of === "connections") && (
         <Menu label="Filter and sort files" anchor={menu.at} width={200} sideOffset={7} onClose={() => setMenu(null)}>
           {organize}
