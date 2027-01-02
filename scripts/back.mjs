@@ -17,8 +17,14 @@ const stop = (why) => {
 };
 if (!token || args.some((a) => a !== "--go" && a !== "--with-older-secrets")) stop("run it as its first lines say");
 
-const runner = await fetch("http://127.0.0.1:47870/", { signal: AbortSignal.timeout(3_000) }).then((r) => r.json(), () => undefined);
-if (runner?.running) stop(`${runner.running.sha.slice(0, 8)} is being deployed and would go live over it: wait for its end`);
+async function checkRunner(when) {
+  const runner = await fetch("http://127.0.0.1:47870/", { signal: AbortSignal.timeout(3_000) }).then((r) => r.json()).catch(() => undefined);
+  if (!runner?.running && !runner?.queued) return;
+  const state = runner.running ? `A deploy of ${runner.running.sha.slice(0, 8)} is running` : "A deploy is queued";
+  if (when === "before") stop(`${state}. Wait for it to finish`);
+  console.warn(`back: ${state}. It will put main live again.`);
+}
+await checkRunner("before");
 
 /** The dashboards Worker `config` had live, by commit, the live one first: { id, sha, time } each. */
 async function history(config) {
@@ -96,9 +102,10 @@ async function secretChanges({ live, to, history: { listed, detail } }) {
   return changes;
 }
 
-async function put(config, expected, id, message) {
+async function put(config, expected, id, message, firstWrite = false) {
   const options = { token, settings: false, message };
   await confirmLive(config, expected);
+  if (firstWrite) await checkRunner("before");
   try {
     await promote(config, id, options);
   } catch (e) {
@@ -111,6 +118,7 @@ async function put(config, expected, id, message) {
     }
     console.log(`${config.name}: ${reason}`);
     await confirmLive(config, expected);
+    if (firstWrite) await checkRunner("before");
     const timer = setTimeout(() => console.log(`${config.name}: rollback waits for a yes in the vault.`), 2_000);
     try {
       await promote(config, id, { ...options, olderSecrets: true });
@@ -149,7 +157,7 @@ else {
   for (const worker of todo) {
     const { config, to } = worker;
     try {
-      await put(config, worker.live.id, to.id, `back from ${newest.sha.slice(0, 8)}, by hand`);
+      await put(config, worker.live.id, to.id, `back from ${newest.sha.slice(0, 8)}, by hand`, !first);
       first = worker;
     } catch (e) {
       console.error(`back: ${config.name}: ${e.message}`);
@@ -163,8 +171,10 @@ else {
           console.error(`Could not restore ${first.config.name}: ${error.message}. Check both live versions.`);
         }
       }
+      await checkRunner("after");
       process.exit(1);
     }
   }
   console.log(`${target.sha.slice(0, 8)} is live; within a minute everywhere. The next push deploys main again: take the bad commit back there first.`);
+  await checkRunner("after");
 }
