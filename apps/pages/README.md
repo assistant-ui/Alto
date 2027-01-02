@@ -202,6 +202,9 @@ block's words are inline Markdown (`shared/doc.ts` says how).
   `[About]( https://example.org "About us")` and `![A cat]( https://example.org/cat.png)`.
   Put either address in angle brackets to keep a parenthesis without its pair,
   as in `[About](<https://example.org/a)b> "About us")`.
+  A backslash escapes ASCII punctuation in either address. For example,
+  `![A cat](https://example.org/cat\)\_small.png)` links to
+  `https://example.org/cat%29_small.png`. A backslash before a letter stays.
 - **"@"** opens a menu of who the page is shared with, a few days, and what
   the person can link to: their pages, and their files in other apps, their apps
   and their conversations in Chat, by name (`alto.files.links()`, which Alto asks

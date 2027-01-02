@@ -141,35 +141,41 @@ function codeEnd(text: string, start: number): number {
   return -1;
 }
 
+/** A backslash before ASCII punctuation in an address in Markdown from outside. */
+const ADDRESS_ESCAPE = /\\([!-/:-@[-`{-~])/g;
 /** Between angle brackets a parenthesis belongs to the address, even without its pair. */
-const BRACKETED = /<([^<>\s]+)>/y;
+const BRACKETED = /<[^<>\s]+>/y;
 /** After an address in Markdown from outside, skip spaces and an optional title. */
 const TITLE = /\s+(?:(?:"(?:[^"\\]|\\[^])*"|'(?:[^'\\]|\\[^])*'|\((?:[^()\\]|\\[^])*\))\s*)?\)/y;
 /** Where the address of a link or a picture that starts at `start` leads and ends, where a page can hold it. */
-function addressAt(md: string, start: number, outside?: Outside): { href: string; end: number } | undefined {
+function addressAt(md: string, start: number, outside?: string): { href: string; end: number } | undefined {
   while (outside && (md[start] === " " || md[start] === "\t")) start++;
   let end: number;
   let bracketed: string | undefined;
   if (outside && md[start] === "<") {
     BRACKETED.lastIndex = start;
-    bracketed = BRACKETED.exec(md)?.[1];
-    if (!bracketed) return undefined;
+    if (!BRACKETED.test(outside)) return undefined;
     end = BRACKETED.lastIndex;
-  } else end = linkEnd(md, start, !!outside);
+    bracketed = md.slice(start + 1, end - 1);
+  } else end = linkEnd(outside ?? md, start, !!outside);
   let afterTitle: number | undefined;
   if (end >= 0 && md[end] !== ")") {
     TITLE.lastIndex = end;
     if (TITLE.test(md)) afterTitle = TITLE.lastIndex;
     else if (bracketed) return undefined;
-    else end = linkEnd(md, start);
+    else end = linkEnd(outside ?? md, start);
   }
-  const href = end < 0 ? undefined : linkOf(bracketed ?? md.slice(start, end));
+  if (end < 0) return undefined;
+  const address = bracketed ?? md.slice(start, end);
+  const href = linkOf(outside ? address.replace(ADDRESS_ESCAPE, "$1") : address);
   return href ? { href, end: afterTitle ?? end + 1 } : undefined;
 }
 
 function tokens(md: string, outside?: Outside): Token[] {
   const out: Token[] = [];
   const TAG = tagOf();
+  // An escaped ")" belongs to the address. Keep offsets into md while looking for the one that ends it.
+  const addresses = outside && md.includes("](") ? md.replace(ADDRESS_ESCAPE, "xx") : undefined;
   const numbers = outside?.numbers;
   let row: Row | undefined;
   let rowEnd = 0;
@@ -253,7 +259,7 @@ function tokens(md: string, outside?: Outside): Token[] {
       PICTURE.lastIndex = i;
       const [all = ch, alt, scheme = ""] = PICTURE.exec(md) ?? [];
       const start = i + all.length - scheme.length;
-      const to = /^[ \t]*<?https?:/i.test(md.slice(start)) ? addressAt(md, start, outside) : undefined;
+      const to = /^[ \t]*<?https?\\?:/i.test(md.slice(start)) ? addressAt(md, start, addresses) : undefined;
       if (to) out.push({ t: "picture", alt: plain(fromMarkdown(alt!, {})), href: to.href });
       // One beside the file the words came from stays as it is written, as a link to there does (linkOf).
       else text(scheme ? ch : all);
@@ -262,7 +268,7 @@ function tokens(md: string, outside?: Outside): Token[] {
       out.push({ t: "[" });
       i++;
     } else if (md.startsWith("](", i)) {
-      const to = addressAt(md, i + 2, outside);
+      const to = addressAt(md, i + 2, addresses);
       if (to) out.push({ t: "](", href: to.href });
       else text(ch);
       i = to ? to.end : i + 1;
@@ -395,7 +401,7 @@ export function toMarkdown(runs: Run[], outside?: boolean): string {
     const changed = marks ^ next;
     const close = (changed & marks & BIT.highlight ? "==" : "") + (changed & marks & BIT.strike ? "~~" : "") + (changed & marks & BIT.underline ? "</u>" : "") + (changed & marks & BIT.italic ? "*" : "") + (changed & marks & BIT.bold ? "**" : "");
     const open = (changed & next & BIT.bold ? "**" : "") + (changed & next & BIT.italic ? "*" : "") + (changed & next & BIT.underline ? "<u>" : "") + (changed & next & BIT.strike ? "~~" : "") + (changed & next & BIT.highlight ? "==" : "");
-    const between = (href && to !== href ? `](${href})` : "") + close + tint + open + (to && to !== href ? "[" : "");
+    const between = (href && to !== href ? `](${outside ? href.replaceAll("\\", "\\\\") : href})` : "") + close + tint + open + (to && to !== href ? "[" : "");
     if (between.startsWith("==")) words = words.replace(/=$/, "\\=");
     if (outside && between === "[") words = words.replace(/!$/, "\\!");
     out += words + between;
