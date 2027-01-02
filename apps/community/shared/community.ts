@@ -277,13 +277,16 @@ export const agentName = (raw: string) => raw.replace(/\s+/g, " ").replace(/[\p{
 /** A channel's name as it is kept: lowercase, a dash for each run of spaces, only letters with their marks, digits, dashes and underscores. */
 export function channelName(raw: string): string {
   return raw
+    // What doesn't show, and the ring of a keycap emoji: first, as it may stand between a letter and its mark.
+    .replace(/(?!\p{L})\p{Default_Ignorable_Code_Point}|\p{Me}/gu, "")
+    // é is one character or two: one spelling, so a name is found and taken however it was typed.
+    .normalize("NFC")
     .trim()
     // İ lowercases to i with a second dot over it.
     .replace(/İ/g, "i")
     .toLowerCase()
+    .normalize("NFC")
     .replace(/\s+/g, "-")
-    // What doesn't show, and the ring of a keycap emoji.
-    .replace(/(?!\p{L})\p{Default_Ignorable_Code_Point}|\p{Me}/gu, "")
     // Hindi and Thai write vowels as marks (\p{M}): they stay with their letter.
     .replace(/([\p{L}\p{N}]\p{M}*)|[^_-]/gu, "$1")
     .replace(/-{2,}/g, "-")

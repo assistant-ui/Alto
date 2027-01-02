@@ -25,7 +25,7 @@ export function channelCommands({
     const name = typeof raw === "string" ? channelName(raw) : "";
     if (!name) reject("A channel's name needs a letter or a digit.", "bad-name");
     if ([...name].length > LIMITS.name) reject(`A channel's name is at most ${LIMITS.name} characters.`, "bad-name");
-    if (state.channels.some((c) => c.name === name && c.id !== self)) reject(`There is a #${name} already.`, "taken");
+    if (state.channels.some((c) => channelName(c.name) === name && c.id !== self)) reject(`There is a #${name} already.`, "taken");
     return name;
   };
   /** Where `moved` goes in `list`: after the one it was put after, while that is there. */

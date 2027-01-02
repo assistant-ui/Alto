@@ -233,7 +233,7 @@ const CommunityHost = resource((file: CommunityFile) => {
   /** The channel `ref` names: its id, or its name with or without the #. */
   const channelOf = (ref: unknown): Channel => {
     const name = typeof ref === "string" ? channelName(ref.replace(/^#/, "")) : "";
-    return state.channels.find((c) => c.id === ref) ?? state.channels.find((c) => c.name === name) ?? reject("No such channel here. channels lists them.", "not-found");
+    return state.channels.find((c) => c.id === ref) ?? state.channels.find((c) => channelName(c.name) === name) ?? reject("No such channel here. channels lists them.", "not-found");
   };
   const threadOf = (id: unknown): Thread => state.threads.find((t) => t.id === id) ?? reject("No such thread or post here.", "not-found");
   /** The stream `ref` names: a thread by its id, else a channel (a thread's own has it as `channel`). */

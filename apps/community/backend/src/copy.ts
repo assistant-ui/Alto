@@ -144,8 +144,8 @@ export class Import {
     const id = idOf(r.id, "a channel");
     if (this.#channels.has(id)) bad("two channels have one id");
     if (this.#channels.size >= LIMITS.channels) bad(`it has over ${LIMITS.channels} channels`);
-    const name = named(r.name, LIMITS.name, "a channel's name");
-    if (channelName(name) !== name) bad(`#${name} is no channel's name`);
+    const given = named(r.name, LIMITS.name, "a channel's name");
+    const name = channelName(given) || bad(`#${given} is no channel's name`);
     if (r.category !== null && !this.#categories.has(r.category as string)) bad(`#${name} is in a category it doesn't have`);
     const forum = r.forum === true;
     const tags = list(r.tags, LIMITS.tags, "a forum's tags").map((t) => named(t, LIMITS.tag, "a tag"));
