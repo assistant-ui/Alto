@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { MAX_SHORTCUTS, readShortcuts, shortcut, type Library, type Shortcut } from "./model.ts";
+import { MAX_SHORTCUTS, readShortcuts, shortcut, type Library, type Shortcut, type Step } from "./model.ts";
 
 const fields = shortcut.omit({ id: true }).partial();
 const edit = z.discriminatedUnion("kind", [
@@ -28,6 +28,22 @@ export function change(s: Shortcut, values: Partial<Omit<Shortcut, "id">>): Edit
   return { kind: "change", id: s.id, before: pick(s), after: pick(values) };
 }
 
+/**
+ * What a change writes in the shortcut as it is now. Typing changes one step where it stood: that one alone is written,
+ * wherever it stands once others added, moved, changed or removed other steps. Not where it can't be told from one alike.
+ */
+function written(s: Shortcut, { before, after }: Extract<Edit, { kind: "change" }>): typeof after {
+  const [was, typed] = [before.steps, after.steps];
+  if (!was || !typed || same(s.steps, was)) return after;
+  const i = typed.findIndex((step, i) => !same(step, was[i]));
+  if (i < 0 || !same(typed.with(i, was[i]!), was)) return after;
+  const places = (steps: Step[], step: Step) => steps.flatMap((other, at) => (same(other, step) ? at : []));
+  const [from, to] = [places(s.steps, was[i]!), places(s.steps, typed[i]!)];
+  // Sent again, as nobody answered: the file has it.
+  if (!from.length && to.length === 1) return { ...after, steps: s.steps };
+  return from.length === 1 && !to.length && places(was, was[i]!).length === 1 ? { ...after, steps: s.steps.with(from[0]!, typed[i]!) } : after;
+}
+
 /** Apply just the changed fields so typing in a note doesn't broadcast the whole library. */
 export function applyEdit(draft: Library, edit: Edit) {
   switch (edit.kind) {
@@ -36,7 +52,7 @@ export function applyEdit(draft: Library, edit: Edit) {
       break;
     case "change": {
       const item = draft.shortcuts.find((s) => s.id === edit.id);
-      if (item) Object.assign(item, edit.after);
+      if (item) Object.assign(item, written(item, edit));
       break;
     }
     case "remove":
@@ -81,9 +97,11 @@ export function edited(library: Library, raw: Edit): Library {
     case "change": {
       const found = shortcuts.find((s) => s.id === input.id);
       if (!found) throw conflict;
-      const keys = Object.keys(input.after) as Field[];
-      if (keys.every((key) => same(found[key], input.after[key]))) return library;
-      if (keys.some((key) => !same(found[key], input.before[key]) && !same(found[key], input.after[key]))) throw conflict;
+      const after = written(found, input);
+      const keys = Object.keys(after) as Field[];
+      if (keys.every((key) => same(found[key], after[key]))) return library;
+      // Steps that `written` laid over what is there are no conflict.
+      if (keys.some((key) => after[key] === input.after[key] && !same(found[key], input.before[key]) && !same(found[key], after[key]))) throw conflict;
       break;
     }
     default:

@@ -263,13 +263,15 @@ supplied for that run. The examples use no AI.
 
 Each person has one Shortcuts library in Home. Owners and editors can change shortcuts. Viewers can
 run and export them. Statewire shows changes across tabs, and edits to different fields combine.
+What you type in a step is saved there while someone else adds, moves, changes or removes other steps.
 If another editor changes what's in a step's row, its open add menu, options menu or choice list
 closes. Check the step and reopen the menu to continue.
 
 The note, the title and the text in steps save when you pause typing or leave the field. **Run** and
-**Export shortcut** use the words in the editor immediately. If someone else changed the same field while
-you were typing, your words stay in the tab. Run or export them before choosing **Use saved version** to
-discard them and see the other edit. For conflicts in other fields, **Export my copy** keeps the unsaved edit.
+**Export shortcut** use the words in the editor immediately. If someone else changed the same field or step
+while you were typing, or added a step just like it, your words stay in the tab. Run or export them before
+choosing **Use saved version** to discard them and see the other edit. For conflicts in other fields,
+**Export my copy** keeps the unsaved edit.
 
 Agents can call the file's MCP tools. `list` returns saved shortcuts and the current `rev`. Send
 that revision with a complete shortcut to `save` or with an ID to `remove`. A stale revision requires
