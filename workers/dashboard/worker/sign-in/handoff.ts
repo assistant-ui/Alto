@@ -16,8 +16,8 @@
 //    the hand-off up) binds it to a new secret Safari keeps in a cookie (the record has its hash), and Safari goes to
 //    accounts, where its session (Google's included) signs in with a tap or none. That Safari may continue again.
 // 3. accounts' answer comes back to Safari's /api/auth/callback; carrying that cookie, it is kept with the hand-off
-//    instead of signing Safari in, with a long one-time code (125 bits), which only that response shows (and a reload
-//    in that Safari), with Copy and "never share it".
+//    instead of signing Safari in, with a long one-time code (125 bits), which that response shows, as do a reload of it
+//    and /open again in that Safari, with Copy and "never share it".
 // 4. The app takes the answer with that code and its secret cookie (POST /api/auth/handoff; five wrong codes end the
 //    hand-off) and runs aui-auth's callback with it in the app's jar, where the flow cookie is: the code is exchanged
 //    with its PKCE verifier, and the app is signed in. iOS often starts a Home Screen app over at its start page when
