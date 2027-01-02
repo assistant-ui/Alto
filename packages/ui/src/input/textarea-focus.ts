@@ -38,12 +38,41 @@ export function textareaFocus(editor: () => Field | null, options: { onCaret?: (
   let pointer = false;
   let pending: (() => void) | undefined;
 
-  function track() {
+  function keepTop(t: HTMLTextAreaElement, top: number) {
+    if (t.scrollTop !== top) t.scrollTop = top;
+    if (document.activeElement !== t) return;
+
+    // Firefox can reveal the restored caret after this turn. A scroll event alone can't
+    // distinguish that from the reader scrolling, so yield to input before the frame.
+    const { value, selectionStart, selectionEnd, scrollTop } = t;
+    const input = new AbortController();
+    for (const event of ["wheel", "touchmove", "pointerdown", "keydown", "beforeinput", "blur"]) {
+      t.addEventListener(event, () => input.abort(), { signal: input.signal, passive: true });
+    }
+    t.addEventListener("pointermove", (e) => {
+      if (e.buttons) input.abort();
+    }, { signal: input.signal });
+    requestAnimationFrame(() => {
+      if (input.signal.aborted) return;
+      input.abort();
+      if (editor() !== t || document.activeElement !== t || t.scrollTop === scrollTop) return;
+      if (t.value !== value || t.selectionStart !== selectionStart || t.selectionEnd !== selectionEnd) return;
+      // Leave a scroll already in progress alone unless it brought the caret into view.
+      atCaret(t, selectionEnd, ({ offsetTop: y, offsetHeight: h }) => {
+        const visible = (at: number) => y + h > at && y < at + t.clientHeight;
+        if (!visible(scrollTop) && visible(t.scrollTop)) t.scrollTop = scrollTop;
+      });
+    });
+  }
+
+  /** After someone else's edit, pass the scroll position to keep once the selection is back. */
+  function track(top?: number) {
     pending = undefined;
     const t = editor();
     if (!t || t.selectionStart === null || t.selectionEnd === null) return;
     place.range = [t.selectionStart, t.selectionEnd];
     options.onCaret?.(t.selectionStart);
+    if (top !== undefined && t instanceof HTMLTextAreaElement) keepTop(t, top);
   }
 
   function onFocus(e: FocusEvent<Field>) {

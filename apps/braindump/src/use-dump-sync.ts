@@ -5,7 +5,7 @@ import { lay } from "alto-ui/lay";
 import { behind, onPageAway } from "alto-ui/on-page-away";
 import { ownKept } from "alto-ui/own-kept";
 import { BOX, ownUndo } from "alto-ui/own-undo";
-import { textareaFocus } from "alto-ui/textarea-focus";
+import { keepView, textareaFocus } from "alto-ui/textarea-focus";
 import { useCallback, useEffect, useRef, useState, type CompositionEvent, type FocusEvent } from "react";
 import type { State, Wrote } from "../backend/src/host";
 import { MAX_CHARS, type Source } from "./local";
@@ -100,16 +100,18 @@ export function useDumpSync({
     if (el && el.value !== next) {
       place.restore();
       const focused = document.activeElement === el;
-      const { value } = el;
+      const { value, scrollTop } = el;
       const [start, end] = focused ? [el.selectionStart, el.selectionEnd] : place.range;
       const [from, to] = [move(start), move(end)];
       el.value = next;
+      if (whose === "heard") keepView(el, value, scrollTop, end, to);
+      const top = el.scrollTop;
       undo.current?.[whose]();
       // Words picked that changed are picked no more: typing would take out what isn't seen yet.
       const at = next.slice(from, to) === value.slice(start, end) ? from : to;
       if (focused) {
         el.setSelectionRange(at, to);
-        place.track();
+        place.track(whose === "heard" ? top : undefined);
       } else if (undo.current) {
         place.range = [at, to];
         place.moved = true;

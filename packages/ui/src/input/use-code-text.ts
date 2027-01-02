@@ -54,6 +54,7 @@ export function useCodeText(saved: string, readOnly: boolean, onType: (text: str
   const typed = useRef(file);
   // Where it was is read here, before the new text is in the field.
   const caret: [number, number] | undefined = area.current && !composes.current && text !== typed.current ? place.selection(area.current) : undefined;
+  const top = caret && area.current?.scrollTop;
   useLayoutEffect(() => {
     if (composes.current && !readOnly) {
       if (file !== typed.current) behind.current = file === text ? undefined : heardWaiting(behind.current, text, typed.current, file);
@@ -64,7 +65,7 @@ export function useCodeText(saved: string, readOnly: boolean, onType: (text: str
     // The textarea may have gone with the change.
     if (caret && area.current) {
       area.current.setSelectionRange(...carriedSelection(typed.current, text, ...caret));
-      place.track();
+      place.track(top);
     }
     typed.current = file;
   }, [file, readOnly]);

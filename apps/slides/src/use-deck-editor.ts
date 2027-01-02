@@ -307,11 +307,12 @@ export function useDeckEditor({
       place.moved = true;
       return;
     }
-    if (!move && !lostRange && t.selectionStart === start && t.selectionEnd === end) return;
-    t.setSelectionRange(from, to);
+    if (seen === undefined && !move && !lostRange && t.selectionStart === start && t.selectionEnd === end) return;
+    const top = seen === undefined ? undefined : t.scrollTop;
+    if (t.selectionStart !== from || t.selectionEnd !== to) t.setSelectionRange(from, to);
     if (lostRange) t.blur();
     // The slide shown follows the caret.
-    place.track();
+    place.track(top);
   }, [boxText]);
 
   // The text box shows again: give the browser the selection before focus so it scrolls to the caret.

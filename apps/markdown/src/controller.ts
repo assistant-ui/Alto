@@ -108,10 +108,11 @@ function showInEditor(el: HTMLTextAreaElement) {
   el.value = text;
   boxed = el.value;
   undo?.heard();
-  el.setSelectionRange(from, to, selectionDirection);
   const back = selectionDirection === "backward";
   keepView(el, was, scrollTop, back ? selectionStart : selectionEnd, range?.[back ? 0 : 1]);
-  placeInEditor.track();
+  const top = el.scrollTop;
+  el.setSelectionRange(from, to, selectionDirection);
+  placeInEditor.track(top);
   // The selected text changed under it: typing goes nowhere until the person picks again.
   if (!range && document.activeElement === el) el.blur();
   if (!range) say("Someone else changed the text you had selected. Select it again.", 6000);
