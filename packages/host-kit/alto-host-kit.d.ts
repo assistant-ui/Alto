@@ -238,6 +238,7 @@ export interface BoxedLiveWorker {
  * Kit 61: cloud-request.ts is one of them. A host whose box runs a main module of its own imports it there, before the app's
  * code, in place of a Request of its own making.
  * Kit 103: in durable-sql.ts, pass writeTurns(db) to durableStorage(db, turns, { cache: true }) to reuse prepared statements.
+ * Each cache keeps up to 1,000 statements and evicts the least recently used one first.
  * Call turns.end() before a WAL checkpoint, which must run outside a transaction. It commits the open turn synchronously,
  * throws inside transactionSync, and leaves the next write to start a new turn. Await turns.kept() before sending an answer.
  */

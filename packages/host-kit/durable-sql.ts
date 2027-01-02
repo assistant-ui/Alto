@@ -213,8 +213,10 @@ function isPlatforms(query: string, action: number, [first, second]: (string | n
   return PLATFORM.test(first ?? "") || (!column && PLATFORM.test(second ?? ""));
 }
 
+const MAX_CACHED_STATEMENTS = 1_000;
+
 /**
- * `db` as a Durable Object's `ctx.storage.sql`. `cache`: each query prepared once (the bench's statements are many).
+ * `db` as a Durable Object's `ctx.storage.sql`. `cache`: reuse the most recently used prepared statements.
  * `kvIsEmpty`: whether the kv's table is there with nothing in it, so the app's SQL may read or drop it. Asked before SQL that names it.
  */
 export function durableSql(db: DatabaseSync, opts: { cache?: boolean; kvIsEmpty?: () => boolean } = {}): DurableSql {
@@ -225,16 +227,31 @@ export function durableSql(db: DatabaseSync, opts: { cache?: boolean; kvIsEmpty?
   const prepared = opts.cache
     ? new Map<string, { st: StatementSync; slots: (string | undefined)[] }>()
     : undefined;
+  let newest: string | undefined;
   const prepare = (query: string) => {
-    const cached = prepared?.get(query);
-    if (cached) return cached;
+    if (prepared) {
+      const cached = prepared.get(query);
+      if (cached) {
+        // Map iterates in insertion order. Repeated calls to the same query need no move.
+        if (query !== newest) {
+          prepared.delete(query);
+          prepared.set(query, cached);
+          newest = query;
+        }
+        return cached;
+      }
+    }
     const st = naming(() => db.prepare(query));
     st.setAllowBareNamedParameters(false);
     // Node throws on integers outside the safe range. Read them exactly, then round to numbers as workerd does.
     st.setReadBigInts(true);
     const statement = { st, slots: parameterSlots(st) };
     // Permission to read or drop an empty kv expires as soon as the app puts a value.
-    if (!usesEmptyKv) prepared?.set(query, statement);
+    if (prepared && !usesEmptyKv) {
+      if (prepared.size === MAX_CACHED_STATEMENTS) prepared.delete(prepared.keys().next().value!);
+      prepared.set(query, statement);
+      newest = query;
+    }
     return statement;
   };
   // The platform keeps the kv in a _cf_ table of the same database, which only the app's SQL is kept from. SQLite asks as
