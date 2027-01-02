@@ -55,6 +55,9 @@ export function useTools(pictureId: string | undefined, cut: Cut | null | undefi
     if (own.current !== pictureId) clearHistory();
     own.current = pictureId;
   }, [pictureId]);
+  useEffect(() => {
+    if (tool === "cut" && !cut && !draft?.cut) leave();
+  }, [tool, cut, draft?.cut]);
   // Its field takes what is typed as it goes too, and by then the tool may be left.
   const inHand = useRef(tool);
   inHand.current = tool;
