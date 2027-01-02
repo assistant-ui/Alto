@@ -499,7 +499,7 @@ const listDecimal = String.raw`(?:\d{1,3}(?:,\d{3})+|\d*)\.\d+`;
 const listComma = new RegExp(
   String.raw`(?<=(?<!\d[.:/]?)(?:${listDate}|${timeRange})),` +
     String.raw`|,(?=(?:${listDate}|${listTime})(?![.:/]?\d))` +
-    String.raw`|(?<=(?<!${wordChar}|\d[.:/\u2044])${listDecimal}),(?=${listDecimal}(?!${wordChar}|[.:/\u2044]\d))` +
+    String.raw`|(?<=(?<!${wordChar}|\d[.:/\u2044])${listDecimal}),(?=${listDecimal}(?![.:/\u2044]?\d))` +
     String.raw`|(?<=(?<!\d[.:/\u2044]?)${listFraction}),(?=${listFraction}(?![.:/\u2044]?\d)|${mixedDigits})`,
   "u",
 );
@@ -571,10 +571,12 @@ const lettersThenAddress = new RegExp(
   "gu",
 );
 const mentionName = String.raw`${notAfter("_.@/")}@${letter("_")}(?:[.-]*${letter("_")})*`;
+// A plain name can precede another @, but never take just the name from a malformed dotted host.
+const mentionEnd = String.raw`(?![.-]*${letter("_")})(?!\p{M})(?!@(?:${letter()}|-)+\.)`;
 const patterns = {
   emails: new RegExp(`${emailLocal}@${domainPrefix}${emailSuffix}${domainEnd}`, "gu"),
   tags: new RegExp(String.raw`${notAfter("_&/#?=")}#[\p{L}_]${marks}(?:${letter("_")}|-)*`, "gu"),
-  mentions: new RegExp(`${mentionName}(?:@${domainPrefix}${domainLabel})?${domainEnd}`, "gu"),
+  mentions: new RegExp(`${mentionName}(?:@${domainPrefix}${domainLabel}${domainEnd}|${mentionEnd})`, "gu"),
 };
 
 export function extract(text: string, what: Extract<Step, { kind: "extract" }>["what"]): string[] {
