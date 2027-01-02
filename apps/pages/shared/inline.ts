@@ -105,7 +105,9 @@ type Row = { signs: number; spaced: boolean; alone: boolean; text?: boolean };
 type Sign = { open: boolean; close: boolean; row: Row | undefined; left: number };
 /** A row of "_" in Markdown from outside, or the "__" and the "_" of three: whether it begins or ends a mark. */
 type Under = { t: "_"; s: string; mark: boolean };
-type Token = { t: "text"; s: string } | { t: "code"; s: string } | ({ t: "**" | "*" | "~~" | "==" } & Sign) | Under | { t: "color"; name?: Color } | { t: "bg"; name?: Color } | { t: "<u>" } | { t: "</u>" } | { t: "[" } | { t: "]("; href: string };
+/** A picture in Markdown from outside. Pages shows none from another site, which would hear of everyone who reads the page: it is a link to it, of its words. */
+type Picture = { t: "picture"; alt: string; href: string };
+type Token = { t: "text"; s: string } | { t: "code"; s: string } | ({ t: "**" | "*" | "~~" | "==" } & Sign) | Under | Picture | { t: "color"; name?: Color } | { t: "bg"; name?: Color } | { t: "<u>" } | { t: "</u>" } | { t: "[" } | { t: "]("; href: string };
 
 /** What each sign marks its words as. */
 const SIGN = { "**": BIT.bold, "*": BIT.italic, "~~": BIT.strike, "==": BIT.highlight };
@@ -115,6 +117,8 @@ const space = (ch: string | undefined) => ch === undefined || /\s/.test(ch);
 const wordy = (ch: string | undefined) => ch !== undefined && /[^\s\p{P}\p{S}\p{Cs}]|[/{}\\]/u.test(ch);
 /** A web address in the words, up to its last letter or digit. */
 const ADDRESS = /https?:\/\/[^\s<\]]*[\p{L}\p{N}]/uy;
+/** A picture up to its address: its words, and what the address begins with if it is a whole one. */
+const PICTURE = /!\[((?:[^[\]\\]|\\[^])*)\]\(([a-z][a-z\d+.-]*:)?/iy;
 /** A color's tag at the start of what is given: its start, with one of the names, or its end. Made when it is read with: doc.ts reads with this file too, and may load after it. */
 const tagOf = () => new RegExp(`^<(?:(/)(color|bg)|(?:(color|bg) (${COLORS.join("|")})))>`);
 
@@ -135,6 +139,13 @@ function codeEnd(text: string, start: number): number {
     if (text[i] === "\\" && (text[i + 1] === "`" || text[i + 1] === "\\")) i++;
   }
   return -1;
+}
+
+/** Where the address of a link or a picture that starts at `start` leads and ends, where a page can hold it. */
+function addressAt(md: string, start: number): { href: string; end: number } | undefined {
+  const end = linkEnd(md, start);
+  const href = end < 0 ? undefined : linkOf(md.slice(start, end));
+  return href ? { href, end: end + 1 } : undefined;
 }
 
 function tokens(md: string, outside?: Outside): Token[] {
@@ -169,7 +180,7 @@ function tokens(md: string, outside?: Outside): Token[] {
     if (number) {
       text(number[1] + ".");
       i += number[0].length;
-    } else if (ch === "\\" && i + 1 < md.length && ("\\*~`[]<=".includes(md[i + 1]!) || (outside && md[i + 1] === "_"))) {
+    } else if (ch === "\\" && i + 1 < md.length && ("\\*~`[]<=".includes(md[i + 1]!) || (outside && "_!".includes(md[i + 1]!)))) {
       text(md[i + 1]!);
       i += 2;
     } else if (ch === "`") {
@@ -213,15 +224,22 @@ function tokens(md: string, outside?: Outside): Token[] {
     } else if (md.startsWith("</u>", i)) {
       out.push({ t: "</u>" });
       i += 4;
+    } else if (outside && md.startsWith("![", i)) {
+      PICTURE.lastIndex = i;
+      const [all = ch, alt, scheme = ""] = PICTURE.exec(md) ?? [];
+      const to = /^https?:/i.test(scheme) ? addressAt(md, i + all.length - scheme.length) : undefined;
+      if (to) out.push({ t: "picture", alt: plain(fromMarkdown(alt!, {})), href: to.href });
+      // One beside the file the words came from stays as it is written, as a link to there does (linkOf).
+      else text(scheme ? ch : all);
+      i = to ? to.end : i + (scheme ? 1 : all.length);
     } else if (ch === "[") {
       out.push({ t: "[" });
       i++;
     } else if (md.startsWith("](", i)) {
-      const end = linkEnd(md, i + 2);
-      const href = end < 0 ? undefined : linkOf(md.slice(i + 2, end));
-      if (href) out.push({ t: "](", href });
+      const to = addressAt(md, i + 2);
+      if (to) out.push({ t: "](", href: to.href });
       else text(ch);
-      i = href ? end + 1 : i + 1;
+      i = to ? to.end : i + 1;
     } else {
       text(ch);
       i++;
@@ -261,6 +279,12 @@ export function fromMarkdown(md: string, outside?: Outside): Run[] {
     else if (token.t === "_") {
       if (token.mark) under ^= token.s === "_" ? BIT.italic : BIT.bold;
       else add(token.s);
+    } else if (token.t === "picture") {
+      // In a link's words, as a README's badges are, it leads where the link does.
+      const link = href;
+      href ??= token.href;
+      add(token.alt || token.href);
+      href = link;
     } else if ("row" in token) {
       const { t, row, open, close, left } = token;
       const on = marks & SIGN[t];
@@ -300,9 +324,9 @@ const escaped = (text: string, outside?: boolean) => {
   return outside ? words.replace(/(?<![a-z\d])_|_(?![a-z\d])/gi, "\\_") : words;
 };
 
-/** A block's words as Markdown for outside, where "_" marks words too: one that would do so there gets a backslash. */
+/** A block's words as Markdown for outside, where "_" marks words too and "![" starts a picture: one that would do so there gets a backslash. */
 export function toOutside(md: string): string {
-  if (!md.includes("_")) return md;
+  if (!/[_!]/.test(md)) return md;
   const runs = fromMarkdown(md);
   return JSON.stringify(fromMarkdown(md, {})) === JSON.stringify(runs) ? md : toMarkdown(runs, true);
 }
@@ -345,6 +369,7 @@ export function toMarkdown(runs: Run[], outside?: boolean): string {
     const open = (changed & next & BIT.bold ? "**" : "") + (changed & next & BIT.italic ? "*" : "") + (changed & next & BIT.underline ? "<u>" : "") + (changed & next & BIT.strike ? "~~" : "") + (changed & next & BIT.highlight ? "==" : "");
     const between = (href && to !== href ? `](${href})` : "") + close + tint + open + (to && to !== href ? "[" : "");
     if (between.startsWith("==")) words = words.replace(/=$/, "\\=");
+    if (outside && between === "[") words = words.replace(/!$/, "\\!");
     out += words + between;
     marks = next;
     href = to;

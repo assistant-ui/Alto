@@ -36,6 +36,13 @@ block's words are inline Markdown (`shared/doc.ts` says how).
   or more in a row. On the page itself, also in what agents write there, an
   underscore is always a letter. When you copy or download Markdown, Pages
   writes `\_` for one that would mark words elsewhere.
+- **Markdown pictures.** Import and multiline plain-text paste read
+  `![A cat](https://example.com/cat.png)` as a link to the picture, with "A cat"
+  as its words, or its address where it has none. Pages shows no picture from
+  another site. In a link's words, as in `[![build](…)](…)`, its words lead
+  where the link does. One with an address like `images/cat.png` stays as it is
+  written. When you copy or download Markdown, Pages writes a `!` right before
+  a link as `\!`.
 - **Markdown dividers.** Import and multiline plain-text paste read `- - -`,
   `* * *` and `_ _ _` as dividers, with or without spaces or tabs between
   the marks. When you copy or download Markdown, Pages writes a paragraph
