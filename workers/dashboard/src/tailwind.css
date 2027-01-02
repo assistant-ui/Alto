@@ -421,11 +421,11 @@ body {
 /* On paper, an app's tab whose page is higher than its frame (--page-height, sandbox.ts) is that frame alone, that high. Any other prints as on the screen. */
 @media print {
   /* contents, not a block without a margin: <main>'s margin moves over 0.3s, and what is printed next would be beside the paper. */
-  /* Not where the app shows pages of others over its own (.app-embeds): they are the window's size. */
-  :has(:is(.app-pane.active:not(.side) .app-frame[style*="--page-height"])):not(:has(:is(.app-pane.active:not(.side) .app-embeds > *))) {
+  :has(:is(.app-pane.active:not(.side) .app-frame[style*="--page-height"])) {
     display: contents !important;
     height: auto !important;
     overflow: visible !important;
+    /* Hide .app-embeds with the shell. Its positions belong to the screen. The page keeps each slot. */
     > :not(&, .app-frame) {
       display: none !important;
     }
