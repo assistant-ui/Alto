@@ -43,6 +43,16 @@ block's words are inline Markdown (`shared/doc.ts` says how).
   where the link does. One with an address like `images/cat.png` stays as it is
   written. When you copy or download Markdown, Pages writes a `!` right before
   a link as `\!`.
+- **Markdown reference links.** Import and multiline plain-text paste read
+  `[Reuters][1]`, `[Reuters][]` and `[Reuters]` as links where a line of its
+  own says where they lead, as in `[1]: https://example.com "Title"`. That
+  line is left out once a link has its address. It stays where no link does,
+  where a table's cell has the reference (a cell holds plain words) and where
+  its address is one like `docs/a.md`. A reference with no such line stays as
+  it is written, and so do footnotes (`[^1]`). A number alone keeps its
+  brackets, and `[1][2]` is two links. When you copy or download Markdown,
+  Pages writes a paragraph like `[1]: https://example.com` as
+  `\[1]: https://example.com`.
 - **Markdown dividers.** Import and multiline plain-text paste read `- - -`,
   `* * *` and `_ _ _` as dividers, with or without spaces or tabs between
   the marks. When you copy or download Markdown, Pages writes a paragraph

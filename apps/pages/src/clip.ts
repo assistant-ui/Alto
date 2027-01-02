@@ -12,7 +12,7 @@ import {
   type SandboxFile,
 } from "../../shared/sandbox/files";
 import { appPage, block, CODES, GRID, gridRows, gridText, inlineText, lineBreaks, linkEnd, LISTS, MAX, mediaOf, mediaText, numbered, sandboxFiles, sandboxText, SOLIDS, startOf, tableRows, tableText, type Block, type Cell, type Kind, type Media } from "../shared/doc";
-import { BIT, ESCAPED_NUMBER, fromMarkdown, isTag, linkOf, OPENING_NUMBER, plain, slice, toMarkdown, toOutside, type Color, type Run } from "../shared/inline";
+import { BIT, definitionIn, ESCAPED_NUMBER, fromMarkdown, isTag, linkOf, OPENING_NUMBER, plain, slice, toMarkdown, toOutside, type Color, type Outside, type Run } from "../shared/inline";
 
 /** A block with no id yet. */
 export type Loose = Omit<Block, "id">;
@@ -284,12 +284,12 @@ function escapeItemLine(line: string) {
 }
 
 /** Lines as one block, or as several where one can't hold them all: `rest` is what the others are. */
-function held(kind: Kind, lines: string[], rest: Kind, more?: { checked?: boolean; indent?: number; start?: number }): Loose[] {
+function held(kind: Kind, lines: string[], rest: Kind, links: Outside["links"], more?: { checked?: boolean; indent?: number; start?: number }): Loose[] {
   const numbers = kind === "quote" ? "each" : LISTS.includes(kind) ? "first" : undefined;
-  const whole = loose(kind, fromMarkdown(lines.join("\n"), { numbers }), more);
+  const whole = loose(kind, fromMarkdown(lines.join("\n"), { numbers, links }), more);
   if (whole.text.length <= MAX.text || lines.length === 1) return [whole];
   const half = lines.length >> 1;
-  return [...held(kind, lines.slice(0, half), rest, more), ...held(rest, lines.slice(half), rest)];
+  return [...held(kind, lines.slice(0, half), rest, links, more), ...held(rest, lines.slice(half), rest, links)];
 }
 
 /** A picture, or another file on the page, as a line of Markdown: an image whose address is the page's own, with what a media block says of it. */
@@ -313,7 +313,7 @@ function mediaLine(line: string): string | undefined {
 function startsBlock(line: string): boolean {
   const row = ROW.exec(line);
   if (row) return !dated(row);
-  return [HEAD, QUOTE, DIVIDER, FENCE, MATH_FENCE, EQUATION, MEDIA_LINE].some((start) => start.test(line));
+  return [HEAD, QUOTE, DIVIDER, FENCE, MATH_FENCE, EQUATION, MEDIA_LINE].some((start) => start.test(line)) || !!definitionIn(line);
 }
 
 /** Escape the marker in "1. FC Köln", or a literal backslash already before it. Inline Markdown handles stars and backticks. */
@@ -346,7 +346,23 @@ export function skillIn(text: string): { name: string; skill: string; under: str
 
 /** Read pasted, imported or template Markdown as blocks. Report the source line if a block cannot be saved; with `inLines`, a table too big for a page is put in as its lines. */
 export function fromText(text: string, inLines = false): Loose[] {
+  const sources = new Map<string, string>();
+  const blocks = read(text, inLines, sources);
+  // Where "[Reuters][1]" leads is often said at the end: where it is, all is read again.
+  return sources.size ? read(text, inLines, sources) : blocks;
+}
+
+/** Reads for fromText. Puts where reference links lead into `sources`, by label. A line that says so is left out once a link has its address. */
+function read(text: string, inLines: boolean, sources: Map<string, string>): Loose[] {
   const out: Loose[] = [];
+  const definitions = new Map<Loose, string>();
+  const linked = new Set<string>();
+  const inCells = new Set<string>();
+  const links = (label: string) => {
+    const href = sources.get(label);
+    if (href) linked.add(label);
+    return href;
+  };
   const add = (made: Loose, line: number) => {
     try {
       block({ id: "new", ...made });
@@ -425,7 +441,7 @@ export function fromText(text: string, inLines = false): Loose[] {
       const said = body ? [body] : [];
       let j = i + 1;
       for (; j < lines.length && QUOTE.test(lines[j]!); j++) said.push(lines[j]!.replace(QUOTE, ""));
-      add({ ...loose("callout", fromMarkdown(said.join("\n"), { numbers: "each" })), ...(color && { color }) }, i);
+      add({ ...loose("callout", fromMarkdown(said.join("\n"), { numbers: "each", links })), ...(color && { color }) }, i);
       i = j - 1;
       continue;
     }
@@ -447,6 +463,8 @@ export function fromText(text: string, inLines = false): Loose[] {
       }
       const text = tableText(rows);
       if (!inLines || (!big && text.length <= MAX.text)) {
+        // A cell holds plain words: "[Reuters][1]" stays in it, and so does the line that says where it leads.
+        if (sources.size) for (const cell of rows.flat()) fromMarkdown(cell, { links: (label) => void inCells.add(label) });
         add({ kind: "table", text }, i);
         i = j - 1;
         continue;
@@ -457,7 +475,7 @@ export function fromText(text: string, inLines = false): Loose[] {
     else if (head) {
       // In an empty heading, the space after the opening hashes also precedes the closing ones.
       const title = line.replace(/([^ \t])[ \t]+#+[ \t]*$/, "$1").slice(head[0].length);
-      add(loose((["h1", "h2", "h3"] as const)[Math.min(head[1]!.length, 3) - 1]!, fromMarkdown(headingText(title, "read"), { numbers: "first" })), i);
+      add(loose((["h1", "h2", "h3"] as const)[Math.min(head[1]!.length, 3) - 1]!, fromMarkdown(headingText(title, "read"), { numbers: "first", links })), i);
     } else if (row) {
       const kind = row[4] ? "todo" : row[3] ? "number" : "bullet";
       const indent = spaces(leading);
@@ -483,7 +501,7 @@ export function fromText(text: string, inLines = false): Loose[] {
         const next = ROW.exec(lines[j] ?? "");
         const after = next && !dated(next) && sibling(next, 1);
         if (!before && !after) {
-          add(loose("text", fromMarkdown(trimmed, {})), i);
+          add(loose("text", fromMarkdown(trimmed, { links })), i);
           continue;
         }
       }
@@ -498,17 +516,26 @@ export function fromText(text: string, inLines = false): Loose[] {
       above.push({ depth, from: indent.length, marker: width + gap - 1 });
       if (over || width > WIDE) wide.push({ depth, text: at + width });
       const more = { checked: row[4]?.toLowerCase() === "x", indent: depth, start: Number(row[3]) };
-      for (const made of held(kind, words, "text", more)) add(made, i);
+      for (const made of held(kind, words, "text", links, more)) add(made, i);
       i = j - 1;
     } else if (quote) {
       const said: string[] = [];
       let j = i;
       for (; j < lines.length && QUOTE.test(lines[j]!); j++) said.push(lines[j]!.replace(QUOTE, ""));
-      for (const made of held("quote", said, "quote")) add(made, i);
+      for (const made of held("quote", said, "quote", links)) add(made, i);
       i = j - 1;
-    } else add(loose("text", fromMarkdown(trimParagraph(paragraph(line, "read")), {})), i);
+    } else {
+      const source = definitionIn(line);
+      const made = loose("text", fromMarkdown(trimParagraph(paragraph(line, "read")), source ? {} : { links }));
+      if (source) {
+        // The first one counts. Another address for the same label stays as words.
+        if (!sources.has(source.label)) sources.set(source.label, source.href);
+        if (sources.get(source.label) === source.href) definitions.set(made, source.label);
+      }
+      add(made, i);
+    }
   }
-  return firstNumbers(out);
+  return firstNumbers(out.filter((b) => !linked.has(definitions.get(b)!) || inCells.has(definitions.get(b)!)));
 }
 
 const PREFIX: Record<Kind, string> = { text: "", h1: "# ", h2: "## ", h3: "### ", bullet: "- ", number: "1. ", todo: "- [ ] ", quote: "> ", callout: "", code: "", math: "", sandbox: "", app: "", grid: "", example: "", media: "", table: "", divider: "---" };

@@ -124,8 +124,8 @@ const space = (ch: string | undefined) => ch === undefined || /\s/.test(ch);
 const wordy = (ch: string | undefined) => ch !== undefined && /[^\s\p{P}\p{S}\p{Cs}]|[/{}\\]/u.test(ch);
 /** A web address in the words, up to its last letter or digit. */
 const ADDRESS = /https?:\/\/[^\s<\]]*[\p{L}\p{N}]/uy;
-/** A picture up to its address: its words, and what the address begins with if it is a whole one. */
-const PICTURE = /!\[((?:[^[\]\\]|\\[^])*)\]\(([a-z][a-z\d+.-]*:)?/iy;
+/** A picture up to its address: its words, and what the address begins with if it is a whole one. One by reference has none. */
+const PICTURE = /!\[((?:[^[\]\\]|\\[^])*)\](?:\(([a-z][a-z\d+.-]*:)?)?/iy;
 /** A color's tag at the start of what is given: its start, with one of the names, or its end. Made when it is read with: doc.ts reads with this file too, and may load after it. */
 const tagOf = () => new RegExp(`^<(?:(/)(color|bg)|(?:(color|bg) (${COLORS.join("|")})))>`);
 
@@ -133,8 +133,8 @@ const openingNumber = (dot: RegExp) => new RegExp(String.raw`^([^\S\n]*\d+)${dot
 export const OPENING_NUMBER = openingNumber(/\./);
 /** Only a block read from Markdown treats the dot in "1986\. A year" as escaped. Stored words keep the backslash. */
 export const ESCAPED_NUMBER = openingNumber(/\\\./);
-/** Markdown from outside, not a page's own: which of its lines can start with an escaped number. */
-type Outside = { numbers?: "first" | "each" };
+/** Markdown from outside, not a page's own: which of its lines can start with an escaped number, and where a reference link with this label leads. */
+export type Outside = { numbers?: "first" | "each"; links?: (label: string) => string | undefined };
 
 /**
  * Where the code whose first backtick is at `start` ends: the next backtick with no backslash before it, or -1. Nothing
@@ -156,8 +156,10 @@ const readAddress = (text: string) => text.split(ADDRESS_ESCAPE).map((part, i) =
 const BRACKETED = /<[^<>\r\n]+>/y;
 /** After an address in Markdown from outside, skip spaces and an optional title. */
 const TITLE = /\s+(?:(?:"(?:[^"\\]|\\[^])*"|'(?:[^'\\]|\\[^])*'|\((?:[^()\\]|\\[^])*\))\s*)?\)/y;
+/** Where a link or a picture leads, and where its Markdown ends. `cited`: the words of one that is a number (referenceAt). */
+type Target = { href: string; end: number; cited?: string };
 /** Where the address of a link or a picture that starts at `start` leads and ends, where a page can hold it. */
-function addressAt(md: string, start: number, outside?: string): { href: string; end: number } | undefined {
+function addressAt(md: string, start: number, outside?: string): Target | undefined {
   while (outside && (md[start] === " " || md[start] === "\t")) start++;
   let end: number;
   let bracketed: string | undefined;
@@ -181,6 +183,36 @@ function addressAt(md: string, start: number, outside?: string): { href: string;
   return href ? { href, end: afterTitle ?? end + 1 } : undefined;
 }
 
+/** Words in brackets, as both of "[Reuters][1]". */
+const BRACKETS = /\[((?:[^[\]\\]|\\[^])*)\]/y;
+const bracketsAt = (md: string, start: number) => {
+  BRACKETS.lastIndex = start;
+  return BRACKETS.exec(md);
+};
+const labelOf = (words: string) => words.trim().replace(/\s+/g, " ").toLowerCase();
+/** The line a reference link leads by: `[1]: https://… "Title"`. A footnote's, "[^1]: …", is none. */
+const DEFINITION = /^ {0,3}\[(?!\^|\s*\])((?:[^[\]\\]|\\[^])+)\]:[ \t]*(?:<([^<>]+)>|([^\s<]\S*))(?:[ \t]+(?:".*"|'.*'|\(.*\)))?\s*$/;
+/** Its label, and its address where that is a whole one that a page can hold. */
+export function definitionIn(line: string): { label: string; href: string } | undefined {
+  const [, label, bracketed, bare = bracketed] = DEFINITION.exec(line) ?? [];
+  const address = bare && readAddress(bare);
+  const href = address && /^[a-z][a-z\d+.-]*:/i.test(address) ? newLinkOf(address) : undefined;
+  return href ? { label: labelOf(label!), href } : undefined;
+}
+/**
+ * Where the reference link whose words are between the "[" at `start` and the "]" at `end` leads and ends: "[Reuters][1]",
+ * "[Reuters][]" or "[Reuters]". A number alone is a citation (`cited`): "$50[1][2]" has two, and doesn't read "$501".
+ */
+function referenceAt(md: string, start: number, end: number, links: Outside["links"]): Target | undefined {
+  if (!links) return undefined;
+  const words = bracketsAt(md, start)?.[1];
+  const [next = "", label] = bracketsAt(md, end + 1) ?? [];
+  const cited = words && /^\d+$/.test(words) ? links(words) : undefined;
+  if (cited) return { href: cited, end: end + 1 + (!label || label === words ? next.length : 0), cited: `[${words}]` };
+  const href = links(labelOf(label || words || ""));
+  return href ? { href, end: end + 1 + next.length } : undefined;
+}
+
 function tokens(md: string, outside?: Outside): Token[] {
   const out: Token[] = [];
   const TAG = tagOf();
@@ -192,6 +224,8 @@ function tokens(md: string, outside?: Outside): Token[] {
   let addressEnd = 0;
   let afterSlash = -1;
   const open: Under[] = [];
+  /** In Markdown from outside, each "[" with no "]" yet, by its place in `md` and in `out`. */
+  const brackets: { at: number; token: number }[] = [];
   const text = (s: string) => {
     const last = out.at(-1);
     if (last?.t === "text") last.s += s;
@@ -269,18 +303,34 @@ function tokens(md: string, outside?: Outside): Token[] {
       PICTURE.lastIndex = i;
       const [all = ch, alt, scheme = ""] = PICTURE.exec(md) ?? [];
       const start = i + all.length - scheme.length;
-      const to = /^[ \t]*<?https?\\?:/i.test(md.slice(start)) ? addressAt(md, start, addresses) : undefined;
-      if (to) out.push({ t: "picture", alt: plain(fromMarkdown(alt!, {})), href: to.href });
-      // One beside the file the words came from stays as it is written, as a link to there does (linkOf).
-      else text(scheme ? ch : all);
-      i = to ? to.end : i + (scheme ? 1 : all.length);
+      const named = all.endsWith("]");
+      const to = named ? referenceAt(md, i + 1, start - 1, outside.links) : /^[ \t]*<?https?\\?:/i.test(md.slice(start)) ? addressAt(md, start, addresses) : undefined;
+      if (to && !to.cited) {
+        out.push({ t: "picture", alt: plain(fromMarkdown(alt!, {})), href: to.href });
+        i = to.end;
+      } else {
+        // One beside the file the words came from stays as it is written, as a link to there does (linkOf).
+        text(scheme || named ? ch : all);
+        i += scheme || named ? 1 : all.length;
+      }
     } else if (ch === "[") {
+      if (outside) brackets.push({ at: i, token: out.length });
       out.push({ t: "[" });
       i++;
-    } else if (md.startsWith("](", i)) {
-      const to = addressAt(md, i + 2, addresses);
-      if (to) out.push({ t: "](", href: to.href });
-      else text(ch);
+    } else if (ch === "]" && (outside || md[i + 1] === "(")) {
+      const from = brackets.pop();
+      // The inner brackets of "[[1]](https://…)" are words of that link.
+      const to = md[i + 1] === "(" ? addressAt(md, i + 2, addresses) : from && !(brackets.length && md.startsWith("](", i + 1)) && referenceAt(md, from.at, i, outside?.links);
+      if (to) {
+        if (to.cited) out.splice(-1, 1, { t: "text", s: to.cited });
+        out.push({ t: "](", href: to.href });
+        // A link holds no other link, so none begins before this one and ends after it.
+        brackets.length = 0;
+      } else {
+        // Brackets that are no link can be among a link's words.
+        if (from) out[from.token] = { t: "text", s: "[" };
+        text(ch);
+      }
       i = to ? to.end : i + 1;
     } else {
       text(ch);
