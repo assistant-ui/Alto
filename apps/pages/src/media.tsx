@@ -123,13 +123,19 @@ export class PageFiles {
   async send(id: string): Promise<void> {
     const { blob, url } = this.#held.get(id)!;
     this.#set(id, { url, blob, share: 0 });
+    // Others get its block before its first part is here: they are to wait for it, not say the page doesn't have it.
+    const tell = () => this.#worker.fetch(`/media/${id}?coming`, { method: "PUT" });
+    void askAgain(tell).catch(() => {});
+    const telling = setInterval(() => void tell().catch(() => {}), 30_000);
     try {
-      await upload(this.#worker, id, blob!, (share) => this.#set(id, { url, blob, share }));
+      await upload(this.#worker, id, blob!, (share) => (clearInterval(telling), this.#set(id, { url, blob, share })));
       this.#set(id, { url, blob });
       this.#coming.delete(id);
       own.keep(this.#key(id), undefined);
     } catch (e) {
       this.#set(id, { url, blob, problem: errorText(e) });
+    } finally {
+      clearInterval(telling);
     }
   }
 

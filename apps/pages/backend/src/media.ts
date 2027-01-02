@@ -3,8 +3,8 @@
 //
 //   PUT /media/<id>?size&at   the owner, editors: the bytes from `at` on, MEDIA.part at most, one part after another. A
 //                             part that is here already is a success, so one sent again goes on where it was
-//   PUT /media/<id>?coming    the same people: its bytes come later, as they are read from another page first. Said again
-//                             while that lasts (COMING)
+//   PUT /media/<id>?coming    the same people: its bytes come later, once its first part gets through or they are read
+//                             from another page. Said again while that lasts (COMING)
 //   GET /media/<id>           anyone on the page: all of it, once it is here whole
 //
 // A block says what its file is called and how it is shown; here it is only bytes, and goes out as nothing else. A file
