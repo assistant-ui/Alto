@@ -107,7 +107,7 @@ type Page = {
  *   undone   the same, as it is once every press so far is answered
  *   presses  presses for it that wait for their turn
  */
-type Made = { n: number; step?: Step; back?: number; undone?: number; presses: number };
+export type Made = { n: number; step?: Step; back?: number; undone?: number; presses: number };
 
 export function createHistory(redraw: () => void, failed: (e: unknown) => void) {
   /** In the order they were made. */
@@ -133,8 +133,11 @@ export function createHistory(redraw: () => void, failed: (e: unknown) => void) 
     redraw();
   }
 
-  /** The command is already on its way. Only recording its answer waits for earlier commands. */
-  function track(sent: Promise<Step>) {
+  /**
+   * The command is already on its way. Only recording its answer waits for earlier commands. `over`: the change that wrote
+   * the same cells just before, from an edit that is still open: the two are one step, or none where the cells are as they were.
+   */
+  function track(sent: Promise<Step>, over?: Made): Made {
     const made: Made = { n: ++count, presses: 0 };
     list.push(made);
     sent.catch(() => undefined);
@@ -142,6 +145,12 @@ export function createHistory(redraw: () => void, failed: (e: unknown) => void) 
       sent.then(
         (step) => {
           made.step = step;
+          const was = over?.step;
+          if (over && list.includes(over) && list.indexOf(over) === list.indexOf(made) - 1 && over.undone === undefined && !over.presses && was?.kind === "cells" && step.kind === "cells" && was.n === step.n) {
+            drop(over);
+            made.step = { ...step, before: was.before };
+            if (Object.keys(step.after).every((key) => sameCell(was.before[key], step.after[key]))) drop(made);
+          }
           list = list.filter((other) => other.back === undefined || other.back > made.n);
           if (list.length > UNDO_STEPS && list[0]!.step) list.shift();
         },
@@ -151,6 +160,7 @@ export function createHistory(redraw: () => void, failed: (e: unknown) => void) 
         },
       ),
     );
+    return made;
   }
 
   function replay(back: boolean, page: Page) {

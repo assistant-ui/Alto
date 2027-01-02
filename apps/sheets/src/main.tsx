@@ -34,6 +34,7 @@ import { commitFirst, composing, escapes, shortcutKey } from "alto-ui/keys";
 import { cx, Icon, IconButton, Item, Menu, Toasts, useNarrow, Waiting } from "alto-ui/kit";
 import { useCanWrite } from "alto-ui/live";
 import { keepScroll } from "alto-ui/places";
+import { onPageAway } from "alto-ui/on-page-away";
 import { saveName } from "alto-ui/save-name";
 import { RefusedWords } from "alto-ui/unsaved";
 import { useRefusedWords } from "alto-ui/use-refused-words";
@@ -111,7 +112,8 @@ import {
   type Values,
 } from "../shared/sheet";
 import { asInput, asText, asTyped, fromCommas, inputsOf, pastedRows } from "./csv";
-import { createHistory, type Step } from "./history";
+import { createHistory, type Made, type Step } from "./history";
+import { useLeft } from "./left";
 import { GONE, NOT_ALL, OTHER_CELL, PICK_AGAIN, useRowMoves } from "./rows";
 import { TryPanel, useTrying } from "./try";
 
@@ -182,7 +184,15 @@ type Editing = {
   /** What the cell showed was typed over, if only with the same: that counts in a cell whose number is being tried (writes). */
   typed?: boolean;
   pointing?: { at: number; length: number; anchor: Pos; g?: Range };
+  /** What its cell said as it was opened, or as it was last written from here: another text there is somebody else's. */
+  saw: Said;
+  /** Written while it is open (keep): what the cell said before that, for Escape, and the step to undo. */
+  kept?: { before: Said; step?: Made };
+  /** Somebody else's text in the cell that the person was told of: Enter puts theirs over it. */
+  met?: string;
 };
+/** What a cell said at `seen` row moves. */
+type Said = { key: string; seen: number; input: string };
 /** What this page put on the clipboard last, to paste as cells (formulas, bold, format) rather than as text. `seen`: how many row moves the sheet had then. */
 type Copied = { id: string; seen: number; g: Range; cells: (Cell | undefined)[][]; cut: boolean };
 
@@ -455,6 +465,7 @@ function Sheet({ worker }: { worker: LiveWorker }) {
   const followed = useRef(state?.moves.n);
 
   const words = useRefusedWords();
+  const left = useLeft(worker.id, state && { cells, moves }, (key, input) => words.add(new Error(`You were typing this in ${key} as the page closed, and the sheet doesn't say it.`), { [key]: `${key}\t${input}` }));
   /** Whether a restart now would lose something. */
   const unsaved = useRef<() => boolean>(undefined);
   unsaved.current = () => !!words.refused || outbox.entries.length > 0 || trial.changed || !!live() || (!!editingRef.current && writes(editingRef.current));
@@ -659,8 +670,11 @@ function Sheet({ worker }: { worker: LiveWorker }) {
   );
   const { track } = history;
 
-  /** Sends a change of cells, kept to undo, and answers what the file does; nothing when no cell changes. */
-  function perform(changes: Changes) {
+  /**
+   * Sends a change of cells, kept to undo, and answers what the file does; nothing when no cell changes. `expected`: only
+   * while the cells are as they are here, which somebody may be changing right now. `over`: one step to undo with that one.
+   */
+  function perform(changes: Changes, expected = false, over?: Made) {
     const before: Snapshot = {};
     const after: Snapshot = {};
     for (const [key, change] of Object.entries(changes)) {
@@ -675,14 +689,13 @@ function Sheet({ worker }: { worker: LiveWorker }) {
     if (!Object.keys(after).length) return;
     // The step's addresses are right for the count it was sent at, wherever the file then made it.
     const n = moves.n;
-    const sent = commands.write(changes, undefined, n).then((): Step => ({ kind: "cells", before, after, n }));
+    const sent = commands.write(changes, expected ? before : undefined, n).then((): Step => ({ kind: "cells", before, after, n }));
     sent.catch((e: unknown) => {
       const written: Record<string, string> = {};
       for (const [key, { input }] of Object.entries(changes)) if (input?.trim()) written[key] = `${key}\t${input}`;
       words.add(e, written);
     });
-    track(sent);
-    return sent;
+    return Object.assign(sent, { step: track(sent, over) });
   }
 
   function replay(back: boolean) {
@@ -697,10 +710,12 @@ function Sheet({ worker }: { worker: LiveWorker }) {
     history.replay(back, { commands, getState, selectRange: show, setProblem, own: (n) => own.current.add(n) });
   }
 
+  const activeInput = () => cells[activeKey]?.input ?? "";
+
   function activeEdit(from: Editing["from"], text?: string, arrows = false): Editing {
     // Textareas use LF for both the value and caret offsets. An unchanged edit must leave the stored line endings alone.
     const initial = (trial.cells[activeKey]?.input ?? "").replace(/\r\n?/g, "\n");
-    return { key: activeKey, seen: moves.n, initial, text: text ?? initial, arrows, from, typed: text !== undefined };
+    return { key: activeKey, seen: moves.n, initial, text: text ?? initial, arrows, from, typed: text !== undefined, saw: { key: activeKey, seen: moves.n, input: activeInput() } };
   }
 
   function startEdit(text?: string, arrows = false) {
@@ -738,7 +753,7 @@ function Sheet({ worker }: { worker: LiveWorker }) {
     const draft = live();
     if (draft) (draft.text = opened && !text ? undefined : text), redraw();
     // Cancelled: the edit it opened goes too, or leaving the cell would empty it.
-    else if (opened && editingRef.current?.from === "cell" && !text) setEditing(undefined);
+    else if (opened && editingRef.current?.from === "cell" && !text) endEdit();
     else composedIn(text);
   }
 
@@ -762,25 +777,69 @@ function Sheet({ worker }: { worker: LiveWorker }) {
     return !!key && key in trial.changes;
   }
 
+  /** The cell of an open edit, where the rows moved since have it; undefined when they took it with them. */
+  function cellOf({ key, seen }: { key: string; seen: number }): string | undefined {
+    const since = movesSince(moves, seen);
+    return since && addrAfter(key, since);
+  }
+
+  /** What a cell said then, as its formula reads after the rows moved since. */
+  const readNow = ({ key, seen, input }: Said) => inputAfter(input, movesSince(moves, seen) ?? [], key);
+
+  /** What somebody else wrote in the cell of an open edit meanwhile, unless it is what the person typed. */
+  function theirs(e: Editing, key: string): string | undefined {
+    const now = cells[key]?.input ?? "";
+    return now === readNow(e.saw) || now === asTyped(e.text) ? undefined : now;
+  }
+
   /**
-   * The caret left a field: `save`s what is typed in it. Not where the whole page lost the keyboard, as with a look at another tab:
-   * the person types on in the same cell. Only after the event do browsers say which it is, and by then something else may have saved it.
+   * The page is hidden or has lost the keyboard: writes what the open edit says by now, as nothing may run here again. The
+   * edit stays open, for the person to type on. What the file doesn't have then is in this browser for the next page (left.ts).
+   */
+  function keep() {
+    const e = settled();
+    const draft = e ? undefined : live();
+    if (draft?.text) return void left.keep(activeKey, moves.n, asTyped(draft.text));
+    if (!e || !writes(e)) return;
+    const input = asTyped(e.text);
+    const saved = left.keep(e.key, e.seen, input);
+    const key = cellOf(e);
+    if (!canEdit || !key || theirs(e, key) !== undefined || checkChanges(cells, { [key]: { input } }).problems.length) return;
+    const was = editingRef.current!;
+    const sent = perform({ [key]: { input } }, true, was.kept?.step);
+    const kept = { before: was.kept?.before ?? was.saw, step: sent?.step ?? was.kept?.step };
+    const saw = { key, seen: moves.n, input };
+    // What is typed from here on is what there is to write.
+    const typed = typedEdit.current!;
+    setEditing({ ...was, initial: was.text, saw, kept }, true);
+    typedEdit.current = { ...typed, initial: typed.text, saw, kept };
+    if (sent) sent.then(saved, () => undefined);
+    else saved();
+  }
+
+  /**
+   * The caret left a field: `save`s what is typed in it. Where the whole page lost the keyboard, as with a look at another tab,
+   * the edit stays open: the person types on in the same cell. Only after the event do browsers say which it is, and by then something else may have saved it.
    */
   function leftField(save: () => unknown) {
     const edit = editingRef.current;
-    setTimeout(() => document.hasFocus() && editingRef.current === edit && save());
+    setTimeout(() => editingRef.current === edit && (document.hasFocus() ? save() : keep()));
   }
 
-  /** Ends the edit, saving its text if it has something to write. */
-  function commit() {
+  /** Ends the edit, saving its text if it has something to write. `over`: also over what somebody else wrote there meanwhile, once the person was told of it. */
+  function commit(over = false) {
     const e = settled();
     if (!e) return true;
-    // Rows that moved while the edit was open took its cell with them.
-    const since = movesSince(moves, e.seen);
-    const key = since && addrAfter(e.key, since);
+    const key = cellOf(e);
     if (writes(e)) {
       if (!key) {
         setProblem(OTHER_CELL);
+        return false;
+      }
+      const met = theirs(e, key);
+      if (met !== undefined && !(over && e.met === met)) {
+        setEditing({ ...editingRef.current!, met }, true);
+        setProblem(`${key} ${met ? `says "${met.length > 40 ? `${met.slice(0, 40)}…` : met}"` : "is empty"} now: somebody else changed it while you typed. Press Enter to put yours in its place, or Escape to keep theirs.`);
         return false;
       }
       const changes = { [key]: { input: asTyped(e.text) } };
@@ -789,14 +848,23 @@ function Sheet({ worker }: { worker: LiveWorker }) {
         setProblem(`${problem ?? "You can no longer edit this sheet."} Keep a copy or press Escape to discard the edit.`);
         return false;
       }
-      perform(changes);
+      perform(changes, true, e.kept?.step);
     }
-    setEditing(undefined);
+    endEdit();
     return true;
   }
 
-  function cancel() {
+  function endEdit() {
+    left.drop();
     setEditing(undefined);
+  }
+
+  function cancel() {
+    const e = editingRef.current;
+    const key = e?.kept && cellOf(e);
+    // What was written while it was open goes too, unless somebody has written there since.
+    if (key && canEdit && (cells[key]?.input ?? "") === readNow(e.saw)) perform({ [key]: { input: readNow(e.kept!.before) } }, true, e.kept!.step);
+    endEdit();
     focusGrid();
   }
 
@@ -875,12 +943,13 @@ function Sheet({ worker }: { worker: LiveWorker }) {
     follow.current = active;
     caret.current = at;
     setEditing(base === undefined ? activeEdit("cell", text, true) : base === text ? now : { ...now, text });
+    if (document.visibilityState === "hidden") keep();
   }
 
   /** What was being typed stays in the field as an edit of no cell, which can't be saved (commit). */
   function strand(w: Waiting) {
     if (w.do !== "draft" || !w.text || w.text === w.base || editingRef.current) return;
-    setEditing({ key: "", seen: moves.n, initial: w.base ?? "", text: w.text, arrows: false, from: "cell", typed: true });
+    setEditing({ key: "", seen: moves.n, initial: w.base ?? "", text: w.text, arrows: false, from: "cell", typed: true, saw: { key: "", seen: moves.n, input: w.base ?? "" } });
   }
 
   function doWaiting(w: Waiting) {
@@ -1107,16 +1176,17 @@ function Sheet({ worker }: { worker: LiveWorker }) {
     };
   }, []);
 
-  // A drag that selects ends wherever the button comes up; an edit still open as the page goes is saved.
+  // A drag that selects ends wherever the button comes up; an edit still open as the page is hidden or goes is saved.
   useEffect(() => {
     const up = () => (dragging.current = pointingDrag.current = false);
     addEventListener("pointerup", up);
     addEventListener("pointercancel", up);
-    addEventListener("pagehide", commit);
+    // Before what is kept in this browser is written out as the page goes.
+    const offAway = onPageAway(keep, undefined, true);
     return () => {
       removeEventListener("pointerup", up);
       removeEventListener("pointercancel", up);
-      removeEventListener("pagehide", commit);
+      offAway();
     };
   });
 
@@ -1240,7 +1310,8 @@ function Sheet({ worker }: { worker: LiveWorker }) {
     let to: [number, number] | undefined;
     if (e.key === "Enter" || e.key === "Tab") {
       e.preventDefault();
-      if (!commit()) return;
+      // A key that is held told of nothing yet.
+      if (!commit(!("repeat" in e && e.repeat))) return;
       if (e.key === "Tab") tab(e.shiftKey);
       else if (e.shiftKey) move(-1, 0);
       else enter();
@@ -1613,7 +1684,12 @@ function Sheet({ worker }: { worker: LiveWorker }) {
             readOnly={!canEdit}
             value={editing?.text ?? live()?.text ?? activeCell?.input ?? ""}
             placeholder={canEdit ? "A value, or a formula: =SUM(A1:A9)" : ""}
-            onFocus={() => canEdit && !editingRef.current && (waits() || pickAgain() ? focusGrid() : setEditing(activeEdit("bar")))}
+            onFocus={() => {
+              const edit = editingRef.current;
+              // From the cell, the edit goes on here: its field lost the caret just now, and hasn't saved it yet (leftField).
+              if (edit?.from === "cell") setEditing({ ...edit, from: "bar", arrows: false }, true);
+              else if (canEdit && !edit) waits() || pickAgain() ? focusGrid() : setEditing(activeEdit("bar"));
+            }}
             ref={barInput}
             onSelect={followRows}
             onChange={(e) => setEditing({ ...(editingRef.current ?? activeEdit("bar")), text: e.target.value, pointing: undefined })}
@@ -1731,7 +1807,7 @@ function Sheet({ worker }: { worker: LiveWorker }) {
       )}
       {trial.trying && <TryPanel key={trial.trying.id} trial={trial} cells={cells} values={values} active={activeKey} pickAgain={pickAgain} canEdit={canEdit} onKeep={keepTried} onBack={stopTrying} />}
       <Toasts connection={connection} canEdit={canEdit} />
-      <RefusedWords words={words} name="Sheets text.txt" />
+      <RefusedWords words={{ ...words, dismiss: () => (left.forget(), words.dismiss()) }} name="Sheets text.txt" />
     </main>
   );
 }
