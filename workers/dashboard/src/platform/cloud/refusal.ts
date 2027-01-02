@@ -1,5 +1,6 @@
 // What an answer of /api/cloud/* that isn't ok says, and what to say when none came, here for everyone who asks there.
 import { brokeOff } from "../../../../../packages/protocol/src/cloud-answer";
+import { PartError } from "../browser/stale-chunks";
 import { ShellError } from "../telemetry/shell-error";
 
 export { brokeOff };
@@ -70,12 +71,12 @@ export const noAnswer = (again: Again = "repeatable", who = "the cloud"): string
 /**
  * The ok answer of `sending`, or a RefusalError: its refusal, or noAnswer's words when the connection was lost or `who`
  * broke off under it (brokeOff).
- * A call its own caller aborted throws as it does.
+ * A call its own caller aborted throws as it does, and so does one that never went out, as a part of Alto didn't load.
  */
 export async function answered(again: Again, sending: Promise<Response>, who?: string): Promise<Response> {
   const lost = () => new RefusalError("unavailable", noAnswer(again, who));
   const res = await sending.catch((e: unknown) => {
-    throw e instanceof RefusalError || (e as { name?: unknown } | null)?.name === "AbortError" ? e : lost();
+    throw e instanceof RefusalError || e instanceof PartError || (e as { name?: unknown } | null)?.name === "AbortError" ? e : lost();
   });
   if (res.ok) return res;
   const body = (await res.json().catch(() => null)) as { error?: unknown } | null;

@@ -45,7 +45,7 @@ export function LiveWorkerOpen({ id, page }: { id: string; page?: string }) {
     let dead = false;
     const retry = (why: string) => wait(() => setAttempt((n) => n + 1), why);
     (async (): Promise<State | undefined> => {
-      const go = (liveFile: string) => {
+      const go = (liveFile: string): undefined => {
         if (!dead) void navigate(`/apps/${liveFile}${page ?? ""}${search}${hash}`, { replace: true });
       };
       // Opened here before: its live file.

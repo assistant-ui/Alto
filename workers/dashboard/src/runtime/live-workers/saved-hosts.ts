@@ -33,7 +33,7 @@ import { ownJar } from "../../account/sign-in/sign-in";
 const PENDING = "alto-host-pending";
 const listeners = new Set<() => void>();
 const unregister = new Map<string, () => void>();
-type RegisteredHost = LiveWorkerHost & Pick<LiveWorkerHostClient, "origin" | "signedOut" | "agentSessions" | "shellCall"> & { discover(): Promise<void> };
+type RegisteredHost = LiveWorkerHost & Pick<LiveWorkerHostClient, "origin" | "signedOut" | "agentSessions" | "shellCall"> & { /** Its client is here, or why not. */ ready(): Promise<unknown>; discover(): Promise<void> };
 const clients = new Map<string, RegisteredHost>();
 
 export interface SavedHost {
@@ -135,6 +135,7 @@ function savedClient(h: SavedHost): RegisteredHost {
     get alwaysOn() { return client?.alwaysOn ?? false; },
     get agentSessions() { return client?.agentSessions ?? false; },
     get signedOut() { return client?.signedOut ?? false; },
+    ready: load,
     discover: () => load().then(() => discovered, () => {}),
     create: async (...args) => (await load()).create(...args),
     list: async (...args) => (await load()).list(...args),
@@ -357,8 +358,13 @@ export async function filesOnHost(id: string): Promise<HostFile[]> {
 
 /** One of the shell's own agent session calls to a saved host that runs them (shellCall). */
 export async function hostSessionCall(id: string, method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<Response> {
-  if (!clients.get(id)?.agentSessions) await hostsRead();
+  await started?.catch(() => {});
   const client = clients.get(id);
+  if (client && !client.agentSessions) {
+    // Without its client nothing is known of the host: that says so itself.
+    await client.ready();
+    await Promise.race([client.discover(), new Promise((done) => setTimeout(done, 5_000))]);
+  }
   if (!client?.agentSessions) return Response.json({ error: "not-connected", message: `Alto isn't connected to ${id}, or ${id} didn't say it runs agent sessions.` }, { status: 404 });
   return client.shellCall(method, path, body, signal);
 }
