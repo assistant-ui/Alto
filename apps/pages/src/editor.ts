@@ -2105,7 +2105,10 @@ export class Editor {
     if (this.picks.length) return this.#pickedKey(e) ? take() : undefined;
     const mod = e.metaKey || e.ctrlKey;
     const key = shortcutKey(e);
-    if (mod && e.altKey && /^Digit[0-3]$/.test(e.code)) return take(() => this.turn((["text", "h1", "h2", "h3"] as const)[Number(e.code.slice(5))]!));
+    const digit = mod && e.altKey ? /^Digit([0-3])$/.exec(e.code)?.[1] : undefined;
+    // AltGr, which types @, # and }, is Ctrl and Alt on Windows: what it types is the text's. A press that answers with the
+    // key's own digit, or with what French AZERTY has there, is the shortcut (Firefox calls any Ctrl+Alt AltGraph, and a Mac's ⌥ too).
+    if (digit && (e.metaKey || !e.getModifierState("AltGraph") || e.key === digit || e.key === "à&é\""[Number(digit)])) return take(() => this.turn((["text", "h1", "h2", "h3"] as const)[Number(digit)]!));
     // What a press turns on and off goes once for a key that is held.
     const once = (act: () => unknown) => take(e.repeat ? undefined : act);
     if (mod && e.shiftKey && /^Digit[789]$/.test(e.code)) return once(() => this.turn(({ 7: "number", 8: "bullet", 9: "todo" } as const)[e.code.slice(5) as "7"]!, undefined, true));
