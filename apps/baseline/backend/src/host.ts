@@ -2,7 +2,7 @@
 // one instance, served by @alto-os/sdk/statewire's statewireFile (baselineHost). The notes live in the file's SQLite (Store); the
 // state is what the page shows, read from there when the host is built and kept in step by each command.
 //
-//   State   { notes: [{ id, text, at, by?, picture? }], here }   from the foot of the wall up, so a new one is last (order.ts); picture: when it was put on, and `look` has it. by: who added it, themselves or their agent. here: who has the file open (alto-ui/here-host)
+//   State   { notes: [{ id, text, at, by?, picture?, moved? }], here }   from the foot of the wall up, so a new one is last (order.ts); picture: when it was put on, and `look` has it. by: who added it, themselves or their agent. here: who has the file open (alto-ui/here-host)
 //   Tools   below: each says itself what it does and takes
 //   Events  added   a new note, from the page or an agent
 //
@@ -23,7 +23,7 @@ import { tool, useMcpEvent, useMcpServer } from "statewire/mcp";
 import { mayGo, notDone } from "alto-ui/as-seen";
 import { revOf, sameNote, samePicture, type Saw } from "../../shared/saw";
 import { MAX_CHARS } from "../../shared/limits";
-import { between, movedSince, place, type Between } from "../../shared/order";
+import { above, place, type Move } from "../../shared/order";
 import type { Atomic } from "../../../shared/statewire-app";
 import { wholeCommands } from "../../../shared/whole-commands";
 
@@ -31,7 +31,7 @@ import { wholeCommands } from "../../../shared/whole-commands";
  * `by`: the person who added it, and whether an agent of theirs did it for them; a note from before this was kept has none.
  * `picture`: when the picture on it was put there, so that a page knows a new one.
  */
-type Note = { id: number; text: string; at: number; by?: { user: string; agent: boolean }; picture?: number };
+type Note = { id: number; text: string; at: number; by?: { user: string; agent: boolean }; picture?: number; moved?: string };
 export type State = { notes: Note[]; here: OpenIn[] };
 export type Commands = {
   /** `once`: the page's id for this note, the same when it is sent again (alto-ui/once). `agent`: an agent adds it for the person: Alto's assistant, or one with the tools below. */
@@ -43,8 +43,8 @@ export type Commands = {
   picture(id: number, data: string | null, saw?: Partial<Saw>): { id: number; picture?: number | null };
   /** The picture on a note. */
   look(id: number): { data: string };
-  /** Moves a note right after another on the wall, or with null to its top. `saw`: the two it was between on the page; one somebody else moved since stays. */
-  move(id: number, under: number | null, saw?: Between): { id: number };
+  /** Moves a note right after another on the wall, or with null to its top. `saw`: the note's last move. Leave the old page's third argument empty for older files. */
+  move(id: number, under: number | null, _legacy?: unknown, mark?: Move): { id: number };
   /** `saw`, here and in picture: the note as it was on the page; what somebody else changed since stays. */
   remove(id: number, saw?: Partial<Saw>): { removed: number };
 };
@@ -65,6 +65,7 @@ export class Store {
     sql(`CREATE TABLE IF NOT EXISTS notes (id INTEGER PRIMARY KEY AUTOINCREMENT, text TEXT NOT NULL, at INTEGER NOT NULL)`);
     sql(`CREATE TABLE IF NOT EXISTS pictures (note INTEGER PRIMARY KEY, data TEXT NOT NULL, at INTEGER NOT NULL)`);
     sql(`CREATE TABLE IF NOT EXISTS authors (note INTEGER PRIMARY KEY, user TEXT NOT NULL, agent INTEGER NOT NULL)`);
+    sql(`CREATE TABLE IF NOT EXISTS moves (note INTEGER PRIMARY KEY, moved TEXT NOT NULL)`);
     // The notes' ids in the order somebody gave them, as JSON. One that isn't in it is newer, so it comes after.
     sql(`CREATE TABLE IF NOT EXISTS wall (id INTEGER PRIMARY KEY CHECK (id = 1), notes TEXT NOT NULL)`);
   }
@@ -73,9 +74,10 @@ export class Store {
     const [wall] = this.#sql(`SELECT notes FROM wall`);
     const places = new Map((wall ? (JSON.parse(String(wall.notes)) as number[]) : []).map((id, i) => [id, i]));
     const at = (note: Note) => places.get(note.id) ?? places.size;
-    const notes = this.#sql(`SELECT id, text, notes.at, user, agent, pictures.at AS picture FROM notes LEFT JOIN authors ON authors.note = id LEFT JOIN pictures ON pictures.note = id ORDER BY id`).map((r) => ({
+    const notes = this.#sql(`SELECT id, moved, text, notes.at, user, agent, pictures.at AS picture FROM notes LEFT JOIN authors ON authors.note = id LEFT JOIN pictures ON pictures.note = id LEFT JOIN moves ON moves.note = id ORDER BY id`).map((r) => ({
       id: Number(r.id),
       text: String(r.text),
+      ...(r.moved !== null && { moved: String(r.moved) }),
       at: Number(r.at),
       ...(r.user !== null && { by: { user: String(r.user), agent: !!r.agent } }),
       ...(r.picture !== null && { picture: Number(r.picture) }),
@@ -95,7 +97,8 @@ export class Store {
     this.#sql(`UPDATE notes SET text = ? WHERE id = ?`, text, id);
   }
 
-  arrange(ids: number[]) {
+  arrange(ids: number[], id: number, moved: string) {
+    this.#sql(`INSERT OR REPLACE INTO moves (note, moved) VALUES (?, ?)`, id, moved);
     this.#sql(`INSERT INTO wall (id, notes) VALUES (1, ?) ON CONFLICT (id) DO UPDATE SET notes = excluded.notes`, JSON.stringify(ids));
   }
 
@@ -116,6 +119,7 @@ export class Store {
 
   remove(id: number): boolean {
     this.wipe(id);
+    this.#sql(`DELETE FROM moves WHERE note = ?`, id);
     this.#sql(`DELETE FROM authors WHERE note = ?`, id);
     return this.#sql(`DELETE FROM notes WHERE id = ? RETURNING id`, id).length > 0;
   }
@@ -205,15 +209,23 @@ const BaselineHost = resource((file: BaselineFile) => {
       if (!data) throw new StatewireReject("This note has no picture.", { code: "not-found" });
       return { data };
     },
-    move(id: number, under: number | null, saw?: Between) {
+    move(id: number, under: number | null, _legacy?: unknown, mark?: Move) {
       if (!canWrite(this)) throw new StatewireReject("Only the file's owner and editors move notes.", { code: "forbidden" });
       const has = (one: number) => state.notes.some((n) => n.id === one);
       if (!has(id) || (under !== null && !has(under))) throw new StatewireReject("This note was removed.", { code: "not-found" });
       if (id === under) throw new StatewireReject("A note can't go under itself.", { code: "invalid" });
-      if (between(state.notes, id).above === under) return { id };
-      if (movedSince(state.notes, id, saw)) throw new StatewireReject("Someone has moved that note since, so it stays.", { code: "changed" });
+      const note = state.notes.find((n) => n.id === id)!;
+      if (mark && (typeof mark.move !== "string" || !mark.move || mark.move.length > 64)) throw new StatewireReject("Invalid move id.", { code: "invalid" });
+      if (mark && note.moved === mark.move) return { id };
+      if (mark && (note.moved ?? null) !== mark.saw) {
+        if (above(state.notes, id) === under) return { id };
+        throw new StatewireReject("Someone has moved that note since, so it stays.", { code: "changed" });
+      }
+      if (!mark && above(state.notes, id) === under) return { id };
       const ids = place(state.notes.map((n) => ({ id: n.id })), id, under).map((n) => n.id);
-      file.notes.arrange(ids);
+      const moved = mark?.move ?? crypto.randomUUID();
+      file.notes.arrange(ids, id, moved);
+      note.moved = moved;
       state.notes = ids.map((one) => state.notes.find((n) => n.id === one)!);
       return { id };
     },
@@ -244,7 +256,7 @@ const BaselineHost = resource((file: BaselineFile) => {
         description: "The file's notes, from the foot of the wall up: the last is at its top, where a new one goes. Each with its rev, which change and remove ask for.",
         parameters: { type: "object", properties: {} },
         annotations: { readOnlyHint: true },
-        execute: () => ({ notes: state.notes.map((n) => ({ ...n, rev: revOf(n) })) }),
+        execute: () => ({ notes: state.notes.map(({ moved: _, ...n }) => ({ ...n, rev: revOf(n) })) }),
       }),
       add: tool({
         description: `Adds a note, up to ${MAX_CHARS} characters. Answers its id, and its rev, which change and remove ask for.`,

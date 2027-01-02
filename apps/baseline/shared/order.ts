@@ -1,14 +1,6 @@
-/** The notes right above and below one on the wall, null at its top and its foot. */
-export type Between = { above: number | null; below: number | null };
-export const between = (notes: { id: number }[], id: number): Between => {
-  const at = notes.findIndex((n) => n.id === id);
-  return { above: notes[at + 1]?.id ?? null, below: notes[at - 1]?.id ?? null };
-};
-/** Whether somebody moved a note since it was between `saw`. With one of the two beside it still, only the other came, went or moved. */
-export const movedSince = (notes: { id: number }[], id: number, saw?: Between): boolean => {
-  const now = between(notes, id);
-  return !!saw && now.above !== saw.above && now.below !== saw.below;
-};
+/** A page sends the last move it saw (null for none), and an id for this move. */
+export type Move = { saw: string | null; move: string };
+export const above = (notes: { id: number }[], id: number) => notes[notes.findIndex((n) => n.id === id) + 1]?.id ?? null;
 
 /**
  * The notes with one moved, for the file and for the page before the file answers. They are kept from the foot of the wall

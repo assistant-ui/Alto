@@ -26,7 +26,7 @@ import { showApp } from "../../shared/show-app";
 import { notKept, useKeepUnsent } from "../../shared/use-keep-unsent";
 import type { Commands, State } from "../backend/src/host";
 import { sameNote, type Saw } from "../shared/saw";
-import { movedSince, place } from "../shared/order";
+import { place } from "../shared/order";
 import { takenBack, type Desk, type Wrote } from "./assistant";
 import { Bar } from "./bar";
 import { useDraft } from "./draft";
@@ -47,8 +47,11 @@ function field() {
 /** A moved note is where it was let go at once, before the file answers, and a changed one says what was typed. */
 function optimistic(draft: State, command: Statewire.Command<Commands>) {
   if (command.method === "move") {
-    const [id, under, saw] = command.params;
-    if (!movedSince(draft.notes, id, saw)) draft.notes = place(draft.notes, id, under);
+    const [id, under, , mark] = command.params;
+    const note = draft.notes.find((n) => n.id === id);
+    if (!note || (mark && (note.moved ?? null) !== mark.saw)) return;
+    if (mark) note.moved = mark.move;
+    draft.notes = place(draft.notes, id, under);
   }
   if (command.method === "remove") draft.notes = draft.notes.filter((n) => n.id !== command.params[0] || !sameNote(n, command.params[1]));
   if (command.method !== "change") return;
@@ -248,7 +251,7 @@ function Notes({ worker }: { worker: LiveWorker }) {
       });
     });
 
-  const moves = useMoves(state?.notes ?? [], () => getState()?.notes ?? [], (id, under, saw) => void run(() => commands.move(id, under, saw)));
+  const moves = useMoves(state?.notes ?? [], () => getState()?.notes ?? [], (id, under, saw) => void run(() => commands.move(id, under, null, { saw, move: crypto.randomUUID() })));
 
   return (
     <>

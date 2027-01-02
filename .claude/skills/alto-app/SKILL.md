@@ -147,6 +147,7 @@ Put it under the category Explore lists it in for the team, by what it is for: `
   writes nothing (no seeded rows, no command sent), so Alto can hand a draft left blank out again.
 - Anything that is gone for good or for everyone: `Confirm` first.
 - Somebody else's change arriving while this person is typing: `useDraft`. Where two may write in one text, `useSharedDraft` (`alto-ui/shared-draft`), never a `useState` draft sent on each key.
+- For late changes, compare the mark the file wrote on the thing that changed (like a picture’s time). Its neighbors can change without it moving.
 - A change shows at once, before the server answers: `useStatewire`'s `optimistic` (`apps/docs/src/main.tsx`).
 
 **Code an app doesn't trust.** A sandboxed frame has an origin of its own but not a thread: a script in it that never ends

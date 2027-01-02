@@ -2,7 +2,7 @@
 // and the file hears of it once, where it is let go. Escape puts it back.
 import { useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
 import { flushSync } from "react-dom";
-import { between, place, type Between } from "../shared/order";
+import { above, place } from "../shared/order";
 
 /** How far the pointer goes before it is a drag, and how near the wall's edge it scrolls, how fast. */
 const SLOP = 4;
@@ -11,7 +11,7 @@ const SPEED = 12;
 const calm = matchMedia("(prefers-reduced-motion: reduce)");
 
 /** `notes`: as the file has them (order.ts). `order`: each one's place on the wall while one is moved, for CSS: the page's elements stay where they are, so nothing is let go of. */
-export function useMoves(notes: { id: number }[], current: () => { id: number }[], onMove: (id: number, under: number | null, saw: Between) => void) {
+export function useMoves(notes: { id: number }[], current: () => { id: number; moved?: string }[], onMove: (id: number, under: number | null, saw: string | null) => void) {
   const wall = useRef<HTMLUListElement>(null);
   const [held, setHeld] = useState<{ id: number; under: number | null }>();
   const shown = (held ? place(notes, held.id, held.under) : notes).map((note) => note.id).reverse();
@@ -39,7 +39,9 @@ export function useMoves(notes: { id: number }[], current: () => { id: number }[
     const card = e.currentTarget.closest("li")!;
     const { pointerId, clientX: x0, clientY: y0 } = e;
     const at = card.getBoundingClientRect();
-    const saw = between(current(), id);
+    const now = current();
+    const from = above(now, id);
+    const saw = now.find((n) => n.id === id)?.moved ?? null;
     let [x, y] = [x0, y0];
     let frame = 0;
     /** After this many on the wall, itself not counted. */
@@ -76,7 +78,7 @@ export function useMoves(notes: { id: number }[], current: () => { id: number }[
       if (ev.pointerId !== pointerId) return;
       [x, y] = [ev.clientX, ev.clientY];
       if (frame || Math.hypot(x - x0, y - y0) < SLOP) return;
-      flushSync(() => setHeld({ id, under: saw.above }));
+      flushSync(() => setHeld({ id, under: from }));
       draw();
     };
     const end = (keep: boolean) => {
@@ -85,7 +87,7 @@ export function useMoves(notes: { id: number }[], current: () => { id: number }[
       if (!frame) return;
       const { shown, onMove } = latest.current;
       const under = shown[shown.indexOf(id) - 1] ?? null;
-      const moved = keep && under !== saw.above;
+      const moved = keep && under !== from;
       glide(() => {
         card.style.translate = "";
         setHeld(undefined);
@@ -109,7 +111,7 @@ export function useMoves(notes: { id: number }[], current: () => { id: number }[
     const rest = shown.filter((one) => one !== id);
     const at = shown.indexOf(id);
     const index = at + step;
-    if (index >= 0 && index <= rest.length) glide(() => onMove(id, rest[index - 1] ?? null, between(now, id)));
+    if (index >= 0 && index <= rest.length) glide(() => onMove(id, rest[index - 1] ?? null, now.find((n) => n.id === id)?.moved ?? null));
   };
 
   return { wall, held: held?.id, order: (id: number) => (held ? shown.indexOf(id) : undefined), onPointerDown, onKeyDown };
