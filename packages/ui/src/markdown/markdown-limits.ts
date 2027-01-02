@@ -70,25 +70,30 @@ export const addressed = () => (tree: Node) => {
 };
 
 /**
- * A remark step for a message: "[PR]: https://…" defines a link to Markdown, and one nobody points to draws nothing, so a
- * message of it would show empty. It shows as written, but for a hidden comment ("[//]: # (…)"). In a file it stays hidden.
+ * A remark step for a message: "[PR]: https://…" defines a link to Markdown and "[^1]: …" a footnote, and one nobody points to
+ * draws nothing, so a message of it would show empty. It shows as written, but for a hidden comment ("[//]: # (…)"). In a file it stays hidden.
  */
 export function defined(this: { parse: (text: string) => unknown }) {
+  const defines = (n: Node) => n.type === "definition" || n.type === "footnoteDefinition";
+  /** [1] and [^1] may both be there. */
+  const nameOf = (n: Node) => `${n.type.startsWith("footnote") ? "^" : ""}${n.identifier}`;
   return (tree: Node, file: { value: unknown }) => {
     const used = new Set<string>();
-    const found: Node[] = [];
+    const over: Node[] = [];
     const left = [tree];
     for (let n = left.pop(); n; n = left.pop()) {
-      if (n.type === "definition") found.push(n);
-      else if (n.type === "linkReference" || n.type === "imageReference") used.add(n.identifier!);
-      for (const c of n.children ?? []) left.push(c as Node);
+      if (n.type === "linkReference" || n.type === "imageReference" || n.type === "footnoteReference") used.add(nameOf(n));
+      const children = (n.children ?? []) as Node[];
+      if (children.some(defines)) over.push(n);
+      for (const c of children) left.push(c);
     }
-    for (const n of found) {
-      if (used.has(n.identifier!) || n.url === "#" || !n.url) continue;
-      const blocks = this.parse(`\\${String(file.value).slice(n.position!.start.offset, n.position!.end.offset)}`) as Node;
-      n.type = "paragraph";
-      n.children = (blocks.children as Node[]).flatMap((block) => block.children ?? []);
-    }
+    const shown = (n: Node): Node[] => {
+      if (!defines(n) || used.has(nameOf(n)) || (n.type === "definition" && (n.url === "#" || !n.url))) return [n];
+      const written = String(file.value).slice(n.position!.start.offset, n.position!.end.offset);
+      // A footnote's further paragraphs are set in, which would make them code.
+      return (this.parse(`\\${written.replace(/\n {1,4}/g, "\n")}`) as Node).children as Node[];
+    };
+    for (const n of over) n.children = (n.children as Node[]).flatMap(shown);
   };
 }
 
