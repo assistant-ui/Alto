@@ -1070,7 +1070,8 @@ function Sheet({ worker }: { worker: LiveWorker }) {
   function onGridKey(e: KeyboardEvent<HTMLDivElement>) {
     const inField = e.target === editorInput.current;
     if ((!inField && e.target !== e.currentTarget) || composes(e)) return;
-    if (inField && editingRef.current?.from === "cell") return editKey(e);
+    // Not past the keys that still wait, which opened this edit.
+    if (inField && editingRef.current?.from === "cell" && !waits()) return editKey(e);
     // What the grid leaves to the browser goes to it at once: ⌘C, ⌘X and ⌘V, which come back as copy, cut and paste
     // (refused with a line while rows are on their way), and its own shortcuts.
     if ((e.metaKey || e.ctrlKey) && !e.altKey && !["z", "y", "b", "a"].includes(shortcutKey(e))) return gridKey(e);

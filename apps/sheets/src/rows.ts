@@ -33,9 +33,11 @@ export function useRowMoves<Action>({ moves, commands, selectRange, setProblem, 
   const waitlist = useRef<Action[]>([]);
   const handling = useRef(false);
   const placed = useRef(false);
+  /** What waited was done just now and isn't drawn yet: a key at this moment would find the grid and its field as they were before it. */
+  const undrawn = useRef(false);
   const dropped = useRef(false);
 
-  const waits = () => !handling.current && (!!moving.current || waitlist.current.length > 0);
+  const waits = () => !handling.current && (!!moving.current || waitlist.current.length > 0 || undrawn.current);
   /** `another`: it moves rows itself. `rows`: it is for just these, wherever they are by then. */
   function hold(action: Action, another = false, rows?: Range) {
     if (another && late.current && !waits()) wait(Object.assign(late.current, { col: undefined }));
@@ -136,6 +138,7 @@ export function useRowMoves<Action>({ moves, commands, selectRange, setProblem, 
 
   // Each action needs the selection and edit left by the preceding draw. Another move pauses the list again.
   useEffect(() => {
+    undrawn.current = false;
     if (placed.current) {
       placed.current = false;
       return waitlist.current.length ? redraw() : undefined;
@@ -149,6 +152,7 @@ export function useRowMoves<Action>({ moves, commands, selectRange, setProblem, 
       handling.current = false;
     }
     if (!waitlist.current.length && !moving.current) focus();
+    undrawn.current = true;
     redraw();
   });
 
