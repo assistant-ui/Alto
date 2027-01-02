@@ -15,7 +15,7 @@ import { Constraints } from "./constraints";
 import { render } from "./markdown";
 import { call, Colophon, decider, go, Header, isOwner, Link, post, Quiet, Screen, Time } from "./page";
 import { blueprintShown, editLine, pageOf, reasonLine, type Asking, type BlueprintShown, type Summary, type View } from "./routes";
-import { clearAsk, currentShown, thisVisit, patch, setShown, show } from "./state";
+import { clearAsk, currentShown, thisVisit, patch, saving, setShown, show } from "./state";
 import { TooLong } from "./too-long";
 
 /** What the change in front is, and where it stands, for the review bar's kicker. */
@@ -41,16 +41,16 @@ function kindLine(bp: Pick<Blueprint, "kind" | "noLook">) {
 }
 
 async function changeLook(id: string, noLook: boolean) {
-  const here = thisVisit();
+  const asked = thisVisit();
   if (noLook && !(await confirm({ title: "No look needed?", text: "Waiting and future edits go straight to history. Every version stays available. Proposals still need a decision.", action: "Skip looks" }))) return;
-  if (!here()) return;
+  const cur = asked();
+  if (cur?.name !== "blueprint") return;
+  const here = saving(cur.page);
   patch({ busy: true, failed: undefined });
   try {
     await post(`/blueprints/${id}/look`, { noLook, reason: noLook ? "The owner chose to skip looks for this spec." : "The owner wants to see new edits." });
-    if (here()) {
-      patch({ busy: false });
-      await show();
-    }
+    const fresh = await blueprintShown(id, undefined, cur.page.version);
+    if (here()) setShown(fresh);
   } catch (e) {
     if (here()) patch({ busy: false, failed: errorText(e) });
   }
@@ -129,7 +129,9 @@ async function act(p: Proposal, path: string, body: unknown) {
     ]);
     const s = here();
     if (!s) return;
-    const next = nextOf(rows, rows === was ? waiting : (own ?? s.page.waiting ?? []), row) ?? nextOf(was, waiting, row);
+    // Its other edits first: they still wait, maybe under the same number.
+    const rest = p.edit ? waiting.find((w) => w.edit && w.blueprint === id) : undefined;
+    const next = rest ?? nextOf(rows, rows === was ? waiting : (own ?? s.page.waiting ?? []), row) ?? nextOf(was, waiting, row);
     if (next) open(next);
     else go("/", true);
   } catch (e) {

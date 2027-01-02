@@ -127,7 +127,7 @@ const CHANGE = {
     kind: { type: "string", description: "applied (an edit), proposed, revised, returned (the owner commented), acknowledged, archived (an edit closed without a look), rejected, withdrawn or replied." },
     blueprint: { type: "string" },
     proposal: { type: "integer" },
-    data: { type: "object", description: "reason, by, status, revision; comment for returned, archived or rejected. Not the version: read_blueprint has that, with its text." },
+    data: { type: "object", description: "reason, by, status, revision; comment for returned, archived or rejected; for an acknowledged edit, count: how many of the blueprint's edits that look closed. Not the version: read_blueprint has that, with its text." },
   },
   required: ["seq", "at", "kind", "blueprint", "proposal", "data"],
 } as const;
@@ -145,7 +145,7 @@ const REVIEW_CHANGE = {
 const BlueprintsHost = resource((file: BlueprintsFile) => {
   const [state] = useStatewireState(() => ({ head: file.store.head() }));
   const proposed = useMcpEvent({ description: "A proposal waits for the owner: a new one, or one its proposer revised.", payload: CHANGE });
-  const decided = useMcpEvent({ description: "The owner decided on a change: acknowledged a proposal (it is the blueprint's next version), rejected it, archived an edit by removing the blueprint, or commented on a proposal or an edit (it went back to its author).", payload: CHANGE });
+  const decided = useMcpEvent({ description: "The owner decided on a change: acknowledged a proposal (it is the blueprint's next version), looked at a blueprint's edits (one acknowledged event closes all that waited, up to the version shown; data.count is how many), rejected a proposal, archived an edit by removing the blueprint, or commented on a proposal or an edit (it went back to its author).", payload: CHANGE });
   const answered = useMcpEvent({ description: "The owner agreed or disagreed with a hunch's verdict on a review (read_review).", payload: REVIEW_CHANGE });
   const missed = useMcpEvent({ description: "The owner added a hunch a review missed.", payload: REVIEW_CHANGE });
   const { emit: emitProposed } = proposed;

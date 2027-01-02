@@ -17,6 +17,8 @@ export function thisVisit() {
   const sent = opening ? undefined : visit;
   return () => (!opening && sent === visit ? shown : undefined);
 }
+/** The page a save began on, while it waits for it. A trip to History and back can leave this very page on screen. A new visit has its own. */
+export const saving = (page: BlueprintShown["page"]) => () => (shown?.name === "blueprint" && shown.page === page && shown.busy ? shown : undefined);
 export function setShown(next: Shown) {
   shown = next;
   for (const draw of drawn) draw();
@@ -46,7 +48,7 @@ export async function show() {
   // Read from here on, it has every change heard so far.
   behind = false;
   const route = routeOf(location);
-  const saving = shown?.name === "blueprint" && !shown.front && shown.busy;
+  const inSave = shown?.name === "blueprint" && !shown.front && shown.busy;
   let next: Shown;
   try {
     next = withKept(await load(route));
@@ -59,7 +61,7 @@ export async function show() {
   opening = false;
   if (shown?.name === "blueprint" && !shown.front && route.name === "blueprint" && route.id === shown.page.id && route.focus === undefined) {
     // Back before History opened. The save reads the page itself and keeps the words if it fails.
-    if (saving || shown.busy) return arrive(shown);
+    if (inSave || shown.busy) return arrive(shown);
     // Keep an unsent rule, including the text its author originally saw.
     if (shown.rule) {
       if (next.name === "problem") return arrive({ ...shown, failed: next.text });

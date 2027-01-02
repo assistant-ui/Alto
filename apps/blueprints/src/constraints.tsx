@@ -8,18 +8,14 @@ import { inline } from "./markdown";
 import { isOwner, post } from "./page";
 import { blueprintShown, type BlueprintShown } from "./routes";
 import { TooLong } from "./too-long";
-import { currentShown, patch, refresh, sendRule, setShown } from "./state";
+import { currentShown, patch, refresh, saving, sendRule, setShown } from "./state";
 
 /** A constraint made, changed or removed by you, at once; then the blueprint read again. */
 async function saveRule(id: string, r: { id?: number; text?: string; remove?: boolean; was?: string }) {
   const cur = currentShown();
   if (cur?.name !== "blueprint" || cur.page.id !== id || cur.front) return;
   const sent = cur.rule;
-  // A trip to History and back can leave this very page on screen. A new visit has its own page.
-  const here = () => {
-    const s = currentShown();
-    return s?.name === "blueprint" && s.page === cur.page && s.busy ? s : undefined;
-  };
+  const here = saving(cur.page);
   /** A rule you began since, having cancelled this one: it stays. */
   const begun = (s: BlueprintShown) => (s.rule === sent ? undefined : s.rule);
   patch({ busy: true, failed: undefined });
