@@ -2591,7 +2591,7 @@ export function deletedRows(cells: Cells, at: number, count: number): { gone: Ce
   return { gone, mend };
 }
 
-/** `was`, a formula from before rows were deleted, with each range as far down as in `now`, the same formula since: it may have taken in rows put in above it. One that can't be read stays as it was. */
+/** `was`, a formula from before rows were deleted, with each range as far down as in `now`, the same formula since: it may have taken in rows put in above it. A range with no last row (A2:A) has the sheet's. One that can't be read stays as it was. */
 function reaching(was: string, now: string): string {
   let old: Token[];
   let since: Token[];
@@ -2600,7 +2600,7 @@ function reaching(was: string, now: string): string {
   } catch {
     return was;
   }
-  const bottom = (t?: Token) => (t?.t === "ref" && t.b ? Math.max(t.a.r ?? 0, t.b.r ?? 0) : 0);
+  const bottom = (t?: Token) => (t?.t === "ref" && t.b ? Math.max(t.a.r ?? MAX_ROWS, t.b.r ?? MAX_ROWS) : 0);
   // From the last one, so the places of those before it stay.
   return old.reduceRight((out, t, i) => (bottom(since[i]) > bottom(t) ? out.slice(0, t.s + 1) + now.slice(since[i]!.s + 1, since[i]!.e + 1) + out.slice(t.e + 1) : out), was);
 }
