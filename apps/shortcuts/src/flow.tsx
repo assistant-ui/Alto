@@ -72,10 +72,11 @@ export function Flow({
   const list = useRef<HTMLOListElement>(null);
   /** The menu was opened from its own button, as by keyboard: the focus goes with a step it moves. A mouse leaves it where it was. */
   const held = useRef(false);
+  const optionsButton = (index: number) => list.current?.querySelectorAll<HTMLButtonElement>(".step > .row button")[index];
   const shift = (from: number, to: number) => {
     move(from, to);
     // The moved step is drawn anew, and the button that had the focus goes with the old one.
-    if (held.current) requestAnimationFrame(() => list.current?.querySelectorAll<HTMLElement>(".step > .row button")[to]?.focus({ preventScroll: true }));
+    if (held.current) requestAnimationFrame(() => optionsButton(to)?.focus({ preventScroll: true }));
   };
   return (
     <>
@@ -102,7 +103,7 @@ export function Flow({
                       key={stepKey}
                       align="end"
                       trigger={<IconButton icon={MoreHorizontalIcon} label={title + " options"} />}
-                      onOpenChange={(open) => open && (held.current = !!document.activeElement?.closest(".step > .row"))}
+                      onOpenChange={(open) => open && (held.current = document.activeElement === optionsButton(i))}
                     >
                       <Item icon={ArrowUp02Icon} disabled={!i} onSelect={() => shift(i, i - 1)}>
                         Move up
