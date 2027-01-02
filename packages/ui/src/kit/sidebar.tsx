@@ -224,14 +224,19 @@ export const SidebarFold = ({ label, open, children, ...row }: { label: string; 
     <SidebarItem {...row}>
       <span translate="no">{label}</span>
     </SidebarItem>
-    <Fold open={open}>
-      <Level value={1}>{children}</Level>
-    </Fold>
+    <FoldRows open={open} level={1}>{children}</FoldRows>
   </div>
 );
 
 /** How many folders a row is in, which is how far in it stands. */
 const Level = createContext(0);
+
+/** Mount rows on the first open and keep them for the closing animation and later opens. */
+function FoldRows({ open, level, children }: { open: boolean; level: number; children: ReactNode }) {
+  const [drawn, setDrawn] = useState(open);
+  if (open && !drawn) setDrawn(true);
+  return <Fold open={open}>{drawn && <Level value={level}>{children}</Level>}</Fold>;
+}
 
 /**
  * A folder of a tree, as Notion's sidebar has a page with pages in it: a press folds what is in it out under it, a step further in with its own
@@ -245,9 +250,7 @@ export function SidebarFolder({ id, label, media, open, over, onFold, end, drag,
       <SidebarItem media={media} unfolded={open} drag={drag} end={end} onClick={onFold}>
         <span translate="no">{label}</span>
       </SidebarItem>
-      <Fold open={open}>
-        <Level value={level + 1}>{children}</Level>
-      </Fold>
+      <FoldRows open={open} level={level + 1}>{children}</FoldRows>
     </div>
   );
 }
