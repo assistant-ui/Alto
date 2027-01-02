@@ -10,7 +10,7 @@
 //     platform's own key (KeyStore). Legacy Ed25519 apps rotate to P-384 on next deploy and dual-list both keys in
 //     their DID document. No route returns a private key and nothing logs it.
 //   - its deployments: every build Mint signed for it, each kept by the cloud's AppStore (verified like any upload)
-//     and public by hash, so each has a link that opens it in Alto. A full AppStore prunes old builds, never
+//     and public by hash, so each has a link that opens it in Alto. An AppStore with many builds prunes old ones, never
 //     production's (mintBundlesInUse).
 //   - production: the deployment its feed lists, and every promotion before it (rollback is promoting an older one).
 //   - whether the store offers it: unlist and relist (mint-core.ts).

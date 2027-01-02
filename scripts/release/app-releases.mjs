@@ -88,7 +88,7 @@ export async function releaseFrom({ repo, app, newest, back = false }, make) {
       throw new NotReleased(`nothing says which commit build ${live}, the App Store's newest, is from. Check that ${head.slice(0, 9)} has all of it, then release it with --back.`);
     }
   }
-  // A record above the Store's newest: a release under way, or one that failed. The same commit's is used again.
+  // A record above the Store's newest: a release under way, or one that failed. The same commit's is used again, unless the Store refused it.
   let build = live + 1;
   const above = Math.max(...known.keys(), 0);
   if (above > live && refused.get(above) === known.get(above).commit) build = above + 1;
