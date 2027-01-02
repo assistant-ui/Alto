@@ -23,7 +23,8 @@ const unicodeBullet = `[•‣◦▪●·]${selector}?`;
 const escapable = /[!-/:-@[-`{-~]/.source;
 const invisibleMarks = String.raw`\u200b\u2060\p{Bidi_Control}`;
 const angleDestination = new RegExp(String.raw`^(?:\\${escapable}|[^\n\\<>${invisibleMarks}])*(?=>)`, "u");
-const autolink = new RegExp(String.raw`^[^\s\\<>|${invisibleMarks}]+(?=>)`, "u");
+// A Slack label can itself contain URLs. Consume it with the address, even inside square brackets.
+const autolink = new RegExp(String.raw`^([^\s\\<>|${invisibleMarks}]+)(?:\|[^<>]*)?>`, "u");
 
 /**
  * Only ASCII brackets can pair up inside a link. Unicode counts ＜ and ＞ as math symbols.
@@ -44,10 +45,10 @@ const linkMark = new RegExp(
 );
 const quoteBeforeProse = /’(?=[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}])/u;
 
-function readLink(source: string, index: number, markdown: boolean) {
+function readLink(source: string, index: number, markdown?: "destination" | "label") {
   const text = source.slice(index);
-  if (source[index - 1] === "<") {
-    const angle = (markdown ? angleDestination : autolink).exec(text);
+  if (markdown === "destination" && source[index - 1] === "<") {
+    const angle = angleDestination.exec(text);
     if (angle) return angle[0];
   }
   const open: string[] = [];
@@ -101,7 +102,7 @@ export function links(text: string): string[] {
     String.raw`^ {0,3}\[(${nameChar}+)\]:[ \t]*(?:\n[ \t]*)?<?(?=${address}((?:[ \t]+(?:${title}))?[ \t]*$)|\S)`,
     "gm",
   );
-  const addressAt = (index: number) => decodeLink(readLink(source, index, true));
+  const addressAt = (index: number) => decodeLink(readLink(source, index, "destination"));
   const references = new Map<string, string>();
   const destinations = new Set<number>();
   // A definition can follow its uses. The first definition of a name wins.
@@ -120,7 +121,9 @@ export function links(text: string): string[] {
     const prefix = before.endsWith("<") ? before.slice(0, -1) : before;
     const destination = prefix.trimEnd().endsWith("](") || destinations.has(at.index);
     const label = textStart.exec(before)?.[1];
-    let link = readLink(source, at.index, destination || !!label);
+    const angle = !destination && before.endsWith("<") && autolink.exec(source.slice(at.index));
+    const context = destination ? "destination" : label ? "label" : undefined;
+    let link = angle ? angle[1]! : readLink(source, at.index, context);
     // Use the original boundaries before escapes and character references shorten the URL.
     const after = at.index + link.length;
     const end = label ? textEnd.exec(source.slice(after)) : null;
@@ -138,7 +141,7 @@ export function links(text: string): string[] {
       const close = first >= 0 && !/[/?#]/.test(link.slice(at[0].length, first)) ? first : link.search(quoteBeforeProse);
       if (close >= 0) link = link.slice(0, close);
     }
-    start.lastIndex = at.index + link.length;
+    start.lastIndex = at.index + (angle ? angle[0].length : link.length);
     const whole =
       label && end && target != null ? wholeLabel(label.slice(1), link, end[1]!) : undefined;
     if (markdown) link = decodeLink(whole ?? link);
@@ -574,11 +577,13 @@ const lettersThenAddress = new RegExp(
 );
 const mentionName = String.raw`${notAfter("_.@/")}@${letter("_")}(?:[.-]*${letter("_")})*`;
 // A plain name can precede another @, but never take just the name from a malformed dotted host.
-const mentionEnd = String.raw`(?![.-]*${letter("_")})(?!\p{M})(?!@(?:${letter()}|-)+\.)`;
+const mentionEnd = String.raw`(?![.-]*${letter("_")})(?!\p{M})(?!@[\p{L}\p{M}\p{N}_-]*\.)`;
+// A dash can separate two mentions even when the first has a host.
+const mentionHostEnd = `(?:${domainEnd}|(?=-+@${letter("_")}))`;
 const patterns = {
   emails: new RegExp(`${emailLocal}@${domainPrefix}${emailSuffix}${domainEnd}`, "gu"),
   tags: new RegExp(String.raw`${notAfter("_&/#?=")}#[\p{L}_]${marks}(?:${letter("_")}|-)*`, "gu"),
-  mentions: new RegExp(`${mentionName}(?:@${domainPrefix}${domainLabel}${domainEnd}|${mentionEnd})`, "gu"),
+  mentions: new RegExp(`${mentionName}(?:@${domainPrefix}${domainLabel}${mentionHostEnd}|${mentionEnd})`, "gu"),
 };
 
 export function extract(text: string, what: Extract<Step, { kind: "extract" }>["what"]): string[] {
