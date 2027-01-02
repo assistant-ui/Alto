@@ -6,7 +6,7 @@
 // when the rest around it goes, and is gone only when the host says so.
 import { useEffect, useLayoutEffect, useReducer, useRef, useState, useSyncExternalStore } from "react";
 import { flushSync } from "react-dom";
-import { STREAM_PROTOCOL, STREAM_SIZE, type Message, type State, type Stream } from "../shared/community";
+import { quoteText, STREAM_PROTOCOL, STREAM_SIZE, type Message, type State, type Stream } from "../shared/community";
 import type { Send } from "./main";
 
 export type Documents = { get: (protocol: string, key?: readonly string[]) => unknown; subscribe: (listener: () => void) => () => void };
@@ -173,5 +173,5 @@ export function useStream(id: string, documents: Documents | undefined, send: Se
 function requoted(m: Message, id: string, now: Message | null): Message {
   if (m.reply?.id !== id) return m;
   const { author, authorKind } = m.reply;
-  return { ...m, reply: !now || now.deleted ? { id, author, authorKind, text: "", deleted: true } : { id, author, authorKind, text: now.text, ...(now.files ? { files: now.files.length } : {}) } };
+  return { ...m, reply: !now || now.deleted ? { id, author, authorKind, text: "", deleted: true } : { id, author, authorKind, text: quoteText(now.text), ...(now.files ? { files: now.files.length } : {}) } };
 }

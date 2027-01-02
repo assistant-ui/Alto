@@ -4,7 +4,7 @@ import { IconButton, Item, Menu, Pop, useNarrow } from "alto-ui/kit";
 import { usePanels } from "alto-ui/kit/panels";
 import { useMinute } from "alto-ui/use-minute";
 import { useEffect, useRef, useState } from "react";
-import { quoted, type Channel, type Message, type Thread } from "../shared/community";
+import { plain, quoted, type Channel, type Message, type Thread } from "../shared/community";
 import { replies, TagList } from "./forum";
 import { when } from "./message-row";
 
@@ -187,7 +187,7 @@ function PinnedList({ read, nameOf, onPick }: { read: () => Promise<Message[]>; 
           <span>
             <b>{nameOf(m.author)}</b> <time>{when(m.at)}</time>
           </span>
-          <span>{quoted({ text: m.text, files: m.files?.length })}</span>
+          <span>{quoted({ text: plain(m.text), files: m.files?.length })}</span>
         </button>
       ))}
     </div>
