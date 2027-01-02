@@ -27,7 +27,7 @@ import { StatewireReject, useStatewireCommands, useStatewireState, type Statewir
 import { tool, useMcpServer } from "statewire/mcp";
 import { notDone } from "alto-ui/as-seen";
 import { Here, type OpenIn } from "alto-ui/here-host";
-import { missingAfter, revOf, revsAfter, unreadLayers, shownOf } from "./revs";
+import { missingAfter, revOf, revsAfter, shownOf, unreadLayers, withHidden } from "./revs";
 import type { Atomic } from "../../../shared/statewire-app";
 import { wholeCommands } from "../../../shared/whole-commands";
 
@@ -257,7 +257,7 @@ const FrameHost = resource((file: FrameFile) => {
               if (key) throw invalid(`It isn't a valid change (node ${op.type === "create" ? op.node.id : op.id}: ${key}: not a property of a ${node && key.startsWith("node.") ? node.type : op.type}).`);
             }
           }
-          const done = commands.as(caller).apply(parsed.ok ? withTextBoxes(before, sent) : sent);
+          const done = commands.as(caller).apply(parsed.ok ? withTextBoxes(before, sent).map((op) => withHidden(before, op)) : sent);
           // Before anything is waited for: another call may change them.
           const revs = revsAfter(before, nodes.all(), named);
           const missing = missingAfter(nodes.all(), named);

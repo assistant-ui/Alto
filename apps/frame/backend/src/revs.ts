@@ -6,10 +6,19 @@ import type { NodeProps, Op, SceneNode } from "../../shared/model/types";
 
 type Nodes = Readonly<Record<string, SceneNode>>;
 
-/** A layer as an agent reads it: without what the file notes of its group's fits (types.ts). */
+/** A layer as an agent reads it: without what the file notes of its group's fits (types.ts). `withHidden` puts that back when the layer comes back. */
 export function shownOf({ place: _, ...node }: SceneNode): Omit<SceneNode, "place"> {
   if ("fit" in node) delete node.fit;
   return node;
+}
+
+/** An agent's op that puts a layer in place of one that is there, with what `shownOf` left out of that one: without it, everybody's marks of the layers in a group change. */
+export function withHidden(nodes: Nodes, op: Op): Op {
+  const was = op.type === "create" ? fromTable(nodes, op.node.id) : undefined;
+  if (op.type !== "create" || !was) return op;
+  const { node } = op;
+  const stays = was.place && node.x === was.x && node.y === was.y && node.parentId === was.parentId;
+  return { ...op, node: { ...node, ...(stays && { place: was.place }), ...(node.type === "group" && was.type === "group" && was.fit && { fit: was.fit }) } as SceneNode };
 }
 
 /** What a rev covers: all a layer is but its place. A move loses nothing, and auto layout and a group's fit move and size layers that nobody touched. */

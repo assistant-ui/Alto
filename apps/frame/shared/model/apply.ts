@@ -22,10 +22,11 @@ interface ApplyResult {
 export const sawIn = (node: SceneNode): string => ("content" in node ? markOf(node.content) : "");
 
 /** Parsing a node can reorder its keys, including those of fills and path points. */
-function ordered(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(ordered);
+function ordered(value: unknown, number = (n: number) => n): unknown {
+  if (Array.isArray(value)) return value.map((field) => ordered(field, number));
+  if (typeof value === "number") return number(value);
   if (!value || typeof value !== "object") return value;
-  return Object.fromEntries(Object.entries(value).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0).map(([key, field]) => [key, ordered(field)]));
+  return Object.fromEntries(Object.entries(value).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0).map(([key, field]) => [key, ordered(field, number)]));
 }
 
 /** The place outside the shifts made by fitting. All siblings share an origin, so moving the group
@@ -53,11 +54,18 @@ function compared(node: SceneNode, parent?: SceneNode): Props {
   return fields;
 }
 
-export const layerMark = (node: SceneNode, parent?: SceneNode) => markOf(ordered(compared(node, parent)));
+export const layerMark = (node: SceneNode, parent?: SceneNode) => marked(compared(node, parent));
 
 export function subtreeMark(node: SceneNode, nodes: Layers, withChildren = false): string {
   return (withChildren ? "+" : "") + layerMark(node, nodes[node.parentId ?? ""]);
 }
+
+/**
+ * A mark is made on a page and compared in the file, and the two add up a group's fits in their own order: a hair apart.
+ * So numbers are rounded for it. What is stored, and what Undo puts back, isn't. The offset keeps the numbers people
+ * give (7.5, 1/128, 0.0000005) off the edge between two steps, where a hair would still tell.
+ */
+const marked = (value: unknown) => markOf(ordered(value, (n) => Math.round(n * 1e6 + 1 / Math.PI)));
 
 type Props = Record<string, unknown>;
 /** Layers by id, where one asked for may be gone. */
@@ -83,7 +91,7 @@ function parts(props: Props, merging: boolean) {
   return groups;
 }
 
-const markPart = (node: Props, group: string[]) => markOf(group.map((key) => ordered(node[key])));
+const markPart = (node: Props, group: string[]) => marked(group.map((key) => node[key]));
 
 function destination(parent: SceneNode | undefined) {
   return parent?.type === "group" ? { origin: parent.fit?.origin ?? { x: 0, y: 0 } } : {};
