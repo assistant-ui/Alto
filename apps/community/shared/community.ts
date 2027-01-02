@@ -177,21 +177,69 @@ export const happened = (what: string): string => (isSystemLine(what) ? HAPPENED
 /** How much of a message a reply quotes. */
 export const QUOTE_CHARS = 140;
 
-/** What is around words to make them strong or struck through, then italic; or code, where nothing is. */
-const MARKS = [/`[^`]+`|(\*\*|~~)(?=[^\s*~])(.+?)(?<=\S)\1/gs, /`[^`]+`|(\*)(?=[^\s*])(.+?)(?<=[^\s*])\1(?!\*)/gs, /`[^`]+`|(?<![\p{L}\p{N}_])(__?)(?=\S)(.+?)(?<=\S)\1(?![\p{L}\p{N}_])/gsu];
+/** Read up to the next ] once, even for a run of opening brackets. */
+function labels(text: string) {
+  let out = "", from = 0;
+  const link = /!?\[([^\]]*)(\]\()?/g;
+  for (let m; (m = link.exec(text)); ) {
+    if (!m[2]) continue;
+    const end = text.indexOf(")", link.lastIndex);
+    if (end < 0) break; // No later destination can close either.
+    out += text.slice(from, m.index) + m[1];
+    from = link.lastIndex = end + 1;
+  }
+  return out + text.slice(from);
+}
+
+/** Strong and struck through, then italic. Each pass skips openings inside code. */
+const MARKS = [
+  /`[^`]+`|(?:\*\*|~~)(?=[^\s*~])/g,
+  /`[^`]+`|\*(?=[^\s*])/g,
+  /`[^`]+`|(?<![\p{L}\p{N}_])__?(?=\S)/gu,
+];
+const ENDS: Record<string, RegExp> = {
+  "**": /(?<=\S)\*\*/g,
+  "~~": /(?<=\S)~~/g,
+  "*": /(?<=[^\s*])\*(?!\*)/g,
+  "__": /(?<=\S)__(?![\p{L}\p{N}_])/gu,
+  "_": /(?<=\S)_(?![\p{L}\p{N}_])/gu,
+};
+
+function unmark(text: string, open: RegExp) {
+  let out = "", from = 0;
+  // A failed search reached the end. Never scan that suffix again for the same mark.
+  const missing = new Set<string>();
+  open.lastIndex = 0;
+  for (let m; (m = open.exec(text)); ) {
+    if (m[0][0] === "`") continue;
+    // A double underscore can also open single emphasis.
+    for (let mark = m[0]; mark; mark = mark === "__" ? "_" : "") {
+      if (missing.has(mark)) continue;
+      const close = ENDS[mark]!;
+      const start = m.index + mark.length;
+      close.lastIndex = start + 1; // At least one character between marks.
+      const end = close.exec(text);
+      if (!end) {
+        missing.add(mark);
+        continue;
+      }
+      out += text.slice(from, m.index) + text.slice(start, end.index);
+      from = open.lastIndex = close.lastIndex;
+      break;
+    }
+  }
+  return out + text.slice(from);
+}
 
 /** A message's words without their Markdown, on one line. A character that marks nothing there stays: user_id, C#, 2 * 3. */
 export const plain = (text: string) => {
-  const words = text.replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/^ {0,3}(?:#{1,6} |> ?|[*] )+/gm, "");
-  const bare = MARKS.reduce((all, mark) => all.replace(mark, (is: string, _, inside?: string) => inside ?? is), words);
+  const words = labels(text).replace(/^ {0,3}(?:#{1,6} |> ?|[*] )+/gm, "");
+  const bare = MARKS.reduce(unmark, words);
   return bare.replace(/`+/g, "").replace(/\s+/g, " ").trim();
 };
 
-/** Bound Markdown work per reply while allowing closing marks past the visible quote. */
-export const quoteText = (text: string) => {
-  const start = [...text].slice(0, 512).join("");
-  return [...plain(start)].slice(0, QUOTE_CHARS).join("").trimEnd();
-};
+/** Strip Markdown before cutting the quote so even a closing mark at the end counts. */
+export const quoteText = (text: string) => [...plain(text)].slice(0, QUOTE_CHARS).join("").trimEnd();
 
 /** A plain-text message on one line, for a reply and the pinned list: its words, or that it is only files. */
 export const quoted = (q: Pick<Quote, "text" | "files" | "deleted">) => (q.deleted ? "Message deleted" : q.text || (q.files === 1 ? "1 file" : q.files ? `${q.files} files` : ""));
