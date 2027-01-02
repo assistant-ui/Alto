@@ -5,6 +5,14 @@ Versions up to 0.0.10 were published as `@alto-os/host`. Those below 0.0.1 (0.0.
 `/__appos/` paths. Their entries below use Alto's names for the same things. 0.0.1 still had `<AppOSApp>`
 (`AppOSAppProps`) and the `appos:` messages, `x-appos-*` headers and `/__appos/` paths; 0.0.2 renamed them.
 
+## 0.0.27
+
+- Nothing changes in what this package exports. It marks the commit that a host takes its host kit from: kit 107.
+  Kit 105 and 106: a session can record what the person was told the app of the file that started it may do: read the
+  conversation (`conversation`), write to the agent (`writes`). Both are optional, and a host needs no change. With
+  `conversation`, an agent can't open that file in the session itself; the person adds it back.
+  Kit 107: `bridgeSocket` tells a page how large a big state is before sending it, so that a page on a slow line waits for it.
+
 ## 0.0.26
 
 - `readErrorReports` no longer gives `sidebar`, which 0.0.25 added: only Alto's own reports have it, and no site gets those.
