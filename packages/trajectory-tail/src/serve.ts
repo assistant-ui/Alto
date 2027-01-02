@@ -3,8 +3,7 @@
 //
 //   /<name>/…   a warm trace (`--warm <name>=<source>`): kept running, and switched to the source's next session when it
 //               names another. A source is a project folder (its newest Claude Code log, as `watch` follows) or a JSON
-//               file whose `sessionId` names the session (nomOS Server's nom-session.json: nom's own, which sub-agents'
-//               and other sessions in the same folder can't take over).
+//               file with a sessionId and an optional harness (claude by default, codex or antigravity).
 //   /<id>/…     a session on this machine by its id: Claude Code's, Antigravity's conversation or Codex's thread
 //               (findSession looks for it, only in those agents' own folders). Started on the first request and stopped once
 //               no page has had it open for IDLE_MS. At most MAX_ON_DEMAND at once (a big log's trace holds about 1.5x
@@ -89,10 +88,10 @@ export async function serveTraces(o: ServeOptions): Promise<{ url: string; close
     await r.served.close();
   };
 
-  // Warm traces: started now, switched when their source names another session.
+  // Warm traces: started now, switched when the session or its log path changes.
   const follow = async () => {
     for (const [name, source] of Object.entries(o.warm)) {
-      const found = sourceLog(o.stores.projects, source);
+      const found = sourceLog(o.stores, source);
       const was = running.get(name);
       if (!found || found.log === was?.log) continue;
       const r = start(found);

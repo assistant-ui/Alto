@@ -55,7 +55,6 @@ function isMainLog(kind: Kind, root: string, path: string, id: string): boolean 
 
 /** A Claude Code session's log by its id, in any project. */
 function sessionLog(projects: string, id: string): Found | undefined {
-  if (!SESSION_ID.test(id)) return undefined;
   for (const project of dirs(projects)) {
     const path = join(projects, project, `${id}.jsonl`);
     if (isMainLog(kinds["claude-code"], projects, path, id)) return { kind: kinds["claude-code"], root: projects, log: path };
@@ -72,8 +71,8 @@ function rolloutOf(home: string, id: string): string | undefined {
     } catch {
       return undefined;
     }
-    for (const name of names) {
-      if (!name.endsWith(`-${id}.jsonl`)) continue;
+    // The rollout timestamp sorts newest first in descending filename order.
+    for (const name of names.filter((n) => n.endsWith(`-${id}.jsonl`)).sort().reverse()) {
       const path = join(dir, name);
       if (isMainLog(kinds.codex, home, path, id)) return path;
     }
@@ -87,20 +86,29 @@ function rolloutOf(home: string, id: string): string | undefined {
   return named(join(home, "archived_sessions"));
 }
 
-/** A session by its id, of whichever agent has it on this machine. */
-export function findSession(stores: Stores, id: string): Found | undefined {
+/** A session by its id, restricted to the named provider when a warm source specifies one. */
+export function findSession(stores: Stores, id: string, harness?: string): Found | undefined {
   if (!SESSION_ID.test(id)) return undefined;
-  const claude = sessionLog(stores.projects, id);
-  if (claude) return claude;
-  const agy = join(stores.antigravity, "brain", id, ".system_generated", "logs", "transcript_full.jsonl");
-  if (isMainLog(kinds["antigravity-cli"], stores.antigravity, agy, id)) {
-    return { kind: kinds["antigravity-cli"], root: stores.antigravity, log: agy };
+  if (harness === undefined || harness === "claude") {
+    const claude = sessionLog(stores.projects, id);
+    if (claude) return claude;
   }
-  for (const home of stores.codexHomes()) {
-    const rollout = rolloutOf(home, id);
-    if (rollout) return { kind: kinds.codex, root: home, log: rollout };
+  if (harness === undefined || harness === "antigravity") {
+    const agy = join(stores.antigravity, "brain", id, ".system_generated", "logs", "transcript_full.jsonl");
+    if (isMainLog(kinds["antigravity-cli"], stores.antigravity, agy, id)) {
+      return { kind: kinds["antigravity-cli"], root: stores.antigravity, log: agy };
+    }
   }
-  return undefined;
+  if (harness === undefined || harness === "codex") {
+    let newest: Found | undefined;
+    for (const home of stores.codexHomes()) {
+      const log = rolloutOf(home, id);
+      if (!log) continue;
+      // A resumed thread can have an older copy in another home. Prefer active sessions over archives.
+      if (!newest || relative(home, log) > relative(newest.root, newest.log)) newest = { kind: kinds.codex, root: home, log };
+    }
+    return newest;
+  }
 }
 
 /** The session a log is of, by its file name. */
@@ -165,8 +173,8 @@ export function newestLog(projects: string, cwd: string): Found | undefined {
   return newest && { kind: kinds["claude-code"], root: projects, log: newest.path };
 }
 
-/** The Claude Code log a warm source names now. */
-export function sourceLog(projects: string, source: string): Found | undefined {
+/** The log a warm source names now. */
+export function sourceLog(stores: Stores, source: string): Found | undefined {
   let entry: Stats | undefined;
   try {
     entry = statSync(source, { throwIfNoEntry: false });
@@ -176,12 +184,12 @@ export function sourceLog(projects: string, source: string): Found | undefined {
 
   // Project logs can outlive their folder. Only a missing source needs the suffix rule.
   if (entry?.isDirectory() || (!entry && !source.endsWith(".json"))) {
-    return newestLog(projects, source);
+    return newestLog(stores.projects, source);
   }
   if (entry?.isFile()) {
     try {
-      const id = (JSON.parse(readFileSync(source, "utf8")) as { sessionId?: unknown }).sessionId;
-      return typeof id === "string" ? sessionLog(projects, id) : undefined;
+      const { sessionId, harness = "claude" } = JSON.parse(readFileSync(source, "utf8"));
+      if (typeof sessionId === "string" && typeof harness === "string") return findSession(stores, sessionId, harness);
     } catch {
       return undefined;
     }
