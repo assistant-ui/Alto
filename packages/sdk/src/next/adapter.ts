@@ -375,7 +375,11 @@ async function writeApp(
   };
 
   const warnings: string[] = [];
-  // public/, as is: Next's outputs don't list it. At a URL Next also builds
+  // On a disk that ignores case, _Alto/ is Alto's folder too.
+  const reserved = (path: string) => /^\/_alto(\/|$)/i.test(path);
+  // An export already includes public/ with Next's pages written over it.
+  const exported = ctx.config.output === "export";
+  // Server builds list no public/ files. At a URL Next also builds
   // (public/sitemap.xml and app/sitemap.js, public/feed.xml and a dynamic
   // app/feed.xml/route.js), the public file wins, as in `next start`, and the
   // build names it. A page's own file (/about/index.html, /404.html) wins
@@ -383,15 +387,13 @@ async function writeApp(
   // followed, and one to nothing is left out, as `next start` does.
   const publicDir = join(projectDir, "public");
   const publicFiles = new Set<string>();
-  for (const f of existsSync(publicDir) ? readdirSync(publicDir, { recursive: true, encoding: "utf8" }).sort() : []) {
+  for (const f of !exported && existsSync(publicDir) ? readdirSync(publicDir, { recursive: true, encoding: "utf8" }).sort() : []) {
     const path = "/" + f.split(sep).join("/");
     const stat = statSync(join(publicDir, f), { throwIfNoEntry: false });
     if (!stat) warnings.push(`public${path} is left out of the bundle: it links to a path that doesn't exist.`);
     else if (stat.isFile()) publicFiles.add(path);
   }
 
-  /** With `output: "export"`, Next's outputs are the files it wrote to out/. */
-  const exported = ctx.config.output === "export";
   // Static files and prerenders: what a CDN would serve.
   const served = new Set<string>();
   /** Puts a file Next built, unless a public file has its URL. */
@@ -402,18 +404,22 @@ async function writeApp(
     return path;
   };
   for (const f of outputs.staticFiles) {
-    // rsc-fallback.json is the `{}` Next gives as the .rsc of a page in pages/. The App Router logs an error over it,
-    // then loads the page. With no .rsc it just loads the page (page.ts).
-    if (!f.filePath || f.pathname === "/500" || f.filePath.endsWith("rsc-fallback.json")) continue;
+    if (!f.filePath) continue;
     const html = f.filePath.endsWith(".html");
     if (exported) {
-      // Each file keeps its place: an exported page asks for its payload there (page.ts). Next copied public/ in too.
+      // Next strips .html from the pathname. Restore the exact path in out/, including for HTML assets.
       const path = html ? `${f.pathname}.html` : f.pathname;
-      if (!publicFiles.has(path)) put(path, f.filePath);
+      if (reserved(path)) warnings.push(`out${path} is left out of the bundle: /_alto/ holds Alto's own files.`);
+      else put(path, f.filePath);
       continue;
     }
-    // A page in pages/ has its file's name for a pathname ("/index" for "/"), and its own path for an id.
-    putBuilt(html ? f.id : f.pathname, f.filePath);
+    // rsc-fallback.json is the `{}` Next gives as the .rsc of a page in pages/. The App Router logs an error over it,
+    // then loads the page. With no .rsc it just loads the page (page.ts).
+    if (f.pathname === "/500" || f.filePath.endsWith("rsc-fallback.json")) continue;
+    // Undo only the /index prefix Next adds to Pages Router paths like / and /index/foo.
+    // Asset URLs and a configured basePath need the pathname's full prefix.
+    const addedIndex = html && f.pathname === `/index${f.id === "/" ? "" : f.id}`;
+    putBuilt(addedIndex ? f.id : f.pathname, f.filePath);
   }
   const extensions = ctx.config.pageExtensions ?? ["tsx", "ts", "jsx", "js"];
   /** The bundle paths of route handlers' prerendered bodies. */
@@ -475,8 +481,7 @@ async function writeApp(
   /** The bundle paths copied from public/. */
   const fromPublic = new Set<string>();
   for (const path of publicFiles) {
-    // In any letter case: on a disk that ignores case, public/_Alto/ is Alto's folder.
-    if (/^\/_alto(\/|$)/i.test(path)) warnings.push(`public${path} is left out of the bundle: /_alto/ holds Alto's own files.`);
+    if (reserved(path)) warnings.push(`public${path} is left out of the bundle: /_alto/ holds Alto's own files.`);
     else if (existsSync(join(out, path))) warnings.push(`public${path} is left out of the bundle: a page Next built is served from that file.`);
     else {
       put(path, join(publicDir, path));
@@ -558,7 +563,7 @@ async function writeApp(
   for (const p of [...outputs.pages, ...outputs.pagesApi]) {
     if (!isServed(p) && !p.pathname.startsWith("/_")) warnings.push(`${p.pathname}: pages/ routes that run on a server aren't supported.`);
   }
-  const publicWins = new Set(exported ? [] : Object.values(outputs).flat().flatMap((o) => (o && fromPublic.has(o.pathname) ? [o.pathname] : [])));
+  const publicWins = new Set(Object.values(outputs).flat().flatMap((o) => (o && fromPublic.has(o.pathname) ? [o.pathname] : [])));
   for (const path of [...publicWins].sort()) warnings.push(`public${path} is served at ${path}, not what Next builds there, as in \`next start\`.`);
   if (outputs.middleware) warnings.push("middleware (proxy) doesn't run in Alto yet; it is skipped.");
   // next.config's rules. Next hands them on with rules of its own: a trailing slash's redirects (`priority`), and in
