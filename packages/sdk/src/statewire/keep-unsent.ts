@@ -56,12 +56,14 @@ async function person(path: string, tried = 0): Promise<string | undefined> {
 /** The names of what is kept here, of anybody. */
 const keys = () => Object.keys(localStorage).filter((key) => key.startsWith(KEPT + OWN) && key.includes(` ${UNSENT_COMMANDS}`));
 
-/** When what is under `key` was written; 0 where it can't be read. */
-function writtenAt(key: string): number {
+/** When what is under `key` was written, 0 where it can't be read, and whether the file still has to answer any of it. */
+function keptAt(key: string): { at: number; waits: boolean } {
   try {
-    return (JSON.parse(localStorage.getItem(key) ?? "null") as { at?: number } | null)?.at ?? 0;
+    const kept = JSON.parse(localStorage.getItem(key) ?? "null") as { at?: number; waits?: number } | null;
+    // A build from before the count says nothing of it.
+    return { at: kept?.at ?? 0, waits: !!kept && kept.waits !== 0 };
   } catch {
-    return 0;
+    return { at: 0, waits: false };
   }
 }
 
@@ -83,13 +85,13 @@ async function place(liveWorker: LiveWorker): Promise<string | undefined> {
   for (const key of keys()) {
     // Somebody else's, of the same host: they signed out without Alto reaching this app. And what is older than a day.
     const theirs = key.startsWith(`${KEPT}${OWN}${host} `) && !key.startsWith(`${KEPT}${OWN}${who} `);
-    if (theirs || !(Date.now() - writtenAt(key) < UNSENT_MS)) localStorage.removeItem(key);
+    if (theirs || !(Date.now() - keptAt(key).at < UNSENT_MS)) localStorage.removeItem(key);
   }
-  // A place with something in it first: its page is gone, and this one sends it.
-  for (const kept of [true, false]) {
+  // A place with something unanswered in it first: its page is gone, and this one sends it. A page whose every change was answered leaves a record too.
+  for (const waits of [true, false]) {
     for (let i = 0; i < PLACES; i++) {
       const key = `${KEPT}${OWN}${who} ${UNSENT_COMMANDS}${liveWorker.id}:${i}`;
-      if ((localStorage.getItem(key) !== null) === kept && (await hold(key))) return key;
+      if (keptAt(key).waits === waits && (await hold(key))) return key;
     }
   }
   return undefined;
