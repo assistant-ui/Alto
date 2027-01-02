@@ -35,6 +35,8 @@ export function useTools(pictureId: string | undefined, cut: Cut | null | undefi
   const [part, setPart] = useState<Place>();
   const [showing, setShowing] = useState<"open" | "resolved">("open");
   const [pins, setPins] = useState(true);
+  /** Gives up the press on a mark: let go, it then changes nothing. */
+  const held = useRef<() => void>(undefined);
   const leave = () => {
     setTool(undefined);
     setDraft(undefined);
@@ -77,7 +79,7 @@ export function useTools(pictureId: string | undefined, cut: Cut | null | undefi
     keep("brush", next);
   };
 
-  return { tool, draft, setDraft, setSize, pen, brush, picked, setPicked, live, setLive, stroke, setStroke, writing, setWriting, place, setPlace, part, setPart, showing, setShowing, pins, setPins, own, leave, pick, setHand, changeBrush };
+  return { tool, draft, setDraft, setSize, pen, brush, picked, setPicked, live, setLive, stroke, setStroke, writing, setWriting, place, setPlace, part, setPart, showing, setShowing, pins, setPins, held, own, leave, pick, setHand, changeBrush };
 }
 
 export type Tools = ReturnType<typeof useTools>;
@@ -96,7 +98,7 @@ type StagePressContext = {
 
 /** What a press on the picture does for the active tool (erase, comment, or markup). */
 export function stagePress({ tools, marks, matrix, size, frame, unit, onPaint, onMark, onChange }: StagePressContext, from: Press): Hand | undefined {
-  const { tool, brush, pen, picked, writing, setStroke, setPart, setPlace, setPicked, setLive, setWriting } = tools;
+  const { tool, brush, pen, picked, writing, held, setStroke, setPart, setPlace, setPicked, setLive, setWriting } = tools;
   const inside = ({ x, y }: Press) => {
     const [left, top] = at(matrix, x, y);
     return left >= 0 && top >= 0 && left <= size.w && top <= size.h;
@@ -134,7 +136,7 @@ export function stagePress({ tools, marks, matrix, size, frame, unit, onPaint, o
   // That press ended the words.
   if (writing) return {};
   if (pen.hand === "text" && !inside(from)) return undefined;
-  return draws({ pen, marks, picked, matrix, size, scale: frame!.scale, pick: setPicked, show: setLive, keep: onMark, change: onChange, write: (one) => (setPicked(undefined), setWriting(one)) }, from);
+  return draws({ pen, marks, picked, matrix, size, scale: frame!.scale, pick: setPicked, show: setLive, keep: onMark, change: onChange, write: (one) => (setPicked(undefined), setWriting(one)), holds: (drop) => (held.current = drop) }, from);
 }
 
 /** Editing actions for text entry and the currently picked mark's color and size. */
@@ -190,17 +192,19 @@ export function useShortcuts(ctx: Shortcuts) {
     const does = () => {
       if (command) {
         if (!ctx.canEdit || e.altKey) return false;
-        if (key === "z") return (e.shiftKey ? ctx.history.redo : ctx.history.undo)?.(), true;
-        if (key === "y") return ctx.history.redo?.(), true;
+        // A mark in the hand is given up first: let go, it would come back over what the step takes away.
+        if (key === "z") return tools.held.current?.(), (e.shiftKey ? ctx.history.redo : ctx.history.undo)?.(), true;
+        if (key === "y") return tools.held.current?.(), ctx.history.redo?.(), true;
         return false;
       }
       if (escapes(e)) {
+        if (tools.held.current) return tools.held.current(), true;
         if (tools.place) return tools.setPlace(undefined), true;
         if (tools.picked) return tools.setPicked(undefined), true;
         return tools.tool ? (tools.leave(), true) : false;
       }
       if (key === "enter" && tools.tool && tools.tool !== "crop" && !(e.target as Element).closest?.("button")) return ctx.done(), true;
-      if ((key === "backspace" || key === "delete") && tools.picked) return ctx.removePicked(), true;
+      if ((key === "backspace" || key === "delete") && tools.picked) return tools.held.current?.(), ctx.removePicked(), true;
       if (key === "+" || key === "=") return ctx.zoom.step(1), true;
       if (key === "-") return ctx.zoom.step(-1), true;
       if (key === "0") return ctx.zoom.whole(), true;

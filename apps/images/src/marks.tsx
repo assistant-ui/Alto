@@ -155,10 +155,12 @@ type Drawing = {
   change: (mark: Mark, to: MarkEdit) => void;
   /** Opens a mark's words to write: a new mark, or one that is there. */
   write: (mark: Mark) => void;
+  /** Says how to give up the press on a mark that is there, while it is under way. */
+  holds: (drop: (() => void) | undefined) => void;
 };
 
 /** What a press on the picture does with a pen or the pointer in hand. */
-export function draws({ pen, marks, picked, matrix, size, scale, pick, show, keep, change, write }: Drawing, from: Press): Hand | undefined {
+export function draws({ pen, marks, picked, matrix, size, scale, pick, show, keep, change, write, holds }: Drawing, from: Press): Hand | undefined {
   /** One of the page's pixels, in the original's. */
   const dot = 1 / (scale * scaleOf(matrix));
   const unit = unitOf(size, matrix);
@@ -182,7 +184,23 @@ export function draws({ pen, marks, picked, matrix, size, scale, pick, show, kee
     };
     // Words that are picked are written over with another press.
     const again = mark.kind === "text" && mark.id === picked && grip === undefined;
-    return { move: (to) => show({ ...mark, ...(now = hand(to)) }), done: (_, moved) => (show(undefined), moved ? change(mark, now) : again && write(mark)), stop: () => show(undefined) };
+    let dropped = false;
+    const drop = () => {
+      dropped = true;
+      holds(undefined);
+      show(undefined);
+    };
+    holds(drop);
+    return {
+      move: (to) => dropped || show({ ...mark, ...(now = hand(to)) }),
+      done: (_, moved) => {
+        if (dropped) return;
+        drop();
+        if (moved) change(mark, now);
+        else if (again) write(mark);
+      },
+      stop: drop,
+    };
   }
   if (pen.hand === "text") {
     // On words that are there: those.
