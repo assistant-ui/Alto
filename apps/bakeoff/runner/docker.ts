@@ -221,16 +221,18 @@ export async function setUp(dir: string, commands: string[] | undefined): Promis
 /**
  * Fetches a run's base repository into its empty folder `dir` (baseScript), in a container of its own behind the run's
  * firewall, as `node` with no token, killed past SCRIPT_MS: the folder is then a repository whose first commit holds
- * the base's files. Answers the commit it fetched. While it runs, the disk watch can stop it, as it does a run.
+ * the base's files. Answers the commit it fetched, and the ref and folder as the repository has them. While it runs, the
+ * disk watch can stop it, as it does a run.
  */
-export async function fetchBase(dir: string, url: string, ref = "", path = ""): Promise<{ commit: string }> {
+export async function fetchBase(dir: string, url: string, ref = "", path = ""): Promise<{ commit: string; ref: string; path: string }> {
   if (!url.startsWith("https://")) throw new Error("A base is fetched over https alone.");
   return runFirewallScript(
     dir, baseScript, ["base", url, ref, path],
     (last) => {
-      const { commit } = JSON.parse(last) as { commit?: unknown };
+      const { commit, taken } = JSON.parse(last) as { commit?: unknown; taken?: number };
       if (typeof commit !== "string" || !/^[0-9a-f]{40,64}$/.test(commit)) throw new Error("It said no commit.");
-      return { commit };
+      const folders = path.split("/");
+      return { commit, ref: [ref, ...folders.slice(0, taken)].join("/"), path: folders.slice(taken).join("/") };
     },
     (halted, message) => new Error(halted ?? `Bakeoff couldn't fetch the base: ${message}`),
   );
