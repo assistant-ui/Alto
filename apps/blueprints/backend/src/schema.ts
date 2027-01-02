@@ -6,7 +6,7 @@ export const KINDS = ["philosophy", "spec"] as const;
 export type Kind = (typeof KINDS)[number];
 /** What a change is to: a blueprint's text (the blueprint's kind), or its constraints list. */
 export type Of = Kind | "constraint";
-export const STATUSES = ["pending", "returned", "applied", "acknowledged", "rejected", "withdrawn"] as const;
+export const STATUSES = ["pending", "returned", "applied", "acknowledged", "archived", "rejected", "withdrawn"] as const;
 export type Status = (typeof STATUSES)[number];
 
 /** One of a blueprint's constraints: a hard rule the owner made. */
@@ -42,7 +42,7 @@ export interface Note {
   /** owner: Simon, in person; agent: whoever made the change. */
   who: "owner" | "agent";
   by: string;
-  kind: "edited" | "proposed" | "revised" | "comment" | "reply" | "acknowledged" | "rejected" | "withdrawn";
+  kind: "edited" | "proposed" | "revised" | "comment" | "reply" | "acknowledged" | "archived" | "rejected" | "withdrawn";
   text?: string;
   revision: number;
   at: number;
@@ -94,11 +94,12 @@ export interface Change {
   at: number;
   /**
    * A change's: applied (an edit), proposed, revised, returned, acknowledged (a proposal taken, or an edit the owner
-   * said looks good), rejected, withdrawn, replied; the owner's own: constrained (a constraint he made, changed or
-   * removed), removed and restored (a blueprint). A review's: reviewed (an agent filed one), answered and
-   * missed (the owner's; a miss he took back is missed with data.removed).
+   * said looks good), archived (an applied edit closed by removal), rejected, withdrawn, replied.
+   * The owner's own changes include constrained (a constraint made, changed or removed), removed and restored
+   * (a blueprint). Review events include reviewed (an agent filed one), answered and missed (the owner's
+   * response, with data.removed for a miss taken back).
    */
-  kind: "applied" | "proposed" | "revised" | "returned" | "acknowledged" | "rejected" | "withdrawn" | "replied" | "constrained" | "removed" | "restored" | "reviewed" | "answered" | "missed";
+  kind: "applied" | "proposed" | "revised" | "returned" | "acknowledged" | "archived" | "rejected" | "withdrawn" | "replied" | "constrained" | "removed" | "restored" | "reviewed" | "answered" | "missed";
   /** The blueprint: a review's is the philosophy it was judged against. */
   blueprint: string;
   /** The change's number; 0 for a review's (its number is data.review) and the owner's own. */
@@ -195,6 +196,13 @@ export function initSchema(sql: Sql, onConstraintMigration: (proposal: Proposal,
     )`);
   migrateKinds(sql);
   migrateRecords(sql, onConstraintMigration);
+  // Only removing a blueprint ever marked an edit rejected. Repair its note and feed entry before changing the status.
+  const edits = `SELECT id FROM proposals WHERE status = 'rejected' AND edit = 1`;
+  if (sql(`${edits} LIMIT 1`).length) {
+    sql(`UPDATE notes SET kind = 'archived' WHERE kind = 'rejected' AND proposal IN (${edits})`);
+    sql(`UPDATE changes SET kind = 'archived', data = json_set(data, '$.status', 'archived') WHERE kind = 'rejected' AND proposal IN (${edits})`);
+    sql(`UPDATE proposals SET status = 'archived' WHERE status = 'rejected' AND edit = 1`);
+  }
   // Files from before an acknowledged constraint change kept the rule it replaced.
   try {
     sql(`SELECT was FROM proposals LIMIT 0`);

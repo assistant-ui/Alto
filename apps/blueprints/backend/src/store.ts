@@ -21,7 +21,7 @@
 // as a diff from the one the owner last looked at.
 //   An edit       applied at once (status applied: it waits for the owner's look). He says it looks good
 //                 (acknowledged), or comments, which returns it to its author, who revises it (applied again, as the
-//                 next version) or replies (applied again).
+//                 next version) or replies (applied again). Removal archives open edits.
 //   A proposal    waits (pending). Only the owner, in person, decides (the LiveWorker says who that is): acknowledge makes it
 //                 the next version (merged onto a newer version when they don't touch the same lines), the constraint
 //                 it names, or the removal; reject closes it; a comment returns it to its author, who revises it or

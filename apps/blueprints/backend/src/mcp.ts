@@ -30,7 +30,7 @@
 //                                                       of a change against a philosophy
 //           wait_for_events { names?, cursor? }         statewire's: waits for any event below
 //   Events  proposed   a proposal waits for the owner: new, or revised
-//           decided    the owner acknowledged it, rejected it, or commented (it went back to its author)
+//           decided    the owner acknowledged it, rejected it, commented, or removed the blueprint (open edits archived)
 //           answered   the owner agreed or disagreed with a review's hunch
 //           missed     the owner added a hunch a review missed
 //
@@ -100,7 +100,7 @@ export const callerNow = (): StatewireHost.Caller | undefined => caller;
 /** The MCP event a change raises: proposed when a proposal waits for the owner, decided when the owner decided, answered and missed when he reviewed a review. */
 export function eventOf(c: Change): "proposed" | "decided" | "answered" | "missed" | undefined {
   if (c.kind === "proposed" || c.kind === "revised") return "proposed";
-  if (c.kind === "acknowledged" || c.kind === "rejected" || c.kind === "returned") return "decided";
+  if (c.kind === "acknowledged" || c.kind === "archived" || c.kind === "rejected" || c.kind === "returned") return "decided";
   if (c.kind === "answered" || c.kind === "missed") return c.kind;
   return undefined;
 }
@@ -123,10 +123,10 @@ const CHANGE = {
   properties: {
     seq: { type: "integer" },
     at: { type: "integer", description: "When (ms)." },
-    kind: { type: "string", description: "applied (an edit), proposed, revised, returned (the owner commented), acknowledged, rejected, withdrawn or replied." },
+    kind: { type: "string", description: "applied (an edit), proposed, revised, returned (the owner commented), acknowledged, archived (an edit closed by blueprint removal), rejected, withdrawn or replied." },
     blueprint: { type: "string" },
     proposal: { type: "integer" },
-    data: { type: "object", description: "reason, by, status, revision; comment for returned or rejected. Not the version: read_blueprint has that, with its text." },
+    data: { type: "object", description: "reason, by, status, revision; comment for returned, archived or rejected. Not the version: read_blueprint has that, with its text." },
   },
   required: ["seq", "at", "kind", "blueprint", "proposal", "data"],
 } as const;
@@ -144,7 +144,7 @@ const REVIEW_CHANGE = {
 const BlueprintsHost = resource((file: BlueprintsFile) => {
   const [state] = useStatewireState(() => ({ head: file.store.head() }));
   const proposed = useMcpEvent({ description: "A proposal waits for the owner: a new one, or one its proposer revised.", payload: CHANGE });
-  const decided = useMcpEvent({ description: "The owner decided on a change: acknowledged a proposal (it is the blueprint's next version), rejected it, or commented on a proposal or an edit (it went back to its author).", payload: CHANGE });
+  const decided = useMcpEvent({ description: "The owner decided on a change: acknowledged a proposal (it is the blueprint's next version), rejected it, archived an edit by removing the blueprint, or commented on a proposal or an edit (it went back to its author).", payload: CHANGE });
   const answered = useMcpEvent({ description: "The owner agreed or disagreed with a hunch's verdict on a review (read_review).", payload: REVIEW_CHANGE });
   const missed = useMcpEvent({ description: "The owner added a hunch a review missed.", payload: REVIEW_CHANGE });
   const { emit: emitProposed } = proposed;

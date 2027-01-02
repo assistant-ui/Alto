@@ -23,6 +23,7 @@ function whatOf(p: Proposal): string {
     if (p.status === "applied") return `Edit, version ${p.version}, in effect: waits for ${decider()}`;
     if (p.status === "returned") return `Edit, version ${p.version}: sent back to ${p.by} with a comment`;
     if (p.status === "acknowledged") return `Edit, version ${p.version}: ${decider()} said it looks good`;
+    if (p.status === "archived") return `Edit, version ${p.version}, applied before the blueprint was removed`;
     return `Edit, version ${p.version}, ${p.status}`;
   }
   if (p.status === "returned") return `Proposal: sent back to ${p.by} with a comment`;

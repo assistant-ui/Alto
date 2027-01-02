@@ -315,14 +315,15 @@ export class Proposals {
     return applied;
   }
 
-  /** What was still open on a blueprint that is removed now (but `except`) closes with it: rejected, saying why. */
+  /** Removal archives open edits and rejects outstanding proposals. */
   #closeOpen(id: string, by: string, now: number, except = 0) {
     for (const r of this.#sql(`SELECT * FROM proposals WHERE blueprint = ? AND id != ? AND (status IN ('pending', 'returned') OR (edit = 1 AND status = 'applied'))`, id, except)) {
       const p = proposalOf(r);
-      const [row] = this.#sql(`UPDATE proposals SET status = 'rejected', decided = ?, updated = ? WHERE id = ? RETURNING *`, now, now, p.id);
+      const status = p.edit ? "archived" : "rejected";
+      const [row] = this.#sql(`UPDATE proposals SET status = ?, decided = ?, updated = ? WHERE id = ? RETURNING *`, status, now, now, p.id);
       const note = "The blueprint was removed.";
-      this.#note(p.id, "owner", by, "rejected", note, p.revision, now);
-      this.#change("rejected", proposalOf(row!), { comment: note }, now);
+      this.#note(p.id, "owner", by, status, note, p.revision, now);
+      this.#change(status, proposalOf(row!), { comment: note }, now);
     }
   }
 
