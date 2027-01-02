@@ -40,6 +40,13 @@ const noted = (key: string): Note | undefined => {
   const note = own.kept<Note>(key);
   return note && Date.now() - note.at < 60 * 60_000 ? note : undefined;
 };
+/** Notes files as they are copied on `page`, its LiveWorker's id, by their media blocks' texts. The note's id. */
+export function noteFiles(page: string, texts: string[]): string {
+  for (const kind of [COPY, BRING]) for (const id of own.keys(kind)) if (!noted(kind + id)) own.keep(kind + id, undefined);
+  const id = crypto.randomUUID();
+  own.keep(COPY + id, { page, files: texts.flatMap((text) => mediaIn(text) ?? []), at: Date.now() } satisfies Note, "now");
+  return id;
+}
 
 /** The files of the page behind `worker`, to and from it. */
 export class PageFiles {
@@ -200,13 +207,6 @@ export class PageFiles {
     }
   }
 
-  /** Notes files as they are copied here, by their media blocks' texts. The note's id. */
-  note(texts: string[]): string {
-    for (const kind of [COPY, BRING]) for (const id of own.keys(kind)) if (!noted(kind + id)) own.keep(kind + id, undefined);
-    const id = crypto.randomUUID();
-    own.keep(COPY + id, { page: this.#worker.id, files: texts.flatMap((text) => mediaIn(text) ?? []), at: Date.now() } satisfies Note, "now");
-    return id;
-  }
   /**
    * Files as they are pasted here, by their media blocks' texts: the texts to put. One that the note `id` has of another
    * page is a file of its own here, one for all its blocks, read there as the person and then uploaded. Any other stays as it is, and `say` hears
@@ -341,13 +341,15 @@ function turned(v: DataView, at: number): boolean {
   return false;
 }
 
+/** None on a page whose file can't be reached (main.tsx KeptPage): a block there says what its file is, and that it isn't here. */
 export const Files = createContext<PageFiles | undefined>(undefined);
+const unheard = () => () => {};
 
 /** A media block, drawn over its row: a picture, a video or a sound that plays, and any other file as a row to download. */
 export function MediaBlock({ id, text, canEdit, place, onProblem }: { id: string; text: string; canEdit: boolean; place: () => void; onProblem: (text: string) => void }) {
-  const files = useContext(Files)!;
+  const files = useContext(Files);
   const media = mediaIn(text);
-  const held = useSyncExternalStore(files.subscribe, () => media && files.get(media.id));
+  const held = useSyncExternalStore(files?.subscribe ?? unheard, () => media && files?.get(media.id));
   const box = useRef<HTMLDivElement>(null);
   /** What it is turned out not to play here. */
   const [plain, setPlain] = useState(false);
@@ -356,12 +358,12 @@ export function MediaBlock({ id, text, canEdit, place, onProblem }: { id: string
   const [drawn, setDrawn] = useState<{ w: number; h: number }>();
   const { w, h } = media?.w ? media : (drawn ?? {});
   // Why it didn't load is said on the block (held).
-  const show = () => void files.read(media!).catch(() => {});
+  const show = () => void files!.read(media!).catch(() => {});
   const kind = plain || !media ? "file" : family === "audio" ? "audio" : ((family === "image" || family === "video") && media.w) || /^image\/(png|jpeg|gif|webp)$/.test(media.type) ? family : "file";
   useLayoutEffect(place, [kind, w, h, held]);
   // A file that is only a row is read as it is downloaded.
   useEffect(() => {
-    if (!media || kind === "file" || files.get(media.id)) return;
+    if (!media || !files || kind === "file" || files.get(media.id)) return;
     const near = new IntersectionObserver(([seen]) => seen!.isIntersecting && (near.disconnect(), show()), { rootMargin: "600px" });
     near.observe(box.current!);
     return () => near.disconnect();
@@ -369,15 +371,17 @@ export function MediaBlock({ id, text, canEdit, place, onProblem }: { id: string
 
   const save = async () => {
     if (!media) return;
-    const blob = held?.blob ?? (await files.read(media).catch((e: unknown) => onProblem(errorText(e))));
+    const blob = held?.blob ?? (await files!.read(media).catch((e: unknown) => onProblem(errorText(e))));
     if (!blob) return;
     const url = URL.createObjectURL(blob);
     Object.assign(document.createElement("a"), { href: url, download: media.name }).click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
-  const saving = <IconButton icon={Download01Icon} label="Download" side="top" onClick={() => void save()} />;
+  const saving = files && <IconButton icon={Download01Icon} label="Download" side="top" onClick={() => void save()} />;
   /** How its upload goes, or why it isn't here, with a way to try again. */
-  const state = held?.problem ? (
+  const state = !files ? (
+    media && <span className="media-state">Not kept on this device</span>
+  ) : held?.problem ? (
     <span className="media-state is-problem" role="alert">
       <span>{held.problem}</span>
       {media && (canEdit || !held.blob) && (
@@ -403,9 +407,9 @@ export function MediaBlock({ id, text, canEdit, place, onProblem }: { id: string
               <Video src={held.url} name={media.name} onFail={() => setPlain(true)} />
             )
           ) : (
-            !held?.problem && <Skeleton width="100%" height="100%" radius={0} />
+            files && !held?.problem && <Skeleton width="100%" height="100%" radius={0} />
           )}
-          <div className="pill media-save">{saving}</div>
+          {saving && <div className="pill media-save">{saving}</div>}
           {state}
         </figure>
       ) : (

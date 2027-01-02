@@ -150,7 +150,7 @@ import { sawMove, type SawMove } from "alto-ui/as-seen";
 import { foreseeMoves } from "alto-ui/lay-blocks";
 import { applyWithComments } from "../shared/comments";
 import { AppPage } from "./app";
-import { Files, MediaBlock, PageFiles, sidesIn, TAKES } from "./media";
+import { Files, MediaBlock, noteFiles, PageFiles, sidesIn, TAKES } from "./media";
 import { DocGrid } from "./grid";
 import { templateBlocks, TEMPLATES, type Template } from "./templates";
 import { drawnAs, paper, shapeKey, type Shape } from "./wait";
@@ -1702,7 +1702,7 @@ function Sheet({ file, state, moved, canEdit, owned, people, away, members, onMe
         void pageFiles.send(media.id);
         return mediaText({ ...media, ...sidesIn(bytes) });
       },
-      onCopyFiles: (texts) => pageFiles.note(texts),
+      onCopyFiles: (texts) => noteFiles(file, texts),
       onPasteFiles: (texts, note) => pageFiles.bring(texts, note, (e) => latest.current.problem(e)),
       onProblem: (e) => latest.current.problem(e),
       onSelect: redraw,
