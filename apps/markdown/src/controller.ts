@@ -4,6 +4,7 @@ import { alto, CloudError, type LiveWorker } from "@alto-os/sdk";
 import { copyText } from "alto-ui";
 import { errorText } from "alto-ui/error-text";
 import { textOf } from "alto-ui/file-text";
+import { socketMessage } from "alto-ui/kit/toasts";
 import { heardWaiting, typedWaiting, type Waiting } from "alto-ui/lay";
 import { newFile } from "alto-ui/new-file";
 import { onPageAway, onSaveKey, onSignedIn, settled } from "alto-ui/on-page-away";
@@ -30,6 +31,7 @@ let editing = false;
 /** False until the document is read: the page shows neither the document nor the text box before. */
 let started = false;
 let message = "";
+let liveNotice: string | undefined;
 let saveTimer: ReturnType<typeof setTimeout> | undefined;
 /** The next try of a save that failed: apart from saveTimer, or what is typed since would wait for it. */
 let retryTimer: ReturnType<typeof setTimeout> | undefined;
@@ -71,10 +73,10 @@ let composing = false;
 let composed: ReturnType<typeof setTimeout> | undefined;
 let behind: Waiting | undefined;
 /** What the page shows. A new object on every change, which redraws it. */
-let view = { text, editing, started, message, failed, worker: undefined as LiveWorker | undefined, linked: false, refusal, retrying, unread };
+let view = { text, editing, started, message, liveNotice, failed, worker: undefined as LiveWorker | undefined, linked: false, refusal, retrying, unread };
 const redraws = new Set<() => void>();
 function redraw() {
-  view = { text, editing, started, message, failed, worker: host.worker, linked: !!linked.live, refusal, retrying, unread };
+  view = { text, editing, started, message, liveNotice, failed, worker: host.worker, linked: !!linked.live, refusal, retrying, unread };
   for (const r of redraws) r();
 }
 
@@ -147,6 +149,15 @@ const host = createHostDoc({
   waits,
   flush,
   retryIn,
+  onConnectionChange(connection) {
+    // It stays until the stream is live again: a save, over HTTP, says nothing about other people's edits. A reconnect that
+    // is over in a moment, as when a token is renewed, isn't worth a word.
+    const next = connection.status === "connected" ? undefined : (socketMessage(connection) ?? liveNotice);
+    if (next !== liveNotice) {
+      liveNotice = next;
+      redraw();
+    }
+  },
   synced() {
     // The file has it: a save whose answer was lost went through after all.
     if (unstored) say("Saved");

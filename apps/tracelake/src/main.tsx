@@ -23,6 +23,7 @@ import { SessionPage } from "./viewer";
 import { ago } from "alto-ui/ago";
 import { errorText } from "alto-ui/error-text";
 import { ErrorLine } from "alto-ui/kit/error-line";
+import { SocketWarning } from "alto-ui/kit/toasts";
 import { Waiting } from "alto-ui/live";
 import { useMinute } from "alto-ui/use-minute";
 import { keepPlaces, type Places } from "alto-ui/places";
@@ -233,6 +234,7 @@ function Tracelake({ worker }: { worker: LiveWorker }) {
           </div>
         </div>
       )}
+      {state && <SocketWarning connection={client.connection} />}
       <main className="px-gutter pb-10">
         {!state ? <Waiting connection={client.connection} worker={worker} loading="Loading the sessions…" failed="The sessions didn't load." /> : !place ? <Sessions state={state} worker={worker} shown={shown} onMore={() => setShown(shown + 200)} places={places} /> : session ? <SessionPage key={pathOf(session)} worker={worker} session={session} onDeleted={() => openPage("/")} /> : <p className="py-10 text-center text-muted-foreground">No such session.</p>}
       </main>

@@ -3,7 +3,7 @@ import { RotateCcw } from "lucide-react"
 import { alto, type LiveWorker } from "@alto-os/sdk"
 
 import { Button } from "../controls/button"
-import { useWhyStopped } from "../kit/waiting"
+import { socketWaiting, useWhyStopped } from "../kit/waiting"
 
 // A LiveWorker file's page: whether the person may change it, and how its live connection is. Pages pass Statewire's
 // `connection` (useStatewire's); the shape here is the part they read, so this module needs no Statewire of its own.
@@ -42,11 +42,12 @@ function Waiting({ connection, worker, loading, failed }: { connection: Connecti
       </p>
     )
   }
+  const blocked = socketWaiting(connection)
   const said = connection.status === "stopped" ? (why ?? connection.message) : (connection.message ?? connection.lastError)
   return (
     <div role="alert" className="flex flex-col items-center gap-2 py-10 text-center">
-      <p>{stopped ? failed : "Can't reach this file. Trying again…"}</p>
-      {said && <p className="text-meta text-muted-foreground">{said}</p>}
+      <p>{stopped ? failed : (blocked ?? "Can't reach this file. Trying again…")}</p>
+      {!blocked && said && <p className="text-meta text-muted-foreground">{said}</p>}
       <Button className="mt-1" variant="outline" size="sm" onClick={() => connection.reconnect()}>
         <RotateCcw />
         Try again

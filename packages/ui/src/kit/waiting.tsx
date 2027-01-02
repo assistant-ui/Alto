@@ -1,6 +1,6 @@
 import { alto, CloudError, type LiveWorker } from "@alto-os/sdk";
 import { useEffect, useState } from "react";
-import type { Connection } from "./toasts";
+import { socketMessage, type Connection } from "./toasts";
 
 /**
  * Why a stream that stopped didn't open its file. The stream says only its status, so the file's own answer (info)
@@ -30,6 +30,11 @@ export function useWhyStopped(worker: Pick<LiveWorker, "info">, connection: { de
   return why;
 }
 
+export function socketWaiting(connection: Connection) {
+  const action = socketMessage(connection);
+  if (action) return `No live connection. ${action}`;
+}
+
 /** Before the file's state comes: that it is on its way, or why it can't come. `what`: the file, as a person calls it ("deck"). */
 export function Waiting({ worker, connection, what }: { worker: Pick<LiveWorker, "info">; connection: Connection; what: string }) {
   const stopped = connection.degraded && connection.status === "stopped";
@@ -46,7 +51,7 @@ export function Waiting({ worker, connection, what }: { worker: Pick<LiveWorker,
   return (
     <div className="alone" role="alert">
       {/* A draft made without an account takes a few pages at once (cloudTransport names the answer): this one is one too many. */}
-      <p>{elsewhere ? `This ${what} is open in another tab.` : stopped ? (why ?? `The ${what} didn't open.`) : connection.code === "guest-pages" ? `This ${what} is open in too many tabs. Close one, and it opens here.` : connection.code === "no-sockets" ? "This network allows no live connection. Trying again..." : connection.code === "host-no-sockets" ? "No live connection opens here. If you run this file's host, update altod on that computer. Otherwise this network may not allow one. Trying again..." : `Can't reach this ${what}. Trying again...`}</p>
+      <p>{elsewhere ? `This ${what} is open in another tab.` : stopped ? (why ?? `The ${what} didn't open.`) : connection.code === "guest-pages" ? `This ${what} is open in too many tabs. Close one, and it opens here.` : (socketWaiting(connection) ?? `Can't reach this ${what}. Trying again...`)}</p>
       <button type="button" className="outline-btn" onClick={() => connection.reconnect()}>
         {elsewhere ? "Go on here" : "Try again"}
       </button>

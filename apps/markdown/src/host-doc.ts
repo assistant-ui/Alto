@@ -9,6 +9,7 @@ import { mergeLines } from "alto-ui/merge-lines";
 import { rebase } from "alto-ui/rebase";
 import { isRetryable } from "alto-ui/retry";
 import { changedFrom, type Left, SentSaves } from "alto-ui/saves";
+import type { StatewireClient } from "statewire";
 import { wordsLeft } from "../../shared/words-left";
 import { channel, deleteDoc, loadDoc } from "./store";
 
@@ -48,6 +49,7 @@ export interface HostPage {
   flush: (now?: boolean) => Promise<boolean>;
   retryIn: (ms: number) => void;
   synced: () => void;
+  onConnectionChange: (connection: StatewireClient.Connection) => void;
 }
 
 export function createHostDoc(page: HostPage) {
@@ -228,7 +230,7 @@ export function createHostDoc(page: HostPage) {
     // Changed on another device while this one looked away.
     onPageBack(() => void refresh());
     // Without it (a LiveWorker from before) the page hears of a change as it comes back in front, or saves.
-    if (doc.live) void import("./follow").then(({ follow }) => follow(worker!, (now) => ((newest = now) !== rev && catchUp())), () => {});
+    if (doc.live) void import("./follow").then(({ follow }) => follow(worker!, (now) => ((newest = now) !== rev && catchUp()), page.onConnectionChange), () => {});
   }
 
   return {

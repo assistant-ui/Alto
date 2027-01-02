@@ -9,6 +9,18 @@ import { keep } from "./keep";
 /** Whether the page reaches its file (useStatewire's `connection`): offline, it says so, and Try again once it stopped. */
 export type Connection = { reconnect: () => void } & ({ degraded: false } | { degraded: true; status: "retrying" | "stopped"; reason?: string; code?: string; message?: string });
 
+/** The host answers over HTTP, but no live connection opens. A self-hosted file may also need a newer altod. */
+export function socketMessage(connection?: Connection): string | undefined {
+  if (!connection?.degraded || connection.status !== "retrying") return;
+  if (connection.code === "no-sockets") return "Try another network.";
+  if (connection.code === "host-no-sockets") return "Try another network. If you run the host, update altod.";
+}
+
+/** For a page that otherwise stays quiet during reconnects. Never over a presentation: an audience reads it too. */
+export function SocketWarning({ connection }: { connection: Connection }) {
+  return socketMessage(connection) ? <Toasts connection={connection} /> : null;
+}
+
 /** Its mark says what it is before its words do: `good` a green tick, `problem` a red one to read, `busy` a ring that turns. `detail`: a second, quieter line. `media`: a picture or a logo in place of the mark. `action`: the way on. Any toast goes with a swipe up, but one that is `busy` with an `action`: closing it would hide the action while the work goes on, so it stays till that is over, with no Dismiss. An action that `stays` leaves the toast there, whose label then says what came of it. A `good` one with no action is closed by itself (`GOOD_MS`). */
 export type Toast = { id: number; text: string; good?: boolean; problem?: boolean; busy?: boolean; action?: { label: string; run: () => void; stays?: boolean }; detail?: string; media?: ReactNode };
 const stays = (t: Toast) => !!t.busy && !!t.action;
@@ -86,9 +98,7 @@ export function Toasts({ connection, canEdit = true, toasts = NONE, at = "50%", 
   // A newer page took this one's place on such a draft: it goes on here when asked.
   const elsewhere = !!connection?.degraded && connection.status === "stopped" && connection.code === "guest-displaced";
   const crowded = !!connection?.degraded && connection.status === "retrying" && connection.code === "guest-pages";
-  // Its host answers, but no live connection to it opens (cloudTransport names it): a network that takes none, or an old altod.
-  const oldHost = !!connection?.degraded && connection.status === "retrying" && connection.code === "host-no-sockets";
-  const blocked = oldHost || (!!connection?.degraded && connection.status === "retrying" && connection.code === "no-sockets");
+  const blocked = socketMessage(connection);
   const node = useRef<HTMLDivElement>(null);
   // A toast that is closed stays a moment, where it was, to fade out.
   const [shown, setShown] = useState<(Toast & { leaving?: number })[]>(toasts);
@@ -170,7 +180,7 @@ export function Toasts({ connection, canEdit = true, toasts = NONE, at = "50%", 
               : {
                   busy: !stopped,
                   text: elsewhere ? "Open in another tab" : stopped ? "Disconnected" : paused ? "Changes are paused for a moment" : crowded ? "Open in too many tabs" : blocked ? "No live connection" : "Offline",
-                  detail: elsewhere ? "Changes made here wait" : stopped ? (canEdit ? "Changes aren't saved" : undefined) : paused ? "Keep this tab open so they save" : crowded ? "Close one, and this one goes on" : blocked ? (oldHost ? "If you run its host, update altod on that computer" : "This network doesn't allow one") : canEdit ? "Keep this tab open so changes save" : "Connecting again",
+                  detail: elsewhere ? "Changes made here wait" : stopped ? (canEdit ? "Changes aren't saved" : undefined) : paused ? "Keep this tab open so they save" : crowded ? "Close one, and this one goes on" : blocked ?? (canEdit ? "Keep this tab open so changes save" : "Connecting again"),
                   action: stopped ? { label: elsewhere ? "Go on here" : "Try again", run: () => connection.reconnect() } : undefined,
                 }
           }

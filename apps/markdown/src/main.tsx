@@ -96,7 +96,7 @@ function Markdown() {
           {v.linked ? "Copy link" : "Share"}
         </Button>
         <span className="min-w-0 flex-1 truncate px-1 text-right text-meta text-muted-foreground" role="status" aria-live="polite">
-          {v.message}
+          {v.liveNotice && v.message === "Saved" ? "Saved · Not live" : v.message}
         </span>
         {canEdit ? (
           <Button variant={editing ? "default" : "outline"} size="sm" className="min-w-16" aria-pressed={editing} title={editing ? "Done (⌘E or Ctrl+E)" : "Edit (⌘E or Ctrl+E)"} onClick={() => setEditing(!editing)}>
@@ -120,6 +120,13 @@ function Markdown() {
       {v.refusal && (
         <div className="shrink-0 px-4 pt-3">
           <Unsaved why={v.refusal} text={getText} name={`${titleOf(getText()) ?? "Document"}.md`} next={canEdit && !v.retrying} kept />
+        </div>
+      )}
+      {v.liveNotice && (
+        <div className="shrink-0 px-4 pt-3">
+          <Notice tone="warning" title="Other people's edits may be missing">
+            {v.liveNotice}
+          </Notice>
         </div>
       )}
       {v.unread && (
