@@ -199,8 +199,10 @@ It keeps a timestamp such as `2026‑12‑20T14:35:20Z`
 or `2026-12-20T14:35:20.123+05:30` as one item, exactly as written. A currency symbol before
 or after the amount keeps groups of three digits together, as in `€1 234,56` or `1 234,56 €`.
 Thin spaces stay as written, including next to the currency symbol, as in `€ 1 234,56` or `2 500 €`.
+Commas that group digits stay with the amount, as in `₹ 1,50,000 ₹ 2,00,000`, which gives `₹ 1,50,000` and `₹ 2,00,000`.
 When the first amount has cents and each has its own currency symbol, a comma separates the prices even without a space:
-`€1 234,56,500 €` gives `€1 234,56` and `500 €`, and `€1234,56,2 500 €` gives `€1234,56` and `2 500 €`.
+`€1 234,56,500 €` gives `€1 234,56` and `500 €`, `€1234,56,2 500 €` gives `€1234,56` and `2 500 €`,
+and `$1,234.56,500 €` gives `$1,234.56` and `500 €`.
 In `800‐1 500 €` and `1 200‑1 500 €`, both amounts and the currency symbol form one item.
 In `99–1 200 €` and `€1000–1 200`, the `1` has fewer digits than the first price, so `1 200` stays together.
 Only digits before the decimal point or comma count, so `99,50–1 200 €` and `€99.50–1 200` also stay whole.

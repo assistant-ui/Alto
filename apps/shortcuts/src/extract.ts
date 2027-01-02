@@ -247,15 +247,16 @@ const taskDate = new RegExp(
   "iu",
 );
 const nestedMarkers = `(?:(?!${dottedDate})${listMarker})*`;
-const quote = String.raw`^\s*(?:${nestedMarkers}${quoteMarker})*`;
+// A quote can follow bullets, but only a numbered list or a checkbox can account for "24." in "24. > Gifts".
+const quote = String.raw`(?:(?:[-*+]\s{1,4})*${quoteMarker})`;
 const bullet = String.raw`(?:[-*+–](?:\s+|$)|${unicodeBullet}\s*|\d+\)\s+)?`;
 /** Dates like "3. Oktober" and "2026. 10. 3." don't count toward a numbered list. */
 const numbered = new RegExp(
-  String.raw`${quote}(?!${dottedDate})\d+\.\s+(?!\s|${month})(?:(?:${quoteMarker})+${bullet})?`,
+  String.raw`^\s*${quote}*(?!${dottedDate})\d+\.\s+(?!\s|${month})(?:${quote}+${bullet})?`,
   "iu",
 );
-const taskMarkers = new RegExp(`${quote}${nestedMarkers}`, "iu");
-const marked = new RegExp(`${quote}${bullet}`, "iu");
+const taskMarkers = new RegExp(String.raw`^\s*(?:${nestedMarkers}${quoteMarker})*${nestedMarkers}`, "iu");
+const marked = new RegExp(String.raw`^\s*${quote}*${bullet}`, "u");
 const box = new RegExp(String.raw`^\s*${checkbox}`, "u");
 
 export function withoutMarkers(items: string[]) {
@@ -397,7 +398,8 @@ const longerStart = String.raw`(?:\d{2}${centsAndDash}(?!\d{2})|\d{3}${centsAndD
 const range = String.raw`${numberStart}(?:${groups}(?:[.,]\d+)?${rangeSeparator}(?:${groups}|\.?\d+)|${longerStart}${groups})`;
 const priceEnd = String.raw`(?:[.,]\d+)?${numberSuffix}${currencySuffix}`;
 // In “€100 200€” the last group has its own currency. In “€1 200 € 3 400” the next symbol starts a price.
-const prefixed = String.raw`${currencyPrefix}(?:${range}|${grouped}(?!${priceEnd}(?!${space}\d))|${firstDigits})${numberEnd}`;
+const trailingPriceEnd = String.raw`${priceEnd}(?!${space}\d)`;
+const prefixed = String.raw`${currencyPrefix}(?:${range}|${grouped}(?!${trailingPriceEnd})|${firstDigits})${numberEnd}`;
 // A sign doesn't follow a word, nor a hyphen a Japanese, Chinese or Korean letter, which it can join to a number (“コロナ-19”). A plus is none either after another plus or a bracket (“C++11”), or where it adds (notAdding).
 const amountSign = (name: string) => String.raw`(?:${notSameUnit(name)}(?:(?<!${wordLetter}|[\p{N}_])${notUnit}−|(?<![\p{L}\p{N}_])[${hyphenChars}]|(?<!${wordLetter}|[\p{N}_+)])${notUnit}${notAdding}\+))?`;
 // “2026-12 200 €” starts with a month, but “€2000-10 500” and “2000-12 050 €” are price ranges.
@@ -518,8 +520,9 @@ function phonesAndAmounts(text: string) {
 
 // A fraction on each side makes the comma a separator in “1/2,3/4”. In “1/2,000” it can still group digits.
 const listFraction = String.raw`(?:\d+[/\u2044]\d+|\d*[${fractions}])`;
+const commaGroups = String.raw`\d{1,3}(?:,\d{3})+`;
 // A decimal point on each side rules out “1.234,56” and “1,234.56”. Don't take part of a dotted version or address.
-const listDecimal = String.raw`(?:\d{1,3}(?:,\d{3})+|\d*)\.\d+`;
+const listDecimal = String.raw`(?:${commaGroups}|\d*)\.\d+`;
 const listComma = new RegExp(
   String.raw`(?<=(?<!\d[.:/]?)(?:${listDate}|${timeRange})),` +
     String.raw`|,(?=(?:${listDate}|${listTime})(?![.:/]?\d))` +
@@ -528,11 +531,12 @@ const listComma = new RegExp(
   "u",
 );
 
-const listPriceDigits = String.raw`(?:${groups}|\d{1,3}(?:\.\d{3})+|\d+)`;
-// In “€1 234,56,500 €”, keep the cents with the first price when either comma could split the pair.
+const listPriceDigits = String.raw`(?:${groups}|\d{1,3}(?:\.\d{3})+|${commaGroups}(?=\.)|\d+)`;
+// In “₹1,50,000”, the 50 groups digits. In “€1 234,56,500 €”, the 56 is cents.
+const indianGrouping = String.raw`\d{1,2},\d{2},\d{3}(?!\d)`;
 const priceListComma = new RegExp(
   listComma.source +
-    String.raw`|(?<=${currencyPrefix}${listPriceDigits}[.,]\d{1,2}),(?=${listPriceDigits}${priceEnd})`,
+    String.raw`|(?<=${currencyPrefix}(?!${indianGrouping})${listPriceDigits}[.,]\d{1,2}),(?=${listPriceDigits}${trailingPriceEnd})`,
   "u",
 );
 
