@@ -110,17 +110,22 @@ export function Editor({ component: opened, icon, components, commands, once, co
   const bring = useRef(() => {});
   bring.current = () => {
     const left = dirty ? undefined : kept.kept<Kept>(key);
-    if (left) ((own.current = ""), setBase(left.base), setDraft(left.draft));
+    if (left) ((own.current = ""), (mine.current = true), setBase(left.base), setDraft(left.draft));
   };
   /** It goes along as the editor becomes another one's: a new one that was added, or one that somebody removed. */
   const under = useRef(key);
+  /** Whether what is kept is this editor's: it kept it, or opened with it. One with nothing of its own leaves what another tab keeps there. */
+  const mine = useRef(!!left);
+  const drop = (at: string) => mine.current && kept.keep(at, undefined);
   useEffect(() => {
-    if (under.current !== key) kept.keep(under.current, undefined);
+    if (under.current !== key) drop(under.current);
     under.current = key;
-    kept.keep(key, dirty ? { base, draft } : undefined);
+    if (dirty) kept.keep(key, { base, draft });
+    else drop(key);
+    mine.current = dirty;
   }, [key, dirty, base, draft]);
   const onClose = (id?: string) => {
-    kept.keep(key, undefined);
+    drop(key);
     closed(id === opened?.id ? undefined : id);
   };
   /**
