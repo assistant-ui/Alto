@@ -1,4 +1,4 @@
-import { useState, type ComponentType } from "react";
+import { useEffect, useState, type ComponentType } from "react";
 import { Link } from "react-router";
 import { closeTab } from "./tabs";
 import { NEW_TAB_ID, isStartId } from "./tab-ids";
@@ -6,6 +6,7 @@ import { ErrorBoundary, GONE, IfGone, errorText } from "../../components/error-b
 import { download, useDownload, type Download } from "../../../explore/reader-load";
 import { ghostButton } from "../../components/button";
 import { appMessage, activeLook, appPane } from "../../components/looks";
+import { firstPicture } from "../route-scripts";
 import { AppPane, type PaneProps } from "./app-pane";
 
 // Read a warm pane on the first render. A new Suspense boundary can delay it even after the import resolves.
@@ -48,6 +49,11 @@ export function TabPane(props: PaneProps) {
 function Pane(props: PaneProps) {
   const [code] = useState(() => props.id === NEW_TAB_ID ? loadNewTabPane() : isStartId(props.id) ? loadStartPane() : undefined);
   const Ready = useDownload(code);
+  // A pane of the shell's own has drawn. An app's says so itself, once its frame shows.
+  const drawn = !!Ready && props.active && !props.side;
+  useEffect(() => {
+    if (drawn) firstPicture("file");
+  }, [drawn]);
   if (!code) return <AppPane {...props} />;
   return Ready ? <Ready {...props} /> : null;
 }
