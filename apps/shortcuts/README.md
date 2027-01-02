@@ -276,6 +276,7 @@ The note, the title and the text in steps save when you pause typing or leave th
 steps while someone changes a third, your words still go into the second step. Your unsaved words
 stay in the tab if the number of matching steps changes or someone else edits the same field.
 The same applies when a move leaves it unclear which of several identical steps you edited.
+Words in one of several identical steps can also stay in the tab when others change more than one other step.
 If your edit would make a step identical to another one you saw when you started typing, the whole list
 of steps must still match the original or already match your edit. Run or export unsaved changes before
 choosing **Use saved version** to discard them and see the other edit.
