@@ -132,11 +132,17 @@ function laidLines(was: string[], mine: string[], now: string[], wrote: (side: 0
   const stays = (side: 0 | 1, id: string) => has[1 - side]!.has(id) || !at.has(id) || wrote(side, id);
   // What the other put in or moved goes after the one it is after there.
   const placed = (id: string) => s === 1 && moved.has(id) && has[1].has(id);
+  // Those the other moved however it is read: of two that just changed places, either may be the one.
+  const left = new Set(s && moved.size ? [...movedIn(was, now, theirs)].filter((id) => theirs.has(id)) : []);
   const all = sides[s].filter((id) => stays(s, id) && !placed(id));
   let next = 0;
   for (const id of sides[o]) {
     if (has[s]!.has(id) && !placed(id)) next = all.indexOf(id) + 1;
-    else if (placed(id) || stays(o, id)) all.splice(next++, 0, id);
+    else if (placed(id) || stays(o, id)) {
+      // One that moved doesn't follow a neighbour the other one moved away: it goes after the nearest before it that stayed.
+      if (placed(id)) next = all.indexOf(sides[o].slice(0, sides[o].indexOf(id)).findLast((one) => !left.has(one) && all.includes(one))!) + 1;
+      all.splice(next++, 0, id);
+    }
   }
   return all;
 }
