@@ -280,14 +280,23 @@ export async function hostKeeping(did: string, to?: string): Promise<string | un
   return asked.find((h) => h.keeps)?.id;
 }
 
-/** Signs out of a host: forgets it here and revokes its token there. If it was the default, the cloud is. */
-export async function removeHost(id: string): Promise<void> {
+/** How long signing out of a host waits for that host. */
+const REVOKE_MS = 5_000;
+
+/**
+ * Signs out of a host: forgets it here, whatever loads or answers, then revokes its token there. If it was the default, the
+ * cloud is. Callers wait for the try, and hear whether the host took it: the token is gone here by then, so a page closed
+ * before the request went out would leave it valid there, and nobody would know.
+ */
+export async function removeHost(id: string): Promise<boolean> {
   const { hosts } = await save((saved) => {
     if (!saved.hosts.some((h) => h.id === id)) return undefined;
     return { hosts: saved.hosts.filter((h) => h.id !== id), default: saved.default === id ? CLOUD : saved.default };
   });
   const host = hosts.find((h) => h.id === id);
-  if (host) void import("./saved-client").then(({ keyOf, revokeHostToken }) => revokeHostToken(host.url, host.token, keyOf(host))).catch(() => {});
+  if (!host) return true;
+  const revoked = import("./saved-client").then(({ keyOf, revokeHostToken }) => revokeHostToken(host.url, host.token, keyOf(host)));
+  return Promise.race([revoked.then(() => true, () => false), new Promise<boolean>((done) => setTimeout(done, REVOKE_MS, false))]);
 }
 
 /** Makes "cloud" or a saved host the one new LiveWorkers go to. */

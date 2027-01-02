@@ -28,6 +28,7 @@ import { Icon } from "../../components/icon";
 import { Menu, MenuItem } from "../../components/menu";
 import { SharedFilesOwned, useHandOverOn } from "../../files/sharing/hand-over-dialogs";
 import { alone, nameField } from "../../components/looks";
+import { say } from "../../shell/panels/say";
 import { seekIn } from "../../shell/settings/seek";
 import { allowedShells, endFileAgent, fileAgents, removeShell } from "./access";
 import { myHandle, myStorage, noWayBack, personByHandle, setMyHandle } from "./profile";
@@ -302,7 +303,8 @@ function AccountSettings({ account: a, isDefault }: { account: ShellAccount; isD
     setError(undefined);
     try {
       if (action === "default") await setDefaultHost(a.host);
-      else await removeHost(a.host);
+      // Its account has left this dialog by now, so the page says it.
+      else if (!(await removeHost(a.host))) say(`Signed out on this device. ${a.host} didn't answer, so the sign-in may stay valid there until you end it on that computer.`, true);
     } catch (e) {
       const why = action === "default" ? "Couldn't change the default account." : "Couldn't sign out on this device.";
       setError({ action, message: `${why} ${words(e)}` });
