@@ -4,7 +4,7 @@
 import "./mark-space";
 import { LayoutAlignBottomIcon, LayoutAlignLeftIcon, LayoutAlignRightIcon, SidebarBottomIcon, SidebarLeftIcon, SidebarRightIcon } from "@hugeicons/core-free-icons";
 import { Dialog, DialogBackdrop, DialogContent, DialogTitle } from "@ui-sdk/react/dialog";
-import { createContext, useContext, useEffect, useRef, useState, type CSSProperties, type PointerEvent, type ReactNode, type RefObject } from "react";
+import { createContext, useContext, useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent, type ReactNode, type RefObject } from "react";
 import { Group, Panel, Separator, usePanelRef, type Layout, type LayoutChangedMeta } from "react-resizable-panels";
 import { shortcutKey } from "../input/keys";
 import { keep, kept } from "../storage/kept";
@@ -190,7 +190,9 @@ export function Panels({ left, right, bottom, headers = {}, headerBorder = {}, g
     setOpen((now) => ({ ...now, [side]: !now[side] }));
   }
   const floating = usePeek(peek && !narrow && !open.left, "#panel-left, [data-peek], [data-peeks]");
-  const control: PanelsControl = { narrow, isOpen: (side) => (narrow && side !== "bottom" ? sheet === side : open[side]), toggle, closeSheet: () => setSheet(undefined), onRest: peek && !narrow ? floating.onRest : undefined };
+  const onRest = peek && !narrow ? floating.onRest : undefined;
+  // The same until something in it changes: for a new one React looks through all that is in the panels for who reads it, each time the app is drawn.
+  const control = useMemo((): PanelsControl => ({ narrow, isOpen: (side) => (narrow && side !== "bottom" ? sheet === side : open[side]), toggle, closeSheet: () => setSheet(undefined), onRest }), [narrow, sheet, open, onRest]);
 
   const onKey = useRef<(e: KeyboardEvent) => void>(undefined);
   useEffect(() => {
