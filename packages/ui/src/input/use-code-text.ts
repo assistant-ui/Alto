@@ -54,7 +54,7 @@ export function useCodeText(saved: string, readOnly: boolean, onType: (text: str
   const typed = useRef(file);
   // Where it was is read here, before the new text is in the field.
   const caret: [number, number] | undefined = area.current && !composes.current && text !== typed.current ? place.selection(area.current) : undefined;
-  const top = caret && area.current?.scrollTop;
+  const view = caret && place.view(caret[1]);
   useLayoutEffect(() => {
     if (composes.current && !readOnly) {
       if (file !== typed.current) behind.current = file === text ? undefined : heardWaiting(behind.current, text, typed.current, file);
@@ -64,8 +64,7 @@ export function useCodeText(saved: string, readOnly: boolean, onType: (text: str
     }
     // The textarea may have gone with the change.
     if (caret && area.current) {
-      area.current.setSelectionRange(...carriedSelection(typed.current, text, ...caret));
-      place.track(top);
+      place.track(view, carriedSelection(typed.current, text, ...caret));
     }
     typed.current = file;
   }, [file, readOnly]);
@@ -95,6 +94,7 @@ export function useCodeText(saved: string, readOnly: boolean, onType: (text: str
         }
         return;
       }
+      const before = place.view();
       let at = [0, 0];
       flushSync(() => {
         if (el.value !== behind.current!.box) type(el.value);
@@ -103,8 +103,7 @@ export function useCodeText(saved: string, readOnly: boolean, onType: (text: str
         redraw((n) => n + 1);
       });
       // Also in a field that was left: the next key may come there with no click before it.
-      el.setSelectionRange(at[0]!, at[1]!);
-      place.track();
+      place.track(before, [at[0]!, at[1]!]);
     });
   }
   // Restore before an editor handles Tab or Enter.

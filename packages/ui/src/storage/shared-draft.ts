@@ -62,10 +62,9 @@ export function useSharedDraft(value: string, save: (text: string, from: string)
     const over = at.last?.text === from ? at.last.from : undefined;
     at.last = undefined;
     place.restore();
-    const top = at.field?.scrollTop;
-    const was = at.field?.value;
+    const view = place.view();
     const text = at.field ? layInto(at.field, from, at.field.value, at.file, later, over, line) : (line ? layLine(from, at.text, at.file) : over === undefined ? lay(from, at.text, at.file, false, later) : layOn(over, from, at.text, at.file)).text;
-    place.track(text === was ? undefined : top);
+    place.track(view);
     at.undo?.heard();
     put(text);
   };

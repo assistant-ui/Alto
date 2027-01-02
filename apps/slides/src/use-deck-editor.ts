@@ -5,7 +5,7 @@ import { behind as sendBehind, onPageAway } from "alto-ui/on-page-away";
 import { BOX, ownUndo } from "alto-ui/own-undo";
 import { kept } from "alto-ui/rebase";
 import { SentSaves } from "alto-ui/saves";
-import { keepView, textareaFocus } from "alto-ui/textarea-focus";
+import { textareaFocus } from "alto-ui/textarea-focus";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type FocusEvent } from "react";
 import { flushSync } from "react-dom";
 import { StatewireSendError } from "statewire";
@@ -298,21 +298,9 @@ export function useDeckEditor({
       setProblem(deleted ? "Someone else deleted the slide you were in. Click where you want to write." : "Someone else changed the text you had selected. Select it again.");
     }
     const [from, to] = range ?? [Math.min(start, boxText.length), Math.min(start, boxText.length)];
-    if (t && seen !== undefined) keepView(t, was, seen, end, lostRange ? undefined : to);
-    // Not in the text box (the deck shows, or the focus is elsewhere): the remembered selection moves with its text,
-    // for Edit to put back.
-    if (!t || document.activeElement !== t) {
-      place.range = [from, to];
-      setCaret(from);
-      place.moved = true;
-      return;
-    }
-    if (seen === undefined && !move && !lostRange && t.selectionStart === start && t.selectionEnd === end) return;
-    const top = seen === undefined ? undefined : t.scrollTop;
-    if (t.selectionStart !== from || t.selectionEnd !== to) t.setSelectionRange(from, to);
-    if (lostRange) t.blur();
-    // The slide shown follows the caret.
-    place.track(top);
+    const away = !t || document.activeElement !== t;
+    if (!away && seen === undefined && !move && !lostRange && t.selectionStart === start && t.selectionEnd === end) return;
+    place.track(seen === undefined ? undefined : { was, top: seen, end }, [from, to], { away: away ? "remember" : undefined, lost: lostRange });
   }, [boxText]);
 
   // The text box shows again: give the browser the selection before focus so it scrolls to the caret.

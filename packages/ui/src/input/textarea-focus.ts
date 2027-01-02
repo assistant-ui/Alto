@@ -65,11 +65,39 @@ export function textareaFocus(editor: () => Field | null, options: { onCaret?: (
     });
   }
 
-  /** After someone else's edit, pass the scroll position to keep once the selection is back. */
-  function track(top?: number) {
-    pending = undefined;
+  function view(end?: number) {
     const t = editor();
+    if (t instanceof HTMLTextAreaElement) return { was: t.value, top: t.scrollTop, end: end ?? t.selectionEnd };
+  }
+
+  /** Pass the view from before an edit and the new selection, unless the field already has it.
+   * While away, remember the new range for Tab without changing the browser's selection. */
+  function track(before?: ReturnType<typeof view>, range?: [number, number], change: {
+    direction?: "forward" | "backward" | "none";
+    lost?: boolean;
+    away?: "remember" | "ignore";
+  } = {}) {
+    const t = editor();
+    let top: number | undefined;
+    if (before && t instanceof HTMLTextAreaElement && before.was !== t.value) {
+      const to = range ? range[change.direction === "backward" ? 0 : 1] : t.selectionEnd;
+      keepView(t, before.was, before.top, before.end, change.lost ? undefined : to);
+      top = t.scrollTop;
+    }
+    if (change.away) {
+      if (change.away === "remember" && range) {
+        place.range = range;
+        place.moved = true;
+        options.onCaret?.(range[0]);
+      }
+      return;
+    }
+    pending = undefined;
     if (!t || t.selectionStart === null || t.selectionEnd === null) return;
+    if (range && (change.direction || t.selectionStart !== range[0] || t.selectionEnd !== range[1])) {
+      t.setSelectionRange(...range, change.direction);
+    }
+    if (change.lost && document.activeElement === t) t.blur();
     place.range = [t.selectionStart, t.selectionEnd];
     options.onCaret?.(t.selectionStart);
     if (top !== undefined && t instanceof HTMLTextAreaElement) keepTop(t, top);
@@ -116,6 +144,7 @@ export function textareaFocus(editor: () => Field | null, options: { onCaret?: (
     top: 0,
     // A controlled field can render new text before the focus frame restores the selection.
     selection: (t: HTMLTextAreaElement): [number, number] => pending && t.selectionEnd === 0 ? place.range : [t.selectionStart, t.selectionEnd],
+    view,
     track,
     /** A key or a change to the text can come before the next frame. */
     restore,
