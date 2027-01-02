@@ -63,6 +63,7 @@ import {
   toolCallOf,
   withAppCors,
   type DbatClaims,
+  type PageSocket,
 } from "./kit.ts";
 import type { AltodOptions, HostedFile, TakenFile, UnstableCaller } from "./public.ts";
 import { createAppLog, printable, printableError, type FileLog } from "./log.ts";
@@ -633,7 +634,16 @@ async function startAltod(options: StartOptions, startup: AsyncDisposableStack) 
     return upgradeResponse({
       protocol,
       handler(ws) {
-        const page = bridgeSocket(ws, request, bearerOf(request), { app: from.claims.aud, file: from.call[0]! }, door);
+        const socket: PageSocket = {
+          send: (data) => ws.send(data),
+          sendPart: (bytes, fin) => ws.send(bytes, { binary: false, fin, compress: false }),
+          close: (code, reason) => ws.close(code, reason),
+          terminate: () => ws.terminate(),
+          get bufferedAmount() {
+            return ws.bufferedAmount;
+          },
+        };
+        const page = bridgeSocket(socket, request, bearerOf(request), { app: from.claims.aud, file: from.call[0]! }, door);
         ws.on("message", (data, binary) => page.message(binary ? undefined : data.toString()));
         ws.on("close", () => page.closed());
       },

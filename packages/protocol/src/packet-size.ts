@@ -8,10 +8,10 @@ const ANNOUNCE_ABOVE = 64 * 1024;
 const encoder = new TextEncoder();
 
 /** What goes out before `packet` to a page that asked, if anything. */
-export function announcement(packet: string): string | undefined {
-  if (packet.length * 3 <= ANNOUNCE_ABOVE) return undefined;
+export function announcement(packet: string | number): string | undefined {
+  if (typeof packet === "string" && packet.length * 3 <= ANNOUNCE_ABOVE) return undefined;
   // Encoded only to be counted: a loop over the letters holds up everything else on the host for a tenth of a second on 10 MB.
-  const bytes = encoder.encode(packet).byteLength;
+  const bytes = typeof packet === "number" ? packet : encoder.encode(packet).byteLength;
   return bytes > ANNOUNCE_ABOVE ? JSON.stringify({ bytes }) : undefined;
 }
 

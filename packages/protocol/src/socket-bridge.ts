@@ -11,6 +11,8 @@ import { textUpTo } from "./text-up-to.ts";
 /** An open WebSocket, as `ws` and Pinboard hand one over. */
 export interface PageSocket {
   send(data: string): void;
+  /** Sends one piece of a text message, the last with `fin`, without a copy of it. Where there is none, a message goes whole. */
+  sendPart?(bytes: Uint8Array, fin: boolean): void;
   close(code?: number, reason?: string): void;
   /** Bytes given to send() that haven't gone out yet: what a page that takes nothing makes the host hold. */
   readonly bufferedAmount: number;
@@ -34,8 +36,10 @@ const MOST_ANSWER = 64 * 1024;
 const MOST_HEADERS = 16 * 1024;
 
 /**
- * What all the sockets of this host hold at once, in bytes: events that haven't ended, frames that wait, and what pages
- * haven't taken. One app's page and its file write all of it, and every other app's files are on the same host.
+ * What all the sockets of this host hold at once, in bytes: events, frames that wait, and what pages haven't taken. One app's
+ * page and its file write all of it, and every other app's files are on the same host. A page that finds no room waits its
+ * turn; nobody who is being served is ended for it. At most one event (MOST_EVENT) goes over each limit, where waiting frames
+ * alone fill it, and beside it each socket has one piece of an event that is no larger.
  */
 const MOST_HELD = 256 * 1024 * 1024;
 const MOST_OF_APP = 64 * 1024 * 1024;
@@ -43,16 +47,32 @@ const MOST_OF_APP = 64 * 1024 * 1024;
 const MOST_SOCKETS = 100;
 /** How long a socket that was closed may take to be gone. */
 const GONE_MS = 5_000;
-let held = 0;
-/** Bytes by app (one could make files enough to fill the host), sockets by app and file (an app may name a file of another's). */
-const byApp = new Map<string, number>();
-const byFile = new Map<string, number>();
-const add = (to: Map<string, number>, key: string, more: number): number => {
-  const now = (to.get(key) ?? 0) + more;
-  if (now) to.set(key, now);
-  else to.delete(key);
-  return now;
-};
+/**
+ * An event is held in pieces of this size. A file's first event ends with what is its page's own and begins with the state,
+ * which is the same for every page that opens the file meanwhile: those pages share its pieces.
+ */
+const PIECE = 128 * 1024;
+interface Piece {
+  bytes: Uint8Array;
+  users: number;
+}
+/** By app and file: its sockets, the pieces they share, and whether an event of it was larger than one piece. */
+const byFile = new Map<string, { sockets: number; large: boolean; pieces: Map<number, Set<Piece>> }>();
+/** What is held against `limit`, and whether one more event has room. */
+function budget(limit: number) {
+  return {
+    held: 0,
+    frames: 0,
+    sockets: 0,
+    // Frames wait for their page's attach. Where they alone fill the budget, one event has room all the same, or none would ever go.
+    room() { return this.held + MOST_EVENT <= limit || (this.held === this.frames && this.held <= limit); },
+    fits(more: number) { return this.frames + more <= limit && this.held + more <= limit + MOST_EVENT; },
+  };
+}
+const host = budget(MOST_HELD);
+const byApp = new Map<string, ReturnType<typeof budget>>();
+/** The pages that wait for their turn, in the order they came; each tries again as soon as something is given back. */
+const line = new Set<() => void>();
 
 /** Whom a socket is counted for, by the host's own names, never the page's word: the app its token is for, and the file. */
 export interface Counted {
@@ -60,28 +80,106 @@ export interface Counted {
   file: string;
 }
 
-/** One socket's part of that. `set` says how much of a kind it holds now, and answers whether there is room for it. */
+/** One socket's part of that: what it holds of the event that it reads or sends, and its place in the line. */
 function share({ app, file }: Counted) {
-  const kinds = { event: 0, frames: 0, unsent: 0 };
+  const owner = byApp.get(app) ?? budget(MOST_OF_APP);
+  byApp.set(app, owner);
+  owner.sockets++;
+  const key = JSON.stringify([app, file]);
+  const pool = byFile.get(key) ?? { sockets: 0, large: false, pieces: new Map<number, Set<Piece>>() };
+  byFile.set(key, pool);
+  const parts: Piece[] = [];
+  const kinds = { frames: 0, unsent: 0 };
   let over = false;
-  const set = (kind: keyof typeof kinds, bytes: number): boolean => {
+  let reserved = 0;
+  let wake: (() => void) | undefined;
+  const add = (more: number) => {
+    host.held += more;
+    owner.held += more;
+    if (more < 0) for (const next of line) next();
+  };
+  const set = (kind: keyof typeof kinds, bytes: number) => {
     if (over) return true;
     const more = bytes - kinds[kind];
+    if (more > 0 && kind === "frames" && (!host.fits(more) || !owner.fits(more))) return false;
     kinds[kind] = bytes;
-    held += more;
-    const fits = add(byApp, app, more) <= MOST_OF_APP && held <= MOST_HELD;
-    return fits || more <= 0;
+    host.frames += more;
+    owner.frames += more;
+    add(more);
+    return true;
+  };
+  const finish = () => {
+    const left = reserved;
+    reserved = 0;
+    add(-left);
+  };
+  const release = () => {
+    let freed = 0;
+    parts.forEach((part, i) => {
+      if (--part.users) return;
+      const at = pool.pieces.get(i)!;
+      at.delete(part);
+      if (!at.size) pool.pieces.delete(i);
+      freed += part.bytes.length;
+    });
+    parts.length = 0;
+    add(-freed);
+    finish();
   };
   return {
-    room: add(byFile, `${app} ${file}`, 1) <= MOST_SOCKETS,
+    room: ++pool.sockets <= MOST_SOCKETS,
     set,
+    parts,
+    release,
+    finish,
+    /** Whether the file is known to send large events, which wait for a turn before they are asked for. */
+    large: () => pool.large,
+    /** Waits until a whole event has room, so that no two that are half read can wait for each other. */
+    turn: () => (pool.large = true, reserved) ? undefined : new Promise<void>((go) => {
+      wake = () => {
+        if (!host.room() || !owner.room()) return;
+        reserved = MOST_EVENT;
+        add(reserved);
+        const queued = line.delete(wake!);
+        wake = undefined;
+        // Immediately readable streams can otherwise run every queued page in one turn.
+        if (queued) setTimeout(go, 0);
+        else go();
+      };
+      wake();
+      if (wake) line.add(wake);
+    }),
+    /** Takes the event's next piece. False: another page holds the same one already, and `bytes` may be used again. */
+    keep(bytes: Uint8Array) {
+      const i = parts.length;
+      let at = pool.pieces.get(i);
+      if (!at) pool.pieces.set(i, at = new Set());
+      outer: for (const part of at) {
+        if (part.bytes.length !== bytes.length) continue;
+        for (let j = 0; j < bytes.length; j++) if (part.bytes[j] !== bytes[j]) continue outer;
+        part.users++;
+        parts.push(part);
+        return false;
+      }
+      // A small event comes without a turn: one piece at most, and it is counted here.
+      if (reserved) reserved -= bytes.length;
+      else add(bytes.length);
+      const part = { bytes, users: 1 };
+      at.add(part);
+      parts.push(part);
+      return true;
+    },
+    stop() {
+      if (wake) line.delete(wake);
+      release();
+    },
     end() {
       if (over) return;
-      set("event", 0);
       set("frames", 0);
       set("unsent", 0);
       over = true;
-      add(byFile, `${app} ${file}`, -1);
+      if (!--owner.sockets) byApp.delete(app);
+      if (!--pool.sockets) byFile.delete(key);
     },
   };
 }
@@ -132,52 +230,60 @@ function requestsOf(dial: Request, token: string | undefined) {
 }
 
 /**
- * Server-sent events as they come, each with its data; undefined for comments (Statewire's ping), once for a run of them.
- * `holds` hears how many bytes are kept of an event that hasn't ended.
+ * Server-sent events: cuts their data into pieces, each at the same place for every page however the stream came, and hands
+ * them to `keep`. Each call takes a chunk from `from` on up to an event's end and answers where the next one starts and how
+ * long the data was (undefined: a comment, Statewire's ping); nothing where the event goes on.
  */
-function events(each: (data: string | undefined) => void, holds: (bytes: number) => void) {
-  const LF = 10;
-  const decoder = new TextDecoder();
-  // The event so far, in the pieces it came in: a file's whole state may have megabytes.
-  let parts: Uint8Array[] = [];
-  let size = 0;
-  /** Whether what came last ended a line: one more line's end then ends the event. */
-  let ended = false;
-  const take = (): string | undefined => {
-    const whole = new Uint8Array(size);
-    let at = 0;
-    for (const part of parts) {
-      whole.set(part, at);
-      at += part.byteLength;
+function events(keep: (bytes: Uint8Array) => boolean) {
+  const prefix = [100, 97, 116, 97, 58]; // data:
+  let field = 0, raw = 0, size = 0;
+  let data = false;
+  let piece = new Uint8Array(0);
+  let used = 0;
+  const append = (bytes: Uint8Array, last = false) => {
+    size += bytes.length;
+    for (let i = 0; i < bytes.length;) {
+      if (!piece.length) piece = new Uint8Array(last ? Math.min(PIECE, bytes.length - i) : PIECE);
+      const n = Math.min(bytes.length - i, PIECE - used);
+      piece.set(bytes.subarray(i, i + n), used);
+      used += n;
+      i += n;
+      if (used === piece.length) {
+        // Reuse the scratch space when another page already holds these bytes.
+        if (keep(piece)) piece = new Uint8Array(0);
+        used = 0;
+      }
     }
-    parts = [];
-    size = 0;
-    const data = decoder
-      .decode(whole)
-      .split("\n")
-      .filter((line) => line.startsWith("data:"))
-      .map((line) => line.slice(line[5] === " " ? 6 : 5));
-    return data.length ? data.join("\n") : undefined;
   };
-  return (chunk: Uint8Array) => {
-    if (!chunk.byteLength) return;
-    let from = 0;
-    let quiet = false;
-    for (let at = chunk.indexOf(LF); at >= 0; at = chunk.indexOf(LF, at + 1)) {
-      if (!(at === 0 ? ended : chunk[at - 1] === LF)) continue;
-      parts.push(chunk.subarray(from, at));
-      size += at - from;
-      from = at + 1;
-      const data = take();
-      if (data === undefined) quiet = true;
-      else each(data);
+  return (chunk: Uint8Array, from: number) => {
+    while (from < chunk.length) {
+      const lf = chunk.indexOf(10, from);
+      const end = lf < 0 ? chunk.length : lf;
+      if ((raw += end - from + Number(lf >= 0)) > MOST_EVENT) throw new Error("an event that doesn't end");
+      if (!field && from === lf) {
+        if (used) keep(piece.slice(0, used));
+        piece = new Uint8Array(0);
+        const packet = { next: lf + 1, size: data ? size : undefined };
+        used = size = raw = 0;
+        data = false;
+        return packet;
+      }
+      while (from < end && field >= 0 && field < prefix.length) {
+        if (chunk[from++] !== prefix[field++]) field = -1;
+        else if (field === prefix.length) {
+          if (data) append(Uint8Array.of(10));
+          data = true;
+        }
+      }
+      if (field >= prefix.length && from < end) {
+        if (field === prefix.length && chunk[from] === 32) from++;
+        field = prefix.length + 1;
+        append(chunk.subarray(from, end), lf >= 0 && chunk[lf + 1] === 10);
+      }
+      if (lf < 0) return;
+      field = 0;
+      from = lf + 1;
     }
-    if (quiet) each(undefined);
-    ended = chunk[chunk.byteLength - 1] === LF;
-    // A copy, so that what is kept doesn't hold the rest of its chunk.
-    if (from < chunk.byteLength) parts.push(from ? chunk.slice(from) : chunk);
-    size += chunk.byteLength - from;
-    holds(size);
   };
 }
 
@@ -202,7 +308,7 @@ export function bridgeSocket(socket: PageSocket, dial: Request, token: string | 
     clearTimeout(timer);
     gone.abort();
     // Read on no more, so it holds none of the event that hadn't ended.
-    mine.set("event", 0);
+    mine.stop();
   };
   const close = (code: number, reason: string) => {
     if (gone.signal.aborted) return;
@@ -213,18 +319,18 @@ export function bridgeSocket(socket: PageSocket, dial: Request, token: string | 
   };
   let hard: ReturnType<typeof setTimeout> | undefined;
   let timer = setTimeout(() => close(1008, "no frame"), FIRST_MS);
-  /** No room for it on this host now: the page dials again in a while. */
-  const full = () => close(1013, "try again");
-  const unsent = () => {
-    if (!mine.set("unsent", socket.bufferedAmount)) full();
-  };
+  let sending: Promise<void> | undefined;
+  let pong = false;
+  let invalid = false;
+  let answering = false;
   const say = (packet: string) => {
     if (gone.signal.aborted) return;
     socket.send(packet);
-    unsent();
+    mine.set("unsent", socket.bufferedAmount);
   };
   const refuse = async (res: Response) => {
     const { packet, close: code } = await refusalOf(res);
+    while (sending) await sending;
     say(packet);
     close(code, "refused");
   };
@@ -237,35 +343,69 @@ export function bridgeSocket(socket: PageSocket, dial: Request, token: string | 
     if (sub === "/sw/stream" && !Object.keys(frame).length) return go(sub, { method: "GET" });
     return inParts(sub, JSON.stringify(frame), parts, (to, body) => go(to, { method: "POST", body }));
   };
+  const drain = async (ahead: number) => {
+    while (socket.bufferedAmount > ahead && !gone.signal.aborted) await new Promise((go) => setTimeout(go, 10));
+    gone.signal.throwIfAborted();
+  };
+  const packet = async (size: number | undefined, sizes: boolean) => {
+    if (size === undefined) return say("{}");
+    const notice = sizes && announcement(size);
+    if (notice) say(notice);
+    if (socket.sendPart && size) {
+      for (const [i, part] of mine.parts.entries()) {
+        if (i) await drain(PIECE / 8);
+        socket.sendPart(part.bytes, i === mine.parts.length - 1);
+      }
+    } else {
+      // The shell's in-page socket takes strings only.
+      const decoder = new TextDecoder();
+      say(mine.parts.map(({ bytes }) => decoder.decode(bytes, { stream: true })).join("") + decoder.decode());
+    }
+  };
   const read = async (body: ReadableStream<Uint8Array>, sizes: boolean) => {
     const reader = body.getReader();
     const left = () => void reader.cancel().catch(() => {});
     gone.signal.addEventListener("abort", left, { once: true });
-    const take = events(
-      (data) => {
-        const size = sizes && data !== undefined ? announcement(data) : undefined;
-        if (size) say(size);
-        say(data ?? "{}");
-      },
-      (bytes) => {
-        if (bytes > MOST_EVENT) throw new Error("an event that doesn't end");
-        if (!mine.set("event", bytes)) full();
-      },
-    );
+    const take = events(mine.keep);
+    /** Bytes of the event that hasn't ended. */
+    let begun = 0;
     for (;;) {
-      // A page that takes nothing holds up the file's stream, where Statewire lets one go that is too far behind.
-      while (socket.bufferedAmount > AHEAD && !gone.signal.aborted) {
-        await new Promise((go) => setTimeout(go, 50));
-        unsent();
-      }
       if (gone.signal.aborted) return left();
-      const { done, value } = await reader.read();
-      if (done) return;
-      take(value);
+      let { done, value } = await reader.read();
+      if (done || gone.signal.aborted) return;
+      let from = 0;
+      while (value && from < value.length) {
+        // Only an event larger than a piece takes a turn: small changes never wait for other pages' large states.
+        begun += value.length - from;
+        const turn = begun > PIECE ? mine.turn() : undefined;
+        if (turn) await turn;
+        gone.signal.throwIfAborted();
+        const event = take(value, from);
+        if (!event) break;
+        begun = 0;
+        from = event.next;
+        if (from === value.length) value = undefined;
+        else if (from >= PIECE && from > value.length / 2) {
+          // A trailing change must not pin the whole state while it goes out.
+          value = new Uint8Array(value.subarray(from));
+          from = 0;
+        }
+        mine.finish();
+        sending = packet(event.size, sizes);
+        await sending;
+        sending = undefined;
+        if (pong) say("{}");
+        pong = false;
+        await drain(socket.sendPart && mine.parts.length > 1 ? 0 : AHEAD);
+        mine.set("unsent", socket.bufferedAmount);
+        mine.release();
+      }
     }
   };
   const attach = async (frame: object) => {
     const sizes = own[PACKET_SIZE] === "1";
+    if (mine.large()) await mine.turn();
+    gone.signal.throwIfAborted();
     const res = await ask("/sw/stream", frame);
     if (!res.ok || !res.body) return refuse(res);
     lease = res.headers.get("statewire-lease") ?? "";
@@ -284,7 +424,13 @@ export function bridgeSocket(socket: PageSocket, dial: Request, token: string | 
       } catch {
         syn = undefined;
       }
-      if (typeof syn === "object" && syn !== null) return say(JSON.stringify({ syn }));
+      if (typeof syn === "object" && syn !== null) {
+        while (sending) await sending;
+        say(JSON.stringify({ syn }));
+        await drain(0);
+        mine.set("unsent", 0);
+        return;
+      }
       if (res.ok) return;
       return refuse(new Response(text, res));
     }
@@ -295,15 +441,25 @@ export function bridgeSocket(socket: PageSocket, dial: Request, token: string | 
     }
     return refuse(res);
   };
-  if (!mine.room) full();
+  if (!mine.room) close(1013, "try again");
   return {
     message(data) {
-      if (gone.signal.aborted) return;
+      if (invalid || gone.signal.aborted) return;
       clearTimeout(timer);
       timer = setTimeout(() => close(1001, "silent"), SILENT_MS);
       if (data === "{}") {
         if (!said) return refuseProbe(say, close);
-        if (lease !== undefined) say("{}");
+        if (sending) pong = true;
+        else if (!answering) {
+          say("{}");
+          if (socket.bufferedAmount) {
+            answering = true;
+            void drain(0).then(() => {
+              answering = false;
+              mine.set("unsent", 0);
+            }, () => {});
+          }
+        }
         return;
       }
       said = true;
@@ -312,13 +468,19 @@ export function bridgeSocket(socket: PageSocket, dial: Request, token: string | 
         frame = JSON.parse(data as string) as typeof frame;
         if (typeof frame !== "object" || frame === null || Array.isArray(frame)) throw new TypeError("no frame");
       } catch {
-        say(JSON.stringify({ fin: { reason: "protocol-error", message: "malformed frame" } }));
-        return close(1008, "malformed frame");
+        invalid = true;
+        const malformed = () => {
+          say(JSON.stringify({ fin: { reason: "protocol-error", message: "malformed frame" } }));
+          close(1008, "malformed frame");
+        };
+        if (sending) void sending.then(malformed, () => {});
+        else malformed();
+        return;
       }
       const size = (data as string).length;
       if ((waiting += size) > WAITING) return close(1009, "too much at once");
       // As the host holds it: two bytes a letter at most.
-      if (!mine.set("frames", waiting * 2)) return full();
+      if (!mine.set("frames", waiting * 2)) return close(1009, "too much at once");
       // One after another, as the page sent them.
       work = work
         .then(async () => {
