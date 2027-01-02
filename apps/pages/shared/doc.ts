@@ -587,8 +587,20 @@ function boxesIn(b: Block): Cell[] {
   }
 }
 
+/** How much HTML survives a single edit. A name can identify even a complete rewrite. */
+function boxMatch(before: Cell, after: Cell) {
+  const named = !!after.name && after.name === before.name;
+  const change = stretch(before.html, after.html);
+  // Replacing all the text between two tags can leave the same markup on several unrelated boxes.
+  if (!named && before.html[change.from - 1] === ">" && before.html[change.to] === "<") return;
+  const shared = change.from + before.html.length - change.to;
+  // Keep insertions and deletions. For replacements, require at least as much unchanged HTML as changed.
+  const insertedOrDeleted = change.from === change.to || change.from === change.toB;
+  if (named || (shared > 0 && (insertedOrDeleted || shared * 2 >= Math.max(before.html.length, after.html.length)))) return { named, shared };
+}
+
 /** Only where a grid came without ids do its words tell which box is which. Keep exact matches even across
- * arbitrary moves, then match by name and HTML. Boxes still unmatched keep the unused ids in order. */
+ * arbitrary moves, then match by name and HTML. Use position only between the same kept neighbours. */
 function boxesWithIds(b: Block, was?: Block, beside?: Block): Block {
   if (b.kind !== "grid") return b;
   const cells = boxesIn(b);
@@ -596,7 +608,8 @@ function boxesWithIds(b: Block, was?: Block, beside?: Block): Block {
   const lines = (cells: Cell[]): [string, string][] => cells.map(({ name, html }) => [name, html]);
   const after = lines(cells);
   if (was?.kind !== "grid") return { ...b, boxIds: saidIds(after).rows };
-  const before = lines(boxesIn(was));
+  const old = boxesIn(was);
+  const before = lines(old);
   const ids = validBoxes(before.length, was.boxIds) ?? saidIds(before).rows;
   const says = (rows: string[][]) => rows.map((line) => JSON.stringify(line));
   const [a, z] = [says(before), says(after)];
@@ -610,23 +623,33 @@ function boxesWithIds(b: Block, was?: Block, beside?: Block): Block {
   const matches = [];
   for (const [j, match] of paired.entries()) {
     if (match !== undefined) continue;
-    const [name, html] = after[from + j]!;
     for (const i of left) {
-      const [oldName, oldHtml] = before[i]!;
-      const named = !!name && name === oldName;
-      const change = stretch(oldHtml, html);
-      const shared = change.from + oldHtml.length - change.to;
-      // Keep insertions and deletions. For replacements, require at least as much unchanged HTML as changed.
-      const insertedOrDeleted = change.from === change.to || change.from === change.toB;
-      if (named || (shared > 0 && (insertedOrDeleted || shared * 2 >= Math.max(oldHtml.length, html.length)))) matches.push({ i, j, named, shared });
+      const found = boxMatch(old[i]!, cells[from + j]!);
+      if (found) matches.push({ i, j, ...found });
     }
   }
   matches.sort((a, b) => Number(b.named) - Number(a.named) || b.shared - a.shared);
-  for (const { i, j } of matches) {
+  // Two that are as much alike don't tell: neither is matched, as one may have been deleted and the other rewritten.
+  const unsure = new Set<string>();
+  for (const one of matches) {
+    const { i, j, named, shared } = one;
     const at = left.indexOf(i);
-    if (paired[j] === undefined && at >= 0) paired[j] = left.splice(at, 1)[0];
+    if (paired[j] !== undefined || at < 0 || unsure.has(`was ${i}`) || unsure.has(`is ${j}`)) continue;
+    const rival = matches.some((o) => o !== one && o.named === named && o.shared === shared && (o.j === j ? left.includes(o.i) : o.i === i && paired[o.j] === undefined));
+    if (rival) unsure.add(`was ${i}`).add(`is ${j}`);
+    else paired[j] = left.splice(at, 1)[0];
   }
-  const places = paired.map((match) => match ?? left.shift());
+  // A gap keeps its places only if the same number of unmatched boxes stood there before.
+  const places = [...paired];
+  let start = 0;
+  for (let end = 0; end <= paired.length; end++) {
+    if (end < paired.length && paired[end] === undefined) continue;
+    const first = start ? paired[start - 1]! + 1 : from;
+    const limit = paired[end] ?? to;
+    const gap = left.filter((i) => i >= first && i < limit);
+    if (gap.length === end - start && gap.length === limit - first) places.splice(start, gap.length, ...gap);
+    start = end + 1;
+  }
   const added = after.slice(from, toB).filter((_, j) => places[j] === undefined);
   const fresh = saidIds(added, new Set([...ids, ...(beside?.boxIds ?? [])])).rows;
   const middle = places.map((i) => (i === undefined ? fresh.shift()! : ids[i]!));
@@ -1046,6 +1069,11 @@ function bothBoxes(from: Block, mine: Block, now: Block): Block | undefined {
     if (!had) {
       touch ||= a.name !== b.name || a.html !== b.html;
       return a;
+    }
+    if (a.name === b.name && a.html === b.html) return a;
+    // Position alone cannot tell a rewrite from a replacement. Keep both versions if someone else edited it.
+    if ((a.name !== had.name || a.html !== had.html) && (b.name !== had.name || b.html !== had.html)) {
+      touch ||= !boxMatch(had, a) || !boxMatch(had, b);
     }
     return { name: laid(had.name, a.name, b.name), html: laid(had.html, a.html, b.html) };
   }));
