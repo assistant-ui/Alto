@@ -69,6 +69,7 @@ import {
   display,
   calculator,
   inputAfter,
+  inReference,
   MAX_COLS,
   MAX_ROWS,
   MAX_WIDTH,
@@ -554,13 +555,15 @@ function Sheet({ worker }: { worker: LiveWorker }) {
     // From where the edit was right, not from the last move: an edit whose row was deleted stays without a cell
     // when another row moves after, and finds its cell again if the delete is undone.
     const since = movesSince(moves, e.seen);
-    const key = since && addrAfter(e.key, since);
+    const key = since?.length && addrAfter(e.key, since);
     if (!key) return;
+    const input = (e.from === "bar" ? barInput : editorInput).current;
+    // The digits still to come belong to the reference as it was: the edit follows once the caret leaves it (onSelect), or as it is saved (settled).
+    if (input && !e.pointing && input.selectionStart === input.selectionEnd && inReference(e.text, input.selectionStart)) return;
     const typed = typedEdit.current!;
     const fromTyped = movesSince(moves, typed.seen);
     // Typed longer ago than moves are kept: from what it shows, which is then the edit to follow from.
     const [was, from] = fromTyped ? [typed, fromTyped] : [e, since];
-    const input = (e.from === "bar" ? barInput : editorInput).current;
     const p = e.pointing;
     const next = typingAfter(e.text, inputAfter(was.text, from, was.key), [input?.selectionStart ?? 0, input?.selectionEnd ?? 0, p?.at ?? 0, p ? p.at + p.length : 0]);
     const [start, stop, at, end] = next.at as [number, number, number, number];
@@ -1529,6 +1532,7 @@ function Sheet({ worker }: { worker: LiveWorker }) {
             placeholder={canEdit ? "A value, or a formula: =SUM(A1:A9)" : ""}
             onFocus={() => canEdit && !editingRef.current && (waits() || pickAgain() ? focusGrid() : setEditing(activeEdit("bar")))}
             ref={barInput}
+            onSelect={followRows}
             onChange={(e) => setEditing({ ...(editingRef.current ?? activeEdit("bar")), text: e.target.value, pointing: undefined })}
             onKeyDown={(e) => {
               if (composes(e)) return;
@@ -1611,6 +1615,7 @@ function Sheet({ worker }: { worker: LiveWorker }) {
             style={{ ...rectOf({ r1: active.r, c1: active.c, r2: active.r, c2: active.c }), ...(inCell && { width: editorWidth }) }}
             value={fieldText}
             ref={editorInput}
+            onSelect={followRows}
             onChange={(e) => onFieldText(e.target.value)}
             onCompositionStart={() => (composition.current = { opened: !editingRef.current })}
             onCompositionEnd={(e) => onCompositionEnd(e.currentTarget.value)}

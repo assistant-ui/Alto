@@ -469,7 +469,7 @@ function end(m: RegExpExecArray, withRow: boolean): End {
   return { c: colIndex(m[2]!), ac: m[1] === "$", ...(withRow ? { r: Number(m[4]) - 1, ar: m[3] === "$" } : { ar: false }) };
 }
 
-/** A formula's tokens, from after its =. Each knows where it is in the text (s to e), for shift() to rewrite it. `typing`: a text in quotes may still be open, and goes to the end. Throws only ReadError. */
+/** A formula's tokens, from after its =. Each knows where it is in the text (s to e), for shift() to rewrite it. `typing`: a text in quotes may still be open, and goes to the end, and a range may have no second end yet. Throws only ReadError. */
 function tokenize(src: string, typing = false): Token[] {
   try {
     return tokensOf(src, typing);
@@ -565,7 +565,7 @@ function tokensOf(src: string, typing: boolean): Token[] {
         continue;
       }
     }
-    const op = OPS.find((o) => rest.startsWith(o));
+    const op = OPS.find((o) => rest.startsWith(o)) ?? (typing && /^:\s*([),]|$)/.test(rest) ? ch : undefined);
     if (!op) throw new ReadError(`${ch} can't go in a formula there.`);
     out.push({ t: "op", v: op, s: i, e: i + op.length });
     i += op.length;
@@ -1070,6 +1070,16 @@ function fixedRows(input: string, since: RowMove[], by: number, own?: Range, ove
     // It can't be read, so it stays as it is (rowsMoved).
   }
   return out;
+}
+
+/** Whether the place `at` in a formula somebody is typing is in a reference or right behind it, where more of its number may come. */
+export function inReference(input: string, at: number): boolean {
+  if (!isFormula(input)) return false;
+  try {
+    return tokenize(input.slice(1), true).some((t) => t.t === "ref" && at > t.s + 1 && at <= t.e + 1);
+  } catch {
+    return false;
+  }
 }
 
 /**
