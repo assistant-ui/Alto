@@ -38,6 +38,8 @@ function written(s: Shortcut, { before, after }: Extract<Edit, { kind: "change" 
   const i = typed.findIndex((step, i) => !same(step, was[i]));
   if (i < 0 || !same(typed.with(i, was[i]!), was)) return after;
   const places = (steps: Step[], step: Step) => steps.flatMap((other, at) => (same(other, step) ? at : []));
+  // If the new words were already there, a retry can look just like a deletion. Require an exact match.
+  if (places(was, typed[i]!).length) return after;
   const [from, to] = [places(s.steps, was[i]!), places(s.steps, typed[i]!)];
   // Sent again, as nobody answered: the file has it.
   if (!from.length && to.length === 1) return { ...after, steps: s.steps };

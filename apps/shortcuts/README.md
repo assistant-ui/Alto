@@ -160,8 +160,10 @@ A comma between two of them separates the items even without a space. For exampl
 The same goes for two numbers with decimal points. `1.25,2.50 €` gives `1.25` and `2.50 €`,
 while `1.234,56 €` and `$1,234.56` each stay whole.
 It keeps ranges such as `.5–.75`, `1 1/2–2 1/2` and `2e-6–3e-4` as one item each.
-If every item is a range, commas separate them even without spaces. For example,
+If every item is a range, commas usually separate them even without spaces. For example,
 `1 200–1 500,1½–2,2e-6–3e-4` gives `1 200–1 500`, `1½–2` and `2e-6–3e-4`.
+If the next range starts with a mixed number like `1 1/2`, put a space after the comma, as in
+`10–20, 1 1/2–2`. Without that space, `10–20,1 1/2–2` gives `10–20,1` and `1/2–2`.
 In `10–20,5`, `1,5–2,5` and `1,200–1,500`, the commas stay with the numbers.
 Ranges like `10%–20%` and `1‰–2‰` also stay whole. A space in `10% 20%` separates two items.
 After an en dash, the second number can have its own sign, as in `-10–-5` and `−10–+5`.
@@ -269,9 +271,10 @@ closes. Check the step and reopen the menu to continue.
 
 The note, the title and the text in steps save when you pause typing or leave the field. **Run** and
 **Export shortcut** use the words in the editor immediately. If someone else changed the same field or step
-while you were typing, or added a step just like it, your words stay in the tab. Run or export them before
-choosing **Use saved version** to discard them and see the other edit. For conflicts in other fields,
-**Export my copy** keeps the unsaved edit.
+while you were typing, or added a step just like it, your words stay in the tab. If your edit would make a step identical to
+another one you saw when you started typing, the whole list of steps must still match the original or already
+match your edit. Run or export unsaved changes before choosing **Use saved version** to discard them and see the other edit.
+For conflicts in other fields, **Export my copy** keeps the unsaved edit.
 
 Agents can call the file's MCP tools. `list` returns saved shortcuts and the current `rev`. Send
 that revision with a complete shortcut to `save` or with an ID to `remove`. A stale revision requires
