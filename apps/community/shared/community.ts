@@ -177,8 +177,8 @@ export const happened = (what: string): string => (isSystemLine(what) ? HAPPENED
 /** How much of a message a reply quotes. */
 export const QUOTE_CHARS = 140;
 
-/** Only a bare address needs balanced parentheses. A title must follow whitespace. */
-function linkEnd(text: string, start: number) {
+/** Only a bare address needs balanced parentheses. A title must follow whitespace. `missing`: the signs no title after here closes with. */
+function linkEnd(text: string, start: number, missing: Set<string>) {
   let i = start;
   while (/\s/.test(text[i])) i++;
   if (text[i] === "<") {
@@ -205,12 +205,16 @@ function linkEnd(text: string, start: number) {
   // A title stands in quotes or parentheses.
   const close = { '"': '"', "'": "'", "(": ")" }[text[i]];
   if (close) {
+    if (missing.has(close)) return -1;
     i++;
     while (i < text.length && text[i] !== close) {
       if (text[i] === "\\") i++;
       i++;
     }
-    if (text[i++] !== close) return -1;
+    if (text[i++] !== close) {
+      missing.add(close);
+      return -1;
+    }
     while (/\s/.test(text[i])) i++;
   }
   return text[i] === ")" ? i : -1;
@@ -219,10 +223,11 @@ function linkEnd(text: string, start: number) {
 /** Read up to the next ] once, even for a run of opening brackets. */
 function labels(text: string) {
   let out = "", from = 0;
+  const missing = new Set<string>();
   const link = /!?\[([^\]]*)(\]\()?/g;
   for (let m; (m = link.exec(text)); ) {
     if (!m[2]) continue;
-    const end = linkEnd(text, link.lastIndex);
+    const end = linkEnd(text, link.lastIndex, missing);
     if (end < 0) continue;
     out += text.slice(from, m.index) + m[1];
     from = link.lastIndex = end + 1;
@@ -269,17 +274,50 @@ function unmark(text: string, open: RegExp) {
   return out + text.slice(from);
 }
 
-const CODE = /(?<=^|\n) {0,3}(`{3,}|~{3,})[^`\n]*(?:\n([^]*?))??(?:\n {0,3}\1[`~]*[ \t]*(?=\r?\n|$)|$)|(?<!`)(`+)(?!`)((?:[^\n]|\n(?![ \t]*\r?\n))+?)(?<!`)\3(?!`)|\\([!-/:-@[-`{-~])|`+/g;
+// A fenced block, a run of backticks, or escaped punctuation.
+const LITERAL = /(?<=^|\n) {0,3}(`{3,}(?!`)|~{3,}(?!~))[^`\n]*(?:\n([^]*?))??(?:\n {0,3}\1[`~]*[ \t]*(?=\r?\n|$)|$)|(`+)|\\([!-/:-@[-`{-~])/g;
+
+/**
+ * Sets aside code and escaped punctuation: `keep` gets each and gives what stands for it. A fenced block goes to its closing
+ * fence, blank lines and all; inline code to as many backticks as opened it, in its paragraph. Backticks that open nothing are kept as nothing.
+ */
+function withoutLiterals(text: string, keep: (literal: string) => string) {
+  let out = "", from = 0, paragraph = 0;
+  // Runs of these lengths don't come again in the paragraph. Never scan it again for them.
+  const missing = new Set<number>();
+  const literal = new RegExp(LITERAL);
+  for (let m; (m = literal.exec(text)); ) {
+    const [all, fence, block, run, escaped] = m;
+    out += text.slice(from, m.index);
+    from = m.index + all.length;
+    if (fence) out += keep(` ${block ?? ""} `);
+    else if (escaped) out += keep(escaped);
+    else {
+      if (from > paragraph) {
+        const rest = text.slice(from).search(/\n[ \t]*\r?\n/);
+        paragraph = rest < 0 ? text.length : from + rest;
+        missing.clear();
+      }
+      const ticks = /`+/g;
+      ticks.lastIndex = from;
+      let close = missing.has(run.length) ? null : ticks.exec(text);
+      while (close && close.index < paragraph && close[0].length !== run.length) close = ticks.exec(text);
+      if (close && close.index < paragraph) {
+        out += keep(text.slice(from, close.index));
+        from = literal.lastIndex = ticks.lastIndex;
+      } else {
+        missing.add(run.length);
+        out += keep(""); // The words on its two sides stay apart.
+      }
+    }
+  }
+  return out + text.slice(from);
+}
 
 /** A message's words without their Markdown, on one line. A character that marks nothing there stays: user_id, C#, 2 * 3. */
 export const plain = (text: string) => {
-  // Set aside code and escaped punctuation before reading links and marks. A fenced block goes to its closing fence, blank
-  // lines and all; inline code to as many backticks as opened it, in its paragraph. A lone backtick still drops out.
   const literals: string[] = [];
-  const source = text.replace(CODE, (_, fence, block, run, code, escaped) => {
-    const n = literals.push(fence ? ` ${block ?? ""} ` : run ? code : escaped ?? "");
-    return `\`${n}\``;
-  });
+  const source = withoutLiterals(text, (literal) => `\`${literals.push(literal)}\``);
   const words = labels(source).replace(/^ {0,3}(?:#{1,6} |> ?|[*] )+/gm, "");
   const bare = MARKS.reduce(unmark, words);
   return bare.replace(/`(\d+)`/g, (_, n) => literals[n - 1]).replace(/\s+/g, " ").trim();
