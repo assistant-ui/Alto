@@ -182,9 +182,11 @@ export function NumberField({
             cancelled.current = true;
             e.currentTarget.blur();
           }
-          if ((e.key === "ArrowUp" || e.key === "ArrowDown") && value !== "mixed") {
+          // From what is typed, as the label's drag.
+          const from = readDraft() ?? value;
+          if ((e.key === "ArrowUp" || e.key === "ArrowDown") && from !== "mixed") {
             e.preventDefault();
-            const next = clamp(value + (e.key === "ArrowUp" ? 1 : -1) * (e.shiftKey ? 10 : 1));
+            const next = clamp(from + (e.key === "ArrowUp" ? 1 : -1) * (e.shiftKey ? 10 : 1));
             setDraft(null);
             onCommit(next);
           }

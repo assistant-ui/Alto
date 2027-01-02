@@ -1,4 +1,4 @@
-import { asSeen, markOf } from "alto-ui/as-seen";
+import { asSeen, byRule, markOf, ruleMark } from "alto-ui/as-seen";
 import { lay, layAgain } from "alto-ui/lay";
 import { normalizeAngle } from "./geometry";
 import { MAX_TEXT } from "./serialize";
@@ -60,12 +60,22 @@ export function subtreeMark(node: SceneNode, nodes: Layers, withChildren = false
   return (withChildren ? "+" : "") + layerMark(node, nodes[node.parentId ?? ""]);
 }
 
+/** The rule of the marks: what `compared`, `parts` and `marked` make of a layer. Another number with each change of it. */
+export const RULE = 2;
+
 /**
  * A mark is made on a page and compared in the file, and the two add up a group's fits in their own order: a hair apart.
  * So numbers are rounded for it. What is stored, and what Undo puts back, isn't. The offset keeps the numbers people
  * give (7.5, 1/128, 0.0000005) off the edge between two steps, where a hair would still tell.
  */
-const marked = (value: unknown) => markOf(ordered(value, (n) => Math.round(n * 1e6 + 1 / Math.PI)));
+const marked = (value: unknown) => ruleMark(RULE, ordered(value, (n) => Math.round(n * 1e6 + 1 / Math.PI)));
+
+/** An op from a page of another build, whose marks say nothing here: it counts as one without them. */
+function understood(op: Op): Op {
+  if (op.type === "create" || op.seen === undefined) return op;
+  const marks = typeof op.seen === "string" ? [op.seen.replace(/^\+/, "")] : Object.values(op.seen);
+  return marks.every((mark) => byRule(RULE, mark)) ? op : { ...op, seen: undefined };
+}
 
 type Props = Record<string, unknown>;
 /** Layers by id, where one asked for may be gone. */
@@ -157,6 +167,7 @@ export function layoutMarks(doc: Doc) {
  * so applying the same batch twice or out of order never throws.
  */
 export function apply(doc: Doc, ops: readonly Op[], layout = layoutMarks(doc)): ApplyResult {
+  ops = ops.map(understood);
   const nodes = { ...doc.nodes };
   const parentOf = (node: SceneNode) => nodes[node.parentId ?? ""];
   const mark = (node: SceneNode) => layerMark(node, parentOf(node));

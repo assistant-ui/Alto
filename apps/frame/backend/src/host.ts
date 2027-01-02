@@ -16,7 +16,7 @@
 // with nothing written.
 import { resource } from "@assistant-ui/tap";
 import { canWrite, statewireFile, type AltoClaims, type Sql as FileSql } from "@alto-os/sdk/statewire";
-import { apply } from "../../shared/model/apply";
+import { apply, RULE } from "../../shared/model/apply";
 import { emptyDoc } from "../../shared/model/nodes";
 import { leftOut, parseNode, parseOps, treeError } from "../../shared/model/serialize";
 import { withTextBoxes } from "../../shared/model/text";
@@ -25,9 +25,10 @@ import type { Op, SceneNode, Vec } from "../../shared/model/types";
 import { useState } from "react";
 import { StatewireReject, useStatewireCommands, useStatewireState, type StatewireHost } from "statewire/host";
 import { tool, useMcpServer } from "statewire/mcp";
-import { notDone } from "alto-ui/as-seen";
+import { byRule, notDone } from "alto-ui/as-seen";
+import { fromTable } from "alto-ui/from-table";
 import { Here, type OpenIn } from "alto-ui/here-host";
-import { missingAfter, revOf, revsAfter, shownOf, unreadLayers, withHidden } from "./revs";
+import { agentChange, missingAfter, revision, revOf, revsAfter, type Named, shownOf, unreadLayers, withHidden } from "./revs";
 import type { Atomic } from "../../../shared/statewire-app";
 import { wholeCommands } from "../../../shared/whole-commands";
 
@@ -55,6 +56,8 @@ export type Commands = {
  */
 const MAX_OPS = 2000;
 const MAX_NODES = 10_000;
+const REV_LIFETIME = 24 * 60 * 60 * 1000;
+const MAX_REVS = 4096;
 /** About the most bytes of nodes one read answers: a design holds up to MAX_NODES, each with any amount of text. */
 const PAGE_BYTES = 256 * 1024;
 /**
@@ -89,6 +92,8 @@ export class Store {
   constructor(sql: Sql) {
     this.#sql = sql;
     sql(`CREATE TABLE IF NOT EXISTS nodes (id TEXT PRIMARY KEY, json TEXT NOT NULL)`);
+    sql(`CREATE TABLE IF NOT EXISTS layer_reads (id TEXT, rev TEXT, marks TEXT, at INTEGER, PRIMARY KEY (id, rev))`);
+    sql(`CREATE INDEX IF NOT EXISTS layer_reads_at ON layer_reads(at)`);
     const rows = sql(`SELECT id, json FROM nodes`).map((r) => [String(r.id), String(r.json)] as const);
     this.#size = rows.reduce((n, [, json]) => n + json.length, 0);
     this.#nodes = Object.fromEntries(rows.map(([id, json]) => [id, JSON.parse(json) as SceneNode]));
@@ -103,6 +108,44 @@ export class Store {
 
   get size(): number {
     return this.#size;
+  }
+
+  /** One insert per answer. Reading the same revision twice neither writes it again nor extends its life. */
+  remember(ids: string[]) {
+    const rows = [];
+    for (const id of ids) {
+      const node = this.#nodes[id];
+      if (!node) continue;
+      const { rev, marks } = revision(node, this.#nodes);
+      rows.push([id, rev, marks]);
+    }
+    if (!rows.length) return;
+    const now = Date.now();
+    this.#sql(`DELETE FROM layer_reads WHERE at <= ?`, now - REV_LIFETIME);
+    this.#sql(`INSERT OR IGNORE INTO layer_reads (id, rev, marks, at)
+      SELECT value ->> 0, value ->> 1, value ->> 2, ? FROM json_each(?)`, now, JSON.stringify(rows));
+    this.#sql(`DELETE FROM layer_reads WHERE rowid IN
+      (SELECT rowid FROM layer_reads ORDER BY at DESC, rowid DESC LIMIT -1 OFFSET ?)`, MAX_REVS);
+  }
+
+  /** Look up the batch together. A supplied rev must belong to this layer in this file, even on a retry. */
+  changes(ops: Named[]): Named[] {
+    const asked = ops.flatMap((op, i) => op.rev === undefined ? [] : [[i, op.type === "create" ? op.node.id : op.id, op.rev]]);
+    if (!asked.length) return ops;
+    const rows = this.#sql(`SELECT j.value ->> 0 AS i, r.marks FROM json_each(?) j JOIN layer_reads r
+      ON r.id = j.value ->> 1 AND r.rev = j.value ->> 2 WHERE r.at > ?`, JSON.stringify(asked), Date.now() - REV_LIFETIME);
+    const found = new Map(rows.map((row) => [Number(row.i), String(row.marks)]));
+    return ops.map((op, i) => {
+      const node = op.rev === undefined ? undefined : fromTable(this.#nodes, op.type === "create" ? op.node.id : op.id);
+      const now = node && revision(node, this.#nodes);
+      // One that hasn't changed needs no memory: a design may have more layers than the file remembers revs of.
+      const marks = found.get(i) ?? (now && now.rev === op.rev ? now.marks : undefined);
+      if (op.rev !== undefined && (!byRule(RULE, op.rev) || !marks)) {
+        const id = op.type === "create" ? op.node.id : op.id;
+        throw new StatewireReject(`Nothing was done. Read layer ${id} again first: its revision is unknown or expired.`, { code: "stale" });
+      }
+      return agentChange(this.#nodes, op, marks);
+    });
   }
 
   /** Writes each changed node, or deletes it where it is null: the rows first, as one of them may be refused. */
@@ -213,12 +256,15 @@ const FrameHost = resource((file: FrameFile) => {
     },
   }));
 
+  const remember = (ids: string[]) => {
+    if (ids.length) file.atomic(() => nodes.remember(ids));
+  };
   const mcp = useMcpServer({
     name: "frame",
-    instructions: `A design on an infinite canvas: nodes (frame, rect, ellipse, line, path, text, group) in a tree by parentId, siblings ordered by index, a fractional-indexing key (a0, a1, ...; later draws on top). read gives the nodes by id, a page at a time; apply runs one batch of ops (create a whole node, set some props of one, delete one; delete a node's children in the same batch), checked whole. People draw here too: a delete, and new words for a text, take the node's rev, as read gave it. A batch that fails any check changes nothing. A new node's id is 16 characters of 0-9 and a-z. At most ${MAX_OPS} ops a batch and ${MAX_NODES} nodes a design.`,
+    instructions: `A design on an infinite canvas: nodes (frame, rect, ellipse, line, path, text, group) in a tree by parentId, siblings ordered by index, a fractional-indexing key (a0, a1, ...; later draws on top). read gives the nodes by id, a page at a time; apply runs one batch of ops (create a whole node, set some props of one, delete one; delete a node's children in the same batch), checked whole. People draw here too: pass the rev from read on each edit or delete so edits to different fields can be combined. A batch that fails any check changes nothing. A new node's id is 16 characters of 0-9 and a-z. At most ${MAX_OPS} ops a batch and ${MAX_NODES} nodes a design.`,
     tools: {
       read: tool({
-        description: "The design's nodes by id, in id order: each one's type, parentId, index, name, x, y, width, height, rotation, opacity, visible, locked, and its type's own props (fills, strokes, cornerRadius, layout, points, content), and its rev, which apply asks for: it is of all the node is but its place. A page holds about 256 KB; pass next as from for the rest.",
+        description: "The design's nodes by id, in id order: each one's type, parentId, index, name, x, y, width, height, rotation, opacity, visible, locked, and its type's own props (fills, strokes, cornerRadius, layout, points, content), and its rev, which apply asks for: it covers the whole node. A page holds about 256 KB; pass next as from for the rest.",
         parameters: { type: "object", properties: { from: { type: "string" } } },
         annotations: { readOnlyHint: true },
         execute: ({ from }) => {
@@ -226,17 +272,23 @@ const FrameHost = resource((file: FrameFile) => {
           const all = nodes.all();
           const page: Record<string, ReturnType<typeof shownOf> & { rev: string }> = {};
           let bytes = 0;
+          let next: string | undefined;
           for (const id of Object.keys(all).sort()) {
             if (from !== undefined && id < from) continue;
-            bytes += JSON.stringify(all[id]).length;
-            if (Object.keys(page).length && bytes > PAGE_BYTES) return { nodes: page, next: id };
-            page[id] = { ...shownOf(all[id]!), rev: revOf(all[id]!) };
+            const node = { ...shownOf(all[id]!), rev: revOf(all[id]!, all) };
+            bytes += JSON.stringify(node).length;
+            if (bytes > PAGE_BYTES && Object.keys(page).length) {
+              next = id;
+              break;
+            }
+            page[id] = node;
           }
-          return { nodes: page };
+          remember(Object.keys(page));
+          return { nodes: page, ...(next && { next }) };
         },
       }),
       apply: tool({
-        description: `Runs one batch of ops on the design: { type: "create", node }, { type: "set", id, props }, { type: "delete", id, rev }. rev is the one read or apply answered for the node. Every delete needs it, and a frame or group goes only with all that is in it, each by its own; so do a set that gives a text other content or a path other points, and a create under an id that is there. Where somebody has changed one since, or put something in a frame that goes, nothing of the batch is done, and the refusal names it, as it is now. A create with a rev is refused where somebody has deleted that node since. An auto layout frame places what is in it, and a group fits its layers and goes with the last of them: a place or size set against that does nothing. A text is drawn as its lines are, never wrapped: a set that gives it other content or another fontSize and no width or height makes its box about big enough. Answers how many nodes changed, in missing the ids it set or made that aren't in the design after it, and by id the new revs of those it made or named with their rev, up to 200.`,
+        description: `Runs one batch of ops on the design: { type: "create", node }, { type: "set", id, props }, { type: "delete", id, rev }. rev is the one read or apply answered for the node. Every delete needs it, and a frame or group goes only with all that is in it, each by its own; so do a set that gives a text other content or a path other points, and a create under an id that is there. Pass rev on edits too. Only fields changed from that read are written, even for a whole node. Conflicting edits or a new child in a frame being deleted refuse the whole batch. Read again if a revision expired or a merge returned no rev. A create with a rev is refused where somebody has deleted that node since. An auto layout frame places what is in it, and a group fits its layers and goes with the last of them: a place or size set against that does nothing. A text is drawn as its lines are, never wrapped: a set that gives it other content or another fontSize and no width or height makes its box about big enough. Answers how many nodes changed, in missing the ids it set or made that aren't in the design after it, and by id the new revs of those it made or named with their rev, up to 200.`,
         parameters: { type: "object", properties: { ops: { type: "array", items: { type: "object", additionalProperties: true } } }, required: ["ops"], additionalProperties: false },
         annotations: { destructiveHint: true },
         execute: async ({ ops }, { caller }) => {
@@ -244,11 +296,20 @@ const FrameHost = resource((file: FrameFile) => {
           // What is no batch is the command's to say.
           const parsed = parseOps(ops);
           const sent = ops as (Op & { rev?: unknown })[];
-          const named = parsed.ok ? parsed.value.map((op, i) => ({ ...op, rev: sent[i]!.rev })) : [];
+          const named = parsed.ok ? parsed.value.map((op, i) => {
+            const raw = sent[i]!;
+            const rev = raw.rev !== undefined ? raw.rev : (raw.type === "create" && "rev" in raw.node ? raw.node.rev : undefined);
+            return { ...op, rev };
+          }) : [];
           const before = { ...nodes.all() };
+          const changes = nodes.changes(named);
           if (parsed.ok) {
-            const unread = unreadLayers(nodes.all(), named);
-            if (unread.length) throw new StatewireReject(notDone(...unread), { code: "stale" });
+            const unread = unreadLayers(before, changes);
+            if (unread.size) {
+              // Only the first few refusals show a revision.
+              remember([...unread.keys()].slice(0, 200));
+              throw new StatewireReject(notDone(...unread.values()), { code: "stale" });
+            }
             // parseOps leaves out what an op, a new node's type, a fill, a stroke or a point doesn't have, and the agent would believe it done.
             // A rev is no part of either: it is on the op, or on a new node as read gave it.
             for (const [i, op] of parsed.value.entries()) {
@@ -257,9 +318,16 @@ const FrameHost = resource((file: FrameFile) => {
               if (key) throw invalid(`It isn't a valid change (node ${op.type === "create" ? op.node.id : op.id}: ${key}: not a property of a ${node && key.startsWith("node.") ? node.type : op.type}).`);
             }
           }
-          const done = commands.as(caller).apply(parsed.ok ? withTextBoxes(before, sent).map((op) => withHidden(before, op)) : sent);
+          const done = commands.as(caller).apply(parsed.ok ? withTextBoxes(before, changes).map((op) => withHidden(before, op)) : sent);
           // Before anything is waited for: another call may change them.
-          const revs = revsAfter(before, nodes.all(), named);
+          let revs = revsAfter(before, nodes.all(), named);
+          try {
+            remember(Object.keys(revs));
+          } catch (error) {
+            // The edit already ran. Leave the agent to read again for its next revision.
+            console.error("Could not store layer revisions", error);
+            revs = {};
+          }
           const missing = missingAfter(nodes.all(), named);
           return { ...(await done), ...(missing.length && { missing }), ...(Object.keys(revs).length && { revs }) };
         },
