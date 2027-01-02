@@ -12,6 +12,8 @@ Versions below 0.0.1 (0.0.50 and down) were published as `@assistant-ui/appos`, 
   their turns: `alto.agents.watchConversation(id, fn, onError)` and `alto.agents.interrupt(id)`, for sessions with
   `conversation` in `alto.agents.list()`. Only the app and file that started the session can, and only for the person who
   started it. Messages are `unstable_AgentMessage`. Sessions started before this have no `conversation`.
+- In Alto Cloud, a call to a LiveWorker that isn't answered within half an hour no longer keeps the backend running. Alto
+  does this: no update is needed.
 
 ## 0.0.22
 
