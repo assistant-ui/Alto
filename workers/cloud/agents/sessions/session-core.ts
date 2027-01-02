@@ -1750,7 +1750,10 @@ export class SessionCore {
   async alarm() {
     const ended = this.#meta()?.ended;
     if (ended !== undefined) {
-      if (Date.now() >= ended + LOG_AFTER_END_MS) this.#sql.exec(`DELETE FROM calls`);
+      const due = ended + LOG_AFTER_END_MS;
+      if (Date.now() >= due) this.#sql.exec(`DELETE FROM calls`);
+      // One that #keep was still setting as the session ended came in place of this one.
+      else await this.#place.alarm.set(due);
       return;
     }
     if (!this.#live() || !this.#files().length || !this.#agentNear()) {
