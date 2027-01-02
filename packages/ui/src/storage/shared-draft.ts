@@ -4,7 +4,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ChangeEvent, type CompositionEvent, type FocusEvent } from "react";
 import { BOX, ownUndo } from "../input/own-undo";
 import { textareaFocus } from "../input/textarea-focus";
-import { Base, carried, lay, layInto, layLine, layOn, type Kept, type Save } from "../text/lay";
+import { Base, carried, carriedSelection, lay, layInto, layLine, layOn, type Kept, type Save } from "../text/lay";
 import { oneLine } from "../text/one-line";
 import { holds, kept, stretch } from "../text/rebase";
 import { onPageAway } from "./on-page-away";
@@ -144,8 +144,17 @@ export function useSharedDraft(value: string, save: (text: string, from: string)
   };
   const latest = useRef({ hear, commit, settle, leave });
   latest.current = { hear, commit, settle, leave };
-  // The field may have the file's newer words by this draw.
-  useLayoutEffect(() => at.undo?.heard());
+  const shown = draft ?? value;
+  const previous = useRef(shown);
+  useLayoutEffect(() => {
+    // After blur, Tab restores the saved selection in the words the field now shows.
+    if (!at.field && at.undo && previous.current !== shown) {
+      place.range = carriedSelection(previous.current, shown, ...place.range);
+      place.moved = true;
+    }
+    previous.current = shown;
+    at.undo?.heard();
+  });
   useEffect(() => latest.current.settle());
   // What a page before this one couldn't save is in the field again, over what the file says by now, and is tried once more.
   useEffect(() => {
@@ -174,7 +183,7 @@ export function useSharedDraft(value: string, save: (text: string, from: string)
     ...handlers,
     onKeyDownCapture: onKeyDown,
     onSelectCapture: onSelect,
-    value: draft ?? value,
+    value: shown,
     onFocus: (e: FocusEvent<Field>) => {
       at.field = e.currentTarget;
       handlers.onFocus(e);
