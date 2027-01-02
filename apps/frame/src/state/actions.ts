@@ -1,6 +1,6 @@
 import { unionRects, worldBounds } from "../../shared/model/geometry";
 import { parseClipboard } from "../../shared/model/serialize";
-import { childrenOf } from "../../shared/model/tree";
+import { childrenOf, subtree } from "../../shared/model/tree";
 import type { Doc, SceneNode } from "../../shared/model/types";
 import { copyNodes, duplicateOps, pasteOps } from "../model/clipboard-ops";
 import { deleteOps, groupOps, reorderOps, ungroupOps } from "../model/hierarchy-ops";
@@ -103,10 +103,18 @@ export function zoomTo(editor: Editor, zoom: number) {
   zoomBy(editor, zoom / editor.getState().viewport.zoom);
 }
 
-/** Shift+1: everything. Shift+2: the selection (falls back to everything). */
+/** The layers that show under `parentId`. A group's box takes in its hidden layers too, so one with any gives its shown ones instead. */
+function shownIds(doc: Doc, parentId: string | null): string[] {
+  return childrenOf(doc, parentId).flatMap((n) => {
+    if (!n.visible) return [];
+    return n.type === "group" && subtree(doc, n.id).some((c) => !c.visible) ? shownIds(doc, n.id) : [n.id];
+  });
+}
+
+/** Shift+1: everything that shows. Shift+2: the selection (falls back to that). */
 export function zoomToFit(editor: Editor, onlySelection: boolean) {
   const { doc, selection, canvasSize } = editor.getState();
-  const ids = onlySelection && selection.length ? selection : childrenOf(doc, null).map((n) => n.id);
+  const ids = onlySelection && selection.length ? selection : shownIds(doc, null);
   const bounds = selectionBounds(doc, ids);
   if (!bounds || !canvasSize.width) return;
   editor.setViewport(fitRect(bounds, canvasSize, FIT_PADDING, FIT_MAX_ZOOM));
