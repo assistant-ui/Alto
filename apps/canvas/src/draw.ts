@@ -124,10 +124,10 @@ export class Drawer {
   }
 
   /** One frame, at `now` (performance.now). `board`: its items, whole. */
-  frame(now: number, board: ById): Drawing {
+  frame(now: number, board: ById, unseen = still()): Drawing {
     const passed = Math.min(now - (this.#last || now), 100);
     this.#last = now;
-    if (still()) {
+    if (unseen) {
       // Whatever is written goes on the board as it is.
       for (let item = this.#source?.next(); item; item = this.#source?.next()) this.#settled.add(item.id);
       if (this.#source?.by) this.#source = undefined;

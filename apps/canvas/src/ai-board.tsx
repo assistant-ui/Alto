@@ -63,12 +63,23 @@ export function useAiBoard({
   const making = useRef<Making>(undefined);
   const [isMaking, setIsMaking] = useState(false);
   const frame = useRef(0);
-  /** Draws the next frame, and goes on for as long as there is something to draw. */
-  const tick = useEvent(() => {
+  const late = useRef<ReturnType<typeof setTimeout>>(undefined);
+  /** Draws the next frame, and goes on for as long as there is something to draw. `unseen`: no frame came for it. */
+  const tick = useEvent((unseen?: boolean) => {
     cancelAnimationFrame(frame.current);
-    setDrawing(drawer.frame(performance.now(), real));
+    setDrawing(drawer.frame(performance.now(), real, unseen));
     if (making.current && !drawer.making) making.current.drained?.();
-    if (drawer.busy) frame.current = requestAnimationFrame(tick);
+    if (!drawer.busy) return;
+    frame.current = requestAnimationFrame(() => {
+      clearTimeout(late.current);
+      late.current = undefined;
+      tick();
+    });
+    // Safari gives an app behind another Alto tab next to no frames, and doesn't tell its page that it is hidden.
+    late.current ??= setTimeout(() => {
+      late.current = undefined;
+      tick(true);
+    }, 1000);
   });
   useLayoutEffect(() => {
     drawer.see(items);
@@ -81,6 +92,7 @@ export function useAiBoard({
     return () => {
       document.removeEventListener("visibilitychange", hidden);
       cancelAnimationFrame(frame.current);
+      clearTimeout(late.current);
       making.current?.abort.abort();
     };
   }, []);
