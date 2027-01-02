@@ -2,7 +2,7 @@
 // HTML shows as text and only http(s), mailto and #anchor links stay links.
 // A remote image would tell its host who read the document and when, so it
 // shows as a link to it; only data: images show inline.
-import { Marked, type Token } from "marked";
+import { Marked, type Token, type Tokens } from "marked";
 import { htmlTooMuch } from "alto-ui/markdown-limits";
 import { withoutBom } from "../../shared/bom";
 import { cjkAddresses, cjkBold } from "../../shared/cjk-bold";
@@ -14,6 +14,7 @@ import { named } from "../../shared/named";
 const escape = (s: string) =>
   s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 const titleAttr = (title?: string | null) => (title ? ` title="${escape(named(title))}"` : "");
+const imageLabel = (title: string | null, fallback: string) => escape(named(title ?? "").trim() || fallback);
 
 const SAFE_LINK = /^(https?:|mailto:|#)/i;
 const DATA_IMAGE = /^data:image\/(png|gif|jpeg|webp);/i;
@@ -47,16 +48,23 @@ export function render(source: string): string | undefined {
       link({ href: source, title, tokens, autolink }) {
         const href = autolink ? source : named(source);
         inLink = true;
-        const inner = this.parser.parseInline(tokens);
+        let inner = this.parser.parseInline(tokens);
         inLink = false;
         if (!SAFE_LINK.test(href)) return inner;
+        if (!inner.trim()) {
+          const image = tokens.find((t): t is Tokens.Image => t.type === "image");
+          if (image) inner = imageLabel(image.title, href);
+        }
         const external = !href.startsWith("#");
         return `<a href="${escape(href)}"${titleAttr(title)}${external ? ' target="_blank" rel="noreferrer"' : ""}>${inner}</a>`;
       },
       image({ href: source, title, tokens }) {
         const href = named(source);
         const text = inlineWords(tokens);
-        if (/^https?:/i.test(href) && !inLink) return `<a href="${escape(href)}"${titleAttr(title)} target="_blank" rel="noreferrer">${escape(text || "Image")}</a>`;
+        if (/^https?:/i.test(href) && !inLink) {
+          const label = text.trim() ? escape(text) : imageLabel(title, "Image");
+          return `<a href="${escape(href)}"${titleAttr(title)} target="_blank" rel="noreferrer">${label}</a>`;
+        }
         if (!DATA_IMAGE.test(href)) return escape(text);
         return `<img src="${escape(href)}" alt="${escape(text)}"${titleAttr(title)} loading="lazy">`;
       },

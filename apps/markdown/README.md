@@ -14,8 +14,10 @@ Alto's Share sheet, which takes an account.
 
 Markdown reads character references once in link and image addresses and titles.
 `[Find](https&#58;//example.org/?a=1&amp;b=2)` opens `https://example.org/?a=1&b=2`.
-Remote images appear as links with the image's title, so opening the document
-doesn't request the image from its host.
+Remote images appear as links so opening the document doesn't fetch them.
+A link containing only a remote image shows the image's alt text, its title
+if the alt text is empty, or the link's address if both are empty.
+A remote image on its own uses “Image” in place of the address.
 An autolink such as `<https://example.org/?a=1&amp;b=2>` keeps the address as written.
 
 What couldn't be saved stays in this browser until the file has it: the next page that
