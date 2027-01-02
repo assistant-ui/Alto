@@ -139,7 +139,7 @@ async function newerLive() {
     return l.time > Number(time) ? l : undefined;
   } catch (e) {
     if (step === "site" || step === "release") throw e;
-    // This check failing stops no deploy; it's said. An upload that can't read what is live is tried again when the
+    // A whole deploy warns and continues. An upload that can't read what is live is tried again when the
     // network failed, and deploys whole on any other error (deploy-worker.mjs).
     console.log(`${gh ? "::warning::" : ""}Couldn't read the live dashboard's version (${e.message}): deploying without the newest-wins check.`);
   }
@@ -240,7 +240,7 @@ const uploads = () => [
 ];
 
 /**
- * How long to wait before each new try of an upload the network stopped. Together longer than a wrong "no such name" is
+ * How long to wait before retrying uploads or split deploy checks. Together longer than a wrong "no such name" is
  * kept: Dec 30, one failed answer from the resolver left the Mac without the address for 80 s, and five deploys failed.
  */
 const WAITS = [5_000, 10_000, 20_000, 30_000, 30_000];
@@ -254,18 +254,27 @@ async function uploadAll() {
   let list = uploads();
   const done = {};
   for (let tries = 1; ; tries++) {
-    const [r, before, moved] = await Promise.all([parts(list), newerLive(), mainMoved()]);
+    const checkErrors = [];
+    const failed = (name) => (e) => {
+      checkErrors.push(`${name}: ${e.message}`);
+    };
+    const [r, before, moved] = await Promise.all([
+      parts(list),
+      newerLive().catch(failed("live dashboard")),
+      mainMoved().catch(failed("main")),
+    ]);
     Object.assign(done, r.parts);
-    const network = !r.ok && r.failed.every((f) => f.network);
+    const retryable = r.failed.every((f) => f.network);
     // A network failure of a commit that is no longer the newest is no failure.
-    if (r.ok || !network || before || moved) return { ok: r.ok || network, parts: done, errors: r.errors, before, moved };
+    if (!retryable || before || moved || (r.ok && !checkErrors.length)) return { ok: retryable, parts: done, errors: r.errors, before, moved };
     const wait = WAITS[tries - 1];
-    if (!wait) return { ok: false, parts: done, errors: r.errors.map((e) => `${e}, the network, ${tries} tries`) };
+    if (!wait) return { ok: false, parts: done, errors: [...r.errors, ...checkErrors].map((e) => `${e}, the network, ${tries} tries`) };
     list = list.filter(([label]) => r.failed.some((f) => f.label === label));
-    console.log(`${list.map(([label]) => label).join(", ")}: the network failed; trying again in ${wait / 1000} s.`);
+    console.log(`${[...list.map(([label]) => label), ...checkErrors].join(", ")}: the network failed; trying again in ${wait / 1000} s.`);
     for (let left = wait; left > 0; left -= 5_000) {
       await new Promise((go) => setTimeout(go, 5_000));
-      const movedNow = await mainMoved();
+      // This poll can end the wait early. The next try still requires a fresh check.
+      const movedNow = await mainMoved().catch((e) => console.log(`Couldn't read main's head (${e.message}).`));
       if (movedNow) return { ok: true, parts: done, moved: movedNow };
     }
   }
@@ -284,7 +293,7 @@ if (step === "deploy" || step === "site" || step === "release") {
   const r = await uploadAll();
   const { before, moved } = r;
   if (!r.ok) {
-    if (gh) console.log("::error::An upload failed: nothing went live.");
+    if (gh) console.log("::error::An upload or check failed: nothing went live.");
     finish({ parts: r.parts, errors: r.errors }, 1);
   }
   if (before || moved) {
@@ -308,11 +317,16 @@ async function promoteAll(uploaded) {
   // Last, right before the promote: a newer commit live, or main moved meanwhile, and this commit's dashboard isn't put
   // live. Its cloud or sandbox, if either went live, may now be over the newer commit's (whose deploy can have done them
   // already): exit 3, and main deploys again (deploy-worker.mjs puts back each Worker that differs from main's).
-  const [after, movedSince] = await Promise.all([newerLive(), mainMoved()]);
-  if (step === "release" && !after && !movedSince) {
-    const expected = JSON.parse(readFileSync(plan("site"), "utf8"));
-    const ids = await Promise.all(DASHBOARD_CONFIGS.map(liveVersionId));
-    if (expected.sha !== process.env.ALTO_DEPLOY_SHA || !ids.every((id, i) => id && id === expected.ids[i])) throw new Error("The dashboard changed during release verification.");
+  let after, movedSince;
+  try {
+    [after, movedSince] = await Promise.all([newerLive(), mainMoved()]);
+    if (step === "release" && !after && !movedSince) {
+      const expected = JSON.parse(readFileSync(plan("site"), "utf8"));
+      const ids = await Promise.all(DASHBOARD_CONFIGS.map(liveVersionId));
+      if (expected.sha !== process.env.ALTO_DEPLOY_SHA || !ids.every((id, i) => id && id === expected.ids[i])) throw new Error("The dashboard changed during release verification.");
+    }
+  } catch (e) {
+    finish({ parts: all, errors: [e.message] }, 1);
   }
   if (after || movedSince) {
     const changed = Object.entries(w.parts).filter(([, v]) => !v.skipped).map(([k]) => k);
