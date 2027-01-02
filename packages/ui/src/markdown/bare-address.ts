@@ -6,7 +6,7 @@ const CJK = /^[\p{Script=Hangul}\p{Script=Han}\p{Script=Hiragana}\p{Script=Katak
 
 /**
  * How much of `address`, read to the next space, is one: up to its last character that isn't punctuation, or the closing
- * mark of a pair in it. A closing mark it didn't open, or a " or ' (not in ?q="한국"), ends it right before a Chinese, Japanese or Korean letter.
+ * mark of a pair in it. A mark of a pair without its other half, or a " or ' (not in ?q="한국"), ends it right before a Chinese, Japanese or Korean letter.
  */
 export function addressEnd(address: string): number {
   const open = new Map<string, number>();
