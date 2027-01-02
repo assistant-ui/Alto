@@ -105,6 +105,8 @@ export function Board({ state, send, canEdit, connection, pictures, keepPicture,
   const [space, setSpace] = useState(false);
   const [panel, setPanel] = useState(false);
   const [clearing, setClearing] = useState(false);
+  /** A clear closes into the board: left on the panel's button, the keyboard's ⌘Z isn't the board's. */
+  const cleared = useRef(false);
   /** Whether the page's fonts are here: words are measured only then (onFit). */
   const [fonts, setFonts] = useState(document.fonts.status === "loaded");
   useEffect(() => void document.fonts.ready.then(() => setFonts(true)), []);
@@ -516,7 +518,7 @@ export function Board({ state, send, canEdit, connection, pictures, keepPicture,
             send.settings(fields).catch((e: unknown) => flash(errorText(e)));
           }}
           count={items.length}
-          onClear={() => setClearing(true)}
+          onClear={() => ((cleared.current = false), setClearing(true))}
           onClose={() => setPanel(false)}
         />
       )}
@@ -527,7 +529,9 @@ export function Board({ state, send, canEdit, connection, pictures, keepPicture,
         title="Clear the board?"
         action="Clear"
         about={items}
+        refocus={() => (cleared.current ? root.current : null)}
         onAction={(there) => {
+          cleared.current = true;
           run({ remove: there.map((i) => i.id), saw: sawIn(there) });
           setSel([]);
         }}
