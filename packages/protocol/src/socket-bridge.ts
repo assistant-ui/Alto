@@ -313,6 +313,8 @@ export function bridgeSocket(socket: PageSocket, dial: Request, token: string | 
   let said = false;
   const parts = tries();
   let work = Promise.resolve();
+  /** Bytes given to the socket in all. */
+  let given = 0;
   /** When the event began that is asked for, read or sent now; its timer, set anew with each piece. */
   let began: number | undefined;
   let stalled: ReturnType<typeof setTimeout> | undefined;
@@ -345,9 +347,11 @@ export function bridgeSocket(socket: PageSocket, dial: Request, token: string | 
   let pong = false;
   let invalid = false;
   let answering = false;
-  const say = (packet: string) => {
+  /** `bytes`: how long it is, where that is known. */
+  const say = (packet: string, bytes = new TextEncoder().encode(packet).length) => {
     if (gone.signal.aborted) return;
     socket.send(packet);
+    given += bytes;
     mine.set("unsent", socket.bufferedAmount);
   };
   const refuse = async (res: Response) => {
@@ -365,13 +369,15 @@ export function bridgeSocket(socket: PageSocket, dial: Request, token: string | 
     if (sub === "/sw/stream" && !Object.keys(frame).length) return go(sub, { method: "GET" });
     return inParts(sub, JSON.stringify(frame), parts, (to, body) => go(to, { method: "POST", body }));
   };
+  /** Bytes that have gone out, whoever sent them: what waits says nothing while more is added. */
+  const out = () => given - socket.bufferedAmount;
   const drain = async (ahead: number) => {
-    let left = socket.bufferedAmount;
+    let left = out();
     let taken = Date.now();
     while (socket.bufferedAmount > ahead && !gone.signal.aborted) {
       await new Promise((go) => setTimeout(go, 10));
-      if (left - socket.bufferedAmount >= PIECE) {
-        left = socket.bufferedAmount;
+      if (out() - left >= PIECE) {
+        left = out();
         taken = Date.now();
         if (began !== undefined) moves();
       } else if (Date.now() - taken > (socket.sendPart ? STALLED_MS : EVENT_MS)) close(1013, "try again");
@@ -387,12 +393,13 @@ export function bridgeSocket(socket: PageSocket, dial: Request, token: string | 
       for (const [i, part] of mine.parts.entries()) {
         if (i) await drain(PIECE / 8);
         socket.sendPart(part.bytes, i === mine.parts.length - 1);
+        given += part.bytes.length;
       }
     } else {
       // The shell's in-page socket takes strings only.
       moves(EVENT_MS);
       const decoder = new TextDecoder();
-      say(mine.parts.map(({ bytes }) => decoder.decode(bytes, { stream: true })).join("") + decoder.decode());
+      say(mine.parts.map(({ bytes }) => decoder.decode(bytes, { stream: true })).join("") + decoder.decode(), size);
     }
   };
   const read = async (body: ReadableStream<Uint8Array>, sizes: boolean) => {
