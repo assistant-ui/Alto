@@ -138,7 +138,7 @@ written under it.
 | go between what is open in a side panel | `TabStrip` in one of `Panels`' `headers`, its `add` the plus: an `IconButton`, or a `Menu` with one |
 | list questions, or sections, that open under their names | `Accordion` |
 | open one section under its name | `Collapsible` |
-| open something else under the row that was pressed | `Fold`, so it slides open. Never there at once |
+| open something else under the row that was pressed | `Fold`, so it slides open. Never there at once. What shows only while something is folded goes in a `Fold` of its own |
 | fill in a few things over the page | `Dialog`, its buttons in `foot`. For what can't be undone, `Confirm`. When the page shows the command's result before the answer (`optimistic`), the dialog closes as it is pressed. Refused, it opens again with what was typed and why (`Field`'s `error`), or, if the person has gone on to something else, a toast says so and its action opens it |
 | look through a list, or fill in more than a dialog holds, over the page | `Drawer`, from the side, and from the foot on a phone |
 | show code | `Code` from `alto-ui/kit/code`, always with its `language`; `CopyButton` from `alto-ui/kit/copy-button` beside anything else to copy. Never code in one color |

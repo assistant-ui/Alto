@@ -148,7 +148,7 @@ export function SidebarSection({ label, end, act, defaultOpen = true, keepAs, fo
         {act && <div className="sidebar-act">{act}</div>}
       </div>
       <Fold open={open}>{children}</Fold>
-      {!open && folded}
+      {folded && <Fold open={!open}>{folded}</Fold>}
     </section>
   );
 }

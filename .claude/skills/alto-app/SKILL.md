@@ -208,6 +208,7 @@ list) or saves, have that answer take a second or two, scroll and type meanwhile
 - [ ] For changes to focus, the caret or scrolling, run the app stub in Chromium, Safari (WebKit) and Firefox.
   Try each affected app and other apps with the same kind of text box. For textareas using `ownUndo`, Tab out and back
   and type immediately in Braindump, Markdown, Slides, Shortcuts (`useCodeText`) and Stickies (`useSharedDraft`).
+  Repeat with someone else inserting words above the caret while focus is elsewhere.
 - [ ] The checklist at the end of design.md
 - [ ] No errors in the console
 
