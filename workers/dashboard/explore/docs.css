@@ -1042,7 +1042,8 @@
     margin-top: 8px;
   }
 }
-@container docs (max-width: 350px) {
+/* Smaller, so that the source's mark stays in the row: on a line of its own it moved the text as the reader started. */
+@container docs (max-width: 380px) {
   .ex-chapter-bar {
     column-gap: 8px;
   }
@@ -1051,6 +1052,8 @@
     gap: 5px;
     font: var(--text-ui);
   }
+}
+@container docs (max-width: 350px) {
   .ex-starts a > .hs-icon {
     display: none;
   }
