@@ -75,6 +75,14 @@ export async function offerCurrent(error: unknown): Promise<void> {
   else notice();
 }
 
+/** A file of Alto's own didn't load, so nothing was asked of anybody: its words say what helps. Never a TypeError, which stands for a lost connection. */
+export class PartError extends Error {}
+/** `error` as one, where a lazy import failed and the site answers for its file. Without an answer it is the line that is down. */
+export async function partError(error: unknown): Promise<PartError | undefined> {
+  const gone = isStaleChunk(error) ? await chunkGone(error) : undefined;
+  return gone === undefined ? undefined : new PartError(gone ? CHUNK_GONE : CHUNK_FAILED, { cause: error });
+}
+
 /** The failures waited() told the person of. */
 const said = new WeakSet<object>();
 

@@ -19,8 +19,9 @@
 // to its authorization endpoint; the host sends it back to /accounts with a
 // code, and finishAddHost() trades it for the token. This shell's client_id is
 // its metadata document (/oauth-client.json, served by the dashboard worker).
-import { isStaleChunk } from "../../platform/browser/chunk-retry";
-import { CHUNK_FAILED, CHUNK_GONE, chunkGone, offerCurrent, waited } from "../../platform/browser/stale-chunks";
+import { offerCurrent, partError, waited } from "../../platform/browser/stale-chunks";
+import { noAnswer } from "../../platform/cloud/refusal";
+import { CloudError } from "../../platform/cloud/request";
 import { limited, takenBack } from "../../platform/cloud/answer-limit";
 import { META, SAVED_HOSTS, committed, req, store } from "../../platform/storage/db";
 import { liveWorkerHosts, onLocalNetwork, registerLiveWorkerHost, setDefaultLiveWorkerHost, type HostFile, type LiveWorkerHost } from "./hosts";
@@ -70,7 +71,10 @@ async function readHosts(s?: IDBObjectStore): Promise<SavedHosts> {
   return { hosts, default: def };
 }
 
-const loadClient = () => waited(import("./saved-client"));
+const loadClient = () =>
+  waited(import("./saved-client")).catch(async (error: unknown) => {
+    throw (await partError(error)) ?? error;
+  });
 
 /**
  * Changes the saved hosts, read and written in one transaction: a change at the same time, another tab's too, isn't
@@ -116,11 +120,12 @@ function savedClient(h: SavedHost): RegisteredHost {
       );
       return ready;
     }).catch(async (error: unknown) => {
-      // Alto's own file is missing or broke here, not the host: a tab from before a deploy, say. Without an answer on it, the line is down.
-      const gone = isStaleChunk(error) ? await chunkGone(error) : undefined;
-      if (gone !== undefined) void offerCurrent(error);
+      // Alto's own file is missing or broke here, not the host: a tab from before a deploy, say.
+      const part = await partError(error);
+      if (part) void offerCurrent(error);
       loading = undefined;
-      throw new TypeError(gone === undefined ? `${h.id} didn't answer.` : gone ? CHUNK_GONE : CHUNK_FAILED);
+      // Nothing was sent, so nothing can have gone through.
+      throw part ?? new CloudError("unreachable", noAnswer("repeatable", h.id));
     });
   }
   const host: RegisteredHost = {
@@ -137,7 +142,7 @@ function savedClient(h: SavedHost): RegisteredHost {
     askAgain: () => client?.askAgain(),
     fetch: (...args) => load().then(
       (c) => c.fetch(...args),
-      (e: TypeError) => Response.json({ error: "no-answer", message: e.message }, { status: 503, headers: { "retry-after": "1" } }),
+      (e: Error) => Response.json({ error: "no-answer", message: e.message }, { status: 503, headers: { "retry-after": "1" } }),
     ),
     holdBuild: async (...args) => (await load()).holdBuild(...args),
     shellCall: async (...args) => (await load()).shellCall(...args),
