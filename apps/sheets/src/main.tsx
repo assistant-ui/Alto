@@ -457,7 +457,7 @@ function Sheet({ worker }: { worker: LiveWorker }) {
   const words = useRefusedWords();
   /** Whether a restart now would lose something. */
   const unsaved = useRef<() => boolean>(undefined);
-  unsaved.current = () => !!words.refused || outbox.entries.length > 0 || trial.changed || (!!editingRef.current && writes(editingRef.current));
+  unsaved.current = () => !!words.refused || outbox.entries.length > 0 || trial.changed || !!live() || (!!editingRef.current && writes(editingRef.current));
   useEffect(() => alto.onRestart(() => (unsaved.current!() ? false : undefined)), []);
 
   async function run(work: () => Promise<unknown>) {
@@ -548,6 +548,9 @@ function Sheet({ worker }: { worker: LiveWorker }) {
     const w = last();
     return w?.do === "draft" && !w.at ? w : undefined;
   }
+
+  /** Whether the grid's field, or the bar, is a text box now: an edit is open, or its text waits for rows. The clipboard, and the keys it has, are its own. */
+  const typing = () => !!editingRef.current || !!live();
 
   function hold(action: Waiting, another = false, rows?: Range) {
     const draft = live();
@@ -686,7 +689,7 @@ function Sheet({ worker }: { worker: LiveWorker }) {
     if (!canEdit || hold({ do: "replay", back }) || !commit()) return;
     const made = selections.current;
     const show = (g: Range) => {
-      if (selections.current !== made || editingRef.current) return;
+      if (selections.current !== made || typing()) return;
       selectRange(g);
       // Its own doesn't count, so the next of several presses shows its cells too.
       selections.current = made;
@@ -1061,10 +1064,12 @@ function Sheet({ worker }: { worker: LiveWorker }) {
 
   // Copy, cut and paste while the grid has the focus (an edit's text box does its own).
   useEffect(() => {
-    const inGrid = () => !editingRef.current && (document.activeElement === editorInput.current || document.activeElement === scroller.current);
+    const inGrid = () => !typing() && (document.activeElement === editorInput.current || document.activeElement === scroller.current);
     const onCopy = (e: ClipboardEvent) => inGrid() && copyOut(e, false);
     const onCut = (e: ClipboardEvent) => inGrid() && copyOut(e, true);
-    const onPaste = (e: ClipboardEvent) => inGrid() && pasteIn(e);
+    // A copied table never goes into one cell as its text: while rows are on their way it is refused, as in the grid.
+    const table = (e: ClipboardEvent) => pastedRows(e.clipboardData?.getData("text/plain") ?? "").flat().length > 1;
+    const onPaste = (e: ClipboardEvent) => (inGrid() || (live() && table(e))) && pasteIn(e);
     document.addEventListener("copy", onCopy);
     document.addEventListener("cut", onCut);
     document.addEventListener("paste", onPaste);
@@ -1083,8 +1088,8 @@ function Sheet({ worker }: { worker: LiveWorker }) {
     const kinds = ["pointerdown", "keydown", "beforeinput", "copy", "cut", "paste"];
     const next = (e: Event) => {
       if (e instanceof PointerEvent) (pointer.current = e.pointerType), (onEdge.current = false);
-      if (e instanceof window.KeyboardEvent && (["Shift", "Alt", "Meta", "Control"].includes(e.key) || (editingRef.current && (e.metaKey || e.ctrlKey)))) return;
-      if (e.type === "copy" && editingRef.current) return;
+      if (e instanceof window.KeyboardEvent && (["Shift", "Alt", "Meta", "Control"].includes(e.key) || (typing() && (e.metaKey || e.ctrlKey)))) return;
+      if (e.type === "copy" && typing()) return;
       if (!(e.target instanceof Element && e.target.closest(".sheet-status"))) (setProblem(undefined), setRead(undefined));
     };
     for (const kind of kinds) addEventListener(kind, next, true);
@@ -1397,7 +1402,7 @@ function Sheet({ worker }: { worker: LiveWorker }) {
     e.stopPropagation();
     e.preventDefault();
     // ⌘Z is the grid's: without its focus, the press that follows the drag would do nothing.
-    if (!editingRef.current) focusGrid();
+    if (!typing()) focusGrid();
     onEdge.current = true;
     const handle = e.currentTarget;
     const x = e.clientX;
@@ -1597,7 +1602,7 @@ function Sheet({ worker }: { worker: LiveWorker }) {
             aria-label={`Contents of ${activeKey}`}
             spellCheck={false}
             readOnly={!canEdit}
-            value={editing ? editing.text : (activeCell?.input ?? "")}
+            value={editing?.text ?? live()?.text ?? activeCell?.input ?? ""}
             placeholder={canEdit ? "A value, or a formula: =SUM(A1:A9)" : ""}
             onFocus={() => canEdit && !editingRef.current && (waits() || pickAgain() ? focusGrid() : setEditing(activeEdit("bar")))}
             ref={barInput}
