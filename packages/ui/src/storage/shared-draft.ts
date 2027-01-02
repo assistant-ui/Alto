@@ -3,6 +3,7 @@
 // from, so the file can lay it together too.
 import { useEffect, useLayoutEffect, useRef, useState, type ChangeEvent, type CompositionEvent, type FocusEvent } from "react";
 import { BOX, ownUndo } from "../input/own-undo";
+import { textareaFocus } from "../input/textarea-focus";
 import { Base, carried, lay, layInto, layLine, layOn, type Kept, type Save } from "../text/lay";
 import { oneLine } from "../text/one-line";
 import { holds, kept, stretch } from "../text/rebase";
@@ -43,6 +44,7 @@ export function useSharedDraft(value: string, save: (text: string, from: string)
   const [, drawAgain] = useState(0);
   // Read and set by events, which may come between two draws: the field's words and the file's they were changed from never part.
   const [at] = useState(() => ({ file: value, text: value, base: new Base(value), failed: [] as Save[], waits: false, sending: 0, answered: 0, last: undefined as Save | undefined, newest: undefined as Save | undefined, held: false, typed: false, composing: false, field: null as Field | null, undo: undefined as ReturnType<typeof ownUndo<Field>> | undefined, pause: undefined as ReturnType<typeof setTimeout> | undefined }));
+  const [place] = useState(() => textareaFocus(() => at.field));
   at.file = value;
   if (over) over.current = () => at.base.from;
   const put = (text: string) => setDraft((at.text = text));
@@ -59,7 +61,9 @@ export function useSharedDraft(value: string, save: (text: string, from: string)
     const { from, later } = at.base.heard(at.file);
     const over = at.last?.text === from ? at.last.from : undefined;
     at.last = undefined;
+    place.restore();
     const text = at.field ? layInto(at.field, from, at.field.value, at.file, later, over, line) : (line ? layLine(from, at.text, at.file) : over === undefined ? lay(from, at.text, at.file, false, later) : layOn(over, from, at.text, at.file)).text;
+    place.track();
     at.undo?.heard();
     put(text);
   };
@@ -103,6 +107,7 @@ export function useSharedDraft(value: string, save: (text: string, from: string)
       const again = (line ? layLine : lay)(sent.from, sent.text, at.text).text;
       if (at.field) {
         // Another value puts the caret at its end. It goes where it was, after the words if it is where they go.
+        place.restore();
         const { selectionStart: start, selectionEnd: end, selectionDirection, value } = at.field, { from, to, toB } = stretch(value, again);
         // Between two places they go, it stays with the words around it.
         const caret = end! >= to ? end! - to + toB : end! <= from ? end! : carried(value, again, end!);
@@ -110,6 +115,7 @@ export function useSharedDraft(value: string, save: (text: string, from: string)
         const range = (start! < end! && kept(value, again, start!, end!)) || [caret, caret];
         at.field.value = again;
         if (!at.composing) at.field.setSelectionRange(range[0]!, range[1]!, selectionDirection ?? undefined);
+        place.track();
         at.undo?.heard();
       }
       put(again);
@@ -162,16 +168,23 @@ export function useSharedDraft(value: string, save: (text: string, from: string)
       void latest.current.commit(!!at.field && at.typed, true);
     };
   }, []);
+  // Editors may handle keys and selections themselves.
+  const { onKeyDown, onSelect, ...handlers } = place.handlers;
   return {
+    ...handlers,
+    onKeyDownCapture: onKeyDown,
+    onSelectCapture: onSelect,
     value: draft ?? value,
     onFocus: (e: FocusEvent<Field>) => {
       at.field = e.currentTarget;
+      handlers.onFocus(e);
       at.undo = ownUndo<Field>(e.currentTarget, BOX);
       at.typed = false;
       hold();
     },
     onChange: (e: ChangeEvent<Field>) => {
       hold();
+      place.track();
       at.typed = true;
       put(line ? oneLine(e.target.value) : e.target.value);
       clearTimeout(at.pause);
@@ -184,6 +197,7 @@ export function useSharedDraft(value: string, save: (text: string, from: string)
       latest.current.hear();
     },
     onBlur: () => {
+      handlers.onBlur();
       at.composing = false;
       at.field = null;
       latest.current.hear();

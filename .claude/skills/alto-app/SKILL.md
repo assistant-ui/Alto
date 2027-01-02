@@ -206,8 +206,7 @@ list) or saves, have that answer take a second or two, scroll and type meanwhile
 - [ ] A change to an editor: on an empty page too, with a look at what is sent and at what Undo does
 - [ ] For changes to focus, the caret or scrolling, run the app stub in Chromium, Safari (WebKit) and Firefox.
   Try each affected app and other apps with the same kind of text box. For textareas using `ownUndo`, Tab out and back
-  and type immediately in Braindump, Markdown and Slides, and in the apps using `useCodeText` or `useSharedDraft`
-  (Baseline, Design, IDE, Pages, Registry, Shortcuts and Stickies).
+  and type immediately in Braindump, Markdown, Slides, Shortcuts (`useCodeText`) and Stickies (`useSharedDraft`).
 - [ ] The checklist at the end of design.md
 - [ ] No errors in the console
 

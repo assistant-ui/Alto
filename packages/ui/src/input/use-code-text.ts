@@ -1,9 +1,10 @@
 // The text of a code editor's textarea, which someone else, or an agent, may change while its person types.
-import { useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useLayoutEffect, useRef, useState, type FocusEvent, type KeyboardEvent } from "react";
 import { flushSync } from "react-dom";
 import { carriedSelection, heardWaiting, typedWaiting, type Waiting } from "../text/lay";
 import { commitFirst, composing } from "./keys";
 import { BOX, ownUndo } from "./own-undo";
+import { textareaFocus } from "./textarea-focus";
 
 /** Types `more` at the caret of a textarea: by the browser's own editing where it has it, which keeps the caret in view, and always by an input event, so it is typed for all who listen. */
 function insert(el: HTMLTextAreaElement, more: string) {
@@ -40,6 +41,7 @@ export function useCodeText(saved: string, readOnly: boolean, onType: (text: str
   // With the line ends a textarea has, or a place in a CRLF file is another one in the field.
   const file = saved.replace(/\r\n?/g, "\n");
   const area = useRef<HTMLTextAreaElement>(null);
+  const [place] = useState(() => textareaFocus(() => area.current));
   // While words are composed (Korean, Japanese, an accent), someone else's change waits: in Chromium a new value can end the composition, and leave its half-made syllable.
   const composes = useRef(false);
   /** What the field waits with then. */
@@ -51,7 +53,7 @@ export function useCodeText(saved: string, readOnly: boolean, onType: (text: str
   // A change from someone else, or an agent, leaves the caret by the words it was at: the browser would send it to the end.
   const typed = useRef(file);
   // Where it was is read here, before the new text is in the field.
-  const caret: [number, number] | undefined = area.current && !composes.current && text !== typed.current ? [area.current.selectionStart, area.current.selectionEnd] : undefined;
+  const caret: [number, number] | undefined = area.current && !composes.current && text !== typed.current ? place.selection(area.current) : undefined;
   useLayoutEffect(() => {
     if (composes.current && !readOnly) {
       if (file !== typed.current) behind.current = file === text ? undefined : heardWaiting(behind.current, text, typed.current, file);
@@ -62,12 +64,14 @@ export function useCodeText(saved: string, readOnly: boolean, onType: (text: str
     // The textarea may have gone with the change.
     if (caret && area.current) {
       area.current.setSelectionRange(...carriedSelection(typed.current, text, ...caret));
+      place.track();
     }
     typed.current = file;
   }, [file, readOnly]);
   const undo = useRef<ReturnType<typeof ownUndo<HTMLTextAreaElement>>>(undefined);
   useLayoutEffect(() => undo.current?.heard());
   function type(field: string) {
+    place.track();
     if (behind.current) behind.current = typedWaiting(behind.current, field);
     typed.current = behind.current?.text ?? field;
     onType(typed.current);
@@ -84,7 +88,10 @@ export function useCodeText(saved: string, readOnly: boolean, onType: (text: str
         // The saved text is drawn again: it may have refused what was composed.
         const [box, start, end] = [el.value, el.selectionStart, el.selectionEnd];
         flushSync(() => redraw((n) => n + 1));
-        if (el.value !== box) el.setSelectionRange(...carriedSelection(box, (typed.current = el.value), start, end));
+        if (el.value !== box) {
+          el.setSelectionRange(...carriedSelection(box, (typed.current = el.value), start, end));
+          place.track();
+        }
         return;
       }
       let at = [0, 0];
@@ -96,8 +103,26 @@ export function useCodeText(saved: string, readOnly: boolean, onType: (text: str
       });
       // Also in a field that was left: the next key may come there with no click before it.
       el.setSelectionRange(at[0]!, at[1]!);
+      place.track();
     });
   }
-  // Leaving the field ends it too, should no compositionend come.
-  return { area, text, type, forget: () => undo.current?.forget(), onFocus: () => void (undo.current = ownUndo(area.current!, BOX)), onCompositionStart: () => (clearTimeout(ended.current), void (composes.current = true)), onCompositionEnd: endComposing, onBlur: endComposing };
+  // Restore before an editor handles Tab or Enter.
+  const { onKeyDown, ...handlers } = place.handlers;
+  return {
+    area, text, type, forget: () => undo.current?.forget(),
+    ...handlers,
+    onKeyDownCapture: onKeyDown,
+    onFocus: (e?: FocusEvent<HTMLTextAreaElement>) => {
+      // Import also starts an Undo step without focusing the field.
+      if (e) handlers.onFocus(e);
+      undo.current = ownUndo(area.current!, BOX);
+    },
+    onCompositionStart: () => (clearTimeout(ended.current), void (composes.current = true)),
+    onCompositionEnd: endComposing,
+    onBlur: () => {
+      handlers.onBlur();
+      // Leaving the field ends it too, should no compositionend come.
+      endComposing();
+    },
+  };
 }

@@ -1,23 +1,25 @@
 import type { FocusEvent, UIEvent } from "react";
 import { atCaret } from "./own-undo";
 
-/** Keep a textarea's selection and view across Tab. Call track after typing or setting the selection in code.
+type Field = HTMLTextAreaElement | HTMLInputElement;
+
+/** Keep a text field's selection and view across Tab. Call track after typing or setting the selection in code.
  * revealOnTab also brings a caret outside the view back into sight when the browser kept the selection. */
-export function textareaFocus(editor: () => HTMLTextAreaElement | null, options: { onCaret?: (start: number) => void; revealOnTab?: boolean } = {}) {
+export function textareaFocus(editor: () => Field | null, options: { onCaret?: (start: number) => void; revealOnTab?: boolean } = {}) {
   let pointer = false;
   let pending: (() => void) | undefined;
 
   function track() {
     pending = undefined;
     const t = editor();
-    if (!t) return;
+    if (!t || t.selectionStart === null || t.selectionEnd === null) return;
     place.range = [t.selectionStart, t.selectionEnd];
     options.onCaret?.(t.selectionStart);
   }
 
-  function onFocus(e: FocusEvent<HTMLTextAreaElement>) {
+  function onFocus(e: FocusEvent<Field>) {
     const t = editor();
-    if (!t) return;
+    if (!t || t.selectionStart === null || t.selectionEnd === null) return;
     const changed = place.moved;
     place.moved = false;
     const clicked = pointer;
@@ -37,7 +39,7 @@ export function textareaFocus(editor: () => HTMLTextAreaElement | null, options:
       const reset = t.selectionEnd === 0 && range[1] !== 0;
       if (reset) t.setSelectionRange(...range);
       track();
-      if (!reset && !reveal) return;
+      if ((!reset && !reveal) || t instanceof HTMLInputElement) return;
       if (t.selectionStart !== range[0] || t.selectionEnd !== range[1]) return;
       t.scrollTop = before;
       atCaret(t, t.selectionEnd, ({ offsetTop: y, offsetHeight: h }) => {
@@ -54,6 +56,8 @@ export function textareaFocus(editor: () => HTMLTextAreaElement | null, options:
     /** An edit while away moved the saved range and left the browser's at the end. */
     moved: false,
     top: 0,
+    // A controlled field can render new text before the focus frame restores the selection.
+    selection: (t: HTMLTextAreaElement): [number, number] => pending && t.selectionEnd === 0 ? place.range : [t.selectionStart, t.selectionEnd],
     track,
     /** A key or a change to the text can come before the next frame. */
     restore,
@@ -67,10 +71,11 @@ export function textareaFocus(editor: () => HTMLTextAreaElement | null, options:
       },
       onPointerDown: () => {
         pending = undefined;
-        pointer = document.activeElement !== editor();
+        const t = editor();
+        pointer = !t || document.activeElement !== t;
       },
       onPointerCancel: () => void (pointer = false),
-      onScroll: (e: UIEvent<HTMLTextAreaElement>) => void (place.top = e.currentTarget.scrollTop),
+      onScroll: (e: UIEvent<Field>) => void (place.top = e.currentTarget.scrollTop),
       onSelect: () => !pending && document.activeElement === editor() && track(),
     },
   };
