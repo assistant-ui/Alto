@@ -105,9 +105,10 @@ export async function load(route: Route, at?: number): Promise<Shown> {
       return blueprintShown(route.id, route.focus, at);
     case "history": {
       // Each status by itself: of all, a list answers only the newest, and a spec's many edits would push these out.
+      // An edit was applied, so it was taken: a removal closes the ones not looked at yet as rejected.
       const closed = (status: string) => call<{ proposals: Summary[] }>(`/proposals?status=${status}&blueprint=${route.id}`);
       const [page, rejected, withdrawn] = await Promise.all([pageOf(route.id, at), closed("rejected"), closed("withdrawn")]);
-      return { name: "history", id: route.id, page, notTaken: [...rejected.proposals, ...withdrawn.proposals].sort((a, b) => b.updated - a.updated) };
+      return { name: "history", id: route.id, page, notTaken: [...rejected.proposals.filter((p) => !p.edit), ...withdrawn.proposals].sort((a, b) => b.updated - a.updated) };
     }
     case "version":
       return { name: "version", id: route.id, version: route.version, page: await pageOf(route.id, route.version) };
