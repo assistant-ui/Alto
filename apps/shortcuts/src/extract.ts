@@ -29,7 +29,7 @@ const autolink = new RegExp(String.raw`^([^\s\\<>|${invisibleMarks}]+)(?:\|[^<>]
 /**
  * Only ASCII brackets can pair up inside a link. Unicode counts ＜ and ＞ as math symbols.
  * ASCII commas and semicolons, bullets, middle dots, em and en dashes and ellipses can occur in paths.
- * Split at these marks only before an HTTP(S) scheme.
+ * Outside Markdown destinations, split at these marks only before an HTTP(S) scheme.
  * With /iu, even httpſ:// would match.
  */
 const linkMark = new RegExp(
@@ -38,7 +38,7 @@ const linkMark = new RegExp(
     `[${invisibleMarks}]`,
     /(?!\p{ASCII})[\p{Ps}\p{Pe}\p{Terminal_Punctuation}]/u.source,
     /['’](?![\p{L}\p{N}])/u.source,
-    String.raw`(?:[,;]|${unicodeBullet}|([—–…])\1?)(?=[Hh][Tt][Tt][Pp][Ss]?://)`,
+    String.raw`(?<separator>[,;]|${unicodeBullet}|(?<repeat>[—–…])\k<repeat>?)(?=[Hh][Tt][Tt][Pp][Ss]?://)`,
     String.raw`\\(?<escaped>${escapable})?`,
   ].join("|"),
   "gu",
@@ -54,6 +54,7 @@ function readLink(source: string, index: number, markdown?: "destination" | "lab
   const open: string[] = [];
   for (const mark of text.matchAll(linkMark)) {
     if (markdown && mark.groups!.escaped) continue;
+    if (markdown === "destination" && mark.groups!.separator) continue;
     const char = mark[0];
     if (char === "(") open.push(")");
     else if (char === "[") open.push("]");
