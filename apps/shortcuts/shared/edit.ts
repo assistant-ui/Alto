@@ -44,7 +44,16 @@ export function origins(was: Step[], now: Step[]): (number | undefined)[] {
     const at = steps.flatMap((other, i) => (same(other, step) ? i : []));
     return at.length === 1 ? at[0] : undefined;
   };
-  return now.map((step) => (only(now, step) === undefined ? undefined : only(was, step)));
+  // Two moves can swap identical rows even at an unchanged end. Require a change in what the list contains.
+  const count = (steps: Step[], step: Step) => steps.filter((other) => same(other, step)).length;
+  const changed = more !== 0 || was.some((step) => count(was, step) !== count(now, step));
+  // Keep the order only if every copy lies in the same unchanged prefix or suffix.
+  return now.map((step, i) => {
+    const matches = (other: Step) => same(other, step);
+    if (changed && i < top && !was.slice(top).some(matches) && !now.slice(top).some(matches)) return i;
+    if (changed && i >= now.length - end && !was.slice(0, -end).some(matches) && !now.slice(0, -end).some(matches)) return i - more;
+    return only(now, step) === undefined ? undefined : only(was, step);
+  });
 }
 
 /** Write a single edited step over other changes only when we can still identify its row. */
