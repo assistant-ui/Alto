@@ -121,7 +121,8 @@ function laidLines(was: string[], mine: string[], now: string[], wrote: (side: 0
 export const laidTables = (was: Table, mine: Table, now: Table): Table => laid(was, mine, now).table;
 /**
  * The table `mine`, changed from `was`, without what can't stand beside `now`, for an Undo, which leaves what somebody else
- * has changed since: a cell in which both changed the same words says what it did in `was`, and a row or column they wrote in stays.
+ * has changed since: a cell in which both changed the same words says what it did in `was`, a row or column they wrote in stays,
+ * and one they moved or took out is as they have it.
  */
 export const tableBeside = (was: Table, mine: Table, now: Table): Table => laid(was, mine, now).apart;
 function laid(was: Table, mine: Table, now: Table): { table: Table; apart: Table } {
@@ -147,10 +148,12 @@ function laid(was: Table, mine: Table, now: Table): { table: Table; apart: Table
       return cell.text;
     }),
   );
-  const own = { rows: rows.filter((r) => both[0].r.has(r) || before.r.has(r)), columns: columns.filter((c) => both[0].c.has(c) || before.c.has(c)) };
+  // In `mine`'s order, with what the other took out, said as in `was`: to move or take that out is their change, and no part of this one.
+  const own = { rows: laidLines(was.ids.rows, mine.ids.rows, was.ids.rows, (_, r) => rows.includes(r)), columns: laidLines(was.ids.columns, mine.ids.columns, was.ids.columns, (_, c) => columns.includes(c)) };
+  const gone = (r: string, c: string) => (before.r.has(r) && !both[1].r.has(r)) || (before.c.has(c) && !both[1].c.has(c));
   return {
     table: { rows: out, ids: { rows, columns } },
-    apart: { rows: own.rows.map((r) => own.columns.map((c) => (clash.has(`${r} ${c}`) ? undefined : both[0].at(r, c)) ?? before.at(r, c) ?? "")), ids: own },
+    apart: { rows: own.rows.map((r) => own.columns.map((c) => (clash.has(`${r} ${c}`) || gone(r, c) ? undefined : both[0].at(r, c)) ?? before.at(r, c) ?? "")), ids: own },
   };
 }
 

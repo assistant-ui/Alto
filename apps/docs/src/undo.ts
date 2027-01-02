@@ -2,7 +2,7 @@ import { BLOCKS, MARKS, withoutIds, type Block, type Doc, type Edit } from "../s
 import { sawLastMove, sawMove } from "alto-ui/as-seen";
 import { MoveHistory, type MoveStep } from "alto-ui/lay-blocks";
 import { placeStep } from "alto-ui/gap";
-import { laidTables, sameIds, tableOf, type Table } from "alto-ui/tables";
+import { laidTables, sameIds, tableBeside, tableOf, type Table } from "alto-ui/tables";
 
 export type Step = { list: Block[] } | { block: Block; before: string[] } | { table: Block; before: Block } | { was: Block; is: Block; line?: string } | { move: MoveStep; before: string[] } | { split: Block; rest: Block };
 
@@ -65,7 +65,7 @@ export function undoEdit(step: Step, { blocks, order }: Doc, text?: string, move
     const now = blocks[step.table.id];
     if (!now?.rows) return;
     const [is, was, there] = [step.table, step.before, now].map(({ rows, ids }) => tableOf(rows!, ids)) as [Table, Table, Table];
-    const { rows, ids } = laidTables(is, was, there);
+    const { rows, ids } = laidTables(is, tableBeside(is, was, there), there);
     if (!sameIds(ids, there.ids)) return { put: [{ ...now, rows, ids }], from: [now] };
   }
 }
