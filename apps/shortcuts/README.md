@@ -140,6 +140,8 @@ it joins the two.
 It keeps fractions (`1/2`, `1⁄2`, `⅝`) and mixed numbers (`4⅜`, `1 1/2`, `-4 3⁄4`) as written.
 A comma between two of them separates the items even without a space. For example, `1/2,3/4` gives
 `1/2` and `3/4`, and `1 1/2,2 1/2` gives `1 1/2` and `2 1/2`.
+The same goes for two numbers with decimal points. `1.25,2.50 €` gives `1.25` and `2.50 €`,
+while `1.234,56 €` and `$1,234.56` each stay whole.
 It keeps ranges such as `.5–.75`, `1 1/2–2 1/2` and `2e-6–3e-4` as one item each.
 Ranges like `10%–20%` and `1‰–2‰` also stay whole. A space in `10% 20%` separates two items.
 After an en dash, the second number can have its own sign, as in `-10–-5` and `−10–+5`.

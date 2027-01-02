@@ -483,9 +483,12 @@ function phonesAndAmounts(text: string) {
 
 // A fraction on each side makes the comma a separator in “1/2,3/4”. In “1/2,000” it can still group digits.
 const listFraction = String.raw`(?:\d+[/\u2044]\d+|\d*[${fractions}])`;
+// A decimal point on each side rules out “1.234,56” and “1,234.56”. Don't take part of a dotted version or address.
+const listDecimal = String.raw`(?:\d{1,3}(?:,\d{3})+|\d*)\.\d+`;
 const listComma = new RegExp(
   String.raw`(?<=(?<!\d[.:/]?)(?:${listDate}|${timeRange})),` +
     String.raw`|,(?=(?:${listDate}|${listTime})(?![.:/]?\d))` +
+    String.raw`|(?<=(?<!${wordChar}|\d[.:/\u2044])${listDecimal}),(?=${listDecimal}(?!${wordChar}|[.:/\u2044]\d))` +
     String.raw`|(?<=(?<!\d[.:/\u2044]?)${listFraction}),(?=${listFraction}(?![.:/\u2044]?\d)|${mixedDigits})`,
   "u",
 );
