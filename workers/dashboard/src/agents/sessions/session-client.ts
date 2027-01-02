@@ -5,7 +5,7 @@
 import type { BesideFile, ToolAccess } from "../../../../cloud/agents/sessions/protocol";
 import type { SessionPair, SessionStarter } from "../../../../cloud/agents/sessions/session-core";
 import { PartError } from "../../platform/browser/stale-chunks";
-import { brokeOff, readRefusal } from "../../platform/cloud/refusal";
+import { brokeOff, neverSent, readRefusal } from "../../platform/cloud/refusal";
 import { CLOUD, SIGN_IN_ENDED, parseLiveWorkerId } from "../../../../../packages/protocol/src/live-workers";
 import { limited, type Asked } from "../../platform/cloud/answer-limit";
 import { hostSessionCall } from "../../runtime/live-workers/saved-hosts";
@@ -181,7 +181,8 @@ async function ask<T>(where: Where, path: string, init: Init, signal: AbortSigna
   const online = navigator.onLine;
   // Out of reach, or the connection was lost: no answer either.
   const res = await sent.catch((e: unknown) => {
-    throw e instanceof PartError ? new SessionError("try-again", e.message) : noAnswer(where, init, online);
+    // It never went out (saved-hosts.ts ready): its own words, which never say it may be done.
+    throw e instanceof PartError || neverSent(e) ? new SessionError("try-again", (e as Error).message) : noAnswer(where, init, online);
   });
   heard();
   const text = await textOf(res, heard).catch(() => {

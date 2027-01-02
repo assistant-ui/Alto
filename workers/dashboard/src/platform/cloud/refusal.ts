@@ -23,6 +23,9 @@ export const noneHere = (status: number, error?: unknown): boolean =>
 /** Whether a change that failed with `e` may be in all the same: the connection was lost, or its server broke off under it. */
 export const lostAnswer = (e: unknown): boolean => e instanceof TypeError || (e instanceof ShellError && "lost" in e && e.lost === true);
 
+/** Whether a call that failed with `e` got no answer because it never went out: nothing can have gone through. */
+export const neverSent = (e: unknown): boolean => e instanceof ShellError && "lost" in e && !e.lost && "code" in e && e.code === "unreachable";
+
 export interface Refusal {
   code: string;
   message: string;
@@ -76,6 +79,7 @@ export const noAnswer = (again: Again = "repeatable", who = "the cloud"): string
 export async function answered(again: Again, sending: Promise<Response>, who?: string): Promise<Response> {
   const lost = () => new RefusalError("unavailable", noAnswer(again, who));
   const res = await sending.catch((e: unknown) => {
+    if (neverSent(e)) throw new RefusalError("unavailable", (e as Error).message);
     throw e instanceof RefusalError || e instanceof PartError || (e as { name?: unknown } | null)?.name === "AbortError" ? e : lost();
   });
   if (res.ok) return res;
