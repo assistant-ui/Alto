@@ -1,7 +1,7 @@
 import { Add01Icon, ArrowDown01Icon, ArrowUp01Icon, BotIcon, Delete02Icon, Download01Icon, FolderAddIcon, HashtagIcon, MoreHorizontalIcon, PencilEdit02Icon, Settings01Icon, Upload01Icon, UserAdd01Icon, UserGroupIcon } from "@hugeicons/core-free-icons";
 import { GooeyPlus, IconButton, Item, Line, Menu, Sidebar, SidebarAccount, SidebarItem, SidebarSection, Sub } from "alto-ui/kit";
 import { usePanels } from "alto-ui/kit/panels";
-import { useRef, useState, type DragEvent } from "react";
+import { memo, useRef, useState, type DragEvent, type RefObject } from "react";
 import type { Category, Channel, Member, Rank } from "../shared/community";
 import { RANK_WORDS } from "./members";
 
@@ -112,73 +112,20 @@ export function ChannelList({ categories, inCategory, open, unread, mentions, is
   };
   /** Over a list but none of its rows: a drop goes to its end. */
   const overEnd = (list: Channel[]) => (e: DragEvent) => dragging && (e.preventDefault(), setOver(`below ${list.at(-1)?.id}`));
+  const acts = useRef<RowActs>(null!);
+  acts.current = {
+    onOpen: (c) => (onOpen(c.id), closeSheet()),
+    onEdit,
+    onAgent,
+    onDelete,
+    onMove: (c, by) => onMove(c, c.category, inCategory(c.category).findIndex((x) => x.id === c.id) + by),
+    onMoveTo: (c, category) => onMove(c, category, inCategory(category).length),
+    onDrag: (c) => (setDragging(c), setOver(undefined)),
+    onDragOver: (c, e) => dragging && (e.preventDefault(), e.stopPropagation(), setOver(`${half(e)} ${c.id}`)),
+    onDrop: (c, e) => drop(c.category, inCategory(c.category).findIndex((x) => x.id === c.id) + (half(e) === "above" ? 0 : 1))(e),
+  };
   const row = (c: Channel, i: number, list: Channel[]) => (
-    <div
-      key={c.id}
-      className="channel-row"
-      data-unread={unread(c) || undefined}
-      data-over={["above", "below"].find((side) => over === `${side} ${c.id}`)}
-      draggable={isAdmin}
-      onDragStart={(e) => (setDragging(c), e.dataTransfer.setData("text/plain", c.id), (e.dataTransfer.effectAllowed = "move"))}
-      onDragEnd={() => (setDragging(undefined), setOver(undefined))}
-      onDragOver={(e) => dragging && (e.preventDefault(), e.stopPropagation(), setOver(`${half(e)} ${c.id}`))}
-      onDrop={(e) => drop(c.category, half(e) === "above" ? i : i + 1)(e)}
-    >
-      <SidebarItem
-        selected={c.id === open}
-        note={mentions(c) ? <span className="mention-count" role="img" aria-label={mentions(c) === 1 ? "1 mention" : `${mentions(c)} mentions`}>{mentions(c)}</span> : undefined}
-        onClick={() => (onOpen(c.id), closeSheet())}
-        end={
-          isAdmin && (
-            <Menu label={`#${c.name}`} align="end" trigger={<IconButton icon={MoreHorizontalIcon} label="More" size={16} />}>
-              <Item icon={PencilEdit02Icon} onSelect={() => onEdit(c)}>
-                Edit channel
-              </Item>
-              {onAgent && (
-                <Item icon={BotIcon} onSelect={() => onAgent(c.id)}>
-                  Add an agent
-                </Item>
-              )}
-              <Item icon={ArrowUp01Icon} disabled={i === 0} onSelect={() => onMove(c, c.category, i - 1)}>
-                Move up
-              </Item>
-              <Item icon={ArrowDown01Icon} disabled={i === list.length - 1} onSelect={() => onMove(c, c.category, i + 1)}>
-                Move down
-              </Item>
-              {categories.length > 0 && (
-                <Sub icon={FolderAddIcon} label="Move to">
-                  {c.category !== null && <Item onSelect={() => onMove(c, null, inCategory(null).length)}>No category</Item>}
-                  {categories
-                    .filter((x) => x.id !== c.category)
-                    .map((x) => (
-                      <Item key={x.id} onSelect={() => onMove(c, x.id, inCategory(x.id).length)}>
-                        {x.name}
-                      </Item>
-                    ))}
-                </Sub>
-              )}
-              {c.id !== welcome && (
-                <>
-                  <Line />
-                  <Item icon={Delete02Icon} danger onSelect={() => onDelete(c)}>
-                    Delete channel
-                  </Item>
-                </>
-              )}
-            </Menu>
-          )
-        }
-      >
-        <span className="channel-name">
-          <span className="hash" aria-hidden>
-            #
-          </span>
-          {c.name}
-          {c.forum && <small>forum</small>}
-          {unread(c) && <span className="sr-only">, unread</span>}
-        </span>
-      </SidebarItem>
-    </div>
+    <ChannelRow key={c.id} acts={acts} c={c} open={c.id === open} unread={unread(c)} mentions={mentions(c)} isAdmin={isAdmin} over={(["above", "below"] as const).find((side) => over === `${side} ${c.id}`)} first={i === 0} last={i === list.length - 1} categories={categories} canAgent={!!onAgent} canDelete={c.id !== welcome} />
   );
   const top = inCategory(null);
   return (
@@ -243,3 +190,89 @@ export function ChannelList({ categories, inCategory, open, unread, mentions, is
     </Sidebar>
   );
 }
+
+/** What the channels' rows call, each with its channel. */
+type RowActs = {
+  onOpen: (c: Channel) => void;
+  onEdit: (c: Channel) => void;
+  onAgent?: (channel: string) => void;
+  onDelete: (c: Channel) => void;
+  /** So many places up or down in its list. */
+  onMove: (c: Channel, by: number) => void;
+  onMoveTo: (c: Channel, category: string | null) => void;
+  /** It is being dragged, or none is any more. */
+  onDrag: (c?: Channel) => void;
+  onDragOver: (c: Channel, e: DragEvent) => void;
+  onDrop: (c: Channel, e: DragEvent) => void;
+};
+
+/** A channel in the sidebar. With its menu it is slow to draw, so the others aren't drawn again with every message that comes to one: `acts` holds what to call by then. */
+const ChannelRow = memo(function ChannelRow({ acts, c, open, unread, mentions, isAdmin, over, first, last, categories, canAgent, canDelete }: { acts: RefObject<RowActs>; c: Channel; open: boolean; unread: boolean; mentions: number; isAdmin: boolean; /** Where a drop beside it goes, while something is dragged over it. */ over?: "above" | "below"; first: boolean; last: boolean; categories: Category[]; canAgent: boolean; canDelete: boolean }) {
+  return (
+    <div
+      className="channel-row"
+      data-unread={unread || undefined}
+      data-over={over}
+      draggable={isAdmin}
+      onDragStart={(e) => (acts.current.onDrag(c), e.dataTransfer.setData("text/plain", c.id), (e.dataTransfer.effectAllowed = "move"))}
+      onDragEnd={() => acts.current.onDrag()}
+      onDragOver={(e) => acts.current.onDragOver(c, e)}
+      onDrop={(e) => acts.current.onDrop(c, e)}
+    >
+      <SidebarItem
+        selected={open}
+        note={mentions ? <span className="mention-count" role="img" aria-label={mentions === 1 ? "1 mention" : `${mentions} mentions`}>{mentions}</span> : undefined}
+        onClick={() => acts.current.onOpen(c)}
+        end={
+          isAdmin && (
+            <Menu label={`#${c.name}`} align="end" trigger={<IconButton icon={MoreHorizontalIcon} label="More" size={16} />}>
+              <Item icon={PencilEdit02Icon} onSelect={() => acts.current.onEdit(c)}>
+                Edit channel
+              </Item>
+              {canAgent && (
+                <Item icon={BotIcon} onSelect={() => acts.current.onAgent?.(c.id)}>
+                  Add an agent
+                </Item>
+              )}
+              <Item icon={ArrowUp01Icon} disabled={first} onSelect={() => acts.current.onMove(c, -1)}>
+                Move up
+              </Item>
+              <Item icon={ArrowDown01Icon} disabled={last} onSelect={() => acts.current.onMove(c, 1)}>
+                Move down
+              </Item>
+              {categories.length > 0 && (
+                <Sub icon={FolderAddIcon} label="Move to">
+                  {c.category !== null && <Item onSelect={() => acts.current.onMoveTo(c, null)}>No category</Item>}
+                  {categories
+                    .filter((x) => x.id !== c.category)
+                    .map((x) => (
+                      <Item key={x.id} onSelect={() => acts.current.onMoveTo(c, x.id)}>
+                        {x.name}
+                      </Item>
+                    ))}
+                </Sub>
+              )}
+              {canDelete && (
+                <>
+                  <Line />
+                  <Item icon={Delete02Icon} danger onSelect={() => acts.current.onDelete(c)}>
+                    Delete channel
+                  </Item>
+                </>
+              )}
+            </Menu>
+          )
+        }
+      >
+        <span className="channel-name">
+          <span className="hash" aria-hidden>
+            #
+          </span>
+          {c.name}
+          {c.forum && <small>forum</small>}
+          {unread && <span className="sr-only">, unread</span>}
+        </span>
+      </SidebarItem>
+    </div>
+  );
+});

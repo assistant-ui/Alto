@@ -18,7 +18,7 @@ import { Panels } from "alto-ui/kit/panels";
 import { CommentSaves, type CommentEdit } from "alto-ui/lay";
 import { useCanWrite } from "alto-ui/live";
 import { useOnce } from "alto-ui/once";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useStatewire, type StatewireClient } from "statewire";
 import { cut } from "../../../packages/protocol/src/cut";
 import { typedName } from "../../shared/typed-name";
@@ -134,7 +134,7 @@ function CommunityPage({ worker, state, send, outbox, documents, me, canEdit, co
   const member = state.members.find((m) => m.id === me);
   const rank = me ? rankOf(member) : canEdit ? "member" : "guest";
   const isAdmin = rank === "owner" || rank === "admin";
-  const categories = inOrder(state.categories);
+  const categories = useMemo(() => inOrder(state.categories), [state.categories]);
   const inCategory = (id: string | null) => siblings(state.channels, id);
   const ordered = [null, ...categories.map((c) => c.id)].flatMap(inCategory);
   const channel = state.channels.find((c) => c.id === picked) ?? state.channels.find((c) => c.id === state.community.welcome) ?? ordered[0];
