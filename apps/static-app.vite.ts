@@ -44,7 +44,7 @@ const withoutPage = (apply?: "serve"): Plugin => ({
  * The apps whose pages talk to their files over a WebSocket alone (packages/sdk/src/statewire/socket-transport.ts); the others
  * also go over HTTP. They move over one by one; with the last, this list goes.
  */
-const SOCKETS_ONLY = ["baseline", "braindump", "images", "markdown", "sheets", "slides", "tracelake"];
+const SOCKETS_ONLY = ["artifacts", "baseline", "braindump", "draw", "ide", "images", "markdown", "preview", "registry", "sheets", "slides", "tracelake"];
 
 /** Our own apps say for each screen what it calls while viewing or locked: [] for nothing. */
 type OurScreen = ViteScreen & { calls: readonly string[] };
