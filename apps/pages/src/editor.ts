@@ -1008,7 +1008,7 @@ export class Editor {
   #index(id: string): number {
     return this.blocks.findIndex((b) => b.id === id);
   }
-  /** A block's element. */
+  /** A block's element. That of a table, media or another block that Drawn (main.tsx) draws over it is only its room, with nothing in it. */
   el(id: string): HTMLElement | undefined {
     const key = this.#keys.get(id);
     return (key && this.#editor.getElementByKey(key)) || undefined;
@@ -1316,7 +1316,7 @@ export class Editor {
       if (el.localName === "li" && el.dir !== "auto") el.dir = "auto";
       el.classList.toggle("is-chosen", chosen.has(b.id));
       el.classList.toggle("is-flagged", flagged.has(b.id));
-      if (flagged.has(b.id)) el.setAttribute("aria-description", "Changed by the assistant");
+      if (flagged.has(b.id) && (b.kind === "divider" || !SOLIDS.includes(b.kind))) el.setAttribute("aria-description", "Changed by the assistant");
       else el.removeAttribute("aria-description");
       const data = { id: b.id, kind: b.kind, color: b.color, ink: b.ink, indent: b.indent || undefined, checked: b.checked ? "" : undefined, empty: b.kind !== "divider" && !b.text ? "" : undefined, n: rows[i]?.n };
       for (const [name, value] of Object.entries(data)) {

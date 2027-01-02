@@ -1126,12 +1126,17 @@ function Drawn({ editor, root, blocks, at, canEdit, made, ran, onRun, onAnnotate
   const place = () => {
     if (!layer.current) return;
     const over: { el: HTMLElement; row: HTMLElement }[] = [];
+    const flagged = new Set(editor?.flagged?.runs.flat());
     for (const el of layer.current.children as HTMLCollectionOf<HTMLElement>) {
       const row = editor?.el(el.dataset.for!);
       el.hidden = !row;
       if (!row) continue;
       if (el.dataset.view && row.dataset.view !== el.dataset.view) row.dataset.view = el.dataset.view;
       over.push({ el, row });
+      // Said of what is drawn, as the block's own row has nothing in it. Words that are in their row have it there (editor.ts).
+      const kind = el.dataset.kind as Kind;
+      const said = { role: "group", "aria-label": KINDS.find((k) => k.kind === kind)!.label, "aria-description": "Changed by the assistant" };
+      for (const [name, value] of Object.entries(said)) SOLIDS.includes(kind) && flagged.has(el.dataset.for!) ? el.setAttribute(name, value) : el.removeAttribute(name);
     }
     // All are read, then all written: each read after a write has the browser lay the page out again. With no rows yet, none is read.
     const base = over.length ? layer.current.getBoundingClientRect() : undefined;
