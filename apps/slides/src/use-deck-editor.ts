@@ -2,10 +2,10 @@
 import { errorText } from "alto-ui/error-text";
 import { heardWaiting, lay, typedWaiting, type Waiting } from "alto-ui/lay";
 import { behind as sendBehind, onPageAway } from "alto-ui/on-page-away";
-import { atCaret, BOX, ownUndo } from "alto-ui/own-undo";
-import { kept, stretch } from "alto-ui/rebase";
+import { BOX, ownUndo } from "alto-ui/own-undo";
+import { kept } from "alto-ui/rebase";
 import { SentSaves } from "alto-ui/saves";
-import { textareaFocus } from "alto-ui/textarea-focus";
+import { keepView, textareaFocus } from "alto-ui/textarea-focus";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type FocusEvent } from "react";
 import { flushSync } from "react-dom";
 import { StatewireSendError } from "statewire";
@@ -92,8 +92,8 @@ export function useDeckEditor({
 
   const known = state && state.rev > base.current.rev ? lf(state.text) : base.current.text;
   const text = draft ?? known;
-  /** Where the text box was scrolled to, and how long its text was, as a change that isn't this person's typing is drawn in it. */
-  const scroll = useRef<{ top: number; height: number }>(undefined);
+  /** Where the text box was scrolled before a change that isn't this person's typing. */
+  const scroll = useRef<number>(undefined);
   /** Undo is the page's (alto-ui/own-undo): it takes back this person's words alone, and none that are stale. */
   const undo = useRef<ReturnType<typeof ownUndo<HTMLTextAreaElement>>>(undefined);
   const composing = useRef(false);
@@ -109,7 +109,7 @@ export function useDeckEditor({
     behind.current = undefined;
   } else if (shownBox.value !== text) {
     if (composing.current || behind.current) boxText = behind.current?.box ?? shown.current;
-    else scroll.current = { top: shownBox.scrollTop, height: shownBox.scrollHeight };
+    else scroll.current = shownBox.scrollTop;
   }
   const parts = useMemo(() => split(text), [text]);
   const slides = useMemo(() => parts.map((p) => p.text), [parts]);
@@ -283,7 +283,6 @@ export function useDeckEditor({
     undo.current?.heard();
     const seen = scroll.current;
     scroll.current = undefined;
-    if (editor.current && seen) editor.current.scrollTop = seen.top;
     const move = moveCaret.current;
     moveCaret.current = undefined;
     const t = editor.current;
@@ -291,7 +290,7 @@ export function useDeckEditor({
     if (was === boxText && !move) return;
     const range: [number, number] | undefined =
       move && start === end ? [move(start), move(end)] : kept(was, boxText, start, end);
-    const deleted = seen && start === end && document.activeElement === t && slideGone(was, boxText, start, move ? undefined : range);
+    const deleted = seen !== undefined && start === end && document.activeElement === t && slideGone(was, boxText, start, move ? undefined : range);
     // The selected text changed under it, or the slide went: typing goes nowhere until the person picks again.
     const lostRange = !range || deleted;
     if (lostRange) {
@@ -299,32 +298,7 @@ export function useDeckEditor({
       setProblem(deleted ? "Someone else deleted the slide you were in. Click where you want to write." : "Someone else changed the text you had selected. Select it again.");
     }
     const [from, to] = range ?? [Math.min(start, boxText.length), Math.min(start, boxText.length)];
-    if (t && seen) {
-      const longer = t.scrollHeight - seen.height;
-      const sameAfter = boxText.slice(to) === was.slice(end);
-      /** How far below the top of what the person saw a place after the change was. */
-      const y = (at: number) => {
-        let down = 0;
-        atCaret(t, at, (spot) => (down = spot.offsetTop - longer - seen.top));
-        return down;
-      };
-      // Lines that came or went above the ones they see, or above the one they write in, don't move those.
-      let above = longer !== 0 && y(stretch(was, boxText).toB) < 0;
-      if (!above && longer && sameAfter) {
-        const caretY = y(to);
-        above = caretY >= 0 && caretY < t.clientHeight;
-      }
-      if (above) t.scrollTop = seen.top + longer;
-      else if (!lostRange && !sameAfter && was.slice(0, end) !== boxText.slice(0, to)) {
-        // Changes below the caret can cancel the height of lines added above it. Measure its line in both texts.
-        atCaret(t, to, (spot, copy) => {
-          const now = spot.offsetTop;
-          copy.replaceChildren(was.slice(0, end), spot);
-          const caretY = spot.offsetTop - seen.top;
-          if (caretY >= 0 && caretY < t.clientHeight) t.scrollTop = now - caretY;
-        });
-      }
-    }
+    if (t && seen !== undefined) keepView(t, was, seen, end, lostRange ? undefined : to);
     // Not in the text box (the deck shows, or the focus is elsewhere): the remembered selection moves with its text,
     // for Edit to put back.
     if (!t || document.activeElement !== t) {

@@ -1,7 +1,36 @@
 import type { FocusEvent, UIEvent } from "react";
+import { kept } from "../text/rebase";
 import { atCaret } from "./own-undo";
 
 type Field = HTMLTextAreaElement | HTMLInputElement;
+
+/** Keep the caret's line in place across a text change, or the first visible line when reading elsewhere. */
+export function keepView(t: HTMLTextAreaElement, was: string, top: number, end: number, to: number | undefined) {
+  atCaret(t, to ?? 0, (spot, copy) => {
+    const y = (text: string, at: number) => {
+      copy.replaceChildren(text.slice(0, at), spot);
+      return spot.offsetTop;
+    };
+    if (to !== undefined) {
+      const now = spot.offsetTop;
+      const before = y(was, end);
+      if (before + spot.offsetHeight > top && before < top + t.clientHeight) {
+        t.scrollTop = top + now - before;
+        return;
+      }
+    }
+    // Search by offset so a wrapped line can be the first one in view.
+    let low = 0;
+    let high = was.length;
+    while (low < high) {
+      const mid = Math.floor((low + high) / 2);
+      if (y(was, mid) + spot.offsetHeight <= top) low = mid + 1;
+      else high = mid;
+    }
+    const at = kept(was, t.value, low, low)![0];
+    t.scrollTop = top + y(t.value, at) - y(was, low);
+  });
+}
 
 /** Keep a text field's selection and view across Tab. Call track after typing or setting the selection in code.
  * revealOnTab also brings a caret outside the view back into sight when the browser kept the selection. */
