@@ -69,28 +69,28 @@ export const addressed = () => (tree: Node) => {
   for (const id of used) if ((sum += long.get(id) ?? 0) > ADDRESSES_MAX) throw new Error(TOO_MUCH);
 };
 
-/** What a definition nobody points to has to look like to be taken for an address: a path, a file or host name, a scheme, or a "#part". */
-const ADDRESS = /\/|\.[\p{L}\p{N}]|^[a-z][\w+.-]*:|^#(?!\d+$)/iu;
-
 /**
- * A remark step: "[FYI]: done" is a link's definition to Markdown, and one nobody points to draws nothing, so a message of
- * it showed empty. Where what it defines is no address (and has no title, as a hidden comment does), it shows as written.
+ * A remark step for a message: "[PR]: https://…" defines a link to Markdown, and one nobody points to draws nothing, so a
+ * message of it would show empty. It shows as written, but for a hidden comment ("[//]: # (…)"). In a file it stays hidden.
  */
-export const defined = () => (tree: Node, file: { value: unknown }) => {
-  const used = new Set<string>();
-  const found: Node[] = [];
-  const left = [tree];
-  for (let n = left.pop(); n; n = left.pop()) {
-    if (n.type === "definition") found.push(n);
-    else if (n.type === "linkReference" || n.type === "imageReference") used.add(n.identifier!);
-    for (const c of n.children ?? []) left.push(c as Node);
-  }
-  for (const n of found) {
-    if (used.has(n.identifier!) || n.title != null || ADDRESS.test(n.url!)) continue;
-    n.type = "paragraph";
-    n.children = [{ type: "text", value: String(file.value).slice(n.position!.start.offset, n.position!.end.offset) }];
-  }
-};
+export function defined(this: { parse: (text: string) => unknown }) {
+  return (tree: Node, file: { value: unknown }) => {
+    const used = new Set<string>();
+    const found: Node[] = [];
+    const left = [tree];
+    for (let n = left.pop(); n; n = left.pop()) {
+      if (n.type === "definition") found.push(n);
+      else if (n.type === "linkReference" || n.type === "imageReference") used.add(n.identifier!);
+      for (const c of n.children ?? []) left.push(c as Node);
+    }
+    for (const n of found) {
+      if (used.has(n.identifier!) || n.url === "#" || !n.url) continue;
+      const blocks = this.parse(`\\${String(file.value).slice(n.position!.start.offset, n.position!.end.offset)}`) as Node;
+      n.type = "paragraph";
+      n.children = (blocks.children as Node[]).flatMap((block) => block.children ?? []);
+    }
+  };
+}
 
 /** How much of what is slow to lay out: each is held against the others of its kind, and time goes by the square. Code is a part of its own, with its button and its colors. */
 const SLOW: Record<string, number> = { li: 1, q: 4, pre: 5 };

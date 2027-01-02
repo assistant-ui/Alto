@@ -200,7 +200,7 @@ export const plain = (text: string) => {
   // A single line of ordinary words and punctuation can skip the reader. A leading number can start a list.
   if ((/[^\p{L}\p{M}\p{N} ,.!?:;]/u.test(text) || /^ *[0-9]/.test(text)) && !tooMuch(text)) {
     try {
-      text = words(readMarkdown(text));
+      text = words(readMarkdown({ text, message: true }));
     } catch {
       // Keep the original message.
     }

@@ -9,6 +9,7 @@ import { Boundary } from "../controls/boundary";
 import { cn } from "../controls/cn";
 import { bareAddresses } from "./bare-address";
 import { addressed, bounded, defined, isQuick, tooMuch, unkerned } from "./markdown-limits";
+import type { Ask } from "./markdown-reader";
 import { ownPicture } from "./own-picture";
 import { useWithin } from "./use-within";
 
@@ -43,7 +44,7 @@ export function Image({ node: _, ...props }: ComponentProps<"img"> & { node?: un
 }
 
 /** `asWritten`: what shows instead of `text` where that would show as written, for an app whose steps leave something out. */
-type Props = { text: string; asWritten?: string; pre?: (props: ComponentProps<"pre">) => ReactElement; rehype?: Options["rehypePlugins"] };
+type Props = { text: string; message?: boolean; asWritten?: string; pre?: (props: ComponentProps<"pre">) => ReactElement; rehype?: Options["rehypePlugins"] };
 
 /** The text as it was written; `soon`, for as long as it is being read: one that is read at once isn't seen as its source before. */
 const Plain = ({ text, soon }: { text: string; soon?: boolean }) => (
@@ -58,10 +59,10 @@ type Tree = Parameters<NonNullable<ReturnType<typeof bounded>>>[0];
 /** A text to draw, with the tree a worker made of it, if one did. */
 type Read = { text: string; tree?: Tree };
 
-const Drawn = ({ read: { text, tree }, pre, rehype }: Omit<Props, "text"> & { read: Read }) => (
+const Drawn = ({ read: { text, tree }, message, pre, rehype }: Omit<Props, "text"> & { read: Read }) => (
   <div className={cn("prose", unkerned(text))}>
     <ReactMarkdown
-      remarkPlugins={tree ? [] : [[remarkGfm, { singleTilde: false }], remarkCjkFriendly, bareAddresses, addressed, defined]}
+      remarkPlugins={tree ? [] : [[remarkGfm, { singleTilde: false }], remarkCjkFriendly, ...(message ? [defined] : []), bareAddresses, addressed]}
       // An app's steps change the tree they get, and React may draw more than once.
       rehypePlugins={[tree ? () => () => (rehype?.length ? structuredClone(tree) : tree) as never : bounded, ...(rehype ?? [])]}
       components={{ a: Link, img: Image, ...(pre && { pre }) }}
@@ -75,17 +76,17 @@ const reader = () => new Worker(new URL("./markdown-worker.ts", import.meta.url)
 export { reader as markdownWorker };
 
 /** A short text is read here, a long one by a worker, whose tree the page draws as react-markdown draws its own. */
-function Reading({ text, asWritten = text, pre, rehype }: Props) {
+function Reading({ text, message, asWritten = text, pre, rehype }: Props) {
   const { made, working } = useWithin<Read>(
     reader,
-    useMemo(() => (isQuick(text) ? { now: { text } } : { ask: text, made: (tree: Tree) => ({ text, tree }) }), [text]),
+    useMemo(() => (isQuick(text) ? { now: { text } } : { ask: { text, message } satisfies Ask, made: (tree: Tree) => ({ text, tree }) }), [text, message]),
   );
-  const drawn = useMemo(() => made && <Drawn read={made} pre={pre} rehype={rehype} />, [made, pre, rehype]);
+  const drawn = useMemo(() => made && <Drawn read={made} message={message} pre={pre} rehype={rehype} />, [made, message, pre, rehype]);
   return drawn ?? <Plain text={asWritten} soon={working} />;
 }
 
 /**
- * `pre` draws its fenced code, such as in color. `rehype`: steps over its HTML before it is drawn (Community marks mentions).
+ * `message`: the text is one, not a file (defined). `pre` draws its fenced code, such as in color. `rehype`: steps over its HTML before it is drawn (Community marks mentions).
  * A long text is read beside the page (a worker), and stays as it was drawn until then: give it a `key` where another
  * document can take its place. One that is too much to draw (tooMuch), takes too long to read, or can't be
  * drawn shows as it was written, and the page round it goes on.

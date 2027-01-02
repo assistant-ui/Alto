@@ -28,7 +28,7 @@ export function when(at: number): string {
 
 /** Until this quote has been saved, read it with the same limits as the message itself. */
 function OldQuote({ source, text, files }: { source: string; text: string; files?: number }) {
-  const job = useMemo(() => isQuick(source) || tooMuch(source) ? { now: quoteText(source) } : { ask: source, made: quoteFromTree }, [source]);
+  const job = useMemo(() => isQuick(source) || tooMuch(source) ? { now: quoteText(source) } : { ask: { text: source, message: true }, made: quoteFromTree }, [source]);
   const { made } = useWithin<string>(markdownWorker, job);
   return quoted({ text: made ?? text, files });
 }
@@ -84,7 +84,7 @@ export function MessageRow({ m, run, apart, name, image, me, canWrite, canReply,
   // When the stream slides, fresh arrays with the same names should reuse the Markdown step.
   const mentionNames = JSON.stringify(m.mentions?.map((x) => x.as));
   const marks = useMemo(() => m.mentions && [markMentions(m.mentions)], [mentionNames]);
-  const body = m.deleted ? <p className="message-gone">Message deleted</p> : <Markdown text={m.text} rehype={marks} />;
+  const body = m.deleted ? <p className="message-gone">Message deleted</p> : <Markdown message text={m.text} rehype={marks} />;
   const mentionsMe = !mine && m.mentions?.some((x) => x.id === me || x.id === EVERYONE);
   return (
     <li data-n={m.n} data-id={m.id} data-apart={apart || undefined} className={`message${run ? " is-run" : ""}${mentionsMe ? " is-mention" : ""}${flash ? " is-flash" : ""}`} tabIndex={-1}>
@@ -175,7 +175,7 @@ export function PendingRow({ p, name, image, files, onRetry }: { p: Pending; nam
           <b>{name}</b>
         </div>
         <div className="message-text">
-          <Markdown text={p.text} />
+          <Markdown message text={p.text} />
         </div>
         {files}
         {p.status === "failed" && (
