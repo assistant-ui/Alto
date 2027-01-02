@@ -302,6 +302,9 @@ export type Observations = Record<string, Seen>;
 const box = ["x", "y", "w", "h", "rot"] as const;
 const geometry = [...box, "points", "from", "to"];
 
+/** Fields the page fits to the words after a change. */
+const fittedFields = (kind: unknown): string[] => kind === "note" || kind === "text" ? ["h"] : [];
+
 /** Whether this field, and the others of its place and size that the page changed with it, still have the values it saw. */
 export function unchanged(now: Seen, seen: Seen, key: string): boolean {
   const changed = (field: string) => conflicts(now[field], seen[field]);
@@ -315,17 +318,18 @@ export function seenFields(now: Seen, patch: Seen): Seen {
   keys.delete("text");
   if (geometry.some((key) => keys.has(key))) {
     if (now.kind === "line") keys.add("from").add("to");
-    if ((now.kind === "note" || now.kind === "text") && keys.has("w")) keys.delete("h");
+    if (keys.has("w")) for (const key of fittedFields(now.kind)) keys.delete(key);
   }
   return Object.fromEntries([...keys].map((key) => [key, valueOf(now[key])]));
 }
 
-/** All the fields a remove takes away, in the same order on the page and in the file. */
-export const itemMark = (item: Item) => markOf([item.kind, ...fieldsOf(item.kind).map((key) => (item as Seen)[key])]);
+/** A remove checks every field except those the page fits itself. */
+export const itemMark = (item: Item, but = fittedFields(item.kind)) => markOf([item.kind, ...fieldsOf(item.kind).filter((key) => !but.includes(key)).map((key) => (item as Seen)[key])]);
 
 function stays(item: Item, saw?: Record<string, string>, marks?: Record<string, string>) {
   return ("text" in item && typeof saw?.[item.id] === "string" && item.text !== saw[item.id]) ||
-    (typeof marks?.[item.id] === "string" && conflicts(itemMark(item), marks[item.id]));
+    // A page opened on January 1, 2027 marks the fitted height too. Its second look can go on January 3, when none of its removes can still come.
+    (typeof marks?.[item.id] === "string" && conflicts(itemMark(item), marks[item.id]) && conflicts(itemMark(item, []), marks[item.id]));
 }
 
 /** What the board can still take of a checked settings patch. */
@@ -345,8 +349,8 @@ export function changeSettings(settings: Settings, patch: Partial<Settings>, see
  * ones were changed from: what somebody else wrote since stays (alto-ui/lay), and where there is no room for both nothing
  * of that item changes. `again`: these changes may be on the board already (a board in one browser, alto-ui/shared-kept).
  * `seen`: what the page changed each field from. `detaching`: let go only of items the preceding remove took away.
- * Answers the items changed, in `kept` those with fields left alone, and in `below` those whose writer's first words
- * went below somebody else's (lay). A bad patch answers what is wrong, and none is made.
+ * Answers the items changed and in `kept` those with fields left alone, except what the page refits after saving words.
+ * `below` names those whose writer's first words went below somebody else's (lay). A bad patch answers what is wrong, and none is made.
  */
 export function changeItems(state: State, patches: Patch[], was: Record<string, string> = {}, again = false, seen?: Observations, detaching = false): { items: Item[]; below: string[]; kept: string[] } | string {
   const below: string[] = [];
@@ -379,12 +383,16 @@ export function changeItems(state: State, patches: Patch[], was: Record<string, 
     if (saw) {
       const changed = (key: string) => conflicts(to[key], saw[key], keys.has(key) ? from[key] ?? null : undefined);
       const moved = geometry.some(changed);
-      const count = keys.size;
+      const refit = keys.has("text") ? fittedFields(item.kind) : [];
+      let skipped = false;
       for (const key of keys) {
         if (key === "id" || key === "text") continue;
-        if (geometry.includes(key) ? moved : changed(key)) keys.delete(key);
+        if (geometry.includes(key) ? moved : changed(key)) {
+          keys.delete(key);
+          if (!refit.includes(key)) skipped = true;
+        }
       }
-      if (keys.size < count) kept.push(item.id);
+      if (skipped) kept.push(item.id);
     }
     if (detaching && item.kind === "line") {
       // Of what is gone it lets go wherever it is by now, and of what stayed it doesn't.
