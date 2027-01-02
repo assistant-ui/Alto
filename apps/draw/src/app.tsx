@@ -322,7 +322,9 @@ function Board({ board, kept }: { board: LiveWorker; kept?: Picked["kept"] }) {
       else if (pinching.current) return;
     }
     const held = drawing.current;
-    if (held) {
+    // A hand is often put down before the pen: the pen takes over, and what the touch drew is let go.
+    const takeOver = !!held?.touch && e.pointerType === "pen" && e.button === 0;
+    if (held && !takeOver) {
       // Two fingers to zoom, which the board doesn't do: nothing is drawn. A palm beside a pen leaves it drawing.
       if (held.touch && e.pointerType === "touch" && e.timeStamp - held.at < PINCH_MS) {
         pinching.current = true;
@@ -333,8 +335,11 @@ function Board({ board, kept }: { board: LiveWorker; kept?: Picked["kept"] }) {
     }
     if (!state || !writer || e.button !== 0) return;
     canvas.current!.setPointerCapture(e.pointerId);
-    drawing.current = { pointer: e.pointerId, touch: e.pointerType === "touch", at: e.timeStamp, stroke: { id: crypto.randomUUID().slice(0, 18), color, size, points: point(e) } };
+    const stroke = { id: crypto.randomUUID().slice(0, 18), color, size, points: point(e) };
+    drawing.current = { pointer: e.pointerId, touch: e.pointerType === "touch", at: e.timeStamp, stroke };
     paint();
+    // What the touch drew may show on the board as a stroke in progress: the pen's takes its place.
+    if (takeOver) void notKept<typeof commands>(invoke).draw({ ...stroke, points: [...stroke.points] }).catch(() => {});
   };
   const append = (s: Stroke, e: React.PointerEvent) => {
     const [x, y] = point(e);
