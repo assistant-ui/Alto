@@ -58,8 +58,9 @@ export function NumberField({ label: own, value, unit, min = 0, max = 10_000, op
       if (input.current?.closest("[popover]")) return;
       input.current?.blur();
     } else if (e.key === "ArrowUp" || e.key === "ArrowDown") {
-      // With no value, or several, there is nothing to step from.
-      if (text && !readOnly) onChange(Math.min(max, Math.max(min, (Number(text) || 0) + (e.key === "ArrowUp" ? 1 : -1) * (e.shiftKey ? 10 : 1))));
+      // Read as Enter reads it. With no value, several, or text that isn't a number, there is nothing to step from.
+      const from = fieldNumber(text);
+      if (Number.isFinite(from) && !readOnly) onChange(Math.min(max, Math.max(min, from + (e.key === "ArrowUp" ? 1 : -1) * (e.shiftKey ? 10 : 1))));
       put(undefined);
     } else return;
     e.preventDefault();
