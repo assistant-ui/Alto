@@ -43,7 +43,12 @@ function bareText({ type, children, position: at }: Node): string {
 /** How much of `after`, which starts with a ], can belong to `address`: up to a space, a < or a ] that closes none of its brackets. */
 function closing(address: string, after: string): string {
   const run = /^[^\s<]*/.exec(after)![0];
-  let open = address.split("[").length - address.split("]").length;
+  // A ] before any [ closes nothing, and takes nothing from a later one.
+  let open = 0;
+  for (const mark of address) {
+    if (mark === "[") open++;
+    else if (mark === "]" && open) open--;
+  }
   for (let i = 0; i < run.length; i++) {
     if (run[i] === "[") open++;
     else if (run[i] === "]" && --open < 0) return run.slice(0, i);
