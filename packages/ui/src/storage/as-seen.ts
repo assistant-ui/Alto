@@ -127,6 +127,8 @@ export function unreadParts(there: Readonly<Record<string, string>>, to: Readonl
 /** The most characters of words one refusal shows, and the most things it shows with theirs. */
 export const SHOWN = 8000;
 const FEW = 5;
+/** Names for an agent to read, and how many more there are: a call can be about thousands of things. */
+export const nameFew = (names: readonly string[], most = 50): string => names.slice(0, most).join(", ") + (names.length > most ? ` and ${names.length - most} more` : "");
 /**
  * Why an agent's call was refused: none of it is done. With what is there now, so it can go on without another read. Its
  * new rev goes only with all of its words: with that alone, or with half of them, the same call sent again would write over
@@ -143,8 +145,7 @@ export function notDone(...all: readonly Unread[]): string {
     room -= text.length;
     return now === undefined ? `${why} Read it again first. It says now:\n\n${text}` : `${why} It says now:\n\n${text}\n\nThat is ${by} ${now}.`;
   });
-  const rest = all.slice(FEW, FEW + 50).map((one) => one.what);
-  const uncounted = all.length - said.length - rest.length;
-  if (rest.length) said.push(`The same goes for ${rest.join(", ")}${uncounted ? ` and ${uncounted} more` : ""}: read them again first.`);
+  const rest = all.slice(FEW).map((one) => one.what);
+  if (rest.length) said.push(`The same goes for ${nameFew(rest)}: read them again first.`);
   return `Nothing was done. ${said.join("\n\n")}`;
 }

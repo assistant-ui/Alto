@@ -1,5 +1,5 @@
 // A rev says what the agent has seen, never more: an answer gives none for a layer the agent had not read as it was.
-import { markOf } from "alto-ui/as-seen";
+import { markOf, nameFew } from "alto-ui/as-seen";
 import { StatewireReject } from "statewire/host";
 import type { NodeProps, Op, SceneNode } from "../../shared/model/types";
 
@@ -64,6 +64,24 @@ function merge(node: SceneNode, current: SceneNode, props: NodeProps, rev: unkno
 const rewrites = (node: SceneNode, props: NodeProps): boolean =>
   ("content" in node && !!node.content && typeof props.content === "string" && props.content !== node.content) || ("points" in node && node.points.length > 0 && !!props.points && markOf(props.points) !== markOf(node.points));
 
+/** What is wrong with a batch, by kind: the layers' ids. `placed`: by the parent whose rev is missing or old. */
+type Wrong = { old: Set<string>; gone: Set<string>; left: Set<string>; lost: Set<string>; placed: Map<string, Set<string>> };
+/** The most parents a refusal says it of. */
+const PARENTS = 5;
+/** Why a batch was refused, as short for 2,000 layers as for two, and with all that has to be read for it to go through. */
+function refusal({ old, gone, left, lost, placed }: Wrong): string {
+  const again = [...new Set([...old, ...left, ...placed.keys()])].sort();
+  const said = [...placed].slice(0, PARENTS).map(([parent, ids]) => `x, y, rotation and index of ${nameFew([...ids], 10)} are measured in ${parent}: take them as they are now, and put the rev of ${parent} on each of these ops as parentRev.`);
+  if (placed.size > PARENTS) said.push(`The same goes for what is in ${nameFew([...placed.keys()].slice(PARENTS))}.`);
+  if (old.size) said.push(`The rev of ${nameFew([...old])} is missing or old: use the one it has now.`);
+  if (left.size) said.push(`Move or delete too what is in a layer you delete: ${nameFew([...left])}.`);
+  if (gone.size) said.push(`Somebody has deleted ${nameFew([...gone])}: leave it out, or create it as a new one, without rev.`);
+  if (lost.size) said.push(`There is no parent ${nameFew([...lost])}: choose one that is there, or create it.`);
+  // read answers by id, so from the first of them on it comes to all.
+  if (again.length) said.push(`Read ${again.length > 1 ? "these" : "it"} again first: read({"from":"${again[0]}"})${again.length > 1 ? `, and on to ${again.at(-1)}` : ""}. The same batch goes through with what it answers.`);
+  return `Nothing was done. ${said.join(" ")}`;
+}
+
 /**
  * Check every op against the file at batch start. The destination follows earlier ops, before any fits.
  * `known`: the layers the agent made, or named by their current rev. Only these get a new one in the answer: a rev says
@@ -75,8 +93,7 @@ export function agentChanges(nodes: Nodes, ops: Named[]) {
   // A stale rename may merge, but it cannot vouch for the parent’s coordinates.
   const checked = new Set<string>();
   const parents = new Set<string>();
-  const errors = new Set<string>();
-  const page = (id: string) => `read({"from":"${id}"})`;
+  const wrong: Wrong = { old: new Set(), gone: new Set(), left: new Set(), lost: new Set(), placed: new Map() };
   const changes = ops.map((op): Op => {
     const id = op.type === "create" ? op.node.id : op.id;
     const before = nodes[id];
@@ -88,11 +105,11 @@ export function agentChanges(nodes: Nodes, ops: Named[]) {
       const parent = parentId && nodes[parentId];
       if (parent && op.parentRev === revOf(parent)) parents.add(parent.id);
       else if (parent && !checked.has(parent.id)) {
-        errors.add(`x, y, rotation and index of ${id} are measured in ${parent.id}: take them from ${page(parent.id)}, and put the rev of ${parent.id} from there on the op for ${id} as parentRev.`);
+        wrong.placed.set(parent.id, (wrong.placed.get(parent.id) ?? new Set()).add(id));
       }
     }
 
-    if (!before && op.rev !== undefined && op.type !== "delete") errors.add(`Layer ${id} is gone: somebody has deleted it. Leave it out, or create it as a new one, without rev.`);
+    if (!before && op.rev !== undefined && op.type !== "delete") wrong.gone.add(id);
     if (op.type === "create" && !node) made.add(id);
     if (before && !made.has(id) && op.rev !== revOf(before)) {
       let merged: NodeProps | undefined;
@@ -100,7 +117,7 @@ export function agentChanges(nodes: Nodes, ops: Named[]) {
         merged = op.rev === undefined && !rewrites(node, op.props) ? op.props : merge(before, node, op.props, op.rev);
       }
       if (merged && op.type === "set") op = { ...op, props: merged };
-      else errors.add(`Use the rev of ${id} from ${page(id)}.`);
+      else wrong.old.add(id);
     } else checked.add(id);
 
     if (op.type === "delete") delete current[id];
@@ -110,10 +127,10 @@ export function agentChanges(nodes: Nodes, ops: Named[]) {
   });
   for (const node of Object.values(current)) {
     if (!node.parentId || current[node.parentId]) continue;
-    if (nodes[node.parentId]) errors.add(`Move or delete child ${node.id} too. See ${page(node.id)}.`);
-    else errors.add(`Parent ${node.parentId} is missing. Check ${page(node.parentId)} and choose an existing parent or create it.`);
+    if (nodes[node.parentId]) wrong.left.add(node.id);
+    else wrong.lost.add(node.parentId);
   }
-  if (errors.size) throw new StatewireReject(`Nothing was done. ${[...errors].join(" ")}`, { code: "stale" });
+  if (Object.values(wrong).some((of) => of.size)) throw new StatewireReject(refusal(wrong), { code: "stale" });
   return { changes, known: new Set([...checked, ...parents]) };
 }
 
