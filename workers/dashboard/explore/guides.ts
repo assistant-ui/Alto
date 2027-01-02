@@ -4,7 +4,7 @@ import { join, resolve } from "node:path";
 import { normalizePath, type Plugin, type ViteDevServer } from "vite";
 import { apiPagePath, publicMarkdown } from "../../../apps/examples/gallery/doc-names.ts";
 import { docPages, guides, iconName, readme, render, type DocAssets } from "../../../apps/examples/gallery/doc-pages.ts";
-import { chapterOf, markdownPath, sections, type Doc, type Category } from "./doc-list.ts";
+import { chapterOf, docPath, markdownPath, PAGES_FILE, sections, type Doc, type Category } from "./doc-list.ts";
 import { portableMarkdown } from "../../../apps/examples/gallery/portable.ts";
 import { archive, exampleProject, type Project } from "./projects.ts";
 import { projectUrl, timetable as TIMETABLE } from "../../../apps/examples/gallery/published.ts";
@@ -148,6 +148,18 @@ async function pages(watch: (path: string) => void): Promise<Content> {
   watch(sample);
   files.set(TIMETABLE, readFileSync(sample));
   files.set("/explore/llms.txt", llms(index));
+  // What the worker answers agents from (../worker/docs.ts).
+  files.set(
+    PAGES_FILE,
+    JSON.stringify(
+      Object.fromEntries(
+        index.map((doc) => {
+          const path = markdownPath(doc);
+          return [docPath(doc), { metadata: { title: doc.title, description: doc.summary }, markdown: { path, content: files.get(path) } }];
+        }),
+      ),
+    ),
+  );
   files.set("/explore/docs/board-contract.md", read(CONTRACT).replace(/^<!--[\s\S]*?-->\n/, ""));
   return { index, articles, assets: files };
 }
@@ -164,6 +176,7 @@ function llms(pages: Doc[]) {
     "",
     "- [Build an app](https://alto-os.com/explore/docs/build-an-app.md)",
     "- [Use a coding agent](https://alto-os.com/explore/docs/build-with-agents.md)",
+    "- [Search these docs over MCP](https://alto-os.com/mcp). It needs no sign-in. Or add ?outline to a page's address below to list its sections, and ?section=<id> to read one.",
     "- [Connect to a file](https://alto-os.com/explore/docs/connect-an-agent.md). For a file with MCP tools, append /mcp to the file address and sign in with OAuth.",
     "- [Open or update a file](https://alto-os.com/explore/docs/sdk-files.md)",
     "- [App SDK](https://alto-os.com/explore/docs/app-sdk.md)",
@@ -216,7 +229,7 @@ export function docs(files: boolean | "downloads" = true): Plugin {
         if (!library) return;
         const data = library.assets.get(path === "/llms.txt" ? "/explore/llms.txt" : path);
         if (!data) return next();
-        res.setHeader("Content-Type", path.endsWith(".pdf") ? "application/pdf" : path.endsWith(".png") ? "image/png" : path.endsWith(".zip") ? "application/zip" : path.endsWith(".md") ? "text/markdown; charset=utf-8" : "text/plain; charset=utf-8");
+        res.setHeader("Content-Type", path.endsWith(".pdf") ? "application/pdf" : path.endsWith(".png") ? "image/png" : path.endsWith(".zip") ? "application/zip" : path.endsWith(".json") ? "application/json" : path.endsWith(".md") ? "text/markdown; charset=utf-8" : "text/plain; charset=utf-8");
         res.end(data);
       });
     },
@@ -254,7 +267,7 @@ export function docs(files: boolean | "downloads" = true): Plugin {
     },
     async writeBundle(_, bundle) {
       if (files !== true || !pending || !bundle["explore/index.html"]) return;
-      const { index, articles } = await pending;
+      const { index, articles, assets } = await pending;
       const output = Object.values(bundle);
       const entry = output.find((file) => file.type === "chunk" && file.isEntry && file.name === "index");
       if (entry?.type !== "chunk") throw new Error("docs: missing Explore entry script");
@@ -262,7 +275,7 @@ export function docs(files: boolean | "downloads" = true): Plugin {
       // The entry already requests its own dependencies. Start the reader and its other imports alongside it.
       const modules = chunk?.type === "chunk" ? [chunk.fileName, ...chunk.imports.filter((name) => name !== entry.fileName && !entry.imports.includes(name))] : [];
       const { prerenderDocs } = await import("./prerender-docs.tsx");
-      prerenderDocs({ out, index, articles, modules });
+      await prerenderDocs({ out, site: SITE, index, articles, markdown: (path) => String(assets.get(path)), modules });
     },
   };
 }

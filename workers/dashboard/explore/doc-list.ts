@@ -41,6 +41,9 @@ export const docName = (doc: Doc) => `${doc.group} · ${doc.title}`;
 export const docPath = (doc: Doc) => `/docs/${doc.slug}` as const;
 export const markdownPath = (doc: Pick<Doc, "slug">) => `/explore/docs/${doc.slug}.md`;
 
+/** Every page's words as Farm.js Mini takes them, which the worker reads (../worker/docs.ts). */
+export const PAGES_FILE = "/explore/docs/pages.json";
+
 /** A modified click belongs to the browser. */
 export const plainPress = (e: MouseEvent) => e.button === 0 && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey;
 

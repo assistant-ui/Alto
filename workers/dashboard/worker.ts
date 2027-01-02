@@ -23,7 +23,7 @@ import { DBCR_FLOW_HEADER, FLOW_COOKIE } from "../cloud/identity/oauth/sign-in";
 import { csp } from "./csp";
 import { isStorePath, normalize } from "./store";
 import { EXPLORE } from "./members-only";
-import { movedDoc } from "./explore/pages";
+import { movedDoc, pageAt } from "./explore/pages";
 import { ALTO_VIDEO } from "./src/name";
 import { miniAt } from "./src/mini/apps";
 import { leaving } from "../cloud/platform/bodies";
@@ -56,6 +56,7 @@ import { dbatDeps } from "./worker/dbat/dbat-deps";
 import { SITE_VIDEO, siteVideo, WHATS_NEW_FILE, whatsNewFile, macDownload, agentbaseGone } from "./worker/downloads";
 import { guestErrorReports, guestTimings } from "./worker/guest-reports";
 import { keptFile, isHashed } from "./worker/built";
+import { docLinks, docsAnswer, isForDocs } from "./worker/docs";
 export { StoreFiles } from "./worker/store/store-files";
 
 export default {
@@ -116,6 +117,11 @@ async function answer(request: Request, env: Env, ctx: Ctx, name: (route: string
   if (pathname === GUEST_TIMINGS) return { route: name(GUEST_TIMINGS), res: await guestTimings(request, env) };
   const moved = movedTo(request, env);
   if (moved) return { route: name("redirect"), res: moved };
+  if (isForDocs(request)) {
+    const route = name("docs");
+    const res = await docsAnswer(request, env);
+    if (res) return { route, res };
+  }
   // DBAT: the broker sets its own headers (any shell frames it; every other page of it, none).
   if (isDbatPath(pathname)) {
     const route = name(pathname.startsWith("/.well-known/") ? "/.well-known/" : "/dbat/");
@@ -294,7 +300,7 @@ async function answer(request: Request, env: Env, ctx: Ctx, name: (route: string
   } else if (pathname === "/robots.txt") {
     route = name("/robots.txt");
     // Home itself and the icons, for the preview a site makes of a link to Alto (index.html og:image).
-    res = new Response("User-agent: *\nAllow: /$\nAllow: /icons/\nAllow: /explore\nAllow: /docs\nAllow: /mac\nAllow: /whats-new\nAllow: /llms.txt\nAllow: /privacy\nAllow: /terms\nDisallow: /\n", { headers: { "Content-Type": "text/plain; charset=utf-8" } });
+    res = new Response("User-agent: *\nAllow: /$\nAllow: /icons/\nAllow: /explore\nAllow: /docs\nAllow: /mac\nAllow: /whats-new\nAllow: /llms.txt\nAllow: /llms-full.txt\nAllow: /sitemap.xml\nAllow: /privacy\nAllow: /terms\nDisallow: /\n\nSitemap: https://alto-os.com/sitemap.xml\n", { headers: { "Content-Type": "text/plain; charset=utf-8" } });
   } else if (miniAt(pathname) && isPageLoad(request) && !isWrite(request)) {
     route = name("mini");
     res = await miniPage(request, env, ctx, miniAt(pathname)!);
@@ -336,6 +342,11 @@ async function answer(request: Request, env: Env, ctx: Ctx, name: (route: string
     if ((out.status === 200 || out.status === 304) && !h.has("Link")) {
       const linkHeader = (cachedShell ?? (await loadShellHtml(env, request.url)))?.linkHeader;
       if (linkHeader) h.set("Link", linkHeader);
+    }
+    if (pageAt(pathname) === "docs") {
+      // The same address has the page's Markdown for whoever asks for that (docsAnswer).
+      h.append("Vary", "Accept");
+      if (out.status === 200) h.append("Link", docLinks(pathname));
     }
   } else if (pathname === "/sw.js" || pathname.endsWith("/manifest.webmanifest")) {
     // The PWA's service worker and manifest: always checked for updates.

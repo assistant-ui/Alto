@@ -37,6 +37,9 @@ minimumReleaseAgeExclude:
   # accounts gave it, which workers/cloud/identity/auth/accounts-keys.ts needs. Can go after Jan 4.
   - "aui-auth@0.5.6"
   - "authical@0.0.6"
+  # @farm.js/mini 0.1.0-beta.1 (Jan 2), Farming Labs' own: writes the docs' pages and answers agents from them
+  # (workers/dashboard/worker/docs.ts). Can go after Jan 5.
+  - "@farm.js/mini@0.1.0-beta.1"
 # One ws for the whole workspace. Statewire takes it as a peer, so a second version makes a second copy of Statewire, and a
 # page's transport from one doesn't know a client from the other.
 overrides:

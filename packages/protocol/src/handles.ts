@@ -7,7 +7,7 @@ export const RESERVED = new Set([
   ...PAGE_NAMES,
   ...(
     "s u api app account share shared canvas assets fonts icons voice files file folders home store root system appos assistant-ui " +
-    "login logout signin signout sign-in sign-out auth help about new open me you everyone support security static public www mail null undefined favicon manifest sw boot cloud mint legal desktop dbat agentbase"
+    "login logout signin signout sign-in sign-out auth help about new open me you everyone support security static public www mail null undefined favicon manifest sw boot cloud mint legal desktop dbat agentbase mcp"
   ).split(" "),
 ]);
 
