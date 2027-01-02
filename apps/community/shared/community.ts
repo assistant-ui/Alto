@@ -177,20 +177,42 @@ export const happened = (what: string): string => (isSystemLine(what) ? HAPPENED
 /** How much of a message a reply quotes. */
 export const QUOTE_CHARS = 140;
 
-/** A link's address can have pairs of parentheses. Escaped ones and those in a quoted title don't count. */
+/** Only a bare address needs balanced parentheses. A title must follow whitespace. */
 function linkEnd(text: string, start: number) {
-  let depth = 1, quote = "";
-  for (let i = start; i < text.length; i++) {
-    const ch = text[i];
-    if (ch === "\\") i++;
-    else if (quote) {
-      if (ch === quote) quote = "";
-    } else if ((ch === '"' || ch === "'") && /\s/.test(text[i - 1])) quote = ch;
-    else if (ch === "(") depth++;
-    else if (ch === ")" && --depth === 0) return i;
-    else if (text.startsWith("](", i)) break; // Leave the next link to be read on its own.
+  let i = start;
+  while (/\s/.test(text[i])) i++;
+  if (text[i] === "<") {
+    i++;
+    while (i < text.length && text[i] !== ">") {
+      if (/[<\r\n]/.test(text[i])) return -1;
+      if (text[i] === "\\" && !/[\r\n]/.test(text[i + 1])) i++;
+      i++;
+    }
+    if (text[i++] !== ">") return -1;
+  } else {
+    let depth = 0;
+    for (; i < text.length && !/\s/.test(text[i]); i++) {
+      if (text[i] === "\\" && !/\s/.test(text[i + 1])) i++;
+      else if (text[i] === "(") depth++;
+      else if (text[i] === ")" && depth-- === 0) return i;
+      else if (text.startsWith("](", i)) return -1;
+    }
+    if (depth) return -1;
   }
-  return -1;
+  if (text[i] === ")") return i;
+  if (!/\s/.test(text[i])) return -1;
+  while (/\s/.test(text[i])) i++;
+  const quote = text[i];
+  if (quote === '"' || quote === "'") {
+    i++;
+    while (i < text.length && text[i] !== quote) {
+      if (text[i] === "\\") i++;
+      i++;
+    }
+    if (text[i++] !== quote) return -1;
+    while (/\s/.test(text[i])) i++;
+  }
+  return text[i] === ")" ? i : -1;
 }
 
 /** Read up to the next ] once, even for a run of opening brackets. */
@@ -248,9 +270,9 @@ function unmark(text: string, open: RegExp) {
 
 /** A message's words without their Markdown, on one line. A character that marks nothing there stays: user_id, C#, 2 * 3. */
 export const plain = (text: string) => {
-  // Set aside code and escaped punctuation before reading links and marks. A lone backtick still drops out.
+  // Set aside code and escaped punctuation before reading links and marks. Code ends with its paragraph; a lone backtick still drops out.
   const literals: string[] = [];
-  const source = text.replace(/`([^`]+)`|\\([!-/:-@[-`{-~])|`/g, (_, code, escaped) => {
+  const source = text.replace(/`((?:[^`\n]|\n(?![ \t]*\r?\n))+)`|\\([!-/:-@[-`{-~])|`/g, (_, code, escaped) => {
     const n = literals.push(code ?? escaped ?? "");
     return `\`${n}\``;
   });
