@@ -171,8 +171,8 @@ export async function fetchDidDocument(url: URL, fetcher: Fetch = fetch): Promis
   let res: Response;
   try {
     res = await fetcher(target.href, {
-      // No redirects at all. A Worker takes redirect: "error" only from its compatibility date of 2026-12-22 on, so take
-      // the 3xx as is ("manual") and refuse it below.
+      // No redirects at all. Alto's cloud Worker doesn't take redirect: "error" (that needs the flag fetch_redirect_error,
+      // or a compatibility date from 2026-12-22 on), so take the 3xx as is ("manual") and refuse it below.
       redirect: "manual",
       signal: AbortSignal.timeout(TIMEOUT_MS),
       headers: { accept: "application/did+json, application/json" },
