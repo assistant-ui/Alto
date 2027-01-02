@@ -18,6 +18,8 @@ import { getApp, listApps } from "../records/store";
 import type { AppSummary, InstalledApp } from "../records/model";
 import type { Opened } from "../install/opened";
 import { accountNow, loadAccount, useAccount } from "../../account/session";
+import { noAnswer } from "../../platform/cloud/refusal";
+import { CloudError } from "../../platform/cloud/request";
 import { deviceStore } from "../../platform/storage/device-store";
 import { openApp } from "../../files/opening/open-app";
 import { addedByPerson } from "../../runtime/permissions/first-open";
@@ -156,11 +158,13 @@ export async function loadUnpublished(): Promise<CatalogApp[]> {
 
 export async function loadCatalog(path = CATALOG_URL): Promise<CatalogApp[]> {
   const abs = new URL(path, location.href).href;
-  const res = await fetch(abs, { cache: "no-cache" });
+  const silent = () => Promise.reject(new CloudError("unreachable", noAnswer()));
+  const res = await fetch(abs, { cache: "no-cache" }).catch(silent);
   if (res.status === 401) throw new Error(`Sign in to ${cloudWord()} with your assistant-ui account to see ${STORE_NAME}.`);
   if (res.status === 403) throw new Error(((await res.json().catch(() => null)) as { message?: string } | null)?.message ?? "This account can't add apps.");
   if (!res.ok) throw new Error(`Couldn't load the apps (${res.status}).`);
-  return parseCatalog(await res.json(), abs);
+  // Cut short on its way, its words are no catalog, and no answer either.
+  return parseCatalog(await res.json().catch(silent), abs);
 }
 
 /** How long a feed is waited for. Without one the app comes from the address the catalog has for it (storeApp). */
