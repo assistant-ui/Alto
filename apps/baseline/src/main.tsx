@@ -26,6 +26,7 @@ import { showApp } from "../../shared/show-app";
 import { notKept, useKeepUnsent } from "../../shared/use-keep-unsent";
 import type { Commands, State } from "../backend/src/host";
 import { sameNote, type Saw } from "../shared/saw";
+import { beforeMove, moveCovered, moveId, sawLastMove } from "alto-ui/as-seen";
 import { place } from "../shared/order";
 import { takenBack, type Desk, type Wrote } from "./assistant";
 import { Bar } from "./bar";
@@ -49,8 +50,12 @@ function optimistic(draft: State, command: Statewire.Command<Commands>) {
   if (command.method === "move") {
     const [id, under, , mark] = command.params;
     const note = draft.notes.find((n) => n.id === id);
-    if (!note || (mark && (note.moved ?? null) !== mark.saw)) return;
-    if (mark) note.moved = mark.move;
+    if (!note || (under !== null && !draft.notes.some((n) => n.id === under))) return;
+    if (mark) {
+      if (moveCovered(note.moved, mark.move) || !sawLastMove(note, mark)) return;
+      note.earlier = beforeMove(note);
+      note.moved = mark.move;
+    }
     draft.notes = place(draft.notes, id, under);
   }
   if (command.method === "remove") draft.notes = draft.notes.filter((n) => n.id !== command.params[0] || !sameNote(n, command.params[1]));
@@ -251,7 +256,7 @@ function Notes({ worker }: { worker: LiveWorker }) {
       });
     });
 
-  const moves = useMoves(state?.notes ?? [], () => getState()?.notes ?? [], (id, under, saw) => void run(() => commands.move(id, under, null, { saw, move: crypto.randomUUID() })));
+  const moves = useMoves(state?.notes ?? [], () => getState()?.notes ?? [], (id, under, seen) => void run(() => commands.move(id, under, null, { ...seen, move: moveId() })));
 
   return (
     <>

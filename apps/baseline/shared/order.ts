@@ -1,5 +1,6 @@
-/** A page sends the last move it saw (null for none), and an id for this move. */
-export type Move = { saw: string | null; move: string };
+import type { SawMove } from "alto-ui/as-seen";
+
+export type Move = SawMove & { move: string };
 export const above = (notes: { id: number }[], id: number) => notes[notes.findIndex((n) => n.id === id) + 1]?.id ?? null;
 
 /**

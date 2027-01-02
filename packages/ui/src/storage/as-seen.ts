@@ -22,6 +22,27 @@
  */
 export const asSeen = (now: string | number, saw: unknown): boolean => typeof saw !== typeof now || now === saw;
 
+/** A retry, or an earlier move from the same page delivered out of order, is already covered. */
+let page: string | undefined;
+let sequence = 0;
+export const moveId = () => `${page ??= crypto.randomUUID()}_${++sequence}`;
+export function moveCovered(now: string | undefined, move: string): boolean {
+  if (!now) return false;
+  if (now === move) return true;
+  const [source, sent] = move.split("_");
+  const [other, kept] = now.split("_");
+  return source === other && Number(kept) > Number(sent);
+}
+
+/** Only an optimistic draft has earlier marks. The first is the file's, then this page's pending moves in order.
+ * Any one may be the last to have arrived and succeeded. Keep the latest in saw for older hosts. */
+export type Moved = { moved?: string; earlier?: (string | null)[] };
+export type SawMove = { saw: string | null; earlier?: (string | null)[] };
+export const sawMove = (item?: Moved): SawMove => ({ saw: item?.moved ?? null, ...(item?.earlier && { earlier: [...item.earlier] }) });
+export const beforeMove = (item: Moved) => [...(item.earlier ?? []), item.moved ?? null];
+export const sawLastMove = (item: Moved, { saw, earlier }: Partial<SawMove>) =>
+  saw === undefined || (item.moved ?? null) === saw || (Array.isArray(earlier) && earlier.includes(item.moved ?? null));
+
 /** Of things that are there each for itself (a board's strokes), the ones that may go for somebody who saw those with the ids `saw`. */
 export function thoseSeen<T extends { id: string | number }>(all: readonly T[], saw: unknown): T[] {
   if (!Array.isArray(saw)) return [...all];

@@ -2,6 +2,7 @@
 // and the file hears of it once, where it is let go. Escape puts it back.
 import { useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
 import { flushSync } from "react-dom";
+import { sawMove, type Moved, type SawMove } from "alto-ui/as-seen";
 import { above, place } from "../shared/order";
 
 /** How far the pointer goes before it is a drag, and how near the wall's edge it scrolls, how fast. */
@@ -11,7 +12,7 @@ const SPEED = 12;
 const calm = matchMedia("(prefers-reduced-motion: reduce)");
 
 /** `notes`: as the file has them (order.ts). `order`: each one's place on the wall while one is moved, for CSS: the page's elements stay where they are, so nothing is let go of. */
-export function useMoves(notes: { id: number }[], current: () => { id: number; moved?: string }[], onMove: (id: number, under: number | null, saw: string | null) => void) {
+export function useMoves(notes: { id: number }[], current: () => (Moved & { id: number })[], onMove: (id: number, under: number | null, seen: SawMove) => void) {
   const wall = useRef<HTMLUListElement>(null);
   const [held, setHeld] = useState<{ id: number; under: number | null }>();
   const shown = (held ? place(notes, held.id, held.under) : notes).map((note) => note.id).reverse();
@@ -41,7 +42,7 @@ export function useMoves(notes: { id: number }[], current: () => { id: number; m
     const at = card.getBoundingClientRect();
     const now = current();
     const from = above(now, id);
-    const saw = now.find((n) => n.id === id)?.moved ?? null;
+    const saw = sawMove(now.find((n) => n.id === id));
     let [x, y] = [x0, y0];
     let frame = 0;
     /** After this many on the wall, itself not counted. */
@@ -111,7 +112,7 @@ export function useMoves(notes: { id: number }[], current: () => { id: number; m
     const rest = shown.filter((one) => one !== id);
     const at = shown.indexOf(id);
     const index = at + step;
-    if (index >= 0 && index <= rest.length) glide(() => onMove(id, rest[index - 1] ?? null, now.find((n) => n.id === id)?.moved ?? null));
+    if (index >= 0 && index <= rest.length) glide(() => onMove(id, rest[index - 1] ?? null, sawMove(now.find((n) => n.id === id))));
   };
 
   return { wall, held: held?.id, order: (id: number) => (held ? shown.indexOf(id) : undefined), onPointerDown, onKeyDown };

@@ -20,7 +20,7 @@ import { lay } from "alto-ui/lay";
 import type { Once } from "alto-ui/once-host";
 import { useEffect, useState } from "react";
 import { tool, useMcpEvent, useMcpServer } from "statewire/mcp";
-import { mayGo, notDone } from "alto-ui/as-seen";
+import { mayGo, moveCovered, notDone, sawLastMove, type Moved } from "alto-ui/as-seen";
 import { revOf, sameNote, samePicture, type Saw } from "../../shared/saw";
 import { MAX_CHARS } from "../../shared/limits";
 import { above, place, type Move } from "../../shared/order";
@@ -31,7 +31,7 @@ import { wholeCommands } from "../../../shared/whole-commands";
  * `by`: the person who added it, and whether an agent of theirs did it for them; a note from before this was kept has none.
  * `picture`: when the picture on it was put there, so that a page knows a new one.
  */
-type Note = { id: number; text: string; at: number; by?: { user: string; agent: boolean }; picture?: number; moved?: string };
+type Note = Moved & { id: number; text: string; at: number; by?: { user: string; agent: boolean }; picture?: number };
 export type State = { notes: Note[]; here: OpenIn[] };
 export type Commands = {
   /** `once`: the page's id for this note, the same when it is sent again (alto-ui/once). `agent`: an agent adds it for the person: Alto's assistant, or one with the tools below. */
@@ -43,7 +43,7 @@ export type Commands = {
   picture(id: number, data: string | null, saw?: Partial<Saw>): { id: number; picture?: number | null };
   /** The picture on a note. */
   look(id: number): { data: string };
-  /** Moves a note right after another on the wall, or with null to its top. `saw`: the note's last move. Leave the old page's third argument empty for older files. */
+  /** Moves a note right after another on the wall, or with null to its top. The mark covers the last confirmed move and this page’s pending moves. Leave the old page's third argument empty for older files. */
   move(id: number, under: number | null, _legacy?: unknown, mark?: Move): { id: number };
   /** `saw`, here and in picture: the note as it was on the page; what somebody else changed since stays. */
   remove(id: number, saw?: Partial<Saw>): { removed: number };
@@ -211,13 +211,13 @@ const BaselineHost = resource((file: BaselineFile) => {
     },
     move(id: number, under: number | null, _legacy?: unknown, mark?: Move) {
       if (!canWrite(this)) throw new StatewireReject("Only the file's owner and editors move notes.", { code: "forbidden" });
-      const has = (one: number) => state.notes.some((n) => n.id === one);
-      if (!has(id) || (under !== null && !has(under))) throw new StatewireReject("This note was removed.", { code: "not-found" });
+      const note = state.notes.find((n) => n.id === id);
+      if (!note) throw new StatewireReject("This note was removed.", { code: "not-found" });
       if (id === under) throw new StatewireReject("A note can't go under itself.", { code: "invalid" });
-      const note = state.notes.find((n) => n.id === id)!;
       if (mark && (typeof mark.move !== "string" || !mark.move || mark.move.length > 64)) throw new StatewireReject("Invalid move id.", { code: "invalid" });
-      if (mark && note.moved === mark.move) return { id };
-      if (mark && (note.moved ?? null) !== mark.saw) {
+      if (mark && moveCovered(note.moved, mark.move)) return { id };
+      if (under !== null && !state.notes.some((n) => n.id === under)) throw new StatewireReject("This note was removed.", { code: "not-found" });
+      if (mark && !sawLastMove(note, mark)) {
         if (above(state.notes, id) === under) return { id };
         throw new StatewireReject("Someone has moved that note since, so it stays.", { code: "changed" });
       }
