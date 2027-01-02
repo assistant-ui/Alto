@@ -6,9 +6,15 @@ const GROUPED = /^[^\d.,]*[1-9]\d{0,2}(,\d{3})+(\.\d*)?,?(?![\d.,])/;
  */
 export const typedNumber = (text: string): string => text.replaceAll(",", GROUPED.test(text) ? "" : ".");
 
-/** Strip surrounding units but keep operators so Number rejects expressions such as /2 and 100+. */
-export const fieldNumber = (text: string): number =>
-  Number(typedNumber(text).replace(/^[^\d.+*/×÷−–－-]+|[^\d.+*/×÷−–－-]+$/g, "") || NaN);
+/**
+ * The number in a field, without the units around it. The wide forms of a Japanese or Chinese keyboard read as the narrow
+ * ones. Operators and digits of any script stay, so Number rejects /2, 100+ or half a number. ー, that keyboard's minus,
+ * stays in front, so it is never read as a plus.
+ */
+export const fieldNumber = (text: string): number => {
+  const narrow = text.replace(/[！-～]/g, (wide) => wide.normalize("NFKC"));
+  return Number(typedNumber(narrow).replace(/^[^\p{Nd}.+*/×÷−–－ー-]+|[^\p{Nd}.+*/×÷−–－-]+$/gu, "") || NaN);
+};
 
 /** Dollars and cents, as 1,200 or 1200, and 1.5 or 1,5. */
 const AMOUNT = /^\$?\s*(\d*(,\d{0,2})?|(\d*|[1-9]\d{0,2}(,\d{3})+)(\.\d{0,2}0*)?)$/;
