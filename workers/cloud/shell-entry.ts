@@ -129,8 +129,7 @@ function driveOp(body: Record<string, unknown> | null): DriveOp | undefined {
  */
 async function rolesRoute(request: Request, user: string, env: Env, exports: CloudExports): Promise<Response> {
   const workspace = exports.Workspace.getByName(user);
-  // `files`: a page open since before January 1, 2027 takes its absence for an assistant that is switched off.
-  if (request.method === "GET") return json({ ...(await workspace.roles()), ...(linesOn(env, user) ? { hosts: true as const } : {}), files: true });
+  if (request.method === "GET") return json({ ...(await workspace.roles()), ...(linesOn(env, user) ? { hosts: true as const } : {}) });
   if (request.method !== "PUT") return fail("not-found", "Not found", 404);
   let body: Record<string, unknown>;
   try {
