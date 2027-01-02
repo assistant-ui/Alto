@@ -8,8 +8,9 @@ import {
   MoreHorizontalIcon,
 } from "@hugeicons/core-free-icons";
 import { Confirm, Icon, IconButton, Item, Line, Menu, type Toast } from "alto-ui/kit";
+import { useRowKeys } from "alto-ui/use-row-keys";
 import { useRef, useState } from "react";
-import { origins } from "../shared/edit";
+import { same, sameKind } from "../shared/edit";
 import { MAX_STEPS, type Step } from "../shared/model";
 import { actions, groups, type DragAction } from "./actions";
 import { Choice, Field, Parameter, type Editor } from "./parameters";
@@ -50,18 +51,6 @@ function Insert({ index, add, last, drop }: { index: number; add?: (step: Step, 
   );
 }
 
-/**
- * A key for each step's row. Steps have no IDs, so the list before tells which is which: a field keeps the caret as others
- * add, move or remove steps. A row that can't be told from another is drawn anew, so nothing typed goes into another step.
- */
-function useKeys(steps: Step[]) {
-  const last = useRef({ steps: [] as Step[], keys: [] as number[] });
-  const next = useRef(0);
-  const { steps: was, keys } = last.current;
-  if (was !== steps) last.current = { steps, keys: origins(was, steps).map((i) => (i === undefined ? next.current++ : keys[i]!)) };
-  return last.current.keys;
-}
-
 export function Flow({
   shortcut,
   typing,
@@ -80,7 +69,7 @@ export function Flow({
   move: (from: number, to: number) => void;
 }) {
   const { steps, format } = shortcut;
-  const keys = useKeys(steps);
+  const keys = useRowKeys(steps, same, sameKind);
   const [removing, setRemoving] = useState<{ title: string; remove: () => void }>();
   const without = (index: number, ...next: Step[]) => ({ steps: [...steps.slice(0, index), ...next, ...steps.slice(index + 1)] });
   const list = useRef<HTMLOListElement>(null);
@@ -91,7 +80,7 @@ export function Flow({
   const optionsButton = (index: number) => list.current?.querySelectorAll<HTMLButtonElement>(".step > .row button")[index];
   const shift = (from: number, to: number) => {
     move(from, to);
-    // One of two alike is drawn anew (useKeys), and the button that had the focus goes with the old one.
+    // One of two alike is drawn anew (useRowKeys), and the button that had the focus goes with the old one.
     if (held.current) requestAnimationFrame(() => optionsButton(to)?.focus({ preventScroll: true }));
   };
   return (

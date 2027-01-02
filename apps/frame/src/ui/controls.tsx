@@ -105,6 +105,9 @@ export function NumberField({
     shown.current = live;
     if (input.current === document.activeElement) input.current?.select();
   }, [live, draft]);
+  // A drag goes on with the field as it is by then: its paint may have another place (PaintSection).
+  const handlers = useRef({ onPreview, onCommit, onCancel });
+  handlers.current = { onPreview, onCommit, onCancel };
   const cancelled = useRef(false);
   const clamp = (v: number) => Math.min(max ?? Infinity, Math.max(min ?? -Infinity, v));
   const readDraft = () => {
@@ -137,7 +140,7 @@ export function NumberField({
     target.setPointerCapture(e.pointerId);
     const onMove = (ev: PointerEvent) => {
       latest = clamp(Math.round(start + (ev.clientX - startX) * (ev.shiftKey ? 10 : 1)));
-      onPreview?.(latest);
+      handlers.current.onPreview?.(latest);
     };
     const onUp = (ev?: Event) => {
       endScrub.current = undefined;
@@ -145,8 +148,8 @@ export function NumberField({
       target.removeEventListener("pointerup", onUp);
       target.removeEventListener("pointercancel", onUp);
       window.removeEventListener("keydown", onKey, true);
-      if (ev?.type === "pointerup" && latest !== start) onCommit(latest);
-      else onCancel?.();
+      if (ev?.type === "pointerup" && latest !== start) handlers.current.onCommit(latest);
+      else handlers.current.onCancel?.();
     };
     const onKey = (ev: KeyboardEvent) => {
       if (ev.key !== "Escape") return;

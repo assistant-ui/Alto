@@ -1,3 +1,4 @@
+import { rowOrigins } from "alto-ui/row-origins";
 import { z } from "zod";
 import { MAX_SHORTCUTS, readShortcuts, shortcut, type Library, type Shortcut, type Step } from "./model.ts";
 
@@ -28,33 +29,8 @@ export function change(s: Shortcut, values: Partial<Omit<Shortcut, "id">>): Edit
   return { kind: "change", id: s.id, before: pick(s), after: pick(values) };
 }
 
-/** Which step of `was` each one of `now` is, by what they say. Undefined for a new one, and where it could be either of two alike. */
-export function origins(was: Step[], now: Step[]): (number | undefined)[] {
-  const more = now.length - was.length;
-  const least = Math.min(was.length, now.length);
-  let top = 0;
-  while (top < least && same(was[top], now[top])) top++;
-  let end = 0;
-  while (end < least && same(was.at(-1 - end), now.at(-1 - end))) end++;
-  // At most one changed where it stands, as by typing.
-  if (!more && top + end >= least - 1) return now.map((step, i) => (step.kind === was[i]!.kind ? i : undefined));
-  // Only added or only removed. Steps counted both from the top and from the end are alike: any of them may be the new or the removed one.
-  if (top + end >= least) return now.map((_, i) => (i < least - end ? i : i >= now.length - least + top ? i - more : undefined));
-  const only = (steps: Step[], step: Step) => {
-    const at = steps.flatMap((other, i) => (same(other, step) ? i : []));
-    return at.length === 1 ? at[0] : undefined;
-  };
-  // Two moves can swap identical rows even at an unchanged end. Require a change in what the list contains.
-  const count = (steps: Step[], step: Step) => steps.filter((other) => same(other, step)).length;
-  const changed = more !== 0 || was.some((step) => count(was, step) !== count(now, step));
-  // Keep the order only if every copy lies in the same unchanged prefix or suffix.
-  return now.map((step, i) => {
-    const matches = (other: Step) => same(other, step);
-    if (changed && i < top && !was.slice(top).some(matches) && !now.slice(top).some(matches)) return i;
-    if (changed && i >= now.length - end && !was.slice(0, -end).some(matches) && !now.slice(0, -end).some(matches)) return i - more;
-    return only(now, step) === undefined ? undefined : only(was, step);
-  });
-}
+/** Whether one step may be the other, changed where it stands. */
+export const sameKind = (a: Step, b: Step) => a.kind === b.kind;
 
 /** Write a single edited step over other changes only when we can still identify its row. */
 function written(s: Shortcut, { before, after }: Extract<Edit, { kind: "change" }>): typeof after {
@@ -72,7 +48,7 @@ function written(s: Shortcut, { before, after }: Extract<Edit, { kind: "change" 
   const alike = places(current, was[i]!);
   if (alike.length !== places(was, was[i]!).length) return after;
   // The only one that says this is the one, wherever it went.
-  const at = alike.length === 1 ? alike[0]! : origins(was, current).indexOf(i);
+  const at = alike.length === 1 ? alike[0]! : rowOrigins(was, current, same, sameKind).indexOf(i);
   if (at < 0) return after;
   if (to.length) return to[0] === at ? { ...after, steps: s.steps } : after;
   return { ...after, steps: s.steps.with(at, typed[i]!) };

@@ -1,5 +1,6 @@
 import { firstPress } from "alto-ui/first-press";
 import { ErrorLine } from "alto-ui/kit/error-line";
+import { useRowKeys } from "alto-ui/use-row-keys";
 import { useState } from "react";
 import { exportNodes, type ExportFormat } from "../canvas/export";
 import { measureWith } from "../canvas/measure";
@@ -58,6 +59,7 @@ function common<T>(nodes: readonly SceneNode[], get: (n: SceneNode) => T | undef
 export function PropertiesPanel() {
   const editor = useEditor();
   const doc = useEditorState((s) => s.preview ?? s.doc);
+  const committed = useEditorState((s) => s.doc);
   const selection = useEditorState((s) => s.selection);
   const readOnly = useEditorState((s) => s.readOnly);
   const [format, setFormat] = useState<ExportFormat>("png2");
@@ -101,6 +103,8 @@ export function PropertiesPanel() {
   const radius = common(nodes, (n) => ("cornerRadius" in n ? n.cornerRadius : undefined));
   const fills = common(painted, (n) => ("fills" in n ? n.fills : undefined));
   const strokes = common(painted, (n) => ("strokes" in n ? n.strokes : undefined));
+  /** The same as the file has them, while a preview shows others: a change is made to those. */
+  const saved = (key: "fills" | "strokes") => common(painted.flatMap((n) => committed.nodes[n.id] ?? []), (n) => (key in n ? (n as unknown as Record<string, (Fill | Stroke)[]>)[key] : undefined));
   const textProp = <K extends "fontFamily" | "fontSize" | "fontWeight" | "align">(key: K) => common(texts, (n) => (n.type === "text" ? n[key] : undefined));
   const frameProp = <K extends "layoutDirection" | "layoutGap" | "layoutPadding" | "clipsContent">(key: K) => common(frames, (n) => (n.type === "frame" ? n[key] : undefined));
   const setText = (props: Partial<Pick<SceneNode & { type: "text" }, "fontFamily" | "fontSize" | "fontWeight">>) => each((n) => (n.type === "text" ? { ...props, ...measureWith(n, props) } : undefined));
@@ -197,6 +201,7 @@ export function PropertiesPanel() {
           title="Fill"
           kind="fills"
           list={fills}
+          saved={saved("fills")}
           onAdd={() => commit(setPaint("fills", (list) => [...(fills === "mixed" ? [] : list), { ...NEW_FILL }]))}
           onChange={(update, live) => (live ? preview : commit)(setPaint("fills", update))}
         />
@@ -206,6 +211,7 @@ export function PropertiesPanel() {
           title="Stroke"
           kind="strokes"
           list={strokes}
+          saved={saved("strokes")}
           onAdd={() => commit(setPaint("strokes", (list) => [...(strokes === "mixed" ? [] : list), { ...NEW_STROKE }]))}
           onChange={(update, live) => (live ? preview : commit)(setPaint("strokes", update))}
         />
@@ -263,73 +269,81 @@ function Shell({ title, subtitle, children }: { title: string; subtitle?: string
   );
 }
 
+const NONE: Stroke[] = [];
+const samePaint = (a: Fill | Stroke, b: Fill | Stroke) => a.color === b.color && a.opacity === b.opacity && ("width" in a && a.width) === ("width" in b && b.width);
+
 function PaintSection({
   title,
   kind,
   list,
+  saved,
   onAdd,
   onChange,
 }: {
   title: string;
   kind: "fills" | "strokes";
+  /** As the page shows them, and as the file has them. */
   list: (Fill | Stroke)[] | "mixed" | undefined;
+  saved: (Fill | Stroke)[] | "mixed" | undefined;
   onAdd: () => void;
   onChange: (update: (list: (Fill | Stroke)[]) => (Fill | Stroke)[], live?: boolean) => void;
 }) {
   const editor = useEditor();
   const readOnly = useEditorState((s) => s.readOnly);
+  const rows = Array.isArray(saved) ? saved : NONE;
+  const keys = useRowKeys(rows, samePaint);
   const noun = kind === "fills" ? "fill" : "stroke";
   const update = (i: number, patch: Partial<Stroke>) => (l: (Fill | Stroke)[]) => l.map((p, j) => (j === i ? { ...p, ...patch } : p));
   return (
     <Section title={title} action={<IconButton icon="plus" label={`Add ${noun}`} disabled={readOnly} onClick={onAdd} />}>
-      {list === "mixed" && <p className="text-[11px] text-dim">{readOnly ? "Mixed" : "Mixed. Adding one replaces them."}</p>}
-      {Array.isArray(list) &&
-        list.map((paint, i) => (
-          <div key={i} className="flex items-center gap-1">
-            <div className="flex h-7 min-w-0 flex-1 items-center gap-1 rounded-md bg-field pl-1.5">
-              <ColorSwatch label={`${title} ${i + 1} color`} color={paint.color} disabled={readOnly} onPreview={(color) => onChange(update(i, { color }), true)} onCommit={(color) => onChange(update(i, { color }))} />
-              <HexField label={`${title} ${i + 1} hex`} color={paint.color} readOnly={readOnly} onCommit={(color) => onChange(update(i, { color }))} />
-            </div>
-            <div className="w-[68px] shrink-0">
-              {"width" in paint ? (
-                <NumberField
-                  label={`${title} ${i + 1} width`}
-                  short="≡"
-                  min={0}
-                  disabled={readOnly}
-                  value={paint.width}
-                  onPreview={(width) => onChange(update(i, { width }), true)}
-                  onCancel={() => editor.cancelPreview()}
-                  onCommit={(width) => onChange(update(i, { width }))}
-                />
-              ) : (
-                <NumberField
-                  label={`${title} ${i + 1} opacity`}
-                  short="◐"
-                  suffix="%"
-                  min={0}
-                  max={100}
-                  decimals={0}
-                  disabled={readOnly}
-                  value={paint.opacity * 100}
-                  onPreview={(v) => onChange(update(i, { opacity: v / 100 }), true)}
-                  onCancel={() => editor.cancelPreview()}
-                  onCommit={(v) => onChange(update(i, { opacity: v / 100 }))}
-                />
-              )}
-            </div>
-            <IconButton
-              icon="minus"
-              label={`Remove ${noun} ${i + 1}`}
-              disabled={readOnly}
-              onClick={firstPress(() => {
-                // A field being typed in (this row's or another's) commits to the paint it was on before the rows shift.
-                endTyping();
-                onChange((l) => l.filter((_, j) => j !== i));
-              })}
-            />
+      {saved === "mixed" && <p className="text-[11px] text-dim">{readOnly ? "Mixed" : "Mixed. Adding one replaces them."}</p>}
+      {/* Somebody else may add or remove one under a preview: what it shows is of the paints before that. */}
+      {(Array.isArray(list) && list.length === rows.length ? list : rows).map((paint, i) => (
+        <div key={keys[i]} className="flex items-center gap-1">
+          <div className="flex h-7 min-w-0 flex-1 items-center gap-1 rounded-md bg-field pl-1.5">
+            <ColorSwatch label={`${title} ${i + 1} color`} color={paint.color} disabled={readOnly} onPreview={(color) => onChange(update(i, { color }), true)} onCommit={(color) => onChange(update(i, { color }))} />
+            <HexField label={`${title} ${i + 1} hex`} color={paint.color} readOnly={readOnly} onCommit={(color) => onChange(update(i, { color }))} />
           </div>
-        ))}
+          <div className="w-[68px] shrink-0">
+            {"width" in paint ? (
+              <NumberField
+                label={`${title} ${i + 1} width`}
+                short="≡"
+                min={0}
+                disabled={readOnly}
+                value={paint.width}
+                onPreview={(width) => onChange(update(i, { width }), true)}
+                onCancel={() => editor.cancelPreview()}
+                onCommit={(width) => onChange(update(i, { width }))}
+              />
+            ) : (
+              <NumberField
+                label={`${title} ${i + 1} opacity`}
+                short="◐"
+                suffix="%"
+                min={0}
+                max={100}
+                decimals={0}
+                disabled={readOnly}
+                value={paint.opacity * 100}
+                onPreview={(v) => onChange(update(i, { opacity: v / 100 }), true)}
+                onCancel={() => editor.cancelPreview()}
+                onCommit={(v) => onChange(update(i, { opacity: v / 100 }))}
+              />
+            )}
+          </div>
+          <IconButton
+            icon="minus"
+            label={`Remove ${noun} ${i + 1}`}
+            disabled={readOnly}
+            onClick={firstPress(() => {
+              // A field being typed in (this row's or another's) commits to the paint it was on before the rows shift.
+              endTyping();
+              onChange((l) => l.filter((_, j) => j !== i));
+            })}
+          />
+        </div>
+      ))}
     </Section>
   );
 }

@@ -64,6 +64,8 @@
     "./typed-number": "./src/text/typed-number.ts",
     "./unsaved": "./src/storage/unsaved.tsx",
     "./use-refused-words": "./src/hooks/use-refused-words.ts",
+    "./use-row-keys": "./src/hooks/use-row-keys.ts",
+    "./row-origins": "./src/text/row-origins.ts",
     "./use-minute": "./src/text/use-minute.ts",
     "./use-within": "./src/markdown/use-within.ts",
     "./use-foot": "./src/input/use-foot.ts",
