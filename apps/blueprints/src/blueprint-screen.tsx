@@ -1,6 +1,7 @@
 // A blueprint's screen (/b/<id> and /b/<id>?p=<n>): reading a blueprint whole under its constraints, or reviewing one
 // proposal/edit as a diff with the review bar and ask form.
 import { Button, cn, confirm, Textarea } from "alto-ui";
+import { useMinute } from "alto-ui/use-minute";
 import { DiffRows, LineCounts, patchLines, tally, type DiffLine } from "alto-ui/diff";
 import { errorText } from "alto-ui/error-text";
 import { ErrorLine } from "alto-ui/kit/error-line";
@@ -416,6 +417,8 @@ function ReviewBar({ s, lines, nextHunk }: { s: BlueprintShown; lines: readonly 
 
 export function BlueprintScreen({ s }: { s: BlueprintShown }) {
   const { page: data, front } = s;
+  // A constraint another window sent may have waited too long by now (unsaved).
+  useMinute();
   const diff = useRef<HTMLDivElement>(null);
   const hunkAt = useRef(-1);
   const showing = front && (front.since && !s.whole ? front.since : front.diff);

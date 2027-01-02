@@ -215,6 +215,7 @@ export function initSchema(sql: Sql, onConstraintMigration: (proposal: Proposal,
     sql(`UPDATE changes SET kind = 'archived', data = json_set(data, '$.status', 'archived') WHERE kind = 'rejected' AND proposal IN (${edits})`);
     sql(`UPDATE proposals SET status = 'archived' WHERE status = 'rejected' AND edit = 1`);
   }
+  if (!sql("PRAGMA table_info(constraints)").some((column) => column.name === "attempt")) sql("ALTER TABLE constraints ADD COLUMN attempt TEXT");
   // Files from before an acknowledged constraint change kept the rule it replaced.
   try {
     sql(`SELECT was FROM proposals LIMIT 0`);

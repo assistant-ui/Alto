@@ -328,10 +328,16 @@ export class Store {
     return version;
   }
 
-  /** A constraint made (no `target`), changed, or removed (an empty `text`): what it is after, if it still is. */
-  writeConstraint(blueprint: string, target: number | undefined, text: string, now: number): Constraint | undefined {
+  /** The constraint an attempt to add one made, if it is still there. */
+  attempted(blueprint: string, attempt: string): Constraint | undefined {
+    const [r] = this.#sql(`SELECT * FROM constraints WHERE blueprint = ? AND attempt = ?`, blueprint, attempt);
+    return r && constraintOf(r);
+  }
+
+  /** A constraint made (no `target`; `attempt`: by which try), changed, or removed (an empty `text`): what it is after, if it still is. */
+  writeConstraint(blueprint: string, target: number | undefined, text: string, now: number, attempt?: string): Constraint | undefined {
     if (target === undefined) {
-      const [r] = this.#sql(`INSERT INTO constraints (blueprint, text, created, updated) VALUES (?, ?, ?, ?) RETURNING *`, blueprint, text, now, now);
+      const [r] = this.#sql(`INSERT INTO constraints (blueprint, text, created, updated, attempt) VALUES (?, ?, ?, ?, ?) RETURNING *`, blueprint, text, now, now, attempt ?? null);
       return constraintOf(r!);
     }
     if (!text) {

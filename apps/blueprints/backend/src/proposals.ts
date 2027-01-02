@@ -269,9 +269,10 @@ export class Proposals {
 
   /**
    * A constraint made, changed or removed (`remove`). The owner in person (`owner`): it takes effect at once. An agent:
-   * a proposal that waits for him, with a reason.
+   * a proposal that waits for him, with a reason. `attempt`: the page's id for one try of his to add one, so that the same
+   * try sent again (its answer was lost, or is still to come) adds it once.
    */
-  constrain(o: { blueprint: unknown; id?: unknown; text?: unknown; remove?: unknown; was?: unknown; reason?: unknown; by: string; via: string; owner: boolean }): { proposal?: Proposal; constraint?: Constraint } {
+  constrain(o: { blueprint: unknown; attempt?: unknown; id?: unknown; text?: unknown; remove?: unknown; was?: unknown; reason?: unknown; by: string; via: string; owner: boolean }): { proposal?: Proposal; constraint?: Constraint } {
     const now = Date.now();
     const blueprint = typeof o.blueprint === "string" ? o.blueprint.trim() : "";
     const bp = (ID.test(blueprint) && this.#store.get(blueprint)) || undefined;
@@ -285,9 +286,12 @@ export class Proposals {
     if (remove && target === undefined) refuse(400, "no-constraint", "Name the constraint to remove (id).");
     const text = remove ? "" : ruleOf(o.text);
     if (existing && text === existing.text) refuse(400, "no-change", "That is the constraint as it is.");
+    const attempt = o.owner && target === undefined && typeof o.attempt === "string" && o.attempt ? o.attempt.slice(0, 64) : undefined;
+    const added = attempt && this.#store.attempted(blueprint, attempt);
+    if (added) return { constraint: added };
     if (target === undefined && this.#store.constraints(blueprint).length >= MAX_CONSTRAINTS) refuse(507, "full", `A blueprint has at most ${MAX_CONSTRAINTS} constraints.`);
     if (o.owner) {
-      const constraint = this.#store.writeConstraint(blueprint, target, text, now);
+      const constraint = this.#store.writeConstraint(blueprint, target, text, now, attempt);
       this.#store.record("constrained", blueprint, 0, { constraint: constraint?.id ?? target, rule: text, ...(remove && { removed: true }) }, now);
       return constraint ? { constraint } : {};
     }

@@ -29,9 +29,10 @@
 //     POST /edits { blueprint?, kind?, text, reason, by?, base? }   an agent's change (owner or editor), base: the version it
 //                                             was written from, needed for a blueprint that is there: a spec's
 //                                             applies at once, a philosophy's waits; a new one names its kind
-//     POST /constraints { blueprint, id?, text?, remove?, was?, reason?, by? }   a constraint made, changed or removed:
+//     POST /constraints { blueprint, id?, text?, remove?, was?, attempt?, reason?, by? }   a constraint made, changed or removed:
 //                                             the owner in person's at once, an agent's a proposal (with a reason);
-//                                             was: the rule as read, refused (409) once it changed
+//                                             was: the rule as read, refused (409) once it changed; attempt: the
+//                                             page's id for one try to add one, which adds it once however often it's sent
 //     POST /blueprints/<id>/remove { version?, reason?, by? }       the owner in person's at once, an agent's a proposal;
 //                                             version: the one read, refused (409) once a newer one came in
 //     POST /blueprints/<id>/restore { from?, current? }               restore a version or bring back a removed blueprint
@@ -236,7 +237,7 @@ export class Blueprints extends DurableObject<Env> {
     if (path === "/constraints" && method === "POST") {
       writer();
       const b = await body();
-      const r = proposals.constrain({ blueprint: b.blueprint, id: b.id, text: b.text, remove: b.remove, was: b.was, reason: b.reason, by: who.simon ? await this.#ownerName(who.user) : by(b), via: who.via, owner: who.simon });
+      const r = proposals.constrain({ blueprint: b.blueprint, id: b.id, text: b.text, remove: b.remove, was: b.was, attempt: b.attempt, reason: b.reason, by: who.simon ? await this.#ownerName(who.user) : by(b), via: who.via, owner: who.simon });
       return r.proposal ? json({ proposal: summary(r.proposal) }, 201) : json({ constraint: r.constraint ?? null });
     }
     if (path === "/changes" && method === "GET") {

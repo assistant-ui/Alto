@@ -110,8 +110,10 @@ const ruleKey = (blueprint: string) => `blueprints:rule:${fileId}:${blueprint}`;
 const keepRule = (blueprint: string, rule?: Rule) => own.keep(ruleKey(blueprint), rule?.text.trim() && rule.text !== rule.was ? rule : undefined, rule ? undefined : "now");
 /** The constraint shown as it was kept: until it's typed in here, it may be another window's. */
 let offered: Rule | undefined;
-/** A constraint sent and not known to be saved, or removed (`remove`): `failed` says why not, once that is known. */
-type Unsaved = { key: string; rule: Rule; remove?: true; failed?: string };
+/** A constraint sent (`at`) and not known to be saved, or removed (`remove`): `failed` says why not, once that is known. */
+type Unsaved = { key: string; rule: Rule; at: number; remove?: true; failed?: string };
+/** How long one may be on its way from another window: after that the window may be gone, and nobody knows what became of it. */
+const ON_WAY_MS = 60_000;
 const unsavedKey = (blueprint: string) => `blueprints:unsaved:${fileId}:${blueprint}`;
 /** Those whose save this page still waits for. */
 const onWay = new Set<string>();
@@ -122,8 +124,8 @@ const landed = ({ constraints }: BlueprintShown["page"], { rule, remove }: Unsav
   const now = constraints.find((c) => c.id === rule.id);
   return remove ? !now : rule.id === undefined ? constraints.some((c) => c.text === rule.text.trim()) : now?.text === rule.text.trim();
 };
-/** A blueprint's constraints that weren't saved, those it has by now left out. */
-export const unsaved = (page: BlueprintShown["page"]) => (isOwner() && !page.removed ? (own.kept<Unsaved[]>(unsavedKey(page.id)) ?? []).filter((u) => !onWay.has(u.key) && !landed(page, u)) : []);
+/** A blueprint's constraints that weren't saved, or that no answer came about: those it has by now, or that are still on their way, left out. */
+export const unsaved = (page: BlueprintShown["page"]) => (isOwner() && !page.removed ? (own.kept<Unsaved[]>(unsavedKey(page.id)) ?? []).filter((u) => !onWay.has(u.key) && (u.failed !== undefined || Date.now() - u.at > ON_WAY_MS) && !landed(page, u)) : []);
 /** One of them dropped by you, or taken back into the field. */
 export function dropUnsaved(blueprint: string, key: string) {
   changeUnsaved(blueprint, (list) => list.filter((u) => u.key !== key));
@@ -131,22 +133,26 @@ export function dropUnsaved(blueprint: string, key: string) {
 }
 /**
  * A constraint on its way isn't offered in the field again, so it can't be added twice: its words are kept beside it (unsaved) until
- * it is known what became of them. Answers what says so: `done`, saved or cancelled; `back`, not saved and in its field still;
+ * it is known what became of them. Answers the try's id (`key`), and what says so: `done`, saved or cancelled; `back`, not saved and in its field still;
  * `failed`, not saved and its field gone, so the blueprint says it.
  */
 export function sendRule(blueprint: string, sent: Rule, remove?: boolean) {
-  const key = crypto.randomUUID();
+  const text = sent.text.trim();
+  const key = sent.tried?.text === text ? sent.tried.key : crypto.randomUUID();
+  const again: Rule = { ...sent, tried: { key, text } };
   onWay.add(key);
-  changeUnsaved(blueprint, (list) => [...list, { key, rule: sent, ...(remove && { remove }) }]);
+  changeUnsaved(blueprint, (list) => [...list.filter((u) => u.key !== key), { key, rule: again, at: Date.now(), ...(remove && { remove }) }]);
   if (own.kept<Rule>(ruleKey(blueprint))?.text === sent.text) keepRule(blueprint);
   const done = () => {
     onWay.delete(key);
     changeUnsaved(blueprint, (list) => list.filter((u) => u.key !== key));
   };
   return {
+    key,
+    again,
     done,
     back() {
-      if (!own.kept(ruleKey(blueprint))) keepRule(blueprint, sent);
+      if (!own.kept(ruleKey(blueprint))) keepRule(blueprint, again);
       done();
     },
     failed(why: string) {

@@ -21,7 +21,7 @@ async function saveRule(id: string, r: { id?: number; text?: string; remove?: bo
   patch({ busy: true, failed: undefined });
   const sending = sendRule(id, sent, r.remove);
   try {
-    await post("/constraints", { blueprint: id, ...(r.id !== undefined && { id: r.id, was: r.was }), ...(r.remove ? { remove: true } : { text: r.text }) });
+    await post("/constraints", { blueprint: id, ...(r.id !== undefined && { id: r.id, was: r.was }), ...(r.remove ? { remove: true } : { text: r.text, attempt: sending.key }) });
   } catch (e) {
     const failed = errorText(e);
     if (!here()) return sending.failed(failed);
@@ -38,13 +38,14 @@ async function saveRule(id: string, r: { id?: number; text?: string; remove?: bo
       const gone = sent.id !== undefined && !now;
       if (gone && r.remove) sending.done();
       else sending.back();
-      setShown({ ...fresh, rule: gone && r.remove ? undefined : { text: sent.text, id: now?.id, was: now?.text }, failed: gone ? "This constraint was removed. Add it to keep yours as a new one." : failed });
+      setShown({ ...fresh, rule: gone && r.remove ? undefined : { ...sending.again, id: now?.id, was: now?.text }, failed: gone ? "This constraint was removed. Add it to keep yours as a new one." : failed });
     } catch {
       const s = here();
       if (!s) return sending.failed(failed);
-      if (s.rule === sent) sending.back();
+      const back = s.rule === sent;
+      if (back) sending.back();
       else sending.done();
-      patch({ busy: false, failed });
+      patch({ busy: false, failed, ...(back && { rule: sending.again }) });
     }
     return;
   }
@@ -145,7 +146,7 @@ export function Constraints({ s }: { s: BlueprintShown }) {
           <li key={key} className="border-l-2 border-destructive/60 pl-3">
             <span className="text-message">{inline(lost.text)}</span>
             <ErrorLine className="text-sm">
-              This constraint wasn't {remove ? "removed" : "saved"}. {failed}
+              {failed === undefined ? `No answer came, so it isn't known whether this constraint was ${remove ? "removed" : "saved"}.` : `This constraint wasn't ${remove ? "removed" : "saved"}. ${failed}`}
             </ErrorLine>
             <div className="-ml-2.5 flex">
               {!rule && (
