@@ -33,7 +33,11 @@ type Node = { type: string; value?: string; children?: Node[]; position?: { star
 
 /** A remark step that ends each bare address there, and reads what came after it again, for the addresses and marks in it. */
 export function bareAddresses(this: { parse: (text: string) => unknown }) {
-  const read = (text: string) => (this.parse(text) as Node).children!.flatMap((block) => block.children ?? []);
+  const read = (text: string): Node[] => {
+    const blocks = (this.parse(text) as Node).children!;
+    // `[a]:b` alone is a definition, which draws nothing.
+    return blocks.every(({ type }) => type === "paragraph") ? blocks.flatMap((block) => block.children!) : [{ type: "text", value: text }];
+  };
   const ended = (node: Node): Node[] => {
     const { type, children, position: at } = node;
     const text = (type === "link" && children?.length === 1 && children[0]!.type === "text" && children[0]!.value) || "";
