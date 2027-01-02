@@ -6,7 +6,7 @@ Versions below 0.0.1 (0.0.50 and down) were published as `@assistant-ui/appos`, 
 0.0.1 still had `appos()`, `withAppOS` (with `AppOSPluginOptions` and `AppOSNextOptions`) and the `appos:` messages,
 `x-appos-*` headers and `/__appos/` paths; 0.0.2 renamed them.
 
-## Unreleased
+## 0.0.22
 
 - A Vite build with `alto({ manifest: false })` stops when `index.html` links no web app manifest, as `withAlto`'s does.
   Before, one was made all the same. Link yours, or leave the option out.
@@ -21,7 +21,13 @@ Versions below 0.0.1 (0.0.50 and down) were published as `@assistant-ui/appos`, 
   nothing said why.
 - `withAlto`: `next build` now also names each page with paths that Next would build on request, as `app/post/[slug]` has
   unless `dynamicParams` is `false` (`fallback` in `pages/`). Alto has only the paths built ahead, so a link to any other
-  opens the app's start page. Before, the build said so only when it had built none. The bundles don't change.
+  opens the app's start page. Before, the build said so only when it had built none.
+- `withAlto`: with `output: "export"` the bundle has Next's page where `public/` has a file of the same name, as `out/` does.
+  An HTML file that a page imports keeps its address, and a `basePath` is refused, also when the start page is in `pages/`.
+- `withAlto`: what the build advises fits how the app is built. With `cacheComponents` it no longer says to set
+  `dynamicParams`, which Next refuses there. In an export, a value from `.env` that is in `public/` is said to be there.
+- Experimental `liveWorker.oauth(client)`: a sign-in counts only with the client it was made with. When a file's owner takes
+  their own client away and gives it again, files sign in anew. The host does this: no update is needed.
 
 ## 0.0.21
 
