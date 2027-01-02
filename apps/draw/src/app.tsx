@@ -231,6 +231,7 @@ function Board({ board, kept }: { board: LiveWorker; kept?: Picked["kept"] }) {
   const seen = () => getState()?.strokes.map((s) => s.id);
   const canvas = useRef<HTMLCanvasElement>(null);
   const drawing = useRef<{ pointer: number; touch: boolean; at: number; stroke: Stroke } | null>(null);
+  const pinching = useRef(false);
   const frame = useRef<number>(undefined);
   const painted = useRef<{
     strokes?: Stroke[];
@@ -315,17 +316,22 @@ function Board({ board, kept }: { board: LiveWorker; kept?: Picked["kept"] }) {
     return [round((e.clientX - r.left) / scale.current), round((e.clientY - r.top) / scale.current)];
   };
   const onDown = (e: React.PointerEvent) => {
+    if (e.pointerType === "touch") {
+      // A primary touch starts a fresh gesture even if we missed the last finger lifting.
+      if (e.isPrimary) pinching.current = false;
+      else if (pinching.current) return;
+    }
     const held = drawing.current;
     if (held) {
       // Two fingers to zoom, which the board doesn't do: nothing is drawn. A palm beside a pen leaves it drawing.
       if (held.touch && e.pointerType === "touch" && e.timeStamp - held.at < PINCH_MS) {
+        pinching.current = true;
         drawing.current = null;
         paint();
       }
       return;
     }
-    // After a pinch, no new touch is primary until every finger has lifted.
-    if (!state || !writer || !e.isPrimary || e.button !== 0) return;
+    if (!state || !writer || e.button !== 0) return;
     canvas.current!.setPointerCapture(e.pointerId);
     drawing.current = { pointer: e.pointerId, touch: e.pointerType === "touch", at: e.timeStamp, stroke: { id: crypto.randomUUID().slice(0, 18), color, size, points: point(e) } };
     paint();

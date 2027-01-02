@@ -4,7 +4,7 @@
 editors draw; viewers watch.
 
 - **Boards** are files (`alto.extension`): Draw opens on Alto's start page, where a board is picked or made.
-- **The page** (`src/app.tsx`): a canvas, seven colors, three pen sizes, Undo (your last stroke, also ⌘Z) and Clear (everyone's). When two fingers land together to zoom, no finger draws until every finger has lifted, even if a third lands or one lifts and comes back.
+- **The page** (`src/app.tsx`): a canvas, seven colors, three pen sizes, Undo (your last stroke, also ⌘Z) and Clear (everyone's). When two fingers land together to zoom, no finger draws until every finger has lifted, even if a third lands or one lifts and comes back. A palm that lands 300 ms or more into a stroke can stay on the board while you draw more strokes.
 - **The board** (`backend/index.ts`): finished strokes in the LiveWorker's SQLite, oldest first. Agents use its MCP
   tools at the board's address + `/mcp`:
   - `list_strokes { from? }`: a page of strokes (about 256 KB); pass `next` as `from` for the rest.
