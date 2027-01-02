@@ -36,7 +36,7 @@ export function HistoryButton({ history, onPick, onLeave }: { history: History; 
               <div key={name} role="group" aria-label={name}>
                 <MenuLabel>{name}</MenuLabel>
                 {some.map((c) => (
-                  <MenuItem key={c.id} checked={c.id === shown} end={c.running ? "…" : c.forked && <><Icon name="git-fork" size={14} /><span className="sr-only">Fork</span></>} onClick={() => go(c.id)}>
+                  <MenuItem key={c.id} checked={c.id === shown} end={c.running ? <><span aria-hidden="true">…</span><span className="sr-only">Working</span></> : c.forked && <><Icon name="git-fork" size={14} /><span className="sr-only">Fork</span></>} onClick={() => go(c.id)}>
                     {c.title === UNTITLED ? c.title : <Name>{c.title}</Name>}
                   </MenuItem>
                 ))}
