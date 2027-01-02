@@ -32,8 +32,8 @@ import { imagesMcpTools, MCP_INSTRUCTIONS } from "./mcp";
 import type { Atomic } from "../../../shared/statewire-app";
 import { wholeCommands } from "../../../shared/whole-commands";
 
-/** The original, and how large it is in pixels. */
-export type Picture = Original & Size;
+/** The original and its pixel dimensions. On arrival, source tells pages how marks came along. */
+export type Picture = Original & Size & { source?: { id: string; look: Look } };
 /** A picture the file shows, or showed before. */
 type Version = Pick<Original, "id" | "name" | "at">;
 export type State = { picture: Picture | null; versions: Version[]; look: Look; strokes: Stroke[]; marks: Mark[]; threads: Thread[]; drawn: string; here: OpenIn[] };
@@ -177,8 +177,8 @@ const ImagesHost = resource((file: ImagesFile) => {
       if (state.versions.some((one) => one.id === id)) return onto(id).picture!;
       if (!asSeen(there?.id ?? "", saw)) reject("Someone has put another picture here since, so it stays.", "changed");
       const size = sizeOf(full);
-      const was = there && { w: there.w, h: there.h };
-      const along = was && from === there.id ? carried(sent ? { ...state.look, ...lookOf(sent, was) } : state.look, was, size) : undefined;
+      const source = there && from === there.id ? { id: there.id, look: { ...ctl.snapshot().look, ...(sent && lookOf(sent, there)) } } : undefined;
+      const along = source && carried(source.look, there!, size);
       const [marks, threads] = [along ? state.marks.map(along.mark) : [], along ? state.threads.map(along.thread) : []];
       const original = store.finish(id, KEEP);
       edits.start(original.id, size);
@@ -187,6 +187,7 @@ const ImagesHost = resource((file: ImagesFile) => {
       for (const thread of threads) edits.put("threads", { ...thread, id: crypto.randomUUID() });
       prune();
       Object.assign(state, kept());
+      if (source) state.picture!.source = source;
       events.emit("changed", { what: "picture" }, this.caller);
       return { ...original, ...size };
     },

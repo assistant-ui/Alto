@@ -107,9 +107,10 @@ function Images({ worker }: { worker: LiveWorker }) {
     const was = last.current;
     last.current = { id: picture.id, look, full: { w: picture.w, h: picture.h } };
     if (!was || was.id === picture.id) return;
+    const from = picture.source?.id === was.id ? picture.source.look : was.look;
     const says = (one: Mark) => JSON.stringify(markKept({ ...one, id: "" }));
     tools.setWriting((one) => {
-      const now = one && carried(was.look, was.full, picture, look).mark(one);
+      const now = one && carried(from, was.full, picture, look).mark(one);
       return now && { ...now, id: marks.find((there) => says(there) === says(now))?.id ?? crypto.randomUUID() };
     });
   });
