@@ -82,7 +82,7 @@ function tell<T extends unknown[]>(all: Iterable<(...said: T) => void>, ...said:
 let byPress = false;
 /** Whether whoever was here last pressed Sign out, in any tab, until somebody is signed in again: what is theirs goes from every tab then. After a sign-in that only ended it may stay for them. */
 export const leftByPress = (): boolean => byPress;
-function holdForSignOut() {
+export function holdForSignOut() {
   byPress = true;
   say("signing-out");
   forgetTokens();

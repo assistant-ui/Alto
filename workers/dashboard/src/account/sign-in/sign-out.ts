@@ -5,7 +5,7 @@ import { forgetDrafts } from "../../agents/sessions/agent-drafts";
 import { forgetKept } from "../person-here";
 import { noteSigningOut, notedHere, onSigningOut, signOutNoted } from "./signing-out";
 import { forgetEnded, forgetHere, watchEnded } from "./ended";
-import { loadAccount, onAccountChanged, accountNow, othersHere, personNow, personOfPage, beginSignOut } from "../session";
+import { loadAccount, onAccountChanged, accountNow, othersHere, personNow, personOfPage, beginSignOut, holdForSignOut, onSignIn, signOutUnderWay } from "../session";
 import { END_SIGN_IN } from "../../../../../packages/protocol/src/cloud-headers";
 import { onAnyPrompt, refuseAll } from "../../runtime/permissions/prompt-kinds";
 import { appsLeave, goWithoutFrames } from "../../runtime/sandbox/leave-frame";
@@ -26,10 +26,10 @@ export function signOut() {
   // Once in a page: a second would end the sign-in of whoever is next. One set aside comes back as a new page (watchSignOut).
   if (leaves) return;
   // The others hold their minting till this tab's next page reads the sign-in (signed out) and says so.
+  leaves = true;
   beginSignOut();
   // Until a page has read that they are (watchSignOut): this may find no network.
   const user = personNow();
-  leaves = true;
   // Before all else: whatever fails after this, the next page or another tab goes on with it.
   if (user) noteSigningOut({ user, by: Date.now() });
   // Signed out, and not a sign-in that ended by itself (ended.ts).
@@ -46,6 +46,7 @@ export function signOut() {
     sessionStorage.removeItem(PRESSED);
     sessionStorage.removeItem(TOLD);
     localStorage.removeItem(RETURN_ELSEWHERE);
+    localStorage.setItem(LAST_PRESS, THIS_WINDOW);
   } catch {
     /* storage blocked */
   }
@@ -224,8 +225,16 @@ function keepAhead(after: Promise<void>): void {
 export const UNSAVED_ASK = "alto-sign-out-unsaved";
 /** This window, among them: its own question comes back to it on that channel, and isn't its to answer. */
 export const THIS_WINDOW = crypto.randomUUID();
+// A cached page may miss both a sign-out and a sign-in as the same person.
+const LAST_PRESS = "alto-last-sign-out";
+function lastPress() {
+  try { return localStorage.getItem(LAST_PRESS); } catch { return null; }
+}
+const openedAt = lastPress();
 /** Held by every window of Alto while it is open: how many there are to hear from. */
 export const WINDOW_LOCK = "alto-window";
+/** What this window last answered. As Sign out is pressed after that, the apps here drop what they hold, and would say that all is saved. */
+let answered: Work = "saved";
 /** Answers another window that signs out: whether the work here is saved, in the open apps and in Alto's own pages (workHere). */
 function answerUnsaved(): void {
   if (navigator.locks) void navigator.locks.request(WINDOW_LOCK, { mode: "shared" }, () => new Promise<never>(() => {})).catch(() => {});
@@ -239,13 +248,28 @@ function answerUnsaved(): void {
     void import("./left-in-apps")
       .then((m) => (othersHere() ? "saved" : m.workHere()))
       .catch(() => "unknown" as const)
-      .then((work) => others.postMessage({ answer: ask, work, unsaved: work !== "saved" }));
+      .then((work) => others.postMessage({ answer: ask, work: (answered = work), unsaved: work !== "saved" }));
   };
 }
 /** This page is on its way out of a sign-in. */
 let leaves = false;
-/** How long the tab where it was pressed has before the others do it: they stay as they are, for the same person to come back to, where it does. */
+export const leavingForSignOut = () => leaves;
+/** How long another tab gives the one where Sign out was pressed to finish. */
 const OTHERS_MS = 5_000;
+// In the other tabs let every frame hear the press before sending it away. Only the first tab posts the logout.
+onSignIn(async (now) => {
+  if (now !== "signing-out" || leaves) return;
+  leaves = true;
+  await Promise.resolve();
+  covered ??= cover("Signing out…");
+  const wait = (ms: number) => new Promise((done) => setTimeout(done, ms));
+  // Give the first tab time to clear the cookie before this address opens again.
+  const ended = new Promise<void>((done) => onAccountChanged(() => (!signOutUnderWay() || !signOutNoted()) && done()));
+  const account = Promise.race([ended, wait(OTHERS_MS)]);
+  keepWork(answered);
+  await Promise.all([Promise.race([appsLeave(), wait(SIGN_OUT_PUSH_MS)]), account]);
+  goWithoutFrames(() => location.reload());
+});
 /** Kept in this tab as it signs out by another's press while the work here isn't known to be saved: the next page says so, and not whose or what. */
 const LEFT_WORK = "alto-signed-out-unsaved";
 const keepWork = (work: Work): void => {
@@ -297,7 +321,7 @@ export function watchSignOut(quiet: Promise<void> = Promise.resolve()): void {
     if (it.user !== now) return void (accountNow().status !== "unavailable" && noteSigningOut(undefined));
     const left = it.by + (notedHere() || it.by <= began ? 0 : OTHERS_MS) - Date.now();
     const due = it.by - Date.now();
-    if (left > 0 && due <= 0) callLast();
+    if (!leaves && left > 0 && due <= 0) callLast();
     if (left > 0) return void (timer = setTimeout(look, due > 0 ? due : left));
     if (accountNow().status === "signed-in" && !leaves) signOut();
   };
@@ -309,6 +333,15 @@ export function watchSignOut(quiet: Promise<void> = Promise.resolve()): void {
   window.addEventListener("pageshow", (e) => {
     // Back to the page of a sign-out: what it holds is of whoever signed out, so it stays covered and starts anew.
     if (e.persisted && leaves) return location.reload();
+    if (e.persisted) {
+      const was = personOfPage() ?? personNow();
+      const press = lastPress();
+      if (!othersHere() && press && press !== openedAt) holdForSignOut();
+      void loadAccount(true).then((now) => {
+        // Another signed-in person already starts a fresh page (next-person.ts), unless this one was held closed.
+        if (!leaves && (othersHere() || (was === null && now.status === "signed-in"))) goWithoutFrames(() => location.reload());
+      });
+    }
     look();
   });
 }

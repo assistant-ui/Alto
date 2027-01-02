@@ -142,14 +142,13 @@ async function leftWords(user: string, gone: AbortSignal): Promise<{ kept: boole
 async function sure(user: string): Promise<boolean> {
   // Till the question, every tab waits (signing-out.ts).
   noteSigningOut({ user, by: Date.now() + SAVE_MS + CLOSED_MS + ANSWER_MS });
-  let here: Work = "unknown";
-  let elsewhere: Work = "unknown";
+  let windows: [Work, Work] = ["unknown", "unknown"];
   let over = false;
   const look = async () => {
     for (; !over; await new Promise((r) => setTimeout(r, 500))) {
       const both = await Promise.all([known(workHere(), SAVE_MS), known(workElsewhere(), SAVE_MS)]);
       if (over) return;
-      [here, elsewhere] = both;
+      windows = both;
       if (workOf(both) === "saved") return;
     }
   };
@@ -174,12 +173,13 @@ async function sure(user: string): Promise<boolean> {
     clearTimeout(quiet);
     unsay?.();
   }
-  const open = workOf([here, elsewhere]);
+  const [here] = windows;
+  const open = workOf(windows);
   if (open === "saved" && !left) return true;
   const by = Date.now() + ANSWER_MS;
   noteSigningOut({ user, by });
   const text = [
-    open === "unsaved" && "Your last changes aren't saved yet. If you sign out now, they're lost.",
+    open === "unsaved" && `Your last changes${here === "saved" ? " in another Alto window" : ""} aren't saved yet. If you sign out now, they're lost.`,
     open === "unknown" && `${here === "unknown" ? "An open app" : "Another Alto window"} didn't say whether your changes there are saved. If they aren't and you sign out now, they're lost. To be sure, cancel and look there first.`,
     left === "unknown" ? "Alto couldn't check this device for unsaved changes. If there are any and you sign out now, they're lost." : left?.text,
   ];

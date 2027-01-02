@@ -6,6 +6,7 @@
 // Signed out alone isn't that: the same person may come back, to what is still open here. A sign-in that can't be read is
 // nobody's either. A page loaded again takes whoever is signed in then for its own, so tabs never reload each other in
 // turn. One that holds work which isn't saved may stay, closed to them: then it asks the cloud for nothing at all.
+import { leavingForSignOut } from "../sign-in/sign-out";
 import { accountNow, loadAccount, onAccountChanged, othersHere } from "../session";
 import { PERSON_HEADER } from "../../../../../packages/protocol/src/cloud-headers";
 import { goWithoutFrames } from "../../runtime/sandbox/leave-frame";
@@ -19,7 +20,7 @@ export function startOverForNextPerson(): void {
     const account = accountNow();
     if (account.status !== "signed-in") return;
     mine ??= account.user.id;
-    if (account.user.id !== mine) goWithoutFrames(() => location.reload());
+    if (account.user.id !== mine && !leavingForSignOut()) goWithoutFrames(() => location.reload());
   };
   look();
   onAccountChanged(look);
