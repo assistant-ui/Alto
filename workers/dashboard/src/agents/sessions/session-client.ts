@@ -254,9 +254,9 @@ export const filesBeside = async (where: Where, f: { app: string; lw: string }):
 /** Opens a file in the session: under `alias` when the person gave one, else the session picks one free from its name. */
 export const openInSession = async (where: Where, id: string, file: { app: string; lw: string; name: string; alias?: string; role?: string; with?: string; access?: ToolAccess }, as?: string) =>
   (await call<{ session: AgentSessionView }>(where, `/${id}/files`, { as, method: "POST", body: file })).session;
-/** alto.agents.attach (agent-start.ts): the file open in the session, as it is when it is already, and its agent hearing it. */
-export const attachInSession = async (id: string, file: { app: string; lw: string; name?: string; role: "editor" }) =>
-  (await call<{ session: AgentSessionView }>(undefined, `/${id}/files`, { method: "POST", body: { ...file, hear: true } })).session;
+/** alto.agents.attach (agent-start.ts): the file's session hears all its events. One that isn't open there opens only as the person `picked` it (attachPicked). */
+export const attachInSession = async (id: string, file: { app: string; lw: string; name?: string; role: "editor" }, picked = false) =>
+  (await call<{ session: AgentSessionView }>(undefined, `/${id}/files`, { method: "POST", body: { ...file, hear: true, ...(picked && { picked }) } })).session;
 /** Closes a file on its own server alone: session-pair.ts's closeFile is the whole close, and the only caller. */
 export const closeInSession = async (where: Where, id: string, alias: string, as?: string) => (await call<{ session: AgentSessionView }>(where, `/${id}/files/${encodeURIComponent(alias)}`, { as, method: "DELETE", asked: "closing" })).session;
 export const openConnection = async (where: Where, id: string, connection: string, alias?: string, access?: ToolAccess) =>
@@ -391,7 +391,7 @@ export const tellClosed = (session: string, files: readonly string[]): void =>
  */
 export async function attachPicked({ id, conversation }: { id: string; conversation?: true }, file: { app: string; lw: string; name?: string; role: "editor" }, told: string | undefined): Promise<AgentSessionView> {
   if (conversation && !told) throw new Error("Open this file from the session's page in Agents.");
-  const v = await attachInSession(id, file);
+  const v = await attachInSession(id, file, true);
   tellOpened(id, { [file.lw]: file.name ?? "" });
   return v;
 }

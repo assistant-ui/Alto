@@ -1928,6 +1928,8 @@ export class SessionCore {
       const input = await this.#place.files.toOpen(args.file, role, m.owner, m.origin);
       if (!input) return textResult("Nothing there, or it isn't the person's to open.", true);
       if (this.#files().some((f) => !f.kind && f.app === input.app && f.lw === input.lw)) return textResult("This file is open in this session already.", true);
+      const by = m.startedBy;
+      if (by?.conversation && by.app === input.app && by.lw === input.lw) return textResult("This file started the session: the person adds it back, in Alto.", true);
       const r = await this.#open(m.owner, { ...input, by: g.name, at: Date.now(), tools: [], events: [], subscriptions: [] }, undefined, may, true);
       if ("error" in r) return textResult(r.message, true);
       const names = await plain?.();

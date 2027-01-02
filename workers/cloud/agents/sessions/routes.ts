@@ -21,8 +21,9 @@
 //                                           pinned to Alto's top bar, or not
 //   POST   /agents/<id>/files { app, lw, name?, alias?, role?, access? } | { path, alias?, role?, access? }
 //                                           opens one of their files in it (path: its address, for the CLI)
-//                                           hear: true (alto.agents.attach): open already is fine, and the
-//                                           session is subscribed to all its events
+//                                           hear: true (alto.agents.attach): the session is subscribed to all
+//                                           its events. One that isn't open opens only with picked: true, as
+//                                           the person picked it in Alto
 //                                           with: <lw> (the person, in Alto: never a CLI): one the open file <lw> lists; it
 //                                           closes with that one
 //   GET    /agents/beside?app=&lw=          the files a file of theirs lists beside itself: { files: [{ id, name }] }, on
@@ -399,13 +400,13 @@ export async function agentsRoute(request: Request, path: string, user: string, 
     if (!v.toolAccess) return fail("try-again", "Alto is updating. Try again in a minute.", 503);
   }
   if (rest === "/files" && request.method === "POST") {
-    const body = (await jsonBody(request)) as (FileAsk & { hear?: unknown; with?: unknown; access?: unknown }) | null;
+    const body = (await jsonBody(request)) as (FileAsk & { hear?: unknown; picked?: unknown; with?: unknown; access?: unknown }) | null;
     if (cli && body?.with !== undefined) return browserOnly();
     const input = await fileToOpen(body ?? {}, user, origin, exports);
     if (!input) return fail("not-found", "Nothing there, or it isn't shared with you.", 404);
     if (body?.hear === true) {
       if (body.access !== undefined) return fail("bad-request", "Set tool access on the open file in the session.", 400);
-      return attach(input);
+      return attach(input, body.picked === true);
     }
     const unsupported = body?.access !== undefined && await checkAccessSupport();
     if (unsupported) return unsupported;
@@ -414,16 +415,17 @@ export async function agentsRoute(request: Request, path: string, user: string, 
     return await changed();
   }
   /**
-   * alto.agents.attach: the file open in the session (as it is, when it is already), which is subscribed to all its
-   * events. A session object on the build before hear (for a few minutes after a deploy) answers try-again, and a file
-   * opened for it closes again.
+   * alto.agents.attach: the file open in the session (as it is, when it is already; else only as the person `picked` it),
+   * which is subscribed to all its events. A session object on the build before hear (for a few minutes after a deploy)
+   * answers try-again, and a file opened for it closes again.
    */
-  async function attach(input: NonNullable<Awaited<ReturnType<typeof fileToOpen>>>): Promise<Response> {
+  async function attach(input: NonNullable<Awaited<ReturnType<typeof fileToOpen>>>, picked: boolean): Promise<Response> {
     const v = await stub.view(user);
     if (!v) return fail("no-session", "No such session.", 404);
     let alias = v.files.find((f) => !f.kind && f.app === input.app && f.lw === input.lw)?.alias;
     const opening = !alias;
     if (!alias) {
+      if (!picked) return fail("no-session", "No live session with this file open.", 404);
       const r = await stub.openFile(user, input, await handle());
       if ("error" in r) return fail(r.error, r.message, r.status);
       alias = r.file.alias;
