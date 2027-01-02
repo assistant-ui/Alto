@@ -208,7 +208,7 @@ export function watchShellErrors(): void {
   // by the rule an app's page follows too.
   watchStaleChunks(fileShellError);
   // Storage that is blocked is told and filed once, not for everyone who asked for it.
-  watchPageReports(fileShellError, (reason) => isStaleChunk(reason) || reason instanceof StorageBlocked);
+  watchPageReports((code, message) => fileShellError(code, message), (reason) => isStaleChunk(reason) || reason instanceof StorageBlocked);
   // The shell's own slow spots, as an app page's are, with the React work in each.
   const spots = watchSlowSpots((report) => perf.file({ app: SHELL_APP, version: shellBuild().slice(0, 12) }, report), watchCommits());
   const flushAll = () => {

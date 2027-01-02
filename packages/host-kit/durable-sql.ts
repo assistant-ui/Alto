@@ -1,3 +1,4 @@
+/// <reference lib="es2024.promise" />
 /// <reference lib="es2025.iterator" />
 // node:sqlite as a Durable Object's SQLite (ctx.storage.sql), for the code that runs Durable Object code off workerd: a
 // host's box (box-entry.ts, which loads this file as it is, so it stays TypeScript Node can strip), the app stub

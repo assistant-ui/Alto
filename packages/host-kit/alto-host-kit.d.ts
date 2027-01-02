@@ -398,6 +398,8 @@ export interface ErrorReport {
   code: string;
   message: string;
   route?: string;
+  /** Only for the shell's part/sidebar. */
+  sidebar?: "header" | "search" | "pages" | "pictures" | "account" | "sections" | "pinned" | "files" | "connections" | "apps" | "recents";
   count: number;
 }
 /** Kit 62: the `{ reports }` a shell posts (parsed), as the cloud reads it: at most 20, only the well-formed ones, with no address's query, fragment or path in a message. Undefined when it isn't such a body. */

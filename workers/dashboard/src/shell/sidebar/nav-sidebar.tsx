@@ -702,8 +702,8 @@ function useSectionSources(Section: SectionComponent) {
         {o.label}
       </MenuItem>
     ));
-  /** Its files and apps are read, so what is empty is. */
-  const ready = !!tree && !(tree instanceof Error) && !!installed;
+  /** The listing once both files and apps have been read, so an empty section is known to be empty. */
+  const ready = installed && !(tree instanceof Error) ? tree : undefined;
   // Choices for the whole sidebar, in every section's menu.
   const organize = (
     <MenuSub icon="sidebar-left" label="Organize sidebar">
@@ -1115,7 +1115,7 @@ function showRecents({ by, off, ready, apps, above, inPinned, files, isApp, tree
 }
 
 function RecentRows({ rows }: SectionProps) {
-  const { Section, files, isApp, installed, inPinned, apps, opened, by, added, above, view, ready, states, tree,
+  const { Section, files, isApp, installed, inPinned, apps, opened, by, added, above, view, ready, states,
     fileRow, appRow, pathname, organize, choices, types, typeRows, hideOne, iconChoice, showSections } = rows;
   const navigate = useNavigate();
   // The apps being made.
@@ -1267,7 +1267,7 @@ function RecentRows({ rows }: SectionProps) {
   return (
     <>
       <Section label="Recents" keepAs="recents" end={filters}>
-        {ready && shown.length === 0 && states?.get(CLOUD) !== "loading" && <p className={hint}>{filtered ? "Nothing matches." : unlisted(tree) ?? "What you open shows up here."}</p>}
+        {ready && shown.length === 0 && states?.get(CLOUD) !== "loading" && <p className={hint}>{filtered ? "Nothing matches." : unlisted(ready) ?? "What you open shows up here."}</p>}
         {groups?.map((g) => (
           <SidebarGroup key={g.name} label={g.name}>
             {g.rows.map(row)}
