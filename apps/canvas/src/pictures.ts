@@ -1,6 +1,7 @@
 // A picture on its way to the board: a file a person dropped, pasted or chose, made small enough to send (a request
 // carries 1 MB at most, MAX_IMAGE_CHARS; a board shared by a link takes much less), with the size
 // it is shown at.
+import { pictureKind } from "alto-ui/picture-kind";
 import { MAX_IMAGE_CHARS } from "../shared/board";
 
 /** `stilled`: it moved, and had to be drawn again, which keeps one frame. */
@@ -79,7 +80,8 @@ export async function pictureOf(file: Blob, max = MAX_IMAGE_CHARS): Promise<Pict
     await img.decode().catch(() => Promise.reject(new Error(NO_PICTURE)));
     const { naturalWidth: w, naturalHeight: h } = img;
     if (!w || !h) throw new Error(NO_PICTURE);
-    if (KEPT.test(file.type)) {
+    // Its type comes from its name. HEIC named .jpg opens in Safari, and then in no other browser: that one is drawn again.
+    if (KEPT.test(file.type) && KEPT.test(`image/${await pictureKind(file)}`)) {
       const data = await read(file);
       if (data.length <= max) return { data, w, h };
     }

@@ -1,5 +1,6 @@
 // A picture as somebody gives it, made ready to be kept: its own bytes where every browser can show them, and drawn anew
 // where not (a HEIC photo, a drawing) or where it has more pixels than Images works with.
+import { pictureKind } from "alto-ui/picture-kind";
 import { fitted, KEPT, type Size } from "../shared/picture";
 import { canvasOf } from "./render";
 
@@ -26,7 +27,7 @@ export async function takeIn(file: File): Promise<{ file: File; size: Size; resi
   const size = fitted(is);
   const resized = size.w < is.w || size.h < is.h;
   // Its type comes from its name. HEIC named .jpg opens in Safari, and then in no other browser.
-  if (!resized && !drawing && KEPT.includes(file.type) && (await shownEverywhere(file))) return { file, size: is, resized };
+  if (!resized && !drawing && KEPT.includes(file.type) && (await pictureKind(file))) return { file, size: is, resized };
   const [canvas, ctx] = canvasOf(size);
   ctx.drawImage(drawn, 0, 0, size.w, size.h);
   // A photo stays a photo: as a PNG it would be many times as large.
@@ -35,12 +36,6 @@ export async function takeIn(file: File): Promise<{ file: File; size: Size; resi
   if (!blob) throw unreadable(file);
   const name = `${file.name.replace(/\.[^.]+$/, "") || "Picture"}.${type === "image/png" ? "png" : "jpg"}`;
   return { file: new File([blob], name, { type }), size, resized };
-}
-
-/** Whether its bytes are a PNG, a JPEG, a GIF, a WebP or an AVIF, whatever its name says. */
-async function shownEverywhere(file: File): Promise<boolean> {
-  const start = String.fromCharCode(...new Uint8Array(await file.slice(0, 64).arrayBuffer()));
-  return /^(\x89PNG|\xff\xd8\xff|GIF8|RIFF.{4}WEBP|.{4}ftyp(.{4})*?avi[fs])/s.test(start);
 }
 
 const unreadable = (file: File) => new Error(`${file.name || "This file"} isn't a picture this browser can open.`);

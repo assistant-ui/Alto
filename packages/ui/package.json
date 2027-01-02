@@ -137,6 +137,7 @@
     "./move-question": "./src/storage/move-question.tsx",
     "./ask-again": "./src/files/ask-again.ts",
     "./original": "./src/files/original.ts",
+    "./picture-kind": "./src/files/picture-kind.ts",
     "./original-host": "./src/files/original-host.ts",
     "./original-parts": "./src/files/original-parts.ts",
     "./once": "./src/storage/once.ts",
