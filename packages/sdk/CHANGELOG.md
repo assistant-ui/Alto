@@ -12,6 +12,8 @@ Versions below 0.0.1 (0.0.50 and down) were published as `@assistant-ui/appos`, 
   Before, one was made all the same. Link yours, or leave the option out.
 - Experimental `alto.liveWorkers.create(className, { title })` suggests the new file’s name. The second argument is
   optional. The app can still use `alto.setTitle` until the person renames the file. Older shells and hosts may ignore it.
+- `withAlto`: an app whose start page is a static one in `pages/` (`pages/index.tsx` without `getStaticProps`) builds.
+  Before, `next build` ended with `An app needs an index.html at its root`.
 
 ## 0.0.21
 
