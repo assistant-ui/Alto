@@ -192,6 +192,8 @@ Local phone numbers stay whole with or without a space after the comma.
 For example, `9:30,0151 23456789` gives `9:30` and `0151 23456789`.
 Digits alone stay with the time, so `2026-12-29,9:30,5` gives `2026-12-29` and `9:30,5`.
 Map scales such as `1:50,000` and `1:10,000,000` and lap times such as `1:23,45` stay whole.
+After hours and minutes or a map scale, a comma separates a number with a decimal point, a fraction or a mixed number.
+For example, `9:30,12.50` gives `9:30` and `12.50`, and `1:50,000,1 1/2` gives `1:50,000` and `1 1/2`.
 A price after a comma stays separate from a scale such as `1:5,000`, `1:63,360`, `1:250,000` or `1:2,500,000`.
 For example, `1:250,000,1 200 €` gives `1:250,000` and `1 200 €`, and `1:10,000,000,5 €` gives
 `1:10,000,000` and `5 €`. Shortcuts reads `1:12,500,5 €` as a time (`1:12`) and a price (`500,5 €`).
