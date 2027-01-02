@@ -1,5 +1,6 @@
 // The page's Markdown: what a blueprint uses (headings, paragraphs, lists, code, quotes, rules and `Label: value`
 // facts), built as React elements, never HTML strings, so nothing in a blueprint runs.
+import { addressEnd } from "alto-ui/bare-address";
 import type { ReactNode } from "react";
 import { INLINE } from "../shared/inline";
 
@@ -10,9 +11,22 @@ import { INLINE } from "../shared/inline";
 export function inline(text: string): ReactNode[] {
   const out: ReactNode[] = [];
   let last = 0;
-  for (const m of text.matchAll(INLINE)) {
+  const pattern = new RegExp(INLINE);
+  for (let m; (m = pattern.exec(text)); pattern.lastIndex = last) {
     if (m.index > last) out.push(text.slice(last, m.index));
     const k = m.index;
+    const end = m.groups!.url ? addressEnd(m[0]) : m[0].length;
+    if (end < m[0].length) {
+      // Read the shorter address again in case it now ends in ASCII punctuation.
+      const prefix = m[0].slice(0, end);
+      pattern.lastIndex = 0;
+      m = pattern.exec(prefix);
+      if (!m) {
+        out.push(prefix);
+        last = k + end;
+        continue;
+      }
+    }
     const { code, strong, em, slanted, label, href, url } = m.groups!;
     if (code) out.push(<code key={k} className="inline-code">{code.replace(/^ (.*) $/, "$1")}</code>);
     else if (strong) out.push(<strong key={k} className="font-semibold">{inline(strong)}</strong>);
