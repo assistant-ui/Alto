@@ -593,7 +593,7 @@ async function deploy(reasons) {
     if (prepush) requeue(reasons);
     return;
   }
-  // A commit that failed is tried again only when asked (its push, or POST /kick), not on every poll or reconnect.
+  // Polls and reconnects alone never retry a failed commit.
   if (sha === state.failed && !reasons.some((r) => r.after === sha || r.force || r.prepush === sha)) return;
   let out = `runs/${sha}.log`;
   for (let n = 2; existsSync(join(LOGS, out)); n++) out = `runs/${sha}-${n}.log`;
@@ -672,6 +672,7 @@ async function deploy(reasons) {
       const summary = JSON.parse(/^deploy\.mjs: (.*)$/m.exec(r.text)?.[1] ?? "{}");
       for (const [part, detail] of Object.entries(summary.parts ?? {})) record.parts[part] = detail;
       if (r.code === 3) return { ...summary, olderUnder: true };
+      if (name === "deploy" && r.code === 4 && !reasons.some((r) => r.retry === sha)) return { ...summary, retry: true };
       if (r.code !== 0) throw new Error(`${name} failed (exit ${r.code}): ${(summary.errors ?? []).join("; ") || r.text.trim().split("\n").slice(-3).join(" | ").slice(0, 300)}`);
       if (name === "pack") record.parts["checker pack"] = { ms: Date.now() - start };
       else lap(name);
@@ -738,6 +739,11 @@ async function deploy(reasons) {
       await step("sign", "deployer", { ALTO_CLI_RELEASE_KEY: releaseKey });
     }
     const deployed = await step("deploy", "deployer", { CLOUDFLARE_API_TOKEN: token, ALTO_DEPLOY_MAIN_URL: main, ...(builtFiles && { ALTO_BUILT_FILES_R2_TOKEN: builtFiles }) });
+    if (deployed.retry) {
+      log(`${sha.slice(0, 8)}: final dashboard check failed (logs/${out}), retrying main once`);
+      kick({ why: "retry final dashboard check", retry: sha, force: true });
+      return;
+    }
     if (deployed.olderUnder) {
       log(`${sha.slice(0, 8)}'s cloud or sandbox may be live under a newer dashboard (${(deployed.live ?? deployed.main)?.slice(0, 8)}): deploying main again`);
       record.superseded = deployed.live ?? deployed.main;

@@ -20,7 +20,8 @@
 // Newest wins: the CLI's release build and the dashboard version's tag are the commit's time, and before deploying
 // and again right before the dashboard's promote, deploy looks at the live dashboard's tag and at main's head (ALTO_DEPLOY_MAIN_URL,
 // below). When main moved on, or a newer commit is live (a deploy by hand beside the runner, or a late one, say), it stops: exit 0 ("superseded"), as the newer commit's deploy follows; but 3 when that's found after this
-// one's cloud or sandbox deployed: whoever ran this deploys main again.
+// one's cloud or sandbox deployed: whoever ran this deploys main again. Exit 4 asks the runner to try main once
+// more when the final checks couldn't confirm the dashboard version.
 //
 // Each step has one deadline, 4 minutes (a hung cf command or build fails it, its parts' process groups killed, as they
 // are when this is stopped), each part's
@@ -302,7 +303,7 @@ async function promoteAll(uploaded, liveAtUpload) {
   // live. Its cloud or sandbox, if either went live, may now be over the newer commit's (whose deploy can have done them
   // already): exit 3, and main deploys again (deploy-worker.mjs puts back each Worker that differs from main's).
   const check = await uploadAll([], all);
-  if (!check.ok) finish({ parts: all, errors: check.errors }, 1);
+  if (!check.ok) finish({ parts: all, errors: check.errors }, 4);
   const { before: after, moved: movedSince, ids } = check;
   if (after || movedSince) {
     const changed = Object.entries(w.parts).filter(([, v]) => !v.skipped).map(([k]) => k);
@@ -313,9 +314,9 @@ async function promoteAll(uploaded, liveAtUpload) {
   if (uploaded["dashboard upload"].skipped) finish({ parts: { ...all, "dashboard promote": { ms: 0, skipped: true } } });
   // Here, not as a part of its own: a process more, and a connection to Cloudflare's API more, are ~0.3 s.
   const start = Date.now();
-  const error = await promoteDashboard(DASHBOARD_CONFIGS, versions, liveAtUpload, ids).then(() => undefined, (e) => e.message);
+  const error = await promoteDashboard(DASHBOARD_CONFIGS, versions, liveAtUpload, ids).catch((e) => e);
   const ms = Date.now() - start;
-  const head = `dashboard promote: ${error ? `failed (${error})` : "done"} in ${(ms / 1000).toFixed(1)}s`;
+  const head = `dashboard promote: ${error ? `failed (${error.message})` : "done"} in ${(ms / 1000).toFixed(1)}s`;
   console.log(gh && error ? `::error::${head}` : `--- ${head}`);
-  finish({ parts: { ...all, "dashboard promote": { ms, skipped: false } }, ...(error && { errors: [head] }) }, error ? 1 : 0);
+  finish({ parts: { ...all, "dashboard promote": { ms, skipped: false } }, ...(error && { errors: [head] }) }, error?.lastCheck ? 4 : error ? 1 : 0);
 }

@@ -5,7 +5,7 @@
 //   ~/.nomos/coordinator/bin/cloudflare node scripts/back.mjs        says what it would do
 //   ~/.nomos/coordinator/bin/cloudflare node scripts/back.mjs --go   does it
 // Add --with-older-secrets to confirm the older version's secrets.
-import { API, confirmLive, dashboardConfigs, liveVersionId, promote } from "./deploy/promote.mjs";
+import { API, confirmLive, dashboardConfigs, promote } from "./deploy/promote.mjs";
 
 const args = process.argv.slice(2);
 const go = args.includes("--go");
@@ -96,8 +96,9 @@ async function secretChanges({ live, to, history: { listed, detail } }) {
   return changes;
 }
 
-async function put(config, id, message) {
+async function put(config, expected, id, message) {
   const options = { token, settings: false, message };
+  await confirmLive(config, expected);
   try {
     await promote(config, id, options);
   } catch (e) {
@@ -109,6 +110,7 @@ async function put(config, id, message) {
       throw e;
     }
     console.log(`${config.name}: ${reason}`);
+    await confirmLive(config, expected);
     const timer = setTimeout(() => console.log(`${config.name}: rollback waits for a yes in the vault.`), 2_000);
     try {
       await promote(config, id, { ...options, olderSecrets: true });
@@ -147,16 +149,15 @@ else {
   for (const worker of todo) {
     const { config, to } = worker;
     try {
-      await put(config, to.id, `back from ${newest.sha.slice(0, 8)}, by hand`);
+      await put(config, worker.live.id, to.id, `back from ${newest.sha.slice(0, 8)}, by hand`);
       first = worker;
     } catch (e) {
       console.error(`back: ${config.name}: ${e.message}`);
       if (first) {
         // Restore the pair only if the second Worker stayed put and the first still has our version.
         try {
-          confirmLive(config, worker.live.id, await liveVersionId(config));
-          confirmLive(first.config, first.to.id, await liveVersionId(first.config));
-          await put(first.config, first.live.id, "restore previous dashboard");
+          await confirmLive(config, worker.live.id);
+          await put(first.config, first.to.id, first.live.id, "restore previous dashboard");
           console.error(`Restored ${first.config.name} to its original version.`);
         } catch (error) {
           console.error(`Could not restore ${first.config.name}: ${error.message}. Check both live versions.`);

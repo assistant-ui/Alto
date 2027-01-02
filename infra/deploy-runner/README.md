@@ -55,7 +55,7 @@ pre-push path needs the pushing clone's `.git` mounted at `/host/alto.git`; with
 
 - State, the running deploy and the last runs: `curl -s localhost:47870`
 - What the deployed commit's shell was built from, which `pnpm land` asks to know whether a landing changes it: `curl -s localhost:47870/reads`
-- Deploy main now (a commit that failed is tried again only this way or by its push): `curl -X POST -H 'x-alto-prepush: 1' localhost:47870/kick`
+- Deploy main now (exit 4 from the final dashboard check also schedules one retry of main): `curl -X POST -H 'x-alto-prepush: 1' localhost:47870/kick`
 - Logs are written in the `alto-deploy-runner-logs` volume (builder can't write them) and copied each second to
   `~/.alto-deploy-runner/logs/runner` by the `alto-deploy-logs` container (`mirror-logs.mjs`). The watchdog's are
   `~/.alto-deploy-runner/logs/watch.log`, its line about the health check too; the check's own, about a page that

@@ -37,9 +37,11 @@ export const dashboardConfigs = () => Promise.all(["workers/dashboard", "workers
 export const versionFile = (dir, config) => join(resolve(dir), `${config.name}.version.json`);
 /** Puts the dashboard versions an upload wrote in `dir` live, both Workers at once. */
 export async function promoteDashboard(configs, dir, expected, live) {
-  // Keep both live versions if either Worker changed during the upload.
-  configs.forEach((config, i) => confirmLive(config, expected[i], live[i]));
   const versions = configs.map((config) => uploadedVersion(versionFile(dir, config), config.name));
+  // Confirm both versions after the other checks and before either write.
+  await Promise.all(configs.map((config, i) => confirmLive(config, expected[i], live[i]))).catch((e) => {
+    throw Object.assign(e, { lastCheck: true });
+  });
   await Promise.all(configs.map((config, i) => promote(config, versions[i])));
   const path = join(dir, "dashboard.fingerprint");
   if (existsSync(path)) {
@@ -84,8 +86,8 @@ export function uploadedVersion(file, name) {
   throw new Error(`No version id in ${file}`);
 }
 
-export function confirmLive(config, expected, live) {
-  if (!expected || live !== expected) throw new Error(`${config.name}: cannot confirm the same version is still live`);
+export async function confirmLive(config, expected, observed = expected) {
+  if (!expected || observed !== expected || (await liveVersionId(config)) !== expected) throw new Error(`${config.name}: cannot confirm the same version is still live`);
 }
 
 /** `settings` false skips the settings' call, for a version whose config is the live one's. */
@@ -96,10 +98,12 @@ export async function promote(config, versionId, { olderSecrets = false, token =
       method,
       headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
       ...(body && { body: JSON.stringify(body) }),
-      // The vault may send HTTP 200 while waiting for approval. A later refusal comes in the body.
+      // At another address, and with older secrets, a change may wait for a person's yes. Giving up would say that it isn't
+      // made while it still can be.
       ...(!((process.env.CLOUDFLARE_API_BASE_URL || olderSecrets) && method !== "GET") && { signal: AbortSignal.timeout(30_000) }),
     });
     const answer = await res.json().catch(() => ({}));
+    // The vault may send HTTP 200 while it waits for that yes. A later refusal comes in the body.
     if (!answer.success) {
       const error = new Error(`${method} ${path}: ${res.status} ${JSON.stringify(answer.errors ?? answer)}`);
       throw Object.assign(error, { status: res.status, errors: Array.isArray(answer.errors) ? answer.errors : [] });
