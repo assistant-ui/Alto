@@ -1319,8 +1319,8 @@ export type SwitchesInput = { refresh?: unknown } & (
 /** One agent session, as Alto Cloud runs it: its methods are the Durable Object's, its MCP server is serve(). */
 export declare class SessionCore {
   constructor(place: SessionPlace);
-  /** Kit 109: hosted reserves the session for the agent Alto runs. agentsOpen false: agents open no files until the person turns it on. Absent, a place with files lets them. */
-  create(input: { id: string; owner: string; name: string; origin: string; url: string; agentsOpen?: boolean; hosted?: boolean; startedBy?: { app: string; lw: string; conversation?: true; writes?: true } }): boolean;
+  /** agentsOpen false: agents open no files until the person turns it on. Absent, a place with files lets them. */
+  create(input: { id: string; owner: string; name: string; origin: string; url: string; agentsOpen?: boolean; startedBy?: { app: string; lw: string; conversation?: true; writes?: true } }): boolean;
   view(user: string): {
     id: string;
     name: string;
@@ -1330,7 +1330,6 @@ export declare class SessionCore {
     why?: "restarted";
     trashed?: number;
     agentsOpen: boolean;
-    hosted?: true;
     /** Kit 68. The host supports choosing tools when opening a file or connection. */
     toolAccess?: true;
     startedBy?: { app: string; lw: string; conversation?: true; writes?: true };

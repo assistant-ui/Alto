@@ -10,8 +10,7 @@ Versions up to 0.0.10 were published as `@alto-os/host`. Those below 0.0.1 (0.0.
 - Nothing changes in what this package exports. It marks the commit that a host takes its host kit from: kit 109.
   With it, an agent session has one agent. `SessionCore.cliGrant` answers `{ error: "has-agent", message }` while another is
   there (answer it with 409), and `platformAgentConsent` takes `replaces`, the agent that the person agreed to replace.
-  `create` takes `hosted` for a session whose agent the host runs itself. `MAX_SESSION_AGENTS` is gone. Sessions that have
-  several agents keep them.
+  `MAX_SESSION_AGENTS` is gone. Sessions that have several agents keep them.
 
 ## 0.0.28
 
