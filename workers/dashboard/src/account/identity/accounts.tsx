@@ -304,7 +304,7 @@ function AccountSettings({ account: a, isDefault }: { account: ShellAccount; isD
     try {
       if (action === "default") await setDefaultHost(a.host);
       // Its account has left this dialog by now, so the page says it.
-      else if (!(await removeHost(a.host))) say(`Signed out on this device. ${a.host} didn't answer, so the sign-in may stay valid there until you end it on that computer.`, true);
+      else if (!(await removeHost(a.host))) say(`Signed out on this device. Alto couldn't tell ${a.host}, so the sign-in may stay valid there until you end it on that computer.`, true);
     } catch (e) {
       const why = action === "default" ? "Couldn't change the default account." : "Couldn't sign out on this device.";
       setError({ action, message: `${why} ${words(e)}` });
