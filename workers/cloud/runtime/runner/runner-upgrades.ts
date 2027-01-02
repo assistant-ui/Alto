@@ -11,6 +11,7 @@ import { fail, json } from "../../answers";
 import { log } from "../../platform/log";
 import { jsonBody } from "../requests";
 import type { KeptCall, Meta } from "./app-runner";
+import { FileGone } from "./runner-errors";
 
 /** A LiveWorker reads its feeds on a request at most this often (in memory; the store's poll is the rest). */
 const FEED_MEMO_MS = 60_000;
@@ -63,6 +64,7 @@ export class RunnerUpgrades {
    * version, or the owner approves (a user's own instance: implicitly). Answers the refusal; nothing lets it through.
    */
   async gate(call: KeptCall, isOwner: boolean): Promise<Response | undefined> {
+    if (!this.deps.meta()) throw new FileGone();
     const { version, build, hash } = call.client;
     const client: Release = { version, build };
     // A CLI carries no bundle: the build the LiveWorker runs serves it, and it never starts one (followFeeds may have moved it to its feed's newest).
@@ -97,7 +99,8 @@ export class RunnerUpgrades {
           throw e;
         })));
       // Another request may have upgraded the LiveWorker while this one waited: re-read before asking anyone.
-      running = this.deps.running()!;
+      running = this.deps.running();
+      if (!running) throw new FileGone();
       const pending = this.pending();
       if (!upgraded && hash !== running.bundleHash && releaseLess(releaseOf(running), client)) {
         if (!pending || pending.hash !== hash) {
@@ -138,6 +141,7 @@ export class RunnerUpgrades {
     if ((this.#feedChecked.get(key) ?? 0) > Date.now() - 60_000) return false;
     this.#feedChecked.set(key, Date.now());
     const said = await this.deps.readFeeds(await this.deps.trustedFeeds(running));
+    if (!this.deps.meta()) return false;
     for (const { feed, entries } of said) {
       const entry = entries?.find((e) => sameRelease(e, client));
       if (!entry) continue;
