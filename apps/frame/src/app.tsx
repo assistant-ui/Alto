@@ -4,7 +4,7 @@ import { Canvas } from "./canvas/canvas";
 import { useKeyboard } from "./canvas/use-keyboard";
 import { deleteSelection } from "./state/actions";
 import { type Editor, EditorContext, useEditor, useEditorState } from "./state/editor";
-import { IconButton } from "./ui/controls";
+import { endTyping, IconButton } from "./ui/controls";
 import { Icon } from "./ui/icons";
 import { LayersPanel } from "./ui/layers-panel";
 import { Notice } from "./ui/notice";
@@ -47,6 +47,11 @@ function StaticToolbar() {
   );
 }
 
+/** A panel that goes fires no blur, and its buttons don't take the focus (useKeyboard): what is typed there is taken first. Words on the canvas stay open. */
+const leavePanel = () => {
+  if (document.activeElement?.closest("aside, [role=dialog]")) endTyping();
+};
+
 /** Whether a field has the caret: what is typed there, a color's code, say, is no change yet, so Alto looks for itself (alto.onRestart). */
 export const typing = () => document.activeElement instanceof HTMLElement && document.activeElement.matches("input, textarea, [contenteditable]");
 
@@ -54,17 +59,18 @@ function EditorShell({ isPhone, layer }: { isPhone: boolean; layer?: ReactNode }
   const editor = useEditor();
   const [sheet, setSheet] = useState<Sheet>(null);
   const canDelete = useEditorState((s) => !s.readOnly && s.selection.length > 0);
+  const show = (next: Sheet) => (leavePanel(), setSheet(next));
   useKeyboard(editor);
   return (
     <Layout
       isPhone={isPhone}
-      toolbar={<Toolbar sheet={sheet} onSheet={setSheet} isPhone={isPhone} />}
+      toolbar={<Toolbar sheet={sheet} onSheet={show} isPhone={isPhone} />}
       left={<LayersPanel />}
       right={<PropertiesPanel />}
       sheet={
         isPhone &&
         sheet && (
-          <BottomSheet label={sheet === "layers" ? "Layers" : "Properties"} onClose={() => setSheet(null)}>
+          <BottomSheet label={sheet === "layers" ? "Layers" : "Properties"} onClose={() => show(null)}>
             {sheet === "layers" ? <LayersPanel /> : <PropertiesPanel />}
           </BottomSheet>
         )
@@ -86,7 +92,8 @@ function EditorShell({ isPhone, layer }: { isPhone: boolean; layer?: ReactNode }
 
 /** The editor at work on a design. `layer` draws over the canvas. */
 export function Workspace({ editor, layer }: { editor: Editor; layer?: ReactNode }) {
-  const isPhone = useMediaQuery("(max-width: 767px)");
+  // A phone turned on its side swaps the sheet for side panels.
+  const isPhone = useMediaQuery("(max-width: 767px)", leavePanel);
   return (
     <EditorContext.Provider value={editor}>
       <EditorShell isPhone={isPhone} layer={layer} />
