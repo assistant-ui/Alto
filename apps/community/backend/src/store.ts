@@ -1,4 +1,4 @@
-import { LIMITS, suggestedTitle, type Agent, type Attachment, type AuthorKind, type Category, type Channel, type Community, type Member, type Mention, type Message, type Pin, type Removed, type Role, type Saw, type State, type Stream, type Thread } from "../../shared/community";
+import { LIMITS, quoteText, suggestedTitle, type Agent, type Attachment, type AuthorKind, type Category, type Channel, type Community, type Member, type Mention, type Message, type Pin, type Removed, type Role, type Saw, type State, type Stream, type Thread } from "../../shared/community";
 import { agentOf, categoryOf, channelOf, communityOf, fileOf, initSchema, isHalfSeeded, isSeeded, messageOf, pinOf, SEED, seedStore, SELECT, threadOf, type Sql } from "./store-schema";
 
 /** Someone Alto says is or was on the file (env.alto.people()): role null once they left or were removed. */
@@ -13,12 +13,33 @@ const IN_THREAD = "channel = (SELECT channel FROM thread_list WHERE id = ?1) AND
 /** The community's file, in its SQLite: only what the commands read and write. A later part adds its own tables and columns. */
 export class Store {
   readonly #sql: Sql;
+  /** How much old text this turn may still read for quotes (stream). */
+  #toFill: number = LIMITS.chars;
 
   constructor(sql: Sql) {
     this.#sql = sql;
     const titled = initSchema(sql);
-    // Threads from before their title was known to be the suggested one: those whose title it is now.
-    if (titled) for (const t of this.threads()) if (t.root !== t.id && suggestedTitle(this.message(t.root) ?? { text: "" }).startsWith(t.title)) this.setThread({ ...t, suggested: true });
+    // -1 means the title predates this flag. Check it before it or its root changes, not on file open.
+    if (titled) sql(`UPDATE thread_list SET suggested = -1 WHERE root != id`);
+  }
+
+  /** A title from before the file recorded whether deleting the message should clear it. */
+  checkTitle(t: Thread): void {
+    if (t.root === t.id || t.suggested || !this.#sql(`SELECT 1 FROM thread_list WHERE id = ? AND suggested = -1`, t.id).length) return;
+    const root = this.message(t.root);
+    if (root && this.titleFor(root).startsWith(t.title)) t.suggested = true;
+    this.setThread(t);
+  }
+
+  titleFor(m: Message): string {
+    const [row] = this.#sql(`SELECT quote FROM messages WHERE id = ?`, m.id);
+    return suggestedTitle(m, row?.quote == null ? this.#keepQuote(m.id, m.text) : String(row.quote));
+  }
+
+  #keepQuote(id: string, text: string): string {
+    const quote = quoteText(text);
+    this.#sql(`UPDATE messages SET quote = ? WHERE id = ?`, quote, id);
+    return quote;
   }
 
   /** How many changes there were. */
@@ -313,8 +334,10 @@ export class Store {
   }
 
   /** Keeps a new message; answers its n. */
-  addMessage(m: { id: string; channel: string; thread?: string; authorKind: AuthorKind; author: string; text: string; at: number; replyTo?: string; files?: string[]; mentions?: Mention[] }): number {
-    const [r] = this.#sql(`INSERT INTO messages (id, channel, thread_id, author_kind, author, text, at, reply_to, mentioned) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING n`, m.id, m.channel, m.thread ?? null, m.authorKind, m.author, m.text, m.at, m.replyTo ?? null, JSON.stringify(m.mentions ?? []));
+  addMessage(m: { id: string; channel: string; thread?: string; authorKind: AuthorKind; author: string; text: string; at: number; replyTo?: string; files?: string[]; mentions?: Mention[] }, fromCopy = false): number {
+    // A copy can contain thousands of messages. Fill those like an existing file.
+    const quote = fromCopy ? null : quoteText(m.text);
+    const [r] = this.#sql(`INSERT INTO messages (id, channel, thread_id, author_kind, author, text, quote, at, reply_to, mentioned) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING n`, m.id, m.channel, m.thread ?? null, m.authorKind, m.author, m.text, quote, m.at, m.replyTo ?? null, JSON.stringify(m.mentions ?? []));
     m.files?.forEach((file, pos) => this.#sql(`UPDATE files SET message = ?, pos = ? WHERE id = ?`, m.id, pos, file));
     return Number(r!.n);
   }
@@ -330,8 +353,21 @@ export class Store {
    */
   stream(channel: string, thread: Thread | undefined, before: number | undefined, limit: number): Stream {
     const rows = this.#sql(`${SELECT} WHERE m.channel = ? AND m.thread_id IS ? AND m.n < ? ORDER BY m.n DESC LIMIT ?`, channel, thread?.id ?? null, before ?? Number.MAX_SAFE_INTEGER, limit + 1);
-    const root = thread && thread.root !== thread.id ? this.message(thread.root) : undefined;
-    return { messages: rows.slice(0, limit).reverse().map(messageOf), more: rows.length > limit, ...(root ? { root } : {}) };
+    const page = rows.slice(0, limit);
+    const root = thread && thread.root !== thread.id ? this.#sql(`${SELECT} WHERE m.id = ?`, thread.root)[0] : undefined;
+    // Fill quotes of old messages, over all the streams one command refreshes as much text as one message can have: to read
+    // Markdown takes long, and everybody here waits for it.
+    const showing = root ? [...page, root] : page;
+    for (const r of showing) {
+      if (r.r_source == null || r.r_quote != null) continue;
+      const source = String(r.r_source);
+      if (this.#toFill < Math.min(source.length, LIMITS.chars)) break; // In UTF-16 units a message can be longer.
+      if (this.#toFill === LIMITS.chars) queueMicrotask(() => { this.#toFill = LIMITS.chars; });
+      this.#toFill -= Math.max(1, source.length);
+      const quote = this.#keepQuote(String(r.reply_to), source);
+      for (const x of showing) if (x.reply_to === r.reply_to) x.r_quote = quote;
+    }
+    return { messages: page.reverse().map(messageOf), more: rows.length > limit, ...(root ? { root: messageOf(root) } : {}) };
   }
 
   /** The newest message's n. */
@@ -348,7 +384,8 @@ export class Store {
   }
 
   edit(id: string, text: string, mentions: Mention[], at: number, page: string): void {
-    this.#sql(`UPDATE messages SET text = ?, mentioned = ?, edited_at = ?, changed_v = ?, changed_page = ? WHERE id = ?`, text, JSON.stringify(mentions), at, this.#count(), page, id);
+    this.#sql(`UPDATE messages SET text = ?, quote = NULL, mentioned = ?, edited_at = ?, changed_v = ?, changed_page = ? WHERE id = ?`, text, JSON.stringify(mentions), at, this.#count(), page, id);
+    this.#keepQuote(id, text);
   }
 
   /** Someone's emoji on a message, or off it. */
@@ -378,7 +415,7 @@ export class Store {
     this.#sql(`DELETE FROM reacted WHERE message = ?`, id);
     for (const table of ["unread_mentions", "agent_mentions"]) this.#sql(`DELETE FROM ${table} WHERE message = ?`, id);
     this.#sql(`UPDATE files SET message = NULL, dropped = 1 WHERE message = ?`, id);
-    if (this.#sql(`SELECT 1 FROM messages WHERE reply_to = ?1 UNION ALL SELECT 1 FROM thread_list WHERE root = ?1 LIMIT 1`, id).length) this.#sql(`UPDATE messages SET text = '', mentioned = '[]', deleted = 1, edited_at = NULL WHERE id = ?`, id);
+    if (this.#sql(`SELECT 1 FROM messages WHERE reply_to = ?1 UNION ALL SELECT 1 FROM thread_list WHERE root = ?1 LIMIT 1`, id).length) this.#sql(`UPDATE messages SET text = '', quote = NULL, mentioned = '[]', deleted = 1, edited_at = NULL WHERE id = ?`, id);
     else this.#sql(`DELETE FROM messages WHERE id = ?`, id);
   }
 

@@ -190,7 +190,7 @@ export class Import {
       at,
       ...(r.replyTo === undefined ? {} : { replyTo: idOf(r.replyTo, "an answered message") }),
       mentions: deleted ? [] : list(r.mentions, 200, "a message's mentions").map((m) => ({ id: user((m as Partial<Mention> | null)?.id), as: named((m as Partial<Mention>).as, 200, "a mentioned name") })),
-    });
+    }, true);
     if (deleted || r.editedAt !== undefined) this.#store.setPast(id, deleted, r.editedAt === undefined ? null : this.#at(r.editedAt));
     for (const x of list(r.reactions, LIMITS.reactions, "a message's reactions") as ({ emoji?: unknown; users?: unknown } | null)[]) {
       if (typeof x?.emoji !== "string" || !EMOJI.test(x.emoji)) return bad("a reaction is no emoji");

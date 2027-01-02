@@ -123,6 +123,7 @@
     "./line-hunks": "./src/text/line-hunks.ts",
     "./live": "./src/files/live.tsx",
     "./markdown": "./src/markdown/markdown.tsx",
+    "./markdown-reader": "./src/markdown/markdown-reader.ts",
     "./markdown-limits": "./src/markdown/markdown-limits.ts",
     "./markdown-pictures": "./src/markdown/markdown-pictures.ts",
     "./markdown-settled": "./src/markdown/markdown-settled.ts",

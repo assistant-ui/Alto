@@ -29,7 +29,7 @@ import { mcpListingPath } from "../packages/app-bundle/src/swbn/mcp-listing.ts";
 
 /**
  * react-markdown's reader takes the page's own table of names (&amp;) in a browser: a worker has no page, and dies as it
- * starts. Its other version has a table in it. In a build only the workers get it, on the dev server the page, too.
+ * starts. Its other version has a table in it. In a build workers and backends get it, on the dev server the page, too.
  */
 const ENTITIES = "decode-named-character-reference";
 const withoutPage = (apply?: "serve"): Plugin => ({
@@ -95,7 +95,7 @@ export function staticApp(root: string, port: number, { startup = [], csp = {}, 
   function backendModule(entry: string): Plugin {
     const fileName = "backend.js";
     return afterBuild(`${name}-${fileName}`, async () => {
-      await bundleBackend({ root, entry, outDir, fileName, shimIn: inBackendPackage, plugins: [dependencies.plugin()] });
+      await bundleBackend({ root, entry, outDir, fileName, shimIn: inBackendPackage, plugins: [withoutPage(), dependencies.plugin()] });
       await checkScreenMethods(outDir, resolve(outDir, "manifest.webmanifest"));
       const uses = new ApiUses(root, uncommented);
       await uses.scanBuilt(outDir, fileName, "actor");

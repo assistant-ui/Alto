@@ -1,4 +1,4 @@
-import { NEW_NAME, quoteText, type Agent, type Attachment, type AuthorKind, type Category, type Channel, type Community, type Mention, type Message, type Pin, type Reaction, type State, type Thread } from "../../shared/community";
+import { NEW_NAME, QUOTE_CHARS, type Agent, type Attachment, type AuthorKind, type Category, type Channel, type Community, type Mention, type Message, type Pin, type Reaction, type State, type Thread } from "../../shared/community";
 
 export type Sql = (query: string, ...bindings: unknown[]) => Record<string, unknown>[];
 
@@ -97,6 +97,11 @@ export function initSchema(sql: Sql): boolean {
   sql(`CREATE TABLE IF NOT EXISTS changed (what TEXT PRIMARY KEY, v INTEGER NOT NULL, page TEXT NOT NULL)`);
   addColumn(sql, "messages", "changed_v", "INTEGER NOT NULL DEFAULT 0");
   addColumn(sql, "messages", "changed_page", "TEXT NOT NULL DEFAULT ''");
+  addColumn(sql, "messages", "quote", "TEXT");
+  // An older build can still edit or delete a message without knowing about its quote.
+  sql(`CREATE TRIGGER IF NOT EXISTS forget_quote AFTER UPDATE OF text ON messages
+       WHEN OLD.text != NEW.text AND NEW.quote IS NOT NULL
+       BEGIN UPDATE messages SET quote = NULL WHERE n = NEW.n; END`);
   return titled;
 }
 
@@ -207,11 +212,13 @@ export function fileOf(r: Record<string, unknown>) {
 }
 
 /** A message with the one it answers, its reactions in the order they came (JSON: [[emoji, user], ...]) and its files (JSON), for messageOf. */
-export const SELECT = `SELECT m.n, m.id, m.channel, m.thread_id, m.author_kind, m.author, m.text, m.at, m.edited_at, m.reply_to, m.mentioned, m.deleted, (SELECT json_group_array(json_array(x.emoji, x.user)) FROM (SELECT emoji, user FROM reacted WHERE message = m.id ORDER BY at, rowid) x) AS reacted, (SELECT json_group_array(json_object('id', f.id, 'name', f.name, 'type', f.type, 'size', f.size, 'w', f.w, 'h', f.h)) FROM (SELECT * FROM files WHERE message = m.id ORDER BY pos) f) AS files, (SELECT count(*) FROM files WHERE message = r.id) AS r_files, r.author AS r_author, r.author_kind AS r_kind, r.text AS r_text, r.deleted AS r_deleted FROM messages m LEFT JOIN messages r ON r.id = m.reply_to`;
+export const SELECT = `SELECT m.n, m.id, m.channel, m.thread_id, m.author_kind, m.author, m.text, m.at, m.edited_at, m.reply_to, m.mentioned, m.deleted, (SELECT json_group_array(json_array(x.emoji, x.user)) FROM (SELECT emoji, user FROM reacted WHERE message = m.id ORDER BY at, rowid) x) AS reacted, (SELECT json_group_array(json_object('id', f.id, 'name', f.name, 'type', f.type, 'size', f.size, 'w', f.w, 'h', f.h)) FROM (SELECT * FROM files WHERE message = m.id ORDER BY pos) f) AS files, (SELECT count(*) FROM files WHERE message = r.id) AS r_files, r.author AS r_author, r.author_kind AS r_kind, r.quote AS r_quote, CASE WHEN r.quote IS NULL AND r.deleted = 0 THEN r.text END AS r_source, r.deleted AS r_deleted FROM messages m LEFT JOIN messages r ON r.id = m.reply_to`;
 
 export function messageOf(r: Record<string, unknown>): Message {
   const kind = (v: unknown): AuthorKind => (v === "agent" || v === "system" ? v : "person");
   const replyTo = r.reply_to === null ? undefined : String(r.reply_to);
+  // Pages that predate source still have a short preview until the quote is saved.
+  const source = r.r_quote === null && r.r_source != null ? String(r.r_source) : undefined;
   const reactions: Reaction[] = [];
   for (const [emoji, user] of JSON.parse(String(r.reacted)) as [string, string][]) {
     const one = reactions.find((x) => x.emoji === emoji);
@@ -236,7 +243,7 @@ export function messageOf(r: Record<string, unknown>): Message {
           reply:
             r.r_author === null || Number(r.r_deleted) === 1
               ? { id: replyTo, author: r.r_author === null ? "" : String(r.r_author), authorKind: kind(r.r_kind), text: "", deleted: true as const }
-              : { id: replyTo, author: String(r.r_author), authorKind: kind(r.r_kind), text: quoteText(String(r.r_text)), ...(Number(r.r_files) ? { files: Number(r.r_files) } : {}) },
+              : { id: replyTo, author: String(r.r_author), authorKind: kind(r.r_kind), ...(source === undefined ? { text: String(r.r_quote) } : { source, text: [...source.slice(0, 2 * QUOTE_CHARS)].slice(0, QUOTE_CHARS).join("") }), ...(Number(r.r_files) ? { files: Number(r.r_files) } : {}) },
         }
       : {}),
     ...(reactions.length ? { reactions } : {}),

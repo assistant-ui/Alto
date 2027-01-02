@@ -72,6 +72,7 @@ const Drawn = ({ read: { text, tree }, pre, rehype }: Omit<Props, "text"> & { re
 );
 
 const reader = () => new Worker(new URL("./markdown-worker.ts", import.meta.url), { type: "module" });
+export { reader as markdownWorker };
 
 /** A short text is read here, a long one by a worker, whose tree the page draws as react-markdown draws its own. */
 function Reading({ text, asWritten = text, pre, rehype }: Props) {

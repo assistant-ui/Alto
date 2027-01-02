@@ -205,8 +205,8 @@ list) or saves, have that answer take a second or two, scroll and type meanwhile
 - [ ] `?role=viewer`, and `?info=fail` if the page calls `worker.info()`
 - [ ] An agent's change through MCP shows on the open page at once
 - [ ] A change to a saved format: what the last released version wrote, read by the new one, with real addresses (parentheses, `*`, `[]`)
-- [ ] Before landing a change to `apps/shortcuts/src/extract.ts`, check the README examples locally against their expected results and the previous version.
-  Try each price rule with euros and rupees, then with a third price after the pair. Keep the script outside the repo.
+- [ ] Before landing a change to `apps/shortcuts/src/extract.ts`, compare it locally with the previous version. Every difference needs a reason, and many differences are a no.
+  Have real texts with their answers written by someone who hasn't read the code. Include unit prices (`$0.0025`), and a phone number or a date right before a price. Keep the script outside the repo.
 - [ ] A change to pasting: a plain and a rich clipboard, and a drop
 - [ ] A change to an editor: on an empty page too, with a look at what is sent and at what Undo does
 - [ ] For changes to focus, the caret or scrolling, run the app stub in Chromium, Safari (WebKit) and Firefox.

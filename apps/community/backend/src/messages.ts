@@ -1,5 +1,5 @@
 import type { StatewireHost } from "statewire/host";
-import { LIMITS, sameWords, STREAM_SIZE, suggestedTitle, type Channel, type Mention, type Message, type Pin, type PostWords, type Saw, type Thread } from "../../shared/community";
+import { LIMITS, sameWords, STREAM_SIZE, type Channel, type Mention, type Message, type Pin, type PostWords, type Saw, type Thread } from "../../shared/community";
 import { EVERYONE, EVERYONE_NAME, mentionsIn } from "../../shared/mentions";
 import type { Commands, CommunityDeps } from "./host";
 import { checkId, reject, tagsOf, text, wait } from "./validate";
@@ -133,6 +133,8 @@ export function messageCommands({
     if (kept === m.text) return;
     const mentions = mentioned(ctx, kept, m.mentions);
     if (saw && file.store.editedSince(m.id, saw)) reject("This message was changed somewhere else since, so it stays.", "changed");
+    const from = state.threads.find((t) => t.root === m.id);
+    if (from) file.store.checkTitle(from);
     file.store.edit(m.id, kept, mentions, Date.now(), typeof saw?.page === "string" ? saw.page : "");
     state.v = file.store.v;
     tell(mentions, m.id, m.author, m.thread ?? m.channel, m.n);
@@ -227,6 +229,7 @@ export function messageCommands({
         for (const marks of Object.values(state.reads)) delete marks[gone];
         unmount(gone);
       }
+      if (from && !whole) file.store.checkTitle(from);
       file.store.delete(id);
       void file.files.sweep();
       state.pins = state.pins.filter((p) => p.message !== id);
@@ -260,7 +263,7 @@ export function messageCommands({
       freshStream(checkId(id, "thread"));
       roomForThread();
       const user = me.id;
-      const suggested = suggestedTitle(m);
+      const suggested = file.store.titleFor(m);
       const named = text(title ?? suggested, LIMITS.title, "A thread's title", true);
       const t: Thread = { id, channel: c.id, root: m.id, title: named, ...(suggested.startsWith(named) ? { suggested: true as const } : {}), by: user, at: Date.now(), count: 0, locked: false, solved: false, tags: [] };
       file.store.addThread(t);
@@ -331,6 +334,7 @@ export function messageCommands({
       const parts = (["title", "tags", "locked", "solved"] as const).filter((part) => JSON.stringify(next[part]) !== JSON.stringify(t[part]));
       unchangedParts(saw, `thread:${t.id}`, parts, { title: "title", tags: "tags", locked: "lock", solved: "solved mark" }, (part) => (part === "title" ? `Someone renamed it since, so it stays “${t.title}”.` : "Someone changed that since, so it stays."));
       // Cut shorter, they are the message's first words still; any other title is the person's own.
+      file.store.checkTitle(t);
       if (!t.title.startsWith(next.title)) delete t.suggested;
       Object.assign(t, next);
       file.store.setThread(t);

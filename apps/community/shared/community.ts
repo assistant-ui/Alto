@@ -1,5 +1,7 @@
 // What a community is, for its host (../backend/src/host.ts) and its page (../src/main.tsx) alike. Plain, so the page takes it
 // without the host's code.
+import { tooMuch } from "alto-ui/markdown-limits";
+import { readMarkdown } from "alto-ui/markdown-reader";
 
 /** The person's role on the file, as Alto grants it: the owner, an editor (a member or an admin), a viewer (a guest). */
 export type Role = "owner" | "editor" | "viewer";
@@ -123,8 +125,9 @@ export type State = {
  */
 export type Saw = { v?: number; page: string; n?: number; own?: string[]; at?: number };
 
-/** The words a reply quotes: the start of the message it answers in plain text and how many files it has, or that it was deleted. */
-type Quote = { id: string; author: string; authorKind: AuthorKind; text: string; files?: number; deleted?: true };
+/** The start of the message a reply answers and how many files it has, or that it was deleted.
+ * An old message without a saved quote carries its Markdown in `source` for the page to read. */
+type Quote = { id: string; author: string; authorKind: AuthorKind; text: string; source?: string; files?: number; deleted?: true };
 
 /**
  * A file on a message; its bytes are at /files/<id> (files.ts). `type` is what its bytes are: a picture's, or
@@ -177,160 +180,42 @@ export const happened = (what: string): string => (isSystemLine(what) ? HAPPENED
 /** How much of a message a reply quotes. */
 export const QUOTE_CHARS = 140;
 
-/** Only a bare address needs balanced parentheses. A title must follow whitespace. `missing`: the signs no title after here closes with. */
-function linkEnd(text: string, start: number, missing: Set<string>) {
-  let i = start;
-  while (/\s/.test(text[i])) i++;
-  if (text[i] === "<") {
-    i++;
-    while (i < text.length && text[i] !== ">") {
-      if (/[<\r\n]/.test(text[i])) return -1;
-      if (text[i] === "\\" && !/[\r\n]/.test(text[i + 1])) i++;
-      i++;
-    }
-    if (text[i++] !== ">") return -1;
-  } else {
-    let depth = 0;
-    for (; i < text.length && !/\s/.test(text[i]); i++) {
-      if (text[i] === "\\" && !/\s/.test(text[i + 1])) i++;
-      else if (text[i] === "(") depth++;
-      else if (text[i] === ")" && depth-- === 0) return i;
-      else if (text.startsWith("](", i)) return -1;
-    }
-    if (depth) return -1;
-  }
-  if (text[i] === ")") return i;
-  if (!/\s/.test(text[i])) return -1;
-  while (/\s/.test(text[i])) i++;
-  // A title stands in quotes or parentheses.
-  const close = { '"': '"', "'": "'", "(": ")" }[text[i]];
-  if (close) {
-    if (missing.has(close)) return -1;
-    i++;
-    while (i < text.length && text[i] !== close) {
-      if (text[i] === "\\") i++;
-      i++;
-    }
-    if (text[i++] !== close) {
-      missing.add(close);
-      return -1;
-    }
-    while (/\s/.test(text[i])) i++;
-  }
-  return text[i] === ")" ? i : -1;
+type MarkdownNode = { type: string; value?: string; tagName?: string; properties?: Record<string, unknown>; children?: MarkdownNode[] };
+
+function words(node: MarkdownNode): string {
+  if (node.tagName === "img") return String(node.properties?.alt || "Image");
+  // The renderer adds a hidden heading and navigation links to footnotes.
+  if (node.properties?.id === "footnote-label" || node.properties?.dataFootnoteBackref !== undefined) return "";
+  return node.value ?? node.children?.map(words).join("") ?? "";
 }
 
-/** Read up to the next ] once, even for a run of opening brackets. */
-function labels(text: string) {
-  let out = "", from = 0;
-  const missing = new Set<string>();
-  const link = /!?\[([^\]]*)(\]\()?/g;
-  for (let m; (m = link.exec(text)); ) {
-    if (!m[2]) continue;
-    const end = linkEnd(text, link.lastIndex, missing);
-    if (end < 0) continue;
-    out += text.slice(from, m.index) + m[1];
-    from = link.lastIndex = end + 1;
-  }
-  return out + text.slice(from);
-}
+const oneLine = (text: string) => text.replace(/\s+/g, " ").trim();
+const firstWords = (text: string) => [...text].slice(0, QUOTE_CHARS).join("").trimEnd();
 
-/** Strong and struck through, then italic. */
-const MARKS = [
-  /(?:\*\*|~~)(?=[^\s*~])/g,
-  /\*(?=[^\s*])/g,
-  /(?<![\p{L}\p{N}_])__?(?=\S)/gu,
-];
-const ENDS: Record<string, RegExp> = {
-  "**": /(?<=\S)\*\*/g,
-  "~~": /(?<=\S)~~/g,
-  "*": /(?<=[^\s*])\*(?!\*)/g,
-  "__": /(?<=\S)__(?![\p{L}\p{N}_])/gu,
-  "_": /(?<=\S)_(?![\p{L}\p{N}_])/gu,
-};
+/** The page can use the same tree as Markdown's worker for a long message in an old file. */
+export const quoteFromTree = (tree: MarkdownNode) => firstWords(oneLine(words(tree)));
 
-function unmark(text: string, open: RegExp) {
-  let out = "", from = 0;
-  // A failed search reached the end. Never scan that suffix again for the same mark.
-  const missing = new Set<string>();
-  open.lastIndex = 0;
-  for (let m; (m = open.exec(text)); ) {
-    // A double underscore can also open single emphasis.
-    for (let mark = m[0]; mark; mark = mark === "__" ? "_" : "") {
-      if (missing.has(mark)) continue;
-      const close = ENDS[mark]!;
-      const start = m.index + mark.length;
-      close.lastIndex = start + 1; // At least one character between marks.
-      const end = close.exec(text);
-      if (!end) {
-        missing.add(mark);
-        continue;
-      }
-      out += text.slice(from, m.index) + text.slice(start, end.index);
-      from = open.lastIndex = close.lastIndex;
-      break;
-    }
-  }
-  return out + text.slice(from);
-}
-
-// A fenced block, a run of backticks, or escaped punctuation.
-const LITERAL = /(?<=^|\n) {0,3}(`{3,}(?!`)|~{3,}(?!~))[^`\n]*(?:\n([^]*?))??(?:\n {0,3}\1[`~]*[ \t]*(?=\r?\n|$)|$)|(`+)|\\([!-/:-@[-`{-~])/g;
-
-/**
- * Sets aside code and escaped punctuation: `keep` gets each and gives what stands for it. A fenced block goes to its closing
- * fence, blank lines and all; inline code to as many backticks as opened it, in its paragraph. Backticks that open nothing are kept as nothing.
- */
-function withoutLiterals(text: string, keep: (literal: string) => string) {
-  let out = "", from = 0, paragraph = 0;
-  // Runs of these lengths don't come again in the paragraph. Never scan it again for them.
-  const missing = new Set<number>();
-  const literal = new RegExp(LITERAL);
-  for (let m; (m = literal.exec(text)); ) {
-    const [all, fence, block, run, escaped] = m;
-    out += text.slice(from, m.index);
-    from = m.index + all.length;
-    if (fence) out += keep(` ${block ?? ""} `);
-    else if (escaped) out += keep(escaped);
-    else {
-      if (from > paragraph) {
-        const rest = text.slice(from).search(/\n[ \t]*\r?\n/);
-        paragraph = rest < 0 ? text.length : from + rest;
-        missing.clear();
-      }
-      const ticks = /`+/g;
-      ticks.lastIndex = from;
-      let close = missing.has(run.length) ? null : ticks.exec(text);
-      while (close && close.index < paragraph && close[0].length !== run.length) close = ticks.exec(text);
-      if (close && close.index < paragraph) {
-        out += keep(text.slice(from, close.index));
-        from = literal.lastIndex = ticks.lastIndex;
-      } else {
-        missing.add(run.length);
-        out += keep(""); // The words on its two sides stay apart.
-      }
-    }
-  }
-  return out + text.slice(from);
-}
-
-/** A message's words without their Markdown, on one line. A character that marks nothing there stays: user_id, C#, 2 * 3. */
+/** A message's words on one line. Like Markdown, fall back to the source if it can't be drawn. */
 export const plain = (text: string) => {
-  const literals: string[] = [];
-  const source = withoutLiterals(text, (literal) => `\`${literals.push(literal)}\``);
-  const words = labels(source).replace(/^ {0,3}(?:#{1,6} |> ?|[*] )+/gm, "");
-  const bare = MARKS.reduce(unmark, words);
-  return bare.replace(/`(\d+)`/g, (_, n) => literals[n - 1]).replace(/\s+/g, " ").trim();
+  // A single line of ordinary words and punctuation can skip the reader. A leading number can start a list.
+  if ((/[^\p{L}\p{M}\p{N} ,.!?:;]/u.test(text) || /^ *[0-9]/.test(text)) && !tooMuch(text)) {
+    try {
+      text = words(readMarkdown(text));
+    } catch {
+      // Keep the original message.
+    }
+  }
+  return oneLine(text);
 };
 
 /** Strip Markdown before cutting the quote so even a closing mark at the end counts. */
-export const quoteText = (text: string) => [...plain(text)].slice(0, QUOTE_CHARS).join("").trimEnd();
+export const quoteText = (text: string) => firstWords(plain(text));
 
 /** A plain-text message on one line, for a reply and the pinned list: its words, or that it is only files. */
 export const quoted = (q: Pick<Quote, "text" | "files" | "deleted">) => (q.deleted ? "Message deleted" : q.text || (q.files === 1 ? "1 file" : q.files ? `${q.files} files` : ""));
 
 /** What a thread from this message is called unless someone gives it another title: its first words. */
-export const suggestedTitle = (m: { text: string; files?: Attachment[] }) => [...quoted({ text: plain(m.text), files: m.files?.length })].slice(0, 60).join("").trim();
+export const suggestedTitle = (m: { text: string; files?: Attachment[] }, text = quoteText(m.text)) => [...quoted({ text, files: m.files?.length })].slice(0, 60).join("").trim();
 
 /** The protocol a stream's document is keyed under (by its channel's or thread's id): Statewire's default, the page's own. */
 export const STREAM_PROTOCOL = "default";

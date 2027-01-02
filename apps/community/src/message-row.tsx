@@ -2,10 +2,12 @@ import { ArrowTurnBackwardIcon, BubbleChatIcon, Copy01Icon, Delete02Icon, MoreHo
 import { ago } from "alto-ui/ago";
 import { dayOf } from "alto-ui/by-day";
 import { Avatar, IconButton, Item, LearnMore, Menu, TextReveal } from "alto-ui/kit";
-import { Markdown } from "alto-ui/markdown";
+import { Markdown, markdownWorker } from "alto-ui/markdown";
+import { isQuick, tooMuch } from "alto-ui/markdown-limits";
+import { useWithin } from "alto-ui/use-within";
 import { useMinute } from "alto-ui/use-minute";
 import { memo, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
-import { quoted, type Message, type Thread } from "../shared/community";
+import { quoted, quoteFromTree, quoteText, type Message, type Thread } from "../shared/community";
 import { EVERYONE } from "../shared/mentions";
 import { AgentFace } from "./agents";
 import { EditField, type Pending } from "./composer";
@@ -22,6 +24,13 @@ export function when(at: number): string {
   if (day === "Today") return time;
   if (day === "Yesterday") return `${day} ${time}`;
   return `${day}, ${time}`;
+}
+
+/** Until this quote has been saved, read it with the same limits as the message itself. */
+function OldQuote({ source, text, files }: { source: string; text: string; files?: number }) {
+  const job = useMemo(() => isQuick(source) || tooMuch(source) ? { now: quoteText(source) } : { ask: source, made: quoteFromTree }, [source]);
+  const { made } = useWithin<string>(markdownWorker, job);
+  return quoted({ text: made ?? text, files });
 }
 
 export function MessageRow({ m, run, apart, name, image, me, canWrite, canReply, isAdmin, nameOf, thread, threadUnread, onThread, pinned, flash, editing, typed, onTyped, reveal, quoteName, onReply, onEdit, onEdited, onCancelEdit, onDelete, onCopy, onReact, onPin, onJump, files, children }: {
@@ -83,7 +92,7 @@ export function MessageRow({ m, run, apart, name, image, me, canWrite, canReply,
         <button type="button" className="quote" onClick={() => onJump(m.reply!.id)}>
           <QuoteBend />
           <b>{quoteName}</b>
-          <span>{quoted(m.reply)}</span>
+          <span>{m.reply.source ? <OldQuote key={m.reply.source} source={m.reply.source} text={m.reply.text} files={m.reply.files} /> : quoted(m.reply)}</span>
         </button>
       )}
       <div className="message-side">{run ? <time className="message-time-short">{said}</time> : m.authorKind === "agent" ? <AgentFace name={name} size={32} /> : <Avatar name={name} image={image} size={32} />}</div>
