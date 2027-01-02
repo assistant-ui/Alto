@@ -101,19 +101,28 @@ export function Peers({ root, el, cursors }: { root: { current: HTMLElement | nu
     setSpots((was) => (JSON.stringify(was) === JSON.stringify(next) ? was : next));
   };
   usePlaced(root, place);
-  // A caret takes no clicks, so :hover never matches it: what is under the pointer is found here.
+  // A caret takes no clicks, so :hover never matches it: what is under the pointer is found here, also as the page scrolls under it.
   useEffect(() => {
-    const point = ({ clientX: x, clientY: y }: PointerEvent) => {
+    let at: { x: number; y: number } | undefined;
+    const mark = () => {
       for (const caret of layer.current?.querySelectorAll(".peer-caret") ?? []) {
         // A little wider than the caret looks, so the pointer finds it.
-        const r = caret.getBoundingClientRect();
-        const near = x >= r.left - 4 && x <= r.right + 4 && y >= r.top - 2 && y <= r.bottom + 2;
+        const r = at && caret.getBoundingClientRect();
+        const near = !!r && at!.x >= r.left - 4 && at!.x <= r.right + 4 && at!.y >= r.top - 2 && at!.y <= r.bottom + 2;
         // On the flag, which is made anew where the caret goes, so the mark doesn't go with it.
         caret.firstElementChild?.toggleAttribute("data-under", near);
       }
     };
-    addEventListener("pointermove", point);
-    return () => removeEventListener("pointermove", point);
+    const point = ({ clientX: x, clientY: y }: PointerEvent) => ((at = { x, y }), mark());
+    // Out of the page, or the browser took the pointer: it is on nothing here.
+    const leave = (e: PointerEvent) => void (!e.relatedTarget && ((at = undefined), mark()));
+    const stop = new AbortController();
+    const on = { signal: stop.signal };
+    addEventListener("pointermove", point, on);
+    addEventListener("pointerout", leave, on);
+    addEventListener("pointercancel", leave, on);
+    addEventListener("scroll", mark, { ...on, capture: true, passive: true });
+    return () => stop.abort();
   }, []);
   useEffect(() => () => MARKS.forEach((name) => CSS.highlights?.delete(name)), []);
   return (

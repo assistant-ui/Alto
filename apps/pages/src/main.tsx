@@ -2540,6 +2540,8 @@ function Sheet({ file, state, moved, canEdit, offline, owned, people, away, memb
       <Float show={marking}>
         {() => (
         <div ref={sized} className="pill floats marks" role="toolbar" aria-label={whole ? "Selected blocks" : "Selected text"} style={over(box!, 32)} onKeyDown={(e) => e.key === "Escape" && e.currentTarget.contains(e.target as Node) && editor?.back()}>
+          {/* A popup of it has the keyboard, and works on what is selected. */}
+          {busy && <Hold editor={editor!} />}
           {ready && (
             <button type="button" className="tb" onMouseDown={keep} onClick={() => alto.experimental.assistant.open()}>
               <Icon name={AltoLogo} />
@@ -2581,12 +2583,7 @@ function Sheet({ file, state, moved, canEdit, offline, owned, people, away, memb
                 )}
               </Pop>
               <Pop label="Link" side="bottom" focus="auto" onOpenChange={(open) => (setBusy(open), open && listed.reload())} trigger={<IconButton icon={Link02Icon} label="Link" shortcut={whole ? undefined : "mod+k"} on={!!chosen!.href} data-link />}>
-                {(close) => (
-                  <>
-                    <Hold editor={editor!} />
-                    <LinkForm href={chosen!.href} file={file} onSet={(href) => (close(), editor!.link(href))} />
-                  </>
-                )}
+                {(close) => <LinkForm href={chosen!.href} file={file} onSet={(href) => (close(), editor!.link(href))} />}
               </Pop>
               {chosen!.href && <IconButton icon={Unlink02Icon} label="Remove link" onClick={() => editor!.link(undefined)} />}
             </>
