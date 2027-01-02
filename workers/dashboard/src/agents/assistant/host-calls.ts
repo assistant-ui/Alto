@@ -69,12 +69,12 @@ const wordsOf = (message: unknown): { id: string; text: string } => {
   return { id, text };
 };
 
-/** The computer as it is now, to be written to from this browser. */
-async function writable(host: string): Promise<AgentbaseHostView> {
+/** The computer as it is now, to be written to from this browser. `ids`: what is sent needs its `hello.ids`. */
+async function writable(host: string, ids = true): Promise<AgentbaseHostView> {
   const h = (await listHosts()).find((x) => x.id === host);
   if (!h) throw new CallError("offline", "This host isn't connected to Alto any more.");
   if (!h.online) throw new CallError("offline", `${h.name} is offline.`);
-  if (!h.hello?.ids) throw new CallError("needs-update", `${h.name} can't be written to from here yet. Update Alto's program on it.`);
+  if (ids && !h.hello?.ids) throw new CallError("needs-update", `${h.name} can't be written to from here yet. Update Alto's program on it.`);
   return h;
 }
 /** How a person puts this browser on a computer's list, which only they can, there: never the code itself, which Alto's Agents page alone shows. */
@@ -214,12 +214,14 @@ export async function command(host: string, target: { thread: unknown } | { sess
   const sessionOf = (h: AgentbaseHostView): HostSessionView | undefined => h.sessions.find((x) =>
     ("session" in target ? x.id === target.session : typeof target.thread === "string" && x.conversation === target.thread) && x.state !== "ended" && x.state !== "error");
   const mayWrite = (h: AgentbaseHostView, s: HostSessionView) => !!h.hello?.devices?.includes(kid) || s.writer === key;
+  // Whether an agent takes an app's words, its own `ofApps` says (below): hosts that no chat app reads have no `ids`.
+  const ids = !(what.event === "message" && what.app !== undefined);
   // As this page knows it, with no request, where it can be; else as it is now, so that every no is of now.
   const fits = (h: AgentbaseHostView) => {
-    const s = h.online && h.hello?.ids ? sessionOf(h) : undefined;
+    const s = h.online && (!ids || h.hello?.ids) ? sessionOf(h) : undefined;
     return !!s && mayWrite(h, s);
   };
-  const h = knownHosts().find((one) => one.id === host && fits(one)) ?? (await writable(host));
+  const h = knownHosts().find((one) => one.id === host && fits(one)) ?? (await writable(host, ids));
   const s = sessionOf(h);
   if (!s) throw new CallError("ended", "This conversation has ended.");
   if (!mayWrite(h, s)) throw NOT_PAIRED(h);
