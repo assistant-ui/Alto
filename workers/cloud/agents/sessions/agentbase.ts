@@ -196,6 +196,8 @@ export interface HostSession {
   ofConversations?: true;
   /** A message for it may name the app that wrote it, and it hears it as that app's, never as the person's. Not one that runs since before. */
   ofApps?: true;
+  /** Its host accepts an app's request to stop this agent's turn. */
+  interrupts?: true;
   error?: string;
   /** Its agent's usage limit stopped it: until when its messages wait there (ms). */
   waitsUntil?: number;
@@ -1256,7 +1258,7 @@ export class AgentbaseHost extends DurableObject<Env> {
       const error = str(m.error, 300);
       const waitsUntil = Date.parse(str(m.waitsUntil, 32) ?? "");
       const writer = str(m.writer, 200);
-      sessions[id] = { id, provider: s.provider, ...(s.folder ? { folder: s.folder } : {}), ...(s.model ? { model: s.model } : {}), ...(s.effort ? { effort: s.effort } : {}), state, ...(conversation ? { conversation, ...(m.ofConversations === true && conversation === m.conversation ? { ofConversations: true as const } : {}) } : {}), ...(m.ofApps === true ? { ofApps: true as const } : {}), ...(error ? { error } : {}), ...(waitsUntil > Date.now() ? { waitsUntil } : {}), ...(writer ? { writer } : {}), ...(s.placed ? { placed: true as const } : {}), ...(s.private ? { private: true as const } : {}), ...(s.resumed !== undefined ? { resumed: s.resumed } : {}), at: s.at };
+      sessions[id] = { id, provider: s.provider, ...(s.folder ? { folder: s.folder } : {}), ...(s.model ? { model: s.model } : {}), ...(s.effort ? { effort: s.effort } : {}), state, ...(conversation ? { conversation, ...(m.ofConversations === true && conversation === m.conversation ? { ofConversations: true as const } : {}) } : {}), ...(m.ofApps === true ? { ofApps: true as const } : {}), ...(m.interrupts === true ? { interrupts: true as const } : {}), ...(error ? { error } : {}), ...(waitsUntil > Date.now() ? { waitsUntil } : {}), ...(writer ? { writer } : {}), ...(s.placed ? { placed: true as const } : {}), ...(s.private ? { private: true as const } : {}), ...(s.resumed !== undefined ? { resumed: s.resumed } : {}), at: s.at };
       const runsSince = s.state === "starting" && state !== "starting" ? Date.now() : s.runsSince;
       if (runsSince !== undefined) sessions[id].runsSince = runsSince;
       // It didn't go on after all: its session goes back to Trash, as it was. Why stays here, for the page that asked.

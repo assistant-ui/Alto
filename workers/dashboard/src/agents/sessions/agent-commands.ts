@@ -29,7 +29,7 @@ export interface CommandFile {
 }
 /** The conversation it is for, as the computer names it: only of an agent whose host says `ofConversations`, which refuses it once the agent is in another. */
 type Of = { conversation?: string };
-export type Own = ({ event: "message"; text: string; saw?: string; /** What wrote it calls it, which the message keeps: only to a computer whose hello says `ids`. */ id?: string; /** The app that wrote it, as the agent is told: only to an agent whose host says `ofApps` of it. */ app?: string } & Of) | ({ event: "interrupt" } & Of) | { event: "open"; file: CommandFile } | { event: "close"; file: string } | { event: "go on"; missing: number[] } | { event: "begin again"; value: string };
+export type Own = ({ event: "message"; text: string; saw?: string; /** What wrote it calls it, which the message keeps: the person's own only to a computer whose hello says `ids`, an app's to any whose agent says `ofApps` (host-calls.ts, command()). */ id?: string; /** The app that wrote it, as the agent is told: only to an agent whose host says `ofApps` of it. */ app?: string } & Of) | ({ event: "interrupt" } & Of) | { event: "open"; file: CommandFile } | { event: "close"; file: string } | { event: "go on"; missing: number[] } | { event: "begin again"; value: string };
 
 /** A command of this browser's: as it was signed, and what became of it. */
 export interface Sent {
@@ -164,7 +164,7 @@ const noted = async (at: string, now: readonly Sent[]) => {
 };
 
 /** Refusals by which the computer took a command's number, or has its own way out (beginAgain). By any other the number is still missing there. */
-const NUMBER_TAKEN = ["late", "unheard", "another-conversation", "number-used", "begin-again"];
+const NUMBER_TAKEN = ["late", "unheard", "another-conversation", "idle", "no-interrupt", "number-used", "begin-again"];
 /** The computer takes no more in one. */
 const PASS_MAX = 50;
 const isGap = ({ answer, passed }: Sent) => answer?.state === "refused" && !passed && !NUMBER_TAKEN.includes(answer.why.code);

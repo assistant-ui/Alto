@@ -180,7 +180,7 @@ async function resume(app: InstalledApp, host: string, { thread, ended, how }: E
 }
 
 /** Why the computer didn't take a command, as the app hears it. */
-const REFUSED: Readonly<Record<string, string>> = { late: "late", unlisted: "not-paired", "before-added": "not-paired", "too-many-wait": "too-many-wait", "wrong-place": "ended" };
+const REFUSED: Readonly<Record<string, string>> = { late: "late", unlisted: "not-paired", "before-added": "not-paired", "too-many-wait": "too-many-wait", "wrong-place": "ended", "no-interrupt": "try-again" };
 
 /** How often it is looked whether the computer answered, unless it says so before. */
 const LOOK_MS = 1_000;
@@ -213,8 +213,8 @@ export async function command(host: string, target: { thread: unknown } | { sess
   const sessionOf = (h: AgentbaseHostView): HostSessionView | undefined => h.sessions.find((x) =>
     ("session" in target ? x.id === target.session : typeof target.thread === "string" && x.conversation === target.thread) && x.state !== "ended" && x.state !== "error");
   const mayWrite = (h: AgentbaseHostView, s: HostSessionView) => !!h.hello?.devices?.includes(kid) || s.writer === key;
-  // Whether an agent takes an app's words, its own `ofApps` says (below): hosts that no chat app reads have no `ids`.
-  const ids = !(what.event === "message" && what.app !== undefined);
+  // Chat needs `ids`. For the file that started an agent, the host says what that agent accepts.
+  const ids = "thread" in target;
   // As this page knows it, with no request, where it can be; else as it is now, so that every no is of now.
   const fits = (h: AgentbaseHostView) => {
     const s = h.online && (!ids || h.hello?.ids) ? sessionOf(h) : undefined;
@@ -225,14 +225,19 @@ export async function command(host: string, target: { thread: unknown } | { sess
   if (!s) throw new CallError("ended", "This conversation has ended.");
   if (!mayWrite(h, s)) throw NOT_PAIRED(h);
   // Before it is signed: an agent that can't be told whose words they are never gets an app's.
-  if (what.event === "message" && what.app !== undefined && !s.ofApps)
-    throw s.state === "starting" || Date.now() - (s.runsSince ?? s.at) < STARTS_MS ? new CallError("try-again", "This agent is still starting. Try again in a moment.") : new CallError("unsupported", `This agent can't take messages from apps. Update Alto's program on ${h.name}, then start a new one.`);
+  if ("session" in target && (what.event === "message" ? !s.ofApps : s.interrupts !== true)) {
+    if (s.state === "starting" || Date.now() - (s.runsSince ?? s.at) < STARTS_MS) throw new CallError("try-again", "This agent is still starting. Try again in a moment.");
+    const why = what.event === "message" ? "This agent can't take messages from apps." : "Apps can't interrupt this agent.";
+    throw new CallError("unsupported", `${why} Update Alto's program on ${h.name}, then start a new one.`);
+  }
   if (over.aborted) throw NO_ACCESS();
   const sent = await sendCommand(s.id, host, s.ofConversations ? { ...what, conversation: s.conversation } : what, "session" in target ? target : undefined);
   went?.();
   const now = await answered(s.id, host, sent, over);
   if (now.answer?.state !== "refused") return;
   const { code, text } = now.answer.why;
+  // Chat shows the turn's end itself: a stop that came just after it has nothing left to do.
+  if (code === "idle" && "thread" in target) return;
   // The app is told in the cloud's words what the cloud refused.
   if ("session" in target && APP_REFUSED.includes(code)) throw new CallError(code, text);
   if (code === "begin-again") throw new CallError(code, `${h.name} lost its record of what you sent, so it takes nothing more until you start over with it: in Alto's Settings, open Agents, then this conversation, and press "Start over with it".`);

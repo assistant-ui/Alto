@@ -289,7 +289,7 @@ const agents = {
    * before Dec 24, 2026 takes neither. Resolves to the session, or null when they
    * cancel. Rejects with CloudError "unsupported" for a provider no host runs yet (Claude Code and Codex today).
    * The app's agent hears it through the file's own MCP events, and answers through its tools (alto.mcp). This file can
-   * also read the conversation of a session with `conversation` and stop its turn (watchConversation, interrupt), and write to the agent of one with `writes` (send).
+   * also read the conversation of a session with `conversation` (watchConversation), stop its turn on hosts that support it (interrupt), and write to the agent of one with `writes` (send).
    */
   async start(opts: { name?: string; brief?: string; provider?: "claude" | "codex" | "antigravity"; model?: string; effort?: string } = {}): Promise<AgentSession | null> {
     return (await ask("alto:agents-start", { ...pageFile(), ...(opts.name !== undefined ? { name: opts.name } : {}), ...(opts.brief !== undefined ? { brief: opts.brief } : {}), ...(opts.provider !== undefined ? { provider: opts.provider } : {}), ...(opts.model !== undefined ? { model: opts.model } : {}), ...(opts.effort !== undefined ? { effort: opts.effort } : {}) }, PERSON_MS)).session;
@@ -331,7 +331,11 @@ const agents = {
   async send(id: string, text: string): Promise<void> {
     await ask("alto:agents-conversation", { op: "send", session: id, text }, PERSON_MS);
   },
-  /** Highly experimental: it may change or go without notice. Stops that agent's turn. The session stays open. */
+  /**
+   * Highly experimental: it may change or go without notice. Stops the current turn of a session with `conversation`
+   * and keeps the session open. Rejects with CloudError "try-again" while the agent starts, "idle" when no
+   * turn runs, or "unsupported" if its host doesn't accept interrupts from apps for this agent.
+   */
   async interrupt(id: string): Promise<void> {
     await ask("alto:agents-conversation", { op: "interrupt", session: id }, PERSON_MS);
   },

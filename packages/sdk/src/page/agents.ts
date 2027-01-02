@@ -20,7 +20,7 @@ export interface AgentSession {
   state: "starting" | "working" | "idle" | "offline" | "ended" | "error";
   /** This app started it, from this file: the only kind it may end. */
   startedHere: boolean;
-  /** Highly experimental: it may change or go without notice. This file may read its conversation and stop its turn: the app started it here, and the person agreed. */
+  /** Highly experimental: it may change or go without notice. This file may read its conversation and, if the host supports it, stop its turn. The app started it here and the person agreed. */
   conversation?: true;
   /** Highly experimental: it may change or go without notice. This file may also write to its agent (send). */
   writes?: true;
