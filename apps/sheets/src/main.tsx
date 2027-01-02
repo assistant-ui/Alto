@@ -434,8 +434,8 @@ function Sheet({ worker }: { worker: LiveWorker }) {
   const barInput = useRef<HTMLTextAreaElement>(null);
   const caret = useRef<[start: number, end: number, direction?: "forward" | "backward" | "none"]>(undefined);
   const pointingDrag = useRef(false);
-  /** The sheet's row moves this page has followed. */
-  const followed = useRef(moves.n);
+  /** The sheet's row moves this page has followed: from those it had as it opened. */
+  const followed = useRef(state?.moves.n);
 
   const words = useRefusedWords();
   /** Whether a restart now would lose something. */
@@ -495,7 +495,7 @@ function Sheet({ worker }: { worker: LiveWorker }) {
   useLayoutEffect(() => {
     const from = followed.current;
     const since = movesSince(moves, from);
-    followed.current = moves.n;
+    followed.current = state?.moves.n;
     if (!since?.length) return;
     followRows();
     // From one cell, Sort takes the table and not its row.
@@ -506,7 +506,7 @@ function Sheet({ worker }: { worker: LiveWorker }) {
     const [r1, r2] = pickedAfter(sel.r1, sel.r2, since);
     setActive({ ...active, r: active.r === sel.r1 ? r1 : r2 });
     followCorner({ ...corner, r: corner.r === sel.r2 ? r2 : r1 });
-  }, [moves.n]);
+  }, [moves.n, !state]);
 
   const { waits, hold, forget, sendRows, sendSort, dropped } = useRowMoves({
     moves,
