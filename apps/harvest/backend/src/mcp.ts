@@ -262,7 +262,6 @@ const HarvestHost = resource((file: HarvestFile) => {
             changedSince: { type: "string", description: "Only items whose status changed since (on the page or by an agent), in the same words as since." },
             before: { type: "integer", description: "A page's next: the items older than it." },
           },
-          additionalProperties: true,
         },
         annotations: { readOnlyHint: true },
         execute: ({ id, from: start, status, source, key, card, since, changedSince, before }) => {

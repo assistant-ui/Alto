@@ -18,7 +18,8 @@ const BASE = {
   additionalProperties: false,
 } as const;
 
-/** What a runner, or another file through one, sends may say more than this app knows: it can be the newer of the two. */
+/** What a runner, or another file through one, sends may say more than this app knows: it can be the newer of the two.
+ *  Only for reported data, never for a tool's filters: an unknown filter is refused, or its caller takes every run for the answer. */
 const SENT = { additionalProperties: true } as const;
 
 const SETUP_RAN = { type: "array", items: { type: "object", ...SENT, properties: { command: { type: "string" }, exit: { type: "integer" }, ms: { type: "integer" } } } } as const;
@@ -63,7 +64,7 @@ export const bakeoffMcpTools = ({ state, file, runOf, commands }: BakeoffMcpDeps
   ({
   list: tool({
     description: "Every run, newest first, without output or files; and agents, the agents the file's runners run.",
-    parameters: { type: "object", properties: {}, ...SENT },
+    parameters: { type: "object", properties: {} },
     annotations: { readOnlyHint: true },
     execute: () => ({ runs: state.runs, agents: state.agents }),
   }),
@@ -77,7 +78,6 @@ export const bakeoffMcpTools = ({ state, file, runOf, commands }: BakeoffMcpDeps
         path: { type: "string", description: "One file of the repository, from its root." },
       },
       required: ["id"],
-      ...SENT,
     },
     annotations: { readOnlyHint: true },
     execute: ({ id, include = PARTS.filter((p) => p !== "trace"), path }) => {
