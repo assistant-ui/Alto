@@ -913,10 +913,12 @@ export class AppRunner extends DurableObject<Env> {
     // A CLI's or an agent's token: the app may tell it from the person's page.
     if (via) headers.set("x-alto-via", via);
     else headers.delete("x-alto-via");
-    // An agent's grant, or a CLI's sign-in: its WebSockets are tagged with it, so its end closes them (__altoCloseGrant).
-    const under = agent?.id ?? (call.login && (await loginTag(call.login)));
-    if (under) headers.set("x-alto-grant", under);
+    // An agent's grant: its WebSockets are tagged with it, so revoking it closes them (__altoCloseGrant). Apps read an
+    // agent from it (env.alto.caller().grant), so a person's own CLI never has one.
+    if (agent) headers.set("x-alto-grant", agent.id);
     else headers.delete("x-alto-grant");
+    // What the streams this opens are listed under (#track): that grant, or a CLI's sign-in.
+    const under = agent?.id ?? (call.login && (await loginTag(call.login)));
     // The app's own call from its page (Call.direct): AppEntry let it in only from the origin its token was handed to,
     // so env.alto.origins admits that page for this request, as it does the shell's.
     const page = call.direct ? request.headers.get("origin") : null;
