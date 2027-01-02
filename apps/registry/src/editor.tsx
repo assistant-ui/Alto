@@ -8,8 +8,8 @@ import { useDark } from "alto-ui/kit/theme";
 import { mergeLines } from "alto-ui/merge-lines";
 import type { useOnce } from "alto-ui/once";
 import { ownKept } from "alto-ui/own-kept";
-import { pageStep } from "alto-ui/own-undo";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { BOX, ownUndo, pageStep } from "alto-ui/own-undo";
+import { useEffect, useLayoutEffect, useRef, useState, type FocusEvent } from "react";
 import { flushSync } from "react-dom";
 import type { useStatewire } from "statewire";
 import { SANDBOX } from "../../shared/sandbox/files";
@@ -30,6 +30,13 @@ const START: Draft = {
 const ICON: SandboxFile[] = [{ path: "icon.svg", text: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">\n  <circle cx="12" cy="12" r="9" fill="currentColor" />\n</svg>\n` }];
 const plain = ({ title, about, files }: Draft): Draft => ({ title, about, files });
 const same = (a: Draft, b: Draft) => JSON.stringify(plain(a)) === JSON.stringify(plain(b));
+
+/** For the onFocus of a line of the editor: what is typed in it is undone in turn with the files deleted, not before them (alto-ui/own-undo). */
+function useUndoLine() {
+  const undo = useRef<ReturnType<typeof ownUndo<HTMLInputElement>>>(undefined);
+  useLayoutEffect(() => undo.current?.heard());
+  return (e: FocusEvent<HTMLInputElement>) => void (undo.current = ownUndo<HTMLInputElement>(e.currentTarget, BOX));
+}
 
 /** Mine and theirs, each made from `base`, in one. `clash`: both changed the same thing, and mine stands. */
 function merged(base: Draft, mine: Draft, theirs: Draft): { draft: Draft; clash: boolean } {
@@ -85,6 +92,7 @@ export function Editor({ component: opened, icon, components, commands, once, co
   onClose: (added?: string) => void;
 }) {
   const dark = useDark();
+  const [undoName, undoAbout] = [useUndoLine(), useUndoLine()];
   const [component, setComponent] = useState(opened);
   const now = component && components.find((c) => c.id === component.id);
   const key = `registry:edit:${file}:${component?.id ?? "new"}`;
@@ -238,10 +246,10 @@ export function Editor({ component: opened, icon, components, commands, once, co
         <h1 className="sr-only">{component ? `Edit ${component.title}` : svg ? "Add an icon" : "Add a component"}</h1>
         <div className="editor-words">
           <Field label="Name" error={problem} tries={tries}>
-            <TextField autoComplete="off" autoFocus={!component} maxLength={MAX.title} placeholder={svg ? "Star" : "Price card"} value={draft.title} onChange={(e) => (setProblem(undefined), setDraft({ ...draft, title: e.target.value }))} />
+            <TextField onFocus={undoName} autoComplete="off" autoFocus={!component} maxLength={MAX.title} placeholder={svg ? "Star" : "Price card"} value={draft.title} onChange={(e) => (setProblem(undefined), setDraft({ ...draft, title: e.target.value }))} />
           </Field>
           <Field label="When to use it" optional>
-            <TextField autoComplete="off" value={draft.about} onChange={(e) => setDraft({ ...draft, about: e.target.value })} />
+            <TextField onFocus={undoAbout} autoComplete="off" value={draft.about} onChange={(e) => setDraft({ ...draft, about: e.target.value })} />
             {/* Counted as the host counts it (shared/item.ts). */}
             <TooLong length={draft.about.trim().replace(/\s+/g, " ").length} most={MAX.about} to="save it" />
           </Field>
