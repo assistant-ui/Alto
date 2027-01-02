@@ -119,23 +119,32 @@ export class PageFiles {
     return media;
   }
 
+  /** Others may get the block before the first part arrives. Tell them to wait. */
+  #announce(id: string, repeat = () => true) {
+    const controller = new AbortController();
+    const tell = () => this.#worker.fetch(`/media/${id}?coming`, { method: "PUT" });
+    void askAgain(tell, controller.signal).catch(() => {});
+    const telling = setInterval(() => repeat() && void tell().catch(() => {}), 30_000);
+    return () => {
+      controller.abort();
+      clearInterval(telling);
+    };
+  }
+
   /** Uploads a file that is here, again after it failed. */
   async send(id: string): Promise<void> {
     const { blob, url } = this.#held.get(id)!;
     this.#set(id, { url, blob, share: 0 });
-    // Others get its block before its first part is here: they are to wait for it, not say the page doesn't have it.
-    const tell = () => this.#worker.fetch(`/media/${id}?coming`, { method: "PUT" });
-    void askAgain(tell).catch(() => {});
-    const telling = setInterval(() => void tell().catch(() => {}), 30_000);
+    const stop = this.#announce(id);
     try {
-      await upload(this.#worker, id, blob!, (share) => (clearInterval(telling), this.#set(id, { url, blob, share })));
+      await upload(this.#worker, id, blob!, (share) => (stop(), this.#set(id, { url, blob, share })));
       this.#set(id, { url, blob });
       this.#coming.delete(id);
       own.keep(this.#key(id), undefined);
     } catch (e) {
       this.#set(id, { url, blob, problem: errorText(e) });
     } finally {
-      clearInterval(telling);
+      stop();
     }
   }
 
@@ -158,11 +167,8 @@ export class PageFiles {
   async #load(media: Media, coming?: true): Promise<Blob> {
     if (coming) this.#coming.add(media.id);
     this.#set(media.id, { coming });
-    // Others on the page wait for it, as they do for an upload.
-    const tell = () => void this.#worker.fetch(`/media/${media.id}?coming`, { method: "PUT" }).catch(() => {});
-    if (coming) tell();
-    // Not while no block shows it, as after Undo: its turn then waits until one does.
-    const telling = coming && setInterval(() => this.shows(media.id) && tell(), 30_000);
+    // After Undo, wait to repeat the announcement until a block shows the file again.
+    const stop = coming && this.#announce(media.id, () => this.shows(media.id));
     let done: (() => void) | undefined;
     try {
       for (let tries = 0; ; tries++) {
@@ -190,7 +196,7 @@ export class PageFiles {
       this.#set(media.id, { problem: errorText(e) });
       throw e;
     } finally {
-      clearInterval(telling);
+      stop?.();
     }
   }
 
