@@ -50,7 +50,7 @@
   white-space: normal;
 }
 @media (hover: hover) {
-  .member:not(:hover) > :last-child:not(.member-name, :focus-within, :has([aria-expanded="true"])) {
+  .member:not(:hover) > .ib:not(:focus, [aria-expanded="true"]) {
     opacity: 0;
   }
 }
