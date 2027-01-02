@@ -1430,6 +1430,14 @@ function Sheet({ file, state, moved, canEdit, offline, owned, people, away, memb
     document.documentElement.style.setProperty("--left-width", `${leftSize.width}px`);
     document.documentElement.style.setProperty("--side-width", `${sideSize.width}px`);
   }, [leftSize.width, sideSize.width]);
+  // And which are open. A rule that looks for it on the page beside them (.page ~) has Chrome style the whole page again each
+  // time an element comes or goes there, once it has math: the browser's own rules for that end in any sibling.
+  useLayoutEffect(() => {
+    const { dataset } = document.documentElement;
+    if (left) dataset.left = left;
+    if (side) dataset.panel = side;
+    return () => void (delete dataset.left, delete dataset.panel);
+  }, [left, side]);
   const settings = side === "settings";
   /** The threads of comments, each by its first, and the one whose card is open on the page. A thread that is gone since has no card. */
   const firsts = state.comments.filter((c) => !c.parent);

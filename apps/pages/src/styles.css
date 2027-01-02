@@ -75,9 +75,9 @@
   padding: 0;
 }
 
-/* Ask Alto (alto-ui/alto-eyes.css) steps aside for the panel at the page's right. How wide each side's is, is on the document (main.tsx). */
+/* Ask Alto (alto-ui/alto-eyes.css) steps aside for the panel at the page's right. Which side has one, and how wide it is, is on the document (main.tsx). */
 @media (min-width: 721px) {
-  .page[data-panel] ~ .alto-eyes {
+  :root[data-panel] .alto-eyes {
     --chat-aside: calc(var(--side-width) + 8px);
   }
   /* While a panel's edge is dragged, what makes room for it keeps up, with no easing between. A :has() of the document, or of
@@ -100,11 +100,11 @@
   transition: left 300ms var(--ease);
 }
 @media (min-width: 721px) {
-  .page[data-left] ~ .app-btn {
+  :root[data-left] .app-btn {
     left: calc(var(--left-width) + 24px);
   }
   /* The panel at the right brings the assistant's button here too. The app's own panel has its Close. */
-  .page[data-left="about"][data-panel] ~ .app-btn {
+  :root[data-left="about"][data-panel] .app-btn {
     display: none;
   }
 }
