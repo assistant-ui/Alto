@@ -1,7 +1,7 @@
-import { apply, changesOnly } from "./apply";
+import { apply, changesOnly, layoutMarks, outside } from "./apply";
 import { parentBounds, rotate, transformVector, unionRects } from "./geometry";
 import { childrenOf, depthOf } from "./tree";
-import type { Doc, FrameNode, Op } from "./types";
+import type { Doc, FrameNode, Op, SceneNode } from "./types";
 
 /** How far off rounding may leave a layer's box. */
 export const EPSILON = 1e-6;
@@ -56,14 +56,27 @@ function fitGroupOps(doc: Doc, groupId: string): Op[] {
   const c = { x: group.width / 2, y: group.height / 2 };
   const c2 = { x: bounds.width / 2, y: bounds.height / 2 };
   const turned = transformVector(rotate(group.rotation), { x: bounds.x + c2.x - c.x, y: bounds.y + c2.y - c.y });
-  const ops: Op[] = [
-    {
-      type: "set",
-      id: groupId,
-      props: { x: group.x + c.x - c2.x + turned.x, y: group.y + c.y - c2.y + turned.y, width: bounds.width, height: bounds.height },
-    },
-  ];
-  for (const child of children) ops.push({ type: "set", id: child.id, props: { x: child.x - bounds.x, y: child.y - bounds.y } });
+  const x = group.x + c.x - c2.x + turned.x;
+  const y = group.y + c.y - c2.y + turned.y;
+  // Save the two shifts in their own axes. The inverse restores the previous pair exactly.
+  const box = { x: (group.fit?.box.x ?? 0) + (x - group.x), y: (group.fit?.box.y ?? 0) + (y - group.y) };
+  const origin = { x: (group.fit?.origin.x ?? 0) + bounds.x, y: (group.fit?.origin.y ?? 0) + bounds.y };
+  const fit = box.x || box.y || origin.x || origin.y ? { box, origin } : null;
+  const parent = doc.nodes[group.parentId ?? ""];
+  const props = { x, y, width: bounds.width, height: bounds.height };
+  const fitted = { ...group, ...props, fit: fit ?? undefined, place: undefined };
+  // Only store an extra position when reversing the shifts loses precision.
+  function exact(node: SceneNode, from: SceneNode | undefined, next: SceneNode, to: SceneNode | undefined) {
+    const place = outside(node, from);
+    const recovered = outside(next, to);
+    return place.x === recovered.x && place.y === recovered.y ? {} : { place };
+  }
+  const ops: Op[] = [{ type: "set", id: groupId, fit, props, ...exact(group, parent, fitted, parent) }];
+  for (const child of children) {
+    const position = { x: child.x - bounds.x, y: child.y - bounds.y };
+    const next = { ...child, ...position, place: undefined };
+    ops.push({ type: "set", id: child.id, props: position, ...exact(child, group, next, fitted) });
+  }
   return ops;
 }
 
@@ -103,13 +116,14 @@ export function transact(doc: Doc, ops: readonly Op[]): TransactResult {
   let current = apply(doc, ops);
   const { kept } = current;
   const all: Op[] = [...ops];
-  let { inverse } = current;
-  let whole = inverse;
-  const run = (more: Op[], fit = false) => {
+  let whole = current.inverse;
+  let inverse = whole.filter((op) => op.type !== "set" || !op.layout);
+  const run = (more: Op[], fit?: string) => {
     if (more.length === 0) return;
     const next = apply(current.doc, more);
     all.push(...more);
     inverse = [...next.inverse.filter((op) => !fit || op.type !== "set"), ...inverse];
+    for (const op of next.inverse) if (fit && op.type === "set") op.layout = { id: fit, mark: "" };
     whole = [...next.inverse, ...whole];
     current = next;
   };
@@ -121,8 +135,10 @@ export function transact(doc: Doc, ops: readonly Op[]): TransactResult {
     const fit = fitGroupOps(current.doc, group.id);
     // A guarded delete can leave a changed group empty. An unrelated edit later must leave it there too.
     if (fit[0]?.type === "delete" && (kept.includes(group.id) || (doc.nodes[group.id] && !childrenOf(doc, group.id).length))) continue;
-    run(fit, !sized.has(group.id));
+    run(fit, sized.has(group.id) ? undefined : group.id);
   }
   for (const node of Object.values(current.doc.nodes)) if (node.type === "frame") run(layoutFrameOps(current.doc, node));
+  const layout = layoutMarks(current.doc);
+  for (const op of whole) if (op.type === "set" && op.layout) op.layout = { id: op.layout.id, mark: layout(op.layout.id) };
   return { doc: current.doc, ops: all, inverse, whole, kept };
 }

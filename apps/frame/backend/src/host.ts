@@ -20,14 +20,14 @@ import { apply } from "../../shared/model/apply";
 import { emptyDoc } from "../../shared/model/nodes";
 import { leftOut, parseNode, parseOps, treeError } from "../../shared/model/serialize";
 import { withTextBoxes } from "../../shared/model/text";
-import { EPSILON, transact } from "../../shared/model/transact";
+import { transact } from "../../shared/model/transact";
 import type { Op, SceneNode, Vec } from "../../shared/model/types";
 import { useState } from "react";
 import { StatewireReject, useStatewireCommands, useStatewireState, type StatewireHost } from "statewire/host";
 import { tool, useMcpServer } from "statewire/mcp";
 import { notDone } from "alto-ui/as-seen";
 import { Here, type OpenIn } from "alto-ui/here-host";
-import { missingAfter, revOf, revsAfter, unreadLayers } from "./revs";
+import { missingAfter, revOf, revsAfter, unreadLayers, shownOf } from "./revs";
 import type { Atomic } from "../../../shared/statewire-app";
 import { wholeCommands } from "../../../shared/whole-commands";
 
@@ -127,18 +127,9 @@ function admit(may: boolean, ops: unknown) {
   if (Array.isArray(ops) && ops.length > MAX_OPS) throw new StatewireReject(`It's too big: a change is at most ${MAX_OPS} ops. Change fewer layers at a time.`, { code: "too-many" });
 }
 
-/** Whether a layer is as it was, but for rounding. */
+/** The file must keep the exact coordinates the page will mark for its next change. */
 function sameNode(a: SceneNode | undefined, b: SceneNode | undefined): boolean {
-  if (!a || !b) return a === b;
-  const { x, y, width, height, ...rest } = a;
-  const { x: bx, y: by, width: bw, height: bh, ...other } = b;
-  return (
-    Math.abs(x - bx) < EPSILON &&
-    Math.abs(y - by) < EPSILON &&
-    Math.abs(width - bw) < EPSILON &&
-    Math.abs(height - bh) < EPSILON &&
-    JSON.stringify(rest) === JSON.stringify(other)
-  );
+  return a === b || JSON.stringify(a) === JSON.stringify(b);
 }
 
 /**
@@ -159,8 +150,7 @@ function checkedBatch(nodes: Readonly<Record<string, SceneNode>>, size: number, 
   let sizeAfter = size;
   for (const id of new Set([...Object.keys(nodes), ...Object.keys(after)])) {
     const node = after[id];
-    // Auto layout and a group's fit may have put it back where it was, though rounding may leave it a hair off.
-    if (node === nodes[id] || sameNode(node, nodes[id])) continue;
+    if (sameNode(node, nodes[id])) continue;
     sizeAfter += sizeOf(node) - sizeOf(nodes[id]);
     if (!node) {
       changed[id] = null;
@@ -234,13 +224,13 @@ const FrameHost = resource((file: FrameFile) => {
         execute: ({ from }) => {
           // By id, so a page's cursor still holds when nodes come and go between pages.
           const all = nodes.all();
-          const page: Record<string, SceneNode & { rev: string }> = {};
+          const page: Record<string, ReturnType<typeof shownOf> & { rev: string }> = {};
           let bytes = 0;
           for (const id of Object.keys(all).sort()) {
             if (from !== undefined && id < from) continue;
             bytes += JSON.stringify(all[id]).length;
             if (Object.keys(page).length && bytes > PAGE_BYTES) return { nodes: page, next: id };
-            page[id] = { ...all[id]!, rev: revOf(all[id]!) };
+            page[id] = { ...shownOf(all[id]!), rev: revOf(all[id]!) };
           }
           return { nodes: page };
         },

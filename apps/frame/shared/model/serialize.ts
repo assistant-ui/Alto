@@ -19,6 +19,7 @@ const MAX_LABEL = 1000;
 
 const base = {
   id: nodeId,
+  place: vec.optional(),
   parentId: nodeId.nullable(),
   index: z.string().min(1).max(MAX_LABEL),
   name: z.string().max(MAX_LABEL),
@@ -49,6 +50,7 @@ const textProps = {
   align: z.enum(TEXT_ALIGNS),
 };
 
+const fit = z.object({ box: vec, origin: vec });
 const nodeSchema = z.discriminatedUnion("type", [
   z.object({ ...painted, type: z.literal("frame"), ...frameProps }),
   z.object({ ...painted, type: z.literal("rect"), cornerRadius: size }),
@@ -56,19 +58,19 @@ const nodeSchema = z.discriminatedUnion("type", [
   z.object({ ...painted, type: z.literal("line") }),
   z.object({ ...painted, type: z.literal("path"), ...pathProps }),
   z.object({ ...painted, type: z.literal("text"), ...textProps }),
-  z.object({ ...base, type: z.literal("group") }),
+  z.object({ ...base, type: z.literal("group"), fit: fit.optional() }),
 ]);
 
 /**
  * What a `set` op may carry: any settable property of any node type, each checked on its own. Whether they fit the
  * node's type is the node's own check once the op ran (parseNode).
  */
-const propsSchema = z.strictObject({ ...painted, ...frameProps, ...pathProps, ...textProps }).omit({ id: true }).partial();
+const propsSchema = z.strictObject({ ...painted, ...frameProps, ...pathProps, ...textProps }).omit({ id: true, place: true }).partial();
 
 const opSchema = z.discriminatedUnion("type", [
-  z.object({ type: z.literal("create"), node: nodeSchema, was: z.string().max(MAX_TEXT).optional(), keep: z.literal(true).optional() }),
+  z.object({ type: z.literal("create"), node: nodeSchema, was: z.string().max(MAX_TEXT).optional(), keep: z.literal(true).optional(), origin: vec.optional() }),
   z.object({ type: z.literal("delete"), id: nodeId, seen: z.string().max(100).optional(), saw: z.string().max(100).optional(), was: z.string().max(MAX_TEXT).optional() }),
-  z.object({ type: z.literal("set"), id: nodeId, props: propsSchema, at: vec.optional(), seen: z.record(z.string(), z.string().max(100)).optional(), was: z.string().max(MAX_TEXT).optional() }),
+  z.object({ type: z.literal("set"), id: nodeId, props: propsSchema, at: vec.optional(), place: vec.nullish(), fit: fit.nullish(), layout: z.object({ id: nodeId, mark: z.string().max(100) }).optional(), origin: vec.optional(), seen: z.record(z.string(), z.string().max(100)).optional(), was: z.string().max(MAX_TEXT).optional() }),
 ]);
 
 const viewportSchema = z.object({ x: finite, y: finite, zoom: z.number().positive() });

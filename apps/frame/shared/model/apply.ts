@@ -1,9 +1,10 @@
 import { asSeen, markOf } from "alto-ui/as-seen";
 import { lay, layAgain } from "alto-ui/lay";
-import { localMatrix, normalizeAngle, transformPoint } from "./geometry";
+import { normalizeAngle } from "./geometry";
 import { MAX_TEXT } from "./serialize";
 import { estimateTextWidth, textHeight } from "./text";
-import type { Doc, NodeProps, Op, SceneNode } from "./types";
+import { childrenOf } from "./tree";
+import type { Doc, NodeProps, Op, SceneNode, Vec } from "./types";
 
 interface ApplyResult {
   doc: Doc;
@@ -22,18 +23,26 @@ export const sawIn = (node: SceneNode): string => ("content" in node ? markOf(no
 
 /** Parsing a node can reorder its keys, including those of fills and path points. */
 function ordered(value: unknown): unknown {
-  // Undo works places and angles out again, which can miss by a fraction nobody sees.
-  if (typeof value === "number") return Math.round(value * 1e6) / 1e6;
   if (Array.isArray(value)) return value.map(ordered);
   if (!value || typeof value !== "object") return value;
-  const fields = value as Record<string, unknown>;
-  return Object.fromEntries(Object.keys(fields).sort().map((key) => [key, ordered(fields[key])]));
+  return Object.fromEntries(Object.entries(value).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0).map(([key, field]) => [key, ordered(field)]));
 }
 
-/** Groups take their size from their children. A visible child in auto layout takes its position from its frame. */
+/** The place outside the shifts made by fitting. All siblings share an origin, so moving the group
+ * leaves their places alone. A fit changes the box and the origin together, even in a rotated group. */
+export function outside(node: SceneNode, parent?: SceneNode) {
+  if (node.place) return node.place;
+  const box = node.type === "group" ? node.fit?.box : undefined;
+  const origin = parent?.type === "group" ? parent.fit?.origin : undefined;
+  const axis = (key: keyof Vec) => node[key] - (box?.[key] ?? 0) + (origin?.[key] ?? 0);
+  return { x: axis("x"), y: axis("y") };
+}
+
 function compared(node: SceneNode, parent?: SceneNode): Props {
-  const fields: Props = { ...node, rotation: normalizeAngle(ordered(node.rotation) as number) };
+  const fields: Props = { ...node, ...outside(node, parent), rotation: normalizeAngle(node.rotation) };
+  delete fields.place;
   if (node.type === "group") {
+    delete fields.fit;
     delete fields.width;
     delete fields.height;
   }
@@ -46,36 +55,13 @@ function compared(node: SceneNode, parent?: SceneNode): Props {
 
 export const layerMark = (node: SceneNode, parent?: SceneNode) => markOf(ordered(compared(node, parent)));
 
-function outside(node: SceneNode, nodes: Doc["nodes"]) {
-  let parent = nodes[node.parentId ?? ""];
-  let point = { x: node.x, y: node.y };
-  const visited = new Set<string>();
-  while (parent?.type === "group" && !visited.has(parent.id)) {
-    visited.add(parent.id);
-    const outer = nodes[parent.parentId ?? ""];
-    const placed = outer?.type === "frame" && outer.layoutDirection !== "none" && parent.visible;
-    point = transformPoint(localMatrix(placed ? { ...parent, x: 0, y: 0 } : parent), point);
-    parent = outer;
-  }
-  return { x: Math.round(point.x * 1e6), y: Math.round(point.y * 1e6) };
-}
-
-/** Fitting a group shifts its origin and all its children's coordinates in opposite directions. For a subtree
- * deletion (+) the children carry the group's position, measured outside the fitted groups. */
-export function subtreeMark(node: SceneNode, nodes: Doc["nodes"], withChildren = false): string {
-  const parent = nodes[node.parentId ?? ""];
-  if (!withChildren && parent?.type !== "group") return layerMark(node, parent);
-  const fields = compared(node, parent);
-  if (withChildren) {
-    delete fields.x;
-    delete fields.y;
-  } else if (parent?.type === "group") {
-    Object.assign(fields, outside(node, nodes));
-  }
-  return (withChildren ? "+" : "") + markOf(ordered(fields));
+export function subtreeMark(node: SceneNode, nodes: Layers, withChildren = false): string {
+  return (withChildren ? "+" : "") + layerMark(node, nodes[node.parentId ?? ""]);
 }
 
 type Props = Record<string, unknown>;
+/** Layers by id, where one asked for may be gone. */
+type Layers = Readonly<Record<string, SceneNode | undefined>>;
 
 /** A new parent changes the axes of the position and rotation, and the siblings the index sorts among. */
 function parts(props: Props, merging: boolean) {
@@ -99,13 +85,25 @@ function parts(props: Props, merging: boolean) {
 
 const markPart = (node: Props, group: string[]) => markOf(group.map((key) => ordered(node[key])));
 
-function seenProps(node: SceneNode, props: NodeProps, merging: boolean, nodes: Doc["nodes"]) {
+function destination(parent: SceneNode | undefined) {
+  return parent?.type === "group" ? { origin: parent.fit?.origin ?? { x: 0, y: 0 } } : {};
+}
+
+function shift(point: Vec, origin: Vec, parent: SceneNode | undefined) {
+  const now = destination(parent).origin;
+  return { x: point.x + (origin.x - (now?.x ?? 0)), y: point.y + (origin.y - (now?.y ?? 0)) };
+}
+
+function seenProps(node: SceneNode, props: NodeProps, merging: boolean, nodes: Layers) {
   const parent = nodes[node.parentId ?? ""];
   const fields = compared(node, parent);
-  const grouped = parent?.type === "group" && (props.x !== undefined || props.y !== undefined || props.parentId !== undefined);
-  if (grouped) Object.assign(fields, outside(node, nodes));
+  const grouped = (node.type === "group" || parent?.type === "group") && (props.x !== undefined || props.y !== undefined);
   const seen = Object.fromEntries(parts(props, merging).map((group) => [group[0]!, markPart(fields, group)]));
-  return { seen, ...(grouped && props.parentId === undefined && { at: { x: node.x, y: node.y } }) };
+  if (grouped && props.parentId === undefined) {
+    const target = compared({ ...node, ...props, place: undefined }, parent);
+    seen.to = markPart(target, ["x", "y", "parentId"]);
+  }
+  return { seen, ...destination(nodes[props.parentId ?? ""]), ...(grouped && props.parentId === undefined && { at: { x: node.x, y: node.y } }) };
 }
 
 const same = (a: unknown, b: unknown) => a === b || (typeof a === "object" && typeof b === "object" && markOf(ordered(a)) === markOf(ordered(b)));
@@ -129,12 +127,28 @@ function staying(nodes: Doc["nodes"], ops: readonly Op[]): { all: Set<string>; w
   return { all, why };
 }
 
+/** An inverse can restore a fit exactly only while the group and its layers still stand as they did.
+ * Check again on arrival. Otherwise transact fits the layers where they are now. */
+export function layoutMarks(doc: Doc) {
+  const marks = new Map<string, string>();
+  const box = (node: SceneNode) => [node.id, node.parentId, node.x, node.y, node.width, node.height, node.rotation, outside(node, doc.nodes[node.parentId ?? ""])];
+  return (id: string) => {
+    let mark = marks.get(id);
+    if (!mark) {
+      const group = doc.nodes[id];
+      mark = markOf([group && box(group), ...childrenOf(doc, id).map(box)]);
+      marks.set(id, mark);
+    }
+    return mark;
+  };
+}
+
 /**
  * The only way a document changes. Pure: returns a new doc and the inverse batch.
  * Ops on ids that don't exist are skipped (a remote peer may have deleted them),
  * so applying the same batch twice or out of order never throws.
  */
-export function apply(doc: Doc, ops: readonly Op[]): ApplyResult {
+export function apply(doc: Doc, ops: readonly Op[], layout = layoutMarks(doc)): ApplyResult {
   const nodes = { ...doc.nodes };
   const parentOf = (node: SceneNode) => nodes[node.parentId ?? ""];
   const mark = (node: SceneNode) => layerMark(node, parentOf(node));
@@ -145,8 +159,10 @@ export function apply(doc: Doc, ops: readonly Op[]): ApplyResult {
   const unsaved = new Set<string>();
   const removed = new Map<string, Extract<Op, { type: "create" }>>();
   for (const sent of ops) {
+    if (sent.type === "set" && sent.layout && layout(sent.layout.id) !== sent.layout.mark) continue;
     let op = sent;
     if (op.type === "create") {
+      if (op.origin) op = { ...op, node: { ...op.node, ...shift(op.node, op.origin, parentOf(op.node)) } };
       const prev = nodes[op.node.id];
       if (prev && op.keep) {
         if (mark(prev) !== mark(op.node)) {
@@ -181,14 +197,14 @@ export function apply(doc: Doc, ops: readonly Op[]): ApplyResult {
     if (op.type === "delete" && op.was !== undefined && "content" in prev && lay(op.was, "", prev.content).text.trim()) op = { type: "set", id: op.id, props: { content: "" }, was: op.was };
     if (op.type === "delete") {
       delete nodes[op.id];
-      const back: Extract<Op, { type: "create" }> = { type: "create", node: prev, was: op.was !== undefined || !("content" in prev) ? "" : prev.content };
+      const back: Extract<Op, { type: "create" }> = { type: "create", node: prev, ...destination(parentOf(prev)), was: op.was !== undefined || !("content" in prev) ? "" : prev.content };
       inverse.push(back);
       if (op.seen !== undefined) removed.set(op.id, back);
       continue;
     }
-    const next: Props = { ...prev };
-    const old: Props = {};
-    const props: Props = { ...op.props };
+    const before: Props = { ...prev };
+    const props: NodeProps & Props = { ...op.props };
+    if (op.origin && op.props.parentId) Object.assign(props, shift({ ...prev, ...op.props }, op.origin, nodes[op.props.parentId]));
     if (op.seen && typeof props.content === "string" && !("content" in prev)) {
       kept.add(op.id);
       unsaved.add(op.id);
@@ -213,9 +229,6 @@ export function apply(doc: Doc, ops: readonly Op[]): ApplyResult {
     }
     if (op.seen) {
       const fields = compared(prev, parentOf(prev));
-      if (parentOf(prev)?.type === "group" && (op.at || "parentId" in props)) {
-        Object.assign(fields, outside(prev, nodes));
-      }
       const measured = prev.type === "text" && (op.was !== undefined || "fontSize" in props || "fontFamily" in props || "fontWeight" in props);
       for (const group of parts(props, op.was !== undefined)) {
         if (asSeen(markPart(fields, group), op.seen[group[0]!])) {
@@ -224,6 +237,12 @@ export function apply(doc: Doc, ops: readonly Op[]): ApplyResult {
             if (typeof props.x === "number") props.x += prev.x - op.at.x;
             if (typeof props.y === "number") props.y += prev.y - op.at.y;
           }
+          continue;
+        }
+        if (group[0] === "x" && op.seen.to) {
+          if (op.seen.to !== markPart(fields, group) && !measured) kept.add(op.id);
+          delete props.x;
+          delete props.y;
           continue;
         }
         // A text edit carries the measured box and aligned position. Keeping a newer box isn't a failed edit.
@@ -236,7 +255,7 @@ export function apply(doc: Doc, ops: readonly Op[]): ApplyResult {
           continue;
         }
         for (const key of group) {
-          if (key in props && !same(next[key], props[key])) {
+          if (key in props && !same(before[key], props[key])) {
             kept.add(op.id);
             if (key === "content") unsaved.add(op.id);
           }
@@ -244,17 +263,34 @@ export function apply(doc: Doc, ops: readonly Op[]): ApplyResult {
         }
       }
     }
+    const old: NodeProps = {};
     for (const [key, value] of Object.entries(props)) {
-      const was = next[key];
-      if (same(was, value)) continue;
-      old[key] = was;
-      if (value === undefined) delete next[key];
-      else next[key] = value;
+      if (!same(before[key], value)) Object.assign(old, { [key]: before[key] });
     }
     if (!Object.keys(old).length) continue;
-    nodes[op.id] = next as unknown as SceneNode;
+    const next: SceneNode = { ...prev, ...props };
+    for (const [key, value] of Object.entries(props)) if (value === undefined) Reflect.deleteProperty(next, key);
+    if (op.fit !== undefined && next.type === "group") {
+      if (op.fit) next.fit = op.fit;
+      else delete next.fit;
+    }
+    // A fit changes local coordinates without changing the position being marked. Subtracting the
+    // shift again need not recover that number exactly, especially near zero.
+    const positioned = old.x !== undefined || old.y !== undefined || old.parentId !== undefined || op.fit !== undefined;
+    if (positioned) {
+      delete next.place;
+      if (op.place) next.place = op.place;
+    }
+    nodes[op.id] = next;
     const words = typeof old.content === "string";
-    inverse.push({ type: "set", id: op.id, props: old, ...seenProps(nodes[op.id]!, old, words, nodes), ...(words && { was: props.content as string }) });
+    inverse.push({
+      type: "set", id: op.id, props: old,
+      ...seenProps(next, old, words, nodes),
+      ...(positioned && (prev.place || next.place) && { place: prev.place ?? null }),
+      ...(op.layout && { layout: op.layout }),
+      ...(op.fit !== undefined && prev.type === "group" && { fit: prev.fit ?? null }),
+      ...(words && { was: props.content }),
+    });
   }
   // A new child, a kept child or a move out that couldn't run needs its ancestors, in either deletion order.
   const restored = new Set<Op>();
@@ -281,7 +317,7 @@ export function changesOnly(doc: Doc, ops: readonly Op[]): Op[] {
   return ops.flatMap((op): Op[] => {
     if (op.type === "create") {
       if (!nodes[op.node.id]) nodes[op.node.id] = op.node;
-      return [op.was === undefined ? { ...op, keep: true } : op];
+      return [op.was === undefined ? { ...destination(nodes[op.node.parentId ?? ""]), ...op, keep: true } : op];
     }
     const node = nodes[op.id];
     if (!node) return op.seen !== undefined || op.was !== undefined ? [op] : [];
@@ -290,10 +326,12 @@ export function changesOnly(doc: Doc, ops: readonly Op[]): Op[] {
       return [{ ...op, seen: op.seen ?? subtreeMark(node, nodes) }];
     }
     const prev: Props = { ...node };
-    const props = op.seen ? op.props : Object.fromEntries(Object.entries(op.props).filter(([key, value]) => !same(prev[key], value)));
+    const props: NodeProps = op.seen ? op.props : Object.fromEntries(Object.entries(op.props).filter(([key, value]) => !same(prev[key], value)));
     if (!Object.keys(props).length) return [];
     const marked = op.seen ? op : { ...op, props, ...seenProps(node, props, op.was !== undefined, nodes) };
-    nodes[op.id] = { ...node, ...props } as SceneNode;
+    const next = { ...node, ...props };
+    if (props.x !== undefined || props.y !== undefined || props.parentId !== undefined) delete next.place;
+    nodes[op.id] = next;
     return [marked];
   });
 }

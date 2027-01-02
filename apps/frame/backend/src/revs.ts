@@ -6,9 +6,15 @@ import type { NodeProps, Op, SceneNode } from "../../shared/model/types";
 
 type Nodes = Readonly<Record<string, SceneNode>>;
 
+/** A layer as an agent reads it: without what the file notes of its group's fits (types.ts). */
+export function shownOf({ place: _, ...node }: SceneNode): Omit<SceneNode, "place"> {
+  if ("fit" in node) delete node.fit;
+  return node;
+}
+
 /** What a rev covers: all a layer is but its place. A move loses nothing, and auto layout and a group's fit move and size layers that nobody touched. */
 function sayOf(node: SceneNode): Partial<SceneNode> {
-  const { parentId: _parent, index: _index, x: _x, y: _y, width: _width, height: _height, rotation: _rotation, ...rest } = node;
+  const { parentId: _parent, index: _index, x: _x, y: _y, width: _width, height: _height, rotation: _rotation, ...rest } = shownOf(node);
   return Object.fromEntries(Object.entries(rest).sort(([a], [b]) => (a < b ? -1 : 1)));
 }
 /** Kept as long as the layer is: a changed one is another object. */

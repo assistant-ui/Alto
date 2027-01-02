@@ -24,7 +24,7 @@ key like `a0`; later siblings draw on top), `name`, `x`, `y`, `width`, `height` 
 | `frame` | `cornerRadius`, `layoutDirection` (`none`, or `horizontal` or `vertical`, which places its children), `layoutGap`, `layoutPadding`, `clipsContent` |
 | `rect` | `cornerRadius` |
 | `ellipse` | none |
-| `group` | none: its box fits its children |
+| `group` | optional `fit` records how fitting shifted the box and the origin shared by its children |
 | `line` | none: a segment from (0, 0) to (`width`, 0), turned by `rotation` |
 | `path` | `points`: `{ x, y, in?, out? }` anchors with optional curve handles, and `closed` |
 | `text` | `content`, `fontFamily` (`sans`, `serif`, `mono`), `fontSize`, `fontWeight` (100 to 900), `align` (`left`, `center`, `right`) |
@@ -39,7 +39,10 @@ key like `a0`; later siblings draw on top), `name`, `x`, `y`, `width`, `height` 
 
 The page marks the properties it changes, or the whole layer for a delete. The file leaves newer changes alone
 and names those layers in `kept`. Auto layout controls child positions and groups fit their contents. Those
-adjustments do not count as edits. When two people type, a measured box can change as their words merge. A new layer keeps any existing layer with its id. Text edits merge with newer words.
+adjustments do not count as edits. The page compares each layer’s position relative to the same origin as its
+siblings. A move of the group leaves those positions alone, and a move sent before a fit still moves the group
+by the intended distance. A layer stores its exact `place` when reversing a fit would lose precision.
+When two people type, a measured box can change as their words merge. A new layer keeps any existing layer with its id. Text edits merge with newer words.
 The page offers the unsaved words to copy if the combined text is too long.
 
 The agent’s `apply` sizes each text once per batch, at the last `set` that changes its `content` or `fontSize`. Giving a `width` or

@@ -11,7 +11,7 @@ function cloneSubtree(doc: Doc, rootId: string, rootProps: Partial<SceneNode>): 
     const id = newId();
     ids.set(node.id, id);
     const parentId = node.parentId === null ? null : (ids.get(node.parentId) ?? node.parentId);
-    return { ...node, id, parentId, ...(node.id === rootId ? rootProps : {}) } as SceneNode;
+    return { ...node, id, parentId, ...(node.id === rootId && { ...rootProps, place: undefined }) } as SceneNode;
   });
 }
 

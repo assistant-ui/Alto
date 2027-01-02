@@ -1,5 +1,5 @@
 import { lay } from "alto-ui/lay";
-import { apply, sawIn, subtreeMark } from "../../shared/model/apply";
+import { apply, layoutMarks, sawIn, subtreeMark } from "../../shared/model/apply";
 import { placementIn } from "./hierarchy-ops";
 import { IDENTITY, invert, localMatrix, multiply, parentMatrix, worldMatrix, type Matrix } from "../../shared/model/geometry";
 import { transact } from "../../shared/model/transact";
@@ -79,7 +79,7 @@ function joined(last: UndoOp[], inverse: UndoOp[], id: string, was: TextNode, no
     ? []
     : inverse.flatMap((op): UndoOp[] => {
         if (op.type !== "create" || op.node.id === id) return [];
-        return [{ ...op, node: { ...op.node, ...first.get(op.node.id) } as SceneNode }];
+        return [{ ...op, node: { ...op.node, ...first.get(op.node.id) } }];
       });
   const held = new Set(back.flatMap((op) => (op.type === "create" ? [op.node.id] : [])));
   const own = now ? undefined : inverse.find((op) => op.type === "create" && op.node.id === id);
@@ -96,7 +96,7 @@ function joined(last: UndoOp[], inverse: UndoOp[], id: string, was: TextNode, no
     // Its place, where its frame gave it another, goes with its words: before them the layer isn't there yet.
     if (op.type !== "set" || op.was === undefined || typeof op.props.content !== "string") return op.type === "set" ? [] : [op];
     const props = { ...older.get(id), ...first.get(id), content: lay(op.was, was.content, op.props.content).text };
-    if (!now) return own?.type === "create" ? [...back, { ...own, node: { ...own.node, ...props } as SceneNode }] : [op];
+    if (!now) return own?.type === "create" ? [...back, { ...own, node: { ...own.node, ...props } }] : [op];
     return [{ ...op, props, was: now.content, seen: { ...op.seen, ...seen.get(id) } }];
   });
   older.delete(id);
@@ -196,6 +196,7 @@ export function keepingPlace(before: Doc, after: Doc, { inverse, whole }: { inve
     const [was, now] = [before.nodes[id], after.nodes[id]];
     if (!was || op.type === "delete") return op;
     if (kept(op)) return { ...op, keepPlace: true };
+    if (op.origin || (op.type === "set" && op.at)) return op;
     if (op.type === "set" && op.props.x === undefined && op.props.y === undefined) return op;
     const group = resized.has(was.parentId ?? "") ? undefined : fitted(after.nodes[was.parentId ?? ""]);
     const self = resized.has(id) ? undefined : fitted(now);
@@ -207,9 +208,14 @@ export function keepingPlace(before: Doc, after: Doc, { inverse, whole }: { inve
   return { ops, whole: whole.map((op) => (kept(op) ? { ...op, keepPlace: true } : op)), left: around(after, whole) };
 }
 
+/** Matrix arithmetic may take the long way back to a stored coordinate. Keep the original bit for bit. */
+function stored(value: number, original: number | undefined) {
+  return original !== undefined && same(value, original) ? original : value;
+}
+
 /** `op` with the x and y that put its layer back where it was on screen, or as far from there as someone has moved its group since. */
 function putBack(doc: Doc, op: Exclude<Op, { type: "delete" }>, { was, parent, group, self }: NonNullable<UndoOp["from"]>): Op {
-  const node = op.type === "create" ? op.node : ({ ...was, parentId: (doc.nodes[op.id] ?? was).parentId, ...op.props } as SceneNode);
+  const node: SceneNode = op.type === "create" ? op.node : { ...was, parentId: (doc.nodes[op.id] ?? was).parentId, ...op.props };
   // The step itself brings its group back, with the places its layers had in it.
   if (node.parentId && !doc.nodes[node.parentId]) return op;
   let world = multiply(parent, localMatrix(node));
@@ -224,7 +230,9 @@ function putBack(doc: Doc, op: Exclude<Op, { type: "delete" }>, { was, parent, g
   const now = doc.nodes[node.id];
   // A layer of it stands where it did, so the group is taken to have only been fitted to the others.
   if (self && now && layersOf(node.id, self).some((m) => sameMatrix(m, IDENTITY))) world = multiply(world, multiply(invert(self.at), worldMatrix(doc, now)));
-  const { x, y } = placementIn(doc, node, node.parentId, world);
+  const placed = placementIn(doc, node, node.parentId, world);
+  const x = stored(placed.x, node.x);
+  const y = stored(placed.y, node.y);
   if (op.type === "create") return { ...op, node: { ...node, x, y } };
   return { ...op, ...(op.at && now && { at: { x: now.x, y: now.y } }), props: { ...op.props, ...(op.props.x !== undefined && { x }), ...(op.props.y !== undefined && { y }) } };
 }
@@ -233,14 +241,24 @@ function putBack(doc: Doc, op: Exclude<Op, { type: "delete" }>, { was, parent, g
 function placed(doc: Doc, step: Inverse): Op[] {
   const batch = asLeft(doc, step) ? step.whole : step.ops;
   if (!batch.some((op) => op.keepPlace || op.from)) return batch;
+  // All steps of a fit check the geometry at the start of the batch.
+  const layout = layoutMarks(doc);
   let current = doc;
   return batch.map((op) => {
     const { keepPlace, from, ...rest } = op;
     let run: Op = rest;
     const node = run.type === "set" ? current.nodes[run.id] : undefined;
-    if (keepPlace && node && run.type === "set") run = { ...run, props: { ...run.props, ...placementIn(current, node, run.props.parentId ?? null) } };
+    if (keepPlace && node && run.type === "set") {
+      const parent = current.nodes[run.props.parentId ?? ""];
+      const origin = parent?.type === "group" ? parent.fit?.origin ?? { x: 0, y: 0 } : undefined;
+      const place = placementIn(current, node, run.props.parentId ?? null);
+      const x = stored(place.x, run.props.x ?? node.x);
+      const y = stored(place.y, run.props.y ?? node.y);
+      const rotation = stored(place.rotation, run.props.rotation ?? node.rotation);
+      run = { ...run, origin, props: { ...run.props, x, y, rotation } };
+    }
     if (from && (run.type === "create" || (node && run.type === "set"))) run = putBack(doc, run, from);
-    current = apply(current, [run]).doc;
+    current = apply(current, [run], layout).doc;
     return run;
   });
 }

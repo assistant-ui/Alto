@@ -40,6 +40,8 @@ interface BaseNode {
   name: string;
   x: number;
   y: number;
+  /** Exact position before fitting, when subtracting the shift would lose precision. */
+  place?: Vec;
   width: number;
   height: number;
   /** Degrees, clockwise, around the node's center. */
@@ -94,13 +96,15 @@ export interface TextNode extends BaseNode, Painted {
 
 interface GroupNode extends BaseNode {
   type: "group";
+  /** Accumulated shifts from fitting, in parent axes and child axes. Absent until the first fit. */
+  fit?: { box: Vec; origin: Vec };
 }
 
 export type SceneNode = FrameNode | RectNode | EllipseNode | LineNode | PathNode | TextNode | GroupNode;
 
 type UnionToIntersection<U> = (U extends unknown ? (k: U) => void : never) extends (k: infer I) => void ? I : never;
 
-type WithoutIdentity<N> = N extends SceneNode ? Omit<N, "id" | "type"> : never;
+type WithoutIdentity<N> = N extends SceneNode ? Omit<N, "id" | "type" | "fit" | "place"> : never;
 
 /** Every settable property across node types. A `set` op carries a subset. */
 export type NodeProps = Partial<UnionToIntersection<WithoutIdentity<SceneNode>>>;
@@ -127,15 +131,17 @@ export type Op =
    * since kept it); a text gets its words back, changed from `was`, beside what is in it now. `keep`: one that is there
    * already stays as it is, whole.
    */
-  | { type: "create"; node: SceneNode; was?: string; keep?: true }
+  | { type: "create"; node: SceneNode; was?: string; keep?: true; origin?: Vec }
   /**
    * `seen` marks the whole layer. Older pages check its words (`saw`) or merge an edit that emptied it (from `was`).
    * A frame or group stays if it still has children after the batch.
    */
   | { type: "delete"; id: string; saw?: string; seen?: string; was?: string }
   /**
-   * `at` is the local position before a move inside a group that may be fitted again.
+   * `origin` on a create or reparent is the destination group’s child origin when the coordinates were chosen.
+   * `at` is the local position before moving a group or a layer inside one. `fit` shifts the group’s child origin.
+   * `layout` ties the inverse of a fit to the geometry that produced it.
    * `seen` marks just the properties being changed, in pairs for position and size.
    * `was`: the words a text's new `content` was changed from, so what someone else wrote in it since stays (alto-ui/lay).
    */
-  | { type: "set"; id: string; props: NodeProps; at?: Vec; seen?: Record<string, string>; was?: string };
+  | { type: "set"; id: string; props: NodeProps; at?: Vec; place?: Vec | null; fit?: GroupNode["fit"] | null; layout?: { id: string; mark: string }; origin?: Vec; seen?: Record<string, string>; was?: string };

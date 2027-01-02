@@ -184,7 +184,7 @@ export class Editor {
     return sent.then((answer) => {
       const { history } = this.state;
       if (!answer || (!answer.skipped && !answer.unsaved?.length) || !history[side].includes(step)) return answer;
-      const undoable = (batch: typeof step.ops) => batch.map((op) => {
+      const undoable = (batch: History["undo"][number]["ops"]) => batch.map((op) => {
         if (op.type !== "set" || op.was === undefined || !answer.unsaved?.includes(op.id)) return op;
         const { content: _content, width: _width, height: _height, ...props } = op.props;
         return { ...op, props, was: undefined };
