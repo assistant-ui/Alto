@@ -46,6 +46,9 @@ query parameters and fragments. A link ends at either mark in a non-ASCII bracke
 `（）`, `「」`, `『』`, `【】`, `《》`, `〈〉`, `［］`, `〔〕`, `〖〗`, `｛｝` or `＜＞`.
 Both `https://a.test/［官网］` and `https://a.test/《书》` give `https://a.test/`.
 Balanced `()`, `[]` and `{}` stay in the link, as in `https://[::1]/a(b)`.
+Inside angle brackets, the URL ends at `>` even if a closing bracket has no match.
+`<https://a.test/a)b>`, `[Guide](<https://a.test/a)b>)` and `[g]: <https://a.test/a)b>`
+all give `https://a.test/a)b`.
 **Clean links** undoes Markdown escapes in the text and destination of inline and reference links.
 For example, `[Guide](https://a.test/a\(v2\))`
 gives `https://a.test/a(v2)`, and `[g]: https://a.test/a\_b` gives `https://a.test/a_b`.

@@ -20,6 +20,9 @@ function cleanLink(link: string) {
 
 const selector = String.raw`[\ufe0e\ufe0f]`;
 const unicodeBullet = `[•‣◦▪●·]${selector}?`;
+const escapable = /[!-/:-@[-`{-~]/.source;
+const angleDestination = new RegExp(String.raw`^(?:\\${escapable}|[^\n\\<>])*(?=>)`);
+const autolink = /^[^\s\\<>]+(?=>)/;
 
 /**
  * Only ASCII brackets can pair up inside a link. Unicode counts ＜ and ＞ as math symbols.
@@ -33,13 +36,18 @@ const linkMark = new RegExp(
     /(?!\p{ASCII})[\p{Ps}\p{Pe}\p{Terminal_Punctuation}]/u.source,
     /['’](?![\p{L}\p{N}])/u.source,
     String.raw`(?:[,;]|${unicodeBullet}|([—–…])\1?)(?=[Hh][Tt][Tt][Pp][Ss]?://)`,
-    /\\(?<escaped>[!-/:-@[-`{-~])?/u.source,
+    String.raw`\\(?<escaped>${escapable})?`,
   ].join("|"),
   "gu",
 );
 const quoteBeforeProse = /’(?=[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}])/u;
 
-function readLink(text: string, markdown: boolean) {
+function readLink(source: string, index: number, markdown: boolean) {
+  const text = source.slice(index);
+  if (source[index - 1] === "<") {
+    const angle = (markdown ? angleDestination : autolink).exec(text);
+    if (angle) return angle[0];
+  }
   const open: string[] = [];
   for (const mark of text.matchAll(linkMark)) {
     if (markdown && mark.groups!.escaped) continue;
@@ -88,7 +96,7 @@ export function links(text: string): string[] {
     String.raw`^ {0,3}\[(${labelChar}+)\]:[ \t]*(?:\n[ \t]*)?<?(?=${address}((?:[ \t]+(?:${title}))?[ \t]*$)|\S)`,
     "gm",
   );
-  const addressAt = (index: number) => decodeLink(readLink(source.slice(index), true));
+  const addressAt = (index: number) => decodeLink(readLink(source, index, true));
   const references = new Map<string, string>();
   const destinations = new Set<number>();
   // A definition can follow its uses. The first definition of a name wins.
@@ -107,7 +115,7 @@ export function links(text: string): string[] {
     const prefix = before.endsWith("<") ? before.slice(0, -1) : before;
     const destination = prefix.trimEnd().endsWith("](") || destinations.has(at.index);
     const label = textStart.exec(before)?.[1];
-    let link = readLink(source.slice(at.index), destination || !!label);
+    let link = readLink(source, at.index, destination || !!label);
     // Use the original boundaries before escapes and character references shorten the URL.
     const after = at.index + link.length;
     const end = label ? textEnd.exec(source.slice(after)) : null;
