@@ -2598,7 +2598,7 @@ function Sheet({ file, state, canEdit, owned, people, away, members, onMembers, 
         />
       )}
 
-      <CalendarPop at={dating} onChange={(day) => held.current?.redate(dating!.anchor, day, sayDay(day))} onClose={() => setDating(undefined)} refocus={() => root.current} />
+      <CalendarPop at={dating} onChange={(day) => held.current?.redate(day, sayDay(day))} onClose={() => setDating(undefined)} refocus={() => root.current} />
 
       <Float show={linked && !marking}>
         {() => (
