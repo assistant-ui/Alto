@@ -6,7 +6,7 @@ const GROUPED = /^[^\d.,]*[1-9]\d{0,2}(,\d{3})+(\.\d*)?,?(?![\d.,])/;
  */
 export const typedNumber = (text: string): string => text.replaceAll(",", GROUPED.test(text) ? "" : ".");
 
-const narrow = (text: string) => text.replace(/[！-～]/g, (wide) => wide.normalize("NFKC")).replace(/[。｡]/g, ".");
+const narrow = (text: string) => text.replace(/[！-～｡､ｰ]/g, (mark) => mark.normalize("NFKC")).replaceAll("。", ".");
 
 /**
  * The number in a field, without the units around it. The wide forms of a Japanese or Chinese keyboard read as the narrow
