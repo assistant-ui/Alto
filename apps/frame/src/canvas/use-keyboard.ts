@@ -27,20 +27,30 @@ const ARROWS: Record<string, [number, number]> = { ArrowLeft: [-1, 0], ArrowRigh
 
 const CONTROL_KEYS = new Set([" ", "Enter", "ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End"]);
 
-/** Typing in a field keeps its keys (and clipboard) to itself. So does a select, also with its list open: an option has the focus then. */
-function isTyping(target: EventTarget | null): boolean {
+/** Typing in a field keeps its keys (and clipboard) to itself, as a select with its list open does. A color picker and a checkbox are pressed, not typed in, but for a picker whose color is still being tried. */
+function isTyping(target: EventTarget | null, previewing: boolean): boolean {
   const el = target as HTMLElement | null;
-  return !!el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || !!el.closest?.("select") || el.isContentEditable);
+  // An open list has the focus on an option, or on the select itself after a press on the list's edge.
+  const select = el?.closest?.("select");
+  if (select) return el !== select || (CSS.supports("selector(:open)") && select.matches(":open"));
+  const type = (el as HTMLInputElement | null)?.type;
+  return !!el && ((el.tagName === "INPUT" && type !== "checkbox" && (type !== "color" || previewing)) || el.tagName === "TEXTAREA" || el.isContentEditable);
 }
 
 /** Editor shortcuts on the whole window, plus copy/cut/paste through the system clipboard events. */
 export function useKeyboard(editor: Editor) {
   useEffect(() => {
+    const typing = (e: Event) => isTyping(e.target, !!editor.getState().preview);
+
     function onKeyDown(e: KeyboardEvent) {
-      if (isTyping(e.target)) return;
+      if (typing(e)) return;
+      const mod = e.metaKey || e.ctrlKey;
+      // Closed, a select keeps every key without ⌘ but Escape: Delete among the letters it finds by would take the layer.
+      if (!mod && e.key !== "Escape" && (e.target as HTMLElement).closest?.("select")) return;
+      // A color picker and a checkbox are the only inputs left here. Space and Enter press them, and Delete may be meant for the words that were being written before.
+      if ([" ", "Enter", "Backspace", "Delete"].includes(e.key) && (e.target as HTMLElement).tagName === "INPUT") return;
       // Focused controls keep the keys they use (Space and Enter on buttons).
       const control = CONTROL_KEYS.has(e.key) && (e.target as HTMLElement).closest?.("button, a, [role=radio], [role=menuitem]");
-      const mod = e.metaKey || e.ctrlKey;
       if (control) {
         // Held on a button that is not in a menu, Space also pans a drag on the canvas. Let go without one, it presses the button.
         if (e.key === " " && !mod && control.matches("button:not([role=menuitem])")) editor.set({ spacePan: true });
@@ -108,7 +118,7 @@ export function useKeyboard(editor: Editor) {
     }
 
     function onCopy(e: ClipboardEvent) {
-      if (isTyping(e.target)) return;
+      if (typing(e)) return;
       const copy = copySelection(editor);
       if (!copy || !e.clipboardData) return;
       e.clipboardData.setData("text/plain", copy.words.trim() ? copy.words : copy.layers);
@@ -122,7 +132,7 @@ export function useKeyboard(editor: Editor) {
     }
 
     function onPaste(e: ClipboardEvent) {
-      if (isTyping(e.target)) return;
+      if (typing(e)) return;
       const text = e.clipboardData?.getData("text/plain");
       if (!text?.trim()) return;
       e.preventDefault();
