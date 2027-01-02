@@ -345,7 +345,7 @@
   box-shadow: none;
 }
 .wait .blk[data-kind="quote"] {
-  border-left-color: var(--press);
+  border-inline-start-color: var(--press);
 }
 
 /* Over the title: the cover, a card as wide as the column; the icon; and the buttons that add either, which wait until
@@ -1333,8 +1333,8 @@ button.page-icon:is(:hover, :focus-visible, [data-open]) {
 
 /* Its line is a border, not a shadow: a block picked whole has a shadow of its own (.is-chosen), and keeps its line. */
 .blk[data-kind="quote"] {
-  padding-left: 14px;
-  border-left: 2px solid var(--ink);
+  padding-inline-start: 14px;
+  border-inline-start: 2px solid var(--ink);
 }
 /* A callout, after Base's: a note on a sunken ground, with the mark of a note (Hugeicons' information circle) before
    its words. Picked whole it keeps its corners. */
