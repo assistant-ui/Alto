@@ -41,18 +41,15 @@ const withoutPage = (apply?: "serve"): Plugin => ({
 });
 
 /**
- * The apps whose pages talk to their files over a WebSocket alone (packages/sdk/src/statewire/socket-transport.ts); the others
- * also go over HTTP, and follow a few at a time. A host sends a file's whole state as one message and says its size first, so a
- * page waits as long as 200 kbit/s take for it, 8 minutes at most: about 12 MB. A host that doesn't say it (altod before
- * 0.0.12) gets 30 s, so an app joins only once its largest file arrives in time.
+ * The apps whose pages talk to their files over a WebSocket alone (packages/sdk/src/statewire/socket-transport.ts), all that
+ * have a file with Statewire; one whose name goes off the list also goes over HTTP again. A host sends a file's whole state as
+ * one message and says its size first, so a page waits as long as 200 kbit/s take for it, 8 minutes at most: about 12 MB. A
+ * host that doesn't say it (altod before 0.0.12) gets 30 s.
  */
-const SOCKETS_ONLY = ["artifacts", "bakeoff", "blueprints", "docs", "frame", "harvest", "markdown", "pages", "preview", "shortcuts", "slides", "stickies", "tictactoe"];
-
-/**
- * These do so only for files in the Alto cloud. On a host of somebody's own, many pages with a large file each can still
- * fill what it holds for sockets; once it gives them turns, these join the list above, and this one goes.
- */
-const SOCKETS_ONLY_IN_CLOUD = ["baseline", "braindump", "canvas", "chat", "community", "design", "draw", "ide", "images", "registry", "sheets", "tracelake"];
+const SOCKETS_ONLY = [
+  "artifacts", "bakeoff", "baseline", "blueprints", "braindump", "canvas", "chat", "community", "design", "docs", "draw", "frame", "harvest",
+  "ide", "images", "markdown", "pages", "preview", "registry", "sheets", "shortcuts", "slides", "stickies", "tictactoe", "tracelake",
+];
 
 /** Our own apps say for each screen what it calls while viewing or locked: [] for nothing. */
 type OurScreen = ViteScreen & { calls: readonly string[] };
@@ -130,7 +127,7 @@ export function staticApp(root: string, port: number, { startup = [], csp = {}, 
     // Its own, or a second dev server (pnpm dev's, another app's) replaces the dependencies this one serves, and both go blank.
     cacheDir: resolve(import.meta.dirname, "../node_modules/.vite", `app-${name}`),
     base: "/",
-    define: { __ALTO_SOCKETS_ONLY__: JSON.stringify(SOCKETS_ONLY.includes(name) ? "everywhere" : SOCKETS_ONLY_IN_CLOUD.includes(name) ? "cloud" : "") },
+    define: { __ALTO_SOCKETS_ONLY__: String(SOCKETS_ONLY.includes(name)) },
     plugins: [withoutPage("serve"), react(), reactRuntime(), tailwindcss(), manifest(), apis, pageCsp, evalCheck, startupAssets(startup), dependencies.plugin(), ...(entry ? [backendModule(entry)] : []), listing],
     worker: { format: "es", plugins: () => [withoutPage(), evalCheck] },
     server: { port, strictPort: true, host: "127.0.0.1" },
