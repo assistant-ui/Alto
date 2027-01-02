@@ -157,8 +157,10 @@ It keeps numbers such as `2.5e-8` and `6.022e23` in scientific notation.
 In `030 123 4567,1e5,2e3`, it returns `030 123 4567`, `1e5` and `2e3`.
 A decimal comma in `1,5e3` stays in the number.
 Dates stay whole with ordinary (`2026-12-29`), typographic (`2026‐12‐29`) or nonbreaking (`2026‑12‑29`) hyphens.
-A comma before or after a full date (`2026-12-29`, `12/30/2026` or `29.12.2026`) separates items,
-even without a space. The same holds before a time or after a time range.
+A comma before or after a date (`2026-12-29`, `12/30/2026` or `29.12.2026`) separates items,
+even without a space. Short dates with slashes work in either order. Both `12/29/26,12/30/26`
+and `29/12/26,30/12/26` give two dates.
+A comma also separates items before a time or after a time range.
 For example, `9:00-10:00,11:00-12:00` gives two ranges.
 After hours and minutes, a currency symbol or grouping can mark a new amount, as in `9:30,1 200 €`.
 The comma in `9:30,555-123-4567`, `9:30,1-555-123-4567` or `9:30,1e5` separates the time from
