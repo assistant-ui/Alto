@@ -209,7 +209,10 @@ export interface HostSession {
   resumed?: string;
   /** That didn't start (`error`): the session is back in Trash, and another may be asked for. It goes from here at the host's next hello, or as the session is deleted. */
   failed?: true;
+  /** When its start was asked for: it may wait for a yes there long after. */
   at: number;
+  /** When its host first said that it does more than start: none yet, or from before this was noted. */
+  runsSince?: number;
 }
 /**
  * A device on a host's list: `starts` "confirmed" when each of its starts is confirmed on it with its passkey (`code`:
@@ -1254,6 +1257,8 @@ export class AgentbaseHost extends DurableObject<Env> {
       const waitsUntil = Date.parse(str(m.waitsUntil, 32) ?? "");
       const writer = str(m.writer, 200);
       sessions[id] = { id, provider: s.provider, ...(s.folder ? { folder: s.folder } : {}), ...(s.model ? { model: s.model } : {}), ...(s.effort ? { effort: s.effort } : {}), state, ...(conversation ? { conversation, ...(m.ofConversations === true && conversation === m.conversation ? { ofConversations: true as const } : {}) } : {}), ...(m.ofApps === true ? { ofApps: true as const } : {}), ...(error ? { error } : {}), ...(waitsUntil > Date.now() ? { waitsUntil } : {}), ...(writer ? { writer } : {}), ...(s.placed ? { placed: true as const } : {}), ...(s.private ? { private: true as const } : {}), ...(s.resumed !== undefined ? { resumed: s.resumed } : {}), at: s.at };
+      const runsSince = s.state === "starting" && state !== "starting" ? Date.now() : s.runsSince;
+      if (runsSince !== undefined) sessions[id].runsSince = runsSince;
       // It didn't go on after all: its session goes back to Trash, as it was. Why stays here, for the page that asked.
       if (s.resumed !== undefined && s.state === "starting" && state === "error") {
         sessions[id].failed = true;

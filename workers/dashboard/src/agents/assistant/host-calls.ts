@@ -204,7 +204,7 @@ async function answered(session: string, host: string, sent: Sent, over: AbortSi
   }
 }
 
-/** How long an agent that runs may take after its start until its host says what it can be told. One that waits for a yes there is `starting` for as long as that takes. */
+/** How long an agent that runs may take until its host says what it can be told. One that waits for a yes there is `starting` for as long as that takes. */
 const STARTS_MS = 60_000;
 /** What the cloud refuses an app's command with (routes.ts /commands, agentbase.ts). */
 const APP_REFUSED = ["no-session", "forbidden", "no-access", "unsupported", "too-many", "bad-request", "other-user"];
@@ -225,7 +225,7 @@ export async function command(host: string, target: { thread: unknown } | { sess
   if (!mayWrite(h, s)) throw NOT_PAIRED(h);
   // Before it is signed: an agent that can't be told whose words they are never gets an app's.
   if (what.event === "message" && what.app !== undefined && !s.ofApps)
-    throw s.state === "starting" || Date.now() - s.at < STARTS_MS ? new CallError("try-again", "This agent is still starting. Try again in a moment.") : new CallError("unsupported", `This agent can't take messages from apps. Update Alto's program on ${h.name}, then start a new one.`);
+    throw s.state === "starting" || Date.now() - (s.runsSince ?? s.at) < STARTS_MS ? new CallError("try-again", "This agent is still starting. Try again in a moment.") : new CallError("unsupported", `This agent can't take messages from apps. Update Alto's program on ${h.name}, then start a new one.`);
   if (over.aborted) throw NO_ACCESS();
   const sent = await sendCommand(s.id, host, s.ofConversations ? { ...what, conversation: s.conversation } : what, "session" in target ? target : undefined);
   went?.();
